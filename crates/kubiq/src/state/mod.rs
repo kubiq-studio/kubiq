@@ -35,6 +35,7 @@ pub mod format;
 pub mod git;
 pub mod help;
 pub mod image_edit;
+pub mod item;
 pub mod kb;
 pub mod layout;
 pub mod logs;

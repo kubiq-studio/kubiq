@@ -181,6 +181,14 @@ pub const NOTEBOOK_VIEWER: SlotId = SlotId::new("viewer.notebook");
 pub const RUNBOOK_VIEWER: SlotId = SlotId::new("viewer.runbook");
 /// The plan document viewer (`ui::db::plan_doc`): `*.pgplan.md`, claimed over the Markdown view.
 pub const PGPLAN_VIEWER: SlotId = SlotId::new("viewer.pgplan");
+
+// ── The facet container (`inbox-unified-explorer` §4) ───────────────
+
+/// The facets of an item tab — one group, ordered by registration: the first facet that claims a
+/// node is its default subtab.
+pub const FACET: SlotId = SlotId::new("facet");
+/// The `Content` facet: a file or a document drawn by its viewer (`ext::viewer`).
+pub const FACET_CONTENT: SlotId = SlotId::new("kubiq.content");
 /// The Archify "Diagrams" section of the app settings (`ui::archify::settings`).
 pub const ARCHIFY_SETTINGS: SlotId = SlotId::new("kubiq.app.archify");
 /// The "Cells" section of the app settings: notebooks and runbooks (`ui::cells::settings`).

@@ -88,7 +88,7 @@ impl AppState {
                     // The tab and its panel open together: each document is its own panel, so a
                     // tab with none is a document with nowhere to be drawn.
                     self.pending_panels
-                        .push(PanelEdit::Open(PanelKind::Kb(tab)));
+                        .push(PanelEdit::Open(PanelKind::item(tab)));
                     self.bus.send(Message::ReadKbFile {
                         project_id: project,
                         source: key.source,
@@ -116,7 +116,7 @@ impl AppState {
                     // Already a panel the dock holds, so it is brought forward rather than added
                     // twice — which tab a group displays is the dock's to say.
                     self.pending_panels
-                        .push(PanelEdit::Reveal(PanelKind::Kb(tab)));
+                        .push(PanelEdit::Reveal(PanelKind::item(tab)));
                 }
             }
             KbPressed::Sync(source) => {
@@ -372,7 +372,7 @@ impl AppState {
             // the tab exactly as a file's does in `force_close_tab`.
             self.close_web_session(key);
             self.pending_panels
-                .push(PanelEdit::Close(PanelKind::Kb(key.to_string())));
+                .push(PanelEdit::Close(PanelKind::item(key.to_string())));
         }
         cx.notify();
     }
@@ -388,7 +388,7 @@ impl AppState {
             open.kb.close_doc(key);
         }
         self.close_web_session(key);
-        self.panels.remove(&PanelKind::Kb(key.to_string()));
+        self.panels.remove(&PanelKind::item(key.to_string()));
         cx.notify();
     }
 

@@ -146,7 +146,7 @@ Add and Locate, which have not moved.
 shared explorer row and body (`ui::kit::tree`) and the kind icon `ui/explorer.rs` uses, with a source's own
 row carrying its origin as a tooltip and a state word — `pending`, a syncing detail, or `failed` with
 a retry control — that `Ready` never draws. **A document is a dock tab, exactly as a file is**
-(`T-31`): a click opens (or reveals) a `PanelKind::Kb(tab_key)` panel beside the explorer, so several
+(`T-31`): a click opens (or reveals) a `PanelKind::Item(tab_key)` panel, the same item panel a file opens in, beside the explorer, so several
 documents are open at once, each with the dock's own tab strip, dirty dot, drag, pin and close — the
 module's own flush header naming the open document is gone with the single-document centre it existed
 for (`T-23`'s reasoning is now the dock's). `ui::kb::centre()` is only the "no document open" page,
@@ -183,7 +183,7 @@ see `backlog.md`.
 document gets the IDE's highlighting and its `ViewLayout` toggle exactly like a writable one, and
 simply has no way to write back (`T-31`; before it, a read-only source's document had no buffer and
 so no highlighting either, which is the gap `T-29` first exposed). The dock's tab menu offers `Reveal in
-Explorer` and `Save` next to `Close` and the pin row for a `PanelKind::Kb`; `Reveal in Explorer` is `reveal_kb_doc()` (`app/kb.rs`), which lights the KB rail mode, re-shows its explorer panel and walks the tree down to the document (`KbState::advance_reveal`, each folder listed as it lands), then selects and scrolls the row. `save_kb_doc` is a no-op wherever
+Explorer` and `Save` next to `Close` and the pin row for a document's `PanelKind::Item`; `Reveal in Explorer` is `reveal_kb_doc()` (`app/kb.rs`), which lights the KB rail mode, re-shows its explorer panel and walks the tree down to the document (`KbState::advance_reveal`, each folder listed as it lands), then selects and scrolls the row. `save_kb_doc` is a no-op wherever
 `savable_kb_doc` says no, so a stray keybinding cannot write through a read-only source. Confirmation
 of a write is the `KbChanged` naming the file's own parent directory that `WriteKbFile`'s own success
 already sends for the explorer's re-list; every document mid-save under that parent is found by it

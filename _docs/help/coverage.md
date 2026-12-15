@@ -5,8 +5,8 @@ kind: help
 status: draft
 summary: The living table of every interface area, the help page that covers it, its context key and its state.
 read_when: you are choosing which help page to write next, or recording that one is written
-updated: 2026-10-25
-verified: 2026-10-25
+updated: 2026-12-15
+verified: 2026-12-15
 code_anchors: [help/manifest.toml, _tools/helpbundle.py, crates/kubiq/src/state/ui_id.rs]
 depends_on: [wip-help]
 ---
@@ -35,8 +35,8 @@ This table is also the screenshot-rot index: when an interface area changes, its
 | status-bar | §4.1 | workbench/status-bar | — | done | — |
 | outline | §4.1 | workbench/outline | panel.kubiq.outline | done | — |
 | terminal | §4.1 (instance) | concepts/panes | — | done | — |
-| editor.file | §4.1 (instance) | workbench/editor | panel.kubiq.file | done | — |
-| viewer.runbook | added | workbench/runbooks | — (shares panel.kubiq.file with workbench/editor) | done | — |
+| editor.file | §4.1 (instance) | workbench/editor | panel.kubiq.item.file | done | — |
+| viewer.runbook | added | workbench/runbooks | — (shares panel.kubiq.item.file with workbench/editor) | done | — |
 | viewer.diff | §4.1 | git/diff | panel.kubiq.git.diff | done | guides/review-and-commit |
 | explorer | §4.2 | workbench/explorer | panel.kubiq.explorer | done | guides/first-project-and-agent |
 | explorer.toolbar | §4.2 | workbench/explorer | panel.kubiq.explorer | done | — |
@@ -56,8 +56,8 @@ This table is also the screenshot-rot index: when an interface area changes, its
 | git.diff.header | §4.2 | git/diff | panel.kubiq.git.diff | done | guides/review-and-commit |
 | kb | §4.2 | kb/overview | rail.kb, panel.kubiq.kb.explorer | done | — |
 | kb.tree | §4.2 | kb/overview | rail.kb, panel.kubiq.kb.explorer | done | guides/knowledge-base |
-| kb.centre | §4.2 | kb/documents | panel.kubiq.kb.doc | done | guides/knowledge-base |
-| kb.document | §4.2 | kb/documents | panel.kubiq.kb.doc | done | guides/knowledge-base |
+| kb.centre | §4.2 | kb/documents | panel.kubiq.item.doc | done | guides/knowledge-base |
+| kb.document | §4.2 | kb/documents | panel.kubiq.item.doc | done | guides/knowledge-base |
 | kb.source-form | §4.2 | kb/sources | — | done | guides/knowledge-base |
 | db | §4.1 (rail; not in §4), added | db/overview | rail.db, panel.kubiq.db.explorer, panel.kubiq.db.table, panel.kubiq.db.sql | done | — |
 | db.connection-form | added | db/overview | rail.db, panel.kubiq.db.explorer, panel.kubiq.db.table, panel.kubiq.db.sql | done | guides/query-a-database |

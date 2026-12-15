@@ -134,8 +134,14 @@ pub enum PanelKind {
     /// The id is what tells two tabs apart; the name below is the same for all of them.
     Chat(ChatId),
     Centre,
-    /// One open file, named by its tab key.
-    File(String),
+    /// One open item: a project file or a knowledge-base document, named by its tab key
+    /// (`state::item`). One tab kind for both, drawn on the facet the window has it on
+    /// (`ext::facet`).
+    ///
+    /// The tab key says which store holds the buffer: a `kb:` key is one of `KbState::docs`, any
+    /// other is one of `EditorPaneState::open`. The two keep their own rail mode's rule in
+    /// [`Self::is_drawn`] until the lens filters replace both.
+    Item(crate::state::item::ItemKey),
     /// Project content search.
     Search,
     /// The occurrences of one name across the project, from the nav family (`FindReferences`).
@@ -154,15 +160,6 @@ pub enum PanelKind {
     /// The knowledge base's explorer: one row per configured root, and the documents under each.
     /// KB mode's side panel — the centre is the documents it opens.
     KbExplorer,
-    /// One open knowledge-base document, named by its tab key — `state/kb.rs`'s `kb_tab_key`,
-    /// which is the source and the path together because a path alone names nothing there.
-    ///
-    /// **A document is a tab exactly as a file is**, so the centre of KB mode is a strip of them
-    /// with the dock's own chrome — drag, split, pin, dirty dot, close. It is a kind of its own
-    /// rather than a `File` carrying a KB key because the two are drawn in different rail modes
-    /// and are populated from different halves of the project: a `File` is one of
-    /// `EditorPaneState::open`, and a document is one of `KbState::docs`.
-    Kb(String),
     /// The board's one task: the report for whatever is selected, or the form for one being
     /// written. Tasks mode's side panel — the columns are the centre, and this is what they select.
     ///
@@ -282,6 +279,20 @@ impl PanelKind {
     /// the payload.
     pub const EXTENSION: &'static str = "kubiq.ext";
 
+    /// The name every item tab answers, on [`Self::DB_TABLE`]'s terms: the tab key and the facet
+    /// travel in the payload.
+    pub const ITEM: &'static str = "kubiq.item";
+
+    /// What a saved layout from before the item tab named a file tab and a document tab. Both
+    /// restore as an item (`ui::dock::leaf`).
+    pub const LEGACY_FILE: &'static str = "kubiq.file";
+    pub const LEGACY_DOC: &'static str = "kubiq.kb.doc";
+
+    /// An item tab on its tab key.
+    pub fn item(tab: impl Into<String>) -> Self {
+        PanelKind::Item(crate::state::item::ItemKey::new(tab))
+    }
+
     /// Where this kind may sit. One function, consulted in one place.
     pub fn class(&self) -> PanelClass {
         match self {
@@ -304,8 +315,7 @@ impl PanelKind {
             | PanelKind::Task
             | PanelKind::AgentsExplorer => PanelClass::Edge,
             PanelKind::Centre
-            | PanelKind::File(_)
-            | PanelKind::Kb(_)
+            | PanelKind::Item(_)
             | PanelKind::DbTable(_)
             | PanelKind::DbSql(_)
             | PanelKind::DbRoles(_)
@@ -343,8 +353,7 @@ impl PanelKind {
                 Region::Right
             }
             PanelKind::Centre
-            | PanelKind::File(_)
-            | PanelKind::Kb(_)
+            | PanelKind::Item(_)
             | PanelKind::DbTable(_)
             | PanelKind::DbSql(_)
             | PanelKind::DbRoles(_)
@@ -403,7 +412,7 @@ impl PanelKind {
             PanelKind::Mission(_) => Self::MISSION,
             PanelKind::MissionView(_) => Self::MISSION_VIEW,
             PanelKind::Centre => "kubiq.centre",
-            PanelKind::File(_) => "kubiq.file",
+            PanelKind::Item(_) => Self::ITEM,
             PanelKind::Search => "kubiq.search",
             PanelKind::References => "kubiq.references",
             PanelKind::Outline => "kubiq.outline",
@@ -412,7 +421,6 @@ impl PanelKind {
             PanelKind::GitHistory => "kubiq.git.history",
             PanelKind::GitDiff => "kubiq.git.diff",
             PanelKind::KbExplorer => "kubiq.kb.explorer",
-            PanelKind::Kb(_) => "kubiq.kb.doc",
             PanelKind::DbExplorer => "kubiq.db.explorer",
             PanelKind::DbTable(_) => Self::DB_TABLE,
             PanelKind::DbSql(_) => Self::DB_SQL,
@@ -476,7 +484,7 @@ impl PanelKind {
     /// path for the file itself, and a prefixed path for something the host made from it.
     pub fn tab_key(&self) -> Option<&str> {
         match self {
-            PanelKind::File(key) => Some(key.as_str()),
+            PanelKind::Item(item) if !item.is_doc() => Some(item.tab.as_str()),
             _ => None,
         }
     }
@@ -488,7 +496,15 @@ impl PanelKind {
     /// bookmark count — would go looking for a document among them and find nothing.
     pub fn kb_key(&self) -> Option<&str> {
         match self {
-            PanelKind::Kb(key) => Some(key.as_str()),
+            PanelKind::Item(item) if item.is_doc() => Some(item.tab.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The item tab this panel is, if it is one — a file's or a document's.
+    pub fn item_key(&self) -> Option<&crate::state::item::ItemKey> {
+        match self {
+            PanelKind::Item(item) => Some(item),
             _ => None,
         }
     }
@@ -598,12 +614,13 @@ impl PanelKind {
                     !at.is_ide || !at.any_file_open
                 }
             }
-            PanelKind::File(_) => at.is_ide && at.file_open,
-            // The same rule one mode along: a document is drawn while its tab is open, and only on
-            // the screen the documents are the centre of.
-            PanelKind::Kb(_) => {
+            // A file is drawn while its tab is open, in IDE. The same rule one mode along: a
+            // document is drawn while its tab is open, and only on the screen the documents are
+            // the centre of.
+            PanelKind::Item(item) if item.is_doc() => {
                 at.has_project && matches!(at.rail_mode, Some(RailMode::KB)) && at.file_open
             }
+            PanelKind::Item(_) => at.is_ide && at.file_open,
             PanelKind::Search | PanelKind::References => at.is_ide && at.has_project,
             // No project clause: a file dropped in from outside every project still has an
             // outline, because the buffer is the whole input.
@@ -714,8 +731,7 @@ impl PanelKind {
         matches!(
             self,
             PanelKind::Terminal(_)
-                | PanelKind::File(_)
-                | PanelKind::Kb(_)
+                | PanelKind::Item(_)
                 | PanelKind::DbTable(_)
                 | PanelKind::DbSql(_)
                 | PanelKind::DbRoles(_)

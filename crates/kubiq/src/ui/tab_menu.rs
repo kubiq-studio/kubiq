@@ -77,7 +77,7 @@ pub fn rows_for(
 ) -> Vec<&'static str> {
     let pin_row = if pinned { "Unpin" } else { "Pin" };
     match kind {
-        PanelKind::File(_) if held.is_some() => {
+        PanelKind::Item(item) if !item.is_doc() && held.is_some() => {
             let mut rows = Vec::new();
             if !pinned {
                 rows.push("Close");
@@ -96,7 +96,7 @@ pub fn rows_for(
             rows.push(pin_row);
             rows
         }
-        PanelKind::File(_) => {
+        PanelKind::Item(item) if !item.is_doc() => {
             let mut rows = Vec::new();
             if !pinned {
                 rows.push("Close");
@@ -120,7 +120,7 @@ pub fn rows_for(
         }
         // A knowledge-base document offers the subset that means anything about it: it has no
         // path on this machine to copy or reveal, and the wrap is the IDE editor's preference.
-        PanelKind::Kb(_) => {
+        PanelKind::Item(_) => {
             let mut rows = Vec::new();
             if !pinned {
                 rows.push("Close");

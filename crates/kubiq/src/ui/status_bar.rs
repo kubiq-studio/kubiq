@@ -432,7 +432,7 @@ fn caret_item(app: &AppState, cx: &App) -> Option<impl IntoElement> {
     } else {
         let open = app.open_project(cx)?;
         let buffer = match app.workbench.active_panel.as_ref()? {
-            PanelKind::Kb(key) => open.kb.doc(key)?.buffer()?.clone(),
+            PanelKind::Item(item) if item.is_doc() => open.kb.doc(&item.tab)?.buffer()?.clone(),
             PanelKind::DbSql(key) => open.db.sql_tab(key)?.editor.clone()?,
             _ => return None,
         };

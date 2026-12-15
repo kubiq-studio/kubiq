@@ -3,7 +3,7 @@ id: workbench-editor
 title: The editor
 summary: Opening, reading, editing and saving files as tabs in IDE mode's centre, and drawing a file in another viewer.
 keywords: [editor, tab, save, open file, markdown, preview, split, image, mermaid, excalidraw, draw.io, vim, word wrap, unsaved]
-context: [panel.kubiq.file]
+context: [panel.kubiq.item.file]
 order: 50
 status: current
 related: [workbench-explorer, workbench-status-bar, workbench-file-dialogs, workbench-outline, workbench-bookmarks, workbench-panels]

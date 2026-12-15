@@ -9,6 +9,7 @@
 
 pub mod db_admin;
 pub mod drone;
+pub mod facet;
 mod id;
 pub mod ids;
 pub mod menu;

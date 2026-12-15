@@ -32,9 +32,9 @@ impl AppState {
         // other half of the project — so the lookup falls through to it and the panel it pushes
         // the settled layout onto is its own kind.
         let (file, kind) = match open.editor.find_key_mut(key) {
-            Some(file) => (file, PanelKind::File(key.to_string())),
+            Some(file) => (file, PanelKind::item(key)),
             None => match open.kb.doc_mut(key) {
-                Some(doc) => (doc, PanelKind::Kb(key.to_string())),
+                Some(doc) => (doc, PanelKind::item(key)),
                 None => return,
             },
         };
@@ -198,7 +198,7 @@ impl AppState {
             });
         }
 
-        let panel = self.panels.get(&PanelKind::File(key.to_string())).cloned();
+        let panel = self.panels.get(&PanelKind::item(key.to_string())).cloned();
         if let Some(panel) = panel {
             panel.update(cx, |panel, _| panel.set_layout(settled));
         }
@@ -767,7 +767,7 @@ impl AppState {
         self.refill_fields = true;
         for (key, rel_path, subject) in tabs {
             self.pending_panels
-                .push(PanelEdit::Open(PanelKind::File(key)));
+                .push(PanelEdit::Open(PanelKind::item(key)));
             match subject {
                 Subject::File => self.bus.send(Message::ReadProjectFile {
                     project_id: project,
@@ -877,7 +877,7 @@ impl AppState {
         // The tab and its panel go together, and the panel leaves through a `Window` this does not
         // have — so it queues, like every other edit to the dock.
         self.pending_panels
-            .push(PanelEdit::Close(PanelKind::File(key.to_string())));
+            .push(PanelEdit::Close(PanelKind::item(key.to_string())));
         self.remember(project, cx);
         cx.notify();
     }
@@ -928,7 +928,7 @@ impl AppState {
         };
         let Some(at) = index_of_key(&open.editor, key) else {
             // The tab went first — `close_editor_tab` — and this is the panel following it out.
-            self.panels.remove(&PanelKind::File(key.to_string()));
+            self.panels.remove(&PanelKind::item(key.to_string()));
             return;
         };
 
@@ -937,7 +937,7 @@ impl AppState {
                 key: key.to_string(),
             });
             self.pending_panels
-                .push(PanelEdit::Open(PanelKind::File(key.to_string())));
+                .push(PanelEdit::Open(PanelKind::item(key.to_string())));
             cx.notify();
             return;
         }
@@ -948,7 +948,7 @@ impl AppState {
         self.drop_code_nav_if(|_, of| of == key);
         self.close_web_session(key);
         crate::state::db::analyzer::plan_docs(cx).forget(project, key);
-        self.panels.remove(&PanelKind::File(key.to_string()));
+        self.panels.remove(&PanelKind::item(key.to_string()));
         self.remember(project, cx);
         cx.notify();
     }
@@ -1158,8 +1158,8 @@ impl AppState {
             return;
         };
         match &kind {
-            PanelKind::File(key) => {
-                let key = key.clone();
+            PanelKind::Item(item) if !item.is_doc() => {
+                let key = item.tab.clone();
                 if let Some(action) = ExplorerAction::SHARED_FILE
                     .into_iter()
                     .find(|action| action.label() == row)
@@ -1184,8 +1184,8 @@ impl AppState {
                     _ => {}
                 }
             }
-            PanelKind::Kb(key) => {
-                let key = key.clone();
+            PanelKind::Item(item) => {
+                let key = item.tab.clone();
                 match row {
                     "Close" => self.close_kb_doc(&key, cx),
                     "Save" => self.save_kb_doc(&key, cx),
@@ -1313,7 +1313,7 @@ impl AppState {
     /// Whether a file tab holds a plan or a mission document, and if so whether it can be exported
     /// — a plan can. `None` for every other tab.
     pub fn tab_held_document(&self, kind: &PanelKind, cx: &App) -> Option<bool> {
-        let PanelKind::File(key) = kind else {
+        let Some(key) = kind.tab_key() else {
             return None;
         };
         let doc = self.file(key, cx)?.doc.as_ref()?;
@@ -1324,7 +1324,7 @@ impl AppState {
     }
 
     pub fn tab_formattable(&self, kind: &PanelKind, cx: &App) -> bool {
-        let PanelKind::File(key) = kind else {
+        let Some(key) = kind.tab_key() else {
             return false;
         };
         self.file(key, cx).is_some_and(|file| {
@@ -2212,7 +2212,7 @@ impl AppState {
         open.editor.active = open.editor.open.len() - 1;
         self.pending_editor_focus = Some(tab_key(&path, Subject::File));
         self.pending_panels
-            .push(PanelEdit::Open(PanelKind::File(tab_key(
+            .push(PanelEdit::Open(PanelKind::item(tab_key(
                 &path,
                 Subject::File,
             ))));
@@ -2403,9 +2403,9 @@ impl AppState {
         // A plan document's tab is keyed by the old file key: the viewer builds it again.
         crate::state::db::analyzer::plan_docs(cx).forget(project, key);
         self.pending_panels
-            .push(PanelEdit::Close(PanelKind::File(key.to_string())));
+            .push(PanelEdit::Close(PanelKind::item(key.to_string())));
         self.pending_panels
-            .push(PanelEdit::Open(PanelKind::File(fresh.clone())));
+            .push(PanelEdit::Open(PanelKind::item(fresh.clone())));
         self.pending_editor_focus = Some(fresh);
         self.remember(project, cx);
     }

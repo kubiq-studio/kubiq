@@ -278,7 +278,7 @@ IDE's** — registration order is rail order:
 | `DbSql(String)` | `kubiq.db.sql` | `Free` / Bottom | project, DB mode, tab open | `dbsql:<session id>` |
 
 All three are mode-owned. `from_name` answers `DbExplorer` only; the two tabs are rebuilt from their
-payload, as `Kb(String)` is. A restored `DbTable` re-queries its first page; a restored `DbSql` gets
+payload, as `Item(ItemKey)` is. A restored `DbTable` re-queries its first page; a restored `DbSql` gets
 its connection, database and text back from `ViewPrefs::db_sql_drafts` (the view blob, per machine,
 64 KiB a draft), with no result. Closing either sends `DbCloseSession`; a table with pending edits
 and a SQL tab mid-run ask first (`kit::confirm_modal`).

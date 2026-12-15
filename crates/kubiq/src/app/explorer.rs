@@ -1474,7 +1474,7 @@ impl AppState {
             // The tab and its panel open together: each open file is its own panel, so a tab with
             // none is a file with nowhere to be drawn.
             self.pending_panels
-                .push(PanelEdit::Open(PanelKind::File(tab_key(
+                .push(PanelEdit::Open(PanelKind::item(tab_key(
                     &path,
                     Subject::File,
                 ))));
@@ -1489,7 +1489,7 @@ impl AppState {
             // is the dock's to say, and the highlight, the body, the keyboard and the strip
             // scrolling the tab into view all follow from it.
             self.pending_panels
-                .push(PanelEdit::Reveal(PanelKind::File(tab_key(
+                .push(PanelEdit::Reveal(PanelKind::item(tab_key(
                     &path,
                     Subject::File,
                 ))));
@@ -1529,12 +1529,12 @@ impl AppState {
 
         if let Some(closed) = closed {
             self.pending_panels
-                .push(PanelEdit::Close(PanelKind::File(closed)));
+                .push(PanelEdit::Close(PanelKind::item(closed)));
         }
 
         if fresh {
             self.pending_panels
-                .push(PanelEdit::Open(PanelKind::File(tab_key(
+                .push(PanelEdit::Open(PanelKind::item(tab_key(
                     &path,
                     Subject::File,
                 ))));
@@ -1545,7 +1545,7 @@ impl AppState {
             });
         } else {
             self.pending_panels
-                .push(PanelEdit::Reveal(PanelKind::File(tab_key(
+                .push(PanelEdit::Reveal(PanelKind::item(tab_key(
                     &path,
                     Subject::File,
                 ))));
@@ -1585,7 +1585,7 @@ impl AppState {
             return;
         }
         self.pending_panels
-            .push(PanelEdit::Open(PanelKind::File(tab_key(
+            .push(PanelEdit::Open(PanelKind::item(tab_key(
                 &path,
                 Subject::File,
             ))));
@@ -1713,7 +1713,7 @@ impl AppState {
 
         if fresh {
             self.pending_panels
-                .push(PanelEdit::Open(PanelKind::File(key)));
+                .push(PanelEdit::Open(PanelKind::item(key)));
             self.bus.send(Message::DiffProjectFile {
                 project_id: project,
                 rel_path: path,

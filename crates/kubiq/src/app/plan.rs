@@ -244,11 +244,11 @@ impl AppState {
         self.pending_editor_focus = Some(key.clone());
         if fresh {
             self.pending_panels
-                .push(PanelEdit::Open(PanelKind::File(key)));
+                .push(PanelEdit::Open(PanelKind::item(key)));
             self.bus.send(doc.load());
         } else {
             self.pending_panels
-                .push(PanelEdit::Reveal(PanelKind::File(key)));
+                .push(PanelEdit::Reveal(PanelKind::item(key)));
         }
         self.follow_active_file(cx);
         cx.notify();
@@ -322,7 +322,7 @@ impl AppState {
         }
         self.doc_notices.insert(doc.clone(), notice);
         self.pending_panels
-            .push(PanelEdit::Reveal(PanelKind::File(tab_key(
+            .push(PanelEdit::Reveal(PanelKind::item(tab_key(
                 &path,
                 Subject::File,
             ))));

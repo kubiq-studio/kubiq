@@ -6,7 +6,7 @@ status: draft
 summary: The mechanics of Kubiq's help system end to end — the content tree and its page frontmatter, the packer and the bundle it writes, how the app finds and unpacks it, how the panel renders and navigates a page, how a context key becomes a page, what the MCP server exposes, and what happens at every point where something is missing.
 read_when: you are writing a help page, changing the packer or the bundle, wiring a screen to contextual help, or debugging why the help panel shows the wrong thing
 updated: 2026-10-27
-verified: 2026-09-19
+verified: 2026-12-15
 code_anchors: [crates/kubiq/src/app/help.rs, crates/kubiq/src/app/help_images.rs, crates/kubiq/src/state/help.rs, crates/kubiq/src/ui/help/mod.rs, crates/kubiq-host/src/mcp/help.rs, _tools/helpbundle.py]
 depends_on: [inbox-help, feat-workbench, tech-ui, tech-transport, tech-operations, wip-kb]
 ---

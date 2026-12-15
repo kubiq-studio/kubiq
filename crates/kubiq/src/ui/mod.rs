@@ -39,6 +39,7 @@ pub mod help;
 pub mod help_target;
 pub mod hidden_agents_menu;
 pub mod ident;
+pub mod item;
 pub mod kb;
 pub mod kit;
 pub mod logs;

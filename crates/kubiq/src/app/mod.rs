@@ -1442,6 +1442,10 @@ pub struct AppState {
     /// The mission full view's WBS canvas, which is a board like the other two and scrolls like
     /// one.
     pub mission_scroll: ScrollHandle,
+    /// The facet each item tab is on, when it is not its node's default (`ext::facet`). Kept
+    /// beside the tab rather than in its key, so a subtab press does not re-key the panel; the
+    /// saved layout writes it with the key.
+    pub item_facets: HashMap<crate::state::item::ItemKey, crate::state::item::FacetId>,
     /// Where the keyboard rests when it is on the tree rather than in the filter above it. The two
     /// are separate focuses on purpose: the field owns every key a field owns — Backspace first of
     /// all — and the tree's own keys, removal included, are only live once the tree holds focus.

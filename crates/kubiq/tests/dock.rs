@@ -8,7 +8,7 @@
 use kubiq::state::RailMode;
 use kubiq::state::dock::{ChatId, PanelKind, Region, Visibility};
 use kubiq::ui::dock::{
-    chat_from_payload, chat_payload, file_from_payload, file_payload, pane_from_payload,
+    chat_from_payload, chat_payload, file_payload, key_from_payload, pane_from_payload,
     pane_payload,
 };
 use kubiq_proto::ids::PaneId;
@@ -22,13 +22,13 @@ fn every_kind() -> Vec<PanelKind> {
         PanelKind::Explorer,
         PanelKind::Chat(ChatId::generate()),
         PanelKind::Centre,
-        PanelKind::File("crates/kubiq/src/app.rs".to_string()),
+        PanelKind::item("crates/kubiq/src/app.rs".to_string()),
         PanelKind::GitRefs,
         PanelKind::GitChanges,
         PanelKind::GitHistory,
         PanelKind::GitDiff,
         PanelKind::KbExplorer,
-        PanelKind::Kb("kb:01J0:notes.md".to_string()),
+        PanelKind::item("kb:01J0:notes.md".to_string()),
         PanelKind::DbExplorer,
         PanelKind::DbTable("db:01J0::main:person".to_string()),
         PanelKind::DbSql("dbsql:01J0".to_string()),
@@ -92,8 +92,8 @@ fn a_free_panel_takes_any_region() {
 fn a_centre_panel_takes_only_the_centre() {
     for kind in [
         PanelKind::Centre,
-        PanelKind::File("justfile".to_string()),
-        PanelKind::Kb("kb:01J0:notes.md".to_string()),
+        PanelKind::item("justfile".to_string()),
+        PanelKind::item("kb:01J0:notes.md".to_string()),
         PanelKind::DbTable("db:01J0::main:person".to_string()),
         PanelKind::DbSql("dbsql:01J0".to_string()),
     ] {
@@ -108,8 +108,8 @@ fn a_centre_panel_takes_only_the_centre() {
 /// tabs on one path, so a bare path could not tell them apart. Nothing else answers a key.
 #[test]
 fn a_file_panel_names_the_tab_it_draws() {
-    let file = PanelKind::File("crates/kubiq/src/app.rs".to_string());
-    let diff = PanelKind::File("diff:head:crates/kubiq/src/app.rs".to_string());
+    let file = PanelKind::item("crates/kubiq/src/app.rs".to_string());
+    let diff = PanelKind::item("diff:head:crates/kubiq/src/app.rs".to_string());
 
     assert_eq!(file.tab_key(), Some("crates/kubiq/src/app.rs"));
     assert_eq!(diff.tab_key(), Some("diff:head:crates/kubiq/src/app.rs"));
@@ -119,7 +119,7 @@ fn a_file_panel_names_the_tab_it_draws() {
     for kind in every_kind() {
         assert_eq!(
             kind.tab_key().is_some(),
-            matches!(kind, PanelKind::File(_)),
+            matches!(kind, PanelKind::Item(_)),
             "{kind:?}"
         );
     }
@@ -163,7 +163,7 @@ fn the_names_a_saved_layout_is_keyed_by_are_fixed() {
     assert_eq!(PanelKind::Explorer.name(), "kubiq.explorer");
     assert_eq!(PanelKind::Chat(ChatId::generate()).name(), "kubiq.chat");
     assert_eq!(PanelKind::Centre.name(), "kubiq.centre");
-    assert_eq!(PanelKind::File("justfile".to_string()).name(), "kubiq.file");
+    assert_eq!(PanelKind::item("justfile".to_string()).name(), "kubiq.item");
     assert_eq!(PanelKind::GitRefs.name(), "kubiq.git.refs");
     assert_eq!(PanelKind::GitChanges.name(), "kubiq.git.changes");
     assert_eq!(PanelKind::GitHistory.name(), "kubiq.git.history");
@@ -175,11 +175,11 @@ fn the_names_a_saved_layout_is_keyed_by_are_fixed() {
     assert_eq!(PanelKind::KbExplorer.name(), "kubiq.kb.explorer");
     assert_eq!(PanelKind::KbExplorer.home(), Region::Left);
     assert_eq!(
-        PanelKind::Kb("kb:01J0:notes.md".to_string()).name(),
-        "kubiq.kb.doc"
+        PanelKind::item("kb:01J0:notes.md".to_string()).name(),
+        "kubiq.item"
     );
     assert_eq!(
-        PanelKind::Kb("kb:01J0:notes.md".to_string()).home(),
+        PanelKind::item("kb:01J0:notes.md".to_string()).home(),
         Region::Centre
     );
     assert_eq!(PanelKind::DbExplorer.name(), "kubiq.db.explorer");
@@ -265,8 +265,8 @@ fn the_board_s_task_and_the_agents_list_belong_to_their_modes() {
 /// also why a saved layout cannot rebuild one from its name.
 #[test]
 fn a_file_panel_s_name_is_the_same_for_every_file() {
-    let one = PanelKind::File("justfile".to_string());
-    let two = PanelKind::File("diff:index:crates/kubiq/src/app.rs".to_string());
+    let one = PanelKind::item("justfile".to_string());
+    let two = PanelKind::item("diff:index:crates/kubiq/src/app.rs".to_string());
     assert_eq!(one.name(), two.name());
     assert_eq!(PanelKind::from_name("kubiq.file"), None);
 }
@@ -280,8 +280,7 @@ fn every_name_but_a_terminal_a_file_and_a_chat_rebuilds() {
     for kind in every_kind() {
         match kind {
             PanelKind::Terminal(_)
-            | PanelKind::File(_)
-            | PanelKind::Kb(_)
+            | PanelKind::Item(_)
             | PanelKind::DbTable(_)
             | PanelKind::DbSql(_)
             | PanelKind::Chat(_) => {
@@ -581,7 +580,7 @@ fn the_centre_steps_aside_for_the_open_files_and_comes_back() {
         ..ide
     };
     assert!(!PanelKind::Centre.is_drawn(with_file));
-    assert!(PanelKind::File("justfile".to_string()).is_drawn(with_file));
+    assert!(PanelKind::item("justfile".to_string()).is_drawn(with_file));
 
     // The last tab closes and the centre is back, without having been rebuilt.
     assert!(PanelKind::Centre.is_drawn(ide));
@@ -595,7 +594,7 @@ fn the_centre_steps_aside_for_the_open_files_and_comes_back() {
         ..nothing()
     };
     assert!(PanelKind::Centre.is_drawn(agents));
-    assert!(!PanelKind::File("justfile".to_string()).is_drawn(agents));
+    assert!(!PanelKind::item("justfile".to_string()).is_drawn(agents));
 }
 
 /// A file panel whose tab has been closed is hidden rather than drawn — and one belonging to a
@@ -610,7 +609,7 @@ fn a_file_panel_is_drawn_only_while_its_tab_is_open() {
         any_file_open: true,
         ..nothing()
     };
-    assert!(!PanelKind::File("justfile".to_string()).is_drawn(other_tabs_open));
+    assert!(!PanelKind::item("justfile".to_string()).is_drawn(other_tabs_open));
     // And the centre stays aside, because the project on screen still has files open.
     assert!(!PanelKind::Centre.is_drawn(other_tabs_open));
 }
@@ -635,11 +634,8 @@ fn a_file_panel_s_payload_is_the_tab_and_nothing_else() {
         serde_json::json!({ "key": "diff:head:crates/kubiq/src/app.rs" })
     );
 
-    let kind = file_from_payload(&payload).expect("rebuilds");
-    assert_eq!(
-        kind,
-        PanelKind::File("diff:head:crates/kubiq/src/app.rs".to_string())
-    );
+    let key = key_from_payload(&payload).expect("rebuilds");
+    assert_eq!(key, "diff:head:crates/kubiq/src/app.rs");
 }
 
 /// A payload from a build that wrote something else. A key is the whole payload, so a payload
@@ -651,20 +647,20 @@ fn a_file_panel_s_payload_is_the_tab_and_nothing_else() {
 #[test]
 fn a_payload_this_build_cannot_read_whole_is_not_half_read() {
     assert_eq!(
-        file_from_payload(&serde_json::json!({ "key": "justfile" })).expect("rebuilds"),
-        PanelKind::File("justfile".to_string())
+        key_from_payload(&serde_json::json!({ "key": "justfile" })).expect("rebuilds"),
+        "justfile"
     );
 
     assert_eq!(
-        file_from_payload(&serde_json::json!({ "key": "justfile", "layout": "source" }))
+        key_from_payload(&serde_json::json!({ "key": "justfile", "layout": "source" }))
             .expect("rebuilds"),
-        PanelKind::File("justfile".to_string()),
+        "justfile",
         "a pre-T-202 layout field is ignored, not a reason to drop the tab"
     );
 
-    assert_eq!(file_from_payload(&serde_json::json!({})), None);
+    assert_eq!(key_from_payload(&serde_json::json!({})), None);
     assert_eq!(
-        file_from_payload(&serde_json::json!({ "layout": "source" })),
+        key_from_payload(&serde_json::json!({ "layout": "source" })),
         None
     );
 }

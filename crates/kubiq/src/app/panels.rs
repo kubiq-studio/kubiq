@@ -37,8 +37,10 @@ impl AppState {
     /// it is the one pin that is written down; a terminal or a chat tab's is `pinned_tabs`.
     pub fn tab_pinned(&self, kind: &PanelKind, cx: &App) -> bool {
         match kind {
-            PanelKind::File(key) => self.file(key, cx).is_some_and(|file| file.pinned),
-            PanelKind::Kb(key) => self.kb_doc(key, cx).is_some_and(|doc| doc.pinned),
+            PanelKind::Item(item) if !item.is_doc() => {
+                self.file(&item.tab, cx).is_some_and(|file| file.pinned)
+            }
+            PanelKind::Item(item) => self.kb_doc(&item.tab, cx).is_some_and(|doc| doc.pinned),
             _ => self.pinned_tabs.contains(kind),
         }
     }
@@ -58,30 +60,50 @@ impl AppState {
         }
     }
 
+    /// Put an item tab on one of its facets, a press on its subtab row (`ui::item`). The node's
+    /// default facet is not written down: the map holds only a choice away from it.
+    pub fn set_item_facet(
+        &mut self,
+        item: crate::state::item::ItemKey,
+        facet: crate::state::item::FacetId,
+        cx: &mut Context<Self>,
+    ) {
+        let node = item.describe(self.project(cx));
+        match crate::ext::facet::for_node(&node).first() {
+            Some(first) if first.id == facet => {
+                self.item_facets.remove(&item);
+            }
+            _ => {
+                self.item_facets.insert(item, facet);
+            }
+        }
+        cx.notify();
+    }
+
     /// Flip whether a tab is pinned, the rename menu's Pin/Unpin row.
     pub fn toggle_tab_pin(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
         match &kind {
-            PanelKind::File(key) => {
+            PanelKind::Item(item) if !item.is_doc() => {
                 let Some(project) = self.project(cx) else {
                     return;
                 };
                 let Some(open) = self.projects.get_mut(&project) else {
                     return;
                 };
-                let Some(file) = open.editor.find_key_mut(key) else {
+                let Some(file) = open.editor.find_key_mut(&item.tab) else {
                     return;
                 };
                 file.pinned = !file.pinned;
                 self.remember(project, cx);
             }
-            PanelKind::Kb(key) => {
+            PanelKind::Item(item) => {
                 let Some(project) = self.project(cx) else {
                     return;
                 };
                 let Some(open) = self.projects.get_mut(&project) else {
                     return;
                 };
-                let Some(doc) = open.kb.doc_mut(key) else {
+                let Some(doc) = open.kb.doc_mut(&item.tab) else {
                     return;
                 };
                 doc.pinned = !doc.pinned;
@@ -402,7 +424,7 @@ impl AppState {
             }
         }
         for key in wanted {
-            let kind = PanelKind::File(key);
+            let kind = PanelKind::item(key);
             if !self.panels.contains_key(&kind) {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
@@ -424,7 +446,7 @@ impl AppState {
             }
         }
         for key in docs {
-            let kind = PanelKind::Kb(key);
+            let kind = PanelKind::item(key);
             if !self.panels.contains_key(&kind) {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }

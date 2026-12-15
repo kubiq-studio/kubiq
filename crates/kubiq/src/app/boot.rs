@@ -2207,6 +2207,7 @@ impl AppState {
             explorer_scroll: ScrollHandle::new(),
             teamsim_scroll: ScrollHandle::new(),
             mission_scroll: ScrollHandle::new(),
+            item_facets: HashMap::new(),
             nav: History::default(),
             nav_settling: false,
             bookmark_marks: HashMap::new(),

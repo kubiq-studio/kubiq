@@ -48,10 +48,11 @@ use crate::state::RailMode;
 use crate::state::dock::{ChatId, PanelKind, Region};
 use crate::state::editor::ViewLayout;
 use crate::state::git::{CHANGES_WIDTH, SIDEBAR_WIDTH};
+use crate::state::item::ItemKey;
 use crate::state::settings::TabClose;
 use crate::theme;
 use crate::ui::{
-    agents, board, browser, chat, db, editor, empty, explorer, git, help, kb, logs, mission,
+    agents, board, browser, chat, db, editor, empty, explorer, git, help, item, kb, logs, mission,
     outline, rail, references, search, terminal,
 };
 
@@ -330,31 +331,33 @@ impl WorkbenchPanel {
             },
             // A file's tab is the file's own report — its name, what it is looking at and whether
             // it is dirty — which is `ui/editor.rs`'s to say.
-            PanelKind::File(key) => match app.file(key, cx) {
-                Some(file) => {
-                    let explorer = app.explorer(cx);
-                    TabInfo {
-                        label: editor::label(file),
-                        title_colour: explorer
-                            .map(|explorer| editor::git_colour(file, explorer))
-                            .unwrap_or_else(theme::text_muted),
-                        dot_colour: did_save_or_dirty(file).then(|| editor::dirty_colour(file)),
-                        dot_pulse: false,
-                        dot_status: None,
-                        temporary: file.temporary,
-                        tooltip: None,
-                        bookmarks: app.bookmark_count(key, cx),
-                        pinned: file.pinned,
-                        icon: None,
+            PanelKind::Item(item @ ItemKey { tab: key }) if !item.is_doc() => {
+                match app.file(key, cx) {
+                    Some(file) => {
+                        let explorer = app.explorer(cx);
+                        TabInfo {
+                            label: editor::label(file),
+                            title_colour: explorer
+                                .map(|explorer| editor::git_colour(file, explorer))
+                                .unwrap_or_else(theme::text_muted),
+                            dot_colour: did_save_or_dirty(file).then(|| editor::dirty_colour(file)),
+                            dot_pulse: false,
+                            dot_status: None,
+                            temporary: file.temporary,
+                            tooltip: None,
+                            bookmarks: app.bookmark_count(key, cx),
+                            pinned: file.pinned,
+                            icon: None,
+                        }
                     }
+                    // The tab of a file this window no longer holds. It is hidden rather than drawn,
+                    // so this is the name it keeps its slot under.
+                    None => TabInfo {
+                        label: SharedString::from(crate::state::editor::from_tab_key(key).0),
+                        ..TabInfo::default()
+                    },
                 }
-                // The tab of a file this window no longer holds. It is hidden rather than drawn,
-                // so this is the name it keeps its slot under.
-                None => TabInfo {
-                    label: SharedString::from(crate::state::editor::from_tab_key(key).0),
-                    ..TabInfo::default()
-                },
-            },
+            }
             PanelKind::GitRefs => TabInfo {
                 label: "Branches".into(),
                 ..TabInfo::default()
@@ -378,7 +381,7 @@ impl WorkbenchPanel {
             // A document's tab is the document's own report, from the same two functions a file's
             // tab uses — it is the same `OpenFile`. There is no git colour: a source is not the
             // project, and the explorer has nothing to say about a path inside one.
-            PanelKind::Kb(key) => match app.kb_doc(key, cx) {
+            PanelKind::Item(ItemKey { tab: key }) => match app.kb_doc(key, cx) {
                 Some(doc) => TabInfo {
                     label: editor::label(doc),
                     title_colour: theme::text_muted(),
@@ -709,8 +712,14 @@ impl BasePanel for WorkbenchPanel {
                         TabClose::Hide => app.detach_pane(*pane_id, cx),
                     }
                 }
-                PanelKind::File(key) => app.closed_file_panel(key, cx),
-                PanelKind::Kb(key) => app.closed_kb_panel(key, cx),
+                PanelKind::Item(item) => {
+                    // A closed tab forgets the facet it was on: reopened, it starts on its default.
+                    app.item_facets.remove(item);
+                    match item.is_doc() {
+                        true => app.closed_kb_panel(&item.tab, cx),
+                        false => app.closed_file_panel(&item.tab, cx),
+                    }
+                }
                 PanelKind::DbTable(_)
                 | PanelKind::DbSql(_)
                 | PanelKind::DbRoles(_)
@@ -848,13 +857,13 @@ fn body(
             chat::render(app, crate::state::ChatHost::Tab(*id), window, cx).into_any_element()
         }
         PanelKind::Centre => drop_target(centre(app, window, cx), cx),
-        PanelKind::File(key) => drop_target(editor::render_file(app, key, window, cx), cx),
+        // Every item tab — a file or a document — draws its facets (`ui::item`).
+        PanelKind::Item(item) => drop_target(item::render(app, item, window, cx), cx),
         PanelKind::GitRefs => git::refs::render(app, window, cx).into_any_element(),
         PanelKind::GitChanges => git::changes::render(app, window, cx).into_any_element(),
         PanelKind::GitHistory => git::history::render(app, window, cx).into_any_element(),
         PanelKind::GitDiff => git::diff::render(app, cx).into_any_element(),
         PanelKind::KbExplorer => kb::render(app, cx),
-        PanelKind::Kb(key) => drop_target(kb::render_doc(app, key, window, cx), cx),
         PanelKind::DbExplorer => db::explorer::render(app, cx),
         PanelKind::DbTable(key) => db::table::render(app, key, window, cx),
         PanelKind::DbSql(key) => db::sql::render(app, key, cx),
@@ -1607,8 +1616,8 @@ fn rebuild(
 
 /// One saved leaf as the kind it names.
 ///
-/// Every panel but a file is its name and nothing else. A file's name is the same for all of them,
-/// so it is the payload beside it that says which tab it is — and *only* which tab: the view mode
+/// Every panel but a keyed one is its name and nothing else. An item tab's name is the same for
+/// all of them, so it is the payload beside it that says which tab it is — and *only* which tab: the view mode
 /// the tab was left in is not in the payload and never rides a saved arrangement, because a
 /// per-document view mode is memory-only (T-202). See [`file_payload`].
 fn leaf(state: &PanelState) -> Option<PanelKind> {
@@ -1648,11 +1657,13 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
         let PanelInfo::Panel(payload) = &state.info else {
             return None;
         };
-        let key = file_from_payload(payload)?.tab_key()?.to_string();
+        let key = key_from_payload(payload)?;
         return crate::ext::panel::spec(&key).map(|_| PanelKind::Extension(key));
     }
-    let is_file = name == PanelKind::File(String::new()).name();
-    let is_doc = name == PanelKind::Kb(String::new()).name();
+    // An item tab, and the two names a layout from before the item tab wrote a file tab and a
+    // document tab under: the key alone says which store holds the buffer (`state::item`).
+    let is_item =
+        name == PanelKind::ITEM || name == PanelKind::LEGACY_FILE || name == PanelKind::LEGACY_DOC;
     // The two database tabs write the same payload under names of their own, and rebuild from the
     // key alone: a restored table re-queries its first page, a restored SQL tab gets its text back
     // from `ViewPrefs::db_sql_drafts`.
@@ -1666,8 +1677,7 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     // A plan tab keeps its place through a mode or project switch. After a restart its plan is
     // gone, and the panel stays hidden like any database tab without its state.
     let is_plan = name == PanelKind::DB_PLAN;
-    if !is_file
-        && !is_doc
+    if !is_item
         && !is_table
         && !is_sql
         && !is_board
@@ -1684,10 +1694,10 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
         // it as.
         return None;
     };
-    let kind = file_from_payload(payload)?;
-    // A knowledge-base document writes the same payload under its own panel name, so what the
-    // key rebuilds into is the name's answer rather than the payload's.
-    let key = || kind.tab_key().map(str::to_string);
+    // Every keyed tab writes the same payload under a name of its own, so what the key rebuilds
+    // into is the name's answer rather than the payload's.
+    let saved = key_from_payload(payload)?;
+    let key = || Some(saved.clone());
     if is_roles {
         return Some(PanelKind::DbRoles(key()?));
     }
@@ -1703,12 +1713,11 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     if is_settings {
         return Some(PanelKind::DbSettings(key()?));
     }
-    match (is_doc, is_table, is_sql, is_board) {
-        (true, ..) => Some(PanelKind::Kb(key()?)),
-        (_, true, ..) => Some(PanelKind::DbTable(key()?)),
-        (_, _, true, _) => Some(PanelKind::DbSql(key()?)),
-        (_, _, _, true) => Some(PanelKind::Board(key()?)),
-        _ => Some(kind),
+    match (is_table, is_sql, is_board) {
+        (true, ..) => Some(PanelKind::DbTable(key()?)),
+        (_, true, _) => Some(PanelKind::DbSql(key()?)),
+        (_, _, true) => Some(PanelKind::Board(key()?)),
+        _ => Some(PanelKind::item(saved)),
     }
 }
 
@@ -1768,13 +1777,13 @@ pub fn mission_from_payload(payload: &serde_json::Value) -> Option<PanelKind> {
     Some(PanelKind::Mission(task_id))
 }
 
-/// The same payload read back. A payload with no key names no tab and rebuilds to nothing.
+/// The tab key a keyed panel's payload names. A payload with no key names no tab and rebuilds to
+/// nothing.
 ///
 /// A `layout` field from a build before T-202 is ignored rather than honoured: the tab opens in
 /// whatever the default says, which is the whole point of the ruling.
-pub fn file_from_payload(payload: &serde_json::Value) -> Option<PanelKind> {
-    let key = payload.get("key")?.as_str()?.to_string();
-    Some(PanelKind::File(key))
+pub fn key_from_payload(payload: &serde_json::Value) -> Option<String> {
+    Some(payload.get("key")?.as_str()?.to_string())
 }
 
 #[cfg(test)]
@@ -1801,6 +1810,26 @@ mod tests {
             "ubiq.file",
             serde_json::json!({ "panel": { "key": "a.rs" } }),
         );
-        assert_eq!(leaf(&file), Some(PanelKind::File("a.rs".to_string())));
+        assert_eq!(leaf(&file), Some(PanelKind::item("a.rs".to_string())));
+    }
+
+    /// A file tab and a document tab saved before the item tab both restore as an item, and an
+    /// item restores as itself.
+    #[test]
+    fn a_pre_item_file_and_document_restore_as_items() {
+        let file = serde_json::json!({ "panel": { "key": "a.rs" } });
+        let doc = serde_json::json!({ "panel": { "key": "kb:01J0:notes.md" } });
+        assert_eq!(
+            leaf(&saved("kubiq.file", file.clone())),
+            Some(PanelKind::item("a.rs"))
+        );
+        assert_eq!(
+            leaf(&saved("kubiq.kb.doc", doc)),
+            Some(PanelKind::item("kb:01J0:notes.md"))
+        );
+        assert_eq!(
+            leaf(&saved(PanelKind::ITEM, file)),
+            Some(PanelKind::item("a.rs"))
+        );
     }
 }
