@@ -284,8 +284,8 @@ impl PanelKind {
     /// the payload.
     pub const EXTENSION: &'static str = "kubiq.ext";
 
-    /// The name every item tab answers, on [`Self::DB_TABLE`]'s terms: the tab key and the facet
-    /// travel in the payload.
+    /// The name every item tab answers, on [`Self::DB_TABLE`]'s terms: the tab key travels in the
+    /// payload. The active facet does not.
     pub const ITEM: &'static str = "kubiq.item";
 
     /// What a saved layout from before the item tab named a file tab and a document tab. Both

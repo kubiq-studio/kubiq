@@ -784,6 +784,9 @@ pub struct AppState {
     /// Every area of the workbench is a panel in it, and nothing outside it decides where anything
     /// sits.
     dock: Entity<DockArea>,
+    /// What each strip's hidden-unsaved mark lists, shared with the dock's skin
+    /// ([`Self::settle_hidden_marks`] writes it).
+    hidden_marks: crate::ui::dock::skin::HiddenMarks,
     /// One panel per kind, so a panel is looked up rather than rebuilt. A terminal's key carries
     /// its pane id, which is what makes "the panel for this pane" a map read.
     panels: HashMap<PanelKind, Entity<WorkbenchPanel>>,

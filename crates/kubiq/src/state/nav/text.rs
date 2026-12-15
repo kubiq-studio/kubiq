@@ -150,8 +150,12 @@ pub fn parse_link(text: &str, current: Option<ProjectId>) -> Result<Destination,
         Some(cut) => (&rest[..cut], Some(&rest[cut + 1..])),
         None => (rest, None),
     };
-    // A literal `?` is the query mark: one inside a path is written `%3F`.
-    let (head, query) = match head.find('?') {
+    // The last `?` followed by `lens=` is the query mark. Any other `?` stays part of the path, as
+    // it did before links had a query. The printer writes a `?` inside a path as `%3F`.
+    let (head, query) = match head
+        .rfind('?')
+        .filter(|cut| head[cut + 1..].starts_with(LENS_KEY))
+    {
         Some(cut) => (&head[..cut], Some(&head[cut + 1..])),
         None => (head, None),
     };

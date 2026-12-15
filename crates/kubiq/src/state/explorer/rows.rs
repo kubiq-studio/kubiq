@@ -34,6 +34,7 @@ impl ExplorerState {
             git_known: false,
             git_generation: 0,
             git_repos: HashMap::new(),
+            leaves: None,
         }
     }
 
@@ -110,24 +111,40 @@ impl ExplorerState {
     }
 
     /// What the panel draws. An empty filter walks only open folders. A non-empty one borrows the
-    /// last background result, and never clones or walks the cache on the frame.
+    /// last background result, and never walks the cache on the frame. The lens's leaf filter
+    /// applies to both.
     pub fn drawn_rows(&self, filter: &str) -> std::borrow::Cow<'_, [Row]> {
         if filter.trim().is_empty() {
-            return std::borrow::Cow::Owned(self.rows(""));
+            return std::borrow::Cow::Owned(self.leaf_rows(self.rows("")));
         }
-        match self.hits_ref(filter) {
-            Some(rows) => std::borrow::Cow::Borrowed(rows),
-            None => std::borrow::Cow::Borrowed(&[]),
+        match (self.hits_ref(filter), &self.leaves) {
+            (Some(rows), None) => std::borrow::Cow::Borrowed(rows),
+            (Some(rows), Some(leaves)) => std::borrow::Cow::Owned(
+                rows.iter()
+                    .filter(|row| leaves.keep(row))
+                    .cloned()
+                    .collect(),
+            ),
+            (None, _) => std::borrow::Cow::Borrowed(&[]),
         }
     }
 
     /// What the keyboard walks. Hits when they match the filter; a fresh walk otherwise, so
-    /// `tests/explorer.rs` can press keys without a background job.
+    /// `tests/explorer.rs` can press keys without a background job. The lens's leaf filter
+    /// applies, as it does to [`Self::drawn_rows`].
     pub(super) fn visible_rows(&self, filter: &str) -> Vec<Row> {
         if filter.trim().is_empty() {
-            return self.rows("");
+            return self.leaf_rows(self.rows(""));
         }
-        self.hits_for(filter).unwrap_or_else(|| self.rows(filter))
+        self.leaf_rows(self.hits_for(filter).unwrap_or_else(|| self.rows(filter)))
+    }
+
+    /// The rows the lens's leaf filter passes.
+    fn leaf_rows(&self, mut rows: Vec<Row>) -> Vec<Row> {
+        if let Some(leaves) = &self.leaves {
+            rows.retain(|row| leaves.keep(row));
+        }
+        rows
     }
 
     /// Where the cursor lands when the row it was on has gone: the first row that is not the

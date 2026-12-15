@@ -228,10 +228,38 @@ fn a_file_is_a_node_address_with_a_preferred_lens() {
         },
     );
     assert_eq!(Destination::from_str(&odd.to_string()).ok(), Some(odd));
+    // A raw `?` that does not start `lens=` stays part of the path, as before links had a query.
+    let raw = |text: String| Destination::from_str(&text).ok().map(|d| (d.view, d.lens));
+    assert_eq!(
+        raw(format!("kubiq://{id}/files/a.rs?mode=ide")),
+        Some((
+            View::Ide {
+                key: "a.rs?mode=ide".into()
+            },
+            None
+        ))
+    );
+    assert_eq!(
+        raw(format!("kubiq://{id}/ide/what?.md#L2")),
+        Some((
+            View::Ide {
+                key: "what?.md".into()
+            },
+            Some("ide".into())
+        ))
+    );
+    assert_eq!(
+        raw(format!("kubiq://{id}/files/what?.md?lens=kb")),
+        Some((
+            View::Ide {
+                key: "what?.md".into()
+            },
+            Some("kb".into())
+        ))
+    );
     for text in [
         format!("kubiq://{id}/files"),
         format!("kubiq://{id}/files/a.rs?lens="),
-        format!("kubiq://{id}/files/a.rs?mode=ide"),
         format!("kubiq://{id}/files/a.rs?lens=IDE"),
     ] {
         assert!(Destination::from_str(&text).is_err(), "{text} parsed");

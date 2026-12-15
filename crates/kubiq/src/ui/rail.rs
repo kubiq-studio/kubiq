@@ -219,7 +219,12 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             // files are reached at all.
             furniture: Some(|app| app.queue_furniture(PanelKind::Explorer)),
             side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
-            on_enter: None,
+            // The IDE admits the database tabs, and a restored one waits for the connections.
+            on_enter: Some(|app, cx| {
+                if app.mode_enabled(RailMode::DB, cx) {
+                    app.ask_db_connections_on_arrival(cx);
+                }
+            }),
             lens: Some(lens::ide()),
         },
     );
@@ -774,7 +779,7 @@ mod lens {
                 NodeKind::Collection,
                 NodeKind::QueryFile,
             ],
-            leaves: |path, is_dir, _| is_dir || path.ends_with(".sql"),
+            leaves: |path, is_dir, _| is_dir || crate::state::item::is_query_path(path),
         }
     }
 
@@ -806,6 +811,15 @@ mod lens {
             assert!(!kb_leaf("docs/kb/a.rs", false, &folders));
             assert!(!kb_leaf("docs/other.md", false, &folders));
             assert!(!kb_leaf("src", true, &folders));
+        }
+
+        #[test]
+        fn the_db_lens_draws_query_files_in_any_letter_case() {
+            let leaves = super::db().leaves;
+            assert!(leaves("q/a.sql", false, &[]));
+            assert!(leaves("q/B.SQL", false, &[]));
+            assert!(leaves("q", true, &[]));
+            assert!(!leaves("q/a.rs", false, &[]));
         }
     }
 }

@@ -815,9 +815,10 @@ window span is one a window in the project span can follow. The fragment is `L42
 `L42-58`, `v=x,y,scale`, `n=key` or a heading slug. `%`, `#`, `?`, space and the control bytes are
 escaped and UTF-8 passes through raw, so a link stays readable. **A project file is a node
 address**, `files/<path>` (`inbox-unified-explorer` §8.1). An optional `?lens=<slug>` before the
-fragment names the lens to prefer, by its rail slug (`Destination::lens`). Any other query is no
-link. `ide/<path>` is an alias of `files/<path>?lens=ide`, and the printer writes that pair as
-`ide/`, so old links and bookmarks still work. **The project is written as its id
+fragment names the lens to prefer, by its rail slug (`Destination::lens`). Only the last `?` that
+starts `lens=` is the query mark. Any other raw `?` stays part of the path, as it did before links
+had a query. A `lens=` with a bad slug is no link. `ide/<path>` is an alias of
+`files/<path>?lens=ide`, and the printer writes that pair as `ide/`, so old links and bookmarks still work. **The project is written as its id
 and drawn as its name**: a name is not stable and a bookmark from three weeks ago needs one that
 is. **Parsing is total** — a string that does not parse is not a link, and nothing at all happens.
 `Copy link` is on the explorer's row menu and on a file tab's menu.
@@ -2503,11 +2504,18 @@ written by `note_active_panel()`). `PanelKind::is_drawn()` asks the lens filter 
 admits it. In a lens the centre page steps aside for the open tabs the lens admits, and for no
 others. A full mode draws no lens-governed panel. The arrangements KB and DB saved before the merge
 are read once, by `adopt_legacy_lens_tabs()`: their tabs are queued into the shared arrangement
-(`dock::kinds_in` lists a blob's panels), and the two entries are removed.
+(`dock::kinds_in` lists a blob's panels), and the two entries are removed. An admin page saved there
+under its old name opens its admin tab on that page (`dock::admin_pages_in`), as in a restored
+layout. With two pages of one connection, the page its group displayed wins, and otherwise the
+first.
 
-**A hidden tab with unsaved changes stays visible as a mark** (§5.2). `TabInfo::dirty` says a file or
-a document tab holds unsaved changes. The skin counts a group's hidden dirty tabs and draws one
-`● N` mark at the right of its strip, in the warning colour. A press hands the tabs across the
+**A hidden tab with unsaved changes stays visible as a mark** (§5.2). `AppState::tab_dirty()` says a
+tab holds changes a close would lose: a file or a document with unsaved edits, or a table, object
+or admin tab with a pending batch. `AppState::settle_hidden_marks()` runs after the visibility pass
+and writes, per tab group, the hidden dirty tabs its strip lists (`skin::HiddenMarks`, shared with
+the skin). A group with no tab on screen is not drawn, so its hidden dirty tabs go on the first
+drawn group: the centre's first, else the first in any region (`dock::groups`). The skin draws one
+`● N` mark at the right of the strip, in the warning colour. A press hands the tabs across the
 `HiddenTabsRun` seam to `AppState::open_hidden_tabs()`, and `ui::tab_menu::hidden_overlay` lists
 them by path. A pick calls `open_in_home_lens()`: `home_lens()` chooses the enabled lens whose
 `home_for` names the tab's node kind, else the first enabled lens that admits the tab, else All
@@ -2520,15 +2528,22 @@ alone, as its panel did before: `ui::explorer::render`, `ui::kb::render` or
 `ui::db::explorer::render`. Several draw one above the other, each under a heading that folds it
 (`WorkbenchState::folded_roots`, `AppState::toggle_root_fold`). The tab is titled for what it shows
 (`ui::explorer::title`). The All lens asks for the knowledge base's sources and the databases'
-connections on arrival, as their own lenses do. `KbExplorer` and `DbExplorer` are gone. A layout
-that names `kubiq.kb.explorer` or `kubiq.db.explorer` restores the one explorer.
+connections on arrival, as their own lenses do. The IDE asks for the connections too, because it
+admits the database tabs and a restored one waits for them. Entering a project runs its mode's
+`on_enter` as a mode switch does, so a project that opens in a lens asks for what that lens lists.
+Each ask is sent only while the host has not answered (`loaded`). `KbExplorer` and `DbExplorer`
+are gone. A layout that names `kubiq.kb.explorer` or `kubiq.db.explorer` restores the one explorer.
 
 **A lens filters the project files with its leaf rule** (§5.3). `LensSpec::leaves` takes a row's
 project-relative path, whether it is a folder, and the KB folder sources inside the project
-(`ui::explorer::kb_folders`). The DB lens draws folders and `.sql` files. The KB lens draws its
-in-project KB folders, the folders above them and the documents in them. It draws the project
-files section only when the project holds such a folder. The IDE and All lenses draw every file.
-The filter applies when the rows draw, so the keyboard still walks the rows it hides.
+(`ui::explorer::kb_folders`, which reads `\` as `/` on both sides). The DB lens draws folders and
+`.sql` files in any letter case (`state::item::is_query_path`, which `ItemKey::is_query_file` also
+asks). The KB lens draws its in-project KB folders, the folders above them and the documents in
+them. It draws the project files section only when the project holds such a folder. The IDE and
+All lenses draw every file. `AppState::settle_explorer_leaves()` gives the tree the filter of the
+lens on screen each frame (`ExplorerState::leaves`), and `drawn_rows()` and the keyboard's
+`visible_rows()` both apply it. So the rows drawn, the rows the arrows walk and the index a scroll
+is told are one list.
 
 **A link and Reveal in Explorer choose a file's lens by one rule** (§8.2).
 `AppState::lens_for_file()` takes the path, whether it is a folder, and the link's `?lens=`. The
@@ -2536,6 +2551,9 @@ first enabled lens that shows the node wins: the named lens, the current lens, t
 node kind (`Folder`, `File`, or `QueryFile` and then `File`), then All. From a full mode the current
 lens is skipped. A lens shows a file when it draws the project files root, its leaf rule passes the
 path, and it admits the file's tab. `navigate()` asks it for `View::Ide` and `View::Explorer`.
+`select_file()` and `select_file_temporary()` ask it too while a lens is on screen, so a file never
+opens as a hidden tab. The KB lens draws project documents it does not admit, so a click on one
+moves to the lens the rule chooses, normally the IDE.
 Reveal in Explorer on a file tab is an explorer link, so it lands the same way, and
 `reveal_explorer()` unfolds the project files section. Reveal on a knowledge-base tab keeps the
 current lens when that lens draws the KB root and admits the tab, and moves to KB otherwise.

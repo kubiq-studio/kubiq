@@ -153,6 +153,11 @@ impl WorkbenchPanel {
         changed
     }
 
+    /// Whether the panel is drawn, as [`Self::set_visible`] last said.
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
     /// Tell a terminal panel which emulator handle is its keyboard — see [`Self::terminal_focus`].
     pub fn set_terminal_focus(&mut self, handle: Option<FocusHandle>) {
         self.terminal_focus = handle;
@@ -351,7 +356,6 @@ impl WorkbenchPanel {
                             bookmarks: app.bookmark_count(key, cx),
                             pinned: file.pinned,
                             icon: None,
-                            dirty: file.dirty(),
                         }
                     }
                     // The tab of a file this window no longer holds. It is hidden rather than drawn,
@@ -388,7 +392,6 @@ impl WorkbenchPanel {
                     dot_colour: did_save_or_dirty(doc).then(|| editor::dirty_colour(doc)),
                     tooltip: Some(SharedString::from(doc.path.clone())),
                     pinned: doc.pinned,
-                    dirty: doc.dirty(),
                     ..TabInfo::default()
                 },
                 // The tab of a document this window no longer holds, keeping its slot.
@@ -537,9 +540,6 @@ pub struct TabInfo {
     pub pinned: bool,
     /// A glyph drawn before the label. `None` for every kind but the browser's.
     pub icon: Option<gpui_component::IconName>,
-    /// The tab holds changes not yet written. Read for a hidden tab, which draws no dot of its
-    /// own: its group's strip counts it in the hidden-unsaved mark.
-    pub dirty: bool,
 }
 
 impl Default for TabInfo {
@@ -555,7 +555,6 @@ impl Default for TabInfo {
             bookmarks: 0,
             pinned: false,
             icon: None,
-            dirty: false,
         }
     }
 }
@@ -1342,6 +1341,27 @@ pub fn displayed(dock: &Entity<DockArea>, cx: &App) -> Vec<PanelId> {
     shown
 }
 
+/// Every tab group in the arrangement, with its region and its panels in tab order. The centre's
+/// groups come first, then the left, right and bottom regions'.
+pub fn groups(
+    dock: &Entity<DockArea>,
+    cx: &App,
+) -> Vec<(Region, gpui_component::dock::NodeId, Vec<PanelId>)> {
+    let dock = dock.read(cx);
+    let mut out = Vec::new();
+    for region in [Region::Centre, Region::Left, Region::Right, Region::Bottom] {
+        let Some(tree) = dock.layout(placement_of(region)) else {
+            continue;
+        };
+        tree.root().walk(&mut |node| {
+            if let PaneRef::Tabs { panels, .. } = node.kind() {
+                out.push((region, node.id(), panels.to_vec()));
+            }
+        });
+    }
+    out
+}
+
 /// Make each panel in `shown` the one its group displays again, leaving the strip's order alone.
 /// The same reinsert-at-the-same-index move [`reveal`] uses.
 pub fn reselect(dock: &Entity<DockArea>, shown: &[PanelId], window: &mut Window, cx: &mut App) {
@@ -1756,31 +1776,48 @@ fn admin_kind(saved: &str) -> Option<PanelKind> {
 
 /// The admin pages a saved arrangement names under the names from before the admin tab, each with
 /// its admin tab's key. The window opens a restored admin tab on its page.
+///
+/// One page per admin tab. Where the arrangement names several pages of one connection, the page
+/// its group displayed wins, and otherwise the first in tree order.
 pub fn admin_pages_in(saved: &serde_json::Value) -> Vec<(String, crate::state::db::AdminPage)> {
-    fn walk(state: &PanelState, out: &mut Vec<(String, crate::state::db::AdminPage)>) {
+    type Found = Vec<(String, crate::state::db::AdminPage, bool)>;
+    fn walk(state: &PanelState, displayed: bool, out: &mut Found) {
         let name = crate::ext::current_prefix(&state.panel_name);
         if let PanelInfo::Panel(payload) = &state.info
             && legacy_admin(&name)
             && let Some((conn, page)) = key_from_payload(payload)
                 .and_then(|key| crate::state::db::AdminPage::from_key(&key))
         {
-            out.push((crate::state::db::db_admin_key(conn), page));
+            out.push((crate::state::db::db_admin_key(conn), page, displayed));
         }
-        for child in &state.children {
-            walk(child, out);
+        let shown = match state.info {
+            PanelInfo::Tabs { active_index } => Some(active_index),
+            _ => None,
+        };
+        for (ix, child) in state.children.iter().enumerate() {
+            walk(child, shown == Some(ix), out);
         }
     }
     let Ok(state) = serde_json::from_value::<gpui_component::dock::DockAreaState>(saved.clone())
     else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    walk(&state.center, &mut out);
+    let mut found = Vec::new();
+    walk(&state.center, false, &mut found);
     for region in [&state.left_dock, &state.right_dock, &state.bottom_dock]
         .into_iter()
         .flatten()
     {
-        walk(region.panel(), &mut out);
+        walk(region.panel(), false, &mut found);
+    }
+    // The displayed pages first, then the rest: the first page a key gets is the one it keeps.
+    // The sort is stable, so each half keeps tree order.
+    found.sort_by_key(|(_, _, displayed)| !displayed);
+    let mut out: Vec<(String, crate::state::db::AdminPage)> = Vec::new();
+    for (key, page, _) in found {
+        if !out.iter().any(|(held, _)| *held == key) {
+            out.push((key, page));
+        }
     }
     out
 }
@@ -1995,12 +2032,17 @@ mod tests {
                 ]
             },
         });
+        // Two pages of one connection, neither displayed: the first in tree order wins.
         assert_eq!(
             admin_pages_in(&blob),
-            vec![
-                (db_admin_key(conn), AdminPage::Roles),
-                (db_admin_key(conn), AdminPage::Settings)
-            ]
+            vec![(db_admin_key(conn), AdminPage::Roles)]
+        );
+        // The displayed page wins over the first.
+        let mut shown = blob.clone();
+        shown["center"]["info"]["tabs"]["active_index"] = serde_json::json!(1);
+        assert_eq!(
+            admin_pages_in(&shown),
+            vec![(db_admin_key(conn), AdminPage::Settings)]
         );
         let mut state: gpui_component::dock::DockAreaState =
             serde_json::from_value(blob).expect("a dock state");

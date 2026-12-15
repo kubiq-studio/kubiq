@@ -68,22 +68,35 @@ pub fn kb_folders(app: &AppState, cx: &App) -> Vec<String> {
     }) else {
         return Vec::new();
     };
-    let root = root.trim_end_matches('/');
     let Some(kb) = app.kb(cx) else {
         return Vec::new();
     };
-    kb.sources
+    let folders: Vec<&str> = kb
+        .sources
         .iter()
         .filter_map(|source| match &source.status.source.origin {
-            kubiq_proto::kb::KbOrigin::Folder { path } => {
-                let path = path.trim_end_matches('/');
-                if path == root {
-                    Some(String::new())
-                } else {
-                    path.strip_prefix(&format!("{root}/")).map(str::to_string)
-                }
-            }
+            kubiq_proto::kb::KbOrigin::Folder { path } => Some(path.as_str()),
             _ => None,
+        })
+        .collect();
+    folders_inside(&root, &folders)
+}
+
+/// The folders that sit inside `root`, relative to it. Both sides are read with `/` as the
+/// separator, so a Windows path with `\` compares too.
+fn folders_inside(root: &str, folders: &[&str]) -> Vec<String> {
+    let root = root.replace('\\', "/");
+    let root = root.trim_end_matches('/');
+    folders
+        .iter()
+        .filter_map(|path| {
+            let path = path.replace('\\', "/");
+            let path = path.trim_end_matches('/');
+            if path == root {
+                Some(String::new())
+            } else {
+                path.strip_prefix(&format!("{root}/")).map(str::to_string)
+            }
         })
         .collect()
 }
@@ -402,16 +415,9 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
     // rather than off the applied filter, so the text stops being faint on the keystroke that
     // clears the floor rather than when the walk behind it lands.
     let searching = app.file_filter.read(cx).value().trim().chars().count() >= MIN_QUERY;
+    // The lens's leaf filter (`inbox-unified-explorer` §5.3) is in the rows already: the DB lens
+    // draws query files, the KB lens the KB folders inside the project.
     let drawn = explorer.drawn_rows(&app.workbench.file_filter);
-    // The lens's leaf filter (`inbox-unified-explorer` §5.3): the DB lens draws query files, the KB
-    // lens the KB folders inside the project.
-    let leaves = lens_on_screen(app).map(|lens| lens.leaves);
-    let kb_folders = kb_folders(app, cx);
-    let drawn: Vec<Row> = drawn
-        .iter()
-        .filter(|row| leaves.is_none_or(|leaf| leaf(&row.path, row.is_dir, &kb_folders)))
-        .cloned()
-        .collect();
     // The project's own row is drawn whatever the filter says, so "nothing matches" is what a
     // filter leaving nothing *under* it looks like.
     let filtered_out =
@@ -1056,4 +1062,19 @@ fn bookmarks_section(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyEl
             })
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::folders_inside;
+
+    #[test]
+    fn kb_folders_inside_the_project_compare_with_either_separator() {
+        let folders = ["/p/docs/kb", "/p", "/elsewhere/kb", "C:\\p\\notes\\"];
+        assert_eq!(
+            folders_inside("/p/", &folders),
+            vec!["docs/kb".to_string(), String::new()]
+        );
+        assert_eq!(folders_inside("C:/p", &folders), vec!["notes".to_string()]);
+    }
 }

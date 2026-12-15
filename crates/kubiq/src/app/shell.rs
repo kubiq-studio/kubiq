@@ -342,20 +342,13 @@ impl AppState {
         // project's text has to be written into them.
         self.refill_columns = true;
         self.workbench.rail_mode = view.rail_mode;
-        // Entering a project restores its mode without going through `set_rail_mode`, so a project
-        // left in Control would come back to a screen of em dashes until the user touched a tab.
-        // Asking here is what makes the restored screen say something.
-        self.poll_stats(cx);
-        // The same holds for the knowledge base's `on_enter`: a project reopened in KB mode never
-        // goes through the switch, so its explorer would stay blank until the user left and came
-        // back. `project` is not yet the one `self.project(cx)` answers, hence the direct ask.
-        if view.rail_mode == RailMode::KB
-            && self
-                .projects
-                .get(&project)
-                .is_some_and(|open| !open.kb.loaded)
-        {
-            self.ask_kb_sources(project);
+        // Entering a project restores its mode without going through `set_rail_mode`, so the
+        // mode's own arrival hook (`D184`) runs here. Without it a project left in Control would
+        // come back to a screen of em dashes, and a lens would draw its knowledge-base and
+        // database sections, and restore its database tabs, with nothing asked for them. The
+        // registry already points the window at `project`, so the hook asks for this project.
+        if let Some(on_enter) = view.rail_mode.spec().and_then(|spec| spec.on_enter) {
+            on_enter(self, cx);
         }
         // The arrangement is the mode's own: whichever mode this project was left in is the one
         // whose window comes back. A mode this project never arranged opens on that mode's
@@ -2008,6 +2001,7 @@ impl Render for AppState {
         // before the frame that focuses it, and a restored arrangement before either. Visibility
         // leads, because installing a layout asks every panel for it.
         self.settle_visibility(cx);
+        self.settle_explorer_leaves(cx);
         self.settle_mode(window, cx);
         self.settle_layout(window, cx);
         self.settle_panels(window, cx);

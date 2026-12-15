@@ -815,6 +815,24 @@ pub struct ExplorerState {
     /// are accounted for by its own repository, so an outer untracked or ignored status must not
     /// bleed across the boundary the merged map no longer shows.
     git_repos: HashMap<String, NestedRepo>,
+    /// The lens's leaf filter (`inbox-unified-explorer` §5.3), which the window keeps current.
+    /// Drawing, the keyboard and the scroll all walk the rows it passes, so a row it hides is
+    /// never one the cursor lands on.
+    pub leaves: Option<Leaves>,
+}
+
+/// A lens's leaf filter with what it reads: the in-project KB folders, as project-relative paths.
+#[derive(Clone, Debug)]
+pub struct Leaves {
+    pub keep: fn(&str, bool, &[String]) -> bool,
+    pub kb_folders: Vec<String>,
+}
+
+impl Leaves {
+    /// Whether the row is drawn.
+    pub fn keep(&self, row: &Row) -> bool {
+        (self.keep)(&row.path, row.is_dir, &self.kb_folders)
+    }
 }
 
 /// What a background filter walk returns. `needle` is trimmed and lowercased, matching `rows`.

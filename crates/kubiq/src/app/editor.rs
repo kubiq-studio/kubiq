@@ -1999,8 +1999,13 @@ impl AppState {
             return;
         };
         // In the knowledge base the documents are the screen: ⌘S writes every one with unsaved
-        // edits (`save_kb_doc` itself declines a clean, saving or read-only one).
-        if self.workbench.rail_mode == crate::state::RailMode::KB {
+        // edits (`save_kb_doc` itself declines a clean, saving or read-only one). Another lens
+        // does the same when a document's tab is the one in front.
+        let doc_in_front = matches!(
+            &self.workbench.active_panel,
+            Some(PanelKind::Item(item)) if item.is_doc()
+        );
+        if doc_in_front || self.workbench.rail_mode == crate::state::RailMode::KB {
             let dirty: Vec<String> = open
                 .kb
                 .docs

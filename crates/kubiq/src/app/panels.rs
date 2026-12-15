@@ -553,6 +553,7 @@ impl AppState {
             return;
         }
         let mut kinds = Vec::new();
+        let mut pages = Vec::new();
         for mode in legacy {
             if let Some(blob) = open
                 .prefs
@@ -561,7 +562,13 @@ impl AppState {
                 .and_then(|saved| saved.layout)
             {
                 kinds.extend(dock::kinds_in(&blob));
+                pages.extend(dock::admin_pages_in(&blob));
             }
+        }
+        // An admin page saved under its old name opens its admin tab on that page, as it does in
+        // `settle_layout`. The first page a tab gets is the one it keeps.
+        for (key, page) in pages {
+            self.db_admin_pages.entry(key).or_insert(page);
         }
         for kind in kinds {
             let tab = kind.home() == Region::Centre && kind != PanelKind::Centre;
@@ -1246,6 +1253,72 @@ impl AppState {
         if changed {
             cx.notify();
         }
+        self.settle_hidden_marks(cx);
+    }
+
+    /// Whether a tab holds changes a close would lose: a file or a document with unsaved edits, or
+    /// a database tab with a pending batch. The hidden-unsaved mark counts these.
+    pub(crate) fn tab_dirty(&self, kind: &PanelKind, cx: &App) -> bool {
+        let db = self.open_project(cx).map(|open| &open.db);
+        match kind {
+            PanelKind::Item(item) if item.is_doc() => {
+                self.kb_doc(&item.tab, cx).is_some_and(|doc| doc.dirty())
+            }
+            PanelKind::Item(item) => self.file(&item.tab, cx).is_some_and(|file| file.dirty()),
+            PanelKind::DbTable(key) => db
+                .and_then(|db| db.table_tab(key))
+                .is_some_and(|tab| tab.close_blocked()),
+            PanelKind::DbAdmin(key) => db.is_some_and(|db| db.admin_close_blocked(key)),
+            PanelKind::DbObject(key) => db
+                .and_then(|db| db.object_tab(key))
+                .is_some_and(|tab| tab.close_blocked()),
+            _ => false,
+        }
+    }
+
+    /// Decide which strip's hidden-unsaved mark lists which tabs. A drawn group lists its own
+    /// hidden dirty tabs. A group with no tab on screen is not drawn, so its hidden dirty tabs go
+    /// on the first drawn group: the centre's first, else the first in any region.
+    fn settle_hidden_marks(&mut self, cx: &App) {
+        let by_id: HashMap<PanelId, (&PanelKind, bool)> = self
+            .panels
+            .iter()
+            .map(|(kind, panel)| {
+                (
+                    PanelId::from(panel.entity_id()),
+                    (kind, panel.read(cx).is_visible()),
+                )
+            })
+            .collect();
+        let mut marks: HashMap<gpui_component::dock::NodeId, Vec<PanelKind>> = HashMap::new();
+        let mut carried = Vec::new();
+        let mut carrier = None;
+        for (_, node, panels) in dock::groups(&self.dock, cx) {
+            let held: Vec<(&PanelKind, bool)> = panels
+                .iter()
+                .filter_map(|id| by_id.get(id).copied())
+                .collect();
+            let drawn = held.iter().any(|(_, visible)| *visible);
+            let dirty: Vec<PanelKind> = held
+                .iter()
+                .filter(|(kind, visible)| !visible && self.tab_dirty(kind, cx))
+                .map(|(kind, _)| (*kind).clone())
+                .collect();
+            if !drawn {
+                carried.extend(dirty);
+                continue;
+            }
+            carrier.get_or_insert(node);
+            if !dirty.is_empty() {
+                marks.insert(node, dirty);
+            }
+        }
+        if let Some(node) = carrier
+            && !carried.is_empty()
+        {
+            marks.entry(node).or_default().extend(carried);
+        }
+        *self.hidden_marks.borrow_mut() = marks;
     }
 
     /// Put back any panel the user dropped somewhere its kind forbids.

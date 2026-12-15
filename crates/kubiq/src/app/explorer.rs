@@ -442,6 +442,25 @@ impl AppState {
         cx.notify();
     }
 
+    /// Give the project on screen's tree the leaf filter of the lens on screen
+    /// (`inbox-unified-explorer` §5.3), with the KB folders it reads. Run from the window's render,
+    /// before anything draws the rows, so drawing, the keyboard and the scroll read one filtered
+    /// list. No `cx.notify()`.
+    pub(super) fn settle_explorer_leaves(&mut self, cx: &App) {
+        let leaves = self
+            .workbench
+            .rail_mode
+            .spec()
+            .and_then(|spec| spec.lens.as_ref())
+            .map(|lens| crate::state::explorer::Leaves {
+                keep: lens.leaves,
+                kb_folders: ui::explorer::kb_folders(self, cx),
+            });
+        if let Some(open) = self.open_project_mut(cx) {
+            open.explorer.leaves = leaves;
+        }
+    }
+
     /// Decorate the filter field with the filter the project on screen was left filtering by.
     ///
     /// The field is one per window; the filter it should show is the active project's, which
@@ -1463,6 +1482,7 @@ impl AppState {
         let Some(project) = self.project(cx) else {
             return;
         };
+        self.enter_lens_for_file(&path, cx);
         let markdown_open = self.markdown_open(&path, cx);
         let Some(open) = self.projects.get_mut(&project) else {
             return;
@@ -1506,6 +1526,18 @@ impl AppState {
         cx.notify();
     }
 
+    /// Move to a lens that admits the tab a project file opens in (§8.2), so the tab is never
+    /// opened hidden. The KB lens draws the project's documents but admits only the knowledge
+    /// base's own, so a file opened there goes to the lens `lens_for_file` chooses. A mode that is
+    /// not a lens is left alone.
+    fn enter_lens_for_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !self.workbench.rail_mode.is_lens() {
+            return;
+        }
+        let lens = self.lens_for_file(path, false, None, cx);
+        self.enter_rail_mode(lens, false, cx);
+    }
+
     /// Open a file permanently (as opposed to temp preview). Double-click, Shift+click, or
     /// Shift+Enter all reach here. A `.db` / `.sqlite*` file opens as a SQLite connection in DB
     /// mode instead (`open_as_sqlite`).
@@ -1523,6 +1555,7 @@ impl AppState {
         let Some(project) = self.project(cx) else {
             return;
         };
+        self.enter_lens_for_file(&path, cx);
         let markdown_open = self.markdown_open(&path, cx);
         let Some(open) = self.projects.get_mut(&project) else {
             return;

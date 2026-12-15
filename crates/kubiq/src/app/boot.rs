@@ -620,6 +620,9 @@ impl AppState {
                 })
             },
         };
+        // What each strip's hidden-unsaved mark lists: the window writes it, the skin reads it.
+        let hidden_marks = crate::ui::dock::skin::HiddenMarks::default();
+        let skin_marks = hidden_marks.clone();
         let dock = cx.new(|cx| {
             let menu_app = app.clone();
             let tab_menu: crate::ui::dock::skin::TabMenuRun =
@@ -671,7 +674,7 @@ impl AppState {
                     .with_new_pane(new_pane)
                     .with_new_chat(new_chat)
                     .with_tab_menu(tab_menu)
-                    .with_hidden_tabs(hidden_tabs)
+                    .with_hidden_tabs(hidden_tabs, skin_marks)
                     .with_file_tab_promote(file_tab_promote),
             )
         });
@@ -2014,6 +2017,7 @@ impl AppState {
             outline_menu: None,
             nav_pane: PaneId::generate(),
             dock,
+            hidden_marks,
             panels,
             tab_names: HashMap::new(),
             pinned_tabs: HashSet::new(),

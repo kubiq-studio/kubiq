@@ -8,13 +8,20 @@
 //!
 //! **The active facet is not part of the key.** The dock keys its panels by kind, so a facet in the
 //! key would re-key the panel on every subtab press. The window keeps the active facet beside the
-//! key (`AppState::item_facets`), and the saved layout writes it with the key.
+//! key (`AppState::item_facets`). The saved layout does not write it, so a restored tab opens on
+//! its first facet.
 
 use kubiq_proto::ids::ProjectId;
 
 use crate::ext::SlotId;
 use crate::state::kb::KbDocKey;
 use crate::state::node::{Node, NodeCaps, NodeKind, NodeUri};
+
+/// Whether a project path names a query file: its name ends in `.sql`, in any letter case. The
+/// item tab and the DB lens's leaf filter both ask this.
+pub fn is_query_path(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".sql")
+}
 
 /// One facet of a node: an id in the facet container (`ext::facet`).
 pub type FacetId = SlotId;
@@ -48,8 +55,7 @@ impl ItemKey {
             return false;
         }
         let (path, subject) = crate::state::editor::from_tab_key(&self.tab);
-        subject == crate::state::editor::Subject::File
-            && path.to_ascii_lowercase().ends_with(".sql")
+        subject == crate::state::editor::Subject::File && is_query_path(&path)
     }
 
     /// The item in the shared node vocabulary, for the facets to claim. A project file is a

@@ -10,6 +10,7 @@
 //! the skin a skin.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -190,7 +191,13 @@ pub struct Skin {
     file_tab_promote: Option<FileTabPromoteRun>,
     /// The hidden-unsaved mark's press. `None` draws no mark.
     hidden_tabs: Option<HiddenTabsRun>,
+    /// The tabs each strip's hidden-unsaved mark lists, by group. The window writes it.
+    hidden_marks: HiddenMarks,
 }
+
+/// The hidden tabs with unsaved changes each strip's mark lists, by tab group. A group with no tab
+/// on screen is not drawn, so the window puts its tabs on a group that is.
+pub type HiddenMarks = Rc<RefCell<HashMap<NodeId, Vec<PanelKind>>>>;
 
 impl Default for Skin {
     fn default() -> Self {
@@ -203,6 +210,7 @@ impl Default for Skin {
             tab_menu: None,
             file_tab_promote: None,
             hidden_tabs: None,
+            hidden_marks: HiddenMarks::default(),
         }
     }
 }
@@ -245,11 +253,12 @@ impl Skin {
         })
     }
 
-    /// Attach the hidden-unsaved mark's press, which lists a group's hidden tabs with unsaved
-    /// changes.
-    pub fn with_hidden_tabs(self: &Rc<Self>, run: HiddenTabsRun) -> Rc<Self> {
+    /// Attach the hidden-unsaved mark: what each strip's mark lists, and its press, which opens
+    /// that list.
+    pub fn with_hidden_tabs(self: &Rc<Self>, run: HiddenTabsRun, marks: HiddenMarks) -> Rc<Self> {
         Rc::new(Self {
             hidden_tabs: Some(run),
+            hidden_marks: marks,
             ..(**self).clone()
         })
     }
@@ -658,14 +667,15 @@ impl TabGroupRenderer for Skin {
             .new_chat
             .clone()
             .filter(|chat| hosts_chats || (chat.region)(group.node(), cx));
-        // The group's hidden tabs that hold unsaved changes. A lens hid them; the mark is what
-        // keeps them from being forgotten.
-        let hidden_dirty: Vec<PanelKind> = group
-            .panels()
-            .iter()
-            .filter(|panel| !panel.visible(cx) && tab_of(panel, cx).dirty)
-            .filter_map(|panel| tab_kind_of(panel, cx))
-            .collect();
+        // The hidden tabs with unsaved changes this strip carries. A lens hid them; the mark is
+        // what keeps them from being forgotten. The window decides which strip carries which
+        // (`AppState::settle_hidden_marks`).
+        let hidden_dirty: Vec<PanelKind> = self
+            .hidden_marks
+            .borrow()
+            .get(&group.node())
+            .cloned()
+            .unwrap_or_default();
         let hidden_mark = self
             .hidden_tabs
             .clone()
