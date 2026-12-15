@@ -206,13 +206,14 @@ pub(super) fn read(
             &format!(
                 "FROM {db}.sys.index_columns ic JOIN {db}.sys.columns col \
                  ON col.object_id = ic.object_id AND col.column_id = ic.column_id \
+                 CROSS JOIN (SELECT i.type AS itype) o \
                  WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND {cond}"
             ),
         )
     };
     let keys = index_cols(
         "(ic.key_ordinal > 0 OR (i.type = 6 AND ic.is_included_column = 1))",
-        " + CASE WHEN i.type IN (5, 6, 7) THEN N'' WHEN ic.is_descending_key = 1 THEN N' DESC' \
+        " + CASE WHEN o.itype IN (5, 6, 7) THEN N'' WHEN ic.is_descending_key = 1 THEN N' DESC' \
          ELSE N' ASC' END",
     );
     let included = index_cols("ic.is_included_column = 1 AND i.type NOT IN (5, 6)", "");

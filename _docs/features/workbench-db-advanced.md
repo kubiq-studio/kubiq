@@ -415,7 +415,8 @@ and Schema Diff in Studio refuse a non-PostgreSQL connection by name.
   `ONLINE` (Enterprise, Developer, Azure) and `RESUMABLE` (2019 and later, Azure).
 - `version::is_advanced` needs major 14 (2017) or Azure, because the catalog reads use
   `STRING_AGG`. Index usage and statistics properties fail softly. XML and spatial indexes are not
-  scripted.
+  scripted. An aggregate in a correlated subquery must not mix outer and inner columns (error 8124),
+  so the index keys read the outer `i.type` through a derived table.
 - A default is the constraint `DF_<table>_<column>`. `DropColumn` does not drop it, so the caller
   sends `SetColumnDefault { default: None }` first.
 - The guard has a strict type grammar and balanced parentheses for an expression. A constraint
