@@ -107,10 +107,12 @@ picks **one execution model instance**, and every suite uses it. Instances are p
 pick is a per-machine binding, not a field of the committed configuration. No suite has a model of
 its own. The default is the tests channel's default, the "user" instance.
 
-**Until the execution model lands, a run goes through `sh -c`.** The worker starts each adapter's
-command as `sh -c '<command>'` in the suite's root folder, with Kubiq's own environment and the
-suite's variables. There is no binding and no origin rule in that interim. The execution model then
-replaces `sh -c` with the bound instance, and the rules below apply. On Windows the interim shell
+**Until the execution model lands, a run goes through the user's login shell.** The worker starts
+each adapter's command as `$SHELL -l -c '<command>'` (`/bin/sh -l -c` when `$SHELL` is unset) in the
+suite's root folder, with Kubiq's own environment and the suite's variables. The login shell
+sources the user's profile, so a desktop launch on macOS gets `JAVA_HOME`, nvm's `node` and the
+other variables a terminal has. There is no binding and no origin rule in that interim. The
+execution model then replaces the login shell with the bound instance, and the rules below apply. On Windows the interim shell
 is PowerShell with `-NoProfile -Command` (verify).
 
 - **The origin rule overrides the binding.** A run that an agent starts through the MCP server uses
@@ -392,7 +394,7 @@ disturbs debugging.
 
 | Phase | Scope | Rough cost |
 |---|---|---|
-| 0 | The test crate and the adapter seam. The adapters for pytest, `go test`, nextest and `cargo test`, vitest and jest. The parsers JUnit XML, test2json, jest JSON, libtest text. The worker runs commands through `sh -c` until the execution model lands. The worker on the shared cell layer. The `kubiq-tests` MCP server. The explorer tree with run actions. The results view. The tests section of project discovery | 4 to 5 weeks |
+| 0 | The test crate and the adapter seam. The adapters for pytest, `go test`, nextest and `cargo test`, vitest and jest. The parsers JUnit XML, test2json, jest JSON, libtest text. The worker runs commands through the user's login shell until the execution model lands. The worker on the shared cell layer. The `kubiq-tests` MCP server. The explorer tree with run actions. The results view. The tests section of project discovery | 4 to 5 weeks |
 | 1 | Maven, Gradle, `dotnet test` and node:test, the TRX parser, the Java static parse, `custom` | 2 to 3 weeks |
 | 2 | Debug a test. Blocked on the debugger proposal: no DAP crate is in the tree | 1 to 2 weeks |
 | 3 | Watch mode, coverage and its gutter | 2 weeks |
