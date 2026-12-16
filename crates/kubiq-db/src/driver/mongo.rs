@@ -86,13 +86,7 @@ impl DocConnection for Mongo {
     }
 
     fn caps(&self) -> DocCaps {
-        DocCaps {
-            find: true,
-            aggregate: true,
-            sql: false,
-            explain: true,
-            server_read_only: false,
-        }
+        DocCaps::of(DbKind::MongoDb).unwrap_or_default()
     }
 
     fn ping(&mut self) -> Result<()> {

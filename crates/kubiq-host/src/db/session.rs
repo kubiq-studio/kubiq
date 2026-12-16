@@ -11,15 +11,17 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use kubiq_db::conn::cosmos::{self, CosmosAuth};
 use kubiq_db::conn::databricks::{self, DatabricksAuth};
 use kubiq_db::conn::{ConnectionConfig, DbKind};
-use kubiq_db::driver::{self, CancelHandle, Connection};
+use kubiq_db::driver::{self, CancelHandle, Connection, DocConnection};
 use kubiq_db::mssql::MsServer;
 use kubiq_proto::bus::{ClientId, Mailbox};
 use kubiq_proto::db::{DbConnState, DbFailure, DbFailureKind};
 use kubiq_proto::ids::{ConnectionId, DbConnId, DbJobId, DbQueryId, DbSessionId, ProjectId};
 use kubiq_proto::messages::Message;
 
+use super::docs::{self, DocLive};
 use super::jobs::{self, Job};
 use super::secrets::Secrets;
 use super::store;
@@ -510,9 +512,15 @@ impl Drop for Ended<'_> {
     }
 }
 
+/// A session's live connection: relational, or a document store's.
+enum Live {
+    Sql(Box<dyn Connection>),
+    Doc(DocLive),
+}
+
 struct Worker {
     origin: Origin,
-    conn: Option<Box<dyn Connection>>,
+    conn: Option<Live>,
     /// The SSH forward `conn` was dialled through, if its connection names a profile. Replaced on
     /// every dial and dropped — killing the `ssh` — when the worker ends.
     tunnel: Option<Tunnel>,
@@ -551,7 +559,11 @@ impl Worker {
                 continue;
             }
             // A connection that reports itself lost is dropped; the next job dials again.
-            if jobs::run(&self.origin, &mut conn, job) {
+            let keep = match &mut conn {
+                Live::Sql(sql) => jobs::run(&self.origin, sql, job),
+                Live::Doc(doc) => docs::run(&self.origin, doc, job),
+            };
+            if keep {
                 self.conn = Some(conn);
             }
         }
@@ -559,7 +571,7 @@ impl Worker {
 
     /// Dial the connection, saying where it stands. A password the host does not hold is a prompt,
     /// not an error: `NeedsPassword`.
-    fn connect(&mut self) -> Result<Box<dyn Connection>, DbFailure> {
+    fn connect(&mut self) -> Result<Live, DbFailure> {
         let o = &self.origin;
         if o.closed() {
             return Err(closed());
@@ -571,7 +583,7 @@ impl Worker {
         self.origin.ms_server = Mutex::new(None);
         let o = &self.origin;
         let mut dialled = None;
-        let result = dial(o).map(|(conn, tunnel, server, config)| {
+        let result = dial_live(o).map(|(conn, tunnel, server, config)| {
             self.tunnel = tunnel;
             dialled = Some(config);
             (conn, server)
@@ -611,6 +623,26 @@ fn closed() -> DbFailure {
     DbFailure::new(DbFailureKind::Disconnected, "the session was closed")
 }
 
+/// A live connection, its tunnel, the server's version, and the config as dialled.
+type DialledLive = (Live, Option<Tunnel>, String, ConnectionConfig);
+
+/// Dial the connection the origin names, relational or document.
+fn dial_live(o: &Origin) -> Result<DialledLive, DbFailure> {
+    let prepared = prepare(o)?;
+    if prepared.config.kind.is_document() {
+        let (conn, tunnel, config) = open_doc(prepared)?;
+        let read_only = config.read_only;
+        return Ok((
+            Live::Doc(DocLive { conn, read_only }),
+            tunnel,
+            String::new(),
+            config,
+        ));
+    }
+    let (conn, tunnel, server, config) = open_sql(prepared)?;
+    Ok((Live::Sql(conn), tunnel, server, config))
+}
+
 /// The stored connection the origin names.
 fn stored(o: &Origin) -> Result<store::StoredConnection, DbFailure> {
     let root = Some(o.project_path.as_path()).filter(|p| !p.as_os_str().is_empty());
@@ -621,7 +653,18 @@ fn stored(o: &Origin) -> Result<store::StoredConnection, DbFailure> {
         .ok_or_else(|| DbFailure::new(DbFailureKind::NotFound, "the connection no longer exists"))
 }
 
-pub(super) fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
+/// A config ready to open: the workspace bound, the password filled in, the tunnel up, and the
+/// Entra token source of a connection that signs in through a Kubiq connection.
+struct Prepared {
+    config: ConnectionConfig,
+    tunnel: Option<Tunnel>,
+    /// The host holds no password, and the engine may want one: a server's refusal that names a
+    /// password is a prompt.
+    asked_none: bool,
+    token: Option<driver::TokenSource>,
+}
+
+fn prepare(o: &Origin) -> Result<Prepared, DbFailure> {
     let stored = stored(o)?;
     let mut config = stored.config;
     let project_path = o.project_path.as_path();
@@ -638,6 +681,12 @@ pub(super) fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
         }
         None => {}
     }
+    if needs_secret(&config) {
+        return Err(DbFailure::new(
+            DbFailureKind::NeedsPassword,
+            "this connection needs its secret; type it to connect",
+        ));
+    }
     let asked_none = config.password.is_none()
         && config.kind != DbKind::Sqlite
         && !config.integrated_auth
@@ -646,51 +695,110 @@ pub(super) fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
     if o.closed() {
         return Err(closed());
     }
-    let opened = match entra_token(o, &config)? {
-        Some(token) => driver::connect_with_token(&config, token),
-        None => driver::connect(&config),
-    };
-    let mut conn = opened.map_err(|e| {
-        let mut failure = jobs::failure(&e);
-        // A server that wants a password the host never held is a prompt, not a dead end.
-        if asked_none
-            && failure.kind == DbFailureKind::Connect
-            && failure.message.to_lowercase().contains("password")
-        {
-            failure.kind = DbFailureKind::NeedsPassword;
-        }
-        failure
-    })?;
-    let server = version(&mut *conn);
-    Ok((conn, tunnel, server, config))
+    let token = entra_token(o.tokens.as_ref(), &config)?;
+    Ok(Prepared {
+        config,
+        tunnel,
+        asked_none,
+        token,
+    })
 }
 
-/// The token source of a Databricks connection that signs in through a Kubiq Entra connection;
-/// `None` for every other connection.
-fn entra_token(
-    o: &Origin,
+/// Whether a document store's config lacks the secret it cannot sign in without: Cosmos DB with
+/// an account key, a connection string or a service principal, and MongoDB with a user and no
+/// password (bar the mechanisms that take none). A relational engine answers `false`: its
+/// server says whether it wants a password.
+pub fn needs_secret(config: &ConnectionConfig) -> bool {
+    if config.password.as_deref().is_some_and(|p| !p.is_empty()) {
+        return false;
+    }
+    match config.kind {
+        DbKind::Cosmos => CosmosAuth::of(config).uses_password(),
+        DbKind::MongoDb => {
+            let passwordless = config.params.iter().any(|(k, v)| {
+                k.eq_ignore_ascii_case("authMechanism")
+                    && ["MONGODB-X509", "GSSAPI", "MONGODB-AWS", "MONGODB-OIDC"]
+                        .iter()
+                        .any(|m| v.eq_ignore_ascii_case(m))
+            });
+            config.user.as_deref().is_some_and(|u| !u.is_empty()) && !passwordless
+        }
+        _ => false,
+    }
+}
+
+/// A server that wants a password the host never held is a prompt, not a dead end.
+fn prompt(error: &kubiq_db::DbError, asked_none: bool) -> DbFailure {
+    let mut failure = jobs::failure(error);
+    if asked_none
+        && failure.kind == DbFailureKind::Connect
+        && failure.message.to_lowercase().contains("password")
+    {
+        failure.kind = DbFailureKind::NeedsPassword;
+    }
+    failure
+}
+
+fn open_sql(p: Prepared) -> Result<Dialled, DbFailure> {
+    let opened = match p.token {
+        Some(token) => driver::connect_with_token(&p.config, token),
+        None => driver::connect(&p.config),
+    };
+    let mut conn = opened.map_err(|e| prompt(&e, p.asked_none))?;
+    let server = version(&mut *conn);
+    Ok((conn, p.tunnel, server, p.config))
+}
+
+/// A document store, its tunnel, and the config as dialled.
+type DialledDoc = (Box<dyn DocConnection>, Option<Tunnel>, ConnectionConfig);
+
+/// Open a document store and make one round trip, so `Connected` is true when it is said.
+fn open_doc(p: Prepared) -> Result<DialledDoc, DbFailure> {
+    let conn = driver::connect_doc(&p.config, p.token)
+        .and_then(|mut conn| conn.ping().map(|()| conn))
+        .map_err(|e| prompt(&e, p.asked_none))?;
+    Ok((conn, p.tunnel, p.config))
+}
+
+/// Dial a relational connection. A document kind is `Unsupported`.
+pub(super) fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
+    let prepared = prepare(o)?;
+    if prepared.config.kind.is_document() {
+        return Err(docs::not_relational(prepared.config.kind));
+    }
+    open_sql(prepared)
+}
+
+/// The token source of a connection that signs in through a Kubiq Entra connection: Databricks
+/// and Cosmos DB. `None` for every other connection.
+pub fn entra_token(
+    tokens: Option<&TokenLookup>,
     config: &ConnectionConfig,
 ) -> Result<Option<driver::TokenSource>, DbFailure> {
-    if config.kind != DbKind::Databricks || DatabricksAuth::of(config) != DatabricksAuth::Entra {
-        return Ok(None);
-    }
-    let tokens = o.tokens.clone().ok_or_else(|| {
+    let (id, resource) = match config.kind {
+        DbKind::Databricks if DatabricksAuth::of(config) == DatabricksAuth::Entra => (
+            databricks::connection_id(config),
+            databricks::AZURE_RESOURCE,
+        ),
+        DbKind::Cosmos if CosmosAuth::of(config) == CosmosAuth::Entra => (
+            cosmos::param(config, cosmos::CONNECTION),
+            cosmos::AZURE_RESOURCE,
+        ),
+        _ => return Ok(None),
+    };
+    let tokens = tokens.cloned().ok_or_else(|| {
         DbFailure::new(
             DbFailureKind::Config,
             "this host cannot redeem a Kubiq connection",
         )
     })?;
-    let id: ConnectionId = databricks::connection_id(config)
-        .and_then(|id| id.parse().ok())
-        .ok_or_else(|| {
-            DbFailure::new(
-                DbFailureKind::Config,
-                "choose a Kubiq connection for this connection",
-            )
-        })?;
-    Ok(Some(Arc::new(move || {
-        tokens(id, databricks::AZURE_RESOURCE)
-    })))
+    let id: ConnectionId = id.and_then(|id| id.parse().ok()).ok_or_else(|| {
+        DbFailure::new(
+            DbFailureKind::Config,
+            "choose a Kubiq connection for this connection",
+        )
+    })?;
+    Ok(Some(Arc::new(move || tokens(id, resource))))
 }
 
 /// The server's version string, first line of it; empty when it will not say.

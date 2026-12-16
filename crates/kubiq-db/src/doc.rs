@@ -163,6 +163,35 @@ pub struct DocCaps {
     pub server_read_only: bool,
 }
 
+impl DocCaps {
+    /// What the driver of `kind` speaks. `None` for a relational kind. The interface reads it
+    /// from a saved connection's kind, before any dial.
+    pub fn of(kind: crate::conn::DbKind) -> Option<DocCaps> {
+        use crate::conn::DbKind;
+        match kind {
+            DbKind::MongoDb => Some(DocCaps {
+                find: true,
+                aggregate: true,
+                sql: false,
+                explain: true,
+                server_read_only: false,
+            }),
+            DbKind::Cosmos => Some(DocCaps {
+                find: false,
+                aggregate: false,
+                sql: true,
+                explain: false,
+                server_read_only: false,
+            }),
+            DbKind::Postgres
+            | DbKind::MySql
+            | DbKind::Sqlite
+            | DbKind::MsSql
+            | DbKind::Databricks => None,
+        }
+    }
+}
+
 /// The document read-only gate (`inbox-data-connectors` §6), layer 1: refuse a query that
 /// writes. `find` never writes. `aggregate` writes through `$out` and `$merge` at any depth
 /// (inside `$facet` or `$lookup` too). A SQL text must be one `SELECT` (Cosmos DB NoSQL has no

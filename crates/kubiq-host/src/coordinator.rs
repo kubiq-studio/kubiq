@@ -5578,6 +5578,10 @@ impl Coordinator {
             | Message::DbTablePage { .. }
             | Message::DbQuery { .. }
             | Message::DbApplyEdits { .. }
+            | Message::DbDocQuery { .. }
+            | Message::DbDocSchema { .. }
+            | Message::DbDocApply { .. }
+            | Message::DbDocExplain { .. }
             | Message::DbCancel { .. }
             | Message::DbCloseSession { .. }
             | Message::DbDisconnect { .. }

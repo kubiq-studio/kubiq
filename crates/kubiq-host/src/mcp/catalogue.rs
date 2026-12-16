@@ -411,19 +411,112 @@ const SQL_EXPORT_DBML: ToolSpec = ToolSpec {
 };
 const SQL_QUERY: ToolSpec = ToolSpec {
     name: "query",
-    description: "Run one read-only SQL statement. Results come back as TOON, a table with the column names once. At most `max_rows` rows are read (`more_rows` says there were more). A text cell longer than `max_field_size` characters is cut and ends in `[blob:<id>:<total>]`; binary cells are always `[blob:...]`. Start with a small `max_field_size` (100 to 200) and call get_blob for the one cell you need whole. Pass `panel` to also show the query and its result to the user in a named query panel.",
+    description: "Run one read-only SQL statement. Results come back as TOON, a table with the column names once. At most `max_rows` rows are read (`more_rows` says there were more). A text cell longer than `max_field_size` characters is cut and ends in `[blob:<id>:<total>]`; binary cells are always `[blob:...]`. Start with a small `max_field_size` (100 to 200) and call get_blob for the one cell you need whole. Pass `panel` to also show the query and its result to the user in a named query panel. On a Cosmos DB connection the SQL is a Cosmos DB NoSQL `SELECT` over the container `collection`; it answers documents, `max_rows` is the page size (at most 1000) and `continuation` fetches the next page.",
     schema: r#"{
         "type": "object",
         "properties": {
             "sql": {"type": "string"},
             "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
             "database": {"type": "string"},
+            "collection": {"type": "string", "description": "Cosmos DB only: the container."},
+            "continuation": {"type": "string", "description": "Cosmos DB only: the `continuation` of the previous page."},
             "max_rows": {"type": "integer", "minimum": 1, "maximum": 10000},
             "max_field_size": {"type": "integer", "minimum": 0, "maximum": 100000, "description": "Characters kept per text cell."},
             "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000},
             "panel": {"type": "string", "maxLength": 64, "description": "Show the query and result to the user in the query panel of this name."}
         },
         "required": ["sql", "max_rows", "max_field_size"]
+    }"#,
+};
+const SQL_COLLECTIONS: ToolSpec = ToolSpec {
+    name: "collections",
+    description: "A document connection (MongoDB, Cosmos DB): with no `database` (and none on the connection) its databases, else the collections or containers of one, with kind, estimated count and partition key.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string"}
+        }
+    }"#,
+};
+const SQL_FIND: ToolSpec = ToolSpec {
+    name: "find",
+    description: "MongoDB: read documents of one collection with a filter, a projection and a sort, all in extended JSON. At most `max_docs` documents come back as TOON (`more` says there were more); `skip` pages. Call sample_schema first to learn the field names.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "collection": {"type": "string"},
+            "filter": {"type": "object"},
+            "projection": {"type": "object"},
+            "sort": {"type": "object"},
+            "skip": {"type": "integer", "minimum": 0},
+            "max_docs": {"type": "integer", "minimum": 1, "maximum": 1000},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["collection", "max_docs"]
+    }"#,
+};
+const SQL_AGGREGATE: ToolSpec = ToolSpec {
+    name: "aggregate",
+    description: "MongoDB: run an aggregation pipeline (a JSON array of stages) on one collection, read-only: a pipeline with $out or $merge is refused. At most `max_docs` documents come back as TOON.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "collection": {"type": "string"},
+            "pipeline": {"type": "array", "items": {"type": "object"}},
+            "skip": {"type": "integer", "minimum": 0},
+            "max_docs": {"type": "integer", "minimum": 1, "maximum": 1000},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["collection", "pipeline", "max_docs"]
+    }"#,
+};
+const SQL_SAMPLE_SCHEMA: ToolSpec = ToolSpec {
+    name: "sample_schema",
+    description: "A document collection's shape (MongoDB, Cosmos DB): the field paths seen in a sample of `sample` documents, one level deep, with their types and in how many documents each is present. `_id` or `id` first.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "collection": {"type": "string"},
+            "sample": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["collection"]
+    }"#,
+};
+const SQL_EDIT_DOCUMENTS: ToolSpec = ToolSpec {
+    name: "edit_documents",
+    description: "Ask to insert, replace or delete documents by id in one collection of a document connection (MongoDB, Cosmos DB). Nothing runs at once: the user is asked to Apply or Reject the edits when your turn ends, so end your turn after this call. Once applied they run in order and the first failure stops the rest. Each edit is {op: insert|replace|delete, id, doc, partition}: `doc` for insert and replace, `id` (extended JSON, e.g. {\"$oid\": \"...\"}) for replace and delete, `partition` (the partition key value) on Cosmos DB.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "collection": {"type": "string"},
+            "edits": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 200,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "op": {"type": "string", "enum": ["insert", "replace", "delete"]},
+                        "id": {},
+                        "doc": {"type": "object"},
+                        "partition": {}
+                    },
+                    "required": ["op"]
+                }
+            },
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["collection", "edits"]
     }"#,
 };
 const SQL_EXECUTE: ToolSpec = ToolSpec {
@@ -2415,7 +2508,7 @@ pub const SERVERS: &[ServerSpec] = &[
     ServerSpec {
         name: KUBIQ_SQL_READ,
         title: "SQL (read)",
-        description: "Read the project's databases: the connections the user let agents use, queried read-only. Look before you write SQL (list_objects, describe_table), ask for few rows and short fields, and fetch the one cell you need whole with get_blob. A named editor lets you and the user work on a query together.",
+        description: "Read the project's databases: the connections the user let agents use, queried read-only. Look before you write SQL (list_objects, describe_table), ask for few rows and short fields, and fetch the one cell you need whole with get_blob. A named editor lets you and the user work on a query together. A document connection (MongoDB, Cosmos DB) answers collections, find, aggregate, sample_schema, and query on Cosmos DB.",
         tools: &[
             SQL_LIST_CONNECTIONS,
             SQL_LIST_OBJECTS,
@@ -2441,6 +2534,10 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_TRY_INDEX,
             SQL_EXPORT_TABLE,
             SQL_GET_BLOB,
+            SQL_COLLECTIONS,
+            SQL_FIND,
+            SQL_AGGREGATE,
+            SQL_SAMPLE_SCHEMA,
             SQL_OPEN_EDITOR,
             SQL_READ_EDITOR,
             SQL_EDIT_EDITOR,
@@ -2450,7 +2547,7 @@ pub const SERVERS: &[ServerSpec] = &[
     ServerSpec {
         name: KUBIQ_SQL_WRITE,
         title: "SQL (read and write)",
-        description: "Read and change the project's databases, on the connections the user marked read-write. Everything the read server does, plus execute, apply_changes, edit_rows, cancel_backend, terminate_backend, run_maintenance, import_table, backup_database and restore_database. Every write waits for the user: they are asked to Apply or Reject it when your turn ends, and the outcome arrives as your next message. Look before you write (list_objects, describe_table), keep statements narrow, and end your turn after asking for a write.",
+        description: "Read and change the project's databases, on the connections the user marked read-write. Everything the read server does, plus execute, apply_changes, edit_rows, edit_documents, cancel_backend, terminate_backend, run_maintenance, import_table, backup_database and restore_database. Every write waits for the user: they are asked to Apply or Reject it when your turn ends, and the outcome arrives as your next message. Look before you write (list_objects, describe_table), keep statements narrow, and end your turn after asking for a write.",
         tools: &[
             SQL_LIST_CONNECTIONS,
             SQL_LIST_OBJECTS,
@@ -2485,6 +2582,11 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_BACKUP_DATABASE,
             SQL_RESTORE_DATABASE,
             SQL_GET_BLOB,
+            SQL_COLLECTIONS,
+            SQL_FIND,
+            SQL_AGGREGATE,
+            SQL_SAMPLE_SCHEMA,
+            SQL_EDIT_DOCUMENTS,
             SQL_OPEN_EDITOR,
             SQL_READ_EDITOR,
             SQL_EDIT_EDITOR,
@@ -2683,6 +2785,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn both_sql_servers_read_documents_and_only_the_write_server_edits_them() {
+        let names = |server_name: &str| -> Vec<&'static str> {
+            server(server_name)
+                .unwrap()
+                .tools
+                .iter()
+                .map(|t| t.name)
+                .collect()
+        };
+        for name in [KUBIQ_SQL_READ, KUBIQ_SQL_WRITE] {
+            for tool in ["collections", "find", "aggregate", "sample_schema", "query"] {
+                assert!(names(name).contains(&tool), "{name}/{tool}");
+            }
+        }
+        assert!(!names(KUBIQ_SQL_READ).contains(&"edit_documents"));
+        assert!(names(KUBIQ_SQL_WRITE).contains(&"edit_documents"));
+        #[cfg(feature = "db")]
+        assert!(crate::mcp::sql::write_only("edit_documents"));
     }
 
     #[test]

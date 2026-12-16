@@ -77,6 +77,13 @@ pub enum Write {
         edits: Vec<RowEdit>,
         timeout: Duration,
     },
+    /// `edit_documents`: inserts, replaces and deletes by id on one collection of a document
+    /// connection, in order. The first failure stops the rest. Edits before it stay applied.
+    Docs {
+        coll: kubiq_proto::db::CollRef,
+        edits: Vec<kubiq_proto::db::DocEdit>,
+        timeout: Duration,
+    },
     /// `cancel_backend` or `terminate_backend`: a signal to one server session.
     Signal {
         pid: i32,
@@ -199,6 +206,12 @@ impl PendingWrite {
                     .unwrap_or_default(),
                 table.name,
                 plural(edits.len(), "row edit", "row edits")
+            ),
+            Write::Docs { coll, edits, .. } => format!(
+                "edit documents of {}.{} ({})",
+                coll.database,
+                coll.collection,
+                plural(edits.len(), "edit", "edits")
             ),
             Write::Signal {
                 pid,

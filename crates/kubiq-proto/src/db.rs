@@ -18,6 +18,10 @@ use crate::messages::Secret;
 pub use kubiq_db::admin::{AdminBatch, Principals, TableProps};
 pub use kubiq_db::conn::{ConnectionConfig, DbKind, SslMode};
 pub use kubiq_db::dbml::StructureScope;
+pub use kubiq_db::doc::{
+    ApplyReport, CollKind, CollRef, CollectionInfo, Doc, DocCaps, DocEdit, DocPage, DocQuery,
+    FieldStat, IndexInfo, Page,
+};
 pub use kubiq_db::edit::RowEdit;
 pub use kubiq_db::pg::PgRole;
 pub use kubiq_db::pg::activity::PgActivity;
@@ -343,6 +347,16 @@ pub enum DbNode {
     Columns {
         table: TableRef,
     },
+    /// A document store's collections (MongoDB) or containers (Cosmos DB) of one database. A
+    /// document connection's tree is `Databases` → `Collections` → `Indexes`, with no schema
+    /// level ([`DbKind::is_document`]).
+    Collections {
+        database: String,
+    },
+    /// The indexes of one collection of a document store.
+    Indexes {
+        coll: CollRef,
+    },
 }
 
 /// The children of a [`DbNode`], in the shape that node has.
@@ -354,6 +368,10 @@ pub enum DbListing {
     Objects(Vec<DbObject>),
     /// Answer to `Columns`.
     Columns(Vec<ColumnMeta>),
+    /// Answer to `Collections`.
+    Collections(Vec<CollectionInfo>),
+    /// Answer to `Indexes`.
+    Indexes(Vec<IndexInfo>),
 }
 
 /// What a SQL run does with its statements.
@@ -1041,6 +1059,149 @@ mod tests {
                     statement: "UPDATE person SET name = 'x'".into(),
                     failure: failure(),
                 }),
+            },
+            Message::DbTree {
+                project_id,
+                conn,
+                node: DbNode::Indexes {
+                    coll: CollRef::new("shop", "orders"),
+                },
+            },
+            Message::DbTreeListing {
+                project_id,
+                conn,
+                node: DbNode::Collections {
+                    database: "shop".into(),
+                },
+                result: Ok(DbListing::Collections(vec![CollectionInfo {
+                    name: "orders".into(),
+                    kind: CollKind::Container,
+                    count: Some(12),
+                    partition_key: Some("/tenantId".into()),
+                }])),
+            },
+            Message::DbTreeListing {
+                project_id,
+                conn,
+                node: DbNode::Indexes {
+                    coll: CollRef::new("shop", "orders"),
+                },
+                result: Ok(DbListing::Indexes(vec![IndexInfo {
+                    name: "status_1".into(),
+                    keys: serde_json::json!({"status": 1, "at": -1}),
+                    unique: true,
+                }])),
+            },
+            Message::DbDocQuery {
+                project_id,
+                conn,
+                session,
+                request: query,
+                coll: CollRef::new("shop", "orders"),
+                query: Box::new(DocQuery::Find {
+                    filter: serde_json::json!({"total": {"$gt": 100}, "_id": {"$oid": "6575a1"}}),
+                    projection: None,
+                    sort: Some(serde_json::json!({"_id": -1})),
+                }),
+                page: Page {
+                    skip: 50,
+                    limit: 50,
+                    continuation: Some("tok".into()),
+                },
+                read_only: true,
+            },
+            Message::DbDocQuery {
+                project_id,
+                conn,
+                session,
+                request: query,
+                coll: CollRef::new("shop", "orders"),
+                query: Box::new(DocQuery::Sql {
+                    text: "SELECT * FROM c WHERE c.n = @n".into(),
+                    params: [("@n".to_string(), serde_json::json!(1.5))]
+                        .into_iter()
+                        .collect(),
+                }),
+                page: Page::default(),
+                read_only: false,
+            },
+            Message::DbDocPage {
+                project_id,
+                session,
+                request: query,
+                result: Ok(Box::new(DocPage {
+                    docs: vec![serde_json::json!({"a": [1, null, "x"], "b": {"c": true}})],
+                    has_more: true,
+                    continuation: None,
+                    charge: Some(2.5),
+                    elapsed_ms: 4,
+                })),
+            },
+            Message::DbDocPage {
+                project_id,
+                session,
+                request: query,
+                result: Err(failure()),
+            },
+            Message::DbDocSchema {
+                project_id,
+                conn,
+                session,
+                request: query,
+                coll: CollRef::new("shop", "orders"),
+                sample: 100,
+            },
+            Message::DbDocSchemaResult {
+                project_id,
+                session,
+                request: query,
+                result: Ok(vec![FieldStat {
+                    path: "_id".into(),
+                    types: vec!["objectId".into()],
+                    present: 3,
+                }]),
+            },
+            Message::DbDocApply {
+                project_id,
+                conn,
+                session,
+                request: query,
+                coll: CollRef::new("shop", "orders"),
+                edits: vec![
+                    DocEdit::Insert {
+                        doc: serde_json::json!({"a": 1}),
+                    },
+                    DocEdit::Delete {
+                        id: serde_json::json!("x"),
+                        partition: Some(serde_json::json!("t1")),
+                    },
+                ],
+            },
+            Message::DbDocApplied {
+                project_id,
+                session,
+                request: query,
+                result: Ok(ApplyReport {
+                    inserted: 1,
+                    replaced: 0,
+                    deleted: 1,
+                }),
+            },
+            Message::DbDocExplain {
+                project_id,
+                conn,
+                session,
+                request: query,
+                coll: CollRef::new("shop", "orders"),
+                query: Box::new(DocQuery::Aggregate {
+                    pipeline: vec![serde_json::json!({"$match": {}})],
+                }),
+            },
+            Message::DbDocExplained {
+                project_id,
+                session,
+                request: query,
+                result: Ok(Box::new(serde_json::json!({"queryPlanner": {"n": 1}}))),
             },
             Message::DbFileCreated {
                 project_id,

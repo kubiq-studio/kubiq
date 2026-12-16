@@ -1361,6 +1361,50 @@ fn refusal(message: &Message) -> Option<Message> {
                 failure: unavailable(NOT_HERE),
             }),
         },
+        DbDocQuery {
+            project_id,
+            session,
+            request,
+            ..
+        } => DbDocPage {
+            project_id: *project_id,
+            session: *session,
+            request: *request,
+            result: Err(unavailable(NOT_HERE)),
+        },
+        DbDocSchema {
+            project_id,
+            session,
+            request,
+            ..
+        } => DbDocSchemaResult {
+            project_id: *project_id,
+            session: *session,
+            request: *request,
+            result: Err(unavailable(NOT_HERE)),
+        },
+        DbDocApply {
+            project_id,
+            session,
+            request,
+            ..
+        } => DbDocApplied {
+            project_id: *project_id,
+            session: *session,
+            request: *request,
+            result: Err(unavailable(NOT_HERE)),
+        },
+        DbDocExplain {
+            project_id,
+            session,
+            request,
+            ..
+        } => DbDocExplained {
+            project_id: *project_id,
+            session: *session,
+            request: *request,
+            result: Err(unavailable(NOT_HERE)),
+        },
         DbExportDbml {
             project_id,
             conn,

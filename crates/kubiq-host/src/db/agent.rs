@@ -25,6 +25,9 @@ use kubiq_proto::db::{
 use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId, ProjectId};
 use kubiq_proto::messages::Message;
 
+use kubiq_proto::db::{ApplyReport, CollRef, DocEdit, DocPage, DocQuery, FieldStat, Page};
+
+use super::docs::DocJob;
 use super::editors::{EditMode, EditorReport};
 use super::jobs::{Claim, Job};
 use super::session::Origin;
@@ -434,6 +437,118 @@ impl AgentDb {
                 )))
             }
         }
+    }
+
+    /// One page of a document query on a document connection. Runs read-only (the gate refuses a
+    /// pipeline that writes) unless `read_only` is false and the agent may write. Blocks for at
+    /// most `timeout` plus a grace, after which the run is cancelled.
+    #[allow(clippy::too_many_arguments)]
+    pub fn doc_query(
+        &self,
+        agent_key: &str,
+        project: ProjectId,
+        project_path: &Path,
+        conn: DbConnId,
+        coll: CollRef,
+        query: DocQuery,
+        page: Page,
+        read_only: bool,
+        timeout: Duration,
+    ) -> Result<DocPage, DbFailure> {
+        let stored = self.eligible(project, project_path, conn)?;
+        let may_write = stored.agent.access == DbAgentAccess::Rw && !stored.config.read_only;
+        let request = DbQueryId::generate();
+        self.inner
+            .runs
+            .begin_agent(DbSessionId::generate(), request);
+        let (reply, answer) = flume::bounded(1);
+        let job = DocJob::AgentQuery {
+            request,
+            coll,
+            query,
+            page,
+            read_only: read_only || !may_write,
+            reply,
+        };
+        self.submit(agent_key, project, project_path, conn, None, Job::Doc(job));
+        answer.recv_timeout(timeout + GRACE).unwrap_or_else(|_| {
+            self.inner.runs.cancel_agent(request);
+            Err(DbFailure::new(
+                DbFailureKind::Timeout,
+                "the query did not answer in time and was cancelled",
+            ))
+        })
+    }
+
+    /// The field paths of up to `sample` documents of a collection. Blocks for at most
+    /// `timeout`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn doc_schema(
+        &self,
+        agent_key: &str,
+        project: ProjectId,
+        project_path: &Path,
+        conn: DbConnId,
+        coll: CollRef,
+        sample: u32,
+        timeout: Duration,
+    ) -> Result<Vec<FieldStat>, DbFailure> {
+        self.eligible(project, project_path, conn)?;
+        let (reply, answer) = flume::bounded(1);
+        let job = DocJob::AgentSchema {
+            coll,
+            sample,
+            reply,
+        };
+        self.submit(agent_key, project, project_path, conn, None, Job::Doc(job));
+        answer.recv_timeout(timeout).unwrap_or_else(|_| {
+            Err(DbFailure::new(
+                DbFailureKind::Timeout,
+                "the connection did not answer in time",
+            ))
+        })
+    }
+
+    /// Insert, replace or delete documents by id. Needs agent access `rw` on a connection that is
+    /// not read-only. Blocks for at most `timeout` plus a grace.
+    #[allow(clippy::too_many_arguments)]
+    pub fn doc_apply(
+        &self,
+        agent_key: &str,
+        project: ProjectId,
+        project_path: &Path,
+        conn: DbConnId,
+        coll: CollRef,
+        edits: Vec<DocEdit>,
+        timeout: Duration,
+    ) -> Result<ApplyReport, DbFailure> {
+        let stored = self.eligible(project, project_path, conn)?;
+        if stored.agent.access != DbAgentAccess::Rw || stored.config.read_only {
+            return Err(DbFailure::new(
+                DbFailureKind::ReadOnly,
+                "read-only: agents may only read this connection",
+            ));
+        }
+        let request = DbQueryId::generate();
+        self.inner
+            .runs
+            .begin_agent(DbSessionId::generate(), request);
+        let (reply, answer) = flume::bounded(1);
+        let job = DocJob::AgentApply {
+            request,
+            coll,
+            edits,
+            reply,
+        };
+        self.submit(agent_key, project, project_path, conn, None, Job::Doc(job));
+        answer.recv_timeout(timeout + GRACE).unwrap_or_else(|_| {
+            self.inner.runs.cancel_agent(request);
+            Err(DbFailure::new(
+                DbFailureKind::Timeout,
+                "the edits did not answer in time. Kubiq cancelled the wait, but the outcome is \
+                 unknown: the edits may have run",
+            ))
+        })
     }
 
     /// The principals of an advanced connection: PostgreSQL every role, SQL Server the logins and

@@ -229,6 +229,8 @@ pub enum Job {
     Copy(super::copy::Copy),
     /// A backup or a restore through an external tool, on the connection's admin session.
     Utility(super::utility::Utility),
+    /// A document connection's job ([`super::docs`]). A relational session refuses it.
+    Doc(super::docs::DocJob),
 }
 
 /// Who goes first on an agent's signal: the job starting it, or the caller giving up. Exactly one
@@ -441,6 +443,7 @@ impl Job {
             Job::Maintenance(m) => return m.refuse(o, failure),
             Job::Copy(c) => return c.refuse(o, failure),
             Job::Utility(u) => return u.refuse(o, failure),
+            Job::Doc(d) => return d.refuse(o, failure),
         })
     }
 }
@@ -851,6 +854,12 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
         Job::Maintenance(m) => super::maintenance::run(o, conn, m),
         Job::Copy(c) => super::copy::run(o, conn, c),
         Job::Utility(u) => super::utility::run(o, conn, u),
+        Job::Doc(d) => {
+            if let Some(message) = d.refuse(o, super::docs::not_document(conn.kind())) {
+                o.say(message);
+            }
+            true
+        }
     }
 }
 
@@ -1486,7 +1495,7 @@ fn dbml(
         .map_err(|e| failure(&e))
 }
 
-fn keeps<T>(result: &Result<T, DbFailure>) -> bool {
+pub(super) fn keeps<T>(result: &Result<T, DbFailure>) -> bool {
     result
         .as_ref()
         .map_or_else(|e| e.kind != DbFailureKind::Disconnected, |_| true)
@@ -1521,6 +1530,9 @@ fn tree(conn: &mut Box<dyn Connection>, node: &DbNode) -> Result<DbListing, DbFa
             .objects(database, schema.as_deref())
             .map(DbListing::Objects),
         DbNode::Columns { table } => conn.columns(table).map(DbListing::Columns),
+        DbNode::Collections { .. } | DbNode::Indexes { .. } => {
+            return Err(super::docs::not_document(conn.kind()));
+        }
     };
     listing.map_err(|e| failure(&e))
 }

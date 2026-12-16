@@ -461,6 +461,9 @@ pub fn parse_connection_string_with(
     }
     let mut cfg = if let Some(cfg) = parse_schemed(s)? {
         cfg
+    } else if let Some(cfg) = cosmos::parse(s) {
+        // `AccountEndpoint=…;AccountKey=…;`: a Cosmos DB string, whatever the hint says.
+        cfg
     } else if is_sqlite_path(s) || (hint == Some(DbKind::Sqlite) && !s.contains('=')) {
         let mut c = ConnectionConfig::new(DbKind::Sqlite);
         c.path = Some(PathBuf::from(s));
@@ -1023,6 +1026,15 @@ mod tests {
 
     fn some(s: &str) -> Option<String> {
         Some(s.to_string())
+    }
+
+    #[test]
+    fn a_cosmos_connection_string_is_recognised() {
+        let c = p("AccountEndpoint=https://acct.documents.azure.com:443/;AccountKey=abc==;");
+        assert_eq!(c.kind, DbKind::Cosmos);
+        assert_eq!(c.host, some("acct.documents.azure.com"));
+        assert_eq!(c.password, some("abc=="));
+        assert_eq!(c.params.get(cosmos::AUTH).map(String::as_str), Some("key"));
     }
 
     #[test]

@@ -764,13 +764,7 @@ impl DocConnection for Cosmos {
     }
 
     fn caps(&self) -> DocCaps {
-        DocCaps {
-            find: false,
-            aggregate: false,
-            sql: true,
-            explain: false,
-            server_read_only: false,
-        }
+        DocCaps::of(DbKind::Cosmos).unwrap_or_default()
     }
 
     fn ping(&mut self) -> Result<()> {

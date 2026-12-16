@@ -21,6 +21,9 @@
 //! only, and refuses a SQL Server connection by name. `preview_changes` is a pure rendering and
 //! needs no connection: its required `engine` argument names the change JSON.
 //!
+//! - `docs`: a document connection's tools (MongoDB, Cosmos DB): `collections`, `find`,
+//!   `aggregate`, `sample_schema` (both servers), `query` on Cosmos DB, and `edit_documents`
+//!   (the write server, confirmed)
 //! - `copy`: `export_table` (both servers, a file inside the project) and `import_table` (the
 //!   write server, confirmed), over `COPY`
 //! - `utility`: `backup_database` and `restore_database` (the write server, confirmed), through
@@ -42,6 +45,7 @@
 pub mod blobs;
 pub mod confirm;
 mod copy;
+mod docs;
 pub mod encode;
 pub mod plan_tools;
 pub mod plans;
@@ -180,6 +184,11 @@ pub fn call(
         "backup_database" => utility::backup_database(&who, &args, reach),
         "restore_database" => utility::restore_database(&who, &args, reach),
         "get_blob" => get_blob(&who, &args, reach),
+        "collections" => docs::collections(write, &who, &args, reach),
+        "find" => docs::find(write, &who, &args, reach),
+        "aggregate" => docs::aggregate(write, &who, &args, reach),
+        "sample_schema" => docs::sample_schema(write, &who, &args, reach),
+        "edit_documents" => docs::edit_documents(&who, &args, reach),
         "open_editor" => open_editor(write, &who, &args, reach),
         "read_editor" => read_editor(&who, &args, reach),
         "edit_editor" => edit_editor(&who, &args, reach),
@@ -196,6 +205,7 @@ pub fn write_only(tool: &str) -> bool {
         "execute"
             | "apply_changes"
             | "edit_rows"
+            | "edit_documents"
             | "cancel_backend"
             | "terminate_backend"
             | "run_maintenance"
@@ -489,11 +499,13 @@ fn list_objects(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result
     let conn = resolve(write, who, reach, args.optional("connection")?)?;
     let database = args.optional("database")?;
     let schema = args.optional("schema")?;
+    let document = conn.kind.is_document();
     let node = match (
         database.or_else(|| schema.as_ref().and(conn.database.clone())),
         schema,
     ) {
         (None, _) => DbNode::Databases,
+        (Some(database), _) if document => DbNode::Collections { database },
         (Some(database), None) if has_schemas(conn.kind) => DbNode::Schemas { database },
         (Some(database), schema) => DbNode::Objects {
             database,
@@ -530,6 +542,9 @@ fn list_objects(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result
             json!({"connection": conn.name, "objects": rows})
         }
         DbListing::Columns(_) => return Err("unexpected listing".to_string()),
+        listing @ (DbListing::Collections(_) | DbListing::Indexes(_)) => {
+            docs::listing_value(&conn, listing)?
+        }
     };
     toon_of(&value)
 }
@@ -705,6 +720,16 @@ fn query(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Value,
         return Err(format!("'panel' is at most {MAX_NAME} characters"));
     }
     let conn = resolve(write, who, reach, args.optional("connection")?)?;
+    match conn.kind {
+        DbKind::Cosmos => return docs::sql_query(who, args, &conn, reach),
+        DbKind::MongoDb => {
+            return Err(format!(
+                "connection '{}' is MongoDB: use find or aggregate",
+                conn.name
+            ));
+        }
+        _ => {}
+    }
     let database = args.optional("database")?;
     let panel =
         panel.map(|name| panel_session(who, reach, &name, &conn, database.clone(), sql.clone()));
@@ -946,6 +971,11 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
                 confirm::failed_batch(&failure, true, "edit", &failure_text(&failure.failure))
             }
         },
+        Write::Docs {
+            coll,
+            edits,
+            timeout,
+        } => docs::run_confirmed(&who, conn, coll, edits, *timeout, reach),
         Write::Signal {
             pid,
             terminate,

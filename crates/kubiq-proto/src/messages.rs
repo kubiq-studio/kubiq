@@ -2980,6 +2980,55 @@ pub enum Message {
         conn: DbConnId,
         job: crate::ids::DbJobId,
     },
+    // A document connection (MongoDB, Cosmos DB; `DbKind::is_document`). Its tree is `DbTree`
+    // with `DbNode::Collections` and `DbNode::Indexes`. Each of the four below runs on the tab's
+    // session, as `DbQuery` does. `request` is the run's id: `DbCancel` names it as its `query`.
+    // A relational connection answers each with `Unsupported`, and a document connection answers
+    // a relational job the same way. What the engine speaks is `DocCaps::of(kind)`.
+    /// One page of a document query (`find`, `aggregate` or a SQL text). On a read-only
+    /// connection, or with `read_only` set (the tab's lock), a query that writes (`$out`,
+    /// `$merge`, not one `SELECT`) is refused `ReadOnly` before it reaches the server. Answered
+    /// with [`Message::DbDocPage`].
+    DbDocQuery {
+        project_id: ProjectId,
+        conn: DbConnId,
+        session: DbSessionId,
+        request: DbQueryId,
+        coll: crate::db::CollRef,
+        query: Box<crate::db::DocQuery>,
+        page: crate::db::Page,
+        read_only: bool,
+    },
+    /// The field paths of up to `sample` documents of a collection, for the grid's columns.
+    /// Answered with [`Message::DbDocSchemaResult`].
+    DbDocSchema {
+        project_id: ProjectId,
+        conn: DbConnId,
+        session: DbSessionId,
+        request: DbQueryId,
+        coll: crate::db::CollRef,
+        sample: u32,
+    },
+    /// Insert, replace or delete documents by id, in order. The first failure stops the rest.
+    /// Refused `ReadOnly` on a read-only connection. Answered with [`Message::DbDocApplied`].
+    DbDocApply {
+        project_id: ProjectId,
+        conn: DbConnId,
+        session: DbSessionId,
+        request: DbQueryId,
+        coll: crate::db::CollRef,
+        edits: Vec<crate::db::DocEdit>,
+    },
+    /// The server's plan of a document query (`DocCaps::explain`). Gated as
+    /// [`Message::DbDocQuery`] is. Answered with [`Message::DbDocExplained`].
+    DbDocExplain {
+        project_id: ProjectId,
+        conn: DbConnId,
+        session: DbSessionId,
+        request: DbQueryId,
+        coll: crate::db::CollRef,
+        query: Box<crate::db::DocQuery>,
+    },
 
     // ── Database family: host → UI ──────────────────────────────────
     /// The connections, and whether this install can seal a password. Sent to every window of the
@@ -3034,6 +3083,35 @@ pub enum Message {
         session: DbSessionId,
         query: DbQueryId,
         result: Result<u64, DbEditFailure>,
+    },
+    /// Answer to [`Message::DbDocQuery`], to the asker.
+    DbDocPage {
+        project_id: ProjectId,
+        session: DbSessionId,
+        request: DbQueryId,
+        result: Result<Box<crate::db::DocPage>, DbFailure>,
+    },
+    /// Answer to [`Message::DbDocSchema`], to the asker: the field paths, `_id` (or `id`) first.
+    DbDocSchemaResult {
+        project_id: ProjectId,
+        session: DbSessionId,
+        request: DbQueryId,
+        result: Result<Vec<crate::db::FieldStat>, DbFailure>,
+    },
+    /// Answer to [`Message::DbDocApply`], to the asker: how many documents each kind of edit
+    /// touched, or why the batch stopped. Edits before a failure stay applied.
+    DbDocApplied {
+        project_id: ProjectId,
+        session: DbSessionId,
+        request: DbQueryId,
+        result: Result<crate::db::ApplyReport, DbFailure>,
+    },
+    /// Answer to [`Message::DbDocExplain`], to the asker: the server's plan as JSON.
+    DbDocExplained {
+        project_id: ProjectId,
+        session: DbSessionId,
+        request: DbQueryId,
+        result: Result<Box<crate::db::Doc>, DbFailure>,
     },
     /// Answer to [`Message::DbExportDbml`], to the asker: the DBML text, or why not.
     DbDbmlReady {
@@ -5182,6 +5260,14 @@ impl Message {
             | Message::DbTablePageResult { project_id, .. }
             | Message::DbQueryResult { project_id, .. }
             | Message::DbEditsApplied { project_id, .. }
+            | Message::DbDocQuery { project_id, .. }
+            | Message::DbDocSchema { project_id, .. }
+            | Message::DbDocApply { project_id, .. }
+            | Message::DbDocExplain { project_id, .. }
+            | Message::DbDocPage { project_id, .. }
+            | Message::DbDocSchemaResult { project_id, .. }
+            | Message::DbDocApplied { project_id, .. }
+            | Message::DbDocExplained { project_id, .. }
             | Message::DbFileCreated { project_id, .. }
             | Message::DbFileError { project_id, .. }
             | Message::DbEditors { project_id }
@@ -5455,6 +5541,14 @@ impl Message {
             | Message::DbTablePageResult { project_id, .. }
             | Message::DbQueryResult { project_id, .. }
             | Message::DbEditsApplied { project_id, .. }
+            | Message::DbDocQuery { project_id, .. }
+            | Message::DbDocSchema { project_id, .. }
+            | Message::DbDocApply { project_id, .. }
+            | Message::DbDocExplain { project_id, .. }
+            | Message::DbDocPage { project_id, .. }
+            | Message::DbDocSchemaResult { project_id, .. }
+            | Message::DbDocApplied { project_id, .. }
+            | Message::DbDocExplained { project_id, .. }
             | Message::DbFileCreated { project_id, .. }
             | Message::DbFileError { project_id, .. }
             | Message::DbEditors { project_id, .. }
