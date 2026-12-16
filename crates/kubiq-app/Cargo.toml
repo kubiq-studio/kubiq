@@ -79,6 +79,9 @@ quickjs = ["kubiq?/quickjs"]
 kubiq = { path = "../kubiq", optional = true }
 kubiq-host = { path = "../kubiq-host" }
 kubiq-proto = { path = "../kubiq-proto" }
+# The test adapters' seam (`Contributions::test_adapters`): an edition adds one without touching the
+# base. A pure leaf.
+kubiq-test = { path = "../kubiq-test" }
 
 # Named here for one call: `isolate::confine_entrypoint`, which decides whether this
 # run of the binary is the interface or a confined pane's harness. Windows confinement

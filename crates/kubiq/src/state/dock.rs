@@ -166,6 +166,14 @@ pub enum PanelKind {
     /// The definitions in the file on screen. Answered from the buffer, so unlike `Search` it
     /// wants no project — only a file.
     Outline,
+    /// The project's tests: suites, files and tests with their last status (`ui::tests`). One per
+    /// window, drawn for the project on screen.
+    Tests,
+    /// The selected test's result: message, expected and actual, stack, output (`ui::tests`).
+    TestResults,
+    /// The project's discovery: the draft's summary beside the agent's chat (`ui::discovery`). A
+    /// centre tab, one per window, drawn for the project on screen.
+    Discovery,
     /// Git refs explorer: branches, remotes, tags, stashes, submodules.
     GitRefs,
     /// Git changes panel: modified/untracked/conflicted files and commit message box.
@@ -316,6 +324,8 @@ impl PanelKind {
             | PanelKind::Search
             | PanelKind::References
             | PanelKind::Outline
+            | PanelKind::Tests
+            | PanelKind::TestResults
             | PanelKind::Chat(_)
             | PanelKind::Mission(_)
             | PanelKind::GitRefs
@@ -333,6 +343,7 @@ impl PanelKind {
             | PanelKind::DbItem(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
+            | PanelKind::Discovery
             | PanelKind::MissionView(_) => PanelClass::Centre,
             // An edition's panel: a centre tab when its spec says the centre, else free.
             PanelKind::Extension(key) => match crate::ext::panel::home(key) {
@@ -350,8 +361,12 @@ impl PanelKind {
             | PanelKind::Logs
             | PanelKind::Search
             | PanelKind::References
+            | PanelKind::TestResults
             | PanelKind::DbJobs => Region::Bottom,
-            PanelKind::Explorer | PanelKind::Outline | PanelKind::AgentsExplorer => Region::Left,
+            PanelKind::Explorer
+            | PanelKind::Outline
+            | PanelKind::Tests
+            | PanelKind::AgentsExplorer => Region::Left,
             PanelKind::Chat(_) | PanelKind::Task | PanelKind::Mission(_) | PanelKind::Help => {
                 Region::Right
             }
@@ -363,6 +378,7 @@ impl PanelKind {
             | PanelKind::DbItem(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
+            | PanelKind::Discovery
             | PanelKind::MissionView(_) => Region::Centre,
             PanelKind::Extension(key) => crate::ext::panel::home(key),
             // Git panels default to left/right edges for IDE-like layout
@@ -415,6 +431,9 @@ impl PanelKind {
             PanelKind::Search => "kubiq.search",
             PanelKind::References => "kubiq.references",
             PanelKind::Outline => "kubiq.outline",
+            PanelKind::Tests => "kubiq.tests",
+            PanelKind::TestResults => "kubiq.tests.results",
+            PanelKind::Discovery => "kubiq.discovery",
             PanelKind::GitRefs => "kubiq.git.refs",
             PanelKind::GitChanges => "kubiq.git.changes",
             PanelKind::GitHistory => "kubiq.git.history",
@@ -451,6 +470,9 @@ impl PanelKind {
             "kubiq.search" => Some(PanelKind::Search),
             "kubiq.references" => Some(PanelKind::References),
             "kubiq.outline" => Some(PanelKind::Outline),
+            "kubiq.tests" => Some(PanelKind::Tests),
+            "kubiq.tests.results" => Some(PanelKind::TestResults),
+            "kubiq.discovery" => Some(PanelKind::Discovery),
             "kubiq.git.refs" => Some(PanelKind::GitRefs),
             "kubiq.git.changes" => Some(PanelKind::GitChanges),
             "kubiq.git.history" => Some(PanelKind::GitHistory),
@@ -621,6 +643,9 @@ impl PanelKind {
             // No project clause: a file dropped in from outside every project still has an
             // outline, because the buffer is the whole input.
             PanelKind::Outline => at.any_file_open && self.lens_admits(at),
+            // A project's tests and its discovery: opened by a gesture, drawn in every mode while
+            // a project is on screen, the way a mission is.
+            PanelKind::Tests | PanelKind::TestResults | PanelKind::Discovery => at.has_project,
             // Git panels are drawn in Git rail mode with a project
             PanelKind::GitRefs
             | PanelKind::GitChanges
@@ -739,6 +764,9 @@ impl PanelKind {
                 | PanelKind::Search
                 | PanelKind::References
                 | PanelKind::Outline
+                | PanelKind::Tests
+                | PanelKind::TestResults
+                | PanelKind::Discovery
                 | PanelKind::Chat(_)
                 | PanelKind::Mission(_)
                 | PanelKind::MissionView(_)

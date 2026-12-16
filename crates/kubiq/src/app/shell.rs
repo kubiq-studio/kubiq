@@ -1139,6 +1139,7 @@ impl AppState {
                 w.new_workspace.is_some() || w.remove_workspace.is_some(),
             ),
             (Layer::TaskImport, self.tasksrc.import.is_some()),
+            (Layer::Discovery, self.discovery.form.is_some()),
             (
                 Layer::ChatFocus,
                 w.chat_focus.is_some_and(|host| {
@@ -1433,6 +1434,8 @@ impl AppState {
         } else if self.workbench.chat_focus.is_some() {
             // Focus mode puts the chat back in its panel; the draft never left the pooled field.
             self.close_chat_focus(cx);
+        } else if self.discovery.form.is_some() {
+            self.close_discovery_form(cx);
         } else if self.workbench.remove_workspace.is_some() {
             self.close_remove_workspace(cx);
         } else if self.workbench.new_workspace.is_some() {

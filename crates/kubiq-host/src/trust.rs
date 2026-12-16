@@ -27,6 +27,10 @@
 //!   is on disk and writes a root-level marker ([`seed_on_upgrade`], logged). From then on a
 //!   missing store is an empty one — nothing trusted — whatever the reason it is missing.
 //!
+//! The project's test configuration (`tests.toml`, `crate::tests`) is a third kind: it names the
+//! commands a test run starts. [`crate::tests::store::save`] records its fingerprint in the same
+//! operation as the write, and a run refuses a configuration that does not match.
+//!
 //! The global (config-root) layer is not checked: it is outside every project folder. Skills are
 //! not covered.
 
@@ -69,6 +73,9 @@ struct TrustFile {
     /// Catalog MCP id → fingerprint.
     #[serde(default)]
     mcps: BTreeMap<String, String>,
+    /// The test configuration ([`crate::tests::TRUST_ID`]) → fingerprint.
+    #[serde(default)]
+    tests: BTreeMap<String, String>,
 }
 
 impl TrustFile {
@@ -76,6 +83,7 @@ impl TrustFile {
         match kind {
             TrustKind::Definition => &mut self.definitions,
             TrustKind::Mcp => &mut self.mcps,
+            TrustKind::Tests => &mut self.tests,
         }
     }
 
@@ -83,6 +91,7 @@ impl TrustFile {
         match kind {
             TrustKind::Definition => self.definitions.get(id),
             TrustKind::Mcp => self.mcps.get(id),
+            TrustKind::Tests => self.tests.get(id),
         }
     }
 }
@@ -471,6 +480,13 @@ pub fn untrusted(root: &Path, project: ProjectId, local: Option<&Path>) -> Vec<U
             .iter()
             .filter_map(|entry| trusted.check(TrustKind::Mcp, &entry.id, mcp_fingerprint(entry))),
     );
+    if let Ok(Some(config)) = crate::tests::store::load(root, project) {
+        items.extend(trusted.check(
+            TrustKind::Tests,
+            crate::tests::TRUST_ID,
+            crate::tests::store::fingerprint(&config),
+        ));
+    }
     items
 }
 
@@ -491,6 +507,11 @@ pub fn approve(root: &Path, project: ProjectId, items: &[TrustItem], local: Opti
                     .iter()
                     .find(|it| it.id == item.id)
                     .map(mcp_fingerprint),
+                TrustKind::Tests => crate::tests::store::load(root, project)
+                    .ok()
+                    .flatten()
+                    .filter(|_| item.id == crate::tests::TRUST_ID)
+                    .map(|config| crate::tests::store::fingerprint(&config)),
             };
             if current.as_deref() == Some(item.fingerprint.as_str()) {
                 file.map(item.kind)

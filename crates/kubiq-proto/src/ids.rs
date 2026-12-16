@@ -458,3 +458,10 @@ ulid_id! {
     /// Shares are runtime state, so this id never reaches a file.
     ShareId
 }
+
+ulid_id! {
+    /// One test run: one suite's command, from the `Run` that asked for it to the `RunFinished`
+    /// that ends it (`crate::tests`). Minted **host-side** when the run is accepted, so a run an
+    /// agent starts and one a window starts are named the same way.
+    TestRunId
+}

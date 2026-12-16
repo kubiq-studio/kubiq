@@ -5487,6 +5487,7 @@ dependencies = [
  "kubiq",
  "kubiq-host",
  "kubiq-proto",
+ "kubiq-test",
  "libc",
  "percent-encoding",
  "tempfile",
@@ -5616,6 +5617,7 @@ dependencies = [
  "kubiq-notebook",
  "kubiq-proto",
  "kubiq-runbook",
+ "kubiq-test",
  "kubiq-tunnel",
  "libc",
  "memory-stats",
@@ -5680,6 +5682,7 @@ dependencies = [
  "kubiq-db",
  "kubiq-notebook",
  "kubiq-runbook",
+ "kubiq-test",
  "markdown",
  "parking_lot",
  "regex",
@@ -5707,6 +5710,15 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "sha2 0.11.0",
+]
+
+[[package]]
+name = "kubiq-test"
+version = "0.1.0"
+dependencies = [
+ "quick-xml 0.42.0",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

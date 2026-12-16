@@ -585,6 +585,8 @@ impl AppState {
                     self.set_rail_mode(crate::state::RailMode::DB, cx);
                     self.open_db_plan_dialog(window, cx);
                 }
+                NavAction::OpenTests => self.reveal_tests(window, cx),
+                NavAction::Discover => self.open_discovery_form(None, cx),
                 NavAction::OpenBrowser(url) => {
                     self.open_browser(&url, true, cx);
                 }

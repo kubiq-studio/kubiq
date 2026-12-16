@@ -5,9 +5,11 @@ kind: proposal
 status: proposal
 summary: At the user's request a button starts a project discovery, where the user picks an agent and adds a prompt, the agent explores the project and proposes configuration through a discovery MCP server into a draft, a split view shows the draft's summary on the left and the agent's chat on the right, the user tries items, answers questions and saves, and Save is the approval; sections are an open seam, with test suites first and runnable tools second, plus the entry points, the draft, trust, phasing, the decisions it would add and the open questions.
 read_when: you are deciding how a project's tests, tools or other Kubiq configuration are discovered and configured, how an agent proposes configuration that a human approves, or what the project discovery view draws
-updated: 2026-12-15
+updated: 2026-12-16
 depends_on: [inbox-test-runner, inbox-execution-model, feat-chat, feat-workbench-cells, feat-workbench, tech-architecture, tech-transport, tech-decisions]
 ---
+
+**Phase 0 is built.** The host half is `crates/kubiq-host/src/discovery/`. The wire is `crates/kubiq-proto/src/discovery.rs`, the agent server is `kubiq-discovery` and the interface is `state/discovery.rs`, `app/discovery.rs` and `ui/discovery.rs`. The base has the test suites section only. `D274` records the draft. `G572`, `G577` and `G578` list the gaps. No feature document owns discovery yet. The librarian files one.
 
 # Proposal — project discovery
 

@@ -2267,6 +2267,28 @@ pub fn usage_tone(pct: u8) -> Rgba {
     }
 }
 
+/// A test that passed. Derived from the status group, so every palette and every fork of one has
+/// the four test tokens without a hand-written value, and a test reads in the colours an agent's
+/// state reads in.
+pub fn test_pass() -> Rgba {
+    Theme::current().palette.status.success
+}
+
+/// A test that failed or errored.
+pub fn test_fail() -> Rgba {
+    Theme::current().palette.status.danger
+}
+
+/// A test that was skipped: reported, and neither good nor bad.
+pub fn test_skip() -> Rgba {
+    Theme::current().palette.status.warning
+}
+
+/// A test that runs now.
+pub fn test_running() -> Rgba {
+    Theme::current().palette.status.info
+}
+
 /// The pace tick on a quota ring. `ahead` is how many points the used share is ahead of the
 /// elapsed share: on or under pace the tick is the neutral foreground, and over it blends toward
 /// the danger status — visibly red at once, fully red from 25 points ahead.

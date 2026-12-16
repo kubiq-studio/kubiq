@@ -915,7 +915,10 @@ fn tool_result(result: Result<Value, String>) -> Value {
 fn speaks_toon(slug: &str) -> bool {
     matches!(
         slug,
-        catalogue::KUBIQ_DOC | catalogue::KUBIQ_RUNBOOK | catalogue::KUBIQ_NOTEBOOK
+        catalogue::KUBIQ_DOC
+            | catalogue::KUBIQ_RUNBOOK
+            | catalogue::KUBIQ_NOTEBOOK
+            | catalogue::KUBIQ_TESTS
     )
 }
 

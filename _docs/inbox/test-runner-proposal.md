@@ -5,9 +5,11 @@ kind: proposal
 status: proposal
 summary: Kubiq ships a closed base set of test adapters (Maven, Gradle, vitest, jest, node:test, dotnet test, cargo nextest or cargo test, go test, pytest) with an open seam for more and a custom escape hatch; project discovery, at the user's request, declares a project's test suites; every suite runs under one execution model per machine (an agent-started run under the agent's own), each tool writes its most standard report format into a Kubiq-placed file read by a closed set of parsers, and an explorer tree merges discovery with results so a human and an agent run all, a suite, a node, a selection or the failures through one interface; then debug-a-test, watch, coverage, history and shims, with a phased build order, the decisions it would add and the open questions.
 read_when: you are deciding how Kubiq discovers and runs tests, which test tools it knows, how an agent gets structured test results, how a test is debugged, or what the IDE mode needs for a test explorer
-updated: 2026-12-15
+updated: 2026-12-16
 depends_on: [inbox-debugger, inbox-execution-model, inbox-project-setup, feat-panes, feat-workbench-ide, feat-workbench, tech-architecture, tech-transport, tech-decisions]
 ---
+
+**Phase 0 is built.** `crates/kubiq-test` holds the model, the base adapters and the parsers. The host worker is `crates/kubiq-host/src/tests/`. The wire is `crates/kubiq-proto/src/tests.rs`, the agent server is `kubiq-tests` and the interface is `state/tests.rs`, `app/tests.rs` and `ui/tests.rs`. `D272` and `D273` record the choices. `G567` to `G571`, `G574`, `G575` and `G576` list the gaps. No feature document owns the tests yet. The librarian files one.
 
 **Kubiq would run tests as structured events instead of terminal text.** One test worker runs in the
 host. Kubiq ships one **test adapter** per test tool. A project declares its **test suites**, and

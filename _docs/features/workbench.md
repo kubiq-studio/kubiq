@@ -146,7 +146,8 @@ comes back with the chat tab it was left with, and the same tab rather than a fr
 **A side panel defaults to the dock, and only a panel meaningful in exactly one mode stays out of
 it.** `PanelKind` (`state/dock.rs`) is the shared, draggable, per-window arrangement — `Terminal`,
 `Logs`, `Explorer` (the one explorer, a section per root the lens shows), `Chat`, `Item` (one open
-file or knowledge-base document — `wip/kb.md`), `Search`, `Outline`, the Git family,
+file or knowledge-base document — `wip/kb.md`), `Search`, `Outline`, `Tests`, `TestResults`,
+`Discovery`, the Git family,
 `AgentsExplorer`, the database tabs `DbItem(key)` (the object tab), `DbSql(key)` and `DbAdmin(key)` (rebuilt from their
 payload, as an `Item` is), `Board(slug)` (one non-closable centre tab per named task board) and the
 board's own `Task` panel all live there, so any of them can be dragged
@@ -2186,6 +2187,9 @@ The panels, each one a `PanelKind` in `state/dock.rs`:
 | Explorer | `ui/explorer.rs` | Edge | Left, at `EXPLORER_WIDTH` | `ExplorerState`, one per project the window holds |
 | KB explorer | `ui/kb/` | Edge | Left, at `EXPLORER_WIDTH`, in `KB` mode only | `KbState`, one per project the window holds |
 | Outline | `ui/outline.rs` | Free | Left, beside the explorer | One `Vec<Def>` cache (`kubiq_code::Def`) on `AppState` (`outline`, `outline_key`, `outline_gen`), rebuilt from the buffer on screen and drawn as a `uniform_list` |
+| Tests | `ui/tests.rs` | Free | Left, beside the explorer | `TestsState` on `AppState` (`state/tests.rs`), one `ProjectTests` per project: the configuration view, each suite's tree with its last statuses, the runs. Drawn as a `uniform_list` of suite, module, file, test and case |
+| Test results | `ui/tests.rs`, `results()` | Free | Bottom, beside the terminals | The selected node in `ProjectTests::selected` and its `TestResult`. A stack frame that names a relative path opens it at its line |
+| Discovery | `ui/discovery.rs` | Centre | The centre | `DiscoveryState` on `AppState` (`state/discovery.rs`): the host's draft per project, and a chat tab per project that is not docked, drawn on the right half |
 | Chat | `ui/chat/` | Free | Right, at `CHAT_WIDTH`, or wherever it is dragged | One `ChatTab` per open instance, in `OpenProject::chats` — see the chat document |
 | Centre | `ui/dock/mod.rs`, `centre()` | Centre | The centre | `WorkbenchState::rail_mode`, and whatever the screen it draws owns |
 | File | `ui/editor.rs` | Centre | The centre, one per open tab | The `OpenFile` its tab key names, and that file's own `Entity<EditorState>` |

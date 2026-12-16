@@ -5,9 +5,11 @@ kind: proposal
 status: proposal
 summary: Only agent runs go through isol8 today, and every other process Kubiq starts for the user or an agent runs as the user; this proposes an execution model (a command wrapper plus a path mapping behind a host trait), a closed list of execution channels (agents, shells, tools, runbook, notebook, tests, drone), an open registry so an edition or a spike can plug a model in (sudo or administrator, a container, WSL, an environment wrapper, and SSH through the saved SSH profiles and the runbook's SSH route), the runbook adapted onto the model (its connections bind to instances), an environment configuration on every instance (the source, App or the login shell's, shown where a desktop launch differs from a terminal as on macOS; variables to add; redaction patterns for isolated runs), default instances that reproduce today and named instances the user creates, an other-user kind reserved and disabled, defaults that reproduce today's behaviour exactly, a fail-closed rule, an origin rule for runs an agent starts, the wire and settings surface, a phased build order, the decisions it would add and the open questions.
 read_when: you are deciding how a shell, a tool, a runbook cell, a notebook kernel or a test run is confined, elevated or wrapped, or you are adding a way to run processes (a container, sudo, WSL, nix or direnv)
-updated: 2026-12-15
+updated: 2026-12-16
 depends_on: [inbox-isolation, inbox-policy-registry, inbox-test-runner, tech-agent-manager, tech-architecture, tech-transport, feat-panes, feat-workbench, feat-drone, feat-workbench-runbooks]
 ---
+
+**The `user` kind is built.** The host half is `crates/kubiq-host/src/exec/`, the wire is `crates/kubiq-proto/src/exec.rs`, the store is `exec.toml` and the interface is Settings → Execution (`state/exec.rs`, `app/exec.rs`, `ui/exec.rs`). Only the tests channel calls `exec::plan_for`. `D275` and `D276` record the choices. `G573` lists what remains. No feature document owns the execution model yet. The librarian files one.
 
 # Proposal — pluggable execution models
 

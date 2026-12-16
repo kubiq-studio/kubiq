@@ -20,6 +20,9 @@ kubiq-notebook = { path = "../kubiq-notebook" }
 # The runbook model the runbook family's records are made of (`runbook.rs` re-exports it). Default
 # features only: the worker (`service`) is the host's, so no process code enters the interface.
 kubiq-runbook = { path = "../kubiq-runbook" }
+# The test model the test family's records are made of (`tests.rs` re-exports it). A pure leaf: no
+# process code enters the interface through here.
+kubiq-test = { path = "../kubiq-test" }
 serde ={ version = "1.0", features = ["derive"] }
 # ULID behind the contract's id newtypes: sorts by creation time, 26 characters
 ulid = { version = "3", features = ["serde"] }

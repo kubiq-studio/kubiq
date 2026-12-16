@@ -134,6 +134,9 @@ kubiq-cells = { path = "../kubiq-cells", features = ["process"] }
 # The runbook engine and its worker (`runbook`): the format, the graph, the captured-command runs.
 # Not behind a feature: std processes and threads, and `libc` for process groups.
 kubiq-runbook = { path = "../kubiq-runbook", features = ["service"] }
+# The test engine behind `tests/` (the model, the adapters, the report parsers). A pure leaf: the
+# process half — the run thread, the report file, cancellation — lives here.
+kubiq-test = { path = "../kubiq-test" }
 # The sealed password and the key that opens it are TOML strings, so they are base64. Behind `db`.
 base64 = { version = "0.23", optional = true }
 # A password-protected wiki (`kb/vault.rs`, `D206`): Argon2id turns the password into a key, every

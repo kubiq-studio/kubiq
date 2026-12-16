@@ -74,6 +74,8 @@
 //! - `index`: the full-text index that speeds up content search (behind `index`)
 //! - `notifications`: telling the desktop about a notification (behind `desktop`)
 //! - `remote`, `links`: the rest of what `listener` gates
+//! - `discovery`: project discovery — the host-owned draft an agent fills through
+//!   `kubiq-discovery` and a person saves, and the section seam (`discovery::Registry`)
 //! - `drone`: re-exports `kubiq_proto::drone` — resolving and caching a cross-built `kubiq-drone`
 //!   binary for deployment, hash-pinned against a generated manifest rather than signed (`G108`);
 //!   moved there so `crates/kubiq`'s deployer can reach it too (behind `listener`)
@@ -116,12 +118,14 @@ pub mod conversation_record;
 pub mod coordinator;
 #[cfg(feature = "db")]
 pub mod db;
+pub mod discovery;
 #[cfg(feature = "listener")]
 pub mod drone;
 #[cfg(feature = "listener")]
 pub mod drone_modes;
 pub mod env_resolver;
 pub mod environment;
+pub mod exec;
 pub mod ext;
 pub mod feedback;
 pub mod files;
@@ -175,6 +179,8 @@ pub mod shell_integration;
 pub mod shells;
 pub mod store;
 pub mod tasksrc;
+#[cfg(feature = "harness")]
+pub mod tests;
 #[cfg(feature = "harness")]
 pub mod trust;
 #[cfg(feature = "listener")]

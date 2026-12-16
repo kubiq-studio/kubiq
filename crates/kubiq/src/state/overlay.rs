@@ -63,6 +63,9 @@ pub enum Layer {
     /// project settings page because the task-sync section raises it, and raisable from the board
     /// as well, which is why it is a rung of its own rather than a part of that page.
     TaskImport,
+    /// The discovery start dialog: raised from the test explorer, its stale banner and the
+    /// navigator.
+    Discovery,
     /// One agent's chat panel in focus mode — the same conversation view, near full-window.
     ChatFocus,
     /// The feedback modal.

@@ -35,6 +35,9 @@ Re-exports live in `state/mod.rs`; the work's own records are **not** re-exporte
 | `quick_open.rs` | Cross-source ⌘P: the prefixes, the scope and the hits, free of any window |
 | `teams.rs` | The Teams graph's view: selection, session and state filters, zoom, what the pointer has hold of, and `live_work` |
 | `references.rs` | Code navigation across a project: `ProjectHits` (one name's streamed occurrences), `by_file`, the References panel's `ReferencesState`, `PendingDefinition`, `SymbolsState`, `OutlineMenu` |
+| `tests.rs` | The test explorer and results view's state: the tree, the selection, runs and failures (`D272`) |
+| `discovery.rs` | The project discovery view's state: the draft as the host sent it, the decision on each item, Try results |
+| `exec.rs` | Settings → Execution: the kinds, instances and channel bindings the host sent (`D275`) |
 | `remote.rs` | The "Connect to a remote host" modal's state and its pure parsing |
 | `run_picker.rs` | The run picker's rows (`rows`, `Section`), favourites and recents helpers; `RECENT_SHOWN`, `RECENTS_MAX` |
 | `scene.rs` | An Excalidraw file parsed into something a painter walks without asking a question |
@@ -83,6 +86,7 @@ this far: a pane is an ID, a title, and an emulator reading one end of the bus.
 | `plan.rs` | The annotated document: open (dialog or tab), save, the `DocumentWire` trait (every plan-family message), `document_md_event` (each `MdViewEvent` to a verb), `refresh_document_decor`, the composer and the rail's focus |
 | `editor.rs`, `explorer.rs`, `picker.rs`, `nav.rs` | Files: open/save, the tree, the picker, navigation and bookmarks |
 | `code_nav.rs` | Go to definition and find occurrences, in the file and across the project: the buffer's `show_document` hook, the nav family's requests (`FindDefinition`, `FindReferences`, `ProjectSymbols`, `CancelNav`) and replies (`receive_nav`), the syntax hints, the popover's state changes, the References panel's mutators, the outline's right-click menu, `go_to_symbol`, one history entry for each jump |
+| `tests.rs`, `discovery.rs`, `exec.rs` | The `Tests`, `Discovery` and `Exec` families: the requests, the receivers for the host's events, and the actions of the test explorer, the discovery view and Settings → Execution |
 | `git.rs` | The Git screen |
 | `browser.rs` | The browser tab's lifecycle, the drain of the page's events, and the API the `kubiq-browser` handler calls |
 | `db/` | DB mode's behaviour — `mod.rs` (every `Db*` request has one sender here; `receive_db` is called from `wire.rs`), `explorer.rs`, `table.rs`, `sql.rs`, `settings.rs` (the connection form, Test, New database) |
@@ -138,6 +142,7 @@ process, a path on disk or a file descriptor.
 | `explorer.rs` | The file tree panel |
 | `editor.rs` | One open file — and `welcome(app)`, the no-file page: Kubiq's mark at 200px, half opacity, blue on light and white on dark. Also the code buffer's providers: `LocalDefinitions` (go to definition) and `SymbolMarks` (the soft marks on the caret's and the pointer's name) |
 | `code_nav.rs` | A code buffer's wrapper: `f12`/`shift-f12`, the `secondary`+`shift`+click, the pointer mark's clear on leave, and the popover of definitions or occurrences — in-file lines, project candidates, or project hits grouped by file with the `alt-enter` footer |
+| `tests.rs`, `discovery.rs`, `exec.rs` | The test explorer and results panel, the project discovery view, and the Execution section of Settings |
 | `outline.rs` | The definitions in the buffer on screen. Parses the buffer a *second* time on `cx.background_spawn` behind a 200ms debounce, because the library's tree is unreachable (`G153`) |
 | `terminal.rs` | One pane's terminal. `config()` builds the emulator palette — the only place in the UI that converts a token into anything but a GPUI colour |
 | `chat/` | `mod.rs` the panel, `sidebar.rs` the tab's head |
