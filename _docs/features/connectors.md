@@ -41,9 +41,9 @@ hides the section only: existing connections stay on the host, and a consumer th
 (the clone modal, a task binding) still lists them.
 
 **Microsoft Entra ID is an identity that data connections redeem**. One sign-in gives a
-token for any Azure resource the user consented to, such as storage or Databricks. The connection
+token for any Azure resource the user consented to, such as storage, Databricks or Cosmos DB. The connection
 stores a refresh token and nothing for one resource. A consumer asks for a token with a resource
-(`https://storage.azure.com`, or the Databricks application id) and the host redeems the refresh
+(`https://storage.azure.com`, `https://cosmos.azure.com`, or the Databricks application id) and the host redeems the refresh
 token for `<resource>/.default`. The instance field of an Entra connection is the **tenant**
 (`InstanceNeed::Tenant`): empty means `organizations`, and a GUID, a domain or `common` are also
 valid. A URL is refused, because it would put a second host into the endpoint. A tenant needs no
@@ -230,8 +230,8 @@ refresh token for the resource, or asks `az_token` for a `Cli` connection, and c
 memory until 60 seconds before it expires (`SKEW_SECS`). For any other provider it ignores the
 resource and returns `access_token`. It runs under the connection's refresh gate. `TokenError` says
 `NotSignedIn`, `NeedsConsent { url }` or `Failed`. The consumers are the object-store service (`crates/kubiq-host/src/data/cred.rs`, and the `Store*`
-family of the transport contract) and the Databricks
-driver in [`workbench-db.md`](./workbench-db.md).
+family of the transport contract) and the Databricks and
+Cosmos DB drivers in [`workbench-db.md`](./workbench-db.md).
 
 `connectors/app.rs` decides which application a flow authenticates as, over four sources in order of
 how specific they are: the connection's own client id, the registration the connection or the flow

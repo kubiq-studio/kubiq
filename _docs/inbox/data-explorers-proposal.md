@@ -5,7 +5,7 @@ kind: proposal
 status: proposal
 summary: How a person and an agent use the data connectors that `inbox-data-connectors` defines. A new opt-in Storage rail mode browses object stores and file servers — a connection tree of roots and prefixes, a listing tab with paging, filter, preview, download, upload, copy, delete and presigned links. DB mode keeps its explorer, table and SQL tabs and gains a document tab (a grid from the sampled schema, a JSON view per document, a find and aggregate editor) for document stores. Every connection form is drawn from the driver's `DriverSpec`, so the interface has no per-driver code and a driver an edition registers needs no screen. Credentials pick a Kubiq connection, an SSH profile or a sealed secret. Agents get `kubiq-store-read` and `kubiq-store-write` MCP servers and a document mode in the SQL servers, all gated by the host.
 read_when: you are building or changing the Storage mode, the document tab in DB mode, a data connection form, or the MCP servers agents use to reach a data source
-updated: 2026-12-12
+updated: 2026-12-16
 depends_on: [inbox-data-connectors, feat-workbench-db, feat-workbench, tech-ui, inbox-editions]
 ---
 
@@ -14,6 +14,24 @@ depends_on: [inbox-data-connectors, feat-workbench-db, feat-workbench, tech-ui, 
 This is the **usage half**. The engines, credentials, host service and wire are
 [`inbox-data-connectors`](./data-connectors-proposal.md). This half adds no driver knowledge to
 the interface. It reads `DriverSpec` values from `DataDriversListed` and draws from them.
+
+## Implementation status
+
+The tree implements the Storage mode and the DB mode host half. Sections 1 to 9 are the design as
+proposed, and the decisions below replace the parts that differ.
+
+- **U1** is done for the storage connection form only. The form reads `DriverSpec`. The Databases
+  form is not on `DriverSpec` and stays as it was.
+- **U2 and U3** are done: S3, Azure Blob and SFTP in the Storage mode. The mode is a section of the
+  one Explorer under a lens, with a `StoreListing` tab, and no separate `StoreExplorer` kind (`D286`).
+  A temporary copy lives in `.kubiq-tmp/` (`D287`). Preview, drag and drop, edit-and-upload-back
+  and Copy to… are not built (`G592`).
+- **U4**: the host and MCP half is done. MongoDB and Cosmos DB answer the `DbDoc*` messages and the
+  document tools (`D282`, `D283`). The DB mode document tab is pending (`G581`).
+- **U5** is done for both forms: the Kubiq connection choice is in the storage form and the
+  Databricks form. The consent button is in the Storage listing. The DB form has no consent button
+  (`G588`).
+- **U6** is not done: `kubiq-store-read` and `kubiq-store-write` do not exist (`G591`).
 
 ## 1. Rules the usage half follows
 

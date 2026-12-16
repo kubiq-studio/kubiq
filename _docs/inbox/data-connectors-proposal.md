@@ -29,8 +29,12 @@ backlog owns the gaps.
 - **Databricks** is `DbKind::Databricks` in DB mode (`D280`).
 - **Entra** is a connector provider with the tenant as its instance, `token_for` and an Azure CLI
   flow (`D281`).
-- **Open items:** MongoDB and the document model (`G581`), the Azure DevOps Entra flow (`G582`) and
-  the Storage mode interface, which [`inbox-data-explorers`](./data-explorers-proposal.md) covers.
+- **P5 is done in the base.** MongoDB runs on the official sync driver (`D282`). Cosmos DB uses its
+  native NoSQL REST API, not its MongoDB API (`D283`). Both are `DbKind`s in DB mode, with the
+  `DbDoc*` messages, `DocCaps::of(kind)` (`D285`) and the document MCP tools. A cross-partition
+  Cosmos DB query is not merged (`D284`).
+- **Open items:** the DB mode document tab (`G581`), the Azure DevOps Entra flow (`G582`) and the
+  Storage mode gaps in [`inbox-data-explorers`](./data-explorers-proposal.md).
 
 ## 1. What the tree does today
 

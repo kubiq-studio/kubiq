@@ -1478,6 +1478,10 @@ for a plan tab's "Ask agent" (`D267`).
 | `TestDbConnection` | UI → host | `project_id`, `probe`, `id?`, `config`, `password` (`Keep` = the saved one), `ssh?` (the profile the Test tunnels through) | `DbTested` |
 | `DbPassword` | UI → host | `project_id`, `conn`, `password` (`Secret`), `remember` | `DbConnectionState` |
 | `DbTree` | UI → host | `project_id`, `conn`, `node` (`DbNode`) | `DbTreeListing` |
+| `DbDocQuery` | UI → host | `project_id`, `conn`, `session`, `request` (`DbQueryId`), `coll` (`CollRef`), `query` (`DocQuery`: `Find { filter, projection?, sort? }` · `Aggregate { pipeline }` · `Sql { text, params }`), `page` (`Page`: `skip`, `limit`, `continuation?`), `read_only` (the tab's lock) | `DbDocPage` |
+| `DbDocSchema` | UI → host | `project_id`, `conn`, `session`, `request`, `coll`, `sample` (documents to read, 1 000 at most) | `DbDocSchemaResult` |
+| `DbDocApply` | UI → host | `project_id`, `conn`, `session`, `request`, `coll`, `edits` (`DocEdit`: `Insert { doc }` · `Replace { id, doc, partition? }` · `Delete { id, partition? }`) | `DbDocApplied` |
+| `DbDocExplain` | UI → host | `project_id`, `conn`, `session`, `request`, `coll`, `query` — only where `DocCaps::of(kind).explain` | `DbDocExplained` |
 | `DbExportDbml` | UI → host | `project_id`, `conn`, `request` (`DbExportId`), `database?` (`None` = the session's current one), `scope` (`StructureScope`) — runs on the window's tree session, catalog reads only | `DbDbmlReady` |
 | `DbTableProps` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `table` (`TableRef`) — runs on the window's tree session, catalog reads only; PostgreSQL or SQL Server with the advanced mode on | `DbTablePropsResult` |
 | `DbObjectProps` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `object` (`PgObjectRef`: a database, schema, view, sequence or function) — as `DbTableProps`, in the database the reference names | `DbObjectPropsResult` |
@@ -1505,6 +1509,10 @@ for a plan tab's "Ask agent" (`D267`).
 | `DbTested` | host → UI | `project_id`, `probe`, `result` (`Result<String /* server version */, DbFailure>`) | — |
 | `DbConnectionState` | host → UI | `project_id`, `conn`, `state` (`DbConnState`) | — |
 | `DbTreeListing` | host → UI | `project_id`, `conn`, `node`, `result` (`Result<DbListing, DbFailure>`) | — |
+| `DbDocPage` | host → UI | `project_id`, `session`, `request`, `result` (`DocPage`: `docs[]`, `has_more`, `continuation?`, `charge?`, `elapsed_ms`) | — |
+| `DbDocSchemaResult` | host → UI | `project_id`, `session`, `request`, `result` (`FieldStat[]`: `path`, `types[]`, `present`; `_id` or `id` first) | — |
+| `DbDocApplied` | host → UI | `project_id`, `session`, `request`, `result` (`ApplyReport`: `inserted`, `replaced`, `deleted`) | — |
+| `DbDocExplained` | host → UI | `project_id`, `session`, `request`, `result` (the plan, a `Doc`) | — |
 | `DbDbmlReady` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<String /* DBML */, DbFailure>`) | — |
 | `DbTablePropsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Box<admin::TableProps>, DbFailure>`, an engine enum) — `Unsupported` off an advanced engine or with the mode off, `Unavailable` from a drone | — |
 | `DbObjectPropsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Box<PgObjectProps>, DbFailure>`) — the version, the role and tablespace names, the `PgObject` and its DDL; failures as `DbTablePropsResult` | — |
@@ -1565,8 +1573,8 @@ goes to the asker only.
 | `PasswordState` | `None` · `Saved` · `Missing` (filed, cannot be opened) · `Session` (in the host's memory only) |
 | `SecretEdit` | `Keep` · `Set(Secret)` · `Clear` |
 | `DbKeystore` | `Ready` · `Unavailable(reason)` |
-| `DbNode` | `Databases` · `Schemas { database }` · `Objects { database, schema? }` · `Columns { table }` |
-| `DbListing` | `Names[]` · `Objects[]` (`DbObject`) · `Columns[]` (`ColumnMeta`) |
+| `DbNode` | `Databases` · `Schemas { database }` · `Objects { database, schema? }` · `Columns { table }` · `Collections { database }` · `Indexes { coll }` (the last two for a document store) |
+| `DbListing` | `Names[]` · `Objects[]` (`DbObject`) · `Columns[]` (`ColumnMeta`) · `Collections[]` (`CollectionInfo`: `name`, `kind`, `count?`, `partition_key?`) · `Indexes[]` (`IndexInfo`: `name`, `keys`, `unique`) |
 | `StructureScope` | `schema?` (`None` = every schema bar the system ones; ignored without a schema level), `tables[]` (empty = all; each `name` or `schema.name`) — defined in `kubiq_db::dbml` |
 | `DbRun` | `Query` · `Explain { analyze, buffers, confirmed, generic_plan, memory, serialize, timing_off }` (every field but `analyze` defaults to `false`; PostgreSQL only, other engines ignore them. `confirmed`: the user agreed that the analyze may write. The last four ask for `GENERIC_PLAN`, `MEMORY`, `SERIALIZE` and `TIMING OFF`, and the capture drops each one the server version or the analyze flag does not allow) · `WhatIf { index, buffers, generic_plan }` (PostgreSQL with HypoPG: the plain plan as if `index`, one `CREATE INDEX`, existed. Always read-only, and nothing is built. A database without HypoPG fails it) |
 | `DbRunOptions` | `read_only`, `timeout_ms?`, `row_limit?` |
@@ -1586,6 +1594,16 @@ goes to the asker only.
 `DbPassword.password` carry `Secret`, so `Debug` redacts them and the tape and the log sink cannot
 print one. The bus tape also replaces a database password with `***` in `DbAdminApply`, `SaveDbConnection`, `TestDbConnection` and `DbConnectionsListed`. Nothing towards the interface carries a decrypted password: a listing says
 `PasswordState`, and `config.password` is `None` on every record the host sends.
+
+**A document connection has its own four jobs.** MongoDB and Cosmos DB (`DbKind::is_document`) have a
+tree of `Databases` → `Collections` → `Indexes` and no schema level. A document is canonical
+extended JSON (`Doc`). The four `DbDoc*` requests run on the tab's session as `DbQuery` does, and
+`request` is the id `DbCancel` names. A relational connection answers each of them `Unsupported`,
+and a document connection answers a relational job the same way. What an engine speaks is
+`DocCaps::of(kind)`, read from the connection's kind (`D285`). A read-only connection, or a request
+with `read_only` set, refuses a query that writes (`$out`, `$merge`, or a text that is not one
+`SELECT`) with `ReadOnly` before it reaches the server. An edit batch on a read-only connection is
+refused the same way. The first failing edit stops the batch, and the edits before it stay applied.
 
 **Structured, not SQL, where the host must be authoritative.** A table page and a batch of row edits
 travel as a `TableRef` plus fragments and as `RowEdit`s, never as rendered SQL: the host renders

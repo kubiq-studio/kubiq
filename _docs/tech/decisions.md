@@ -6484,7 +6484,7 @@ downloads, 72 hours). A link carries its key, so anyone who has it can download.
 
 ### D262 — Every agent write to a database is confirmed by the user through an armed dialog
 
-A write tool of `kubiq-sql-write` (`execute`, `apply_changes`, `edit_rows`, and `run_editor` on
+A write tool of `kubiq-sql-write` (`execute`, `apply_changes`, `edit_rows`, `edit_documents`, and `run_editor` on
 text that fails the read-only gate) runs nothing when it is called. It checks its arguments,
 renders the SQL, files the write in `mcp/sql/confirm.rs` and arms a confirm dialog against the
 calling conversation (`D210`). The dialog rises when the turn ends and shows the connection, the
@@ -6792,8 +6792,8 @@ mode does. An object store has no table, no SQL and no row edit, so it shares on
 and the registry with a database.
 
 **Cost:** two families do two jobs that look alike (a connection list, a test, a credential). The
-document model of the proposal (MongoDB) has no home yet, and it needs either a third family or the
-rename (`G581`).
+document model of the proposal (MongoDB, Cosmos DB) is a part of the `Db*` family (`DbDoc*`
+messages, `D282`), so DB mode serves both shapes of database.
 
 ### D278 — S3 and Azure Blob are spoken over REST with blocking `ureq`, not through the `object_store` crate
 
@@ -6848,6 +6848,82 @@ blocks the Kubiq application registration can still use the CLI.
 
 **Cost:** the CLI must be installed and signed in. Kubiq cannot refresh it, and a consent a resource
 needs is solved in the browser, outside Kubiq (`G586`).
+
+### D282 — MongoDB runs on the official driver's sync API
+
+`DbKind::MongoDb` is a document engine in `kubiq-db`. It uses the `mongodb` crate (3.x) through its
+blocking `sync` API, with rustls on `aws-lc-rs` and the `dns-resolver` feature for `mongodb+srv://`.
+The crate starts one shared runtime of its own, so the host gets no async code. The driver builds its
+own TLS config, so the process default stays as `D200` sets it. A document is canonical extended
+JSON, through `bson` 3.
+
+**Why:** the wire protocol, SCRAM, replica set discovery and `+srv` are too large to write again, and
+the official driver is the one every server version supports.
+
+**Cost:** about 40 new crates, among them `hickory` for DNS, and one more `tokio` feature
+(`rt-multi-thread`). The lock grows by about 540 lines, and the Studio `Cargo.lock` needs a new seed
+from the base (`G600`). A MongoDB seed list or `+srv` name cannot use an SSH tunnel.
+
+### D283 — Cosmos DB is reached through its native NoSQL REST API, not its MongoDB API
+
+`DbKind::Cosmos` speaks SQL over `x-ms-version: 2018-12-31` REST with blocking `ureq`, as the object
+stores do (`D278`). It signs with the account key (HMAC-SHA256) or sends a bearer token from a Kubiq
+Entra connection, the Azure CLI or a service principal. It has no SDK.
+
+**Why:** the NoSQL API is the one every Cosmos DB account has, it has the partition key and the
+request charge, and an Entra token for `https://cosmos.azure.com` works on it. An account with the
+MongoDB API is a MongoDB server, and MongoDB mode serves it.
+
+**Cost:** Kubiq owns the signing code, the paging and the retry on `429`. There is no `explain`, and
+a cross-partition query has the limits of `D284`.
+
+### D284 — A cross-partition Cosmos DB query runs once for each partition key range, with no merge
+
+The gateway refuses a cross-partition query that has `ORDER BY`, `TOP`, `DISTINCT`, `GROUP BY`,
+`OFFSET` or an aggregate. The driver reads the partition key ranges and runs the query on each range
+in turn. The range and its own continuation travel in the page's continuation. The pages of the
+ranges follow each other, and nothing merges them.
+
+**Why:** a merge needs a client-side query engine (sorting, grouping, folding aggregates) that
+repeats the SDK's. A grid to browse and sample needs none of it.
+
+**Cost:** `ORDER BY` holds inside one range only, `TOP n` gives up to `n` documents from each range
+and an aggregate gives one row for each range (`G595`).
+
+### D285 — `DocCaps::of(kind)` is the one source of what a document engine speaks
+
+`kubiq_db::doc::DocCaps::of(DbKind)` returns the query forms (`find`, `aggregate`, `sql`), `explain`
+and `server_read_only` of an engine, and `None` for a relational one. The interface and the MCP tools
+read it from a saved connection's kind, before any dial. No wire field carries it.
+
+**Why:** a capability that crosses the wire can disagree with the driver that answers. A function of
+the kind cannot, and a new engine adds one arm.
+
+**Cost:** the interface links the default half of `kubiq-db` to call it. A capability that depends on
+the server version, not on the engine, has no place here.
+
+### D286 — Storage is a section of the unified Explorer under a lens, not a `StoreExplorer` panel kind
+
+The Storage rail mode is a lens (`lens::storage()`: `RootKind::Storage`, `PanelKind::Explorer` and
+`PanelKind::StoreListing`). Its tree is the Storage section of the one Explorer, and a folder opens as
+a `StoreListing` tab. The explorer proposal names a separate `StoreExplorer` kind.
+
+**Why:** the Explorer is one panel with a section for each root. A second explorer panel would repeat
+the folding, the context menu and the focus rules the one panel has.
+
+**Cost:** the Explorer lens draws a Storage section too, once the mode is on, and the section's code
+branches on the root kind.
+
+### D287 — A temporary copy of a remote object lives in `<project>/.kubiq-tmp/<transfer>/`
+
+A download with `StoreDest::Temp` goes to `.kubiq-tmp/<transfer>/<name>` inside the project. The IDE
+opens it as a project file, and its path is a project path (`D277`). Nothing deletes it (`G584`).
+
+**Why:** the interface holds no host path, and a path outside the project is not one the file family
+reads.
+
+**Cost:** the folder sits in the project tree, so a version control tool sees it, and it grows until
+the user removes it.
 
 ## Related docs
 
