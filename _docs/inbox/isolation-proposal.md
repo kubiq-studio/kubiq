@@ -3,7 +3,7 @@ id: inbox-isolation
 title: Proposal — isolated runs, custom homes, and per-agent MCP
 kind: proposal
 status: proposal
-summary: Kubiq already links isol8 through the library's isolate module, already confines every terminal pane, and already carries a profile field on the wire that no screen fills — this is the correction, a default isolated run that keeps the user's own home, named homes the user creates and picks, MCP and skill selection riding the profile that is already there, and the four surfaces that draw all of it out of components the kit already ships.
+summary: Kubiq already links isol8 through the library's isolate module, already confines every agent pane (a plain shell or tool pane runs unconfined, see inbox-execution-model), and already carries a profile field on the wire that no screen fills — this is the correction, a default isolated run that keeps the user's own home, named homes the user creates and picks, MCP and skill selection riding the profile that is already there, and the four surfaces that draw all of it out of components the kit already ships.
 read_when: you are deciding what a pane's $HOME is, what a sandboxed run may reach, or how an agent gets its MCP servers
 updated: 2026-09-06
 depends_on: [tech-agent-manager, tech-architecture, tech-transport, tech-ui, feat-sessions, feat-workbench, wip-agent-setup, inbox-config]
