@@ -11,6 +11,8 @@
 //! resolves the connection's credential and hands the driver a [`Credential`] value.
 
 pub mod cred;
+#[cfg(feature = "drivers")]
+pub mod driver;
 pub mod model;
 pub mod spec;
 

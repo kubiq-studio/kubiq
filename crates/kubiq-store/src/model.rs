@@ -52,7 +52,10 @@ pub struct ObjRef {
 
 impl ObjRef {
     pub fn new(root: impl Into<String>, key: impl Into<String>) -> Self {
-        Self { root: root.into(), key: key.into() }
+        Self {
+            root: root.into(),
+            key: key.into(),
+        }
     }
 
     /// The last path segment, without a trailing `/`.
@@ -122,9 +125,15 @@ pub trait ObjectStore: Send {
     fn list(&mut self, root: &str, prefix: &str, cursor: Option<&str>) -> Result<Listing>;
     fn stat(&mut self, at: &ObjRef) -> Result<ObjMeta>;
     /// Writes the object (or `range` of it) into `sink`; answers the bytes written.
-    fn read(&mut self, at: &ObjRef, range: Option<Range<u64>>, sink: &mut dyn Write) -> Result<u64>;
-    fn write(&mut self, at: &ObjRef, src: &mut dyn Read, len: Option<u64>, meta: &PutMeta)
-    -> Result<()>;
+    fn read(&mut self, at: &ObjRef, range: Option<Range<u64>>, sink: &mut dyn Write)
+    -> Result<u64>;
+    fn write(
+        &mut self,
+        at: &ObjRef,
+        src: &mut dyn Read,
+        len: Option<u64>,
+        meta: &PutMeta,
+    ) -> Result<()>;
     fn delete(&mut self, at: &ObjRef) -> Result<()>;
     /// Server-side where the driver can (`Caps::server_copy`).
     fn copy(&mut self, from: &ObjRef, to: &ObjRef) -> Result<()>;
