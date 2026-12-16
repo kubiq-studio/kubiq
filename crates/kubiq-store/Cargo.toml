@@ -1,0 +1,16 @@
+[package]
+name = "kubiq-store"
+version = "0.1.0"
+edition = "2024"
+license-file = "../../LICENSE"
+description = "The object-store engine: the driver spec, the `ObjectStore` trait and its model and, behind `drivers`, the S3, Azure Blob and SFTP drivers. A leaf — no Kubiq crate, no GPUI."
+publish = false
+
+[features]
+default = []
+# The drivers: the host only. The interface builds without it, so it cannot open a store.
+drivers = []
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "2"
