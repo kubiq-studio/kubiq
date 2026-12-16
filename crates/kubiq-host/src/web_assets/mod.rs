@@ -507,6 +507,7 @@ fn say(watchers: &Arc<Mutex<Vec<Watcher>>>, message: Message) {
 /// what is verified is the bytes rather than who served them.
 fn download(url: &str) -> Result<Vec<u8>, String> {
     let agent = ureq::AgentBuilder::new()
+        .tls_config(crate::connectors::tls::client_config())
         .timeout(Duration::from_secs(30))
         .build();
     let response = agent

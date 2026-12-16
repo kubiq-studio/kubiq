@@ -35,12 +35,41 @@ pub fn seen() -> Seen {
 ///
 /// `CryptoProvider::get_default_or_install_from_crate_features()` panics when two providers are
 /// compiled in and none was installed — which is a runtime panic caused by a *different* crate's
-/// feature flags. Naming `ring` here means nothing elsewhere in the workspace can turn a
-/// dependency edge into a crash at the first HTTPS request.
+/// feature flags. Naming `aws-lc-rs` here means nothing elsewhere in the workspace can turn a
+/// dependency edge into a crash at the first HTTPS request. It is `aws-lc-rs` and not `ring`
+/// because only `aws-lc-rs` has the hybrid post-quantum key exchange `X25519MLKEM768`, which the
+/// `prefer-post-quantum` feature puts first.
 pub fn provider() -> Arc<CryptoProvider> {
     static PROVIDER: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
     PROVIDER
-        .get_or_init(|| Arc::new(rustls::crypto::ring::default_provider()))
+        .get_or_init(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .clone()
+}
+
+/// Install [`provider`] as the process default, once. A crate that calls
+/// `ClientConfig::builder()` (`mysql`), or that falls back to the default (`tiberius`, agent-manager's
+/// `ureq`), then gets the same provider as every site that names it. `Err` is "already installed",
+/// which is as good.
+pub fn install_default() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = (*provider()).clone().install_default();
+    });
+}
+
+/// A client configuration with [`provider`] and [`roots`] and no pin, for a `ureq` agent that
+/// verifies the ordinary way. `ureq` 2 builds its own on `ring` when it is given none.
+pub fn client_config() -> Arc<rustls::ClientConfig> {
+    static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let config = rustls::ClientConfig::builder_with_provider(provider())
+                .with_safe_default_protocol_versions()
+                .expect("the provider supports the default protocol versions")
+                .with_root_certificates(roots())
+                .with_no_client_auth();
+            Arc::new(config)
+        })
         .clone()
 }
 
@@ -222,4 +251,26 @@ fn ip(bytes: &[u8]) -> String {
 /// and either is fine to look at.
 pub fn lock<T>(slot: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     slot.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use rustls::NamedGroup;
+
+    /// The hybrid post-quantum group is offered first: the client's key share goes to it, so a
+    /// server that supports it agrees on it without a retry (`D200`).
+    #[test]
+    fn post_quantum_key_exchange_first() {
+        let groups: Vec<NamedGroup> = super::client_config()
+            .crypto_provider()
+            .kx_groups
+            .iter()
+            .map(|group| group.name())
+            .collect();
+        assert_eq!(groups.first(), Some(&NamedGroup::X25519MLKEM768));
+        assert!(
+            groups.contains(&NamedGroup::X25519),
+            "the classical fallback stays"
+        );
+    }
 }

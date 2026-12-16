@@ -410,14 +410,10 @@ fn tls_config(cert_pem: &[u8], key_pem: &[u8]) -> io::Result<Arc<rustls::ServerC
     Ok(Arc::new(config))
 }
 
-/// The crypto provider, named rather than inherited — the connector family's `tls::provider`
-/// names `ring` for the same reason, and two halves of one handshake must not disagree about it.
+/// The crypto provider, named rather than inherited: the connector family's, so the listener
+/// offers the post-quantum `X25519MLKEM768` first, as the dialer does.
 fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
-    use std::sync::OnceLock;
-    static PROVIDER: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
-    PROVIDER
-        .get_or_init(|| Arc::new(rustls::crypto::ring::default_provider()))
-        .clone()
+    crate::connectors::tls::provider()
 }
 
 /// 256 bits, rendered URL-safe with no padding — long enough to paste into a connection string and

@@ -66,6 +66,7 @@ impl Destination for Api {
         }
 
         let response = ureq::AgentBuilder::new()
+            .tls_config(crate::connectors::tls::client_config())
             .timeout_connect(CONNECT_TIMEOUT)
             .timeout_read(READ_TIMEOUT)
             .user_agent(USER_AGENT)
@@ -103,6 +104,7 @@ impl Destination for Api {
 /// Ask the test endpoint whether `key` would be accepted. Creates nothing on the service.
 pub fn test(url: &str, key: &str) -> FeedbackTestResult {
     let response = ureq::AgentBuilder::new()
+        .tls_config(crate::connectors::tls::client_config())
         .timeout_connect(CONNECT_TIMEOUT)
         .timeout_read(CONNECT_TIMEOUT)
         .user_agent(USER_AGENT)

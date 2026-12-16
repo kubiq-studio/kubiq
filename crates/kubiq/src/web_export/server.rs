@@ -272,12 +272,12 @@ fn channel(token: &str) -> Option<Arc<WebChannel>> {
 }
 
 /// 192 bits from the platform's CSPRNG, hex-encoded. `rustls` is already a dependency (the remote
-/// dialer's TLS), and its `ring` provider exposes exactly this — no new dependency, and no
+/// dialer's TLS), and its `aws-lc-rs` provider exposes exactly this — no new dependency, and no
 /// hand-rolled generator. A ULID would not do: the process's generator is monotonic by design,
 /// which is the opposite of what a secret wants.
 pub(super) fn mint_token() -> Result<String, String> {
     let mut bytes = [0u8; 24];
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .secure_random
         .fill(&mut bytes)
         .map_err(|_| {

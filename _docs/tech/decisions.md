@@ -5015,7 +5015,7 @@ the workspace root's `Cargo.lock` follows it: `whoami`, `io-enum` and `derive_ut
 versions the root's other crates have not been built against. `lock-agrees` is the check that the
 pins hold.
 
-### D200 — Both TLS providers are compiled in, and `ring` is installed as the process default
+### D200 — Both TLS providers are compiled in, and `aws-lc-rs` is the provider and the process default
 
 `tiberius`'s `rustls` feature takes `tokio-rustls` with its default features, which enables rustls's
 `aws_lc_rs`. So `aws-lc-rs`, `aws-lc-sys` (a C build), `cmake` and `fs_extra` enter the base's
@@ -5023,17 +5023,30 @@ graph beside `ring`, and two crypto providers are compiled into one binary. The 
 `tiberius` fork or a patch that turns the default features off, would be a second thing to carry
 across every `tiberius` bump.
 
+Every TLS site in the base names `aws-lc-rs`: `connectors::tls::provider` (the connectors, `share`,
+`assist`, and every host `ureq` agent through `connectors::tls::client_config`),
+`remote::tls_provider` (which is the same provider), `kubiq_tunnel::tls::provider` (the tunnels
+and the interface's dialer). The reason is the key exchange. Only `aws-lc-rs` has the hybrid
+post-quantum group `X25519MLKEM768`, and rustls's `prefer-post-quantum` feature offers it first, so
+a peer that supports it agrees a key that a later quantum computer cannot recover. `ring` has
+`X25519`, `SECP256R1` and `SECP384R1` only. `ureq` 2 builds its own configuration on `ring` when it
+is given none, so no host agent is built without one.
+
 `mysql` 28 calls `ClientConfig::builder()`, which panics when two providers are compiled in and none
-is installed. The host therefore installs `ring` as the process default once, when the database
-service starts (`CryptoProvider::install_default`, the error for a default installed earlier ignored). Every other
-rustls site in the base names its provider explicitly (`connectors::tls::provider`,
-`remote::tls_provider`), so none changes behaviour, and `tiberius` honours an installed default, so
-the whole database stack runs on `ring`.
+is installed. The coordinator therefore installs `aws-lc-rs` as the process default once, before its
+first message (`connectors::tls::install_default`), and the database service installs it again
+for an embedder that has no coordinator. The error for a default installed earlier is ignored.
+`mysql`, `tiberius` and agent-manager's `ureq` 3 all honour the installed default.
+
+`sqlx-postgres` does not. Its `_tls-rustls-ring-native-roots` feature names `ring` in its own code,
+and its `aws-lc-rs` feature reads only the compiled-in public roots, which would break a server
+signed by a company CA in the platform store. A PostgreSQL connection therefore stays on `ring`.
+`ring` also stays as a library for `D201`'s sealing and `share`'s Send protocol.
 
 **Cost:** `aws-lc-sys` needs a C toolchain and `cmake` on every shipped target, and the Windows
-bundle (`just bundle-win`) is the one unproven to build it (`G395`). A binary carries a crypto provider
-that nothing selects. And the guarantee that nothing panics rests on the host installing the default
-before the first handshake, not on the type system.
+bundle (`just bundle-win`) is the one unproven to build it (`G395`). A PostgreSQL connection has
+no post-quantum key exchange (`G566`). The guarantee that nothing panics rests on the host
+installing the default before the first handshake, not on the type system.
 
 ### D201 — A saved database password is sealed with AES-256-GCM under one per-install key held in the OS keychain
 

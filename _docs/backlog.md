@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every open question, known gap and deferred item across the project, in one register.
 read_when: you are planning the next piece of work, or you hit something unresolved and need somewhere to put it
-updated: 2026-12-15
+updated: 2026-12-16
 verified: 2026-12-15
 review_cycle: monthly
 ---
@@ -257,6 +257,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G551 | The plan analyzer's agent integration (`D267`) leaves out: the "connection's default agent" of §12.2, because no setting names one (`DbAgentSettings.default` is the connection an agent gets, not an agent), so the send panel picks the first running agent; the "no access" step reads only the connection's agent access, not whether the picked agent has `kubiq-sql-read` on; the send panel is a bar on the tab, not a modal; the node context menu opens by pointer only; and a window that opens after the first `DbPlanAgent` of a plan gets its text only on `show_plan` | [`features/workbench-db-plan.md`](./features/workbench-db-plan.md) |
 | G552 | The privilege readers (`PgPrivilege::grantee`, `KeptGrant::grantee`) list grantee 0 as the text `PUBLIC`, and the table and object panels key a grantee by that text. A role named `PUBLIC` shows as the pseudo-role there. `PgChange` carries a `Grantee`, so the renderer itself never confuses them. | [`features/workbench-db-advanced.md`](./features/workbench-db-advanced.md) |
 | G553 | HypoPG's Try and the Apply loop (§12.3, Stage 7d) leave out: Try on an analyzed plan compares measured times with an estimate (only the costs compare); the UI Try on an agent's proposal sends nothing to the agent; a pasted plan's dialog connection gets Try only once the connection is connected; the loop takes the applied SQL tab's next run as the proposal's, whatever the user ran; the new plan replaces the old one under the same plan id, so the agents' notes stay on node ids of the old shape; and a Re-explain that asks first (an analyze) keeps the report waiting on that confirm | [`features/workbench-db-plan.md`](./features/workbench-db-plan.md) |
+| G566 | Three connections still agree a classical key, so traffic recorded today on them is open to a later quantum attack. Every other TLS site runs on `aws-lc-rs` with `X25519MLKEM768` first (`D200`). A PostgreSQL connection stays on `ring`: `sqlx-postgres` names `ring` in its own code, and its `aws-lc-rs` feature trusts only the compiled-in public roots. A fix is a `sqlx` release that honours the process default, or that takes the platform roots with `aws-lc-rs`. Git over SSH (`git2`, libssh2) has no post-quantum key exchange at all. The system `ssh` used for tunnels gets one from OpenSSH 9.0 and later, and Kubiq sets no `KexAlgorithms`. The `mysql` and `tiberius` drivers moved to `aws-lc-rs` through the process default, and no run has connected them to a live TLS server since | [`tech/decisions.md`](./tech/decisions.md) |
 
 ## Open questions — a decision nobody has made
 

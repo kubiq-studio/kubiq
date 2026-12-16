@@ -72,10 +72,12 @@ notify-rust = { version = "4", default-features = false, features = ["z"], optio
 # = false` drops its gzip and cookie machinery; `tls` is the rustls backend the pin verifier below
 # plugs into. Draws nothing. Behind `listener`.
 ureq = { version = "2.12", default-features = false, features = ["tls", "json"], optional = true }
-# TLS itself, named rather than inherited: the pin verifier is a `ServerCertVerifier`, and the
-# crypto provider is pinned to `ring` here so a crate elsewhere enabling `aws-lc-rs` cannot turn a
-# missing process default into a runtime panic. No window, no drawing. Behind `listener`.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
+# TLS itself, named rather than inherited: the pin verifier is a `ServerCertVerifier`, and every
+# site names the `aws-lc-rs` provider (`connectors::tls::provider`), so a missing process default
+# cannot become a runtime panic. `aws-lc-rs` because it alone has the hybrid post-quantum key
+# exchange `X25519MLKEM768`, and `prefer-post-quantum` offers it first. No window, no drawing.
+# Behind `listener`.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"], optional = true }
 # The machine's own trust store, so a company's internal CA works without anyone being asked to
 # vouch for a certificate. Reads the platform's roots and nothing else. Behind `listener`.
 rustls-native-certs = { version = "0.8", optional = true }
@@ -359,7 +361,7 @@ required-features = ["harness", "listener"]
 tempfile = "3"
 # The pin verifier's own test drives it through `ServerCertVerifier`, which means naming rustls'
 # types. The same version the dependency above resolves to, so there is one rustls in the build.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The on-device assist backend, pulled in only by `assist-apple`. Wraps Apple's FoundationModels

@@ -245,6 +245,10 @@ pub fn start_with(
     exts: crate::ext::Registry,
     mcp_servers: crate::mcp::ext::Registry,
 ) {
+    // Before any handshake: a library that builds its rustls config from the process default
+    // (agent-manager's `ureq`, `mysql`, `tiberius`) gets `aws-lc-rs` and its post-quantum
+    // key exchange, as every site that names the provider does.
+    crate::connectors::tls::install_default();
     thread::Builder::new()
         .name("kubiq-coordinator".to_string())
         .spawn(move || {

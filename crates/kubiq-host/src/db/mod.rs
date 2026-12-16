@@ -45,7 +45,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, Once};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use kubiq_db::conn::ConnectionConfig;
@@ -1259,12 +1259,9 @@ fn root_of(project_path: &Path) -> Option<&Path> {
 }
 
 /// `mysql` calls `ClientConfig::builder()`, which panics when two providers are compiled in and
-/// none is installed; `tiberius` honours an installed default. Install `ring`, once. Every other
-/// rustls site in the host names its provider explicitly, so none of them changes.
+/// none is installed; `tiberius` honours an installed default. Install the connector family's
+/// `aws-lc-rs`, once, so both drivers offer the post-quantum key exchange. `sqlx-postgres` names
+/// `ring` itself and ignores the default.
 fn install_crypto_provider() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        // `Err` is "already installed", which is as good.
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
+    crate::connectors::tls::install_default();
 }

@@ -338,6 +338,7 @@ fn deliver(redirect: &str, query: String) {
         .name("kubiq-mcp-paste".to_string())
         .spawn(move || {
             let agent = ureq::AgentBuilder::new()
+                .tls_config(crate::connectors::tls::client_config())
                 .redirects(0)
                 .timeout(Duration::from_secs(60))
                 .build();
