@@ -15,6 +15,7 @@ members = [
     "crates/kubiq-notebook",
     "crates/kubiq-proto",
     "crates/kubiq-runbook",
+    "crates/kubiq-test",
     "crates/kubiq-tunnel",
     "vendor/gpui-terminal",
 ]

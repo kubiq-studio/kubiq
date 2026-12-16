@@ -224,12 +224,15 @@ pub fn start(
         crate::runbook::Registry::new(),
         crate::ext::Registry::new(),
         crate::mcp::ext::Registry::new(),
+        kubiq_test::adapter::Registry::with_defaults(),
+        crate::discovery::Registry::with_defaults(),
     )
 }
 
 /// [`start`], with the runbook providers an edition registered (templating and history,
 /// `crate::runbook`), its extension handlers (`crate::ext`, `D265`) and its MCP servers
-/// (`crate::mcp::ext`, `D268`). The base binary hands in three empty registries.
+/// (`crate::mcp::ext`, `D268`), and its test adapters (`crate::tests`). The base binary hands in
+/// three empty registries and the base adapters.
 #[allow(clippy::too_many_arguments)]
 pub fn start_with(
     host: HostEnd,
@@ -244,6 +247,8 @@ pub fn start_with(
     runbooks: crate::runbook::Registry,
     exts: crate::ext::Registry,
     mcp_servers: crate::mcp::ext::Registry,
+    test_adapters: kubiq_test::adapter::Registry,
+    discovery_sections: crate::discovery::Registry,
 ) {
     // Before any handshake: a library that builds its rustls config from the process default
     // (agent-manager's `ureq`, `mysql`, `tiberius`) gets `aws-lc-rs` and its post-quantum
@@ -264,6 +269,8 @@ pub fn start_with(
                 drones,
                 runbooks,
                 mcp_servers,
+                test_adapters,
+                discovery_sections,
             );
             coordinator.exts = exts;
             coordinator.sync_drone_modes();
@@ -330,6 +337,12 @@ struct Coordinator {
     /// The runbooks: their worker, the queue window requests are served from, the providers an
     /// edition registered. Shared with the MCP listener's `kubiq-runbook` server.
     runbooks: crate::runbook::Handle,
+    /// The test worker (`crate::tests`): configurations, trees and runs. Shared with the MCP
+    /// listener's `kubiq-tests` server, so an agent's run and a window's are the same runs.
+    tests: crate::tests::Tests,
+    /// Project discovery (`crate::discovery`): each project's draft and the sections. Shared with
+    /// the MCP listener's `kubiq-discovery` server.
+    discoveries: crate::discovery::Discoveries,
     /// The extension handlers an edition registered (`D265`). Empty in the base.
     exts: crate::ext::Registry,
     /// The notebooks: one document and at most one kernel per open `.ipynb`, shared by every
@@ -1142,6 +1155,8 @@ impl Coordinator {
         mut drones: crate::drone_modes::DroneModes,
         runbook_providers: crate::runbook::Registry,
         mcp_servers: crate::mcp::ext::Registry,
+        test_adapters: kubiq_test::adapter::Registry,
+        discovery_sections: crate::discovery::Registry,
     ) -> Self {
         drones.bind(host.mailbox(To::Everyone));
         let runners = Arc::new(runners);
@@ -1245,6 +1260,16 @@ impl Coordinator {
             host.mailbox(To::Everyone),
             host.voice(),
         );
+        // The tests, built before the listener so `kubiq-tests` reaches the same worker a window
+        // does.
+        let tests =
+            crate::tests::Tests::new(root.path.clone(), test_adapters, host.mailbox(To::Everyone));
+        let discoveries = crate::discovery::Discoveries::new(
+            root.path.clone(),
+            discovery_sections,
+            tests.clone(),
+            host.mailbox(To::Everyone),
+        );
         // The agents' workspace tools reach the run loop through this channel (D252).
         let workspace_asks = flume::unbounded();
         // The agents' code navigation tools reach the run loop through this one.
@@ -1290,6 +1315,8 @@ impl Coordinator {
             [
                 crate::mcp::runbook_reach(runbooks.clone()),
                 crate::mcp::notebook_reach(notebooks.clone()),
+                crate::mcp::tests_reach(tests.clone()),
+                crate::mcp::discovery_reach(discoveries.clone()),
                 crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
                 crate::mcp::code_reach(code_asks.0.clone(), host.voice()),
             ]
@@ -1536,6 +1563,8 @@ impl Coordinator {
             web_assets,
             help,
             runbooks,
+            tests,
+            discoveries,
             exts: crate::ext::Registry::new(),
             notebooks,
             shared_workarea,
@@ -5010,6 +5039,141 @@ impl Coordinator {
                 tracing::warn!("the host was sent a runbook event, which only it may send");
             }
 
+            // ── the test family ─────────────────────────────────────
+            // Answered by the test worker on a thread of its own, against the project's local
+            // folder. A drone-served project has no local folder to run in.
+            Message::Tests {
+                project_id,
+                request,
+            } => {
+                let asker = self.host.mailbox(To::Client(client));
+                match self.projects.record(project_id) {
+                    Some(record) if record.runs_on.is_none() => {
+                        self.tests
+                            .submit(asker, project_id, PathBuf::from(&record.path), request);
+                    }
+                    found => {
+                        let reason = if found.is_some() {
+                            "this project's tests run on the drone that serves it"
+                        } else {
+                            "no such project"
+                        };
+                        asker.send(Message::TestsEvent {
+                            project_id,
+                            event: Box::new(kubiq_proto::tests::TestsEvent::Refused {
+                                reason: reason.to_string(),
+                            }),
+                        });
+                    }
+                }
+            }
+            Message::TestsEvent { .. } => {
+                tracing::warn!("the host was sent a test event, which only it may send");
+            }
+
+            // ── the discovery family ────────────────────────────────
+            // Project discovery's: a start seeds the draft there and starts the agent here, as the
+            // window's own `StartConversation` would, with `kubiq-discovery` added and the
+            // discovery prompt as its first turn. Every other request is answered there.
+            Message::Discovery {
+                project_id,
+                request,
+            } => {
+                let asker = self.host.mailbox(To::Client(client));
+                let refuse = |reason: &str| {
+                    asker.send(Message::DiscoveryEvent {
+                        project_id,
+                        event: Box::new(kubiq_proto::discovery::DiscoveryEvent::Refused {
+                            reason: reason.to_string(),
+                        }),
+                    });
+                };
+                let folder = match self.projects.record(project_id) {
+                    Some(record) if record.runs_on.is_none() => PathBuf::from(&record.path),
+                    Some(_) => {
+                        refuse("project discovery runs on this machine only, and this project is served by a drone");
+                        return;
+                    }
+                    None => {
+                        refuse("no such project");
+                        return;
+                    }
+                };
+                let kubiq_proto::discovery::DiscoveryRequest::Start {
+                    agent,
+                    sections,
+                    prompt,
+                } = request
+                else {
+                    self.discoveries.request(asker, project_id, folder, request);
+                    return;
+                };
+                let running = |id: &AgentId| {
+                    self.conversations.contains_key(id)
+                        || self.pending_conversations.contains_key(id)
+                };
+                let text = match self.discoveries.start(
+                    project_id,
+                    &folder,
+                    agent.clone(),
+                    sections,
+                    prompt,
+                    &running,
+                ) {
+                    Ok(text) => text,
+                    Err((reason, draft)) => {
+                        if let Some(draft) = draft {
+                            asker.send(Message::DiscoveryEvent {
+                                project_id,
+                                event: Box::new(kubiq_proto::discovery::DiscoveryEvent::Draft(
+                                    Some(Box::new(draft)),
+                                )),
+                            });
+                        }
+                        refuse(&reason);
+                        return;
+                    }
+                };
+                let agent_id = agent.agent_id;
+                self.dispatch(
+                    client,
+                    Message::StartConversation {
+                        agent_id,
+                        project_id,
+                        session_id: agent.session_id,
+                        rel_path: None,
+                        agent_type: agent.agent_type,
+                        account: agent.account,
+                        definition: agent.definition,
+                        model: agent.model,
+                        thinking: agent.thinking,
+                        mode: agent.mode,
+                        mcps: vec![crate::mcp::catalogue::KUBIQ_DISCOVERY.to_string()],
+                        skills: Vec::new(),
+                        spawned_by: None,
+                        grants: Vec::new(),
+                        policies: Vec::new(),
+                        remote: None,
+                        workspace: None,
+                        system_prompt: None,
+                    },
+                );
+                if self.pending_conversations.contains_key(&agent_id) {
+                    self.dispatch(client, Message::PromptAgent { agent_id, text });
+                } else {
+                    let asker = self.host.mailbox(To::Client(client));
+                    asker.send(Message::DiscoveryEvent {
+                        project_id,
+                        event: Box::new(kubiq_proto::discovery::DiscoveryEvent::Refused {
+                            reason: "The discovery's agent did not start. The draft is kept.".to_string(),
+                        }),
+                    });
+                }
+            }
+            Message::DiscoveryEvent { .. } => {
+                tracing::warn!("the host was sent a discovery event, which only it may send");
+            }
+
             // ── the notebook family ─────────────────────────────────
             // The notebook worker's: resolved against the project's folder here, served there.
             Message::Notebook {
@@ -5460,6 +5624,13 @@ impl Coordinator {
                 {
                     self.answer_as_turn(owner, agent, text);
                 }
+            }
+
+            // ── the execution family: the machine's execution models ──
+            // A small TOML file under the config root, written inline like the other stores.
+            Message::Exec(exec) => {
+                let replies = crate::exec::service(&self.root.path).handle(exec);
+                self.answer(client, replies);
             }
 
             // ── the extension family (`D265`) ───────────────────────
@@ -11650,6 +11821,8 @@ mod tests {
             crate::drone_modes::DroneModes::new(None, Default::default()),
             crate::runbook::Registry::new(),
             crate::mcp::ext::Registry::new(),
+            kubiq_test::adapter::Registry::default(),
+            crate::discovery::Registry::new(),
         );
         let client = hub.connect();
         (coordinator, client)

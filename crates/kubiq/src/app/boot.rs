@@ -174,6 +174,13 @@ impl AppState {
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter by path\u{2026}"));
         let outline_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter definitions\u{2026}"));
+        let tests_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter tests\u{2026}"));
+        let discovery_prompt = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Add to the discovery prompt (optional)\u{2026}")
+                .auto_grow(3, 8)
+        });
 
         // Seeded from the host's answer rather than here — see `sync_settings_fields`.
         let search_excludes_input =
@@ -892,6 +899,16 @@ impl AppState {
                 if matches!(event, InputEvent::Change) {
                     let text = input.read(cx).value().to_string();
                     this.references.set_path_filter(&text);
+                    cx.notify();
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe_in(
+            &tests_filter,
+            window,
+            |_this, _input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
                     cx.notify();
                 }
             },
@@ -2262,6 +2279,11 @@ impl AppState {
             outline_folded: HashSet::new(),
             outline_scroll: UniformListScrollHandle::new(),
             outline_scrolled: std::cell::Cell::new(None),
+            tests: Default::default(),
+            tests_filter,
+            tests_scroll: UniformListScrollHandle::new(),
+            discovery: Default::default(),
+            discovery_prompt,
             log_list: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(400.)),
             log_list_key: std::cell::Cell::new((None, 0, false, 0)),
             log_search,

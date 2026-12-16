@@ -323,6 +323,14 @@ goes to exactly one window, chosen by the host** (the calling agent's, else one 
 open, else the call fails) and is answered once within 30 seconds — the opposite of the archify
 broadcast. `BrowserReply` echoes `project_id` so a multi-host window routes it back to the asker.
 
+### 18. Tests, Discovery and Exec — the test runner, project discovery and the execution model
+
+`Tests(TestsRequest)` and `TestsEvent` (`crates/kubiq-proto/src/tests.rs`, records re-exported from
+`kubiq-test`), `Discovery(DiscoveryRequest)` and `DiscoveryEvent` (`discovery.rs`), and the
+`Exec(ExecMessage)` family (`exec.rs`). Each carries a project id, except `Exec`, which is per
+machine. Answered by `crates/kubiq-host/src/tests/`, `discovery/` and `exec/`. The rows are in
+`_docs/tech/transport-contract.md`. A run an agent starts through `kubiq-tests` reaches every window.
+
 ## The records
 
 Thirty-five records travel inside payloads; the transport contract lists every field. The

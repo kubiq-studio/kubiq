@@ -2366,6 +2366,43 @@ pub enum Message {
         event: Box<crate::runbook::RunbookEvent>,
     },
 
+    // ── Test family: UI → host ──────────────────────────────────────
+    // A project's tests: its configuration, its tree and its runs, all the host's. Project-scoped
+    // like the runbook family, and for its reason: a run is no pane. One variant carries the
+    // request enum (`tests::TestsRequest`), so the family stays in its own file.
+    /// Ask something of a project's tests. See [`crate::tests::TestsRequest`] for what answers
+    /// each.
+    Tests {
+        project_id: ProjectId,
+        request: crate::tests::TestsRequest,
+    },
+
+    // ── Test family: host → UI ──────────────────────────────────────
+    /// What happened to a project's tests: a run started, a batch of its events and its end to
+    /// every window; a configuration, a tree, results and a refusal to the asker.
+    TestsEvent {
+        project_id: ProjectId,
+        event: Box<crate::tests::TestsEvent>,
+    },
+
+    // ── Discovery family: UI → host ─────────────────────────────────
+    // A project's discovery: an agent proposes configuration into a host-owned draft, and a person
+    // saves it. Project-scoped like the test family, for its reason: a discovery is no pane. One
+    // variant carries the request enum (`discovery::DiscoveryRequest`).
+    /// Ask something of a project's discovery. See [`crate::discovery::DiscoveryRequest`].
+    Discovery {
+        project_id: ProjectId,
+        request: crate::discovery::DiscoveryRequest,
+    },
+
+    // ── Discovery family: host → UI ─────────────────────────────────
+    /// What happened to a project's discovery: the draft after each change to every window; a Try
+    /// result, a save result and a refusal to the asker.
+    DiscoveryEvent {
+        project_id: ProjectId,
+        event: Box<crate::discovery::DiscoveryEvent>,
+    },
+
     // ── Browser family: UI → host ───────────────────────────────────
     // The internal browser. Project-scoped like the knowledge-base family: every variant carries
     // `project_id` and none a pane — a browser tab is an editor tab, named by the opaque `tab`
@@ -4800,6 +4837,10 @@ pub enum Message {
     /// under [`ExtMessage::ext`]; a window hands it to the receiver registered under the same id.
     /// Routed by its project and its pane like any other message.
     Ext(crate::ext::ExtMessage),
+
+    // ── Execution family: the execution model kinds, instances and channel bindings ──
+    /// The machine's execution models. See [`crate::exec`]. Names no pane and no project.
+    Exec(crate::exec::ExecMessage),
 }
 
 impl Message {
@@ -4867,6 +4908,10 @@ impl Message {
             | Message::NotebookEvent { project_id, .. }
             | Message::Runbook { project_id, .. }
             | Message::RunbookEvent { project_id, .. }
+            | Message::Tests { project_id, .. }
+            | Message::TestsEvent { project_id, .. }
+            | Message::Discovery { project_id, .. }
+            | Message::DiscoveryEvent { project_id, .. }
             | Message::BrowserHistoryGet { project_id }
             | Message::BrowserHistoryAdd { project_id, .. }
             | Message::BrowserHistoryClear { project_id }

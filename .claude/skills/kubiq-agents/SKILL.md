@@ -159,6 +159,8 @@ The load-bearing points:
 `crates/agent-manager/src/harness/<name>.rs` plus its `io/` bridge, against
 `crates/agent-manager/_docs/harness/`.
 
+**Host-served MCP servers** an agent reaches are in `crates/kubiq-host/src/mcp/`. `kubiq-tests` (`testing.rs`) gives an agent the test runner. `kubiq-discovery` (`discovery.rs`) is added to the run of a project discovery's agent only, through `StartConversation`.
+
 **A new composition knob** (a skill set, an MCP server, an instruction): it belongs on the
 `Profile`, resolved by `resolve`. `agent.rs` needs no change — that is the point of the split.
 What the *interface* can set today is harness, account, model, mode, thinking, `max_subagents`,

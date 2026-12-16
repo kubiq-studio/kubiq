@@ -196,6 +196,9 @@ pub const FACET_QUERY: SlotId = SlotId::new("kubiq.query");
 pub const ARCHIFY_SETTINGS: SlotId = SlotId::new("kubiq.app.archify");
 /// The "Cells" section of the app settings: notebooks and runbooks (`ui::cells::settings`).
 pub const CELLS_SETTINGS: SlotId = SlotId::new("kubiq.app.cells");
+/// The "Execution" section of the app settings: execution model instances and channel defaults
+/// (`ui::exec`).
+pub const EXECUTION: SlotId = SlotId::new("kubiq.app.execution");
 
 // ── The kitchen sink's own demo registrations (`X11`, invariant 9, M4) ──────
 //

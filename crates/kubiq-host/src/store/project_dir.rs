@@ -77,7 +77,7 @@ pub const GITIGNORE: &str = "\
 # Kubiq keeps this project's own data here.
 #
 # Committed, and meant to be: everything not listed below — project.toml,
-# tasks/, kb.toml, db.toml, plans/, missions/, wiki/, wikis/, agent-definitions/, catalog/,
+# tasks/, kb.toml, db.toml, tests.toml, plans/, missions/, wiki/, wikis/, agent-definitions/, catalog/,
 # studio.toml and tasksrc.toml. The project's settings, tasks and configuration, shared with
 # whoever clones it. An edition's own sidecar file (studio.toml) and a sync
 # provider's binding (tasksrc.toml) pass the same test as everything else here —
@@ -120,6 +120,7 @@ pub const FOLLOWS: &[&str] = &[
     "studio.toml",
     DB_CONNECTIONS,
     KB_SOURCES,
+    TESTS_CONFIG,
     PLANS,
     MISSIONS,
     WIKI,
@@ -130,6 +131,9 @@ pub const FOLLOWS: &[&str] = &[
 
 /// The knowledge base's source list.
 pub const KB_SOURCES: &str = "kb.toml";
+
+/// The test configuration (`crate::tests`).
+pub const TESTS_CONFIG: &str = "tests.toml";
 
 /// The plans, one markdown file per task.
 pub const PLANS: &str = "plans";
@@ -598,6 +602,11 @@ impl ProjectData {
         self.dir.join(crate::tasksrc::store::TASKSRC_FILE)
     }
 
+    /// The test configuration: the project's suites (`crate::tests`). Project discovery writes it.
+    pub fn tests_config(&self) -> PathBuf {
+        self.dir.join(TESTS_CONFIG)
+    }
+
     // ── Derived: one machine's, and rebuilt by asking again ──────────────────────────────────
 
     /// The whole derived half, in one directory.
@@ -644,6 +653,18 @@ impl ProjectData {
     /// production system, not a project file.
     pub fn runbooks(&self) -> PathBuf {
         self.local().join("runbooks")
+    }
+
+    /// The test runs' report files (`runs/<run id>/`) and the last run of each suite
+    /// (`last-run.json`, `crate::tests`). This machine's results, derived by running again.
+    pub fn tests(&self) -> PathBuf {
+        self.local().join("tests")
+    }
+
+    /// The project discovery draft (`crate::discovery`): this machine's, until a Save writes its
+    /// accepted items to each section's own store.
+    pub fn discovery(&self) -> PathBuf {
+        self.local().join("discovery.json")
     }
 
     /// The query store (`crate::db::queries`): this person's private query files. On this side

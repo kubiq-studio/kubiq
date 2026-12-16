@@ -7,7 +7,7 @@ summary: The complete message set the UI and the coordinator exchange — the pa
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
 updated: 2026-12-16
 verified: 2026-12-15
-code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/ext.rs, crates/kubiq-host/src/ext.rs, crates/kubiq-host/src/mcp/ext.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-proto/src/publish.rs, crates/kubiq-host/src/publish.rs, crates/kubiq/src/app/publish.rs, crates/kubiq-proto/src/share.rs, crates/kubiq-host/src/share/mod.rs, crates/kubiq-host/src/share/send.rs, crates/kubiq-host/src/share/pack.rs, crates/kubiq/src/app/share.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs]
+code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/ext.rs, crates/kubiq-host/src/ext.rs, crates/kubiq-host/src/mcp/ext.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/exec.rs, crates/kubiq-host/src/exec/mod.rs, crates/kubiq-host/src/exec/store.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-proto/src/publish.rs, crates/kubiq-host/src/publish.rs, crates/kubiq/src/app/publish.rs, crates/kubiq-proto/src/share.rs, crates/kubiq-host/src/share/mod.rs, crates/kubiq-host/src/share/send.rs, crates/kubiq-host/src/share/pack.rs, crates/kubiq/src/app/share.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/tests.rs, crates/kubiq-host/src/tests/mod.rs, crates/kubiq-host/src/mcp/testing.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs]
 depends_on: [tech-architecture]
 review_cycle: monthly
 ---
@@ -1087,6 +1087,65 @@ ask a drone without that capability. The host's worker posts `QueueDocEvent` for
 when a run finishes, a verdict or decision is recorded, a request is resolved or the file changes.
 With `AutoNotify { on: false }` that news waits until `NotifyAgent` sends it. The rules are in
 [Runbooks](../features/workbench-runbooks.md).
+
+## The discovery family
+
+A project's discovery, addressed by `project_id`: an agent proposes configuration into a draft the
+host owns, and a person saves it. One discovery per project. One variant each way carries an enum.
+The records are in `kubiq-proto/src/discovery.rs`.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `Discovery` | UI → host | `project_id`, `request: DiscoveryRequest` | `DiscoveryEvent` |
+| `DiscoveryEvent` | host → UI | `project_id`, `event: Box<DiscoveryEvent>` | — |
+
+`DiscoveryRequest` is `Start { agent: AgentPick, sections, prompt }`, `GetDraft`,
+`Decide { section, item, accepted }`, `Edit { section, item, name, payload }`,
+`Try { section, item }`, `Save` and `Discard`. `AgentPick` holds the `StartConversation` fields the
+window picked, with an `agent_id` the window minted. The host seeds the draft from each section's
+saved items and detection, then starts that agent as a `StartConversation` with the
+`kubiq-discovery` MCP server added, and sends the discovery prompt as its first turn. A start
+while the draft's agent still runs is refused, with the draft. An item's `payload` is JSON in its
+section's schema.
+
+`Draft(Option<Box<Draft>>)` goes to every window after each change, and to the asker for `GetDraft`.
+A `Draft` holds the agent, the person's prompt, the `Progress` (`Exploring`, `Proposing`,
+`Waiting`, `Done`), the agent's summary and one `SectionDraft` per section. A section holds its
+items and its `Note`s (`Finding` or `Question`). An item holds its name, payload, `Origin`,
+reason, `Decision` (`Accepted` or `Rejected`), `Trial` (`Proposed`, `Trying`, `Tried { result }`,
+`Failed { error }`), `Change` (`New`, `Changed`, `Unchanged`) and the saved payload for the diff.
+`Tried { section, item, result }`, `Saved { written, error }` and `Refused` answer the asker. A
+project served by a drone is refused.
+
+## The test family
+
+A project's tests, addressed by `project_id`: the configuration (`tests.toml` in the project's data
+directory), the tree and the runs are the host's (`crates/kubiq-host/src/tests/`). A run is no
+pane, so the family is project-scoped like the runbook family. One variant each way carries an
+enum. The records are in `kubiq-proto/src/tests.rs`, the model re-exported from `kubiq-test`.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `Tests` | UI → host | `project_id`, `request: TestsRequest` | `TestsEvent` |
+| `TestsEvent` | host → UI | `project_id`, `event: Box<TestsEvent>` | — |
+
+`TestsRequest` is `GetConfig`, `Approve { fingerprint }`,
+`List { suite: Option, node: Option, discover }`,
+`Run { suite: Option, target: RunTarget, origin: TestOrigin }`, `Cancel { run: TestRunId }` and
+`Results { run: Option<TestRunId>, test: Option }`. `RunTarget` is `Selector(Selector)` (`All` or
+`Ids`) or `Failed`, which the host resolves from the suite's last run. `TestOrigin` is `User` or
+`Agent { key, name }`. A `None` suite means every suite.
+
+`Config(ConfigView)` answers `GetConfig` and `Approve`: the configuration, `trusted`, its
+`fingerprint`, the `stale` suites with the reason, the `detections` and the `active` runs. `Tree`
+(one per suite: `items`, the last `status` by test id, `stale`), `Ran { runs, error }`, `Results`
+(one per run: `info`, the results with failures first) and `Refused` answer the asker.
+`RunStarted(RunInfo)`, `RunEvents { run, output, results }` and `RunFinished(RunInfo)` go to every
+window, so a run an agent starts through `kubiq-tests` is shown attributed to it. A `RunInfo`
+carries the `TestRunId`, the suite, the selector, the origin, the command line, the `RunState`
+(`Queued`, `Running`, `Finished`, `Failed`, `Cancelled`), the counts, the times, the exit code and
+an error. `TestRunId` is minted by the host. A run and a discovery refuse a configuration this
+machine does not trust (`TrustKind::Tests`, `D230`). A project served by a drone is refused.
 
 ## The browser family
 
@@ -3361,6 +3420,31 @@ in the editor.
 
 The conversation family's `StartConversation`, `AgentPicks` and `AgentDefinition` each carry
 `policies: Vec<String>` with `#[serde(default)]`, the same shape as `grants` and `mcps`.
+
+## The execution family
+
+The execution models of the host's machine: the kinds the host can wrap a launch with, the instances
+saved under the config root (`exec.toml`), and the default instance of each channel. One variant,
+`Exec(ExecMessage)`, carries the family (`crates/kubiq-proto/src/exec.rs`). No message names a pane
+or a project. The host answers from `crates/kubiq-host/src/exec/`, and the interface never resolves
+an instance itself.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `Exec(List)` | UI → host | — | `Exec(Snapshot)` |
+| `Exec(Snapshot)` | host → UI | `kinds`, `instances`, `bindings` | — |
+| `Exec(SaveInstance)` | UI → host | `instance`, `replaces?` | `Exec(Snapshot)`, or `Exec(Error)` |
+| `Exec(DeleteInstance)` | UI → host | `name` | `Exec(Snapshot)`, or `Exec(Error)` |
+| `Exec(SetBinding)` | UI → host | `channel`, `instance` | `Exec(Snapshot)`, or `Exec(Error)` |
+| `Exec(Error)` | host → UI | `error` | — |
+
+**`Snapshot` answers `List` to the asker and goes to every client after a change.** `Error` goes to
+the asker alone. `KindInfo` is one kind: `kind`, `label`, `capabilities` (`pty`, `pipes`,
+`mapped_paths`, `interactive_auth`) and `unavailable`, the reason when the kind cannot run on this
+host. `ExecInstance` is `name`, `kind`, `source` (`app` or `login_shell`) and `vars`. The default
+instance `user` is always listed first. It keeps its name and its kind and is never deleted. An
+instance that a channel is bound to is not deleted either. `bindings` holds one `ChannelBinding`
+per channel except `agents`, which follows `isolate_agents` and is refused by `SetBinding`.
 
 ## The command-line family
 

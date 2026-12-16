@@ -217,6 +217,8 @@ pub fn base_registry() -> Registry<SettingsSectionSpec> {
     crate::ui::archify::settings::register(&mut reg);
     // The cell documents' "Cells" page (notebooks, runbooks).
     crate::ui::cells::settings::register(&mut reg);
+    // The execution models: instances and the channel defaults.
+    crate::ui::exec::register_section(&mut reg);
     reg
 }
 

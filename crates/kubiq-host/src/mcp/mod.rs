@@ -47,6 +47,12 @@
 //!   through [`crate::db::agent::AgentDb`] and answering in TOON — each call on a thread of its own,
 //!   at most eight at once, like the other threaded calls (`D202`)
 //!
+//! - `testing`: the `kubiq-tests` server, a project's tests through [`crate::tests::Tests`] —
+//!   the configuration, the tree, runs and their failures — answered on the call's own thread
+//!
+//! - `discovery`: the `kubiq-discovery` server, a project discovery's draft through
+//!   [`crate::discovery::Discoveries`], injected only into the agent a discovery started
+//!
 //! - `ext`: the servers an edition contributes (`D268`), served as a `ServiceReach` with the
 //!   caller's facts, the SQL servers' reach and `DbReach`
 //!
@@ -81,6 +87,7 @@ mod browser;
 pub mod catalogue;
 #[cfg(feature = "index")]
 pub mod code_nav;
+mod discovery;
 pub mod ext;
 mod help;
 mod kb;
@@ -97,6 +104,7 @@ pub mod sign_in;
 #[cfg(feature = "db")]
 pub mod sql;
 mod tasks;
+mod testing;
 mod tools;
 pub mod workspaces;
 
@@ -118,10 +126,12 @@ pub enum SqlReach {}
 pub use catalogue::{canonical, catalogue, knows};
 #[cfg(feature = "index")]
 pub use code_nav::{CodeAsk, reach as code_reach};
+pub use discovery::reach as discovery_reach;
 pub use registry::{AgentFacts, ProjectFacts, Registry};
 pub use remote::RemoteCalls;
 pub use notebook::reach as notebook_reach;
 pub use runbook::reach as runbook_reach;
+pub use testing::reach as tests_reach;
 pub use server::{Serving, start};
 pub use workspaces::{WorkspaceAsk, reach as workspaces_reach};
 

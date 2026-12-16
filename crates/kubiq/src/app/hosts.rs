@@ -471,6 +471,15 @@ impl Bus {
         {
             self.note_agent(*agent_id, host);
         }
+        // A discovery starts its agent on the host it is sent to, so the conversation's follow-ups
+        // go there too.
+        if let Message::Discovery {
+            request: kubiq_proto::discovery::DiscoveryRequest::Start { agent, .. },
+            ..
+        } = &message
+        {
+            self.note_agent(agent.agent_id, host);
+        }
         self.send_to(host, message);
     }
 

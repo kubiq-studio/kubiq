@@ -22,6 +22,7 @@ fn label(item: &UntrustedItem) -> String {
     let kind = match item.kind {
         TrustKind::Definition => "Agent definition",
         TrustKind::Mcp => "MCP server",
+        TrustKind::Tests => "Test configuration",
     };
     let reason = match item.reason {
         TrustReason::Changed => "changed",

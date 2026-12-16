@@ -6703,6 +6703,81 @@ only a bound session keeps one session per window for every other connection.
 **Cost:** the port cannot bind, because it is a number. A window that switches workspaces redials a
 bound connection on each switch. An agent's session and an edition's reach bind the main workspace.
 
+### D272 — Tests are a run model of their own, with an adapter for each test tool
+
+A test run is not a `ToolDef` in a pane. One worker in the host (`crates/kubiq-host/src/tests/`)
+runs a suite and reads the tool's report into structured events. `crates/kubiq-test` is a leaf
+crate with the model, one adapter for each tool and a closed set of parsers. The adapter set is
+`kubiq_app::Contributions::test_adapters`, seeded with the base adapters. A tool with no adapter
+uses `custom`. A project has one or more suites, and "run all" runs every suite. The `kubiq-tests`
+server gives an agent the same actions as the window, and a run an agent starts shows in every
+window, attributed to it.
+
+**Why:** an agent that reads a terminal screen spends tokens to guess which test failed. A report
+file gives the same facts as data. A closed parser set keeps each tool's format in one place.
+
+**Cost:** a second way to run a command exists beside `RunTool`. Kubiq follows the flag changes of
+each tool. A tool with another report format needs a change in the base.
+
+### D273 — A test run goes through the login shell, planned by the tests channel's execution model
+
+The worker plans each run with `exec::plan_for(Channel::Tests, …)` and starts the planned command
+as `$SHELL -l -c`, in the suite's root folder, on a cleared environment. The login shell gives the
+run the `PATH` the user's own terminal has. The report file is under the project's data directory,
+one folder for each run.
+
+**Why:** a run started from a desktop launcher misses the version managers that a shell profile
+sets up. The plan is the one place where a later execution model changes the launch.
+
+**Cost:** a slow profile slows each run. The interpreter for `pytest` is not the one the
+environment resolver picks (`G567`).
+
+### D274 — A discovery draft is host-owned, holds the whole configuration, and Save writes the accepted items
+
+The draft is a file for each project and each machine, `local/discovery.json`, written by the host
+and told to every window. An item has two fields: the person's decision (accepted or rejected)
+and the state of the last Try. The draft is seeded with the saved items and with detection, so it
+holds the whole configuration. Save writes only the accepted items of a section, in one write.
+A saved suite that the person rejects is therefore removed. For tests, Save records the trust
+fingerprint (`D230`). The agent proposes, withdraws, notes and says it is done through the
+`kubiq-discovery` server. It cannot save. Kubiq runs nothing for the agent before Save, and Try is
+the only exception. Sections are an open seam (`Contributions::discovery_sections`), and the base
+has one, the test suites.
+
+**Why:** Save is the approval, so the person sees the whole result before anything changes. One
+shape for "keep", "change" and "remove" avoids a separate delete step.
+
+**Cost:** a person cannot edit an item in the view. The agent cannot configure tests unattended.
+An edit outside the view needs its own review (`D230`).
+
+### D275 — The execution service is one process-wide value, installed at boot
+
+`exec::install` sets a `OnceLock` before the coordinator starts. The coordinator answers the
+`Exec` message family from it, and the worker of any channel calls `exec::plan_for` from its own
+thread, with no handle passed down. A kind is code in an open registry
+(`Contributions::execution_models`, seeded with `user`). An instance and the channel bindings are
+data in `exec.toml` under the config root, for this machine only. A model that cannot be applied
+refuses the run. It never falls back to `user`.
+
+**Why:** many workers need a plan, and a handle on each would reach every spawn site. One value per
+process matches the rule of one host per process.
+
+**Cost:** a test cannot hold two services in one process. A team cannot share an instance through
+the repository.
+
+### D276 — The `user` kind runs the process as the user and does not apply `environment.toml`
+
+The `user` kind is the identity wrapper. Its plan is the launch it received. The layer of
+`environment.toml` applies to confined agents and not to this kind, so a shell, a tool or a test
+run sees the environment the user's login shell gives it. Settings → Execution shows the kinds,
+the instances and the channel bindings. Only the `tests` channel goes through `plan_for` so far.
+
+**Why:** the default must reproduce what Kubiq does without the model. A layer that a confinement
+needs would change the behaviour of every unconfined run.
+
+**Cost:** the `isol8` kind, the `exec` field on the start messages, the other channels and a
+kind for another user remain to build (`G573`).
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

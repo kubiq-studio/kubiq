@@ -89,6 +89,15 @@ pub const KUBIQ_NAV: &str = "kubiq-nav";
 /// agent policy. Served to every hosted agent ([`ALWAYS_MCPS`]).
 pub const KUBIQ_NOTEBOOK: &str = "kubiq-notebook";
 
+/// The slug of the test server: list a project's tests, run them and read the failures, on the
+/// same runs the window shows (`crate::tests`). In [`WORKER_MCPS`].
+pub const KUBIQ_TESTS: &str = "kubiq-tests";
+
+/// The slug of the project discovery server: propose items into a discovery's draft, withdraw
+/// them, add notes and say the discovery is done (`crate::discovery`). Not in a default set: the
+/// host injects it into the run of the agent a discovery starts, as it injects [`KUBIQ_REMOTE`].
+pub const KUBIQ_DISCOVERY: &str = "kubiq-discovery";
+
 /// What a definition tagged **coordinator** (a planner) runs with: the mission, the plan, the
 /// tasks, and the knowledge base. The `manage` side of every split pair.
 ///
@@ -96,8 +105,8 @@ pub const KUBIQ_NOTEBOOK: &str = "kubiq-notebook";
 pub const PLANNER_MCPS: &[&str] = &[KUBIQ_MISSION, KUBIQ_DOC, MANAGE_KUBIQ_TASKS, KUBIQ_KB];
 
 /// What a **worker** agent definition runs with: the `use` side of the task servers, what project
-/// it is working in, and the knowledge base.
-pub const WORKER_MCPS: &[&str] = &[USE_TASK, PROJECT_INFO, KUBIQ_KB];
+/// it is working in, the knowledge base, and the project's tests.
+pub const WORKER_MCPS: &[&str] = &[USE_TASK, PROJECT_INFO, KUBIQ_KB, KUBIQ_TESTS];
 
 /// The servers the mission runner attaches to the planner it launches.
 pub const LAUNCH_PLANNER_MCPS: &[&str] = &[KUBIQ_MISSION, KUBIQ_DOC, MANAGE_KUBIQ_TASKS, KUBIQ_ASK];
@@ -1927,6 +1936,38 @@ pub const SERVERS: &[ServerSpec] = &[
         ],
     },
     ServerSpec {
+        name: KUBIQ_TESTS,
+        title: "Tests",
+        description: "Run the project's tests through Kubiq, the way the user does in its test explorer: the same suites, the same runs, the same results. PREFER THESE TOOLS over running a test tool in a shell: the user sees your runs, attributed to you, and you see theirs. The loop: tests_list to find the test or file you need (discover=true to refresh the tree); tests_run with the narrowest `ids` that cover your change; tests_results to read the failures (message, location, expected and actual, trimmed output); fix the code; tests_run failed=true to rerun what failed; then widen: the file, the suite, then everything. A passing run answers in one line. Ids are opaque: pass them exactly as tests_list or tests_results gave them. You cannot change the test configuration: a person sets it up through project discovery, and a configuration that is not approved on this machine refuses every run. One run per suite at a time: the same request joins the running one, another waits. Results are TOON (compact, YAML-like; tables are key[N]{fields}: rows).",
+        tools: &[
+            ToolSpec {
+                name: "tests_config_get",
+                description: "The project's test suites (name, adapter, root folder), whether this machine trusts the configuration, which suites are stale (their discovery or report failed, or they found no tests) and the runs that are queued or running. With no configuration, what detection found.",
+                schema: r#"{"type": "object", "properties": {}, "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "tests_list",
+                description: "The test tree of one suite or of all: each node's id, kind (suite, module, file, test, case), last status and location. `node` keeps that node and what is under it. `discover` runs the suite's listing command first; without it the tree is the last listing merged with the last results.",
+                schema: r#"{"type": "object", "properties": {"suite": {"type": "string", "description": "A suite name; omit for every suite."}, "node": {"type": "string", "description": "A node id from an earlier listing."}, "discover": {"type": "boolean", "default": false}, "max_items": {"type": "integer", "minimum": 1, "default": 200}}, "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "tests_run",
+                description: "Run tests: a suite (or every suite), the nodes in `ids` (tests, files, modules, as tests_list gives them), or failed=true for what failed in each suite's last run. Waits for the end by default and answers each run's id, its counts and its failures first; wait=false answers the run ids at once.",
+                schema: r#"{"type": "object", "properties": {"suite": {"type": "string", "description": "A suite name; omit for every suite. Required with ids unless there is one suite."}, "ids": {"type": "array", "items": {"type": "string"}}, "failed": {"type": "boolean", "default": false}, "wait": {"type": "boolean", "default": true}, "timeout": {"type": "integer", "minimum": 1, "maximum": 1800, "default": 300, "description": "Seconds to wait before answering `running`."}, "max_items": {"type": "integer", "minimum": 1, "default": 20}}, "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "tests_results",
+                description: "A run's results, or each suite's last run with no `run`: failures first, each with its message, location, expected and actual, stack and output, cut to a length with a count of what was cut. A run that produced no report answers its error and the tail of its output.",
+                schema: r#"{"type": "object", "properties": {"run": {"type": "string", "description": "A run id from tests_run."}, "test": {"type": "string", "description": "A test or node id: only results under it."}, "only_failed": {"type": "boolean", "default": true}, "max_items": {"type": "integer", "minimum": 1, "default": 20}}, "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "tests_cancel",
+                description: "Stop a queued or running run: its process and everything it started.",
+                schema: r#"{"type": "object", "properties": {"run": {"type": "string"}}, "required": ["run"], "additionalProperties": false}"#,
+            },
+        ],
+    },
+    ServerSpec {
         name: KUBIQ_NAV,
         title: "Code navigation",
         description: "Navigate the code of the folder you work in as the user does in Kubiq's editor: go to a symbol's definition, find its references, and list the symbols whose name matches a query. Each answer comes from a parse of the code, so it tells a definition from a use, and a use from the same word in a comment or a string. Use these tools before grep or a text search when you look for where a function, a method, a type or a constant is defined or used. Use grep for any other text. Paths are relative to the folder, lines are one-based, and columns are byte offsets into the line. `partial` true means a size limit left some files unread, so a definition can be missing.",
@@ -1973,6 +2014,38 @@ pub const SERVERS: &[ServerSpec] = &[
                     "required": ["query"],
                     "additionalProperties": false
                 }"#,
+            },
+        ],
+    },
+    ServerSpec {
+        name: KUBIQ_DISCOVERY,
+        title: "Project discovery",
+        description: "Fill the draft of the project discovery you were started for: the Kubiq configuration this project needs, section by section. The person sees the draft beside your chat, accepts or rejects each item, tries items and saves. You cannot save. Call discovery_context first. A proposal is validated against its section's schema, and an invalid one answers the errors: fix them and propose again. Kubiq runs nothing for you: check your guesses in your own shell.",
+        tools: &[
+            ToolSpec {
+                name: "discovery_context",
+                description: "What Kubiq knows: the project's folder, the person's prompt, and per section its item schema, the saved items, its own facts (for tests: the adapters and what their detection found), the draft's items with their state, and the notes.",
+                schema: r#"{"type": "object", "properties": {}, "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "discovery_propose",
+                description: "Add one item to a section of the draft, or replace the item of the same name. `payload` follows the section's schema from discovery_context. Answers the validation errors, or the item's change against the saved configuration (new, changed, unchanged).",
+                schema: r#"{"type": "object", "properties": {"section": {"type": "string", "description": "The section id, e.g. tests."}, "name": {"type": "string", "description": "The item's name, unique in its section."}, "payload": {"type": "object"}, "reason": {"type": "string", "description": "Why, in one line, for the person."}}, "required": ["section", "name", "payload"], "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "discovery_remove",
+                description: "Withdraw an item you proposed. A saved item cannot be removed: only the person rejects it, so say why in a note.",
+                schema: r#"{"type": "object", "properties": {"section": {"type": "string"}, "name": {"type": "string"}}, "required": ["section", "name"], "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "discovery_note",
+                description: "Add a finding or a question to a section. A question also goes in your reply: then end your turn and wait for the person's answer.",
+                schema: r#"{"type": "object", "properties": {"section": {"type": "string"}, "kind": {"type": "string", "enum": ["finding", "question"]}, "text": {"type": "string"}}, "required": ["section", "kind", "text"], "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "discovery_done",
+                description: "Say the draft is complete, with a one-line summary for the person.",
+                schema: r#"{"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"], "additionalProperties": false}"#,
             },
         ],
     },

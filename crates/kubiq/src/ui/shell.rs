@@ -297,6 +297,13 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .as_ref()
                 .map(|_| crate::ui::tasksrc::import_dialog(app, window, cx)),
         )
+        // The discovery start dialog, on `Layer::Discovery`'s rung.
+        .children(
+            app.discovery
+                .form
+                .as_ref()
+                .map(|_| crate::ui::discovery::dialog(app, window, cx)),
+        )
         // A chat panel in focus mode: the panel's own conversation view, drawn near full-window.
         .children(crate::ui::chat::focus_modal(app, window, cx))
         // The feedback modal, over the clone modal on the same terms: raised from the titlebar,
@@ -831,6 +838,7 @@ pub(crate) fn overlaid(app: &AppState, cx: &App) -> bool {
         || workbench.settings.open
         || workbench.new_agent.is_some()
         || workbench.clone_project.is_some()
+        || app.discovery.form.is_some()
         || workbench.new_workspace.is_some()
         || workbench.remove_workspace.is_some()
         || workbench.workspace_menu.is_some()

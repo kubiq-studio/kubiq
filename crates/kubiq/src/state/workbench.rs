@@ -376,6 +376,9 @@ pub enum MenuId {
     /// One agents-screen column's `+`: which benched agent to group into it. It carries the
     /// column, because a row of columns each has one and only one may be open.
     AgentBench(usize),
+    /// The Execution settings' channel table: which channel's instance picker is open, by its
+    /// index in `kubiq_proto::exec::Channel::ALL`.
+    ExecChannel(usize),
     /// The project settings Remote section's "Reached through" picker: the SSH profiles and the
     /// carriers' targets that can reach the drone.
     ProjectDrone,
@@ -1138,6 +1141,8 @@ pub struct WorkbenchState {
     pub mcps: Vec<McpInfo>,
     /// The sandbox policies and the overlays that work on them. See [`crate::state::policy`].
     pub policy: crate::state::policy::PolicyState,
+    /// The execution models the host lists, and the instance editor. See [`crate::state::exec`].
+    pub exec: crate::state::exec::ExecState,
     /// The runnable tools the host lists: the machine-wide rows first, then the current
     /// project's. The titlebar's run chevron offers the applicable ones. Empty until the host
     /// answers — asked every time that menu opens, so a tool added in the settings is offered
@@ -1307,6 +1312,7 @@ impl Default for WorkbenchState {
             agent_types: Vec::new(),
             mcps: Vec::new(),
             policy: Default::default(),
+            exec: Default::default(),
             tools: Vec::new(),
             bookmarks_open: false,
         }

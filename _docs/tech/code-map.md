@@ -81,7 +81,10 @@ crates/kubiq-proto/src/
 ├── nav.rs
 ├── publish.rs
 ├── share.rs
-└── ext.rs
+├── ext.rs
+├── discovery.rs
+├── exec.rs
+└── tests.rs
 
 crates/kubiq-host/src/
 ├── pty/
@@ -209,7 +212,9 @@ crates/kubiq-host/src/
 │   ├── relay.rs
 │   ├── sign_in.rs
 │   ├── code_nav.rs
-│   └── ext.rs
+│   ├── ext.rs
+│   ├── discovery.rs
+│   └── testing.rs
 ├── web_assets/
 │   ├── manifest.rs
 │   ├── mod.rs
@@ -305,7 +310,20 @@ crates/kubiq-host/src/
 │   └── send.rs
 ├── publish.rs
 ├── ext.rs
-└── .DS_Store
+├── discovery/
+│   ├── draft.rs
+│   ├── mod.rs
+│   └── section.rs
+├── exec/
+│   ├── env.rs
+│   ├── mod.rs
+│   ├── store.rs
+│   └── user.rs
+└── tests/
+    ├── mod.rs
+    ├── run.rs
+    ├── store.rs
+    └── unit.rs
 
 crates/kubiq/src/
 ├── state/
@@ -444,7 +462,10 @@ crates/kubiq/src/
 │   ├── item.rs
 │   ├── node.rs
 │   ├── tree.rs
-│   └── quick_open.rs
+│   ├── quick_open.rs
+│   ├── discovery.rs
+│   ├── exec.rs
+│   └── tests.rs
 ├── ui/
 │   ├── mod.rs
 │   ├── chat/
@@ -693,7 +714,10 @@ crates/kubiq/src/
 │   │   ├── overview.rs
 │   │   ├── overview_side.rs
 │   │   └── tokens.rs
-│   └── item.rs
+│   ├── item.rs
+│   ├── discovery.rs
+│   ├── exec.rs
+│   └── tests.rs
 ├── lib.rs
 ├── theme.rs
 ├── web_export/
@@ -792,7 +816,10 @@ crates/kubiq/src/
 │   ├── extension.rs
 │   ├── quick_open.rs
 │   ├── place.rs       the return to a project and rail mode: displayed tabs and keyboard
-│   └── present.rs     the browser's full screen presentation
+│   ├── present.rs     the browser's full screen presentation
+│   ├── discovery.rs
+│   ├── exec.rs
+│   └── tests.rs
 ├── version.rs
 ├── ext/
 │   ├── id.rs
@@ -812,17 +839,16 @@ crates/kubiq/src/
 │   ├── message.rs
 │   ├── panel.rs
 │   └── facet.rs
-├── devtools/
-│   ├── codec.rs
-│   ├── detect.rs
-│   ├── diff.rs
-│   ├── hash.rs
-│   ├── jwt.rs
-│   ├── lorem.rs
-│   ├── mod.rs
-│   ├── time.rs
-│   └── uuids.rs
-└── .DS_Store
+└── devtools/
+    ├── codec.rs
+    ├── detect.rs
+    ├── diff.rs
+    ├── hash.rs
+    ├── jwt.rs
+    ├── lorem.rs
+    ├── mod.rs
+    ├── time.rs
+    └── uuids.rs
 
 crates/kubiq-app/src/
 ├── main.rs            three lines: `run(Boot::default())`
@@ -995,6 +1021,8 @@ the documents in its row.
 | `crates/kubiq-host/src/drone_modes.rs` | [`features/drone.md`](../features/drone.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/env_resolver.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
 | `crates/kubiq-host/src/environment.rs` | [`agent-manager.md`](./agent-manager.md), [`operations.md`](./operations.md) |
+| `crates/kubiq-host/src/exec/mod.rs` | [`transport-contract.md`](./transport-contract.md) |
+| `crates/kubiq-host/src/exec/store.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/ext.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/feedback/api.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/feedback/issues.rs` | [`transport-contract.md`](./transport-contract.md) |
@@ -1050,6 +1078,7 @@ the documents in its row.
 | `crates/kubiq-host/src/mcp/sql/plans.rs` | [`features/workbench-db-plan.md`](../features/workbench-db-plan.md) |
 | `crates/kubiq-host/src/mcp/sql/utility.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-host/src/mcp/tasks.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`architecture.md`](./architecture.md), [`transport-contract.md`](./transport-contract.md) |
+| `crates/kubiq-host/src/mcp/testing.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/tools.rs` | [`wip/drone.md`](../wip/drone.md) |
 | `crates/kubiq-host/src/mcp/workspaces.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mission/mod.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`transport-contract.md`](./transport-contract.md) |
@@ -1100,6 +1129,7 @@ the documents in its row.
 | `crates/kubiq-host/src/tasksrc/store.rs` | [`inbox/task-sources-proposal.md`](../inbox/task-sources-proposal.md) |
 | `crates/kubiq-host/src/tasksrc/sync.rs` | [`inbox/task-sources-proposal.md`](../inbox/task-sources-proposal.md) |
 | `crates/kubiq-host/src/tasksrc/trello.rs` | [`inbox/task-sources-proposal.md`](../inbox/task-sources-proposal.md) |
+| `crates/kubiq-host/src/tests/mod.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/trust.rs` | [`project-structure.md`](./project-structure.md) |
 | `crates/kubiq-host/src/updates/apply.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/updates/feed.rs` | [`transport-contract.md`](./transport-contract.md) |
@@ -1130,6 +1160,7 @@ the documents in its row.
 | `crates/kubiq-proto/src/db.rs` | [`features/workbench-db.md`](../features/workbench-db.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/drone/manifest.rs` | [`features/drone.md`](../features/drone.md) |
 | `crates/kubiq-proto/src/drone/mod.rs` | [`features/drone.md`](../features/drone.md) |
+| `crates/kubiq-proto/src/exec.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/ext.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/feedback.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/files.rs` | [`transport-contract.md`](./transport-contract.md) |
@@ -1157,6 +1188,7 @@ the documents in its row.
 | `crates/kubiq-proto/src/ssh.rs` | [`features/drone.md`](../features/drone.md) |
 | `crates/kubiq-proto/src/stats.rs` | [`features/stats.md`](../features/stats.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/tasksrc.rs` | [`inbox/task-sources-proposal.md`](../inbox/task-sources-proposal.md), [`transport-contract.md`](./transport-contract.md) |
+| `crates/kubiq-proto/src/tests.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/tools.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/tunnel.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/update.rs` | [`transport-contract.md`](./transport-contract.md) |
@@ -1649,7 +1681,12 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/config.rs` |
 | `crates/kubiq-host/src/connectors/http.rs` |
 | `crates/kubiq-host/src/db/tests.rs` |
+| `crates/kubiq-host/src/discovery/draft.rs` |
+| `crates/kubiq-host/src/discovery/mod.rs` |
+| `crates/kubiq-host/src/discovery/section.rs` |
 | `crates/kubiq-host/src/drone/mod.rs` |
+| `crates/kubiq-host/src/exec/env.rs` |
+| `crates/kubiq-host/src/exec/user.rs` |
 | `crates/kubiq-host/src/files/browse.rs` |
 | `crates/kubiq-host/src/files/path.rs` |
 | `crates/kubiq-host/src/files/related.rs` |
@@ -1661,6 +1698,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/host_meta.rs` |
 | `crates/kubiq-host/src/host_path.rs` |
 | `crates/kubiq-host/src/mcp/archify.rs` |
+| `crates/kubiq-host/src/mcp/discovery.rs` |
 | `crates/kubiq-host/src/mcp/sql/blobs.rs` |
 | `crates/kubiq-host/src/mcp/sql/encode.rs` |
 | `crates/kubiq-host/src/mcp/sql/mod.rs` |
@@ -1679,9 +1717,13 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/search/fallback.rs` |
 | `crates/kubiq-host/src/search/mod.rs` |
 | `crates/kubiq-host/src/store/browser_history.rs` |
+| `crates/kubiq-host/src/tests/run.rs` |
+| `crates/kubiq-host/src/tests/store.rs` |
+| `crates/kubiq-host/src/tests/unit.rs` |
 | `crates/kubiq-host/src/web_assets/manifest_drawio.rs` |
 | `crates/kubiq-host/src/work/mock.rs` |
 | `crates/kubiq-proto/src/acp.rs` |
+| `crates/kubiq-proto/src/discovery.rs` |
 | `crates/kubiq-proto/src/help.rs` |
 | `crates/kubiq-proto/src/history.rs` |
 | `crates/kubiq-proto/src/merge.rs` |
@@ -1693,11 +1735,14 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/app/db/pg_settings.rs` |
 | `crates/kubiq/src/app/db/settings.rs` |
 | `crates/kubiq/src/app/db/tablespaces.rs` |
+| `crates/kubiq/src/app/discovery.rs` |
 | `crates/kubiq/src/app/drone_modes.rs` |
+| `crates/kubiq/src/app/exec.rs` |
 | `crates/kubiq/src/app/host_secrets.rs` |
 | `crates/kubiq/src/app/notebook.rs` |
 | `crates/kubiq/src/app/remote_hosts.rs` |
 | `crates/kubiq/src/app/remote_tools.rs` |
+| `crates/kubiq/src/app/tests.rs` |
 | `crates/kubiq/src/app/themes.rs` |
 | `crates/kubiq/src/ext/drone.rs` |
 | `crates/kubiq/src/ext/message.rs` |
@@ -1716,13 +1761,16 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/state/db/form.rs` |
 | `crates/kubiq/src/state/db/pg_settings.rs` |
 | `crates/kubiq/src/state/db/tablespaces.rs` |
+| `crates/kubiq/src/state/discovery.rs` |
 | `crates/kubiq/src/state/drone.rs` |
+| `crates/kubiq/src/state/exec.rs` |
 | `crates/kubiq/src/state/explorer/filter.rs` |
 | `crates/kubiq/src/state/explorer/keys.rs` |
 | `crates/kubiq/src/state/format.rs` |
 | `crates/kubiq/src/state/references.rs` |
 | `crates/kubiq/src/state/remote_hosts.rs` |
 | `crates/kubiq/src/state/search.rs` |
+| `crates/kubiq/src/state/tests.rs` |
 | `crates/kubiq/src/state/zoom.rs` |
 | `crates/kubiq/src/ui/agent_definitions.rs` |
 | `crates/kubiq/src/ui/archify/agent.rs` |
@@ -1748,7 +1796,9 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/ui/db/plan_doc.rs` |
 | `crates/kubiq/src/ui/db/results.rs` |
 | `crates/kubiq/src/ui/db/tablespaces.rs` |
+| `crates/kubiq/src/ui/discovery.rs` |
 | `crates/kubiq/src/ui/drone_modes.rs` |
+| `crates/kubiq/src/ui/exec.rs` |
 | `crates/kubiq/src/ui/kit/icons.rs` |
 | `crates/kubiq/src/ui/kit/panel.rs` |
 | `crates/kubiq/src/ui/kit/quota.rs` |
@@ -1763,6 +1813,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/ui/references.rs` |
 | `crates/kubiq/src/ui/runbook/settings.rs` |
 | `crates/kubiq/src/ui/sink/messages.rs` |
+| `crates/kubiq/src/ui/tests.rs` |
 | `crates/kubiq/src/ui/themes.rs` |
 | `crates/kubiq/src/ui/viewer/zoom_modal.rs` |
 

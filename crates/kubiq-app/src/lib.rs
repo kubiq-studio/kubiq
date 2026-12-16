@@ -200,6 +200,11 @@ pub struct Contributions {
     ///
     /// Unconditional, for the reason `task_providers` is.
     pub runner_sources: kubiq_host::runners::Registry,
+    /// The execution model kinds (`kubiq_host::exec::ExecKind`): how a channel's process is
+    /// wrapped — `user` out of the box, **seeded** with it. Installed as the host's process-wide
+    /// `exec` service before the coordinator starts. `register` substitutes by kind id, `remove`
+    /// drops a seeded one. Unconditional, for the reason `task_providers` is.
+    pub execution_models: kubiq_host::exec::Registry,
     /// The edition's drone-mode kinds (`D232`) — what a `DroneModeKind::Ext { kind, .. }` mode in
     /// the host settings starts. Empty in the base, whose one kind (`http`) is built in; Studio
     /// registers `rdp`. Handed to the coordinator's `DroneModes` with the hub, before it starts.
@@ -221,6 +226,16 @@ pub struct Contributions {
     /// the base. Handed to the coordinator, which puts each one in the catalogue. `register`
     /// substitutes by slug. Unconditional, for the reason `task_providers` is.
     pub mcp_servers: kubiq_host::mcp::ext::Registry,
+    /// The test adapters (`kubiq_test::adapter::Adapter`): one per test tool — detection,
+    /// discovery, selection, the run command. **Seeded with the base's own** (pytest, go, cargo,
+    /// nextest, vitest, jest). Handed to the coordinator's test worker. `add` substitutes by id.
+    /// Unconditional, for the reason `task_providers` is.
+    pub test_adapters: kubiq_test::adapter::Registry,
+    /// The sections project discovery proposes, tries and saves
+    /// (`kubiq_host::discovery::DiscoverySection`). **Seeded with the base's own**, the test
+    /// suites. Handed to the coordinator's discovery service. `register` substitutes by id,
+    /// `remove` drops a seeded one. Unconditional, for the reason `task_providers` is.
+    pub discovery_sections: kubiq_host::discovery::Registry,
     /// The settings container, both instances — the application overlay and the project dialog
     /// (`D180`). Seeded with the base's own 15 + 8.
     #[cfg(feature = "ui")]
@@ -293,10 +308,13 @@ impl Default for Contributions {
         Contributions {
             task_providers: kubiq_host::tasksrc::Registry::with_defaults(),
             runner_sources: kubiq_host::runners::Registry::with_defaults(),
+            execution_models: kubiq_host::exec::Registry::with_defaults(),
             drone_endpoints: kubiq_host::drone_modes::Registry::new(),
             runbook_providers: kubiq_host::runbook::Registry::new(),
             ext_handlers: kubiq_host::ext::Registry::new(),
             mcp_servers: kubiq_host::mcp::ext::Registry::new(),
+            test_adapters: kubiq_test::adapter::Registry::with_defaults(),
+            discovery_sections: kubiq_host::discovery::Registry::with_defaults(),
             #[cfg(feature = "ui")]
             settings_sections: kubiq::ext::settings::base_registry(),
             #[cfg(feature = "ui")]
@@ -538,6 +556,9 @@ pub fn run(boot: Boot) {
         Some(hub.clone()),
         boot.contributions.drone_endpoints,
     );
+    // The execution models are a process-wide service: the coordinator answers their messages and
+    // a channel's worker plans through them from its own thread.
+    kubiq_host::exec::install(boot.contributions.execution_models, &root.path);
     coordinator::start_with(
         host,
         root,
@@ -551,6 +572,8 @@ pub fn run(boot: Boot) {
         boot.contributions.runbook_providers,
         boot.contributions.ext_handlers,
         boot.contributions.mcp_servers,
+        boot.contributions.test_adapters,
+        boot.contributions.discovery_sections,
     );
 
     // After the coordinator, so a client that attaches in the same breath has something to talk to,

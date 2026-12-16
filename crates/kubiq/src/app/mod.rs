@@ -1552,6 +1552,16 @@ pub struct AppState {
     /// The definition, by index, the outline last scrolled to, so a manual scroll is not undone
     /// every frame.
     pub outline_scrolled: std::cell::Cell<Option<usize>>,
+    /// Each project's tests and the test explorer's view of them (`state::tests`).
+    pub tests: crate::state::tests::TestsState,
+    /// The test explorer's filter field.
+    pub tests_filter: Entity<InputState>,
+    /// The test explorer's list scroll.
+    pub tests_scroll: UniformListScrollHandle,
+    /// Each project's discovery draft and the start dialog (`state::discovery`).
+    pub discovery: crate::state::discovery::DiscoveryState,
+    /// The discovery start dialog's custom prompt.
+    pub discovery_prompt: Entity<TextareaState>,
     /// The console's rows. Variable height once lines wrap, so it is a `gpui::list`.
     pub log_list: gpui::ListState,
     /// What `log_list` was last sized for — the first drawn row's sequence number, the row count,
@@ -1628,6 +1638,7 @@ pub use hosts::{
 };
 mod db;
 mod devtools;
+mod discovery;
 mod drone_modes;
 mod extension;
 mod image_edit;
@@ -1647,6 +1658,7 @@ mod picker;
 mod place;
 mod plan;
 mod policy;
+mod exec;
 mod present;
 mod projects;
 pub mod publish;
@@ -1663,6 +1675,7 @@ mod size;
 pub mod ssh_connect;
 pub(crate) mod stats;
 mod tasksrc;
+mod tests;
 mod themes;
 pub use themes::theme_name_valid;
 mod tour;

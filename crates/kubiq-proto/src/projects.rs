@@ -569,12 +569,14 @@ pub enum Scope {
 }
 
 /// Which kind of project-layer setting the trust check (`D230`) is about: a project's own agent
-/// definition, or an MCP server in the project's catalog layer.
+/// definition, an MCP server in the project's catalog layer, or the project's test configuration
+/// (its run commands).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrustKind {
     Definition,
     Mcp,
+    Tests,
 }
 
 /// Why a project-layer setting is not trusted on this machine: its content no longer matches what

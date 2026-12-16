@@ -222,6 +222,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
         .children(is_ide.then(|| mono(where_it_is, theme::text_muted())))
         .children(is_ide.then(|| viewer_picker(app, window, cx)).flatten())
         .child(div().flex_1().min_w(px(0.)))
+        .children(crate::ui::tests::status_item(app, cx))
         .children(hidden_unsaved_item(app, cx))
         .children(caret_item(app, cx))
         .children(branch)

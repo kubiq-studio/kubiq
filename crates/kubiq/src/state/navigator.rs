@@ -27,6 +27,12 @@ const OPEN_COMMAND: &str = "open project";
 const ANALYZE_COMMAND: &str = "analyze a plan";
 const ANALYZE_WORD: &str = "plan";
 
+/// The words the test explorer command answers to.
+const TESTS_COMMAND: &str = "test explorer";
+
+/// The words the discovery command answers to.
+const DISCOVER_COMMAND: &str = "discover with an agent";
+
 /// The chord that opens the project picker, as the `Open project…` row prints it. Bound in
 /// `ui::project_menu::key_bindings`.
 const OPEN_HINT: &str = "\u{2318}E";
@@ -111,6 +117,10 @@ pub enum NavAction {
     OpenProject,
     /// Open the plan analyzer's "Analyze a plan" dialog, in DB mode.
     AnalyzePlan,
+    /// Open the test explorer.
+    OpenTests,
+    /// Open the discovery start dialog for the project on screen.
+    Discover,
 }
 
 /// The navigator, while it is up: what was typed, and which row the keyboard is on.
@@ -253,6 +263,30 @@ pub fn rows(
             dest: None,
             adrift: false,
             action: Some(NavAction::AnalyzePlan),
+        });
+    }
+
+    // The test explorer, for `tests` or `test explorer`.
+    if (needle.len() >= 2 && TESTS_COMMAND.starts_with(&needle)) || needle == "tests" {
+        out.push(NavRow {
+            group: Group::Command,
+            label: "Test explorer".to_string(),
+            detail: "tests".to_string(),
+            dest: None,
+            adrift: false,
+            action: Some(NavAction::OpenTests),
+        });
+    }
+
+    // The discovery dialog, for `discover`.
+    if needle.len() >= 2 && DISCOVER_COMMAND.starts_with(&needle) {
+        out.push(NavRow {
+            group: Group::Command,
+            label: "Discover with an agent\u{2026}".to_string(),
+            detail: "project configuration".to_string(),
+            dest: None,
+            adrift: false,
+            action: Some(NavAction::Discover),
         });
     }
 

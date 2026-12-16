@@ -246,6 +246,19 @@ impl WorkbenchPanel {
                 label: "Outline".into(),
                 ..TabInfo::default()
             },
+            PanelKind::Tests => TabInfo {
+                label: "Tests".into(),
+                dot_colour: crate::ui::tests::tab_dot(app, cx),
+                ..TabInfo::default()
+            },
+            PanelKind::TestResults => TabInfo {
+                label: "Test results".into(),
+                ..TabInfo::default()
+            },
+            PanelKind::Discovery => TabInfo {
+                label: "Discovery".into(),
+                ..TabInfo::default()
+            },
             PanelKind::Help => TabInfo {
                 label: "Help".into(),
                 ..TabInfo::default()
@@ -863,6 +876,9 @@ fn body(
         PanelKind::Search => search::render(app, window, cx),
         PanelKind::References => references::render(app, window, cx),
         PanelKind::Outline => outline::render(app, window, cx),
+        PanelKind::Tests => crate::ui::tests::explorer(app, window, cx),
+        PanelKind::TestResults => crate::ui::tests::results(app, window, cx),
+        PanelKind::Discovery => crate::ui::discovery::view(app, window, cx),
         PanelKind::Explorer => explorer::render_sections(app, window, cx),
         PanelKind::Chat(id) => {
             chat::render(app, crate::state::ChatHost::Tab(*id), window, cx).into_any_element()
