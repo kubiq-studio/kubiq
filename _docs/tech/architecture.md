@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: The two halves — coordinator and UI — the single bus between them, the rules neither may break, and why the split is drawn before it is needed.
 read_when: you are about to add a capability that crosses the UI/coordinator line, or you want to know why the code is shaped this way
-updated: 2026-12-15
+updated: 2026-12-16
 verified: 2026-12-15
 code_anchors: [crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq/src/lib.rs, crates/kubiq/src/ext/mod.rs, crates/kubiq/src/ext/facet.rs, crates/kubiq/src/ext/id.rs, crates/kubiq/src/ext/registry.rs, crates/kubiq/src/ext/ids.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/version.rs, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/main.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/boot.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/state/windows.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/log.rs, crates/kubiq-host/src/lib.rs, crates/kubiq-proto/src/lib.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-host/src/files/mod.rs, crates/kubiq-host/src/files/diff.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/git/mod.rs, crates/kubiq-host/src/git/observe.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/projects.rs, crates/kubiq-host/src/settings.rs, crates/kubiq-host/src/store/mod.rs, crates/kubiq-host/src/store/file.rs, crates/kubiq-host/src/store/memory.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq-host/src/links.rs, crates/kubiq/src/web_export/mod.rs, crates/kubiq-host/src/mcp/mod.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-drone/src/lib.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq/src/ext/runner.rs, crates/kubiq/src/ext/viewer.rs]
 review_cycle: quarterly
@@ -30,8 +30,8 @@ the other end of the bus. The interface cannot reach around the bus because the 
 not in its dependency graph, and `just host` and `just ui` check that mechanically — the first that
 no drawing crate reaches the host's tree, the second that the host never reaches the interface's.
 
-`crates/kubiq-host` is also linkable lean: `git`, `index`, `harness`, `listener` and `desktop` each
-gate a slice of its module tree behind a Cargo feature, `full` is all five together, and `default`
+`crates/kubiq-host` is also linkable lean: `git`, `index`, `harness`, `listener`, `desktop`, `db`, `share` and `data` each
+gate a slice of its module tree behind a Cargo feature, `full` is all of them together, and `default`
 turns `full` on, so an ordinary build is unaffected. This is what lets a second, windowless binary
 embed the host's own `pty`, `files` and `host_meta` — a machine's terminal, files and facts — without
 carrying the harness-composition half those modules never needed. `just relay` builds the lean
@@ -230,6 +230,7 @@ the transport beneath the contract.
 | Process and PTY lifecycle | `crates/kubiq-host/src/coordinator.rs` | Spawn, supervise, reap. One coordinator thread, started by the binary before the first window |
 | PTY streams and backpressure | `crates/kubiq-host/src/pty/` | `portable-pty` |
 | A project's folder, its files, a save and a diff | `crates/kubiq-host/src/files/` | The walk, the read, the atomic write and one file's comparison with version control, on a worker thread of their own so no listing blocks the coordinator |
+| A project's object stores (S3, Azure Blob, SFTP) | `crates/kubiq-host/src/data/` | A service the coordinator owns, `db::Db`'s shape: the connection list on one admin thread, a Test on a thread of its own, and one worker per connection. The engine is the leaf crate `kubiq-store`. The service resolves a credential reference and never lets a secret reach a driver from a store. Behind `data` (`D277`) |
 | A project's knowledge-base roots, a folder or a fetched repository | `crates/kubiq-host/src/kb/` | The root list, one TOML file per project, not the catalogue's; a git root fetches on a thread of its own, on `repos/clone.rs`'s shape, behind `git`. Listing and reading still ride the files worker, filtered by `KbRoot::admits` after the walk |
 | A project's repository | `crates/kubiq-host/src/git/` | The overview the status bar reads and the working-tree map the explorer's badges read, on a worker thread of their own so a cold status does not stall every pane |
 | Listing a remote's repositories, and cloning one | `crates/kubiq-host/src/repos/` | A thread per clone, deliberately not the git worker, whose synchronous queue a clone would block for minutes (`D73`). It reaches the connectors' HTTP and token helpers for a listing, and hands the finished folder to the coordinator over a channel because it cannot reach the catalogue |
@@ -327,8 +328,9 @@ once, for the process; a headless or `--serve` run never reaches it, because a U
 drawn or it is nothing.
 
 **`Contributions` carries both kinds of extension point, and they are handed over at different
-moments.** `task_providers` and `runner_sources` are the host-service kind (`D189`, `D197`): a
-`kubiq_host::tasksrc::Registry` and a `kubiq_host::runners::Registry`
+moments.** `task_providers`, `runner_sources` and `data_drivers` are the host-service kind (`D189`,
+`D197`, `D277`): a `kubiq_host::tasksrc::Registry`, a `kubiq_host::runners::Registry` and a
+`kubiq_host::data::Registry` (seeded with the S3, Azure Blob and SFTP drivers)
 rather than a `kubiq::ext::Registry<Spec>`, because a provider or a source is resolved by id and never
 drawn, so it needs no group, no label, no icon and no predicate. Each is handed to `coordinator::start` —
 which therefore builds no registry of its own — and that is one step *earlier* than the five UI

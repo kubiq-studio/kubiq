@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every folder in the workspace, what belongs in it, what must never go in it, and the two crates' division of labour.
 read_when: you are adding a file and are not certain where it goes, or you are new to the repository
-updated: 2026-12-15
+updated: 2026-12-16
 verified: 2026-11-01
 code_anchors: [crates/kubiq-host/src/trust.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq/src/app/browser.rs, Cargo.toml, crates/kubiq-host/src/store/usage.rs, crates/kubiq-host/src/store/project_dir.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/lib.rs, crates/kubiq/Cargo.toml, crates/kubiq-proto/Cargo.toml, crates/kubiq-host/Cargo.toml, crates/kubiq-app/Cargo.toml, crates/kubiq-drone/Cargo.toml, crates/kubiq-tunnel/Cargo.toml, vendor/gpui-terminal/Cargo.toml, _tools/icns.py]
 depends_on: [tech-architecture]
@@ -16,7 +16,7 @@ review_cycle: quarterly
 
 ## The workspace
 
-One Cargo workspace, six crates of Kubiq's own, the harness-management library they embed, one
+One Cargo workspace, seven crates of Kubiq's own, the harness-management library they embed, one
 vendored third-party crate, and everything else is documentation or tooling.
 
 ```
@@ -30,6 +30,7 @@ kubiq/
 │   ├── kubiq-proto/      the contract, the bus, the log sink
 │   ├── kubiq-host/       the headless host: processes, pseudo-terminals, projects, the work
 │   ├── kubiq-db/         the database engine: model, SQL analysis, edit rendering, drivers behind a feature
+│   ├── kubiq-store/      the object-store engine: the driver spec and model, and behind a feature the S3, Azure Blob and SFTP drivers, a leaf
 │   ├── kubiq-md/         the markdown engine: a source-ranged block table, a leaf with no GPUI
 │   ├── kubiq-code/       the code engine: tree-sitter symbols from text, nested, a leaf with no GPUI
 │   ├── kubiq-test/       the test engine: the test model, one adapter for each tool, the report parsers, a leaf
@@ -95,6 +96,7 @@ project's own folder — `D30` — with one exception the person creating a proj
         │   └── boards/<slug>/     one named board: its own tasks.toml and archive/
         ├── kb.toml                that project's knowledge-base roots, the user's data
         ├── db.toml                that project's database connections — never a password
+        ├── data.toml              that project's object-store connections (S3, Azure Blob, SFTP) — never a secret
         ├── plans/                 one markdown plan per task that carries a level, and its sidecar
         ├── missions/<task ulid>/  one mission's documents: docs/, guidance included
         ├── wiki/                  knowledge-base pages the user wrote here
@@ -104,6 +106,8 @@ project's own folder — `D30` — with one exception the person creating a proj
             ├── ui/                the interface's workarea — the host makes it and never looks in
             ├── index/             the host's file index, deleted rather than repaired
             ├── db-secrets.toml    that project's sealed database passwords, this machine's key
+            ├── data-secrets.toml  that project's sealed object-store secret parts, under the database key
+            ├── data-local.toml    the machine's part of an object-store connection: its SSH profile and Kubiq connection ids
             ├── db-agents.toml     what agents may do with each database connection, this machine's
             ├── queries/           the query store: this person's private query files, never committed
             ├── query-connections.toml   the connection each query file last ran on, a cache
@@ -144,6 +148,13 @@ list of roots, the user's data — stays on the shared side.
 passwords, each sealed under a key that lives in this machine's keychain, so the file is useless
 anywhere else and sits under the config root whatever the project's storage mode (`D201`). Forget
 removes it with the project's directory.
+
+`local/data-secrets.toml` does the same for the object-store connections (`D277`). It holds the
+secret parts of each connection (an access key, an account key, a SAS token) as one sealed JSON
+object, under the database family's key and with the associated data `kubiq-data:v1:`. The file
+`data.toml` is the shared list, and `local/data-local.toml` holds the ids that name this machine's
+SSH profiles and Kubiq connections. A temporary download lands in the project's `.kubiq-tmp/`
+folder, which holds a `.gitignore` that ignores everything (`G584`).
 
 `local/db-agents.toml` sits beside it, under the config root whatever the storage mode, for a
 reason of its own: it says which connections an agent may read or write (`access`) and which it
@@ -362,7 +373,7 @@ headless build `operations.md` describes, with no script page and no interpreter
 interpreter still syntax-checks a buffer and still compiles TypeScript to JavaScript. `D127` is the
 interpreter and its cost, `D128` the front end in front of it.
 
-## Inside Kubiq's six crates
+## Inside Kubiq's seven crates
 
 Module by module, and what must never appear in each. The generated tree, with every file, is in
 [`code-map.md`](./code-map.md). Which crate a module sits in is itself the first rule: the
@@ -385,7 +396,7 @@ interface does not depend on the host, so a module in the wrong crate does not c
 | `kubiq-host/src/remote.rs` | The listener that lets a UI on another machine attach: an accept thread, a thread per connection, a token handshake over HTTP, then raw `wire` frames onto an ordinary `Hub::connect()` client | A special case for any message family, TLS, or a second kind of client |
 | `kubiq-host/src/git/` | A project's repository, observed off the coordinator's thread | A write into the repository, including the index stat cache |
 | `kubiq-host/src/repos/` | Listing a remote's repositories, and cloning one into a folder, on a thread of its own per clone | A read of an existing repository — that is `git/` — or a write into one |
-| `kubiq-db/src/` | The database engine: `model.rs`/`plan.rs` (the types the wire carries), `conn.rs`, `value.rs`, `sql.rs`, `edit.rs`, and, behind the `drivers` feature, `driver/` — the four engines | A GPUI type, a Kubiq crate, or a driver outside `driver/` |
+| `kubiq-db/src/` | The database engine: `model.rs`/`plan.rs` (the types the wire carries), `conn.rs` with `conn/databricks.rs`, `value.rs`, `sql.rs`, `edit.rs`, and, behind the `drivers` feature, `driver/` — the five engines (Databricks over REST) | A GPUI type, a Kubiq crate, or a driver outside `driver/` |
 | `kubiq-md/src/` | The markdown engine: `build.rs` (the block table), `find.rs`, `autolink.rs`; every block carries its source byte range | A GPUI type or a Kubiq crate |
 | `kubiq-code/src/` | The code engine: `lib.rs` — `extract` (definitions with `end_line`, `parent`, `depth`), `enclosing`, `symbol_at`, the grammar table; `project.rs` — `symbols` (with containers), `supertypes`, `classify` (an occurrence as `Definition`, `Reference` or `Text`), which the host's symbol table and references search call; `queries/markdown/tags.scm` (the headings query) | A GPUI type or a Kubiq crate |
 | `kubiq-proto/src/nav.rs` | The nav family's records: `NavTarget`, `NavHit`, `NavRole`, `SymbolKind`, `KindHint` | A parser type, or a path that is not project-relative |
@@ -398,6 +409,8 @@ interface does not depend on the host, so a module in the wrong crate does not c
 | `kubiq-host/src/mcp/testing.rs`, `mcp/discovery.rs` | The `kubiq-tests` server (run, results, cancel) and the `kubiq-discovery` server (propose, withdraw, note, done) | A tool that saves a discovery |
 | `kubiq-draw/src/` | The drawing engine (`D222`): `model.rs` (the group tree a painter walks), `excalidraw.rs` (the scene parser and its stacking order), `drawio.rs` (mxGraph, compressed and multi-page), `colour.rs`, `codec.rs` | A GPUI type, a Kubiq crate, or a theme colour |
 | `kubiq-tunnel/src/` | Forwarded ports (`D227`) over any `Read`/`Write` duplex, std threads: `mux.rs` (the multiplexer, its credit and in-flight cap), `rate.rs` (the link's token bucket), `local.rs` (`TunnelManager`, the window's loopback listeners and their status), `remote.rs` (`serve` and its `AllowList`, the drone's dialer), `http.rs` (the HTTP kind's rewrites, both directions: `Host`, the host-bearing headers, response bodies), `tls.rs` (`upstream_tls`), `pipe.rs` (a socket spliced to a stream). Depends on `kubiq-proto` only | A GPUI type, a host or drone type, a carrier's channel setup, or a `Message` |
+| `kubiq-store/src/` | The object-store engine: `spec.rs` (`DriverSpec`, `AuthKind`, `FieldSpec`), `model.rs` (`ObjectStore`, `Listing`, `StoreError`), `cred.rs` (`Credential`, `TokenSource`, `Transport`), and, behind the `drivers` feature, `driver/` — S3 and Azure Blob over blocking `ureq` REST, and SFTP v3 over a piped `ssh` | A GPUI type, a Kubiq crate, or an async runtime |
+| `kubiq-host/src/data/` | A project's object stores, host side: `mod.rs`'s `Data` service, `registry.rs` (the drivers by id, always compiled), `store.rs` (`data.toml`, `data-local.toml`), `secrets.rs` (the sealed parts), `cred.rs` (the only reader of a secret: a credential reference becomes a driver `Credential`), `session.rs` (a worker per connection, the read-only gate, the transfers), behind the `data` feature | A call on the coordinator's thread, a secret sent to the interface |
 | `kubiq-host/src/db/` | A project's databases, host side: `mod.rs`'s `Db` service, `store.rs` (`db.toml`), `secrets.rs` (the sealed passwords), `session.rs` (a worker thread per tab) and `jobs.rs` (each message as a job, the read-only layers), behind the `db` feature | A call on the coordinator's thread, a decrypted password sent to the interface |
 | `kubiq-host/src/kb/` | A project's knowledge-base roots: `mod.rs`'s `Kb` holds the list (one TOML file per project, in `store.rs`) and derives each root's state; `sync.rs` fetches or refreshes a git root on a thread of its own, behind `git`. Listing and reading still run on `files/`'s worker | A project's own tree — that is `files/` — or a second implementation of the glob `KbRoot::admits` is |
 | `kubiq-host/src/files/browse.rs` | Listing one absolute directory on the host's own filesystem before any project exists — the host browse family's worker logic, with its own 2,000-entry ceiling independent of the file family's | A project-relative path, or the containment `path.rs` enforces once a project's root is known |

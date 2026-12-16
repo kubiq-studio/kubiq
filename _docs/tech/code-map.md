@@ -84,7 +84,8 @@ crates/kubiq-proto/src/
 ├── ext.rs
 ├── discovery.rs
 ├── exec.rs
-└── tests.rs
+├── tests.rs
+└── store.rs
 
 crates/kubiq-host/src/
 ├── pty/
@@ -319,11 +320,19 @@ crates/kubiq-host/src/
 │   ├── mod.rs
 │   ├── store.rs
 │   └── user.rs
-└── tests/
+├── tests/
+│   ├── mod.rs
+│   ├── run.rs
+│   ├── store.rs
+│   └── unit.rs
+└── data/
+    ├── cred.rs
     ├── mod.rs
-    ├── run.rs
+    ├── registry.rs
+    ├── secrets.rs
+    ├── session.rs
     ├── store.rs
-    └── unit.rs
+    └── tests.rs
 
 crates/kubiq/src/
 ├── state/
@@ -465,7 +474,10 @@ crates/kubiq/src/
 │   ├── quick_open.rs
 │   ├── discovery.rs
 │   ├── exec.rs
-│   └── tests.rs
+│   ├── tests.rs
+│   └── store/
+│       ├── form.rs
+│       └── mod.rs
 ├── ui/
 │   ├── mod.rs
 │   ├── chat/
@@ -1680,6 +1692,13 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/atomic.rs` |
 | `crates/kubiq-host/src/config.rs` |
 | `crates/kubiq-host/src/connectors/http.rs` |
+| `crates/kubiq-host/src/data/cred.rs` |
+| `crates/kubiq-host/src/data/mod.rs` |
+| `crates/kubiq-host/src/data/registry.rs` |
+| `crates/kubiq-host/src/data/secrets.rs` |
+| `crates/kubiq-host/src/data/session.rs` |
+| `crates/kubiq-host/src/data/store.rs` |
+| `crates/kubiq-host/src/data/tests.rs` |
 | `crates/kubiq-host/src/db/tests.rs` |
 | `crates/kubiq-host/src/discovery/draft.rs` |
 | `crates/kubiq-host/src/discovery/mod.rs` |
@@ -1728,6 +1747,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-proto/src/history.rs` |
 | `crates/kubiq-proto/src/merge.rs` |
 | `crates/kubiq-proto/src/search.rs` |
+| `crates/kubiq-proto/src/store.rs` |
 | `crates/kubiq/src/app/code_nav.rs` |
 | `crates/kubiq/src/app/db/activity.rs` |
 | `crates/kubiq/src/app/db/analyzer.rs` |
@@ -1770,6 +1790,8 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/state/references.rs` |
 | `crates/kubiq/src/state/remote_hosts.rs` |
 | `crates/kubiq/src/state/search.rs` |
+| `crates/kubiq/src/state/store/form.rs` |
+| `crates/kubiq/src/state/store/mod.rs` |
 | `crates/kubiq/src/state/tests.rs` |
 | `crates/kubiq/src/state/zoom.rs` |
 | `crates/kubiq/src/ui/agent_definitions.rs` |

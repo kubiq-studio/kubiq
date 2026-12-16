@@ -3,10 +3,10 @@ id: feat-workbench-db
 title: DB mode — connections, tables and SQL
 kind: feature
 status: draft
-summary: The rail's opt-in DB mode — the project's saved database connections (PostgreSQL, MySQL/MariaDB, SQLite, SQL Server) and the Databases section that edits them, the explorer tree, table tabs that page, filter and edit rows, SQL tabs with a timer, Stop, Explain and a read-only guard enforced in three layers by the host, the DBML export, where `db.toml` and the sealed passwords live, and the `kubiq-db` engine and host sessions behind it.
+summary: The rail's opt-in DB mode — the project's saved database connections (PostgreSQL, MySQL/MariaDB, SQLite, SQL Server, Databricks) and the Databases section that edits them, the explorer tree, table tabs that page, filter and edit rows, SQL tabs with a timer, Stop, Explain and a read-only guard enforced in three layers by the host, the DBML export, where `db.toml` and the sealed passwords live, and the `kubiq-db` engine and host sessions behind it.
 read_when: you are changing the DB mode — the explorer, a table or SQL tab, the connection form, the Databases settings section, the host's database sessions, how a password is kept, or the `kubiq-db` engine
 updated: 2026-12-16
-verified: 2026-12-15
+verified: 2026-12-16
 code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs, crates/kubiq-host/src/db/queries.rs, crates/kubiq/src/state/db/queries.rs, crates/kubiq/src/app/db/queries.rs, crates/kubiq/src/ui/db/queries.rs, crates/kubiq/tests/db_queries.rs]
 depends_on: [feat-workbench, tech-transport, tech-ui, tech-architecture]
 review_cycle: monthly
@@ -45,7 +45,19 @@ The connection is then selected in the explorer and dialled. Every other double-
 editor as before.
 
 **A connection is a name and an engine's fields.** PostgreSQL, MySQL/MariaDB and SQL Server take a
-host, port, database, user and password; SQLite takes a file. A connection may be flagged read-only,
+host, port, database, user and password; SQLite takes a file.
+
+**Databricks is a SQL warehouse** (`D280`). Its form has the workspace host, the warehouse HTTP
+path, a default catalog and an optional default schema. It has no port, SSL or SSH tunnel row,
+because it always speaks HTTPS to the workspace. A **Sign in** choice offers four ways: a personal
+access token (the password, sealed as for any engine), a **Microsoft Entra** connection (a Kubiq
+connection, redeemed for the Databricks resource), an OAuth service principal (client id and
+secret, **M2M**) and the Azure CLI. The tree is catalog, schema, table. The catalog is the
+database level, so the database picker lists catalogs. Databricks has no server read-only
+transaction, so a read-only connection is guarded by the parser alone. A connection string
+`databricks://token:<pat>@<host>/<catalog>?http_path=…` or the JDBC form fills the fields.
+
+A connection may be flagged read-only,
 and carries a SSL choice. The Databases section of project settings lists them — name, engine,
 where it points (elided), a read-only chip, and whether a password is Saved, "No password saved"
 or held for the Session only — each with Test (its answer is a status line under the row) and Edit
@@ -245,12 +257,12 @@ is never overwritten.
 ## Implementation
 
 **The engine, `crates/kubiq-db`.** A leaf crate that names no Kubiq crate. By default the model
-(`model.rs`, `plan.rs`) and the pure engine: `conn.rs` (configuration and connection-string
-parsing), `value.rs` (`DataType`, `Value`, `parse_input`), `sql.rs` with `sql/readonly.rs` (analysis,
+(`model.rs`, `plan.rs`) and the pure engine: `conn.rs` and `conn/databricks.rs` (configuration, connection-string
+parsing and `DatabricksAuth`), `value.rs` (`DataType`, `Value`, `parse_input`), `sql.rs` with `sql/readonly.rs` (analysis,
 `statement_at`, `check_read_only`), and `edit.rs` (`select_table`, `count_table`,
 `validate_fragment`, `RowEdit`, `render_batch`). The `drivers` feature adds `driver/` — the
-`Connection` trait, `connect` and the four engines (`sqlite.rs`, `postgres.rs`, `mysql.rs`,
-`mssql.rs`), plus the `EXPLAIN` parsers in `driver/plan.rs` and the structure queries in
+`Connection` trait, `connect` and the engines (`sqlite.rs`, `postgres.rs`, `mysql.rs`,
+`mssql.rs`) and the Databricks driver (`databricks.rs`, REST over blocking `ureq`, no JDBC), plus the `EXPLAIN` parsers in `driver/plan.rs` and the structure queries in
 `driver/structure.rs`. `dbml.rs` is the structure model and `to_dbml`, in the default half. The interface links the default half
 and `just ui` fails if a driver crate reaches its tree; only the host enables `drivers`.
 `crates/kubiq-proto/src/db.rs` re-exports the model and adds the records the contract owns.
@@ -266,7 +278,12 @@ each message into a job and applies the read-only layers. A cancel publishes the
 handle and `DbCancel` fires it on a one-off thread. `Db::client_gone`, closing a session, a
 disconnect and a saved edit or removal of a connection drop its sessions. `tunnel.rs` opens a
 connection's SSH forward before the driver dials (`route` rewrites the config to the local end) and
-kills it on drop; the profile is looked up in the host settings at dial time. `kubiq-drone` is built
+kills it on drop; the profile is looked up in the host settings at dial time. A Databricks connection with
+the `entra` auth gets its bearer token through `TokenLookup`, a closure the coordinator installs
+with `Db::set_tokens`. It calls `token_for` of the connector family (see
+[`connectors.md`](./connectors.md)) with the Databricks resource
+`2ff814a6-3304-4ab8-85cb-cd0e6f879c1d`. The driver asks for a token before each request and once
+more after a `401`, through `connect_with_token`. `connect` refuses `entra`. `kubiq-drone` is built
 without the `db` feature and answers the whole family `Unavailable`.
 
 **The agents' half of the host.** `store.rs`'s `split` and `join` are the one place that says

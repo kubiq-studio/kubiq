@@ -6778,6 +6778,77 @@ needs would change the behaviour of every unconfined run.
 **Cost:** the `isol8` kind, the `exec` field on the start messages, the other channels and a
 kind for another user remain to build (`G573`).
 
+### D277 — Object storage is a `Store*` message family and a `kubiq-store` leaf crate, and DB mode keeps its `Db*` family
+
+Object stores (S3 and compatible, Azure Blob and ADLS Gen2, SFTP) get their own family, `Store*`,
+beside `Db*`. The engine is a new leaf crate, `kubiq-store`, with the driver spec, the model and,
+behind a `drivers` feature, the drivers. The host side is `kubiq-host/src/data/`, behind the `data`
+feature, and the drivers register through `Contributions::data_drivers`. A connection holds a driver
+id, a parameter map and a `CredentialRef`, never a secret. The proposal's rename of `Db*` to
+`Data*` is not done.
+
+**Why:** the rename touches every `Db*` message, state type and document for no change in what DB
+mode does. An object store has no table, no SQL and no row edit, so it shares only the credential
+and the registry with a database.
+
+**Cost:** two families do two jobs that look alike (a connection list, a test, a credential). The
+document model of the proposal (MongoDB) has no home yet, and it needs either a third family or the
+rename (`G581`).
+
+### D278 — S3 and Azure Blob are spoken over REST with blocking `ureq`, not through the `object_store` crate
+
+The drivers sign and send the requests themselves: SigV4 for S3, SharedKey, SAS or a bearer token for
+Azure. They parse the XML listings with `quick-xml`. The HTTP client is `ureq` 3 with rustls, the
+build `agent-manager` already uses. No async runtime enters the host.
+
+**Why:** `object_store` cannot list buckets or containers, has no cursor paging for a delimiter
+listing and brings an async stack with it. A driver is small, and its calls are a handful.
+
+**Cost:** Kubiq owns the signing code and the vendor quirks of each service. Uploads are single
+requests, so an object past 256 MiB needs multipart or block upload (`G585`). Only
+`login.microsoftonline.com` is an authority host (`G583`).
+
+### D279 — SFTP is a blocking SFTP v3 client over the system `ssh`, built from an SSH profile
+
+`kubiq_proto::ssh::sftp_command(profile, config_root)` builds `ssh … -T -s <target> sftp` from the
+profile, with the same connection options and askpass as every other `ssh` Kubiq spawns. The host
+passes the child's stdin and stdout to the `kubiq.sftp` driver as a `Transport`. The driver speaks
+SFTP v3 over the pipes. No SSH library is added to the build.
+
+**Why:** the user's SSH profiles, `ConfigAlias` entries, agent, keys and host key checks all work
+unchanged, and a secret never leaves the keychain-to-askpass path (`D125`).
+
+**Cost:** SFTP needs an `ssh` binary on the machine. Protocol version 3 has no server-side copy, so
+a copy is a download and an upload.
+
+### D280 — Databricks is a `DbKind` in DB mode, over the SQL Statement Execution API
+
+`DbKind::Databricks` is a relational driver in `kubiq-db`. It sends statements to
+`/api/2.0/sql/statements` on a SQL warehouse, with blocking `ureq`. The tree is catalog (the
+`databases()` level), schema, table. Sign-in is a personal access token (the sealed password), a
+Kubiq Entra connection, an OAuth service principal or the Azure CLI. The Entra token comes through
+`Db::set_tokens` and `TokenLookup`, a closure the coordinator installs, so `kubiq-db` names no Kubiq
+crate.
+
+**Why:** a warehouse answers SQL, so the table views, the SQL tab, Explain and the agents' SQL
+servers work with no new code. A JDBC or ODBC driver would add a native dependency.
+
+**Cost:** there is no server read-only transaction, so the parser is the only read-only guard. A
+row count is never known, and a result is JSON inline.
+
+### D281 — A Kubiq Entra connection can sign in through the Azure CLI, as a fifth `AuthKind`
+
+`AuthKind::Cli` is a flow that stores no token. It asks `az account get-access-token` for each
+resource, and the connection row shows the signed-in account. `AuthKind::Probe` only checks an existing
+connection and cannot create one, so the Azure CLI is a connector flow and not a probe. `token_for(connection, resource)` is the one call that redeems a token, for
+the refresh token or the CLI, and it caches the answer in memory.
+
+**Why:** a person who already runs `az login` signs in to nothing a second time, and a company that
+blocks the Kubiq application registration can still use the CLI.
+
+**Cost:** the CLI must be installed and signed in. Kubiq cannot refresh it, and a consent a resource
+needs is solved in the browser, outside Kubiq (`G586`).
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

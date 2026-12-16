@@ -3,10 +3,10 @@ id: feat-connectors
 title: Connectors
 kind: feature
 status: draft
-summary: Named authenticated identities at GitHub, GitLab, Gitea, Azure DevOps, Atlassian and Google Workspace — cloud or self-hosted, several per provider — created by completing a flow, with the token in the OS keychain and an untrusted certificate resolved by pinning one confirmed fingerprint to the instance.
+summary: Named authenticated identities at GitHub, GitLab, Gitea, Azure DevOps, Atlassian, Google Workspace and Microsoft Entra ID — cloud or self-hosted, several per provider — created by completing a flow, with the token in the OS keychain and an untrusted certificate resolved by pinning one confirmed fingerprint to the instance.
 read_when: you are changing how Kubiq authenticates against an external service, where those tokens live, or how a browser-based login reaches the application
-updated: 2026-12-08
-verified: 2026-10-27
+updated: 2026-12-16
+verified: 2026-12-16
 code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/refresh.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
 depends_on: [tech-transport, tech-agent-manager, feat-workbench]
 review_cycle: quarterly
@@ -40,18 +40,33 @@ Experimental › *Enable experimental settings* is on (`Tier::Experimental`, off
 hides the section only: existing connections stay on the host, and a consumer that picks one
 (the clone modal, a task binding) still lists them.
 
+**Microsoft Entra ID is an identity that data connections redeem**. One sign-in gives a
+token for any Azure resource the user consented to, such as storage or Databricks. The connection
+stores a refresh token and nothing for one resource. A consumer asks for a token with a resource
+(`https://storage.azure.com`, or the Databricks application id) and the host redeems the refresh
+token for `<resource>/.default`. The instance field of an Entra connection is the **tenant**
+(`InstanceNeed::Tenant`): empty means `organizations`, and a GUID, a domain or `common` are also
+valid. A URL is refused, because it would put a second host into the endpoint. A tenant needs no
+client id. Entra offers three flows: `Oauth` (browser), `Device` and `Cli`. There is no `Token` flow,
+because a pasted Entra token lasts one hour and serves one resource.
+
+**`Cli` signs in through the Azure CLI** (`D281`). The connection stores no token. Each redeem runs
+`az account get-access-token`, and the CLI keeps the credential. A signed-out CLI reads as not
+signed in. A resource that needs consent returns the consent URL to the caller, and the interface
+opens it. The authority host is fixed to `login.microsoftonline.com`.
+
 **Several connections per provider is the ordinary case.** Nothing in the record is unique per
 provider: two GitHub connections differ only by id, and every consumer takes a connection id rather
 than a provider name. One is the degenerate case, not the design.
 
-**Six providers in the picker, seven in the enum.** GitHub, GitLab, Gitea, Azure DevOps, Atlassian
-and Google Workspace are what the connections screen offers, and a user cannot add to them. Forgejo
+**Seven providers in the picker, eight in the enum.** GitHub, GitLab, Gitea, Azure DevOps, Atlassian,
+Google Workspace and Microsoft Entra ID are what the connections screen offers, and a user cannot add to them. Forgejo
 connects as `gitea` against its own instance, because it is a fork with the same API surface and the
 same base path.
 
-**Trello is the seventh, and the picker never offers it.** A Trello identity authenticates a board a
+**Trello is the eighth, and the picker never offers it.** A Trello identity authenticates a board a
 project's tasks are bound to, so it is obtained in the task-source setup surface rather than here —
-`ProviderId::all()` answers the six the picker draws, `ProviderId::every()` answers what a table
+`ProviderId::all()` answers the seven the picker draws, `ProviderId::every()` answers what a table
 keyed by provider must cover, and `pickable()` is the question between them. Two things about it are
 unlike every other row (`D183`): the flow is `Token` only, because Trello's token comes off an
 authorize page the user copies from rather than a callback; and the secret is a **pair**, an API key
@@ -206,6 +221,17 @@ The MCP grants hold the same gate, keyed by resource, and `connectors/store.rs` 
 A runbook's secret values are filed under `runbook` (`runbook_key`), one item per document, a JSON
 object of name to value. What they are for is in
 [`workbench-runbooks.md`](./workbench-runbooks.md).
+
+`providers.rs` holds the Entra row and `tenant()`, which checks the tenant text and puts it between
+the host and the path of every browser endpoint (`web_url`). `flow.rs` adds the fifth flow, `cli`,
+and checks a `Cli` connection with a fresh CLI token. `refresh.rs` holds `token_for(settings,
+store, connection, resource)`, the one call a data connection uses. For Entra it redeems the
+refresh token for the resource, or asks `az_token` for a `Cli` connection, and caches the answer in
+memory until 60 seconds before it expires (`SKEW_SECS`). For any other provider it ignores the
+resource and returns `access_token`. It runs under the connection's refresh gate. `TokenError` says
+`NotSignedIn`, `NeedsConsent { url }` or `Failed`. The consumers are the object-store service (`crates/kubiq-host/src/data/cred.rs`, and the `Store*`
+family of the transport contract) and the Databricks
+driver in [`workbench-db.md`](./workbench-db.md).
 
 `connectors/app.rs` decides which application a flow authenticates as, over four sources in order of
 how specific they are: the connection's own client id, the registration the connection or the flow

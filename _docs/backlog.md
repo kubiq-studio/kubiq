@@ -515,6 +515,16 @@ change what Kubiq does (here), or where a document lives (there)?
 | G542 | A Claude Code turn with merged prompts ends with one `TurnEnded` for each prompt, so the Control feed logs one "finished" entry for each. | [`features/stats.md`](./features/stats.md) |
 | G543 | The Token usage legend shows the top six projects, and the chart draws a segment for every project. A project removed from the catalogue reads "No project", like spend with no project. The stack order is not fixed (spec §7.2). | [`features/stats.md`](./features/stats.md) |
 | G544 | Retry on a Control row whose run ended with a failure sends `ResumeConversation`. The host keeps no pending entry for an ended conversation, so nothing restarts. A failed turn whose prompt never reached the transcript is cleared, not resent. | [`features/stats.md`](./features/stats.md) |
+| G581 | MongoDB and the document data model (proposal phase P5, U4) are not built. The `Store*` family and the `Db*` family have no document model, and `DbKind` has no document engine. | [`inbox/data-connectors-proposal.md`](./inbox/data-connectors-proposal.md) |
+| G582 | The Azure DevOps provider keeps the legacy `vso.*` flow. It has no Entra flow, so an Azure DevOps connection cannot redeem a token for another resource. | [`features/connectors.md`](./features/connectors.md) |
+| G583 | The Entra authority host is fixed to `login.microsoftonline.com`. Sovereign clouds (China, US Government) and Azure Stack have no setting. | [`features/connectors.md`](./features/connectors.md) |
+| G584 | A temporary download goes to `<project>/.kubiq-tmp/<transfer>/` and nothing deletes it. The folder grows until the user removes it. | [`tech/transport-contract.md`](./tech/transport-contract.md) |
+| G585 | S3 and Azure Blob uploads are one request each. An object past 256 MiB needs multipart (S3) or block (Azure) upload, and the drivers refuse it. | [`tech/transport-contract.md`](./tech/transport-contract.md) |
+| G586 | The consent URL of an Entra resource lands on the loopback callback page, which no flow is waiting on. The page is dead, so the user sees an error after a successful consent. | [`features/connectors.md`](./features/connectors.md) |
+| G587 | `token_for` keeps a token cache in memory. Deleting a connection does not clear its entries, so a token lives until it expires. | [`features/connectors.md`](./features/connectors.md) |
+| G588 | A Databricks connection that needs Entra consent fails with a text error. The connection form has no button that opens the consent URL. | [`features/workbench-db.md`](./features/workbench-db.md) |
+| G589 | No test reaches a live S3, Azure Blob, SFTP or Databricks server. The tests use recorded or in-process peers. | [`tech/operations.md`](./tech/operations.md) |
+| G590 | The `kubiq-db` test fixture `fixtures/auto_explain.log` is missing from the tree, so the tests that read it fail. The gap predates the data connections. | [`features/workbench-db-plan.md`](./features/workbench-db-plan.md) |
 
 
 ## Related docs

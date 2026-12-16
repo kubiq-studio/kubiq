@@ -5,7 +5,7 @@ kind: proposal
 status: proposal
 summary: One architecture for every external data source Kubiq browses — object stores and file servers (S3, SFTP) and databases of any data model (relational, document). Engines stay leaf crates with no Kubiq dependency — `kubiq-db` grows a document model and a driver registry, and a new `kubiq-store` holds the object-store model and its drivers. A driver declares itself with a `DriverSpec` (id, data model, capabilities, form fields, auth kinds), so the contract, the host and the interface carry a driver id and a parameter map instead of a closed enum. Credentials never reach a driver from a store — the host resolves a `CredentialRef` — a sealed secret, an SSH profile, or a Kubiq connection plus a resource — into a short-lived `Credential` value. A new `Entra` connector provider gives one Microsoft sign-in that the host redeems for a token per Azure resource. The host registers drivers through a `data_drivers` registry in `Contributions`, so an edition adds a driver with no new message and no interface code. The interface half is `inbox-data-explorers`.
 read_when: you are adding a storage or database driver, changing `kubiq-db` or `kubiq-store`, changing how a data connection gets its credential, adding a connector provider for Azure, or deciding where a data source's code goes
-updated: 2026-12-12
+updated: 2026-12-16
 depends_on: [feat-workbench-db, feat-connectors, feat-drone, tech-transport, tech-architecture, inbox-editions]
 ---
 
@@ -16,6 +16,21 @@ wire. It says nothing about screens. The **usage half** — the Storage mode, th
 DB mode and the agents' MCP tools — is [`inbox-data-explorers`](./data-explorers-proposal.md). The
 split is deliberate. An agent, an MCP server or a later web interface uses the same connector half
 with no interface code.
+
+## Implementation status
+
+The tree implements most of this proposal. Sections 1 to 11 are the design as proposed, and the
+decisions below replace the parts that differ. The feature documents own the facts now, and the
+backlog owns the gaps.
+
+- **No rename.** DB mode keeps the `Db*` family. Object storage is a new `Store*` family (`D277`).
+- **No `object_store` crate.** S3 and Azure Blob are REST over blocking `ureq` (`D278`).
+- **SFTP** is a blocking SFTP v3 client over `ssh -s sftp`, built from an SSH profile (`D279`).
+- **Databricks** is `DbKind::Databricks` in DB mode (`D280`).
+- **Entra** is a connector provider with the tenant as its instance, `token_for` and an Azure CLI
+  flow (`D281`).
+- **Open items:** MongoDB and the document model (`G581`), the Azure DevOps Entra flow (`G582`) and
+  the Storage mode interface, which [`inbox-data-explorers`](./data-explorers-proposal.md) covers.
 
 ## 1. What the tree does today
 

@@ -3,7 +3,7 @@ id: tech-transport
 title: Transport contract
 kind: tech
 status: draft
-summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, browser, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
+summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, store, browser, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
 updated: 2026-12-16
 verified: 2026-12-15
@@ -1604,6 +1604,51 @@ there, so it is the `last` one. `DbCancel` answers nothing: the statement being 
 the `db` feature — the drone — answers every request with `DbFailureKind::Unavailable`, the
 connection list with `DbKeystore::Unavailable`, and says nothing to `DbCancel` and
 `DbCloseSession`. `DbFailure::position` is a field the host never fills.
+
+## The store family
+
+A project's object-store connections (S3 and compatible, Azure Blob and ADLS Gen2, SFTP) and what
+is in them (`D277`). Like the database family it is scoped by `project_id` on **every** variant, and
+`Message::project_id()` lists every one. The model (`DriverSpec`, `ObjRef`, `Listing`, `ObjMeta`,
+`Root`, `StoreError`) is defined in `crates/kubiq-store` and re-exported by
+`crates/kubiq-proto/src/store.rs`, which adds the records below. The interface holds no per-driver
+code: it draws a connection form from the driver's `DriverSpec`.
+
+Two ids, in `ids.rs`: `StoreConnId`, minted by the interface for a new connection and kept by the
+host on the first save, and `StoreTransferId`, minted by the interface for one get or put, the handle
+`StoreCancel` stops it by.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `StoreDrivers` | UI → host | `project_id` | `StoreDriversListed` |
+| `StoreConnections` | UI → host | `project_id` | `StoreConnectionsListed` |
+| `SaveStoreConnection` | UI → host | `project_id`, a `StoreConnection`, `secrets: Option<..>` (`None` keeps the filed parts) | `StoreConnectionsListed` to every window |
+| `DeleteStoreConnection` | UI → host | `project_id`, `id` | `StoreConnectionsListed` to every window |
+| `TestStoreConnection` | UI → host | `project_id`, a `StoreConnection`, `secrets`, `probe` | `StoreTested` |
+| `StoreRoots` | UI → host | `project_id`, `conn` | `StoreRootsListed` |
+| `StoreList` | UI → host | `project_id`, `conn`, `root`, `prefix`, `cursor`, `request` | `StoreListed` |
+| `StoreStat` | UI → host | `project_id`, `conn`, an `ObjRef` | `StoreStated` |
+| `StoreGet` | UI → host | `project_id`, `conn`, an `ObjRef`, a `StoreDest`, `transfer` | `StoreTransfer`, then `StoreDone` |
+| `StorePut` | UI → host | `project_id`, `conn`, a project-relative `src`, the target, `transfer` | `StoreTransfer`, then `StoreDone` |
+| `StoreDelete`, `StoreCopy`, `StoreMkdir`, `StorePresign` | UI → host | `project_id`, `conn`, the objects | `StoreDone` |
+| `StoreCancel` | UI → host | `project_id`, `transfer` | nothing: the transfer's `StoreDone` says `Cancelled` |
+| `StoreDriversListed`, `StoreConnectionsListed`, `StoreTested`, `StoreRootsListed`, `StoreListed`, `StoreStated`, `StoreTransfer`, `StoreDone` | host → UI | the answers above, each with a `Result<_, StoreFailure>` where it can fail | — |
+
+**A connection holds a reference, never material.** A `StoreConnection` names its driver by id
+(`kubiq.s3`, `kubiq.azure-blob`, `kubiq.sftp`, or an edition's), a `params` map of the form's
+values, the `auth` option the user picked and a `CredentialRef`. The reference is `None`, `Sealed`,
+`SshProfile(id)`, `Connection(id)` (a Kubiq Entra connection) or `Ambient` (the Azure CLI or the
+environment). Secret parts cross the bus only towards the host, each in a `Secret`. The host
+resolves the reference into a short-lived `Credential` for the driver.
+
+**A listing is paged by a cursor.** `StoreList` carries the last page's `cursor`, and `StoreListed`
+echoes `root`, `prefix` and `request`. A read-only connection makes the host refuse `put`, `delete`,
+`copy` and `mkdir` with `ReadOnly` before the driver hears of them. A download goes to a project
+path or, for `StoreDest::Temp`, to `.kubiq-tmp/<transfer>/<name>` in the project, and
+`StoreOutcome::Downloaded` carries the path. A failure is a `StoreFailure` with a `StoreErrorKind`
+(`Config`, `Connect`, `Denied`, `NotFound`, `Unsupported`, `ReadOnly`, `Cancelled`, `NeedsConsent`,
+`NotSignedIn`, `Unavailable`, `Other`). `NeedsConsent` carries the consent URL. A host built without
+the `data` feature answers every request with `Unavailable`.
 
 ## The work family
 
