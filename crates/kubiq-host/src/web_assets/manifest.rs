@@ -31,7 +31,7 @@ pub struct Entry {
 pub const APP: &str = "excalidraw";
 
 /// The bundle version: Excalidraw's release plus a digest over the whole snapshot.
-pub const VERSION: &str = "0.18.1-27eae32c31b7";
+pub const VERSION: &str = "0.18.1-1a23a8b7bbce";
 
 /// The upstream package release this snapshot was taken from.
 pub const PACKAGE_VERSION: &str = "0.18.1";
@@ -42,9 +42,9 @@ pub const PACKAGE_VERSION: &str = "0.18.1";
 pub const ASSET_SUBPATH: &str = "npm/@excalidraw/excalidraw@0.18.1/dist/prod/";
 
 /// Every byte of the mirror, for a progress report and a disk-space check.
-pub const TOTAL_BYTES: u64 = 26661078;
+pub const TOTAL_BYTES: u64 = 26651397;
 
-/// The 569 files of the mirror, sorted by cache path.
+/// The 568 files of the mirror, sorted by cache path.
 ///
 /// One line per entry, and `rustfmt` is told to leave them alone: expanded, this table is
 /// some 3,300 lines, and every `just fmt` would otherwise fight this generator.
@@ -58,7 +58,7 @@ pub const FILES: &[Entry] = &[
     Entry { path: "npm/@chevrotain/cst-dts-gen@11.1.1/+esm", url: "https://cdn.jsdelivr.net/npm/@chevrotain/cst-dts-gen@11.1.1/+esm", sha256: "263f098f68bebf2e65f5d859a1a121be2b04d357429d4895f4ce9f8571a2e473", len: 3238 },
     Entry { path: "npm/@chevrotain/gast@11.0.3/+esm", url: "https://cdn.jsdelivr.net/npm/@chevrotain/gast@11.0.3/+esm", sha256: "21f0090772d97504a9d54e50d8bca02f64527f264ca1bb9b4ca8db84b1efa6fe", len: 5040 },
     Entry { path: "npm/@chevrotain/gast@11.1.1/+esm", url: "https://cdn.jsdelivr.net/npm/@chevrotain/gast@11.1.1/+esm", sha256: "cf05e4a4a14a244ecc468dc0a0276f7a061491a9bfea61a57b88447af99a7aea", len: 5040 },
-    Entry { path: "npm/@chevrotain/regexp-to-ast/+esm", url: "https://cdn.jsdelivr.net/npm/@chevrotain/regexp-to-ast/+esm", sha256: "eebed777ce7f7ffcbcb9bcb90de2dfe15f952f4292b6f8516f0c9641e4f6b573", len: 11101 },
+    Entry { path: "npm/@chevrotain/regexp-to-ast/+esm", url: "https://cdn.jsdelivr.net/npm/@chevrotain/regexp-to-ast/+esm", sha256: "e39265e4a6a375b1c28a7fea2a6f66a97be74b2bc5648172b841689edd0b2526", len: 11101 },
     Entry { path: "npm/@chevrotain/regexp-to-ast@11.0.3/+esm", url: "https://cdn.jsdelivr.net/npm/@chevrotain/regexp-to-ast@11.0.3/+esm", sha256: "c1392d10f26f5dca39ea26c247d662d40880573b8d572e92037c76226b15631b", len: 10770 },
     Entry { path: "npm/@chevrotain/regexp-to-ast@11.1.1/+esm", url: "https://cdn.jsdelivr.net/npm/@chevrotain/regexp-to-ast@11.1.1/+esm", sha256: "1cb104f39824f978ae01b842221c20b59604b339fe703cac331ddad7929dabb6", len: 11101 },
     Entry { path: "npm/@chevrotain/utils@11.0.3/+esm", url: "https://cdn.jsdelivr.net/npm/@chevrotain/utils@11.0.3/+esm", sha256: "34c4b25bd901dc095cf6c689128603de201295a6a00c0597e6df34dd85688210", len: 767 },
@@ -575,23 +575,22 @@ pub const FILES: &[Entry] = &[
     Entry { path: "npm/react-dom@18.2.0/+esm", url: "https://cdn.jsdelivr.net/npm/react-dom@18.2.0/+esm", sha256: "dbd40adb79dcfd82c9ab0ecc5e3f43c7f1f5117107bb551022cc0285b2d847fb", len: 131046 },
     Entry { path: "npm/react-dom@18.3.1/+esm", url: "https://cdn.jsdelivr.net/npm/react-dom@18.3.1/+esm", sha256: "e8468d7c46e88375a9e355827063a5ca37ab35a68c272ca860458f9e6e76a01f", len: 130995 },
     Entry { path: "npm/react-dom@19.0.0/+esm", url: "https://cdn.jsdelivr.net/npm/react-dom@19.0.0/+esm", sha256: "40fa2897b5eb9eb9effb990246671a40553bd0e536e13de4d3962d5bfc092e1b", len: 4684 },
-    Entry { path: "npm/react-dom@19.3.0/+esm", url: "https://cdn.jsdelivr.net/npm/react-dom@19.3.0/+esm", sha256: "efefa006424607790f3eece9b82a5f6d32771512319edd60baa1c643b17ec5a9", len: 5024 },
-    Entry { path: "npm/react-dom@19.3.0/client/+esm", url: "https://cdn.jsdelivr.net/npm/react-dom@19.3.0/client/+esm", sha256: "e784bfaeea285f2390fd053bb23e243a5a44be93db9b663f1ef0a3e1d707dcd6", len: 205880 },
+    Entry { path: "npm/react-dom@19.3.1/+esm", url: "https://cdn.jsdelivr.net/npm/react-dom@19.3.1/+esm", sha256: "135501fab28eb12901dc9a3c4b44b82fe45690d2b67aac44db99be24c5fc2a42", len: 5024 },
+    Entry { path: "npm/react-dom@19.3.1/client/+esm", url: "https://cdn.jsdelivr.net/npm/react-dom@19.3.1/client/+esm", sha256: "06e37ae68c6ea97355108319cb4679c11ee9847540f7412511890a8227bf89ef", len: 205877 },
     Entry { path: "npm/react-remove-scroll-bar@2.3.8/+esm", url: "https://cdn.jsdelivr.net/npm/react-remove-scroll-bar@2.3.8/+esm", sha256: "b94988708b8ed044a197957a23ac1bc11ca4cfbbf8fe5f6de35e2b82aa19f2eb", len: 2793 },
     Entry { path: "npm/react-remove-scroll-bar@2.3.8/constants/+esm", url: "https://cdn.jsdelivr.net/npm/react-remove-scroll-bar@2.3.8/constants/+esm", sha256: "a6763839501811dbe2bd7176c8fa20f4f396eab684dd714db32b1ba5efd63d40", len: 608 },
     Entry { path: "npm/react-remove-scroll@2.6.3/+esm", url: "https://cdn.jsdelivr.net/npm/react-remove-scroll@2.6.3/+esm", sha256: "8ac13f885a6fc2ef48c6919ba973f31ae186a583c5b7b27329f28d5011dfb264", len: 6468 },
     Entry { path: "npm/react-style-singleton@2.2.2/+esm", url: "https://cdn.jsdelivr.net/npm/react-style-singleton@2.2.2/+esm", sha256: "79bb0f1ef9472d2e8610bc511420e9b2bc2c22dba09e550b4b02f3e7d1f1e471", len: 1249 },
     Entry { path: "npm/react-style-singleton@2.2.3/+esm", url: "https://cdn.jsdelivr.net/npm/react-style-singleton@2.2.3/+esm", sha256: "1a3ee16cf09c76cda76103f33d4c81834bde8c27f5780295c8fec3f956302006", len: 1249 },
-    Entry { path: "npm/react@%5E19.3.0/+esm", url: "https://cdn.jsdelivr.net/npm/react@%5E19.3.0/+esm", sha256: "62ce8b5794ad69651974406c8870ced65403f842af030e9ad829a83087f2f7fa", len: 10107 },
     Entry { path: "npm/react@18.2.0/+esm", url: "https://cdn.jsdelivr.net/npm/react@18.2.0/+esm", sha256: "d711cb0830b64517fd55eb9f22cdf9b742f400f09d1a22ceae250f91914eeb92", len: 8194 },
     Entry { path: "npm/react@18.3.1/+esm", url: "https://cdn.jsdelivr.net/npm/react@18.3.1/+esm", sha256: "9db4e4bc06d50d39180a9232262b8c9c54500ee724d3597f1766f532ee27c39d", len: 8226 },
     Entry { path: "npm/react@18.3.1/jsx-runtime/+esm", url: "https://cdn.jsdelivr.net/npm/react@18.3.1/jsx-runtime/+esm", sha256: "1acdd0766750fe11d7d3c847ca65b5d749ade696dfbf64b445ac46f1da250621", len: 1264 },
     Entry { path: "npm/react@19.0.0/+esm", url: "https://cdn.jsdelivr.net/npm/react@19.0.0/+esm", sha256: "fb618e002e4b063ee921a34015169aaee9105077bc12a56fd4d2535ccadfd9cd", len: 11562 },
     Entry { path: "npm/react@19.0.0/jsx-runtime/+esm", url: "https://cdn.jsdelivr.net/npm/react@19.0.0/jsx-runtime/+esm", sha256: "d2c1c4d7b8afef8141f646f4302939f3efb6fac6d44736ac8eaa47586f0c02bd", len: 892 },
     Entry { path: "npm/react@19.2.7/+esm", url: "https://cdn.jsdelivr.net/npm/react@19.2.7/+esm", sha256: "43ce37ccd56ff3dc27b05f57d3aa82c1a9c1f47eceaa43d7e336e37b5a40ea77", len: 11773 },
-    Entry { path: "npm/react@19.3.0/+esm", url: "https://cdn.jsdelivr.net/npm/react@19.3.0/+esm", sha256: "62ce8b5794ad69651974406c8870ced65403f842af030e9ad829a83087f2f7fa", len: 10107 },
-    Entry { path: "npm/react@19.3.0/jsx-dev-runtime/+esm", url: "https://cdn.jsdelivr.net/npm/react@19.3.0/jsx-dev-runtime/+esm", sha256: "f8bfb1e10244859d68b1b68d859b262034fdd43dcab061f1cb75dcfe1a37e0a1", len: 623 },
-    Entry { path: "npm/react@19.3.0/jsx-runtime/+esm", url: "https://cdn.jsdelivr.net/npm/react@19.3.0/jsx-runtime/+esm", sha256: "8b278ee78b9ee1114efe8dcd76ba1238dd6d41b446162fd747c44f215410f96c", len: 892 },
+    Entry { path: "npm/react@19.3.1/+esm", url: "https://cdn.jsdelivr.net/npm/react@19.3.1/+esm", sha256: "b00c9feeb184fde9a57bb1f9140c6cb1ae206b1221d5b1754e8c306459434caa", len: 10107 },
+    Entry { path: "npm/react@19.3.1/jsx-dev-runtime/+esm", url: "https://cdn.jsdelivr.net/npm/react@19.3.1/jsx-dev-runtime/+esm", sha256: "ce7e7ee7e52a8205cb6b0a305c51ec3d40da40485c31f90ea67a7b9977a22936", len: 623 },
+    Entry { path: "npm/react@19.3.1/jsx-runtime/+esm", url: "https://cdn.jsdelivr.net/npm/react@19.3.1/jsx-runtime/+esm", sha256: "069cbb43aaa0dd13bf4a45a68057174adea5d0393c5e2c50ad66569d670e7543", len: 892 },
     Entry { path: "npm/robust-predicates@3.0.0/+esm", url: "https://cdn.jsdelivr.net/npm/robust-predicates@3.0.0/+esm", sha256: "14be8719b232ad11976cff71f55025f276bd07c44e4854ffab99ed159383ef92", len: 24417 },
     Entry { path: "npm/roughjs@4.6.4/bin/generator/+esm", url: "https://cdn.jsdelivr.net/npm/roughjs@4.6.4/bin/generator/+esm", sha256: "6e6c45422e3ec793452a739e064290a93b15df8ec33e020060f140dc8a6e636e", len: 14898 },
     Entry { path: "npm/roughjs@4.6.4/bin/math/+esm", url: "https://cdn.jsdelivr.net/npm/roughjs@4.6.4/bin/math/+esm", sha256: "29bae2f7a1ab850a2df3c82c9ce2ff88d2cd8b358b81eec1ed7e780135c76a00", len: 560 },
@@ -609,13 +608,13 @@ pub const FILES: &[Entry] = &[
     Entry { path: "npm/use-sync-external-store@1.2.0/shim/+esm", url: "https://cdn.jsdelivr.net/npm/use-sync-external-store@1.2.0/shim/+esm", sha256: "813682283a9e64531f59a31e445a382861ca55eea9d1771b59a1f1440d01dda5", len: 1421 },
     Entry { path: "npm/use-sync-external-store@1.2.0/shim/with-selector.js/+esm", url: "https://cdn.jsdelivr.net/npm/use-sync-external-store@1.2.0/shim/with-selector.js/+esm", sha256: "d4237636897e42244a18cd2ef06b71842be4a15685e828462559336c7bf12548", len: 1557 },
     Entry { path: "npm/uuid@11.1.0/+esm", url: "https://cdn.jsdelivr.net/npm/uuid@11.1.0/+esm", sha256: "b8804287edf6045793743693f4c17be543ab71e26d65cbb00c1ce494dc101fb3", len: 10450 },
-    Entry { path: "npm/vscode-jsonrpc/lib/common/cancellation.js/+esm", url: "https://cdn.jsdelivr.net/npm/vscode-jsonrpc/lib/common/cancellation.js/+esm", sha256: "5acc6edba8213bfb87b993f9efd3f48ccc4b4d40c1e91593a7f5fd111a883394", len: 5513 },
-    Entry { path: "npm/vscode-jsonrpc/lib/common/events.js/+esm", url: "https://cdn.jsdelivr.net/npm/vscode-jsonrpc/lib/common/events.js/+esm", sha256: "ab32a3018ea6e930c964b2afa4e0d386cf05a8c2194e71d1b4f81e27eb68ecc8", len: 2732 },
-    Entry { path: "npm/vscode-jsonrpc@9.0.3/+esm", url: "https://cdn.jsdelivr.net/npm/vscode-jsonrpc@9.0.3/+esm", sha256: "ea557b2dc7fe3419ef2f2d1ae1373b4037d8940589a0fcdf5bec26ee32277ecf", len: 56713 },
-    Entry { path: "npm/vscode-languageserver-protocol/+esm", url: "https://cdn.jsdelivr.net/npm/vscode-languageserver-protocol/+esm", sha256: "35772b59695ca455285f6797fb0ef2e77b28b812ded3b6d8ec5c2ade689a5fb2", len: 60512 },
+    Entry { path: "npm/vscode-jsonrpc/lib/common/cancellation.js/+esm", url: "https://cdn.jsdelivr.net/npm/vscode-jsonrpc/lib/common/cancellation.js/+esm", sha256: "139bcefde84a4923a49dfb6263f338d8cb44f58a95fbba8683a0162a959acf72", len: 5540 },
+    Entry { path: "npm/vscode-jsonrpc/lib/common/events.js/+esm", url: "https://cdn.jsdelivr.net/npm/vscode-jsonrpc/lib/common/events.js/+esm", sha256: "ac26fdeaa187e1b00d3e1b438dcf406bade01416d518f650f3b7f18221b08f47", len: 2733 },
+    Entry { path: "npm/vscode-jsonrpc@10.0.2/+esm", url: "https://cdn.jsdelivr.net/npm/vscode-jsonrpc@10.0.2/+esm", sha256: "5a56924caa7e29a066a327b4e882419ba3eeb7be5cb461cf387c4303422e1d8b", len: 56723 },
+    Entry { path: "npm/vscode-languageserver-protocol/+esm", url: "https://cdn.jsdelivr.net/npm/vscode-languageserver-protocol/+esm", sha256: "68ba498265851ea1e366fc74e47f4b817966ddfcc06596301cf73c609f67d1f9", len: 60549 },
     Entry { path: "npm/vscode-languageserver-textdocument@1.0.12/+esm", url: "https://cdn.jsdelivr.net/npm/vscode-languageserver-textdocument@1.0.12/+esm", sha256: "3e9538c420060e4bfa89dd64e666879097fe758b1d61c6b18a6a543f1d5c62dc", len: 3854 },
-    Entry { path: "npm/vscode-languageserver-types/+esm", url: "https://cdn.jsdelivr.net/npm/vscode-languageserver-types/+esm", sha256: "ec0558f0e618bdc6fd4b699abdee6c9f81f17b060be058046e4123602b1fab8b", len: 28472 },
-    Entry { path: "npm/vscode-languageserver-types@3.18.4/+esm", url: "https://cdn.jsdelivr.net/npm/vscode-languageserver-types@3.18.4/+esm", sha256: "ec0558f0e618bdc6fd4b699abdee6c9f81f17b060be058046e4123602b1fab8b", len: 28472 },
+    Entry { path: "npm/vscode-languageserver-types/+esm", url: "https://cdn.jsdelivr.net/npm/vscode-languageserver-types/+esm", sha256: "5438c924b9345a511a3ab96e034116778d1abdb5fe6ecbbe87703ef2b30f000c", len: 28649 },
+    Entry { path: "npm/vscode-languageserver-types@3.18.6/+esm", url: "https://cdn.jsdelivr.net/npm/vscode-languageserver-types@3.18.6/+esm", sha256: "5438c924b9345a511a3ab96e034116778d1abdb5fe6ecbbe87703ef2b30f000c", len: 28649 },
     Entry { path: "npm/vscode-uri@3.1.0/+esm", url: "https://cdn.jsdelivr.net/npm/vscode-uri@3.1.0/+esm", sha256: "3861dacc8507d4adabb58b7d37a18d723de309d33c3178d17148b660cbed30c4", len: 13234 },
     Entry { path: "npm/zustand@4.3.7/+esm", url: "https://cdn.jsdelivr.net/npm/zustand@4.3.7/+esm", sha256: "40f473ddb4458a467814a28f40e29ddbeb80993f604e349b28f50bd7a7485643", len: 1295 },
     Entry { path: "npm/zustand@4.3.7/vanilla/+esm", url: "https://cdn.jsdelivr.net/npm/zustand@4.3.7/vanilla/+esm", sha256: "27102e05f11cffe8f936f67c2cbbc80ece0f0b48bb104d5e267e43f9604d7dd1", len: 1160 },
@@ -656,24 +655,23 @@ pub const IMPORT_MAP: &str = r#"{
     "png-chunks-encode": "./vendor/npm/png-chunks-encode@1.0.0/+esm",
     "png-chunks-extract": "./vendor/npm/png-chunks-extract@1.0.0/+esm",
     "points-on-curve": "./vendor/npm/points-on-curve@1.0.1/+esm",
-    "react": "./vendor/npm/react@19.3.0/+esm",
-    "react-dom": "./vendor/npm/react-dom@19.3.0/+esm",
-    "react-dom/client": "./vendor/npm/react-dom@19.3.0/client/+esm",
-    "react/jsx-dev-runtime": "./vendor/npm/react@19.3.0/jsx-dev-runtime/+esm",
-    "react/jsx-runtime": "./vendor/npm/react@19.3.0/jsx-runtime/+esm",
+    "react": "./vendor/npm/react@19.3.1/+esm",
+    "react-dom": "./vendor/npm/react-dom@19.3.1/+esm",
+    "react-dom/client": "./vendor/npm/react-dom@19.3.1/client/+esm",
+    "react/jsx-dev-runtime": "./vendor/npm/react@19.3.1/jsx-dev-runtime/+esm",
+    "react/jsx-runtime": "./vendor/npm/react@19.3.1/jsx-runtime/+esm",
     "roughjs/bin/generator": "./vendor/npm/roughjs@4.6.4/bin/generator/+esm",
     "roughjs/bin/math": "./vendor/npm/roughjs@4.6.4/bin/math/+esm",
     "roughjs/bin/rough": "./vendor/npm/roughjs@4.6.4/bin/rough/+esm",
     "tunnel-rat": "./vendor/npm/tunnel-rat@0.1.2/+esm",
-    "/npm/react-dom@18.2.0/+esm": "./vendor/npm/react-dom@19.3.0/+esm",
-    "/npm/react-dom@18.3.1/+esm": "./vendor/npm/react-dom@19.3.0/+esm",
-    "/npm/react-dom@19.0.0/+esm": "./vendor/npm/react-dom@19.3.0/+esm",
-    "/npm/react@%5E19.3.0/+esm": "./vendor/npm/react@19.3.0/+esm",
-    "/npm/react@18.2.0/+esm": "./vendor/npm/react@19.3.0/+esm",
-    "/npm/react@18.3.1/+esm": "./vendor/npm/react@19.3.0/+esm",
-    "/npm/react@18.3.1/jsx-runtime/+esm": "./vendor/npm/react@19.3.0/jsx-runtime/+esm",
-    "/npm/react@19.0.0/+esm": "./vendor/npm/react@19.3.0/+esm",
-    "/npm/react@19.0.0/jsx-runtime/+esm": "./vendor/npm/react@19.3.0/jsx-runtime/+esm",
-    "/npm/react@19.2.7/+esm": "./vendor/npm/react@19.3.0/+esm"
+    "/npm/react-dom@18.2.0/+esm": "./vendor/npm/react-dom@19.3.1/+esm",
+    "/npm/react-dom@18.3.1/+esm": "./vendor/npm/react-dom@19.3.1/+esm",
+    "/npm/react-dom@19.0.0/+esm": "./vendor/npm/react-dom@19.3.1/+esm",
+    "/npm/react@18.2.0/+esm": "./vendor/npm/react@19.3.1/+esm",
+    "/npm/react@18.3.1/+esm": "./vendor/npm/react@19.3.1/+esm",
+    "/npm/react@18.3.1/jsx-runtime/+esm": "./vendor/npm/react@19.3.1/jsx-runtime/+esm",
+    "/npm/react@19.0.0/+esm": "./vendor/npm/react@19.3.1/+esm",
+    "/npm/react@19.0.0/jsx-runtime/+esm": "./vendor/npm/react@19.3.1/jsx-runtime/+esm",
+    "/npm/react@19.2.7/+esm": "./vendor/npm/react@19.3.1/+esm"
   }
 }"#;

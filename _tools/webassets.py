@@ -55,7 +55,7 @@ DEFAULT_VERSION = "0.18.1"
 # below (`snapshot_drawio`), not a second call into the npm walk above.
 DRAWIO_APP = "drawio"
 DRAWIO_REPO = "jgraph/drawio"
-DRAWIO_DEFAULT_VERSION = "32.2.0"
+DRAWIO_DEFAULT_VERSION = "32.8.8"
 DRAWIO_MANIFEST = REPO / "crates/kubiq-host/src/web_assets/manifest_drawio.rs"
 DRAWIO_WEBAPP_PREFIX = "src/main/webapp/"
 
