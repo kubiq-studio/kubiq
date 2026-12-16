@@ -256,6 +256,16 @@ impl AppState {
         ));
         let tab_key = key.to_string();
         subscriptions.push(cx.subscribe_in(
+            &editor,
+            window,
+            move |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.db_docs_edit_changed(&tab_key, cx);
+                }
+            },
+        ));
+        let tab_key = key.to_string();
+        subscriptions.push(cx.subscribe_in(
             &grid,
             window,
             move |this, _, event: &TableEvent, _, cx| match event {
@@ -332,7 +342,7 @@ impl AppState {
         let Some(tab) = self.docs_tab_mut(key, cx) else {
             return;
         };
-        if tab.is_running() {
+        if tab.is_running() || Self::db_docs_edit_holds(tab, cx) {
             return;
         }
         tab.input_error = None;
@@ -382,7 +392,7 @@ impl AppState {
     /// Refresh: sample the columns again and run the bar's query.
     pub fn db_docs_refresh(&mut self, key: &str, cx: &mut Context<Self>) {
         if let Some(tab) = self.docs_tab_mut(key, cx) {
-            if tab.is_running() {
+            if tab.is_running() || Self::db_docs_edit_holds(tab, cx) {
                 return;
             }
             tab.fields.clear();
@@ -491,6 +501,9 @@ impl AppState {
     /// The per-tab lock. Turning it on drops an edit in progress.
     pub fn db_docs_toggle_lock(&mut self, key: &str, cx: &mut Context<Self>) {
         if let Some(tab) = self.docs_tab_mut(key, cx) {
+            if Self::db_docs_edit_holds(tab, cx) {
+                return;
+            }
             tab.locked = !tab.locked;
             if tab.locked {
                 tab.editing = None;
@@ -528,9 +541,8 @@ impl AppState {
             return;
         };
         tab.lower = Lower::Document;
-        tab.editing = Some(Editing::Replace(ix));
-        tab.note = None;
         let text = tab.lower_text();
+        tab.begin_edit(Editing::Replace(ix), text.clone());
         let Some(editor) = tab.widgets.as_ref().map(|w| w.editor.clone()) else {
             return;
         };
@@ -552,11 +564,9 @@ impl AppState {
         if tab.locked {
             return;
         }
-        tab.lower = Lower::Document;
-        tab.editing = Some(Editing::Insert);
-        tab.confirm_delete = false;
-        tab.note = None;
         let text = insert_template(tab.caps);
+        tab.begin_edit(Editing::Insert, text.clone());
+        tab.confirm_delete = false;
         let Some(editor) = tab.widgets.as_ref().map(|w| w.editor.clone()) else {
             return;
         };
@@ -565,6 +575,34 @@ impl AppState {
             editor.set_readonly(false, cx);
         });
         cx.notify();
+    }
+
+    /// The lower pane's text changed: the tab is dirty while an edit differs from where it began.
+    fn db_docs_edit_changed(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(text) = self
+            .docs_tab(key, cx)
+            .filter(|tab| tab.editing.is_some())
+            .and_then(|tab| tab.widgets.as_ref())
+            .map(|w| w.editor.read(cx).value().to_string())
+        else {
+            return;
+        };
+        if let Some(tab) = self.docs_tab_mut(key, cx)
+            && tab.note_edit_text(&text)
+        {
+            cx.notify();
+        }
+    }
+
+    /// A run, a refresh or the lock would drop an unsaved edit, so they refuse while there is
+    /// one, as a table tab refuses to leave its page with pending rows.
+    fn db_docs_edit_holds(tab: &mut DbDocsTab, cx: &mut Context<Self>) -> bool {
+        if !tab.edit_dirty() {
+            return false;
+        }
+        tab.note = Some(DocsNote::error("Save or cancel the edit first."));
+        cx.notify();
+        true
     }
 
     /// Drop the edit: the lower pane shows the selected document again.

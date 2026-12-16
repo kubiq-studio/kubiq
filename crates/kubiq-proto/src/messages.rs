@@ -920,6 +920,10 @@ pub enum Message {
         /// connection, so a later probe or refresh uses the same application.
         #[serde(default)]
         oauth_app: Option<OauthAppId>,
+        /// The Entra connection that signs the new one in, for [`AuthKind::Entra`]. Written onto
+        /// the connection as [`crate::connectors::Connection::via`].
+        #[serde(default)]
+        via: Option<ConnectionId>,
     },
     /// How far the flow named by `connect_id` has got. Any number of these, then exactly one of
     /// [`Message::ConnectCaptured`] or [`Message::ConnectFailed`].
@@ -3409,6 +3413,15 @@ pub enum Message {
         project_id: ProjectId,
         transfer: StoreTransferId,
     },
+    /// The first `len` bytes of an object, or all of it for `None`, for a preview. No file is
+    /// written. A read of more than [`crate::store::READ_MAX`] bytes fails. Answered with
+    /// [`Message::StoreReadDone`].
+    StoreRead {
+        project_id: ProjectId,
+        conn: StoreConnId,
+        at: crate::store::ObjRef,
+        len: Option<u64>,
+    },
 
     // ── Store family: host → UI ─────────────────────────────────────
     /// Answer to [`Message::StoreDrivers`].
@@ -3449,6 +3462,13 @@ pub enum Message {
         conn: StoreConnId,
         at: crate::store::ObjRef,
         result: Result<crate::store::ObjMeta, crate::store::StoreFailure>,
+    },
+    /// Answer to [`Message::StoreRead`]; `at` is echoed.
+    StoreReadDone {
+        project_id: ProjectId,
+        conn: StoreConnId,
+        at: crate::store::ObjRef,
+        result: Result<crate::store::StoreHead, crate::store::StoreFailure>,
     },
     /// A transfer's progress, at most about ten a second. `total` is `None` when the size is not
     /// known.
@@ -5189,12 +5209,14 @@ impl Message {
             | Message::StoreMkdir { project_id, .. }
             | Message::StorePresign { project_id, .. }
             | Message::StoreCancel { project_id, .. }
+            | Message::StoreRead { project_id, .. }
             | Message::StoreDriversListed { project_id, .. }
             | Message::StoreConnectionsListed { project_id, .. }
             | Message::StoreTested { project_id, .. }
             | Message::StoreRootsListed { project_id, .. }
             | Message::StoreListed { project_id, .. }
             | Message::StoreStated { project_id, .. }
+            | Message::StoreReadDone { project_id, .. }
             | Message::StoreTransfer { project_id, .. }
             | Message::StoreDone { project_id, .. }
             | Message::DbConnections { project_id, .. }
@@ -5470,12 +5492,14 @@ impl Message {
             | Message::StoreMkdir { project_id, .. }
             | Message::StorePresign { project_id, .. }
             | Message::StoreCancel { project_id, .. }
+            | Message::StoreRead { project_id, .. }
             | Message::StoreDriversListed { project_id, .. }
             | Message::StoreConnectionsListed { project_id, .. }
             | Message::StoreTested { project_id, .. }
             | Message::StoreRootsListed { project_id, .. }
             | Message::StoreListed { project_id, .. }
             | Message::StoreStated { project_id, .. }
+            | Message::StoreReadDone { project_id, .. }
             | Message::StoreTransfer { project_id, .. }
             | Message::StoreDone { project_id, .. }
             | Message::DbConnections { project_id, .. }

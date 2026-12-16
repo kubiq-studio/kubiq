@@ -55,6 +55,21 @@ because a pasted Entra token lasts one hour and serves one resource.
 signed in. A resource that needs consent returns the consent URL to the caller, and the interface
 opens it. The authority host is fixed to `login.microsoftonline.com`.
 
+**An Azure DevOps connection can sign in through an Entra connection** (`AuthKind::Entra`, `D290`).
+The flow is offered for Azure DevOps Services only. A server on premises keeps the token flow. The
+user picks an existing Entra connection, or "New Entra connection…" turns the page to the Entra
+provider. No browser opens. The host redeems a token for the Azure DevOps resource
+(`499b84ac-1321-427f-aa17-267ca6975798`, `AZURE_DEVOPS_RESOURCE`) through that connection, and the
+Azure DevOps profile service names the account. The record names the Entra connection in `via` and
+Kubiq stores no token for it. Every use asks the Entra connection again, so a task sync, a
+repository listing and a clone work unchanged. The connection's status is the Entra connection's
+status. The legacy browser flow and the token flow stay on offer beside it.
+
+**Deleting an Entra connection leaves its Azure DevOps connections in place, signed out.** The
+Disconnect question counts the Azure DevOps connections that sign in through it. Such a connection
+then reads `Missing`, its row says that its Entra connection was deleted, and every token request
+answers none.
+
 **Several connections per provider is the ordinary case.** Nothing in the record is unique per
 provider: two GitHub connections differ only by id, and every consumer takes a connection id rather
 than a provider name. One is the degenerate case, not the design.
@@ -229,7 +244,12 @@ store, connection, resource)`, the one call a data connection uses. For Entra it
 refresh token for the resource, or asks `az_token` for a `Cli` connection, and caches the answer in
 memory until 60 seconds before it expires (`SKEW_SECS`). For any other provider it ignores the
 resource and returns `access_token`. It runs under the connection's refresh gate. `TokenError` says
-`NotSignedIn`, `NeedsConsent { url }` or `Failed`. The consumers are the object-store service (`crates/kubiq-host/src/data/cred.rs`, and the `Store*`
+`NotSignedIn`, `NeedsConsent { url }` or `Failed`. `access_token` answers an `AuthKind::Entra`
+connection through `via_token`, which calls `token_for` on the Entra connection that `via` names.
+`connectors::status` and `connectors::via` read the same link for the status of such a connection.
+`flow.rs` adds the sixth flow, `entra`, which stores no token and checks the Azure DevOps profile
+(`app.vssps.visualstudio.com/_apis/profile/profiles/me`). A probe of such a connection runs the
+same check. The consumers are the object-store service (`crates/kubiq-host/src/data/cred.rs`, and the `Store*`
 family of the transport contract) and the Databricks and
 Cosmos DB drivers in [`workbench-db.md`](./workbench-db.md).
 
@@ -288,6 +308,10 @@ it does.
 - **A refresh is refused, or the provider does not answer.** The call uses the old token. A token
   that expired fails at the provider, and the row reads `Expired`. A refusal with `invalid_grant`
   also drops the refresh token, so the row reads `Expired` at once.
+- **The Entra connection of an Azure DevOps connection is deleted or signed out.** The Azure DevOps
+  connection has no token. A deleted one reads `Missing` with a line that says so. A signed-out one
+  reads the Entra connection's own status. Creating one through a signed-out Entra connection fails
+  with a line that says to test or reconnect it first.
 
 ## Related docs
 

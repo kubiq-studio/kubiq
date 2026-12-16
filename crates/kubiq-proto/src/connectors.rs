@@ -80,7 +80,15 @@ pub enum AuthKind {
     /// The provider's own command-line tool, already signed in on this machine — the Azure CLI
     /// for [`ProviderId::Entra`]. Kubiq stores no token for it: it asks the tool for each one.
     Cli,
+    /// Another connection signs in: an Azure DevOps connection that redeems its tokens through a
+    /// [`ProviderId::Entra`] connection, named by [`Connection::via`]. Kubiq stores no token for
+    /// it, and no browser opens to make it.
+    Entra,
 }
+
+/// The Azure DevOps resource id. An Entra connection redeems a token for it
+/// (`<resource>/.default`).
+pub const AZURE_DEVOPS_RESOURCE: &str = "499b84ac-1321-427f-aa17-267ca6975798";
 
 /// Whether a provider needs to be told where it lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,12 +191,13 @@ impl ProviderId {
     /// *Server* has no browser flow at all, so an on-premises connection is simply never offered
     /// one — the interface reads this list rather than special-casing a provider.
     pub fn flows(self, self_hosted: bool) -> &'static [AuthKind] {
-        use AuthKind::{Cli, Device, Oauth, Token};
+        use AuthKind::{Cli, Device, Entra, Oauth, Token};
         match (self, self_hosted) {
             (ProviderId::Github, _) => &[Token, Device],
             (ProviderId::Gitlab, _) => &[Token, Oauth],
             (ProviderId::Gitea, true) => &[Token, Oauth],
-            (ProviderId::AzureDevops, false) => &[Token, Oauth],
+            // Azure DevOps Services accepts an Entra token. A server on premises does not.
+            (ProviderId::AzureDevops, false) => &[Token, Oauth, Entra],
             (ProviderId::AzureDevops, true) => &[Token],
             (ProviderId::Atlassian, false) => &[Token, Oauth],
             (ProviderId::Atlassian, true) => &[Token],
@@ -310,6 +319,10 @@ pub struct Connection {
     /// application this build ships, or one that needed no application at all.
     #[serde(default)]
     pub oauth_app: Option<OauthAppId>,
+    /// The [`ProviderId::Entra`] connection that signs this one in, when [`Self::auth`] is
+    /// [`AuthKind::Entra`]. `None` for every other flow.
+    #[serde(default)]
+    pub via: Option<ConnectionId>,
 }
 
 /// An OAuth application Kubiq authenticates *as*, registered by the user rather than built in.
@@ -654,5 +667,47 @@ mod tests {
         let wire = serde_json::to_string(&ProviderId::Entra).unwrap();
         assert_eq!(wire, "\"entra\"");
         assert_eq!(serde_json::to_string(&AuthKind::Cli).unwrap(), "\"cli\"");
+    }
+
+    #[test]
+    fn only_azure_devops_services_signs_in_through_an_entra_connection() {
+        assert_eq!(
+            ProviderId::AzureDevops.flows(false),
+            &[AuthKind::Token, AuthKind::Oauth, AuthKind::Entra]
+        );
+        // A server on premises takes a token and nothing else.
+        assert!(
+            !ProviderId::AzureDevops
+                .flows(true)
+                .contains(&AuthKind::Entra)
+        );
+        for &provider in ProviderId::every() {
+            if provider != ProviderId::AzureDevops {
+                assert!(!provider.flows(false).contains(&AuthKind::Entra));
+                assert!(!provider.flows(true).contains(&AuthKind::Entra));
+            }
+        }
+        assert!(!ProviderId::AzureDevops.needs_client_id(AuthKind::Entra, false));
+        assert_eq!(
+            serde_json::to_string(&AuthKind::Entra).unwrap(),
+            "\"entra\""
+        );
+    }
+
+    #[test]
+    fn a_connection_written_before_via_existed_still_loads() {
+        let older = r#"{"id":"01J00000000000000000000000","provider":"azure_devops","label":"work",
+            "instance":null,"auth":"token","account":"me"}"#;
+        let connection: Connection = serde_json::from_str(older).expect("an older row parses");
+        assert_eq!(connection.via, None);
+        let entra = ConnectionId::generate();
+        let backed = Connection {
+            auth: AuthKind::Entra,
+            via: Some(entra),
+            ..connection
+        };
+        let again: Connection =
+            serde_json::from_str(&serde_json::to_string(&backed).unwrap()).unwrap();
+        assert_eq!(again.via, Some(entra));
     }
 }

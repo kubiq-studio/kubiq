@@ -4,8 +4,9 @@
 //!   storage mode, as `db.toml` does): id, name, driver, params, auth option, read-only, and the
 //!   credential's *kind*. A team shares it.
 //! - `<config root>/projects/<ulid>/local/data-local.toml`, this machine's: the SSH profile id or
-//!   the Kubiq connection id a credential names. Neither id means anything on a teammate's
-//!   machine, as the database family's `ssh` does not.
+//!   the Kubiq connection id a credential names, and the agent access (`agent`). Neither id means
+//!   anything on a teammate's machine, as the database family's `ssh` does not, and what an agent
+//!   may touch is this machine's choice, as `db-agents.toml` is.
 //!
 //! **Neither file holds a secret.** [`scrub`] drops every parameter that names one, whatever the
 //! caller handed over; the secret parts live sealed in [`super::secrets`]. `db/store.rs`'s
@@ -18,7 +19,7 @@
 use std::path::{Path, PathBuf};
 
 use kubiq_proto::ids::{ConnectionId, ProjectId, SshProfileId, StoreConnId};
-use kubiq_proto::store::{CredentialRef, Params, StoreConnection};
+use kubiq_proto::store::{CredentialRef, Params, StoreAgentAccess, StoreConnection};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -110,6 +111,14 @@ struct LocalRow {
     ssh: Option<SshProfileId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     connection: Option<ConnectionId>,
+    /// What agents may do with it: this machine's choice, as `db-agents.toml` is the database
+    /// family's.
+    #[serde(default, skip_serializing_if = "is_none_access")]
+    agent: StoreAgentAccess,
+}
+
+fn is_none_access(access: &StoreAgentAccess) -> bool {
+    *access == StoreAgentAccess::None
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -128,27 +137,20 @@ struct LocalFile {
 
 /// The one place that says which half of a connection goes in which file.
 fn split(conn: &StoreConnection) -> (SharedRow, Option<LocalRow>) {
-    let (cred, local) = match &conn.cred {
-        CredentialRef::None => (CredKind::None, None),
-        CredentialRef::Sealed => (CredKind::Sealed, None),
-        CredentialRef::Ambient => (CredKind::Ambient, None),
-        CredentialRef::SshProfile(id) => (
-            CredKind::SshProfile,
-            Some(LocalRow {
-                id: conn.id,
-                ssh: Some(*id),
-                connection: None,
-            }),
-        ),
-        CredentialRef::Connection(id) => (
-            CredKind::Connection,
-            Some(LocalRow {
-                id: conn.id,
-                ssh: None,
-                connection: Some(*id),
-            }),
-        ),
+    let (cred, ssh, connection) = match &conn.cred {
+        CredentialRef::None => (CredKind::None, None, None),
+        CredentialRef::Sealed => (CredKind::Sealed, None, None),
+        CredentialRef::Ambient => (CredKind::Ambient, None, None),
+        CredentialRef::SshProfile(id) => (CredKind::SshProfile, Some(*id), None),
+        CredentialRef::Connection(id) => (CredKind::Connection, None, Some(*id)),
     };
+    let local = (ssh.is_some() || connection.is_some() || conn.agent != StoreAgentAccess::None)
+        .then_some(LocalRow {
+            id: conn.id,
+            ssh,
+            connection,
+            agent: conn.agent,
+        });
     let shared = SharedRow {
         id: conn.id,
         name: conn.name.clone(),
@@ -185,6 +187,7 @@ fn join(shared: SharedRow, local: Option<&LocalRow>) -> Stored {
             auth: shared.auth,
             cred,
             read_only: shared.read_only,
+            agent: local.map(|l| l.agent).unwrap_or_default(),
         },
         unbound,
     }

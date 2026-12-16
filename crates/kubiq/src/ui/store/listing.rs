@@ -10,10 +10,12 @@
 //! This file draws. Every gesture is a method of [`AppState`] in `app/store.rs`.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, Size};
+use kubiq_proto::ids::StoreConnId;
 use kubiq_proto::store::{Entry, EntryKind};
 
 use crate::app::AppState;
@@ -24,6 +26,7 @@ use crate::state::store::{
 };
 use crate::theme::{self, Family, Role};
 use crate::ui::dock::TabInfo;
+use crate::ui::explorer::{DraggedPath, Ghost};
 use crate::ui::kit::settings::{inline_confirm, status_line};
 use crate::ui::kit::{
     Width, elided_with, ghost_button, ghost_button_if, icon_button_if, loading, meter,
@@ -41,6 +44,15 @@ const TYPE_WIDTH: f32 = 80.0;
 const FILTER_WIDTH: f32 = 180.0;
 /// The ages a shared link can have: label and seconds.
 const LINK_AGES: [(&str, u64); 3] = [("15 min", 900), ("1 hour", 3600), ("1 day", 86_400)];
+
+/// What a drag from a listing row carries: the objects of one root of one connection. A project
+/// folder in the IDE explorer takes it as a download (`ui/explorer.rs`).
+#[derive(Clone)]
+pub struct DraggedObjects {
+    pub conn: StoreConnId,
+    pub root: String,
+    pub keys: Vec<String>,
+}
 
 /// The tab: the folder's name, and the root and prefix as the tooltip.
 pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
@@ -104,7 +116,7 @@ pub fn render(
         }
         body = body.child(line);
     }
-    body = body.child(table(tab, key, cx));
+    body = body.child(table(store, tab, key, writes, cx));
     if let Some(line) = meta_line(tab) {
         body = body.child(line);
     }
@@ -262,6 +274,15 @@ fn action_row(
         "Select one file.",
         cx.listener(move |this, _, _, cx| this.store_open_selected(&k, cx)),
     ));
+    let k = key.to_string();
+    row = row.child(ghost_button_if(
+        "store-preview",
+        Some(IconName::Eye),
+        "Preview",
+        single,
+        "Select one file.",
+        cx.listener(move |this, _, _, cx| this.store_open_preview(&k, cx)),
+    ));
     if writes {
         let k = key.to_string();
         row = row.child(ghost_button(
@@ -396,8 +417,15 @@ fn prompt_row(
     }
 }
 
-/// The header, the rows and Load more.
-fn table(tab: &StoreListingTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
+/// The header, the rows and Load more. Where the connection writes, a project file dragged from
+/// the IDE explorer and dropped here uploads into the folder on screen.
+fn table(
+    store: &StoreState,
+    tab: &StoreListingTab,
+    key: &str,
+    writes: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let font = theme::font(Family::Content, Role::Dense);
     let meta = theme::font(Family::Chrome, Role::Meta);
     let head = |label: &'static str| {
@@ -428,7 +456,21 @@ fn table(tab: &StoreListingTab, key: &str, cx: &mut Context<AppState>) -> AnyEle
         .overflow_y_scroll();
     for (ix, entry) in tab.entries.iter().enumerate() {
         let selected = tab.selected.contains(&entry.key);
-        rows = rows.child(entry_row(ix, entry, selected, key, f32::from(font), cx));
+        let keys = store.drag_objects(key, &entry.key);
+        let drag = (!keys.is_empty()).then(|| DraggedObjects {
+            conn: tab.conn,
+            root: tab.root.clone(),
+            keys,
+        });
+        rows = rows.child(entry_row(
+            ix,
+            entry,
+            selected,
+            key,
+            drag,
+            f32::from(font),
+            cx,
+        ));
     }
     if tab.entries.is_empty() && !tab.loading && tab.error.is_none() {
         let text = match tab.filter.is_empty() {
@@ -458,13 +500,23 @@ fn table(tab: &StoreListingTab, key: &str, cx: &mut Context<AppState>) -> AnyEle
             cx.listener(move |this, _, _, cx| this.store_load_more(&k, cx)),
         )));
     }
-    div()
+    let frame = div()
+        .id("store-table")
         .flex()
         .flex_col()
         .flex_1()
         .min_h(px(0.))
         .child(header)
-        .child(rows)
+        .child(rows);
+    if !writes {
+        return frame.into_any_element();
+    }
+    let k = key.to_string();
+    frame
+        .drag_over::<DraggedPath>(|style, _, _, _| style.bg(theme::accent_soft()))
+        .on_drop(cx.listener(move |this, dragged: &DraggedPath, _, cx| {
+            this.store_drop_upload(&k, dragged.0.clone(), cx);
+        }))
         .into_any_element()
 }
 
@@ -474,6 +526,7 @@ fn entry_row(
     entry: &Entry,
     selected: bool,
     key: &str,
+    drag: Option<DraggedObjects>,
     font: f32,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
@@ -556,6 +609,17 @@ fn entry_row(
         true => row.bg(theme::selected()),
         false => row.hover(|style| style.bg(theme::hover())),
     };
+    // An object drags onto a project folder: a download. A folder row does not drag.
+    if let Some(drag) = drag {
+        let ghost: SharedString = match drag.keys.len() {
+            1 => entry.name.clone().into(),
+            n => format!("{n} files").into(),
+        };
+        row = row.on_drag(drag, move |_, _, _, cx: &mut App| {
+            let ghost = ghost.clone();
+            cx.new(|_| Ghost(ghost))
+        });
+    }
     row.into_any_element()
 }
 

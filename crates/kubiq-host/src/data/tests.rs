@@ -13,7 +13,7 @@ use kubiq_proto::ids::{ProjectId, SshProfileId, StoreConnId, StoreTransferId};
 use kubiq_proto::messages::{Message, Secret};
 use kubiq_proto::store::{
     AuthKind, AuthOption, Caps, CredentialRef, DriverSpec, ObjRef, SecretPart, SecretState,
-    StoreConnection, StoreDest, StoreErrorKind, StoreOutcome, TEMP_DIR,
+    StoreAgentAccess, StoreConnection, StoreDest, StoreErrorKind, StoreOutcome, TEMP_DIR,
 };
 use kubiq_store::{
     Credential, Entry, EntryKind, Listing, ObjMeta, ObjectStore, Params, PutMeta, Root, StoreError,
@@ -34,7 +34,7 @@ const FAKE: &str = "test.fake";
 /// through a static; each test uses roots of its own.
 static OBJECTS: LazyLock<Mutex<BTreeMap<String, Vec<u8>>>> = LazyLock::new(Default::default);
 
-fn objects() -> std::sync::MutexGuard<'static, BTreeMap<String, Vec<u8>>> {
+pub(crate) fn objects() -> std::sync::MutexGuard<'static, BTreeMap<String, Vec<u8>>> {
     OBJECTS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -116,13 +116,17 @@ impl ObjectStore for Fake {
     fn read(
         &mut self,
         at: &ObjRef,
-        _range: Option<Range<u64>>,
+        range: Option<Range<u64>>,
         sink: &mut dyn Write,
     ) -> kubiq_store::Result<u64> {
-        let data = objects()
+        let mut data = objects()
             .get(&full(at))
             .cloned()
             .ok_or_else(|| StoreError::NotFound(at.key.clone()))?;
+        if let Some(range) = range {
+            let end = (range.end as usize).min(data.len());
+            data = data[(range.start as usize).min(end)..end].to_vec();
+        }
         for chunk in data.chunks(64 * 1024) {
             sink.write_all(chunk)
                 .map_err(|e| StoreError::Other(e.to_string()))?;
@@ -205,17 +209,19 @@ fn fake_spec() -> DriverSpec {
     }
 }
 
-struct Rig {
-    data: Data,
+/// A `Data` service with the fake driver, and a window to answer to. The agents' MCP tests
+/// (`mcp::store`) use it too.
+pub(crate) struct Rig {
+    pub(crate) data: Data,
     client: Client,
     host: HostEnd,
     _hub: Hub,
     dir: TempDir,
-    project: ProjectId,
+    pub(crate) project: ProjectId,
 }
 
 impl Rig {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("project")).unwrap();
         let mut registry = Registry::new();
@@ -241,7 +247,7 @@ impl Rig {
         }
     }
 
-    fn project_path(&self) -> PathBuf {
+    pub(crate) fn project_path(&self) -> PathBuf {
         self.dir.path().join("project")
     }
 
@@ -272,14 +278,25 @@ impl Rig {
     }
 
     fn save(&self, read_only: bool) -> StoreConnId {
+        self.save_as("fake", read_only, StoreAgentAccess::None)
+    }
+
+    /// Save a fake connection named `name` with this agent access.
+    pub(crate) fn save_as(
+        &self,
+        name: &str,
+        read_only: bool,
+        agent: StoreAgentAccess,
+    ) -> StoreConnId {
         let conn = StoreConnection {
             id: StoreConnId::generate(),
-            name: "fake".into(),
+            name: name.into(),
             driver: FAKE.into(),
             params: Params::new(),
             auth: "none".into(),
             cred: CredentialRef::None,
             read_only,
+            agent,
         };
         let id = conn.id;
         self.send(Message::SaveStoreConnection {
@@ -320,6 +337,7 @@ fn the_list_splits_across_two_files_and_never_holds_a_secret() {
         auth: "ssh".into(),
         cred: CredentialRef::SshProfile(profile),
         read_only: true,
+        agent: StoreAgentAccess::Ro,
     };
     store::save(&files, std::slice::from_ref(&sftp)).unwrap();
 
@@ -327,12 +345,15 @@ fn the_list_splits_across_two_files_and_never_holds_a_secret() {
     let local = std::fs::read_to_string(&files.local).unwrap();
     assert!(!shared.contains("needle") && !shared.contains(&profile.to_string()));
     assert!(shared.contains("ssh_profile") && local.contains(&profile.to_string()));
+    // The agent access is this machine's choice: the local half only.
+    assert!(!shared.contains("agent") && local.contains("agent = \"ro\""));
     assert!(files.list.ends_with("data.toml") && files.local.ends_with("local/data-local.toml"));
 
     let back = store::load(&files).unwrap();
     assert_eq!(back.len(), 1);
     assert!(!back[0].unbound);
     assert_eq!(back[0].conn.cred, CredentialRef::SshProfile(profile));
+    assert_eq!(back[0].conn.agent, StoreAgentAccess::Ro);
     assert_eq!(
         back[0].conn.params.get("bucket").map(String::as_str),
         Some("assets")
@@ -391,6 +412,7 @@ fn a_save_seals_the_parts_and_lists_their_state() {
         auth: "keys".into(),
         cred: CredentialRef::Sealed,
         read_only: false,
+        agent: StoreAgentAccess::None,
     };
     rig.send(Message::SaveStoreConnection {
         project_id: rig.project,
@@ -561,6 +583,33 @@ fn a_session_lists_downloads_with_progress_uploads_and_cancels() {
             .exists()
     );
 
+    // A preview read: the first bytes, and the whole object.
+    rig.send(Message::StoreRead {
+        project_id,
+        conn,
+        at: ObjRef::new("s-bucket", "docs/a.txt"),
+        len: Some(3),
+    });
+    let head = rig.next(|m| match m {
+        Message::StoreReadDone { result, .. } => Some(result.unwrap()),
+        _ => None,
+    });
+    assert_eq!((head.bytes.as_slice(), head.truncated), (&b"hel"[..], true));
+    rig.send(Message::StoreRead {
+        project_id,
+        conn,
+        at: ObjRef::new("s-bucket", "docs/a.txt"),
+        len: None,
+    });
+    let head = rig.next(|m| match m {
+        Message::StoreReadDone { result, .. } => Some(result.unwrap()),
+        _ => None,
+    });
+    assert_eq!(
+        (head.bytes.as_slice(), head.truncated),
+        (&b"hello"[..], false)
+    );
+
     // A path that leaves the project is refused.
     rig.send(Message::StoreGet {
         project_id,
@@ -632,6 +681,7 @@ fn the_service_routes_a_drivers_request_and_a_test() {
         auth: String::new(),
         cred: CredentialRef::None,
         read_only: false,
+        agent: StoreAgentAccess::None,
     };
     rig.send(Message::TestStoreConnection {
         project_id: rig.project,

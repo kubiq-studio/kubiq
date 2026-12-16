@@ -804,6 +804,16 @@ impl AppState {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
         }
+        let preview = self
+            .projects
+            .get(&project)
+            .and_then(|open| open.store.preview.as_ref().map(|p| p.key.clone()));
+        if let Some(key) = preview {
+            let kind = PanelKind::StorePreview(key);
+            if !self.panels.contains_key(&kind) {
+                self.pending_panels.push(PanelEdit::Open(kind));
+            }
+        }
     }
 
     /// Make the dock's named-board tabs the enabled boards of one project (`T-360`), the same
@@ -1470,8 +1480,8 @@ impl AppState {
         self.settle_hidden_marks(cx);
     }
 
-    /// Whether a tab holds changes a close would lose: a file or a document with unsaved edits, or
-    /// a database tab with a pending batch. The hidden-unsaved mark counts these.
+    /// Whether a tab holds changes a close would lose: a file or a document with unsaved edits, a
+    /// database tab with a pending batch, or a document tab with an unsaved edit. The hidden-unsaved mark counts these.
     pub(crate) fn tab_dirty(&self, kind: &PanelKind, cx: &App) -> bool {
         let db = self.open_project(cx).map(|open| &open.db);
         match kind {
@@ -1481,6 +1491,7 @@ impl AppState {
             PanelKind::Item(item) => self.item_file(item, cx).is_some_and(|file| file.dirty()),
             PanelKind::DbItem(key) => db.is_some_and(|db| db.item_close_blocked(key)),
             PanelKind::DbAdmin(key) => db.is_some_and(|db| db.admin_close_blocked(key)),
+            PanelKind::DbDocs(key) => db.is_some_and(|db| db.docs_close_blocked(key)),
             _ => false,
         }
     }

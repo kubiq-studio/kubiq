@@ -24,14 +24,20 @@ proposed, and the decisions below replace the parts that differ.
   form is not on `DriverSpec` and stays as it was.
 - **U2 and U3** are done: S3, Azure Blob and SFTP in the Storage mode. The mode is a section of the
   one Explorer under a lens, with a `StoreListing` tab, and no separate `StoreExplorer` kind (`D286`).
-  A temporary copy lives in `.kubiq-tmp/` (`D287`). Preview, drag and drop, edit-and-upload-back
-  and Copy to… are not built (`G592`).
+  A temporary copy lives in `.kubiq-tmp/` (`D287`). The `StorePreview` panel and drag and drop
+  are done. The preview reads the first bytes with a `StoreRead` message, not a ranged
+  `StoreGet` to a temporary file, and draws text and small images in the panel itself. The Storage
+  lens draws the project files too, so a drag has both ends on screen. Edit-and-upload-back and
+  Copy to… are not built (`G592`).
 - **U4**: the host and MCP half is done. MongoDB and Cosmos DB answer the `DbDoc*` messages and the
   document tools (`D282`, `D283`). The DB mode document tab is done, and the pipeline is a mode of that tab (`D288`).
 - **U5** is done for both forms: the Kubiq connection choice is in the storage form and the
   Databricks form. The consent button is in the Storage listing. The DB form has no consent button
   (`G588`).
-- **U6** is not done: `kubiq-store-read` and `kubiq-store-write` do not exist (`G591`).
+- **U6** is done: `kubiq-store-read` and `kubiq-store-write`
+  ([`feat-workbench-db`](../features/workbench-db.md#the-storage-mcp-servers)). The agent access is in
+  `data-local.toml`, not a renamed `data-agents.toml`, and `mkdir` and `presign` are not confirmed
+  (`D289`).
 
 ## 1. Rules the usage half follows
 

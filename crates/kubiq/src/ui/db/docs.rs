@@ -61,6 +61,8 @@ pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
         .map_or("connection removed", |c| c.config.name.as_str());
     let (dot_colour, dot_pulse) = if tab.is_running() {
         (Some(theme::info()), true)
+    } else if tab.close_blocked() {
+        (Some(theme::warning()), false)
     } else if tab.note.as_ref().is_some_and(|note| note.error) {
         (Some(theme::danger()), false)
     } else if tab.read_only(db.is_read_only(tab.conn)) {

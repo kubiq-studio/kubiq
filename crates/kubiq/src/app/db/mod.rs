@@ -386,7 +386,7 @@ impl AppState {
     /// with it, and the host is told to drop the session. Called from the panel's `on_removed`,
     /// like `closed_file_panel`.
     ///
-    /// An object tab or an admin tab that holds pending changes asks first, like a file tab: the
+    /// An object tab, an admin tab or a document tab that holds pending changes asks first, like a file tab: the
     /// panel comes back and the Unsaved-changes question is raised. Discard answers it through
     /// [`Self::discard_db_tab`].
     pub fn closed_db_panel(&mut self, kind: &PanelKind, cx: &mut Context<Self>) {
@@ -396,9 +396,10 @@ impl AppState {
         let Some(key) = kind.db_key().map(str::to_string) else {
             return;
         };
-        let blocked = self.projects.get(&project).is_some_and(|open| {
-            open.db.item_close_blocked(&key) || open.db.admin_close_blocked(&key)
-        });
+        let blocked = self
+            .projects
+            .get(&project)
+            .is_some_and(|open| open.db.close_blocked(&key));
         if blocked {
             self.workbench.file_dialog = Some(FileDialog::DiscardChanges { key });
             self.pending_panels.push(PanelEdit::Open(kind.clone()));
@@ -517,7 +518,7 @@ impl AppState {
         let Some(open) = self.projects.get(&project) else {
             return false;
         };
-        if open.db.item_close_blocked(&key) || open.db.admin_close_blocked(&key) {
+        if open.db.close_blocked(&key) {
             self.workbench.file_dialog = Some(FileDialog::DiscardChanges { key });
             cx.notify();
             return true;

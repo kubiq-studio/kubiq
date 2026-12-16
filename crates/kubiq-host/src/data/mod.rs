@@ -6,6 +6,8 @@
 //! - `secrets` — the sealed secret parts, under the database family's per-install key
 //! - `cred` — a credential reference turned into a driver's credential; the only secret reader
 //! - `session` — one worker per (project, connection), the read-only gate, the transfers
+//! - `agent` — the blocking handle the `kubiq-store-*` MCP servers call, through the same messages
+//!   and sessions a window uses
 //!
 //! [`Data`] is a concrete service, `db::Db`'s shape: the coordinator owns one and hands it each
 //! `Store*` message with the addresses to answer to. **It never blocks the coordinator**: the
@@ -14,6 +16,8 @@
 
 pub mod registry;
 
+#[cfg(feature = "data")]
+pub mod agent;
 #[cfg(feature = "data")]
 pub mod cred;
 #[cfg(feature = "data")]
@@ -24,7 +28,7 @@ pub mod session;
 pub mod store;
 
 #[cfg(all(test, feature = "data"))]
-mod tests;
+pub(crate) mod tests;
 
 pub use registry::{DataDriver, Factory, Registry};
 
@@ -66,7 +70,9 @@ mod service {
 
     type Admin = Box<dyn FnOnce(&Shared) + Send>;
 
-    /// The store family, as the coordinator holds it.
+    /// The store family, as the coordinator holds it. A clone is the same service: the agents'
+    /// handle ([`super::agent::AgentData`]) holds one.
+    #[derive(Clone)]
     pub struct Data {
         shared: Arc<Shared>,
         admin: flume::Sender<Admin>,
@@ -117,6 +123,19 @@ mod service {
                 tracing::warn!("the object-store connection list has no thread: {error}");
             }
             Self { shared, admin }
+        }
+
+        /// A project's saved connections. Reads the files, so never on the coordinator's thread:
+        /// the agents' handle calls it.
+        pub fn stored(&self, project: ProjectId) -> Vec<StoreConnection> {
+            let files = store::Files::of(&self.shared.root, &self.shared.dirs, project);
+            match store::load(&files) {
+                Ok(list) => list.into_iter().map(|s| s.conn).collect(),
+                Err(error) => {
+                    tracing::warn!("the object-store connections are unreadable: {error}");
+                    Vec::new()
+                }
+            }
         }
 
         fn on_admin(&self, job: impl FnOnce(&Shared) + Send + 'static) {
@@ -254,6 +273,14 @@ mod service {
                     .shared
                     .submit(project_id, conn, work(Job::Presign { at, ttl_secs })),
                 Message::StoreCancel { transfer, .. } => self.shared.cancel(transfer),
+                Message::StoreRead {
+                    project_id,
+                    conn,
+                    at,
+                    len,
+                } => self
+                    .shared
+                    .submit(project_id, conn, work(Job::Read { at, len })),
                 other => tracing::warn!(
                     "the store family was handed a message it does not answer: {other:?}"
                 ),

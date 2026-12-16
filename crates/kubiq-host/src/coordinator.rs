@@ -547,6 +547,9 @@ struct Coordinator {
     /// The SQL servers' reach, kept for the database writes an agent filed for the user's
     /// confirmation (`D262`): an answer decides one, and a settled batch runs the applied ones.
     sql: crate::mcp::SqlReach,
+    /// The object-store servers' reach, kept for the storage changes an agent filed for the user's
+    /// confirmation, on the database writes' path (`D262`).
+    store_mcp: crate::mcp::store::StoreReach,
     /// Armed dialogs that are a cell document's run gate: the answer is also that document's
     /// decision (`Message::ArmCellGate`).
     cell_gates: HashMap<kubiq_proto::ids::AskId, (ProjectId, AgentId, String, String, String)>,
@@ -1309,6 +1312,8 @@ impl Coordinator {
         // as its confirm dialog, and this thread decides it and runs it once applied (`D262`).
         let sql =
             crate::mcp::SqlReach::new(db.agent_handle(host.mailbox(To::Everyone)), armed.clone());
+        // The object-store servers' reach, on the same footing: a storage change is confirmed.
+        let store_mcp = crate::mcp::store::StoreReach::new(data.agent_handle(), armed.clone());
         let mcp = crate::mcp::start(
             mcp_agents.clone(),
             host.voice(),
@@ -1352,6 +1357,7 @@ impl Coordinator {
                 crate::mcp::code_reach(code_asks.0.clone(), host.voice()),
             ]
             .into_iter()
+            .chain(store_mcp.services())
             // An edition's servers (`D268`): into the catalogue, and served the same way.
             .chain(mcp_servers.services(crate::mcp::ext::Reach {
                 everyone: host.mailbox(To::Everyone),
@@ -1650,6 +1656,7 @@ impl Coordinator {
             asks,
             armed,
             sql,
+            store_mcp,
             cell_gates: HashMap::new(),
             browser_commands,
             remote_calls,
@@ -3173,10 +3180,11 @@ impl Coordinator {
                 auth,
                 client_id,
                 oauth_app,
+                via,
             } => {
                 let (asker, everyone) = self.sinks(client);
                 let replies = self.connectors.begin(
-                    client, connect_id, provider, instance, label, auth, client_id, oauth_app,
+                    client, connect_id, provider, instance, label, auth, client_id, oauth_app, via,
                     asker, everyone,
                 );
                 self.answer(client, replies);
@@ -4721,6 +4729,7 @@ impl Coordinator {
                 // A database write's confirm dialog is decided before the armed table settles the
                 // row, so the write is never left without its decision (`D262`).
                 self.sql.writes.decide(ask_id, &outcome);
+                self.store_mcp.writes.decide(ask_id, &outcome);
                 match self.armed.answer(ask_id, &outcome) {
                     crate::armed::Answering::Settled(settled) => {
                         self.settle_batch(client, agent_id, settled);
@@ -4754,6 +4763,7 @@ impl Coordinator {
                     // submitted here (`G362`).
                     self.asks.end(ask_id, why);
                     self.sql.writes.dismiss(ask_id);
+                    self.store_mcp.writes.dismiss(ask_id);
                     if let crate::armed::Answering::Settled(settled) = self.armed.close(ask_id) {
                         self.settle_batch(client, agent_id, settled);
                     }
@@ -5630,7 +5640,8 @@ impl Coordinator {
             | Message::StoreCopy { .. }
             | Message::StoreMkdir { .. }
             | Message::StorePresign { .. }
-            | Message::StoreCancel { .. }) => {
+            | Message::StoreCancel { .. }
+            | Message::StoreRead { .. }) => {
                 let project_path = data_root
                     .or_else(|| message.project_id())
                     .map(|root| self.kb_project_path(root))
@@ -7141,6 +7152,7 @@ impl Coordinator {
         let closed = self.armed.close_for_agent(agent_id);
         // A write waiting on one of those dialogs runs nothing now (`D262`).
         self.sql.writes.forget_agent(agent_id);
+        self.store_mcp.writes.forget_agent(agent_id);
         self.tell_asks_closed(agent_id, closed, AskClosed::Gone);
     }
 
@@ -7151,6 +7163,7 @@ impl Coordinator {
         // gone. A row still armed is simply forgotten — nothing was ever drawn for it.
         closed.extend(self.armed.close_for_agent(agent_id));
         self.sql.writes.forget_agent(agent_id);
+        self.store_mcp.writes.forget_agent(agent_id);
         self.tell_asks_closed(agent_id, closed, why);
     }
 
@@ -7200,7 +7213,8 @@ impl Coordinator {
             .armed
             .owner(ask_id)
             .or_else(|| self.asks.owner(ask_id))
-            .or_else(|| self.sql.writes.owner(ask_id));
+            .or_else(|| self.sql.writes.owner(ask_id))
+            .or_else(|| self.store_mcp.writes.owner(ask_id));
         match owner {
             Some(owner) if owner != agent_id => {
                 tracing::warn!(
@@ -8204,21 +8218,33 @@ impl Coordinator {
     ) {
         let said = crate::armed::prose(&settled);
         let writes = self.sql.writes.take(&settled.rows);
-        if writes.is_empty() {
+        // An object-store change is settled on the same thread, after the database writes.
+        let changes = self.store_mcp.writes.take(&settled.rows);
+        if writes.is_empty() && changes.is_empty() {
             if let Some(text) = said {
                 self.answer_as_turn(client, agent_id, text);
             }
             return;
         }
         let reach = self.sql.clone();
+        let store = self.store_mcp.clone();
         let voice = self.host.voice();
         let done = self.settled_writes.0.clone();
         let spawned = std::thread::Builder::new()
             .name("kubiq-sql-confirm".to_string())
             .spawn(move || {
-                let report = crate::mcp::sql::confirm::settle(writes, |write| {
-                    crate::mcp::sql::run_confirmed(&reach, write)
-                });
+                let mut reports = Vec::new();
+                if !writes.is_empty() {
+                    reports.push(crate::mcp::sql::confirm::settle(writes, |write| {
+                        crate::mcp::sql::run_confirmed(&reach, write)
+                    }));
+                }
+                if !changes.is_empty() {
+                    reports.push(crate::mcp::store::confirm::settle(changes, |change| {
+                        crate::mcp::store::run_confirmed(&store, change)
+                    }));
+                }
+                let report = reports.join("\n");
                 let text = match said {
                     Some(said) => format!("{said}\n{report}"),
                     None => report,

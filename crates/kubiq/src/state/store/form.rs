@@ -16,7 +16,7 @@ use kubiq_proto::ids::{ConnectionId, SshProfileId, StoreConnId};
 use kubiq_proto::messages::Secret;
 use kubiq_proto::store::{
     AuthKind, CredentialRef, DriverSpec, FieldKind, Params, SecretParts, SecretState,
-    StoreConnInfo, StoreConnection,
+    StoreAgentAccess, StoreConnInfo, StoreConnection,
 };
 
 /// The inputs a form types into. Built when the form opens or its driver changes, where there is a
@@ -62,6 +62,8 @@ pub struct StoreConnForm {
     /// The Kubiq connection, for a `Connection` option.
     pub connection: Option<ConnectionId>,
     pub read_only: bool,
+    /// What the `kubiq-store-*` MCP servers may do with it. Never `Rw` on a read-only connection.
+    pub agent: StoreAgentAccess,
     /// What the host holds for the secret parts.
     pub secret: SecretState,
     /// *Forget* was pressed: send an empty set unless parts are typed.
@@ -85,6 +87,7 @@ impl StoreConnForm {
             ssh: None,
             connection: None,
             read_only: true,
+            agent: StoreAgentAccess::None,
             secret: SecretState::None,
             forget: false,
             probe: None,
@@ -112,6 +115,7 @@ impl StoreConnForm {
             ssh,
             connection,
             read_only: conn.read_only,
+            agent: conn.agent,
             secret: info.secret,
             forget: false,
             probe: None,
@@ -220,7 +224,16 @@ impl StoreConnForm {
             auth: self.auth.clone(),
             cred,
             read_only: self.read_only,
+            agent: self.agent_access(),
         })
+    }
+
+    /// The agent access as it is saved: `Rw` reads `Ro` on a read-only connection.
+    pub fn agent_access(&self) -> StoreAgentAccess {
+        match self.agent {
+            StoreAgentAccess::Rw if self.read_only => StoreAgentAccess::Ro,
+            access => access,
+        }
     }
 
     /// The secret parts a save or a test carries. Typed parts replace what is filed. Nothing typed
@@ -262,6 +275,7 @@ impl StoreConnForm {
                 self.ssh,
                 self.connection,
                 self.read_only,
+                self.agent,
                 self.forget
             )
         ));
@@ -360,6 +374,23 @@ mod tests {
         assert_eq!(conn.params["endpoint"], "https://s3.example");
         assert_eq!(conn.params["style"], "virtual");
         assert!(conn.read_only);
+        assert_eq!(conn.agent, StoreAgentAccess::None);
+    }
+
+    #[test]
+    fn agent_write_access_is_never_saved_on_a_read_only_connection() {
+        let mut form = StoreConnForm::new(StoreConnId::generate(), &driver());
+        form.agent = StoreAgentAccess::Rw;
+        let text = text("https://s3.example");
+        assert_eq!(
+            form.collect(&driver(), &text).unwrap().agent,
+            StoreAgentAccess::Ro
+        );
+        form.read_only = false;
+        assert_eq!(
+            form.collect(&driver(), &text).unwrap().agent,
+            StoreAgentAccess::Rw
+        );
     }
 
     #[test]

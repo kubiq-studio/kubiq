@@ -179,6 +179,7 @@ fn a_ui_write_keeps_its_own_fields_and_leaves_the_hosts_alone() {
                 account: "mdn".into(),
                 client_id: None,
                 oauth_app: None,
+                via: None,
             });
         })
         .unwrap();

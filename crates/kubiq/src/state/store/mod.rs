@@ -41,6 +41,291 @@ pub fn store_listing_from_key(key: &str) -> Option<(StoreConnId, String, String)
     Some((conn, root, prefix))
 }
 
+/// What every preview key starts with.
+const PREVIEW_PREFIX: &str = "storeobj:";
+
+/// The key of the preview panel: `storeobj:<conn>:<root>:<key>`, the object it opened on. The
+/// object key is the last field, so it may hold a `:`.
+pub fn store_preview_key(conn: StoreConnId, root: &str, key: &str) -> String {
+    format!("{PREVIEW_PREFIX}{conn}:{root}:{key}")
+}
+
+/// The same key read back, or nothing for a key that names no preview.
+pub fn store_preview_from_key(key: &str) -> Option<(StoreConnId, String, String)> {
+    let mut parts = key.strip_prefix(PREVIEW_PREFIX)?.splitn(3, ':');
+    let conn = parts.next()?.parse::<StoreConnId>().ok()?;
+    let root = parts.next()?.to_string();
+    let key = parts.next()?.to_string();
+    Some((conn, root, key))
+}
+
+/// The connection a listing key or a preview key names.
+pub fn store_key_conn(key: &str) -> Option<StoreConnId> {
+    store_listing_from_key(key)
+        .or_else(|| store_preview_from_key(key))
+        .map(|(conn, _, _)| conn)
+}
+
+/// The most bytes of a text object the preview reads.
+pub const TEXT_HEAD: u64 = 128 * 1024;
+/// The largest image the preview reads and draws.
+pub const IMAGE_MAX: u64 = 4 * 1024 * 1024;
+
+/// What the preview can show of an object, from its content type and its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewKind {
+    Text,
+    Image(gpui::ImageFormat),
+    /// Metadata only.
+    Other,
+}
+
+/// The extensions whose content reads as text.
+const TEXT_EXTENSIONS: &[&str] = &[
+    "txt",
+    "md",
+    "markdown",
+    "json",
+    "jsonl",
+    "ndjson",
+    "csv",
+    "tsv",
+    "yaml",
+    "yml",
+    "toml",
+    "xml",
+    "html",
+    "htm",
+    "css",
+    "log",
+    "ini",
+    "cfg",
+    "conf",
+    "env",
+    "sql",
+    "sh",
+    "bash",
+    "zsh",
+    "ps1",
+    "py",
+    "rs",
+    "go",
+    "js",
+    "mjs",
+    "cjs",
+    "ts",
+    "tsx",
+    "jsx",
+    "java",
+    "kt",
+    "c",
+    "h",
+    "cpp",
+    "hpp",
+    "cs",
+    "rb",
+    "php",
+    "swift",
+    "scala",
+    "r",
+    "lua",
+    "pl",
+    "tf",
+    "hcl",
+    "proto",
+    "graphql",
+    "gql",
+    "properties",
+    "gitignore",
+    "dockerfile",
+    "makefile",
+];
+
+/// Whether a content type names text: `text/*`, JSON, XML, YAML, CSV, or a script.
+fn text_content_type(content_type: &str) -> bool {
+    let base = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    base.starts_with("text/")
+        || [
+            "json",
+            "xml",
+            "yaml",
+            "csv",
+            "javascript",
+            "x-sh",
+            "sql",
+            "toml",
+        ]
+        .iter()
+        .any(|word| base.contains(word))
+}
+
+/// What the preview shows of an object named `name`. A known image extension or image content type
+/// wins, then text by content type or extension.
+pub fn preview_kind(name: &str, content_type: Option<&str>) -> PreviewKind {
+    use gpui::ImageFormat;
+    let lower = name.to_ascii_lowercase();
+    let ext = lower.rsplit_once('.').map(|(_, ext)| ext).unwrap_or(&lower);
+    let image = match ext {
+        "png" => Some(ImageFormat::Png),
+        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
+        "gif" => Some(ImageFormat::Gif),
+        "svg" => Some(ImageFormat::Svg),
+        "webp" => Some(ImageFormat::Webp),
+        _ => match content_type.map(str::to_ascii_lowercase).as_deref() {
+            Some("image/png") => Some(ImageFormat::Png),
+            Some("image/jpeg") => Some(ImageFormat::Jpeg),
+            Some("image/gif") => Some(ImageFormat::Gif),
+            Some("image/svg+xml") => Some(ImageFormat::Svg),
+            Some("image/webp") => Some(ImageFormat::Webp),
+            _ => None,
+        },
+    };
+    if let Some(format) = image {
+        return PreviewKind::Image(format);
+    }
+    if content_type.is_some_and(text_content_type) || TEXT_EXTENSIONS.contains(&ext) {
+        return PreviewKind::Text;
+    }
+    PreviewKind::Other
+}
+
+/// The read a preview asks for, given what it shows and the object's size: `None` reads nothing,
+/// `Some(None)` reads all of it, `Some(Some(n))` reads the first `n` bytes.
+pub fn preview_read(kind: PreviewKind, size: u64) -> Option<Option<u64>> {
+    match kind {
+        PreviewKind::Text if size > TEXT_HEAD => Some(Some(TEXT_HEAD)),
+        PreviewKind::Text => Some(None),
+        PreviewKind::Image(_) if size <= IMAGE_MAX => Some(None),
+        PreviewKind::Image(_) | PreviewKind::Other => None,
+    }
+}
+
+/// What the preview's body holds.
+#[derive(Clone, Debug)]
+pub enum PreviewBody {
+    /// Nothing read: the facts are not here yet, or the object shows metadata only.
+    None,
+    Loading,
+    Text {
+        text: String,
+        truncated: bool,
+    },
+    /// Bytes that do not read as text.
+    Binary,
+    Image(std::sync::Arc<gpui::Image>),
+    Failed(StoreFailure),
+}
+
+impl PreviewBody {
+    /// The body built from the bytes a read answered.
+    pub fn from_head(kind: PreviewKind, bytes: Vec<u8>, truncated: bool) -> Self {
+        match kind {
+            PreviewKind::Image(format) => {
+                PreviewBody::Image(std::sync::Arc::new(gpui::Image::from_bytes(format, bytes)))
+            }
+            _ if bytes.iter().take(8000).any(|b| *b == 0) => PreviewBody::Binary,
+            _ => PreviewBody::Text {
+                text: String::from_utf8_lossy(&bytes).into_owned(),
+                truncated,
+            },
+        }
+    }
+}
+
+/// The preview panel: one object of a connection, its facts and its first bytes. One for each
+/// window's project, reused: a new selection replaces the object, and the key stays.
+pub struct StorePreview {
+    /// The key the panel opened with ([`store_preview_key`]). It names the panel.
+    pub key: String,
+    pub conn: StoreConnId,
+    pub root: String,
+    /// The object on screen.
+    pub obj: String,
+    /// The facts, once `StoreStated` answers.
+    pub meta: Option<Result<ObjMeta, StoreFailure>>,
+    pub body: PreviewBody,
+    /// Whether the facts were asked for since the preview (or the connection list) arrived.
+    pub requested: bool,
+}
+
+impl StorePreview {
+    pub fn new(conn: StoreConnId, root: &str, obj: &str) -> Self {
+        Self {
+            key: store_preview_key(conn, root, obj),
+            conn,
+            root: root.to_string(),
+            obj: obj.to_string(),
+            meta: None,
+            body: PreviewBody::None,
+            requested: false,
+        }
+    }
+
+    /// Show another object. The key stays. Answers whether the object changed.
+    pub fn show(&mut self, conn: StoreConnId, root: &str, obj: &str) -> bool {
+        if self.conn == conn && self.root == root && self.obj == obj {
+            return false;
+        }
+        self.conn = conn;
+        self.root = root.to_string();
+        self.obj = obj.to_string();
+        self.meta = None;
+        self.body = PreviewBody::None;
+        self.requested = false;
+        true
+    }
+
+    pub fn is_of(&self, conn: StoreConnId, at: &ObjRef) -> bool {
+        self.conn == conn && self.root == at.root && self.obj == at.key
+    }
+
+    /// The object as a reference.
+    pub fn at(&self) -> ObjRef {
+        ObjRef::new(self.root.clone(), self.obj.clone())
+    }
+
+    /// What the preview shows of its object, from its name and the facts so far.
+    pub fn kind(&self) -> PreviewKind {
+        let content_type = match &self.meta {
+            Some(Ok(meta)) => meta.content_type.as_deref(),
+            _ => None,
+        };
+        preview_kind(prefix_name(&self.obj), content_type)
+    }
+
+    /// Take the facts. Answers the read to send, if any, and marks the body as loading.
+    pub fn accept_meta(&mut self, result: Result<ObjMeta, StoreFailure>) -> Option<Option<u64>> {
+        let size = result.as_ref().ok().map(|meta| meta.size);
+        self.meta = Some(result);
+        let read = preview_read(self.kind(), size?)?;
+        if size == Some(0) {
+            self.body = match self.kind() {
+                PreviewKind::Text => PreviewBody::Text {
+                    text: String::new(),
+                    truncated: false,
+                },
+                _ => PreviewBody::None,
+            };
+            return None;
+        }
+        self.body = PreviewBody::Loading;
+        Some(read)
+    }
+
+    /// Take the bytes a read answered.
+    pub fn accept_head(&mut self, result: Result<(Vec<u8>, bool), StoreFailure>) {
+        self.body = match result {
+            Ok((bytes, truncated)) => PreviewBody::from_head(self.kind(), bytes, truncated),
+            Err(failure) => PreviewBody::Failed(failure),
+        };
+    }
+}
+
 /// The prefix one level up: `a/b/` → `a/`, `a/` → empty.
 pub fn parent_prefix(prefix: &str) -> String {
     let trimmed = prefix.trim_end_matches('/');
@@ -656,8 +941,12 @@ pub struct StoreState {
     pub counter: u64,
     /// The explorer's last failed act, said under its header.
     pub notice: Option<StoreFailure>,
-    /// The listing tab the file picker is up for (Upload or Download).
+    /// The listing tab (or the preview) the file picker is up for (Upload or Download).
     pub picking: Option<String>,
+    /// The preview panel, while it is open.
+    pub preview: Option<StorePreview>,
+    /// The user closed the preview: a selection does not open it again until Preview is pressed.
+    pub preview_off: bool,
 }
 
 impl StoreState {
@@ -729,6 +1018,22 @@ impl StoreState {
         {
             tab.requested = false;
         }
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|preview| removed.contains(&preview.conn))
+        {
+            self.preview = None;
+        }
+        if let Some(preview) = self
+            .preview
+            .as_mut()
+            .filter(|preview| gone.contains(&preview.conn))
+        {
+            preview.meta = None;
+            preview.body = PreviewBody::None;
+            preview.requested = false;
+        }
         removed
     }
 
@@ -740,9 +1045,47 @@ impl StoreState {
         self.listings.iter_mut().find(|tab| tab.key == key)
     }
 
-    /// Whether a listing tab of this key is open — what keeps its panel drawn.
+    /// Whether a listing tab or the preview of this key is open — what keeps its panel drawn.
     pub fn holds_tab(&self, key: &str) -> bool {
-        self.listing(key).is_some()
+        self.listing(key).is_some() || self.preview.as_ref().is_some_and(|p| p.key == key)
+    }
+
+    /// The preview, when its panel has this key.
+    pub fn preview_of(&self, key: &str) -> Option<&StorePreview> {
+        self.preview.as_ref().filter(|preview| preview.key == key)
+    }
+
+    /// The objects an act of the tab or the preview with this key is about: a listing's selected
+    /// objects, or the preview's object.
+    pub fn objects_of(&self, key: &str) -> Option<(StoreConnId, Vec<ObjRef>)> {
+        if let Some(tab) = self.listing(key) {
+            return Some((tab.conn, tab.selected_objects()));
+        }
+        self.preview_of(key)
+            .map(|preview| (preview.conn, vec![preview.at()]))
+    }
+
+    /// The objects a drag from a listing row carries: the selected objects when the row is one of
+    /// them, else the row alone. A folder row carries nothing.
+    pub fn drag_objects(&self, key: &str, row: &str) -> Vec<String> {
+        let Some(tab) = self.listing(key) else {
+            return Vec::new();
+        };
+        if !tab
+            .entries
+            .iter()
+            .any(|e| e.key == row && e.kind != EntryKind::Dir)
+        {
+            return Vec::new();
+        }
+        if tab.selected.contains(row) {
+            return tab
+                .selected_objects()
+                .into_iter()
+                .map(|at| at.key)
+                .collect();
+        }
+        vec![row.to_string()]
     }
 
     /// The tab already showing a location: one opened there, or one that walked there.
@@ -813,6 +1156,138 @@ mod tests {
             Some((conn, "assets".to_string(), "img/a:b/".to_string()))
         );
         assert_eq!(store_listing_from_key("db:x"), None);
+    }
+
+    #[test]
+    fn a_preview_key_round_trips_and_its_object_key_may_hold_a_colon() {
+        let conn = StoreConnId::generate();
+        let key = store_preview_key(conn, "assets", "logs/12:00.log");
+        assert_eq!(
+            store_preview_from_key(&key),
+            Some((conn, "assets".to_string(), "logs/12:00.log".to_string()))
+        );
+        assert_eq!(store_key_conn(&key), Some(conn));
+        assert_eq!(
+            store_preview_from_key(&store_listing_key(conn, "a", "")),
+            None
+        );
+        assert_eq!(
+            store_key_conn(&store_listing_key(conn, "a", "b/")),
+            Some(conn)
+        );
+    }
+
+    #[test]
+    fn the_preview_kind_comes_from_the_name_or_the_content_type() {
+        use gpui::ImageFormat;
+        assert_eq!(preview_kind("a/b.JSON", None), PreviewKind::Text);
+        assert_eq!(preview_kind("data.csv", None), PreviewKind::Text);
+        assert_eq!(
+            preview_kind("noext", Some("text/plain; charset=utf-8")),
+            PreviewKind::Text
+        );
+        assert_eq!(
+            preview_kind("blob", Some("application/json")),
+            PreviewKind::Text
+        );
+        assert_eq!(
+            preview_kind("p.png", None),
+            PreviewKind::Image(ImageFormat::Png)
+        );
+        assert_eq!(
+            preview_kind("photo", Some("image/jpeg")),
+            PreviewKind::Image(ImageFormat::Jpeg)
+        );
+        assert_eq!(
+            preview_kind("a.bin", Some("application/octet-stream")),
+            PreviewKind::Other
+        );
+    }
+
+    #[test]
+    fn the_preview_reads_the_head_of_text_and_only_small_images() {
+        let png = PreviewKind::Image(gpui::ImageFormat::Png);
+        assert_eq!(preview_read(PreviewKind::Text, 10), Some(None));
+        assert_eq!(
+            preview_read(PreviewKind::Text, TEXT_HEAD + 1),
+            Some(Some(TEXT_HEAD))
+        );
+        assert_eq!(preview_read(png, IMAGE_MAX), Some(None));
+        assert_eq!(preview_read(png, IMAGE_MAX + 1), None);
+        assert_eq!(preview_read(PreviewKind::Other, 10), None);
+    }
+
+    #[test]
+    fn a_preview_takes_facts_then_bytes_and_a_new_object_starts_over() {
+        let conn = StoreConnId::generate();
+        let mut preview = StorePreview::new(conn, "b", "a.txt");
+        let key = preview.key.clone();
+        let read = preview.accept_meta(Ok(ObjMeta {
+            size: 5,
+            ..ObjMeta::default()
+        }));
+        assert_eq!(read, Some(None));
+        assert!(matches!(preview.body, PreviewBody::Loading));
+        preview.accept_head(Ok((b"hello".to_vec(), false)));
+        assert!(matches!(&preview.body, PreviewBody::Text { text, .. } if text == "hello"));
+        // Binary bytes do not show as text.
+        preview.accept_head(Ok((vec![0, 1, 2], false)));
+        assert!(matches!(preview.body, PreviewBody::Binary));
+
+        assert!(preview.show(conn, "b", "c.bin"));
+        assert_eq!(preview.key, key, "the panel keeps its key");
+        assert!(preview.meta.is_none() && !preview.requested);
+        assert!(!preview.show(conn, "b", "c.bin"));
+        let read = preview.accept_meta(Ok(ObjMeta {
+            size: 5,
+            ..ObjMeta::default()
+        }));
+        assert_eq!(read, None, "an unknown type shows metadata only");
+        assert!(matches!(preview.body, PreviewBody::None));
+    }
+
+    #[test]
+    fn the_preview_is_a_held_tab_and_names_its_object_for_open_and_download() {
+        let conn = StoreConnId::generate();
+        let mut store = StoreState::default();
+        let preview = StorePreview::new(conn, "b", "x/y.txt");
+        let key = preview.key.clone();
+        assert!(!store.holds_tab(&key));
+        store.preview = Some(preview);
+        assert!(store.holds_tab(&key));
+        assert_eq!(
+            store.objects_of(&key),
+            Some((conn, vec![ObjRef::new("b", "x/y.txt")]))
+        );
+        assert_eq!(store.objects_of("store:nothing"), None);
+    }
+
+    #[test]
+    fn a_drag_carries_the_selection_when_the_row_is_in_it() {
+        let conn = StoreConnId::generate();
+        let mut store = StoreState::default();
+        let mut tab = StoreListingTab::new(conn, "b", "");
+        let entry = |key: &str, kind| Entry {
+            name: key.to_string(),
+            key: key.to_string(),
+            kind,
+            size: None,
+            modified: None,
+        };
+        tab.entries = vec![
+            entry("d/", EntryKind::Dir),
+            entry("a.txt", EntryKind::Object),
+            entry("b.txt", EntryKind::Object),
+            entry("c.txt", EntryKind::Object),
+        ];
+        tab.click("a.txt", false, false);
+        tab.click("b.txt", true, false);
+        tab.click("d/", true, false);
+        let key = tab.key.clone();
+        store.listings.push(tab);
+        assert_eq!(store.drag_objects(&key, "a.txt"), ["a.txt", "b.txt"]);
+        assert_eq!(store.drag_objects(&key, "c.txt"), ["c.txt"]);
+        assert!(store.drag_objects(&key, "d/").is_empty());
     }
 
     #[test]

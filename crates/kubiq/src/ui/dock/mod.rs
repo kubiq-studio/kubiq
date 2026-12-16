@@ -459,6 +459,7 @@ impl WorkbenchPanel {
             PanelKind::DbDocs(key) => db::docs::tab(app, key, cx),
             PanelKind::DbJobs => db::jobs::tab(app, cx),
             PanelKind::StoreListing(key) => crate::ui::store::listing::tab(app, key, cx),
+            PanelKind::StorePreview(key) => crate::ui::store::preview::tab(app, key, cx),
             PanelKind::Browser(key) => browser::tab(app, key, cx),
             // One slot, two things in it: the tab says which, the way a file's tab says what it is
             // looking at.
@@ -745,7 +746,9 @@ impl BasePanel for WorkbenchPanel {
                 | PanelKind::DbAdmin(_)
                 | PanelKind::DbPlan(_)
                 | PanelKind::DbDocs(_) => app.closed_db_panel(&kind, cx),
-                PanelKind::StoreListing(_) => app.closed_store_panel(&kind, cx),
+                PanelKind::StoreListing(_) | PanelKind::StorePreview(_) => {
+                    app.closed_store_panel(&kind, cx)
+                }
                 PanelKind::Browser(_) => app.closed_browser_panel(&kind, cx),
                 PanelKind::Extension(_) => app.closed_ext_panel(&kind, cx),
                 PanelKind::Chat(id) => {
@@ -903,6 +906,7 @@ fn body(
         PanelKind::DbDocs(key) => db::docs::render(app, key, window, cx),
         PanelKind::DbJobs => db::jobs::render(app, window, cx),
         PanelKind::StoreListing(key) => crate::ui::store::listing::render(app, key, window, cx),
+        PanelKind::StorePreview(key) => crate::ui::store::preview::render(app, key, cx),
         PanelKind::Browser(key) => browser::render(app, key, window, cx),
         PanelKind::Task => board::panel(app, window, cx),
         PanelKind::Board(_) => drop_target(centre(app, window, cx), cx),
@@ -1763,6 +1767,12 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
             return None;
         };
         return key_from_payload(payload).map(PanelKind::StoreListing);
+    }
+    if name == PanelKind::STORE_PREVIEW {
+        let PanelInfo::Panel(payload) = &state.info else {
+            return None;
+        };
+        return key_from_payload(payload).map(PanelKind::StorePreview);
     }
     if name == PanelKind::BROWSER {
         let PanelInfo::Panel(payload) = &state.info else {

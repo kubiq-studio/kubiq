@@ -5,7 +5,7 @@ use kubiq::state::dock::{PanelKind, Region};
 use kubiq::state::store::form::{FormText, StoreConnForm, provider_is};
 use kubiq::state::store::{
     AfterTransfer, StoreListingTab, StoreState, Transfer, TransferState, store_listing_from_key,
-    store_listing_key,
+    store_listing_key, store_preview_key,
 };
 use kubiq_proto::connectors::ProviderId;
 use kubiq_proto::ids::{SshProfileId, StoreConnId, StoreTransferId};
@@ -118,6 +118,20 @@ fn a_listing_key_round_trips_and_the_panel_rebuilds_from_its_payload_only() {
     assert_eq!(kind.store_key(), Some(key.as_str()));
     assert_eq!(PanelKind::from_name(kind.name()), None);
     assert!(kind.closable());
+}
+
+#[test]
+fn the_preview_is_a_free_bottom_panel_that_rebuilds_from_its_payload_only() {
+    let conn = StoreConnId::generate();
+    let key = store_preview_key(conn, "bucket", "a:b.txt");
+    let kind = PanelKind::StorePreview(key.clone());
+    assert_eq!(kind.name(), "kubiq.store.preview");
+    assert_eq!(kind.name(), PanelKind::STORE_PREVIEW);
+    assert_eq!(kind.home(), Region::Bottom);
+    assert!(kind.class().allows(Region::Bottom) && kind.class().allows(Region::Right));
+    assert_eq!(kind.store_key(), Some(key.as_str()));
+    assert_eq!(PanelKind::from_name(kind.name()), None);
+    assert!(kind.closable() && kind.is_mode_owned() && kind.is_lens_governed());
 }
 
 #[test]

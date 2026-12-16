@@ -57,6 +57,24 @@ pub struct StoreConnection {
     /// The host refuses `put`, `delete`, `copy` and `mkdir` before the driver hears of them.
     #[serde(default)]
     pub read_only: bool,
+    /// What the `kubiq-store-read` and `kubiq-store-write` servers may do with it. This machine's
+    /// choice: kept in `data-local.toml`, never in the shared file.
+    #[serde(default)]
+    pub agent: StoreAgentAccess,
+}
+
+/// What an agent may do with an object-store connection, through the MCP servers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoreAgentAccess {
+    /// Invisible to agents.
+    #[default]
+    None,
+    /// List, stat, read and download.
+    Ro,
+    /// Also upload, delete, copy, mkdir and presign, each change confirmed by the user. Never on a
+    /// read-only connection.
+    Rw,
 }
 
 /// Whether the host holds the sealed secret parts of a connection.
@@ -136,6 +154,21 @@ pub enum StoreOutcome {
     Url(String),
 }
 
+/// The first bytes of an object, for a preview: the answer to
+/// [`crate::messages::Message::StoreRead`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreHead {
+    /// The bytes read. `serde_bytes`: one `bin`, not one integer for each byte.
+    #[serde(with = "serde_bytes")]
+    pub bytes: Vec<u8>,
+    /// The object has more bytes than these.
+    pub truncated: bool,
+}
+
+/// The most bytes one [`crate::messages::Message::StoreRead`] answers. A larger read stops with a
+/// failure.
+pub const READ_MAX: u64 = 8 * 1024 * 1024;
+
 /// Why an act did not happen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -212,6 +245,7 @@ mod tests {
             auth: "keys".into(),
             cred: CredentialRef::Sealed,
             read_only: true,
+            agent: StoreAgentAccess::Ro,
         }
     }
 
@@ -306,6 +340,21 @@ mod tests {
             Message::StoreCancel {
                 project_id,
                 transfer,
+            },
+            Message::StoreRead {
+                project_id,
+                conn: id,
+                at: at.clone(),
+                len: Some(4096),
+            },
+            Message::StoreReadDone {
+                project_id,
+                conn: id,
+                at: at.clone(),
+                result: Ok(StoreHead {
+                    bytes: b"hello".to_vec(),
+                    truncated: true,
+                }),
             },
             Message::StoreDriversListed {
                 project_id,

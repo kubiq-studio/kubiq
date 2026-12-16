@@ -22,8 +22,8 @@ use kubiq_proto::bus::Mailbox;
 use kubiq_proto::ids::{ProjectId, StoreConnId, StoreTransferId};
 use kubiq_proto::messages::Message;
 use kubiq_proto::store::{
-    ObjRef, StoreConnection, StoreDest, StoreErrorKind, StoreFailure, StoreOp, StoreOutcome,
-    TEMP_DIR,
+    ObjRef, READ_MAX, StoreConnection, StoreDest, StoreErrorKind, StoreFailure, StoreHead, StoreOp,
+    StoreOutcome, TEMP_DIR,
 };
 use kubiq_store::{ObjectStore, PutMeta, StoreError};
 
@@ -103,6 +103,30 @@ pub enum Job {
         at: ObjRef,
         ttl_secs: u64,
     },
+    /// The first `len` bytes of an object, or all of it, into memory for a preview.
+    Read {
+        at: ObjRef,
+        len: Option<u64>,
+    },
+}
+
+/// A memory sink that refuses to grow past [`READ_MAX`] bytes.
+struct Capped(Vec<u8>);
+
+impl Write for Capped {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.0.len() as u64 + buf.len() as u64 > READ_MAX {
+            return Err(io::Error::other(format!(
+                "Read too large: more than {READ_MAX} bytes"
+            )));
+        }
+        self.0.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -444,7 +468,37 @@ impl Worker {
                     });
                 done(StoreOp::Presign { at }, result);
             }
+            Job::Read { at, len } => {
+                let result = self.read_head(&at, len);
+                reply.send(Message::StoreReadDone {
+                    project_id,
+                    conn,
+                    at,
+                    result,
+                });
+            }
         }
+    }
+
+    /// The first `len` bytes of `at`, or all of it, held in memory. More than
+    /// [`READ_MAX`] bytes fail.
+    fn read_head(&mut self, at: &ObjRef, len: Option<u64>) -> Result<StoreHead, StoreFailure> {
+        if len.is_some_and(|len| len > READ_MAX) {
+            return Err(StoreFailure::new(
+                StoreErrorKind::Unsupported,
+                format!("Read too large: more than {READ_MAX} bytes"),
+            ));
+        }
+        let range = len.map(|len| 0..len);
+        let bytes = self.with_store(|s| {
+            let mut sink = Capped(Vec::new());
+            s.read(at, range.clone(), &mut sink)?;
+            Ok(sink.0)
+        })?;
+        Ok(StoreHead {
+            truncated: len.is_some_and(|len| bytes.len() as u64 >= len),
+            bytes,
+        })
     }
 
     fn flag(&self, transfer: StoreTransferId) -> Arc<AtomicBool> {

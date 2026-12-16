@@ -13,7 +13,7 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div,
 
 use kubiq_proto::connectors::Connection;
 use kubiq_proto::settings::SshProfile;
-use kubiq_proto::store::{AuthKind, DriverSpec, FieldKind, SecretState};
+use kubiq_proto::store::{AuthKind, DriverSpec, FieldKind, SecretState, StoreAgentAccess};
 
 use crate::app::AppState;
 use crate::state::store::form::{StoreConnForm, StoreFormInputs, provider_is};
@@ -81,7 +81,8 @@ pub fn page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
     }
     body.push(form_group(
         "Access",
-        vec![hint_row(
+        vec![
+            hint_row(
             "store-form-readonly-hint",
             "Access",
             "A read-only connection refuses upload, delete, copy and new folder before the driver \
@@ -99,7 +100,9 @@ pub fn page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
                     }),
                 ))
                 .into_any_element(),
-        )],
+            ),
+            agents_row(form, cx),
+        ],
     ));
 
     let mut test = vec![
@@ -174,6 +177,57 @@ pub fn page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
         banner,
         body,
         footer,
+    )
+}
+
+/// What agents may do with the connection through the `kubiq-store-*` servers. Read-write is not
+/// offered on a read-only connection: the pick is refused and the tip says why.
+fn agents_row(form: &StoreConnForm, cx: &mut Context<AppState>) -> AnyElement {
+    let levels = [
+        ("None", StoreAgentAccess::None),
+        ("Read-only", StoreAgentAccess::Ro),
+        ("Read-write", StoreAgentAccess::Rw),
+    ];
+    let rw_tip = form
+        .read_only
+        .then_some("Not available on a read-only connection.");
+    let options: Vec<(&str, Option<&str>)> = levels
+        .iter()
+        .map(|(label, access)| (*label, rw_tip.filter(|_| *access == StoreAgentAccess::Rw)))
+        .collect();
+    let selected = levels
+        .iter()
+        .position(|(_, access)| *access == form.agent_access())
+        .unwrap_or(0);
+    let view = cx.entity();
+    hint_row(
+        "store-form-agent-access-hint",
+        "Agents",
+        "What an agent may do with this connection through the storage MCP servers. Every \
+         upload, delete and copy waits for your Apply. Read-write needs a connection that is not \
+         read-only.",
+        div()
+            .flex_none()
+            .w(px(CONTROL_WIDTH))
+            .child(choice_group(
+                "store-form-agent-access",
+                &options,
+                selected,
+                true,
+                move |ix, _, cx| {
+                    let Some((_, access)) = levels.get(ix).copied() else {
+                        return;
+                    };
+                    view.update(cx, |this, cx| {
+                        this.edit_store_form(cx, |form| {
+                            if access != StoreAgentAccess::Rw || !form.read_only {
+                                form.agent = access;
+                            }
+                        })
+                    });
+                },
+            ))
+            .into_any_element(),
     )
 }
 

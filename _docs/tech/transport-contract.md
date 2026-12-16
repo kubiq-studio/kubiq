@@ -1650,7 +1650,8 @@ host on the first save, and `StoreTransferId`, minted by the interface for one g
 | `StorePut` | UI → host | `project_id`, `conn`, a project-relative `src`, the target, `transfer` | `StoreTransfer`, then `StoreDone` |
 | `StoreDelete`, `StoreCopy`, `StoreMkdir`, `StorePresign` | UI → host | `project_id`, `conn`, the objects | `StoreDone` |
 | `StoreCancel` | UI → host | `project_id`, `transfer` | nothing: the transfer's `StoreDone` says `Cancelled` |
-| `StoreDriversListed`, `StoreConnectionsListed`, `StoreTested`, `StoreRootsListed`, `StoreListed`, `StoreStated`, `StoreTransfer`, `StoreDone` | host → UI | the answers above, each with a `Result<_, StoreFailure>` where it can fail | — |
+| `StoreRead` | UI → host | `project_id`, `conn`, an `ObjRef`, `len: Option<u64>` (the first `len` bytes, `None` for all) | `StoreReadDone` with a `StoreHead` (`bytes`, `truncated`). No file is written. More than `READ_MAX` (8 MiB) fails |
+| `StoreDriversListed`, `StoreConnectionsListed`, `StoreTested`, `StoreRootsListed`, `StoreListed`, `StoreStated`, `StoreReadDone`, `StoreTransfer`, `StoreDone` | host → UI | the answers above, each with a `Result<_, StoreFailure>` where it can fail | — |
 
 **A connection holds a reference, never material.** A `StoreConnection` names its driver by id
 (`kubiq.s3`, `kubiq.azure-blob`, `kubiq.sftp`, or an edition's), a `params` map of the form's
@@ -3566,7 +3567,7 @@ is unique per provider, and every consumer takes a connection id rather than a p
 |---|---|---|---|
 | `ListConnections` | UI → host | — | `Connections` |
 | `Connections` | host → UI | `connections`, `bundled` | — |
-| `BeginConnect` | UI → host | `connect_id`, `provider`, `instance?`, `label`, `auth`, `client_id?`, `oauth_app?` | `ConnectPending`, then `ConnectCaptured` or `ConnectFailed` |
+| `BeginConnect` | UI → host | `connect_id`, `provider`, `instance?`, `label`, `auth`, `client_id?`, `oauth_app?`, `via?` (the Entra connection for `auth: entra`) | `ConnectPending`, then `ConnectCaptured` or `ConnectFailed` |
 | `ConnectPending` | host → UI | `connect_id`, `stage` | — |
 | `ConnectCaptured` | host → UI | `connect_id`, `connection` | `Connections` follows |
 | `ConnectFailed` | host → UI | `connect_id`, `error` | — |

@@ -808,13 +808,20 @@ mod lens {
         }
     }
 
-    /// The object stores: their explorer section and the listing tabs.
+    /// The object stores: their explorer section, the listing tabs and the preview. The project
+    /// files are there too, so a file drags onto a listing (an upload) and an object drags onto a
+    /// project folder (a download).
     pub fn storage() -> LensSpec {
         LensSpec {
-            admits: |kind| matches!(kind, PanelKind::Explorer | PanelKind::StoreListing(_)),
-            roots: &[RootKind::Storage],
+            admits: |kind| {
+                matches!(
+                    kind,
+                    PanelKind::Explorer | PanelKind::StoreListing(_) | PanelKind::StorePreview(_)
+                )
+            },
+            roots: &[RootKind::Files, RootKind::Storage],
             home_for: &[],
-            leaves: |_, _, _| false,
+            leaves: crate::ext::rail::every_leaf,
         }
     }
 

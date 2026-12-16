@@ -400,6 +400,7 @@ mod tests {
             account: label.into(),
             client_id: None,
             oauth_app: None,
+            via: None,
         }
     }
 

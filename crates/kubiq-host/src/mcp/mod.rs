@@ -47,6 +47,10 @@
 //!   through [`crate::db::agent::AgentDb`] and answering in TOON — each call on a thread of its own,
 //!   at most eight at once, like the other threaded calls (`D202`)
 //!
+//! - `store`: the `kubiq-store-read` / `kubiq-store-write` pair, reaching a project's object stores
+//!   through [`crate::data::agent::AgentData`] as a `ServiceReach`, TOON answers, destructive
+//!   changes confirmed (`D262`)
+//!
 //! - `testing`: the `kubiq-tests` server, a project's tests through [`crate::tests::Tests`] —
 //!   the configuration, the tree, runs and their failures — answered on the call's own thread
 //!
@@ -103,6 +107,8 @@ pub mod server;
 pub mod sign_in;
 #[cfg(feature = "db")]
 pub mod sql;
+#[cfg(feature = "data")]
+pub mod store;
 mod tasks;
 mod testing;
 mod tools;

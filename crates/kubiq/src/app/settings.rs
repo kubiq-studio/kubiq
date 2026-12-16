@@ -2249,6 +2249,8 @@ impl AppState {
             instance: None,
             app: ConnectApp::Instance,
             app_open: false,
+            via: None,
+            via_open: false,
             step: ConnectStep::Choosing {
                 provider: None,
                 auth: None,
@@ -2267,6 +2269,7 @@ impl AppState {
             connect.provider = provider;
             connect.app = app;
             connect.app_open = false;
+            connect.via_open = false;
             connect.step = ConnectStep::Choosing {
                 provider: Some(provider),
                 auth: None,
@@ -2315,15 +2318,52 @@ impl AppState {
     }
 
     pub fn pick_connect_auth(&mut self, auth: AuthKind, cx: &mut Context<Self>) {
+        // The first Entra connection is the likely one, so it is picked for the user.
+        let first_entra = self
+            .workbench
+            .settings
+            .host
+            .connections
+            .iter()
+            .find(|held| held.provider == ProviderId::Entra)
+            .map(|held| held.id);
         if let Some(connect) = &mut self.workbench.settings.connect
             && let ConnectStep::Choosing { provider, .. } = connect.step
         {
+            if auth == AuthKind::Entra && connect.via.is_none() {
+                connect.via = first_entra;
+            }
             connect.step = ConnectStep::Choosing {
                 provider,
                 auth: Some(auth),
             };
         }
         cx.notify();
+    }
+
+    /// The Entra connection that signs an Azure DevOps connection in ([`AuthKind::Entra`]).
+    pub fn pick_connect_via(&mut self, via: ConnectionId, cx: &mut Context<Self>) {
+        if let Some(connect) = &mut self.workbench.settings.connect {
+            connect.via = Some(via);
+            connect.via_open = false;
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_connect_via_picker(&mut self, cx: &mut Context<Self>) {
+        if let Some(connect) = &mut self.workbench.settings.connect {
+            connect.via_open = !connect.via_open;
+        }
+        cx.notify();
+    }
+
+    /// "New Entra connection…" in the Entra connection picker: the same page, on the Entra
+    /// provider. The user comes back for the Azure DevOps connection when it exists.
+    pub fn connect_new_entra(&mut self, cx: &mut Context<Self>) {
+        if let Some(connect) = &mut self.workbench.settings.connect {
+            connect.via = None;
+        }
+        self.pick_connect_provider(ProviderId::Entra, cx);
     }
 
     /// Send `BeginConnect`. The three fields are read here rather than mirrored per keystroke,
@@ -2375,6 +2415,28 @@ impl AppState {
         if label.is_empty() {
             return;
         }
+        // Another connection signs this one in: no instance and no application of its own.
+        if auth == AuthKind::Entra {
+            let Some(via) = connect.via else {
+                return;
+            };
+            connect.label = label.clone();
+            connect.provider = provider;
+            connect.instance = None;
+            connect.step = ConnectStep::Starting;
+            self.bus.send(Message::BeginConnect {
+                connect_id: connect.connect_id,
+                provider,
+                instance: None,
+                label,
+                auth,
+                client_id: None,
+                oauth_app: None,
+                via: Some(via),
+            });
+            cx.notify();
+            return;
+        }
         // A tenant is not where a registration lives: it is typed for every application.
         let tenanted = provider.instance_need() == kubiq_proto::connectors::InstanceNeed::Tenant;
         let (instance, client_id, oauth_app) = match &registration {
@@ -2406,6 +2468,7 @@ impl AppState {
             auth,
             client_id,
             oauth_app,
+            via: None,
         });
         cx.notify();
     }

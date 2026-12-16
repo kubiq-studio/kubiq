@@ -31,6 +31,7 @@ fn every_kind() -> Vec<PanelKind> {
         PanelKind::DbItem("db:01J0::main:person".to_string()),
         PanelKind::DbSql("dbsql:01J0".to_string()),
         PanelKind::StoreListing("store:01J0:bucket:logs/".to_string()),
+        PanelKind::StorePreview("storeobj:01J0:bucket:logs/a.log".to_string()),
         PanelKind::DbDocs("dbdoc:01J0:shop:orders".to_string()),
         PanelKind::Task,
         PanelKind::AgentsExplorer,
@@ -292,6 +293,7 @@ fn every_name_but_a_terminal_a_file_and_a_chat_rebuilds() {
             | PanelKind::DbItem(_)
             | PanelKind::DbSql(_)
             | PanelKind::StoreListing(_)
+            | PanelKind::StorePreview(_)
             | PanelKind::DbDocs(_)
             | PanelKind::Chat(_) => {
                 assert_eq!(PanelKind::from_name(kind.name()), None, "{kind:?}")
@@ -554,6 +556,7 @@ fn a_mode_s_own_panels_say_so() {
                 | PanelKind::DbItem(_)
                 | PanelKind::DbSql(_)
                 | PanelKind::StoreListing(_)
+                | PanelKind::StorePreview(_)
                 | PanelKind::DbDocs(_)
                 | PanelKind::Task
                 | PanelKind::AgentsExplorer

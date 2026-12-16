@@ -17,7 +17,7 @@ use kubiq_proto::connectors::{
     AuthKind, CertReason, Connection, InstanceNeed, OAUTH_REDIRECT, OauthApp, ProviderId,
     TrustedCert, origin,
 };
-use kubiq_proto::ids::{PaneId, ProjectId};
+use kubiq_proto::ids::{ConnectionId, PaneId, ProjectId};
 use kubiq_proto::messages::{
     AccountInfo, AcpRegistryStatus, CliShortcutAction, LoginStatus, ShellIntegrationAction,
 };
@@ -32,9 +32,9 @@ use crate::ext::settings::{
 use crate::ext::{Registry, SlotId, ids};
 use crate::state::Layer;
 use crate::state::settings::{
-    AiProviderForm, AssistInfo, CliShortcut, ConnectApp, ConnectStep, LoginStep, MarkdownOpen,
-    SettingsSection, SshMethod, TabClose, ToolEditScope, connect_error_note, describe_status,
-    drone_uptime, drone_version_skew, magnitude,
+    AiProviderForm, AssistInfo, CliShortcut, ConnectApp, ConnectState, ConnectStep, LoginStep,
+    MarkdownOpen, SettingsSection, SshMethod, TabClose, ToolEditScope, connect_error_note,
+    describe_status, drone_uptime, drone_version_skew, magnitude,
 };
 use crate::state::settings::{ConnectorTab, FIELD_AGENT_HOME, FIELD_GRANT_PATH, HarnessTab};
 use crate::theme;
@@ -4213,7 +4213,61 @@ fn auth_label(kind: AuthKind) -> &'static str {
         AuthKind::Oauth => "Open a browser",
         AuthKind::Probe => "Check",
         AuthKind::Cli => "Use the signed-in CLI",
+        AuthKind::Entra => "Microsoft Entra connection",
     }
+}
+
+/// The Entra connection that signs an Azure DevOps connection in, picked from the ones that exist.
+/// The last item, "New Entra connection…", turns the page to the Entra provider.
+fn entra_picker(
+    app: &AppState,
+    picked: Option<ConnectionId>,
+    open: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let view = cx.entity();
+    let entras: Vec<(ConnectionId, String)> = app
+        .workbench
+        .settings
+        .host
+        .connections
+        .iter()
+        .filter(|held| held.provider == ProviderId::Entra)
+        .map(|held| (held.id, format!("{} \u{b7} {}", held.label, held.account)))
+        .collect();
+    let selected = entras.iter().position(|(id, _)| Some(*id) == picked);
+    let label = selected
+        .and_then(|index| entras.get(index).map(|(_, name)| name.clone()))
+        .unwrap_or_else(|| "Pick an Entra connection".to_string());
+    let mut items: Vec<String> = entras.iter().map(|(_, name)| name.clone()).collect();
+    items.push("New Entra connection\u{2026}".to_string());
+    let ids: Vec<ConnectionId> = entras.iter().map(|(id, _)| *id).collect();
+    let mut picker = Picker::new("app-settings-connect-via", label)
+        .items(items)
+        .open(open)
+        .above_modal()
+        .on_toggle(crate::ui::handler(&view, |this, _, cx| {
+            this.toggle_connect_via_picker(cx)
+        }))
+        .on_pick({
+            let view = view.clone();
+            move |index, _, cx| match ids.get(index).copied() {
+                Some(id) => view.update(cx, |this, cx| this.pick_connect_via(id, cx)),
+                None => view.update(cx, |this, cx| this.connect_new_entra(cx)),
+            }
+        })
+        .on_dismiss(crate::ui::handler(&view, |this, _, cx| {
+            this.toggle_connect_via_picker(cx)
+        }));
+    if let Some(index) = selected {
+        picker = picker.selected(index);
+    }
+    labelled(
+        "Entra connection",
+        "The Microsoft Entra connection that signs in to Azure DevOps. Kubiq asks it for a token \
+         at each use and stores none for this connection.",
+        picker.into_any_element(),
+    )
 }
 
 /// The device flow: a code to type somewhere else. Drawn large and monospaced because it is
@@ -6354,10 +6408,37 @@ fn connection_row(
                 .iter()
                 .any(|cert| cert.origin == at)
         });
-    let where_it_lives = connection
-        .instance
-        .clone()
-        .unwrap_or_else(|| "cloud".to_string());
+    let connections = &app.workbench.settings.host.connections;
+    // An Azure DevOps connection signed in through an Entra connection names it, or says it is gone.
+    let via = (connection.auth == AuthKind::Entra).then(|| {
+        connection.via.and_then(|via| {
+            connections
+                .iter()
+                .find(|held| held.id == via && held.provider == ProviderId::Entra)
+        })
+    });
+    let where_it_lives = match via {
+        Some(Some(entra)) => format!("through {}", entra.label),
+        Some(None) => "through a deleted Entra connection".to_string(),
+        None => connection
+            .instance
+            .clone()
+            .unwrap_or_else(|| "cloud".to_string()),
+    };
+    let dependants = connections
+        .iter()
+        .filter(|held| held.auth == AuthKind::Entra && held.via == Some(id))
+        .count();
+    let disconnect_question = match dependants {
+        0 => "Disconnect? Its stored token is deleted.".to_string(),
+        1 => "Disconnect? Its stored token is deleted. 1 Azure DevOps connection signs in \
+              through it and stops working."
+            .to_string(),
+        many => format!(
+            "Disconnect? Its stored token is deleted. {many} Azure DevOps connections sign in \
+             through it and stop working."
+        ),
+    };
     let key = format!("app-settings-connection-{id}-disconnect");
     let rename_key = connection_rename_key(id);
     let pending = app.workbench.settings.row_confirm.as_deref();
@@ -6399,7 +6480,7 @@ fn connection_row(
     } else if pending == Some(key.as_str()) {
         vec![inline_confirm(
             &key,
-            "Disconnect? Its stored token is deleted.",
+            &disconnect_question,
             "Disconnect",
             "Keep",
             true,
@@ -6447,8 +6528,16 @@ fn connection_row(
             Vec::new()
         },
         actions,
-        status
-            .map(|status| status_line(login_status_kind(status), &describe_status(status, now_ms))),
+        if via == Some(None) {
+            Some(status_line(
+                Status::Error,
+                "Its Entra connection was deleted. Connect this one again.",
+            ))
+        } else {
+            status.map(|status| {
+                status_line(login_status_kind(status), &describe_status(status, now_ms))
+            })
+        },
     )
 }
 
@@ -6712,15 +6801,15 @@ fn connect_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -
         ConnectStep::Choosing { provider, auth } => (
             "Connect",
             vec![choosing_connector(
-                app,
-                *provider,
-                *auth,
-                connect.app,
-                connect.app_open,
-                window,
-                cx,
+                app, *provider, *auth, &connect, window, cx,
             )],
-            connect_footer(app, provider.is_some() && auth.is_some(), cx),
+            connect_footer(
+                app,
+                provider.is_some()
+                    && auth.is_some()
+                    && (*auth != Some(AuthKind::Entra) || connect.via.is_some()),
+                cx,
+            ),
         ),
         ConnectStep::Starting | ConnectStep::Opening => (
             "Connecting",
@@ -6873,16 +6962,18 @@ fn connectors_banner(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyEl
 /// Where the identity lives is the application's fact: picking a registration sets the instance
 /// and the client id together. A typed base URL is still offered, because a pasted token needs no
 /// application and a self-hosted install must stay reachable without one.
-#[allow(clippy::too_many_arguments)]
 fn choosing_connector(
     app: &AppState,
     chosen: Option<ProviderId>,
     auth: Option<AuthKind>,
-    picked_app: ConnectApp,
-    app_open: bool,
+    connect: &ConnectState,
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
+    let picked_app = connect.app;
+    let app_open = connect.app_open;
+    // Another connection signs in: no application and no instance to ask for.
+    let through_entra = auth == Some(AuthKind::Entra);
     let typed = app.connect_instance_input.read(cx).value().to_string();
     let registration = match picked_app {
         ConnectApp::Registration(id) => app
@@ -6923,11 +7014,14 @@ fn choosing_connector(
     )];
 
     if let Some(provider) = chosen {
-        rows.extend(application);
+        if !through_entra {
+            rows.extend(application);
+        }
 
         // A tenant is asked for whichever application signs in: it is not an install.
         let tenanted = provider.instance_need() == InstanceNeed::Tenant;
-        if (picked_app == ConnectApp::Instance || tenanted)
+        if !through_entra
+            && (picked_app == ConnectApp::Instance || tenanted)
             && provider.instance_need() != InstanceNeed::Never
         {
             let about = match provider.instance_need() {
@@ -6978,6 +7072,10 @@ fn choosing_connector(
             },
             pill_row(pills).into_any_element(),
         ));
+
+        if through_entra {
+            rows.push(entra_picker(app, connect.via, connect.via_open, cx));
+        }
 
         if let Some(kind) = auth
             && provider.needs_client_id(kind, self_hosted)

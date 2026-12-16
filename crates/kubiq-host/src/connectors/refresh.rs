@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
-use kubiq_proto::connectors::{AuthKind, Connection, ProviderId};
+use kubiq_proto::connectors::{AZURE_DEVOPS_RESOURCE, AuthKind, Connection, ProviderId};
 use kubiq_proto::ids::ConnectionId;
 use serde_json::Value;
 
@@ -94,6 +94,15 @@ pub fn gate(id: kubiq_proto::ids::ConnectionId) -> String {
 /// asks again. A refreshed token that the store does not take is kept in memory, because the
 /// provider may have rotated the refresh token, and stored at the next use.
 pub fn access_token(settings: &Settings, store: &Store, connection: &Connection) -> Option<String> {
+    if connection.auth == AuthKind::Entra {
+        return match via_token(settings, store, connection) {
+            Ok(token) => Some(token),
+            Err(error) => {
+                tracing::warn!(connection = %connection.id, "no Azure DevOps token from the Entra connection: {error}");
+                None
+            }
+        };
+    }
     let stale = |token: &Token| {
         token.refresh_token.is_some()
             && token
@@ -340,6 +349,19 @@ pub fn token_for(
     };
     cache().put(connection.id, resource, &token, expires_at);
     Ok(token)
+}
+
+/// The Azure DevOps token of a connection made through [`AuthKind::Entra`]: a token for the Azure
+/// DevOps resource from the Entra connection it names. [`TokenError::NotSignedIn`] when that
+/// connection was deleted.
+pub fn via_token(
+    settings: &Settings,
+    store: &Store,
+    connection: &Connection,
+) -> Result<String, TokenError> {
+    let host = settings.host();
+    let entra = super::via(&host, connection).ok_or(TokenError::NotSignedIn)?;
+    token_for(settings, store, entra, AZURE_DEVOPS_RESOURCE)
 }
 
 /// One refresh-token redemption at the tenant's v2 endpoint, for one resource.
@@ -692,6 +714,78 @@ mod tests {
         assert_eq!(cli_tenant(None), None);
         assert_eq!(cli_tenant(Some("common")), None);
         assert_eq!(cli_tenant(Some("contoso.com")), Some("contoso.com"));
+    }
+
+    fn record(provider: ProviderId, auth: AuthKind, via: Option<ConnectionId>) -> Connection {
+        Connection {
+            id: ConnectionId::generate(),
+            provider,
+            label: "work".into(),
+            instance: None,
+            auth,
+            scopes: Vec::new(),
+            account: "me".into(),
+            client_id: None,
+            oauth_app: None,
+            via,
+        }
+    }
+
+    fn reach(connections: Vec<Connection>) -> (Settings, Store) {
+        let settings = Settings::open(Box::new(crate::store::memory::MemorySettingsStore::new()));
+        settings
+            .update_host(|host| host.connections = connections)
+            .unwrap();
+        let store = Store::with_secrets(Box::new(
+            agent_manager::credentials::MemorySecretStore::new(),
+        ));
+        (settings, store)
+    }
+
+    /// An Azure DevOps connection made through an Entra connection answers that connection's
+    /// token for the Azure DevOps resource, on the path every Azure DevOps consumer uses.
+    #[test]
+    fn an_entra_backed_azure_devops_connection_asks_its_entra_connection() {
+        let entra = record(ProviderId::Entra, AuthKind::Oauth, None);
+        let devops = record(ProviderId::AzureDevops, AuthKind::Entra, Some(entra.id));
+        let (settings, store) = reach(vec![entra.clone(), devops.clone()]);
+        let later = super::super::flow::now_ms() / 1000 + 3600;
+        cache().put(entra.id, AZURE_DEVOPS_RESOURCE, "ado-token", later);
+        assert_eq!(
+            access_token(&settings, &store, &devops).as_deref(),
+            Some("ado-token")
+        );
+        assert_eq!(
+            token_for(&settings, &store, &devops, "ignored").as_deref(),
+            Ok("ado-token")
+        );
+        // Its status is the Entra connection's: nothing is stored under its own id.
+        assert_eq!(
+            super::super::status(&settings.host(), &store, &devops, 0),
+            store.status(ProviderId::Entra, entra.id, 0)
+        );
+    }
+
+    #[test]
+    fn a_deleted_entra_connection_leaves_its_azure_devops_connection_signed_out() {
+        let gone = ConnectionId::generate();
+        let devops = record(ProviderId::AzureDevops, AuthKind::Entra, Some(gone));
+        let (settings, store) = reach(vec![devops.clone()]);
+        cache().put(gone, AZURE_DEVOPS_RESOURCE, "stale", i64::MAX);
+        assert_eq!(access_token(&settings, &store, &devops), None);
+        assert_eq!(
+            via_token(&settings, &store, &devops),
+            Err(TokenError::NotSignedIn)
+        );
+        assert_eq!(
+            super::super::status(&settings.host(), &store, &devops, 0),
+            kubiq_proto::messages::LoginStatus::Missing
+        );
+        // A `via` that names a connection at another provider is no Entra connection either.
+        let github = record(ProviderId::Github, AuthKind::Token, None);
+        let wrong = record(ProviderId::AzureDevops, AuthKind::Entra, Some(github.id));
+        let (settings, store) = reach(vec![github, wrong.clone()]);
+        assert_eq!(access_token(&settings, &store, &wrong), None);
     }
 
     #[test]

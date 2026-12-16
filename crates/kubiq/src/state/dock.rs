@@ -237,6 +237,11 @@ pub enum PanelKind {
     /// `store:<conn>:<root>:<prefix>`. A centre tab, several at once. A restored one rebuilds from
     /// the key and lists again, like [`Self::DbItem`].
     StoreListing(String),
+    /// The preview of one object of an object store (`state/store`'s `StorePreview`), named by the
+    /// key it opened with — `storeobj:<conn>:<root>:<key>`. One per window, reused: a new selection
+    /// in a listing changes the object it shows, not its key. A bottom panel. A restored one
+    /// rebuilds from the key and reads its object again.
+    StorePreview(String),
     /// One internal-browser tab, named by its key — `state/browser`'s `browser:<n>`. A centre tab,
     /// several at once, in every rail mode. The key rides a saved layout, which gives the tab its
     /// place back on a mode or project switch. A layout never opens a page: after a restart the
@@ -280,6 +285,7 @@ impl PanelKind {
     pub const DB_ITEM: &'static str = "kubiq.db.item";
     /// The name every storage listing tab answers, on [`Self::DB_ITEM`]'s terms.
     pub const STORE_LISTING: &'static str = "kubiq.store.listing";
+    pub const STORE_PREVIEW: &'static str = "kubiq.store.preview";
     /// What a saved layout from before the object tab named a table tab and an object panel. Each
     /// restores as the object tab of its key (`ui::dock::leaf`): a table on Data, an object on
     /// Structure.
@@ -346,6 +352,7 @@ impl PanelKind {
             | PanelKind::GitHistory
             | PanelKind::GitDiff
             | PanelKind::DbJobs
+            | PanelKind::StorePreview(_)
             | PanelKind::Help => PanelClass::Free,
             PanelKind::Explorer | PanelKind::Task | PanelKind::AgentsExplorer => PanelClass::Edge,
             PanelKind::Centre
@@ -377,7 +384,8 @@ impl PanelKind {
             | PanelKind::Search
             | PanelKind::References
             | PanelKind::TestResults
-            | PanelKind::DbJobs => Region::Bottom,
+            | PanelKind::DbJobs
+            | PanelKind::StorePreview(_) => Region::Bottom,
             PanelKind::Explorer
             | PanelKind::Outline
             | PanelKind::Tests
@@ -462,6 +470,7 @@ impl PanelKind {
             PanelKind::DbDocs(_) => Self::DB_DOCS,
             PanelKind::DbJobs => "kubiq.db.jobs",
             PanelKind::StoreListing(_) => Self::STORE_LISTING,
+            PanelKind::StorePreview(_) => Self::STORE_PREVIEW,
             PanelKind::Browser(_) => Self::BROWSER,
             PanelKind::Board(_) => Self::BOARD,
             PanelKind::Task => "kubiq.task",
@@ -566,11 +575,11 @@ impl PanelKind {
         }
     }
 
-    /// The storage listing tab this panel is, if it is one — its key. Kept out of
-    /// [`Self::db_key`] for that one's reason: it is a lookup into a list this tab is not in.
+    /// The storage listing tab or the storage preview this panel is, if it is one — its key. Kept
+    /// out of [`Self::db_key`] for that one's reason: it is a lookup into a list this tab is not in.
     pub fn store_key(&self) -> Option<&str> {
         match self {
-            PanelKind::StoreListing(key) => Some(key.as_str()),
+            PanelKind::StoreListing(key) | PanelKind::StorePreview(key) => Some(key.as_str()),
             _ => None,
         }
     }
@@ -687,9 +696,8 @@ impl PanelKind {
             | PanelKind::DbAdmin(_)
             | PanelKind::DbPlan(_)
             | PanelKind::DbDocs(_)
-            | PanelKind::StoreListing(_) => {
-                at.has_project && at.file_open && self.lens_admits(at)
-            }
+            | PanelKind::StoreListing(_)
+            | PanelKind::StorePreview(_) => at.has_project && at.file_open && self.lens_admits(at),
             // A browser tab is drawn in every mode, while the project still holds it
             // (`file_open` carries that, as for a database tab).
             PanelKind::Browser(_) => at.has_project && at.file_open,
@@ -735,6 +743,7 @@ impl PanelKind {
                 | PanelKind::References
                 | PanelKind::Outline
                 | PanelKind::StoreListing(_)
+                | PanelKind::StorePreview(_)
         ) || self.db_key().is_some()
     }
 
@@ -775,6 +784,7 @@ impl PanelKind {
                     | PanelKind::DbItem(_)
                     | PanelKind::DbDocs(_)
                     | PanelKind::StoreListing(_)
+                    | PanelKind::StorePreview(_)
                     | PanelKind::Board(_)
                     | PanelKind::Task
                     | PanelKind::AgentsExplorer
@@ -797,6 +807,7 @@ impl PanelKind {
                 | PanelKind::DbDocs(_)
                 | PanelKind::DbJobs
                 | PanelKind::StoreListing(_)
+                | PanelKind::StorePreview(_)
                 | PanelKind::Browser(_)
                 | PanelKind::Logs
                 | PanelKind::Search

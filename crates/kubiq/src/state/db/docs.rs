@@ -201,6 +201,10 @@ pub struct DbDocsTab {
     pub selected: Option<usize>,
     pub lower: Lower,
     pub editing: Option<Editing>,
+    /// The lower pane's text when the edit began.
+    pub edit_base: String,
+    /// The lower pane's text differs from [`Self::edit_base`].
+    pub edit_changed: bool,
     /// Delete waits for a yes.
     pub confirm_delete: bool,
     /// What a query input refused, in words. Run is blocked while it is set.
@@ -250,6 +254,8 @@ impl DbDocsTab {
             selected: None,
             lower: Lower::Document,
             editing: None,
+            edit_base: String::new(),
+            edit_changed: false,
             confirm_delete: false,
             input_error: None,
             note: None,
@@ -426,6 +432,32 @@ impl DbDocsTab {
             Err(failure) => self.note = Some(DocsNote::error(failure.message)),
         }
         true
+    }
+
+    /// Start an edit in the lower pane, which shows `base`.
+    pub fn begin_edit(&mut self, editing: Editing, base: String) {
+        self.lower = Lower::Document;
+        self.editing = Some(editing);
+        self.edit_base = base;
+        self.edit_changed = false;
+        self.note = None;
+    }
+
+    /// The lower pane's text changed. Returns whether the dirty state changed.
+    pub fn note_edit_text(&mut self, text: &str) -> bool {
+        let was = self.edit_dirty();
+        self.edit_changed = self.editing.is_some() && text != self.edit_base;
+        was != self.edit_dirty()
+    }
+
+    /// Whether the lower pane holds an edit a close, a run or a new selection would lose.
+    pub fn edit_dirty(&self) -> bool {
+        self.editing.is_some() && self.edit_changed
+    }
+
+    /// Whether the tab holds changes a close would lose.
+    pub fn close_blocked(&self) -> bool {
+        self.edit_dirty()
     }
 
     /// Select a document: the lower pane follows, and an edit in progress is dropped.
@@ -835,6 +867,37 @@ mod tests {
         assert!(tab.retry);
         assert_eq!(tab.note, Some(DocsNote::error("password needed")));
         assert!(!tab.is_running());
+    }
+
+    #[test]
+    fn an_edit_is_dirty_only_while_its_text_differs() {
+        let mut tab = tab(DbKind::Cosmos);
+        assert!(!tab.close_blocked());
+        // No edit: a text change is the read-only view's, not an edit.
+        assert!(!tab.note_edit_text("{}"));
+        assert!(!tab.edit_dirty());
+        tab.begin_edit(Editing::Insert, "{\n}".into());
+        assert!(!tab.note_edit_text("{\n}"), "the same text is clean");
+        assert!(tab.note_edit_text("{\"a\": 1}"));
+        assert!(tab.edit_dirty() && tab.close_blocked());
+        assert!(!tab.note_edit_text("{\"a\": 2}"), "still dirty: no change");
+        assert!(tab.note_edit_text("{\n}"), "back to the original text");
+        assert!(!tab.close_blocked());
+        tab.note_edit_text("x");
+        // Cancel, Save and a dropped edit all clean the tab.
+        tab.editing = None;
+        assert!(!tab.close_blocked());
+        // A new edit starts clean.
+        tab.begin_edit(Editing::Replace(0), "y".into());
+        assert!(!tab.edit_dirty());
+        tab.note_edit_text("z");
+        let apply = DbQueryId::generate();
+        tab.apply_request = Some(apply);
+        assert_eq!(
+            tab.accept_applied(apply, Ok(ApplyReport::default())),
+            Some(true)
+        );
+        assert!(!tab.close_blocked());
     }
 
     #[test]

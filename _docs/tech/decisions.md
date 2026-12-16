@@ -6935,6 +6935,37 @@ paging. Two panel kinds would repeat all three.
 
 **Cost:** the tab has a mode switch, and a pipeline has no tab of its own to keep beside the find.
 
+### D289 — A storage connection's agent access lives in `data-local.toml`, and only three store tools are confirmed
+
+The data explorers proposal renames `db-agents.toml` to `data-agents.toml` and keeps every agent
+access in it. The tree keeps `db-agents.toml` for the database family and puts a storage
+connection's access (`StoreConnection::agent`) in `data-local.toml`, beside the SSH profile and the
+Kubiq connection a credential names. `kubiq-store-write` also answers the read tools, as
+`kubiq-sql-write` does. `upload`, `delete` and `copy` wait for the user's Apply (`D262`). `mkdir`
+and `presign` run at once.
+
+**Why:** the DB family keeps its `Db*` names (no `Db*` to `Data*` rename), and `data-local.toml`
+is the file that holds this machine's half of a storage connection. A rename would move a file for no
+reader. `mkdir` replaces nothing, and `presign` changes nothing in the store.
+
+**Cost:** two files hold agent access, one per family. A presigned URL hands out read access with
+no dialog, so only a `rw` connection offers it.
+
+### D290 — An Entra-backed Azure DevOps connection is a connection of its own, and the legacy flow stays
+
+The data connectors proposal (§5.2) gives an `AzureDevops` connection an Entra flow that holds an
+Entra connection id. The tree adds `AuthKind::Entra` and an optional `Connection::via`. The
+Azure DevOps connection stores no token. `refresh::access_token` asks the Entra connection that
+`via` names for a token for the Azure DevOps resource. The legacy `vso.*` browser flow and the
+token flow stay on offer for Azure DevOps Services beside the new one.
+
+**Why:** every Azure DevOps consumer (task sync, repository listing, clone) already takes a
+connection id and calls `access_token`. A connection of its own keeps them unchanged. Removing the
+legacy flow would strand the connections made through it before Microsoft retires it.
+
+**Cost:** two records name one Microsoft identity, and deleting the Entra connection leaves its
+Azure DevOps connections signed out until the user connects them again.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

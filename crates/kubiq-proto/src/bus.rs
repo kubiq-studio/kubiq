@@ -290,6 +290,12 @@ impl Mailbox {
         Self(Sink::Gone)
     }
 
+    /// A mailbox that delivers into `sender`. For a host-side caller with no window behind it — an
+    /// agent's object-store call — that waits for the answer on the receiving end.
+    pub fn channel(sender: flume::Sender<Message>) -> Self {
+        Self(Sink::One(sender))
+    }
+
     /// Post a message, and answer whether the destination is still reachable.
     ///
     /// The answer is what a pane's reader thread stops sending on: once the window that owned the

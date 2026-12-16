@@ -390,8 +390,8 @@ impl Writes {
 }
 
 /// An answer as a decision. Only an *Apply* pick with no "Other" text applies. Anything else, a
-/// chat included, rejects.
-fn decision(outcome: &AskOutcome) -> Decision {
+/// chat included, rejects. The object-store servers' writes (`mcp::store::confirm`) read it too.
+pub fn decision(outcome: &AskOutcome) -> Decision {
     let AskOutcome::Answered(answers) = outcome else {
         return Decision::Reject { said: None };
     };

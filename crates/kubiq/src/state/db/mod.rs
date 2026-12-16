@@ -373,6 +373,18 @@ impl DbState {
             || self.object_tab(key).is_some_and(|tab| tab.close_blocked())
     }
 
+    /// Whether the document tab `key` holds an unsaved edit a close would lose.
+    pub fn docs_close_blocked(&self, key: &str) -> bool {
+        self.docs_tab(key).is_some_and(|tab| tab.close_blocked())
+    }
+
+    /// Whether a tab `key` of any database kind holds changes a close would lose.
+    pub fn close_blocked(&self, key: &str) -> bool {
+        self.item_close_blocked(key)
+            || self.admin_close_blocked(key)
+            || self.docs_close_blocked(key)
+    }
+
     /// Whether a page of the admin tab `key` holds changes a close would lose.
     pub fn admin_close_blocked(&self, key: &str) -> bool {
         let Some(conn) = db_admin_from_key(key) else {
@@ -488,6 +500,25 @@ mod tests {
         let session = DbSessionId::generate();
         assert_eq!(db_sql_from_key(&db_sql_key(session)), Some(session));
         assert_eq!(db_table_from_key(&db_sql_key(session)), None);
+    }
+
+    #[test]
+    fn a_document_tab_with_an_unsaved_edit_blocks_its_close() {
+        use crate::state::db::docs::{DbDocsTab, Editing};
+        let mut db = DbState::default();
+        let coll = kubiq_proto::db::CollRef::new("shop", "orders");
+        let tab = DbDocsTab::new(DbConnId::generate(), coll, kubiq_proto::db::DbKind::Cosmos);
+        let key = tab.key.clone();
+        db.docs.push(tab);
+        assert!(!db.close_blocked(&key));
+        let tab = db.docs_tab_mut(&key).unwrap();
+        tab.begin_edit(Editing::Insert, "{}".into());
+        assert!(!db.close_blocked(&key), "an edit with no change is clean");
+        db.docs_tab_mut(&key).unwrap().note_edit_text("{\"a\": 1}");
+        assert!(db.docs_close_blocked(&key) && db.close_blocked(&key));
+        assert!(!db.item_close_blocked(&key));
+        db.docs_tab_mut(&key).unwrap().editing = None;
+        assert!(!db.close_blocked(&key));
     }
 
     #[test]

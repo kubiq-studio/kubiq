@@ -12,8 +12,8 @@ use super::*;
 use crate::state::store::form::{FormText, StoreFormInputs, is_text};
 use crate::state::store::{
     AfterTransfer, ListingPrompt, ListingWidgets, Load, StoreAction, StoreConnForm,
-    StoreListingTab, StoreMenu, StoreState, Transfer, TransferState, TreeNode,
-    store_listing_from_key,
+    StoreListingTab, StoreMenu, StorePreview, StoreState, Transfer, TransferState, TreeNode,
+    store_key_conn, store_listing_from_key, store_preview_from_key,
 };
 use gpui::ClipboardItem;
 use kubiq_proto::ids::{StoreConnId, StoreTransferId};
@@ -335,15 +335,147 @@ impl AppState {
         Some(key)
     }
 
-    /// A listing tab's × (or a removal by the dock): its state goes with it.
+    /// A listing tab's or the preview's × (or a removal by the dock): its state goes with it. A
+    /// closed preview stays closed until Preview is pressed.
     pub fn closed_store_panel(&mut self, kind: &PanelKind, cx: &mut Context<Self>) {
         let Some(key) = kind.store_key().map(str::to_string) else {
             return;
         };
         if let Some(store) = self.store_mut(cx) {
             store.listings.retain(|tab| tab.key != key);
+            if store.preview.as_ref().is_some_and(|p| p.key == key) {
+                store.preview = None;
+                store.preview_off = true;
+            }
         }
         self.panels.remove(kind);
+        cx.notify();
+    }
+
+    // ── The preview ─────────────────────────────────────────────────
+
+    /// Show an object in the preview. With `open`, a preview that is not up opens; without it, only
+    /// a preview already up changes. The facts are asked for; the first bytes follow them.
+    fn store_preview_show(
+        &mut self,
+        project: ProjectId,
+        conn: StoreConnId,
+        at: &ObjRef,
+        open: bool,
+    ) {
+        let Some(store) = self.projects.get_mut(&project).map(|open| &mut open.store) else {
+            return;
+        };
+        let key = match store.preview.as_mut() {
+            Some(preview) => {
+                if !preview.show(conn, &at.root, &at.key) {
+                    return;
+                }
+                preview.key.clone()
+            }
+            None if open => {
+                let preview = StorePreview::new(conn, &at.root, &at.key);
+                let key = preview.key.clone();
+                store.preview = Some(preview);
+                self.pending_panels
+                    .push(PanelEdit::Open(PanelKind::StorePreview(key.clone())));
+                key
+            }
+            None => return,
+        };
+        self.store_preview_stat(project);
+        if open {
+            self.pending_panels
+                .push(PanelEdit::Reveal(PanelKind::StorePreview(key)));
+        }
+    }
+
+    /// Ask for the preview's facts, once for each object.
+    fn store_preview_stat(&mut self, project: ProjectId) {
+        let Some(preview) = self
+            .projects
+            .get_mut(&project)
+            .and_then(|open| open.store.preview.as_mut())
+            .filter(|preview| !preview.requested)
+        else {
+            return;
+        };
+        preview.requested = true;
+        let (conn, at) = (preview.conn, preview.at());
+        self.bus.send(Message::StoreStat {
+            project_id: project,
+            conn,
+            at,
+        });
+    }
+
+    /// A listing's Preview: open the preview on the single selected object.
+    pub fn store_open_preview(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let Some(store) = self.store_mut(cx) else {
+            return;
+        };
+        store.preview_off = false;
+        let Some((conn, at)) = store
+            .listing(key)
+            .and_then(|tab| tab.single_object().map(|at| (tab.conn, at)))
+        else {
+            return;
+        };
+        self.store_preview_show(project, conn, &at, true);
+        cx.notify();
+    }
+
+    // ── Drag and drop ───────────────────────────────────────────────
+
+    /// A project file dropped on a listing: upload it into the folder on screen. A folder is not
+    /// uploaded.
+    pub fn store_drop_upload(&mut self, key: &str, path: String, cx: &mut Context<Self>) {
+        use crate::state::settings::Status;
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let writes = self
+            .store(cx)
+            .and_then(|store| store.listing(key).map(|tab| store.writes(tab.conn)))
+            .unwrap_or(false);
+        if !writes {
+            return;
+        }
+        let is_dir = self
+            .explorer(cx)
+            .is_some_and(|explorer| explorer.target_dir(&path) == path);
+        if is_dir {
+            self.toast(Status::Warning, "Folder not uploaded: drop files.", cx);
+            return;
+        }
+        self.store_put_files(project, key, vec![path]);
+        cx.notify();
+    }
+
+    /// Objects dropped from a listing on a project folder (`folder` project-relative, empty for
+    /// the project root): download each into it.
+    pub fn store_drop_download(
+        &mut self,
+        conn: StoreConnId,
+        root: String,
+        keys: Vec<String>,
+        folder: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        if let Some(open) = self.open_project_mut(cx) {
+            open.explorer.drop_onto = None;
+        }
+        let refs = keys
+            .into_iter()
+            .map(|key| ObjRef::new(root.clone(), key))
+            .collect();
+        self.store_get_into(project, conn, refs, &folder);
         cx.notify();
     }
 
@@ -508,11 +640,28 @@ impl AppState {
         match single {
             Some(at) if tab.meta.as_ref().is_none_or(|(k, _)| *k != at.key) => {
                 tab.meta = Some((at.key.clone(), None));
-                self.bus.send(Message::StoreStat {
-                    project_id: project,
-                    conn,
-                    at,
-                });
+                // The preview's own `StoreStat` answers the tab's metadata line too.
+                let open = self
+                    .store(cx)
+                    .is_some_and(|store| !store.preview_off || store.preview.is_some());
+                self.store_preview_show(project, conn, &at, open);
+                let previewed = self
+                    .store(cx)
+                    .and_then(|store| store.preview.as_ref())
+                    .filter(|preview| preview.is_of(conn, &at))
+                    .map(|preview| preview.meta.clone());
+                if let Some(Some(meta)) = &previewed
+                    && let Some(tab) = self.store_mut(cx).and_then(|store| store.listing_mut(key))
+                {
+                    tab.meta = Some((at.key.clone(), Some(meta.clone())));
+                }
+                if previewed.is_none() {
+                    self.bus.send(Message::StoreStat {
+                        project_id: project,
+                        conn,
+                        at,
+                    });
+                }
             }
             Some(_) => {}
             None => tab.meta = None,
@@ -645,15 +794,15 @@ impl AppState {
         });
     }
 
-    /// Open: download the selected objects as temporary copies and open each in the IDE.
+    /// Open: download the selected objects (or the preview's object) as temporary copies and open
+    /// each in the IDE. A save does not upload the copy back.
     pub fn store_open_selected(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(project) = self.project(cx) else {
             return;
         };
-        let Some(tab) = self.store(cx).and_then(|store| store.listing(key)) else {
+        let Some((conn, refs)) = self.store(cx).and_then(|store| store.objects_of(key)) else {
             return;
         };
-        let (conn, refs) = (tab.conn, tab.selected_objects());
         for at in refs {
             self.store_get(project, conn, at, StoreDest::Temp, AfterTransfer::Open);
         }
@@ -688,11 +837,22 @@ impl AppState {
         let Some(key) = self.store_mut(cx).and_then(|store| store.picking.take()) else {
             return;
         };
-        let Some(tab) = self.store(cx).and_then(|store| store.listing(&key)) else {
+        self.store_put_files(project, &key, picked);
+        cx.notify();
+    }
+
+    /// One `StorePut` for each project file, into the folder the tab with `key` shows. Each shows
+    /// on the strip, and the tab lists again when it ends.
+    fn store_put_files(&mut self, project: ProjectId, key: &str, files: Vec<String>) {
+        let Some(tab) = self
+            .projects
+            .get(&project)
+            .and_then(|open| open.store.listing(key))
+        else {
             return;
         };
         let (conn, root, prefix) = (tab.conn, tab.root.clone(), tab.prefix.clone());
-        for src in picked {
+        for src in files {
             let name = src.rsplit('/').next().unwrap_or(&src).to_string();
             let at = ObjRef::new(root.clone(), format!("{prefix}{name}"));
             let transfer = StoreTransferId::generate();
@@ -705,7 +865,7 @@ impl AppState {
                     done: 0,
                     total: None,
                     state: TransferState::Running,
-                    after: AfterTransfer::Refresh(key.clone()),
+                    after: AfterTransfer::Refresh(key.to_string()),
                 });
             }
             self.bus.send(Message::StorePut {
@@ -716,7 +876,6 @@ impl AppState {
                 transfer,
             });
         }
-        cx.notify();
     }
 
     /// Download: pick the project folder the selection goes into.
@@ -754,10 +913,21 @@ impl AppState {
         let Some(key) = self.store_mut(cx).and_then(|store| store.picking.take()) else {
             return;
         };
-        let Some(tab) = self.store(cx).and_then(|store| store.listing(&key)) else {
+        let Some((conn, refs)) = self.store(cx).and_then(|store| store.objects_of(&key)) else {
             return;
         };
-        let (conn, refs) = (tab.conn, tab.selected_objects());
+        self.store_get_into(project, conn, refs, folder);
+        cx.notify();
+    }
+
+    /// One `StoreGet` for each object, into the project folder `folder` (empty for the root).
+    fn store_get_into(
+        &mut self,
+        project: ProjectId,
+        conn: StoreConnId,
+        refs: Vec<ObjRef>,
+        folder: &str,
+    ) {
         let folder = folder.trim_end_matches('/');
         for at in refs {
             let name = file_name(&at.key);
@@ -773,7 +943,6 @@ impl AppState {
                 AfterTransfer::Nothing,
             );
         }
-        cx.notify();
     }
 
     /// Stop a transfer. Its `StoreDone` takes it off the strip.
@@ -886,6 +1055,17 @@ impl AppState {
         for key in due {
             self.store_list(project, &key, true);
         }
+        let preview_due = self.projects.get(&project).is_some_and(|open| {
+            open.store.loaded
+                && open
+                    .store
+                    .preview
+                    .as_ref()
+                    .is_some_and(|p| !p.requested && open.store.connection(p.conn).is_some())
+        });
+        if preview_due {
+            self.store_preview_stat(project);
+        }
     }
 
     /// The listing tabs a saved layout names and the window does not hold: each is rebuilt from its
@@ -908,11 +1088,23 @@ impl AppState {
             })
             .filter(|(conn, _, _)| open.store.connection(*conn).is_some())
             .collect();
+        // The preview a saved layout names, on the object it opened with.
+        let preview = match open.store.preview {
+            Some(_) => None,
+            None => self.panels.keys().find_map(|kind| match kind {
+                PanelKind::StorePreview(key) => store_preview_from_key(key)
+                    .filter(|(conn, _, _)| open.store.connection(*conn).is_some()),
+                _ => None,
+            }),
+        };
         if let Some(open) = self.projects.get_mut(&project) {
             for (conn, root, prefix) in restored {
                 open.store
                     .listings
                     .push(StoreListingTab::new(conn, &root, &prefix));
+            }
+            if let Some((conn, root, obj)) = preview {
+                open.store.preview = Some(StorePreview::new(conn, &root, &obj));
             }
         }
     }
@@ -945,7 +1137,7 @@ impl AppState {
                     .keys()
                     .filter(|kind| {
                         kind.store_key().is_some_and(|key| {
-                            store_listing_from_key(key).is_some_and(|(conn, _, _)| {
+                            store_key_conn(key).is_some_and(|conn| {
                                 self.projects
                                     .get(&project_id)
                                     .is_some_and(|open| open.store.connection(conn).is_none())
@@ -1018,7 +1210,38 @@ impl AppState {
                         *facts = Some(result.clone());
                     }
                 }
+                let read = open
+                    .store
+                    .preview
+                    .as_mut()
+                    .filter(|preview| preview.is_of(conn, &at))
+                    .and_then(|preview| preview.accept_meta(result));
+                if let Some(len) = read {
+                    self.bus.send(Message::StoreRead {
+                        project_id,
+                        conn,
+                        at,
+                        len,
+                    });
+                }
                 cx.notify();
+            }
+            Message::StoreReadDone {
+                project_id,
+                conn,
+                at,
+                result,
+            } => {
+                let open = self.projects.get_mut(&project_id)?;
+                if let Some(preview) = open
+                    .store
+                    .preview
+                    .as_mut()
+                    .filter(|preview| preview.is_of(conn, &at))
+                {
+                    preview.accept_head(result.map(|head| (head.bytes, head.truncated)));
+                    cx.notify();
+                }
             }
             Message::StoreTransfer {
                 project_id,
@@ -1273,6 +1496,7 @@ impl AppState {
         let mut next = StoreConnForm::new(form.id, &spec);
         next.is_new = form.is_new;
         next.read_only = form.read_only;
+        next.agent = form.agent;
         let inputs = self.store_form_inputs(&next, &spec, &name, window, cx);
         next.inputs = Some(inputs);
         if let Some(store) = self.store_mut(cx) {

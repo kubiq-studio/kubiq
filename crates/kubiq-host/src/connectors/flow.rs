@@ -71,6 +71,8 @@ pub struct Job {
     pub oauth_app: Option<OauthAppId>,
     /// Set only for a probe: the connection being checked.
     pub connection: Option<ConnectionId>,
+    /// The Entra connection that signs the new one in, for [`AuthKind::Entra`].
+    pub via: Option<ConnectionId>,
     pub answers: flume::Receiver<Answer>,
     pub settings: Arc<Settings>,
     pub store: Arc<Store>,
@@ -95,6 +97,7 @@ fn run(job: Job) {
         AuthKind::Oauth => pkce(&job),
         AuthKind::Probe => probe(&job),
         AuthKind::Cli => cli(&job),
+        AuthKind::Entra => entra(&job),
     };
     match outcome {
         Ok(()) => {}
@@ -411,6 +414,48 @@ fn cli_token(job: &Job) -> Result<String, Failure> {
         })
 }
 
+/// An Azure DevOps connection signed in through an existing Entra connection. No browser: the
+/// Entra connection redeems a token for the Azure DevOps resource, and the Azure DevOps profile
+/// says who it belongs to. Nothing is stored: every use asks the Entra connection again.
+fn entra(job: &Job) -> Result<(), Failure> {
+    if job.provider != ProviderId::AzureDevops || job.instance.is_some() {
+        return Err(ConnectError::NoApplication.into());
+    }
+    pending(job, ConnectStage::Exchanging);
+    let account = devops_profile(job, &entra_token(job, job.via)?)?;
+    capture(job, Token::default(), account, Vec::new())
+}
+
+/// A token for the Azure DevOps resource from the Entra connection `via`.
+fn entra_token(job: &Job, via: Option<ConnectionId>) -> Result<String, Failure> {
+    let host = job.settings.host();
+    let entra = via
+        .and_then(|id| host.connections.iter().find(|held| held.id == id))
+        .filter(|held| held.provider == ProviderId::Entra)
+        .ok_or_else(|| ConnectError::Http("the Entra connection no longer exists".to_string()))?;
+    refresh::token_for(
+        &job.settings,
+        &job.store,
+        entra,
+        kubiq_proto::connectors::AZURE_DEVOPS_RESOURCE,
+    )
+    .map_err(|error| match error {
+        refresh::TokenError::NotSignedIn => ConnectError::Http(
+            "the Entra connection is not signed in. Test or reconnect it first".to_string(),
+        )
+        .into(),
+        other => ConnectError::Http(other.to_string()).into(),
+    })
+}
+
+/// Who an Azure DevOps bearer token belongs to, from the Azure DevOps profile service.
+fn devops_profile(job: &Job, token: &str) -> Result<String, Failure> {
+    const ORIGIN: &str = "https://app.vssps.visualstudio.com";
+    let url = format!("{ORIGIN}/_apis/profile/profiles/me?api-version=7.1");
+    let body = with_trust(job, ORIGIN, |pin| http::get_json(pin, &url, Some(token)))?;
+    providers::account_name(ProviderId::AzureDevops, &body).ok_or(ConnectError::BadInstance.into())
+}
+
 /// An existing connection, checked against its instance.
 ///
 /// Not authentication — but a flow all the same, because it is a handshake, and this is the one
@@ -418,18 +463,24 @@ fn cli_token(job: &Job) -> Result<String, Failure> {
 /// through the CLI is checked with a fresh token from the CLI.
 fn probe(job: &Job) -> Result<(), Failure> {
     let id = job.connection.ok_or(ConnectError::BadInstance)?;
-    let through_cli = job
+    let auth = job
         .settings
         .host()
         .connections
         .iter()
-        .any(|held| held.id == id && held.auth == AuthKind::Cli);
-    let token = match through_cli {
-        true => {
+        .find(|held| held.id == id)
+        .map(|held| held.auth);
+    let token = match auth {
+        Some(AuthKind::Cli) => {
             pending(job, ConnectStage::Exchanging);
             cli_token(job)?
         }
-        false => {
+        Some(AuthKind::Entra) => {
+            pending(job, ConnectStage::Exchanging);
+            devops_profile(job, &entra_token(job, job.via)?)?;
+            return probed(job, id);
+        }
+        _ => {
             let stored = job
                 .store
                 .token(job.provider, id)
@@ -439,12 +490,18 @@ fn probe(job: &Job) -> Result<(), Failure> {
         }
     };
     whoami(job, &token)?;
-    let status = job.store.status(job.provider, id, now_ms());
-    job.asker.send(Message::ConnectionStatus {
-        connection: id,
-        status,
-    });
+    probed(job, id)
+}
+
+/// A probe that worked: the connection's status, then the record itself.
+fn probed(job: &Job, id: ConnectionId) -> Result<(), Failure> {
     let host = job.settings.host();
+    if let Some(record) = host.connections.iter().find(|held| held.id == id) {
+        job.asker.send(Message::ConnectionStatus {
+            connection: id,
+            status: super::status(&host, &job.store, record, now_ms()),
+        });
+    }
     let info = super::infos(&host, Some(&job.store), now_ms())
         .into_iter()
         .find(|info| info.connection.id == id)
@@ -478,9 +535,12 @@ fn capture(job: &Job, token: Token, account: String, scopes: Vec<String>) -> Res
         return Err(Failure::Cancelled);
     }
     let id = ConnectionId::generate();
-    job.store
-        .put(job.provider, id, &token)
-        .map_err(|error| Failure::Connect(ConnectError::Http(error)))?;
+    // A connection signed in through another one has no token of its own.
+    if job.auth != AuthKind::Entra {
+        job.store
+            .put(job.provider, id, &token)
+            .map_err(|error| Failure::Connect(ConnectError::Http(error)))?;
+    }
     let connection = Connection {
         id,
         provider: job.provider,
@@ -491,6 +551,7 @@ fn capture(job: &Job, token: Token, account: String, scopes: Vec<String>) -> Res
         account,
         client_id: job.client_id.clone(),
         oauth_app: job.oauth_app,
+        via: (job.auth == AuthKind::Entra).then_some(job.via).flatten(),
     };
     let settings = job
         .settings

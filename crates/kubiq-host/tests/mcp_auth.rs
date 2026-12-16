@@ -599,6 +599,7 @@ fn a_connector_token_near_expiry_is_refreshed_once_on_use() {
         account: "me".into(),
         client_id: Some("cid".into()),
         oauth_app: None,
+        via: None,
     };
     let now = now_ms() / 1000;
     store
@@ -871,6 +872,7 @@ fn gitlab(base: &str) -> Connection {
         account: "me".into(),
         client_id: Some("cid".into()),
         oauth_app: None,
+        via: None,
     }
 }
 
