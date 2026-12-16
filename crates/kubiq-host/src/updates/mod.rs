@@ -452,6 +452,7 @@ fn fetch_asset(asset: &feed::Asset, dir: &Path, progress: impl Fn(u64)) -> Resul
     let target = dir.join(&name);
     let part = dir.join(format!("{name}.part"));
     let response = ureq::AgentBuilder::new()
+        .tls_config(crate::connectors::tls::client_config())
         .timeout_connect(Duration::from_secs(30))
         .timeout_read(Duration::from_secs(60))
         .build()

@@ -5,7 +5,7 @@ kind: wip
 status: current
 summary: Phase 2 of the web-panel proposal as built — the `_web/<app>/<token>/` routes on the interface's existing loopback server, a per-panel token from the platform's CSPRNG, two frame queues per session with a long-poll that answers on its own thread, the two-transport `bridge.js` shim, and a demo tenant that proves the loop. The container is the external browser; the embedded `wry` webview was not built and the shim carries its half anyway.
 read_when: you are opening a web panel, adding a tenant to the bridge, or changing the `_web` routes or the session token
-updated: 2026-09-12
+updated: 2026-12-16
 verified: 2026-09-12
 code_anchors: [crates/kubiq/src/web_export/server.rs, crates/kubiq/src/web_export/routes.rs, crates/kubiq/src/web_export/bridge.rs, crates/kubiq/src/web_export/assets.rs, crates/kubiq/src/web_export/archive.rs, crates/kubiq/assets/web/bridge.js, crates/kubiq/build.rs]
 depends_on: [tech-architecture, tech-structure, tech-decisions, feat-workbench]
@@ -44,7 +44,7 @@ One open panel. `Registry` gains a third map, token to `WebChannel`, beside the 
 A channel holds the app id, an optional vendor root, and two frame queues with their own lock and
 condition variable — so a parked long-poll never holds the registry.
 
-The token is 192 bits from `rustls`'s `ring` provider, hex-encoded. `rustls` is already a
+The token is 192 bits from `rustls`'s `aws-lc-rs` provider, hex-encoded. `rustls` is already a
 dependency (the remote dialer's TLS) and this adds none. A ULID would not do: the process's
 generator is monotonic by design, which is the opposite of what a secret wants.
 

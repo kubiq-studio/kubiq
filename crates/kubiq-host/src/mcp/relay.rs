@@ -230,6 +230,7 @@ fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         ureq::AgentBuilder::new()
+            .tls_config(crate::connectors::tls::client_config())
             .redirects(0)
             .timeout_connect(Duration::from_secs(5))
             .build()

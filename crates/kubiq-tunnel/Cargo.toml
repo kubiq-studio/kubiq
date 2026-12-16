@@ -17,8 +17,8 @@ tracing = "0.1"
 # The HTTP kind's request-head parser: the Host rewrite and the request boundaries.
 httparse = "1"
 # `upstream_tls`: plain HTTP on the local port, TLS to the far one. The same rustls and the same
-# `ring` provider the interface's dialer uses, so there is one TLS stack in the build.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# `aws-lc-rs` provider the interface's dialer uses, so there is one TLS stack in the build.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
 webpki-roots = "1"
 # `pin`: the SHA-256 a pinned key is named by. The version `kubiq-proto` already pulls.

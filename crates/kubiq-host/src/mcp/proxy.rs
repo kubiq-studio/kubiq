@@ -707,6 +707,7 @@ fn agent(url: &str, listen: bool) -> ureq::Agent {
         .entry((via.clone(), listen))
         .or_insert_with(|| {
             let mut builder = ureq::AgentBuilder::new()
+                .tls_config(crate::connectors::tls::client_config())
                 .redirects(0)
                 .timeout_connect(CONNECT_TIMEOUT)
                 .timeout_read(if listen { LISTEN_IDLE } else { READ_TIMEOUT })

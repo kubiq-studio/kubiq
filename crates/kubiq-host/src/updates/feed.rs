@@ -171,6 +171,7 @@ pub fn http(url: &str) -> Result<Option<Vec<u8>>, String> {
     use std::io::Read;
     require_https(url)?;
     let agent = ureq::AgentBuilder::new()
+        .tls_config(crate::connectors::tls::client_config())
         .timeout(std::time::Duration::from_secs(30))
         .build();
     match agent.get(url).set("User-Agent", super::USER_AGENT).call() {

@@ -48,6 +48,7 @@ impl Destination for Issues {
             self.repo.trim_matches('/')
         );
         let response = ureq::AgentBuilder::new()
+            .tls_config(crate::connectors::tls::client_config())
             .timeout_connect(CONNECT_TIMEOUT)
             .timeout_read(READ_TIMEOUT)
             .user_agent(USER_AGENT)

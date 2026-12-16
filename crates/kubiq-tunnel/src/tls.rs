@@ -27,10 +27,11 @@ use crate::http::{RequestRewriter, ResponseRewriter};
 use crate::mux::{Mux, Recv, TunnelStream};
 use crate::pipe::Counters;
 
+/// `aws-lc-rs`, named rather than inherited, for its post-quantum `X25519MLKEM768` key exchange.
 pub(crate) fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     static PROVIDER: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
     PROVIDER
-        .get_or_init(|| Arc::new(rustls::crypto::ring::default_provider()))
+        .get_or_init(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .clone()
 }
 
@@ -416,5 +417,18 @@ fn run(
                 return Err(e.unwrap_or_else(|| "the far end reset the stream".into()));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod pq_tests {
+    /// The dialer and the tunnels offer the hybrid post-quantum group first.
+    #[test]
+    fn post_quantum_key_exchange_first() {
+        let first = super::provider()
+            .kx_groups
+            .first()
+            .map(|group| group.name());
+        assert_eq!(first, Some(rustls::NamedGroup::X25519MLKEM768));
     }
 }

@@ -44,7 +44,7 @@ pub fn agent(pin: Option<&str>, seen: &Seen) -> ureq::Agent {
         .with_safe_default_protocol_versions()
         // The provider names both TLS 1.2 and 1.3; a version set it cannot serve would be a build
         // error, not a runtime one.
-        .expect("the tls versions ring supports")
+        .expect("the tls versions the provider supports")
         .dangerous()
         .with_custom_certificate_verifier(PinVerifier::new(pin.map(str::to_string), seen.clone()))
         .with_no_client_auth();

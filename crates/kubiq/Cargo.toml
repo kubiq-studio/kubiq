@@ -183,10 +183,10 @@ parking_lot = "0.12"
 # Small error type for the capture path, which spells one failure rather than an enum.
 anyhow = "1"
 # Remote-host dialer: TLS for `https://` saved hosts. Same rustls the host already
-# uses, so there is one TLS stack in the workspace. `ring` pinned as the provider
-# for the same reason it is on the host's side. The trust roots and the key-pin verifier are
-# `kubiq-tunnel`'s (`kubiq_tunnel::pin`).
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# uses, so there is one TLS stack in the workspace. `aws-lc-rs` named as the provider, with its
+# post-quantum key exchange first, as on the host's side. The trust roots and the key-pin verifier
+# are `kubiq-tunnel`'s (`kubiq_tunnel::pin`).
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
 # Remote-host bearer tokens, one entry per saved host. The settings file carries the
 # address and never the secret; this is where the secret lives. keyring 4's default `v1` feature
 # is the platform-native store on each OS (Keychain, Credential Manager, Secret Service) — the
