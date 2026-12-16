@@ -46,6 +46,7 @@ pub fn roots(app: &AppState, cx: &App) -> Vec<RootKind> {
             !matches!(root, RootKind::Data | RootKind::Queries)
                 || app.mode_enabled(RailMode::DB, cx)
         })
+        .filter(|root| *root != RootKind::Storage || app.mode_enabled(RailMode::STORAGE, cx))
         .filter(|root| {
             *root != RootKind::Files
                 || lens.roots != [RootKind::Files, RootKind::Kb]
@@ -105,6 +106,7 @@ pub fn title(app: &AppState, cx: &App) -> &'static str {
     match roots(app, cx).as_slice() {
         [RootKind::Kb] => "Documents",
         [RootKind::Data] => "Databases",
+        [RootKind::Storage] => "Storage",
         _ => "Explorer",
     }
 }
@@ -172,6 +174,7 @@ fn section(
         RootKind::Kb => crate::ui::kb::render(app, cx),
         RootKind::Data => crate::ui::db::explorer::render(app, cx),
         RootKind::Queries => crate::ui::db::queries::render(app, cx),
+        RootKind::Storage => crate::ui::store::explorer::render(app, cx),
     }
 }
 
@@ -235,6 +238,7 @@ fn quick_list(
             RootKind::Files | RootKind::Queries => Icon::new(IconName::File),
             RootKind::Kb => Icon::new(KubiqIcon::ModeKb),
             RootKind::Data => Icon::new(IconName::LayoutDashboard),
+            RootKind::Storage => Icon::new(KubiqIcon::ModeStorage),
         };
         let name = div()
             .flex_1()

@@ -248,6 +248,7 @@ pub const RAIL_MODE_TEAMS: UiId = UiId::new("rail.mode.teams");
 pub const RAIL_MODE_TEAMS_ALL: UiId = UiId::new("rail.mode.teams-all");
 pub const RAIL_MODE_KB: UiId = UiId::new("rail.mode.kb");
 pub const RAIL_MODE_DB: UiId = UiId::new("rail.mode.db");
+pub const RAIL_MODE_STORAGE: UiId = UiId::new("rail.mode.storage");
 pub const RAIL_MODE_TASKS: UiId = UiId::new("rail.mode.tasks");
 pub const RAIL_MODE_SINK: UiId = UiId::new("rail.mode.sink");
 /// The kitchen sink's own demo mode (`X11`, M4) — a contribution, not a base variant, so it is
@@ -312,6 +313,7 @@ pub const CATALOGUE: &[UiId] = &[
     RAIL_MODE_TEAMS_ALL,
     RAIL_MODE_KB,
     RAIL_MODE_DB,
+    RAIL_MODE_STORAGE,
     RAIL_MODE_TASKS,
     RAIL_MODE_SINK,
     RAIL_MODE_EXT_DEMO,
@@ -477,6 +479,14 @@ const DESCRIPTIONS: &[(UiId, TargetInfo)] = &[
             label: "Databases",
             blurb: "The project's databases: saved connections, their structure, table data \
                     and SQL editors.",
+        },
+    ),
+    (
+        RAIL_MODE_STORAGE,
+        TargetInfo {
+            label: "Storage",
+            blurb: "The project's object stores and file servers: buckets, containers and \
+                    folders, with upload, download and links.",
         },
     ),
     (

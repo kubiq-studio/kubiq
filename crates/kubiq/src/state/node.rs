@@ -34,15 +34,18 @@ pub enum RootKind {
     Data,
     /// The project's private query store.
     Queries,
+    /// The object stores and file servers.
+    Storage,
 }
 
 impl RootKind {
     /// Every kind, in the order the explorer draws its sections.
-    pub const ALL: [RootKind; 4] = [
+    pub const ALL: [RootKind; 5] = [
         RootKind::Files,
         RootKind::Kb,
         RootKind::Data,
         RootKind::Queries,
+        RootKind::Storage,
     ];
 
     /// The section's heading.
@@ -52,6 +55,7 @@ impl RootKind {
             RootKind::Kb => "Knowledge base",
             RootKind::Data => "Databases",
             RootKind::Queries => "Queries",
+            RootKind::Storage => "Storage",
         }
     }
 }

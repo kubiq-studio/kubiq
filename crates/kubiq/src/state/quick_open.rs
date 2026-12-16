@@ -185,6 +185,8 @@ pub fn hits(scope: &Scope, candidates: &Candidates, min: usize) -> Vec<Hit> {
                 })
                 .take(SOURCE_MAX)
                 .collect(),
+            // The stores are listed on demand, so nothing of them is known to search.
+            RootKind::Storage => Vec::new(),
         };
         out.extend(found);
     }

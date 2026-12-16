@@ -146,6 +146,12 @@ pub enum PickerOwner {
     /// The new-mission dialog's *Initial plan → File…*: the same picker, one answer — the first
     /// pick becomes the plan's source.
     NewMissionPlan,
+    /// The project files a storage listing tab uploads into its current folder: one `StorePut` for
+    /// each file. The tab is `StoreState::picking`, because an owner is `Copy` and a key is not.
+    StoreUpload,
+    /// The project folder a storage listing tab downloads its selection into: one `StoreGet` for
+    /// each selected object. The tab is `StoreState::picking`.
+    StoreDownload,
 }
 
 /// Everything a caller says when it raises a picker.

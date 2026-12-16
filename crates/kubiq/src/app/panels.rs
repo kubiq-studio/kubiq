@@ -782,6 +782,17 @@ impl AppState {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
         }
+        let listings: Vec<String> = self
+            .projects
+            .get(&project)
+            .map(|open| open.store.listings.iter().map(|tab| tab.key.clone()).collect())
+            .unwrap_or_default();
+        for key in listings {
+            let kind = PanelKind::StoreListing(key);
+            if !self.panels.contains_key(&kind) {
+                self.pending_panels.push(PanelEdit::Open(kind));
+            }
+        }
     }
 
     /// Make the dock's named-board tabs the enabled boards of one project (`T-360`), the same
@@ -1394,6 +1405,10 @@ impl AppState {
                         .ext_key()
                         .is_some_and(|key| self.ext_open_here(key, cx)),
                     None if kind.board_key().is_some() => board_enabled,
+                    None if kind.store_key().is_some() => kind.store_key().is_some_and(|key| {
+                        self.open_project(cx)
+                            .is_some_and(|open| open.store.holds_tab(key))
+                    }),
                     None if kind.browser_key().is_some() => browser_open,
                     // A query store file is open while its SQL tab is.
                     None if kind.item_key().is_some_and(|item| item.is_store_query()) => kind

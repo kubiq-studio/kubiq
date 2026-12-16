@@ -359,6 +359,9 @@ pub struct OpenProject {
     /// The project's databases: its saved connections, the structure tree, and the table and SQL
     /// tabs open over them. See [`crate::state::db`].
     pub db: crate::state::db::DbState,
+    /// The project's object stores: the drivers, the saved connections, the Storage explorer's
+    /// tree, the listing tabs and the transfers. See [`crate::state::store`].
+    pub store: crate::state::store::StoreState,
     /// The project's internal-browser tabs and the pages they have visited.
     pub browser: crate::state::browser::BrowserState,
     /// The host's work for this project, as this window last heard it. Empty rather than absent
@@ -548,6 +551,7 @@ impl OpenProject {
             kb: KbState::default(),
             search: SearchState::default(),
             db: crate::state::db::DbState::default(),
+            store: crate::state::store::StoreState::default(),
             browser: crate::state::browser::BrowserState::default(),
             work: WorkProjection::empty(),
             agents: AgentsView::default(),
@@ -1673,6 +1677,7 @@ mod shell;
 mod sink;
 mod size;
 pub mod ssh_connect;
+mod store;
 pub(crate) mod stats;
 mod tasksrc;
 mod tests;

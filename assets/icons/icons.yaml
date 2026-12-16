@@ -202,6 +202,9 @@ categories:
     mode-db:
       goal: the project's databases — a stack of disks, the mark for a data store
       keywords: [database, db, sql, data, tables, query]
+    mode-storage:
+      goal: the project's object stores and file servers — a bucket, the mark for stored files
+      keywords: [storage, bucket, s3, blob, container, sftp, objects, files]
     mode-tasks:
       goal: work items that leave the board once done — a square whose corner is open and a tick
         on its way out through it
