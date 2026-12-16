@@ -17,7 +17,8 @@
 //! MongoDB draws the server's fields, a DNS seed list switch and its URI options, read-only.
 //! Azure Cosmos DB draws the account endpoint, the default database and how it signs in (an
 //! account key, a connection string, a Microsoft Entra Kubiq connection, a service principal or the
-//! Azure CLI). It has no port, SSL or SSH tunnel row either.
+//! Azure CLI). An Emulator switch targets the local emulator, and a Trust switch beside it accepts
+//! a remote emulator's certificate. It has no port, SSL or SSH tunnel row either.
 //!
 //! **The password field is write-only.** It is empty on open, even when one is saved; what it says
 //! beside the field comes from the list's `PasswordState`, and the form sends `Keep` unless
@@ -639,6 +640,47 @@ fn cosmos_rows(
             cx,
         ),
     ];
+    let emulator = form.cosmos_emulator();
+    rows.push(hint_row(
+        "db-form-cosmos-emulator-hint",
+        "Emulator",
+        "The local Cosmos DB emulator: localhost:8081 when the endpoint is empty, and its public \
+         key when the account key is empty. Its self-signed certificate is accepted on a \
+         loopback host.",
+        div()
+            .flex_none()
+            .w(px(CONTROL_WIDTH))
+            .child(toggle_pill(
+                "db-form-cosmos-emulator",
+                "Emulator",
+                theme::accent(),
+                emulator,
+                cx.listener(|this, _, window, cx| this.toggle_db_form_cosmos_emulator(window, cx)),
+            ))
+            .into_any_element(),
+    ));
+    if emulator {
+        let trust = form.cosmos_trust_cert();
+        rows.push(hint_row(
+            "db-form-cosmos-trust-hint",
+            "Trust the server certificate",
+            "Accept the emulator's self-signed certificate on a host that is not this computer. \
+             Do this only on a network you trust.",
+            div()
+                .flex_none()
+                .w(px(CONTROL_WIDTH))
+                .child(toggle_pill(
+                    "db-form-cosmos-trust",
+                    "Trust",
+                    theme::warning(),
+                    trust,
+                    cx.listener(move |this, _, _, cx| {
+                        this.edit_db_form(cx, |form| form.set_cosmos_trust_cert(!trust))
+                    }),
+                ))
+                .into_any_element(),
+        ));
+    }
     let options: Vec<(&str, Option<&str>)> = CosmosAuth::ALL
         .iter()
         .map(|candidate| (candidate.label(), None))

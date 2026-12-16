@@ -10,6 +10,8 @@
 //! | `params["connection"]` | The Kubiq connection id, for `auth = entra`. |
 //! | `params["tenant_id"]` / `params["client_id"]` | The service principal, for `auth = service_principal`. |
 //! | `password` | `key`: the account key (primary, secondary or read-only). `service_principal`: the client secret. `connection_string`: the whole connection string. |
+//! | `params["emulator"]` | `true`: the local Cosmos DB emulator ([`apply_emulator_preset`]). Key auth only. |
+//! | `params["trust_cert"]` | `true`: accept a self-signed certificate on a remote emulator host ([`accepts_any_cert`]). |
 //!
 //! Connection string: `AccountEndpoint=https://acct.documents.azure.com:443/;AccountKey=…;`
 //! ([`parse`]). It parses to `auth = key` with the key as the password.
@@ -28,6 +30,19 @@ pub const CONNECTION: &str = "connection";
 pub const TENANT_ID: &str = "tenant_id";
 /// The `params` key of the service principal's client id (`auth = service_principal`).
 pub const CLIENT_ID: &str = "client_id";
+/// The `params` key of the emulator switch (`"true"`).
+pub const EMULATOR: &str = "emulator";
+/// The `params` key of the explicit trust of a remote emulator's certificate (`"true"`).
+pub const TRUST_CERT: &str = "trust_cert";
+
+/// The host of the local emulator.
+pub const EMULATOR_HOST: &str = "localhost";
+/// The port of the local emulator.
+pub const EMULATOR_PORT: u16 = 8081;
+/// The account key of the Cosmos DB emulator. Microsoft publishes it, and every emulator
+/// install uses the same one: it is not a secret.
+pub const EMULATOR_KEY: &str =
+    "C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw==";
 
 /// How a Cosmos DB connection signs its requests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -118,6 +133,55 @@ pub fn param<'a>(cfg: &'a ConnectionConfig, key: &str) -> Option<&'a str> {
         .filter(|p| !p.is_empty())
 }
 
+/// Whether `params[key]` is `true`.
+fn flag(cfg: &ConnectionConfig, key: &str) -> bool {
+    param(cfg, key).is_some_and(|v| v.eq_ignore_ascii_case("true"))
+}
+
+/// Whether the config targets the Cosmos DB emulator.
+pub fn is_emulator(cfg: &ConnectionConfig) -> bool {
+    flag(cfg, EMULATOR)
+}
+
+/// Whether `host` is `localhost` or a loopback address (`127.0.0.0/8`, `::1`).
+pub fn is_loopback(host: &str) -> bool {
+    let host = host.trim().trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Whether the driver accepts any server certificate for `host`. Only an emulator config does,
+/// and only on a loopback host, or on another host when the person ticked "Trust the server
+/// certificate" (`params["trust_cert"]`). Every other config verifies the certificate.
+pub fn accepts_any_cert(cfg: &ConnectionConfig, host: &str) -> bool {
+    is_emulator(cfg) && (is_loopback(host) || flag(cfg, TRUST_CERT))
+}
+
+/// Fill what an emulator config leaves empty: the host `localhost`, the port `8081`, the auth
+/// `key` and the emulator's public key as the password. A connection string keeps its own
+/// endpoint and key. Does nothing on a config that is not an emulator's.
+pub fn apply_emulator_preset(cfg: &mut ConnectionConfig) {
+    if !is_emulator(cfg) {
+        return;
+    }
+    if CosmosAuth::of(cfg) == CosmosAuth::ConnectionString {
+        return;
+    }
+    cfg.params
+        .insert(AUTH.into(), CosmosAuth::Key.as_str().into());
+    if cfg.host.as_deref().is_none_or(|h| h.trim().is_empty()) {
+        cfg.host = Some(EMULATOR_HOST.into());
+        if cfg.port.is_none() {
+            cfg.port = Some(EMULATOR_PORT);
+        }
+    }
+    if cfg.password.as_deref().is_none_or(str::is_empty) {
+        cfg.password = Some(EMULATOR_KEY.into());
+    }
+}
+
 /// An account endpoint (`acct.documents.azure.com`, `https://acct.documents.azure.com:443/`,
 /// `localhost:8081`) as a host and a port. `443` and no port are both `None`. `None` when the
 /// text is empty, uses `http`, or carries a path, a query or a space.
@@ -204,12 +268,13 @@ pub fn validate(cfg: &ConnectionConfig) -> Result<(), ParseError> {
         ))
     })?;
     if auth != CosmosAuth::ConnectionString {
-        let host = cfg
-            .host
-            .as_deref()
-            .map(str::trim)
-            .filter(|h| !h.is_empty())
-            .ok_or(ParseError::Missing("account endpoint"))?;
+        let host = cfg.host.as_deref().map(str::trim).filter(|h| !h.is_empty());
+        // The emulator preset fills an empty endpoint.
+        let host = match host {
+            Some(host) => host,
+            None if is_emulator(cfg) => EMULATOR_HOST,
+            None => return Err(ParseError::Missing("account endpoint")),
+        };
         if normalize_endpoint(host).is_none() {
             return Err(ParseError::Malformed(format!(
                 "`{host}` is not an account endpoint (`acct.documents.azure.com`)"
@@ -218,6 +283,11 @@ pub fn validate(cfg: &ConnectionConfig) -> Result<(), ParseError> {
     }
     if cfg.port == Some(0) {
         return Err(ParseError::InvalidPort("0".into()));
+    }
+    if is_emulator(cfg) && !matches!(auth, CosmosAuth::Key | CosmosAuth::ConnectionString) {
+        return Err(ParseError::Malformed(
+            "the Cosmos DB emulator signs in with its account key only".into(),
+        ));
     }
     match auth {
         CosmosAuth::Entra if param(cfg, CONNECTION).is_none() => {
@@ -313,5 +383,78 @@ mod tests {
         c.params.insert(AUTH.into(), "Azure_CLI".into());
         assert_eq!(validate(&c), Ok(()));
         assert_eq!(CosmosAuth::of(&c), CosmosAuth::AzureCli);
+    }
+
+    #[test]
+    fn an_emulator_config_validates_with_the_key_only() {
+        let mut c = ConnectionConfig::new(DbKind::Cosmos);
+        c.params.insert(EMULATOR.into(), "true".into());
+        // The emulator needs no endpoint: the preset fills `localhost:8081`.
+        assert_eq!(validate(&c), Ok(()));
+        c.params.insert(AUTH.into(), "azure_cli".into());
+        assert!(matches!(validate(&c), Err(ParseError::Malformed(_))));
+        c.params.insert(AUTH.into(), "connection_string".into());
+        assert_eq!(validate(&c), Ok(()));
+        c.params.insert(AUTH.into(), "key".into());
+        c.host = Some("http://x".into());
+        assert!(matches!(validate(&c), Err(ParseError::Malformed(_))));
+    }
+
+    #[test]
+    fn the_emulator_preset_fills_only_what_is_empty() {
+        let mut c = ConnectionConfig::new(DbKind::Cosmos);
+        apply_emulator_preset(&mut c);
+        assert_eq!(c.host, None, "not an emulator config: untouched");
+        c.params.insert(EMULATOR.into(), "TRUE".into());
+        c.params.insert(AUTH.into(), "entra".into());
+        apply_emulator_preset(&mut c);
+        assert_eq!(c.host.as_deref(), Some("localhost"));
+        assert_eq!(c.port, Some(8081));
+        assert_eq!(c.password.as_deref(), Some(EMULATOR_KEY));
+        assert_eq!(CosmosAuth::of(&c), CosmosAuth::Key);
+        let mut c = ConnectionConfig::new(DbKind::Cosmos);
+        c.params.insert(EMULATOR.into(), "true".into());
+        c.host = Some("cosmos-box".into());
+        c.password = Some("own==".into());
+        apply_emulator_preset(&mut c);
+        assert_eq!(c.host.as_deref(), Some("cosmos-box"));
+        assert_eq!(c.port, None);
+        assert_eq!(c.password.as_deref(), Some("own=="));
+    }
+
+    #[test]
+    fn only_an_emulator_on_loopback_or_trusted_skips_the_certificate() {
+        for h in [
+            "localhost",
+            "LOCALHOST",
+            "127.0.0.1",
+            "127.1.2.3",
+            "::1",
+            "[::1]",
+        ] {
+            assert!(is_loopback(h), "{h}");
+        }
+        for h in [
+            "acct.documents.azure.com",
+            "10.0.0.5",
+            "localhost.evil.com",
+            "cosmos",
+        ] {
+            assert!(!is_loopback(h), "{h}");
+        }
+        let mut c = ConnectionConfig::new(DbKind::Cosmos);
+        assert!(!accepts_any_cert(&c, "localhost"), "not an emulator");
+        c.params.insert(TRUST_CERT.into(), "true".into());
+        assert!(
+            !accepts_any_cert(&c, "localhost"),
+            "trust needs the emulator switch"
+        );
+        c.params.insert(EMULATOR.into(), "true".into());
+        c.params.remove(TRUST_CERT);
+        assert!(accepts_any_cert(&c, "localhost"));
+        assert!(accepts_any_cert(&c, "127.0.0.1"));
+        assert!(!accepts_any_cert(&c, "cosmos.lan"));
+        c.params.insert(TRUST_CERT.into(), "true".into());
+        assert!(accepts_any_cert(&c, "cosmos.lan"));
     }
 }

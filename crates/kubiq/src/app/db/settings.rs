@@ -227,6 +227,27 @@ impl AppState {
         }
     }
 
+    /// Switch a Cosmos DB form to the local emulator, or back. On, an empty endpoint becomes
+    /// `localhost:8081`.
+    pub fn toggle_db_form_cosmos_emulator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((text, _, _)) = self.read_db_form(cx) else {
+            return;
+        };
+        let mut fill = None;
+        self.edit_db_form(cx, |form| {
+            let on = !form.cosmos_emulator();
+            fill = form.set_cosmos_emulator(on, &text.host);
+        });
+        let host = self
+            .db(cx)
+            .and_then(|db| db.form.as_ref())
+            .and_then(|form| form.inputs.as_ref())
+            .map(|inputs| inputs.host.clone());
+        if let (Some(value), Some(host)) = (fill, host) {
+            host.update(cx, |state, cx| state.set_value(value, window, cx));
+        }
+    }
+
     /// The form's text fields and the password typed, read off their inputs.
     fn read_db_form(&self, cx: &App) -> Option<(FormText, String, String)> {
         let inputs = self.db(cx)?.form.as_ref()?.inputs.clone()?;

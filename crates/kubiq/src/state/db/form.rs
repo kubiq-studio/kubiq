@@ -18,7 +18,8 @@
 //! A MongoDB connection is a server's form: its URI options stay in `config.params`, untouched.
 //! A Cosmos DB connection keeps its account endpoint in the host field and its auth facts in
 //! `config.params` ([`kubiq_db::conn::cosmos`]): the auth kind, the Kubiq connection, and the
-//! tenant and client ids of a service principal, which have text fields of their own.
+//! tenant and client ids of a service principal, which have text fields of their own, and the
+//! emulator and certificate-trust switches.
 
 use gpui::Entity;
 use gpui_component::input::InputState;
@@ -210,6 +211,46 @@ impl DbConnForm {
         self.config
             .params
             .insert(cosmos::AUTH.into(), auth.as_str().into());
+    }
+
+    /// Whether a Cosmos DB connection targets the local emulator.
+    pub fn cosmos_emulator(&self) -> bool {
+        cosmos::is_emulator(&self.config)
+    }
+
+    /// Switch the emulator on or off. On, the auth becomes the account key, and the endpoint
+    /// to put in the host field comes back when `host` is empty. Off, the explicit certificate
+    /// trust goes with it.
+    pub fn set_cosmos_emulator(&mut self, on: bool, host: &str) -> Option<String> {
+        let params = &mut self.config.params;
+        if !on {
+            params.remove(cosmos::EMULATOR);
+            params.remove(cosmos::TRUST_CERT);
+            return None;
+        }
+        params.insert(cosmos::EMULATOR.into(), "true".into());
+        if self.cosmos_auth() != CosmosAuth::ConnectionString {
+            self.set_cosmos_auth(CosmosAuth::Key);
+        }
+        host.trim()
+            .is_empty()
+            .then(|| format!("{}:{}", cosmos::EMULATOR_HOST, cosmos::EMULATOR_PORT))
+    }
+
+    /// Whether a remote emulator's self-signed certificate is trusted.
+    pub fn cosmos_trust_cert(&self) -> bool {
+        cosmos::param(&self.config, cosmos::TRUST_CERT).is_some_and(|v| v == "true")
+    }
+
+    /// Trust a remote emulator's certificate, or stop trusting it.
+    pub fn set_cosmos_trust_cert(&mut self, on: bool) {
+        match on {
+            true => self
+                .config
+                .params
+                .insert(cosmos::TRUST_CERT.into(), "true".into()),
+            false => self.config.params.remove(cosmos::TRUST_CERT),
+        };
     }
 
     /// The URI options of a MongoDB connection, as `key=value`, sorted by key. The `srv` marker
@@ -732,6 +773,45 @@ mod tests {
         form.set_kind(DbKind::Databricks);
         assert!(form.config.params.is_empty());
         assert_eq!(form.databricks_auth(), DatabricksAuth::Pat);
+    }
+
+    #[test]
+    fn the_cosmos_emulator_switch_fills_the_preset() {
+        let mut form = DbConnForm::new(DbKind::Cosmos);
+        form.set_cosmos_auth(CosmosAuth::AzureCli);
+        assert_eq!(
+            form.set_cosmos_emulator(true, " ").as_deref(),
+            Some("localhost:8081")
+        );
+        assert!(form.cosmos_emulator());
+        assert_eq!(form.cosmos_auth(), CosmosAuth::Key);
+        assert_eq!(form.set_cosmos_emulator(true, "box:8081"), None);
+        form.set_cosmos_trust_cert(true);
+        let text = FormText {
+            host: "localhost:8081".into(),
+            ..Default::default()
+        };
+        let config = form.collect(&text).unwrap();
+        assert_eq!(config.host.as_deref(), Some("localhost"));
+        assert_eq!(config.port, Some(8081));
+        assert_eq!(
+            config.params.get(cosmos::EMULATOR).map(String::as_str),
+            Some("true")
+        );
+        // The emulator signs in with its key only.
+        form.set_cosmos_auth(CosmosAuth::Entra);
+        assert!(form.collect(&text).is_err());
+        form.set_cosmos_auth(CosmosAuth::Key);
+        // Off, the trust goes with the switch.
+        form.set_cosmos_emulator(false, "");
+        assert!(!form.cosmos_trust_cert());
+        assert!(
+            !form
+                .collect(&text)
+                .unwrap()
+                .params
+                .contains_key(cosmos::EMULATOR)
+        );
     }
 
     #[test]

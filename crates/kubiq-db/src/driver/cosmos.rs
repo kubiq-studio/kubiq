@@ -31,6 +31,15 @@
 //! Writes: insert (`POST …/docs`), replace (`PUT …/docs/{id}`), delete (`DELETE …/docs/{id}`),
 //! with the partition key header from the edit or read from the document by the container's
 //! partition key paths. A read-only config refuses them. `explain` is unsupported.
+//!
+//! Every request goes to the configured endpoint. The driver never follows the endpoints the
+//! account metadata (`GET /`) names: the emulator names `127.0.0.1` or its container's name
+//! there, which a client outside the container cannot reach.
+//!
+//! The emulator (`params["emulator"]`) serves a self-signed certificate. The driver skips the
+//! certificate check only where [`cfgx::accepts_any_cert`] says so: an emulator config on a
+//! loopback host, or on another host with an explicit trust. An empty key is the emulator's
+//! public key ([`cfgx::apply_emulator_preset`]).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -67,6 +76,9 @@ pub fn connect(
     token: Option<TokenSource>,
 ) -> Result<Box<dyn DocConnection>> {
     cfgx::validate(cfg)?;
+    let mut cfg = cfg.clone();
+    cfgx::apply_emulator_preset(&mut cfg);
+    let cfg = &cfg;
     let auth = CosmosAuth::of(cfg);
     let (host, port, key) = if auth == CosmosAuth::ConnectionString {
         let text = cfg.password.as_deref().unwrap_or_default();
@@ -85,10 +97,16 @@ pub fn connect(
         Some(p) => format!("https://{host}:{p}"),
         None => format!("https://{host}"),
     };
+    let insecure = cfgx::accepts_any_cert(cfg, &host);
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_global(Some(Duration::from_secs(120)))
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .disable_verification(insecure)
+                .build(),
+        )
         .build()
         .into();
     let signer = match (key, token) {
