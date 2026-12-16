@@ -14,6 +14,7 @@
 pub mod admin;
 pub mod conn;
 pub mod dbml;
+pub mod doc;
 #[cfg(feature = "drivers")]
 pub mod driver;
 pub mod edit;

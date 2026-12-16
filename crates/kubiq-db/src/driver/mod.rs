@@ -94,6 +94,7 @@
 //! queries are not logged.
 
 mod databricks;
+mod doc;
 mod mssql;
 mod mysql;
 mod plan;
@@ -105,6 +106,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 pub use databricks::TokenSource;
+pub use doc::DocConnection;
 pub use mssql::{MsBatchError, MsSql, MsStep};
 pub use sqlite::create_sqlite_database;
 
