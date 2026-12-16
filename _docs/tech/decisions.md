@@ -6861,8 +6861,8 @@ JSON, through `bson` 3.
 the official driver is the one every server version supports.
 
 **Cost:** about 40 new crates, among them `hickory` for DNS, and one more `tokio` feature
-(`rt-multi-thread`). The lock grows by about 540 lines, and the Studio `Cargo.lock` needs a new seed
-from the base (`G600`). A MongoDB seed list or `+srv` name cannot use an SSH tunnel.
+(`rt-multi-thread`). The lock grows by about 540 lines, and the Studio `Cargo.lock` takes a new seed
+from the base. A MongoDB seed list or `+srv` name cannot use an SSH tunnel.
 
 ### D283 — Cosmos DB is reached through its native NoSQL REST API, not its MongoDB API
 
@@ -6924,6 +6924,16 @@ reads.
 
 **Cost:** the folder sits in the project tree, so a version control tool sees it, and it grows until
 the user removes it.
+
+### D288 — Aggregate is a mode of the document tab, not a `DbPipeline` panel
+
+A document tab (`PanelKind::DbDocs`) holds Find and Aggregate modes for MongoDB and one SQL mode for
+Cosmos DB. The data explorers proposal names a separate `PanelKind::DbPipeline` tab for the pipeline.
+
+**Why:** a pipeline and a find run on the same collection and show the same grid, JSON pane and
+paging. Two panel kinds would repeat all three.
+
+**Cost:** the tab has a mode switch, and a pipeline has no tab of its own to keep beside the find.
 
 ## Related docs
 

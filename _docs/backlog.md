@@ -515,7 +515,6 @@ change what Kubiq does (here), or where a document lives (there)?
 | G542 | A Claude Code turn with merged prompts ends with one `TurnEnded` for each prompt, so the Control feed logs one "finished" entry for each. | [`features/stats.md`](./features/stats.md) |
 | G543 | The Token usage legend shows the top six projects, and the chart draws a segment for every project. A project removed from the catalogue reads "No project", like spend with no project. The stack order is not fixed (spec §7.2). | [`features/stats.md`](./features/stats.md) |
 | G544 | Retry on a Control row whose run ended with a failure sends `ResumeConversation`. The host keeps no pending entry for an ended conversation, so nothing restarts. A failed turn whose prompt never reached the transcript is cleared, not resent. | [`features/stats.md`](./features/stats.md) |
-| G581 | The DB mode document tab (proposal phase U4) is pending. MongoDB and Cosmos DB connect, list their tree and answer the `DbDoc*` messages and the MCP tools. The connection form has no Cosmos DB auth choice. No tab shows a document grid, a query editor or an edit. | [`features/workbench-db.md`](./features/workbench-db.md) |
 | G582 | The Azure DevOps provider keeps the legacy `vso.*` flow. It has no Entra flow, so an Azure DevOps connection cannot redeem a token for another resource. | [`features/connectors.md`](./features/connectors.md) |
 | G583 | The Entra authority host is fixed to `login.microsoftonline.com`. Sovereign clouds (China, US Government) and Azure Stack have no setting. | [`features/connectors.md`](./features/connectors.md) |
 | G584 | A temporary download goes to `<project>/.kubiq-tmp/<transfer>/` and nothing deletes it. The folder grows until the user removes it. | [`tech/transport-contract.md`](./tech/transport-contract.md) |
@@ -534,8 +533,10 @@ change what Kubiq does (here), or where a document lives (there)?
 | G597 | A MongoDB query has no server-side cancel. `DbCancel` stops the wait, and no `killOp` reaches the server. | [`features/workbench-db.md`](./features/workbench-db.md) |
 | G598 | A document page is capped by document count (`MAX_DOCS`, 1 000), not by bytes. A page of very large documents can near the frame limit. | [`tech/transport-contract.md`](./tech/transport-contract.md) |
 | G599 | The MCP `query` tool on a Cosmos DB connection takes no query parameters. The wire `DocQuery::Sql` has them. | [`features/workbench-db.md`](./features/workbench-db.md) |
-| G600 | The Studio `Cargo.lock` needs a new seed from the base lock after the MongoDB driver (`D282`). | [`tech/operations.md`](./tech/operations.md) |
 | G601 | Storage mode has no feature document. Its behaviour (the explorer section, the listing tab, the transfers, the connection form and the settings section) is spread over the workbench document, the transport contract and `help/storage/overview.md`. | [`features/workbench.md`](./features/workbench.md) |
+| G602 | The document tab gives no prompt and no dirty mark for an unsaved edit in its lower JSON pane. A close drops the edit. | [`features/workbench-db.md`](./features/workbench-db.md) |
+| G603 | The document grid does not right-align numbers. | [`features/workbench-db.md`](./features/workbench-db.md) |
+| G604 | The MongoDB form edits no URI option one by one. The options stay in one line. | [`features/workbench-db.md`](./features/workbench-db.md) |
 
 
 ## Related docs

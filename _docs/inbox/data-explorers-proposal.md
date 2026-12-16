@@ -27,7 +27,7 @@ proposed, and the decisions below replace the parts that differ.
   A temporary copy lives in `.kubiq-tmp/` (`D287`). Preview, drag and drop, edit-and-upload-back
   and Copy to… are not built (`G592`).
 - **U4**: the host and MCP half is done. MongoDB and Cosmos DB answer the `DbDoc*` messages and the
-  document tools (`D282`, `D283`). The DB mode document tab is pending (`G581`).
+  document tools (`D282`, `D283`). The DB mode document tab is done, and the pipeline is a mode of that tab (`D288`).
 - **U5** is done for both forms: the Kubiq connection choice is in the storage form and the
   Databricks form. The consent button is in the Storage listing. The DB form has no consent button
   (`G588`).

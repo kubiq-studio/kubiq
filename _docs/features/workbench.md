@@ -148,7 +148,7 @@ it.** `PanelKind` (`state/dock.rs`) is the shared, draggable, per-window arrange
 `Logs`, `Explorer` (the one explorer, a section per root the lens shows), `Chat`, `Item` (one open
 file or knowledge-base document — `wip/kb.md`), `Search`, `Outline`, `Tests`, `TestResults`,
 `Discovery`, the Git family,
-`AgentsExplorer`, the database tabs `DbItem(key)` (the object tab), `DbSql(key)` and `DbAdmin(key)` (rebuilt from their
+`AgentsExplorer`, the database tabs `DbItem(key)` (the object tab), `DbSql(key)`, `DbAdmin(key)` and `DbDocs(key)` (rebuilt from their
 payload, as an `Item` is), `Board(slug)` (one non-closable centre tab per named task board) and the
 board's own `Task` panel all live there, so any of them can be dragged
 wherever the window is arranged that day; the board's popup flag only swaps that panel's *shape*,

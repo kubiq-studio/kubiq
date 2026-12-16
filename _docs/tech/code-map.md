@@ -447,9 +447,10 @@ crates/kubiq/src/
 │   │   ├── admin.rs
 │   │   ├── item.rs
 │   │   ├── queries.rs
-│   │   └── analyzer/
-│   │       ├── raw_text.rs
-│   │       └── showplan_tests.rs
+│   │   ├── analyzer/
+│   │   │   ├── raw_text.rs
+│   │   │   └── showplan_tests.rs
+│   │   └── docs.rs
 │   ├── archify/
 │   │   ├── animate.rs
 │   │   ├── compiled.rs
@@ -654,9 +655,10 @@ crates/kubiq/src/
 │   │   ├── admin.rs
 │   │   ├── item.rs
 │   │   ├── queries.rs
-│   │   └── analyzer/
-│   │       ├── raw_text.rs
-│   │       └── showplan.rs
+│   │   ├── analyzer/
+│   │   │   ├── raw_text.rs
+│   │   │   └── showplan.rs
+│   │   └── docs.rs
 │   ├── mdview/
 │   │   ├── blockedit.rs
 │   │   ├── blocks.rs
@@ -815,7 +817,8 @@ crates/kubiq/src/
 │   │   ├── ms_roles.rs
 │   │   ├── admin.rs
 │   │   ├── item.rs
-│   │   └── queries.rs
+│   │   ├── queries.rs
+│   │   └── docs.rs
 │   ├── unix_connect.rs
 │   ├── about.rs
 │   ├── updates.rs
@@ -1263,6 +1266,8 @@ the documents in its row.
 | `crates/kubiq/src/app/clone.rs` | [`features/workbench.md`](../features/workbench.md), [`wip/clone-a-project.md`](../wip/clone-a-project.md) |
 | `crates/kubiq/src/app/db/admin.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq/src/app/db/copy.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
+| `crates/kubiq/src/app/db/docs.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
+| `crates/kubiq/src/app/db/explorer.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq/src/app/db/item.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq/src/app/db/maintenance.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq/src/app/db/mod.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
@@ -1271,6 +1276,7 @@ the documents in its row.
 | `crates/kubiq/src/app/db/object.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq/src/app/db/queries.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq/src/app/db/roles.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
+| `crates/kubiq/src/app/db/settings.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq/src/app/db/sql.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq/src/app/db/table.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq/src/app/db/table_props.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
@@ -1369,6 +1375,8 @@ the documents in its row.
 | `crates/kubiq/src/state/db/admin.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq/src/state/db/changes.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq/src/state/db/copy.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
+| `crates/kubiq/src/state/db/docs.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
+| `crates/kubiq/src/state/db/form.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq/src/state/db/item.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq/src/state/db/jobs.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq/src/state/db/maintenance.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
@@ -1482,6 +1490,7 @@ the documents in its row.
 | `crates/kubiq/src/ui/db/analyzer/showplan.rs` | [`features/workbench-db-plan.md`](../features/workbench-db-plan.md) |
 | `crates/kubiq/src/ui/db/conn_form.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq/src/ui/db/copy.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
+| `crates/kubiq/src/ui/db/docs.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq/src/ui/db/explorer.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq/src/ui/db/item.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq/src/ui/db/jobs.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
@@ -1771,9 +1780,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/app/code_nav.rs` |
 | `crates/kubiq/src/app/db/activity.rs` |
 | `crates/kubiq/src/app/db/analyzer.rs` |
-| `crates/kubiq/src/app/db/explorer.rs` |
 | `crates/kubiq/src/app/db/pg_settings.rs` |
-| `crates/kubiq/src/app/db/settings.rs` |
 | `crates/kubiq/src/app/db/tablespaces.rs` |
 | `crates/kubiq/src/app/discovery.rs` |
 | `crates/kubiq/src/app/drone_modes.rs` |
@@ -1798,7 +1805,6 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/state/db/analyzer.rs` |
 | `crates/kubiq/src/state/db/analyzer/raw_text.rs` |
 | `crates/kubiq/src/state/db/analyzer/showplan_tests.rs` |
-| `crates/kubiq/src/state/db/form.rs` |
 | `crates/kubiq/src/state/db/pg_settings.rs` |
 | `crates/kubiq/src/state/db/tablespaces.rs` |
 | `crates/kubiq/src/state/discovery.rs` |

@@ -33,7 +33,7 @@ backlog owns the gaps.
   native NoSQL REST API, not its MongoDB API (`D283`). Both are `DbKind`s in DB mode, with the
   `DbDoc*` messages, `DocCaps::of(kind)` (`D285`) and the document MCP tools. A cross-partition
   Cosmos DB query is not merged (`D284`).
-- **Open items:** the DB mode document tab (`G581`), the Azure DevOps Entra flow (`G582`) and the
+- **Open items:** the Azure DevOps Entra flow (`G582`) and the
   Storage mode gaps in [`inbox-data-explorers`](./data-explorers-proposal.md).
 
 ## 1. What the tree does today
