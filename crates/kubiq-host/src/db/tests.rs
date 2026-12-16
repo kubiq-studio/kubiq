@@ -487,6 +487,21 @@ fn a_document_store_without_its_secret_needs_one() {
     cosmos.password = Some("s".into());
     assert!(!session::needs_secret(&cosmos));
 
+    // The emulator with a blank key: the preset fills the emulator's public key.
+    let mut emulator = ConnectionConfig::new(DbKind::Cosmos);
+    emulator.params.insert("emulator".into(), "true".into());
+    assert!(
+        !session::needs_secret(&emulator),
+        "the emulator key applies"
+    );
+    emulator
+        .params
+        .insert("auth".into(), "connection_string".into());
+    assert!(
+        session::needs_secret(&emulator),
+        "a connection string is typed"
+    );
+
     let mut mongo = ConnectionConfig::new(DbKind::MongoDb);
     mongo.host = Some("db.example.com".into());
     assert!(!session::needs_secret(&mongo), "no user, no password");

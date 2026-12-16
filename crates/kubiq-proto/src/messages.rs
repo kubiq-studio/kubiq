@@ -3322,7 +3322,8 @@ pub enum Message {
         project_id: ProjectId,
     },
     /// Create or edit a connection (an `id` the host does not hold is a new one). `secrets: None`
-    /// keeps the filed parts. Answered with [`Message::StoreConnectionsListed`] to every window.
+    /// keeps the filed parts. Typed parts replace the filed parts of the same name and keep the
+    /// others of the auth option; an empty map forgets them all. Answered with [`Message::StoreConnectionsListed`] to every window.
     SaveStoreConnection {
         project_id: ProjectId,
         conn: Box<crate::store::StoreConnection>,
@@ -3334,7 +3335,8 @@ pub enum Message {
         project_id: ProjectId,
         id: StoreConnId,
     },
-    /// Try a connection without saving it. `secrets: None` uses the parts filed under `conn.id`.
+    /// Try a connection without saving it. `secrets: None` uses the parts filed under `conn.id`;
+    /// typed parts merge over them, as a save merges them.
     /// `probe` is the interface's, echoed. Answered with [`Message::StoreTested`].
     TestStoreConnection {
         project_id: ProjectId,

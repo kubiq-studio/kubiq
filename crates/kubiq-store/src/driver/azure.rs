@@ -31,6 +31,35 @@ pub const RESOURCE: &str = "https://storage.azure.com";
 /// A cached token is renewed this many seconds before it expires.
 const EARLY: i64 = 120;
 
+/// The host suffixes a bearer token (Entra, Azure CLI, service principal) may go to: the blob
+/// and Data Lake endpoints of the public, China and US Government clouds, and the Azure DNS zone
+/// endpoints. The endpoint comes from the shared `data.toml`, so any other host is refused: a
+/// committed file must not make this machine send its Azure sign-in elsewhere (`D291`).
+const TOKEN_HOSTS: &[&str] = &[
+    "blob.core.windows.net",
+    "dfs.core.windows.net",
+    "blob.storage.azure.net",
+    "dfs.storage.azure.net",
+    "blob.core.chinacloudapi.cn",
+    "dfs.core.chinacloudapi.cn",
+    "blob.core.usgovcloudapi.net",
+    "dfs.core.usgovcloudapi.net",
+];
+
+/// Whether `authority` (a host, with or without a port) is a subdomain of a [`TOKEN_HOSTS`]
+/// suffix.
+fn takes_token(authority: &str) -> bool {
+    let host = authority
+        .rsplit_once(':')
+        .map_or(authority, |(h, _)| h)
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    TOKEN_HOSTS.iter().any(|s| {
+        host.strip_suffix(s)
+            .is_some_and(|p| p.ends_with('.') && p.len() > 1)
+    })
+}
+
 pub fn spec() -> DriverSpec {
     let f = |key: &str, label: &str, required: bool, default: Option<&str>, help: &str| FieldSpec {
         key: key.into(),
@@ -229,6 +258,17 @@ pub fn connect(params: &Params, cred: Credential) -> Result<Box<dyn ObjectStore>
         Some(e) => Endpoint::parse(&e)?,
         None => Endpoint::parse(&format!("https://{account}.blob.{suffix}"))?,
     };
+    let bearer = matches!(
+        auth,
+        Auth::Bearer(_) | Auth::Principal { .. } | Auth::Cli { .. }
+    );
+    if bearer && (base.scheme != "https" || !takes_token(&base.host)) {
+        return Err(StoreError::Config(format!(
+            "{} is not an Azure Storage endpoint: Kubiq sends a Microsoft Entra token only to \
+             https://<account>.blob.core.windows.net and the other Azure clouds' endpoints",
+            base.host
+        )));
+    }
     Ok(Box::new(Azure {
         agent: common::agent(),
         account,
@@ -904,6 +944,50 @@ impl ObjectStore for Azure {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cred::SecretParts;
+
+    struct Never;
+    impl TokenSource for Never {
+        fn token(&self) -> Result<String> {
+            panic!("a refused endpoint must never ask for a token")
+        }
+    }
+
+    #[test]
+    fn a_token_goes_only_to_an_azure_storage_endpoint() {
+        assert!(takes_token("acct.blob.core.windows.net"));
+        assert!(takes_token("ACCT.blob.core.chinacloudapi.cn:443"));
+        assert!(takes_token("acct.z12.blob.storage.azure.net"));
+        assert!(!takes_token("blob.core.windows.net"), "no account label");
+        assert!(!takes_token("acct.blob.core.windows.net.evil.example"));
+        assert!(!takes_token("evilblob.core.windows.net"));
+        assert!(!takes_token("127.0.0.1:10000"));
+
+        let params = |pairs: &[(&str, &str)]| -> Params {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        // A shared file that points the suffix at another host: refused before any request.
+        let evil = params(&[("account", "acct"), ("endpoint_suffix", "evil.example")]);
+        for cred in [Credential::Bearer(Box::new(Never)), Credential::Ambient] {
+            let error = connect(&evil, cred).err().expect("refused");
+            assert!(error.to_string().contains("not an Azure Storage endpoint"));
+        }
+        let mut sp = SecretParts::new();
+        for k in ["tenant_id", "client_id", "client_secret"] {
+            sp.insert(k.into(), "x".into());
+        }
+        assert!(connect(&evil, Credential::Secret(sp)).is_err());
+        // A key signs and sends no token: any endpoint (Azurite, a proxy) is fine.
+        let mut key = SecretParts::new();
+        key.insert("account_key".into(), "a2V5PT0=".into());
+        assert!(connect(&evil, Credential::Secret(key)).is_ok());
+        // The public cloud, the default suffix: accepted (no request at connect).
+        let good = params(&[("account", "acct")]);
+        assert!(connect(&good, Credential::Bearer(Box::new(Never))).is_ok());
+    }
 
     #[test]
     fn shared_key_string_layout() {

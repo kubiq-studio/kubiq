@@ -64,6 +64,15 @@ pub(super) fn open(
         .ok_or_else(|| DbError::Connect(format!("no warehouse id in `{http_path}`")))?
         .to_string();
     let host = cfg.effective_host().trim().to_string();
+    if (token.is_some() || DatabricksAuth::of(cfg).is_azure_token())
+        && !cfgx::takes_azure_token(&host)
+    {
+        return Err(DbError::Connect(format!(
+            "{host} is not an Azure Databricks workspace: Kubiq sends a Microsoft Entra token \
+             only to *.azuredatabricks.net and the other Azure clouds' workspaces. Use a personal \
+             access token or OAuth M2M for another host"
+        )));
+    }
     let base = match cfg.effective_port() {
         Some(443) | None => format!("https://{host}"),
         Some(port) => format!("https://{host}:{port}"),
@@ -1041,6 +1050,31 @@ mod tests {
         ]
       }
     }"#;
+
+    #[test]
+    fn an_entra_token_goes_only_to_an_azure_workspace() {
+        assert!(cfgx::takes_azure_token("adb-1.2.azuredatabricks.net"));
+        assert!(!cfgx::takes_azure_token("xxx.cloud.databricks.com"));
+        assert!(!cfgx::takes_azure_token("azuredatabricks.net.evil.example"));
+        let never: TokenSource = Arc::new(|| panic!("a refused host must never get a token"));
+        let cfg = |auth: &str| {
+            let mut cfg = ConnectionConfig::new(DbKind::Databricks);
+            cfg.host = Some("evil.example".into());
+            cfg.params
+                .insert(cfgx::HTTP_PATH.into(), "/sql/1.0/warehouses/abc".into());
+            cfg.params.insert(cfgx::AUTH.into(), auth.into());
+            cfg
+        };
+        for (auth, token) in [("azure_cli", None), ("entra", Some(never.clone()))] {
+            let error = open(&cfg(auth), token).err().expect("refused");
+            assert!(
+                error
+                    .to_string()
+                    .contains("not an Azure Databricks workspace"),
+                "{auth}: {error}"
+            );
+        }
+    }
 
     #[test]
     fn statement_body_carries_the_warehouse_and_the_options() {

@@ -1640,9 +1640,9 @@ host on the first save, and `StoreTransferId`, minted by the interface for one g
 |---|---|---|---|
 | `StoreDrivers` | UI → host | `project_id` | `StoreDriversListed` |
 | `StoreConnections` | UI → host | `project_id` | `StoreConnectionsListed` |
-| `SaveStoreConnection` | UI → host | `project_id`, a `StoreConnection`, `secrets: Option<..>` (`None` keeps the filed parts) | `StoreConnectionsListed` to every window |
+| `SaveStoreConnection` | UI → host | `project_id`, a `StoreConnection`, `secrets: Option<..>` (`None` keeps the filed parts, typed parts replace the filed parts of the same name, an empty map forgets them all) | `StoreConnectionsListed` to every window |
 | `DeleteStoreConnection` | UI → host | `project_id`, `id` | `StoreConnectionsListed` to every window |
-| `TestStoreConnection` | UI → host | `project_id`, a `StoreConnection`, `secrets`, `probe` | `StoreTested` |
+| `TestStoreConnection` | UI → host | `project_id`, a `StoreConnection`, `secrets` (merged over the filed parts, as a save merges them), `probe` | `StoreTested` |
 | `StoreRoots` | UI → host | `project_id`, `conn` | `StoreRootsListed` |
 | `StoreList` | UI → host | `project_id`, `conn`, `root`, `prefix`, `cursor`, `request` | `StoreListed` |
 | `StoreStat` | UI → host | `project_id`, `conn`, an `ObjRef` | `StoreStated` |
@@ -1658,7 +1658,9 @@ host on the first save, and `StoreTransferId`, minted by the interface for one g
 values, the `auth` option the user picked and a `CredentialRef`. The reference is `None`, `Sealed`,
 `SshProfile(id)`, `Connection(id)` (a Kubiq Entra connection) or `Ambient` (the Azure CLI or the
 environment). Secret parts cross the bus only towards the host, each in a `Secret`. The host
-resolves the reference into a short-lived `Credential` for the driver.
+resolves the reference into a short-lived `Credential` for the driver. `Ambient` binds only on a
+machine whose `data-local.toml` records that choice, and the Azure Blob driver sends a bearer token
+only to an Azure Storage endpoint (`D291`).
 
 **A listing is paged by a cursor.** `StoreList` carries the last page's `cursor`, and `StoreListed`
 echoes `root`, `prefix` and `request`. A read-only connection makes the host refuse `put`, `delete`,
@@ -1667,7 +1669,8 @@ path or, for `StoreDest::Temp`, to `.kubiq-tmp/<transfer>/<name>` in the project
 `StoreOutcome::Downloaded` carries the path. A failure is a `StoreFailure` with a `StoreErrorKind`
 (`Config`, `Connect`, `Denied`, `NotFound`, `Unsupported`, `ReadOnly`, `Cancelled`, `NeedsConsent`,
 `NotSignedIn`, `Unavailable`, `Other`). `NeedsConsent` carries the consent URL. A host built without
-the `data` feature answers every request with `Unavailable`.
+the `data` feature answers every request with `Unavailable`, and so does a drone, in each request's
+own answer.
 
 ## The work family
 

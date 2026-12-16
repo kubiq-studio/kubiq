@@ -93,6 +93,13 @@ pub fn connect(
         let key = (auth == CosmosAuth::Key).then(|| cfg.password.clone().unwrap_or_default());
         (host, cfg.port.filter(|p| *p != 443).or(port), key)
     };
+    if key.is_none() && !cfgx::takes_azure_token(&host) {
+        return Err(DbError::Connect(format!(
+            "{host} is not a Cosmos DB account endpoint: Kubiq sends a Microsoft Entra token only \
+             to *.documents.azure.com and the other Azure clouds' endpoints. Use the account key \
+             for another host"
+        )));
+    }
     let base = match port {
         Some(p) => format!("https://{host}:{p}"),
         None => format!("https://{host}"),
@@ -906,8 +913,41 @@ impl DocConnection for Cosmos {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::sync::Arc;
 
     use super::*;
+
+    #[test]
+    fn an_entra_token_goes_only_to_a_cosmos_endpoint() {
+        assert!(cfgx::takes_azure_token("acct.documents.azure.com"));
+        assert!(cfgx::takes_azure_token("acct.documents.azure.cn"));
+        assert!(!cfgx::takes_azure_token(
+            "acct.documents.azure.com.evil.example"
+        ));
+        assert!(!cfgx::takes_azure_token("localhost"));
+        let never: TokenSource = Arc::new(|| panic!("a refused host must never get a token"));
+        for auth in ["entra", "azure_cli", "service_principal"] {
+            let mut cfg = ConnectionConfig::new(DbKind::Cosmos);
+            cfg.host = Some("evil.example".into());
+            cfg.password = Some("secret".into());
+            for (k, v) in [
+                (cfgx::AUTH, auth),
+                (cfgx::CONNECTION, "01J0000000000000000000000"),
+                (cfgx::TENANT_ID, "t"),
+                (cfgx::CLIENT_ID, "c"),
+            ] {
+                cfg.params.insert(k.into(), v.into());
+            }
+            let token = (auth == "entra").then(|| never.clone());
+            let error = connect(&cfg, token).err().expect("refused");
+            assert!(
+                error
+                    .to_string()
+                    .contains("not a Cosmos DB account endpoint"),
+                "{auth}: {error}"
+            );
+        }
+    }
 
     #[test]
     fn the_master_signature_matches_the_documented_example() {

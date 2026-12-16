@@ -4,9 +4,11 @@
 //!   storage mode, as `db.toml` does): id, name, driver, params, auth option, read-only, and the
 //!   credential's *kind*. A team shares it.
 //! - `<config root>/projects/<ulid>/local/data-local.toml`, this machine's: the SSH profile id or
-//!   the Kubiq connection id a credential names, and the agent access (`agent`). Neither id means
-//!   anything on a teammate's machine, as the database family's `ssh` does not, and what an agent
-//!   may touch is this machine's choice, as `db-agents.toml` is.
+//!   the Kubiq connection id a credential names, the choice of the ambient credential (`ambient`),
+//!   and the agent access (`agent`). Neither id means anything on a teammate's machine, as the
+//!   database family's `ssh` does not. A shared `cred = "ambient"` binds only with the local
+//!   `ambient = true` (`D291`), so a shared file never makes this machine send its own sign-in.
+//!   What an agent may touch is this machine's choice, as `db-agents.toml` is.
 //!
 //! **Neither file holds a secret.** [`scrub`] drops every parameter that names one, whatever the
 //! caller handed over; the secret parts live sealed in [`super::secrets`]. `db/store.rs`'s
@@ -111,6 +113,11 @@ struct LocalRow {
     ssh: Option<SshProfileId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     connection: Option<ConnectionId>,
+    /// This machine chose the ambient credential (the Azure CLI, the AWS chain). The shared
+    /// file's `cred = "ambient"` alone does not bind it: a shared file must not make this
+    /// machine send its own sign-in (`D291`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ambient: bool,
     /// What agents may do with it: this machine's choice, as `db-agents.toml` is the database
     /// family's.
     #[serde(default, skip_serializing_if = "is_none_access")]
@@ -144,13 +151,16 @@ fn split(conn: &StoreConnection) -> (SharedRow, Option<LocalRow>) {
         CredentialRef::SshProfile(id) => (CredKind::SshProfile, Some(*id), None),
         CredentialRef::Connection(id) => (CredKind::Connection, None, Some(*id)),
     };
-    let local = (ssh.is_some() || connection.is_some() || conn.agent != StoreAgentAccess::None)
-        .then_some(LocalRow {
-            id: conn.id,
-            ssh,
-            connection,
-            agent: conn.agent,
-        });
+    let ambient = cred == CredKind::Ambient;
+    let local =
+        (ssh.is_some() || connection.is_some() || ambient || conn.agent != StoreAgentAccess::None)
+            .then_some(LocalRow {
+                id: conn.id,
+                ssh,
+                connection,
+                ambient,
+                agent: conn.agent,
+            });
     let shared = SharedRow {
         id: conn.id,
         name: conn.name.clone(),
@@ -168,7 +178,8 @@ fn join(shared: SharedRow, local: Option<&LocalRow>) -> Stored {
     let (cred, unbound) = match shared.cred {
         CredKind::None => (CredentialRef::None, false),
         CredKind::Sealed => (CredentialRef::Sealed, false),
-        CredKind::Ambient => (CredentialRef::Ambient, false),
+        CredKind::Ambient if local.is_some_and(|l| l.ambient) => (CredentialRef::Ambient, false),
+        CredKind::Ambient => (CredentialRef::None, true),
         CredKind::SshProfile => match local.and_then(|l| l.ssh) {
             Some(id) => (CredentialRef::SshProfile(id), false),
             None => (CredentialRef::None, true),

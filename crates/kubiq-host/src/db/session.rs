@@ -705,7 +705,8 @@ fn prepare(o: &Origin) -> Result<Prepared, DbFailure> {
 }
 
 /// Whether a document store's config lacks the secret it cannot sign in without: Cosmos DB with
-/// an account key, a connection string or a service principal, and MongoDB with a user and no
+/// an account key (bar the emulator, whose public key the driver fills), a connection string or
+/// a service principal, and MongoDB with a user and no
 /// password (bar the mechanisms that take none). A relational engine answers `false`: its
 /// server says whether it wants a password.
 pub fn needs_secret(config: &ConnectionConfig) -> bool {
@@ -713,7 +714,11 @@ pub fn needs_secret(config: &ConnectionConfig) -> bool {
         return false;
     }
     match config.kind {
-        DbKind::Cosmos => CosmosAuth::of(config).uses_password(),
+        // The emulator preset fills a blank account key with the emulator's public one.
+        DbKind::Cosmos => match CosmosAuth::of(config) {
+            CosmosAuth::Key => !cosmos::is_emulator(config),
+            auth => auth.uses_password(),
+        },
         DbKind::MongoDb => {
             let passwordless = config.params.iter().any(|(k, v)| {
                 k.eq_ignore_ascii_case("authMechanism")

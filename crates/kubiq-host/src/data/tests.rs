@@ -402,6 +402,105 @@ fn sealed_parts_round_trip_and_never_reach_the_disk_in_the_clear() {
 }
 
 #[test]
+fn typed_parts_merge_over_the_filed_ones_and_forget_clears_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let sealed = StoreSecrets::new(dir.path().to_path_buf(), Arc::new(MemoryKeys::new()));
+    let project = ProjectId::generate();
+    let part = |key: &str| SecretPart {
+        key: key.into(),
+        label: key.into(),
+        masked: true,
+    };
+    let mut spec = fake_spec();
+    spec.auth = vec![
+        AuthOption {
+            id: "sp".into(),
+            label: "Service principal".into(),
+            kind: AuthKind::Secret {
+                parts: vec![part("client_id"), part("client_secret")],
+            },
+        },
+        AuthOption {
+            id: "key".into(),
+            label: "Key".into(),
+            kind: AuthKind::Secret {
+                parts: vec![part("account_key")],
+            },
+        },
+    ];
+    let mut conn = StoreConnection {
+        id: StoreConnId::generate(),
+        name: "sp".into(),
+        driver: FAKE.into(),
+        params: Params::new(),
+        auth: "sp".into(),
+        cred: CredentialRef::Sealed,
+        read_only: false,
+        agent: StoreAgentAccess::None,
+    };
+    let parts = |pairs: &[(&str, &str)]| -> kubiq_store::SecretParts {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    let file = |conn: &StoreConnection, typed: Option<kubiq_store::SecretParts>| {
+        super::cred::file_parts(&sealed, project, &spec, conn, typed).unwrap();
+        sealed.parts(project, conn.id)
+    };
+    let both = parts(&[("client_id", "app"), ("client_secret", "s1")]);
+    assert_eq!(file(&conn, Some(both.clone())), Some(both.clone()));
+    // A new secret alone keeps the client id.
+    assert_eq!(
+        file(&conn, Some(parts(&[("client_secret", "s2")]))),
+        Some(parts(&[("client_id", "app"), ("client_secret", "s2")]))
+    );
+    assert_eq!(
+        file(&conn, None),
+        Some(parts(&[("client_id", "app"), ("client_secret", "s2")]))
+    );
+    // Another option: the old option's parts are stale and go.
+    conn.auth = "key".into();
+    assert_eq!(
+        file(&conn, Some(parts(&[("account_key", "k")]))),
+        Some(parts(&[("account_key", "k")]))
+    );
+    // Forget: an empty map clears every part.
+    assert_eq!(file(&conn, Some(parts(&[]))), None);
+}
+
+#[test]
+fn an_ambient_credential_binds_only_with_this_machines_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = store::Files {
+        list: dir.path().join("data.toml"),
+        local: dir.path().join("local/data-local.toml"),
+    };
+    let conn = StoreConnection {
+        id: StoreConnId::generate(),
+        name: "blob".into(),
+        driver: "kubiq.azure-blob".into(),
+        params: [("account".to_string(), "acct".to_string())].into(),
+        auth: "azure_cli".into(),
+        cred: CredentialRef::Ambient,
+        read_only: false,
+        agent: StoreAgentAccess::None,
+    };
+    store::save(&files, std::slice::from_ref(&conn)).unwrap();
+    let local = std::fs::read_to_string(&files.local).unwrap();
+    assert!(local.contains("ambient = true"), "{local}");
+    let back = store::load(&files).unwrap();
+    assert!(!back[0].unbound);
+    assert_eq!(back[0].conn.cred, CredentialRef::Ambient);
+
+    // A shared file that says `ambient` on a machine that never chose it: unbound.
+    std::fs::remove_file(&files.local).unwrap();
+    let back = store::load(&files).unwrap();
+    assert!(back[0].unbound);
+    assert_eq!(back[0].conn.cred, CredentialRef::None);
+}
+
+#[test]
 fn a_save_seals_the_parts_and_lists_their_state() {
     let rig = Rig::new();
     let mut conn = StoreConnection {

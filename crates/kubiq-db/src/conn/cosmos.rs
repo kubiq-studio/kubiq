@@ -125,6 +125,20 @@ impl CosmosAuth {
     }
 }
 
+/// The account endpoint suffixes of Cosmos DB: the public, China and US Government clouds. The
+/// endpoint comes from the shared `db.toml`, so an Entra token goes to no other host (`D291`).
+/// The emulator signs with its key and needs none.
+pub const AZURE_HOSTS: &[&str] = &[
+    "documents.azure.com",
+    "documents.azure.cn",
+    "documents.azure.us",
+];
+
+/// Whether `host` may receive an Entra token: a Cosmos DB account endpoint.
+pub fn takes_azure_token(host: &str) -> bool {
+    super::is_subdomain_of(host, AZURE_HOSTS)
+}
+
 /// A trimmed, non-empty `params[key]`.
 pub fn param<'a>(cfg: &'a ConnectionConfig, key: &str) -> Option<&'a str> {
     cfg.params

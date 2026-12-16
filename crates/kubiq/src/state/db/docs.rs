@@ -104,6 +104,9 @@ pub enum Lower {
     Explain(Doc),
 }
 
+/// The note of an act an unsaved edit refuses: a run, a refresh, the lock, an Explain.
+pub const EDIT_HOLDS: &str = "Save or cancel the edit first.";
+
 /// The edit in progress in the lower pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Editing {
@@ -349,12 +352,34 @@ impl DbDocsTab {
                     elapsed_ms,
                 } = *page;
                 if kind == RunKind::First {
+                    // A dirty edit survives the new page: its original is found again by id.
+                    let kept = match self.editing.filter(|_| self.edit_dirty()) {
+                        Some(Editing::Replace(ix)) => {
+                            let id = self.docs.get(ix).and_then(doc_id);
+                            let at =
+                                id.and_then(|id| docs.iter().position(|d| doc_id(d) == Some(id)));
+                            // Not on the new page: Save says it is no longer loaded.
+                            Some(Editing::Replace(at.unwrap_or(usize::MAX)))
+                        }
+                        other => other,
+                    };
                     self.docs = docs;
-                    self.selected = None;
-                    self.editing = None;
                     self.confirm_delete = false;
-                    self.lower = Lower::Document;
-                    self.editor_stale = true;
+                    match kept {
+                        Some(editing) => {
+                            self.editing = Some(editing);
+                            self.selected = match editing {
+                                Editing::Replace(ix) => Some(ix).filter(|ix| *ix < self.docs.len()),
+                                Editing::Insert => None,
+                            };
+                        }
+                        None => {
+                            self.selected = None;
+                            self.editing = None;
+                            self.lower = Lower::Document;
+                            self.editor_stale = true;
+                        }
+                    }
                 } else {
                     self.docs.extend(docs);
                 }
@@ -434,13 +459,34 @@ impl DbDocsTab {
         true
     }
 
-    /// Start an edit in the lower pane, which shows `base`.
-    pub fn begin_edit(&mut self, editing: Editing, base: String) {
+    /// Start an edit in the lower pane, which shows `base`. Refused while a first page is on its
+    /// way: it would replace the documents the edit is about. Returns whether it started.
+    pub fn begin_edit(&mut self, editing: Editing, base: String) -> bool {
+        if matches!(self.run, Some((_, RunKind::First))) {
+            self.note = Some(DocsNote::info("Wait for the query to finish."));
+            return false;
+        }
         self.lower = Lower::Document;
         self.editing = Some(editing);
         self.edit_base = base;
         self.edit_changed = false;
         self.note = None;
+        true
+    }
+
+    /// Record an Explain sent. Refused while one is on its way, and while an unsaved edit holds
+    /// the lower pane the plan would take (with [`EDIT_HOLDS`]). Returns whether to send it.
+    pub fn begin_explain(&mut self, request: DbQueryId) -> bool {
+        if !self.caps.explain || self.explain_request.is_some() {
+            return false;
+        }
+        if self.edit_dirty() {
+            self.note = Some(DocsNote::error(EDIT_HOLDS));
+            return false;
+        }
+        self.explain_request = Some(request);
+        self.note = None;
+        true
     }
 
     /// The lower pane's text changed. Returns whether the dirty state changed.
@@ -898,6 +944,57 @@ mod tests {
             Some(true)
         );
         assert!(!tab.close_blocked());
+    }
+
+    #[test]
+    fn an_explain_refuses_while_an_edit_is_unsaved() {
+        let mut tab = tab(DbKind::MongoDb);
+        tab.caps.explain = true;
+        tab.begin_edit(Editing::Insert, "{}".into());
+        tab.note_edit_text("{\"a\": 1}");
+        assert!(!tab.begin_explain(DbQueryId::generate()));
+        assert_eq!(tab.explain_request, None);
+        assert_eq!(tab.note, Some(DocsNote::error(EDIT_HOLDS)));
+        tab.editing = None;
+        assert!(tab.begin_explain(DbQueryId::generate()));
+    }
+
+    #[test]
+    fn a_first_page_keeps_an_unsaved_edit_and_an_edit_waits_for_one() {
+        let mut tab = tab(DbKind::MongoDb);
+        tab.docs = vec![json!({"_id": 1}), json!({"_id": 2})];
+        tab.select(Some(1));
+        assert!(tab.begin_edit(Editing::Replace(1), "{\"_id\": 2}".into()));
+        tab.note_edit_text("{\"_id\": 2, \"b\": 1}");
+        // A first page in flight (sent before the edit): it lands without wiping the edit, and
+        // the edit follows its document to its new place.
+        let run = DbQueryId::generate();
+        tab.run = Some((run, RunKind::First));
+        let new = vec![json!({"_id": 2}), json!({"_id": 3})];
+        assert!(tab.accept_page(run, Ok(page(new, false, None))));
+        assert!(tab.edit_dirty());
+        assert_eq!(tab.editing, Some(Editing::Replace(0)));
+        assert_eq!(tab.selected, Some(0));
+        // Its document gone from the page: the edit stays, and Save finds nothing to replace.
+        let run = DbQueryId::generate();
+        tab.run = Some((run, RunKind::First));
+        assert!(tab.accept_page(run, Ok(page(vec![json!({"_id": 9})], false, None))));
+        assert!(tab.edit_dirty());
+        assert_eq!(tab.selected, None);
+        // A clean edit goes with the old page, as before.
+        tab.editing = None;
+        assert!(tab.begin_edit(Editing::Insert, "{}".into()));
+        let run = DbQueryId::generate();
+        tab.begin_run(run, RunKind::First, find_query("", "", "").unwrap());
+        assert!(tab.accept_page(run, Ok(page(vec![], false, None))));
+        assert_eq!(tab.editing, None);
+        // No edit starts while a first page is on its way.
+        let run = DbQueryId::generate();
+        tab.begin_run(run, RunKind::First, find_query("", "", "").unwrap());
+        assert!(!tab.begin_edit(Editing::Insert, "{}".into()));
+        assert_eq!(tab.editing, None);
+        tab.accept_page(run, Ok(page(vec![], false, None)));
+        assert!(tab.begin_edit(Editing::Insert, "{}".into()));
     }
 
     #[test]

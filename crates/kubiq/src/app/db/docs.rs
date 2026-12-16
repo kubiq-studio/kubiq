@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use super::*;
 use crate::state::db::docs::{
-    DbDocsTab, DocMode, DocView, DocsNote, DocsWidgets, Editing, Lower, RunKind, SCHEMA_SAMPLE,
-    delete_edit, find_query, insert_edit, insert_template, parse_pipeline, replace_edit,
-    result_set, sql_query,
+    DbDocsTab, DocMode, DocView, DocsNote, DocsWidgets, EDIT_HOLDS, Editing, Lower, RunKind,
+    SCHEMA_SAMPLE, delete_edit, find_query, insert_edit, insert_template, parse_pipeline,
+    replace_edit, result_set, sql_query,
 };
 use crate::state::db::{db_docs_from_key, db_docs_key};
 use crate::ui::db::sql::results::GridDelegate;
@@ -540,9 +540,13 @@ impl AppState {
         let (Some(ix), false) = (tab.selected, tab.locked) else {
             return;
         };
-        tab.lower = Lower::Document;
+        let shown = std::mem::replace(&mut tab.lower, Lower::Document);
         let text = tab.lower_text();
-        tab.begin_edit(Editing::Replace(ix), text.clone());
+        if !tab.begin_edit(Editing::Replace(ix), text.clone()) {
+            tab.lower = shown;
+            cx.notify();
+            return;
+        }
         let Some(editor) = tab.widgets.as_ref().map(|w| w.editor.clone()) else {
             return;
         };
@@ -565,7 +569,10 @@ impl AppState {
             return;
         }
         let text = insert_template(tab.caps);
-        tab.begin_edit(Editing::Insert, text.clone());
+        if !tab.begin_edit(Editing::Insert, text.clone()) {
+            cx.notify();
+            return;
+        }
         tab.confirm_delete = false;
         let Some(editor) = tab.widgets.as_ref().map(|w| w.editor.clone()) else {
             return;
@@ -600,7 +607,7 @@ impl AppState {
         if !tab.edit_dirty() {
             return false;
         }
-        tab.note = Some(DocsNote::error("Save or cancel the edit first."));
+        tab.note = Some(DocsNote::error(EDIT_HOLDS));
         cx.notify();
         true
     }
@@ -723,12 +730,11 @@ impl AppState {
         let Some(tab) = self.docs_tab_mut(key, cx) else {
             return;
         };
-        if !tab.caps.explain || tab.explain_request.is_some() {
+        let request = DbQueryId::generate();
+        if !tab.begin_explain(request) {
+            cx.notify();
             return;
         }
-        let request = DbQueryId::generate();
-        tab.explain_request = Some(request);
-        tab.note = None;
         let (conn, session, coll) = (tab.conn, tab.session, tab.coll.clone());
         self.bus.send(Message::DbDocExplain {
             project_id: project,

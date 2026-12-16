@@ -325,9 +325,9 @@ mod service {
         };
         let problem = match driver {
             None => Some(format!("this host has no driver `{}`", conn.driver)),
-            Some(_) if stored.unbound => {
-                Some("choose this machine's SSH profile or Kubiq connection".into())
-            }
+            Some(_) if stored.unbound => Some(
+                "choose this machine's SSH profile, Kubiq connection or ambient sign-in".into(),
+            ),
             Some(driver) => {
                 let missing = driver.spec.missing(&conn.params);
                 if !missing.is_empty() {
@@ -387,12 +387,24 @@ mod service {
             tracing::warn!("an object-store connection was not saved: {error}");
             return;
         }
-        let kept = match (&conn.cred, secrets) {
-            (CredentialRef::Sealed, Some(parts)) if !parts.is_empty() => data
-                .secrets
-                .set(project, conn.id, &expose(parts))
-                .map(|_| ()),
-            (CredentialRef::Sealed, None) => Ok(()),
+        // Typed parts merge over the sealed ones; an empty map (Forget) clears them.
+        let kept = match (&conn.cred, data.registry.get(&conn.driver)) {
+            (CredentialRef::Sealed, Some(driver)) => super::cred::file_parts(
+                &data.secrets,
+                project,
+                &driver.spec,
+                &conn,
+                secrets.map(expose),
+            ),
+            // No driver to name the parts: the old replace-all.
+            (CredentialRef::Sealed, None) => match secrets {
+                Some(parts) if !parts.is_empty() => data
+                    .secrets
+                    .set(project, conn.id, &expose(parts))
+                    .map(|_| ()),
+                None => Ok(()),
+                Some(_) => data.secrets.forget(project, conn.id),
+            },
             _ => data.secrets.forget(project, conn.id),
         };
         if let Err(error) = kept {

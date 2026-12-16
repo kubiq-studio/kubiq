@@ -10,7 +10,7 @@
 //! | `Secret` | `Sealed` | `Secret(parts)`, the sealed parts or the form's unsaved ones |
 //! | `SshProfile` | `SshProfile(id)` | `Transport`: the stdio of `ssh … -s <target> sftp` |
 //! | `Connection` | `Connection(id)` | `Bearer`: a token to the option's resource, on demand |
-//! | `Ambient` | — | `Ambient` |
+//! | `Ambient` | `Ambient` (this machine's choice, `D291`) | `Ambient` |
 
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -86,8 +86,61 @@ impl SshDiag {
     }
 }
 
-/// The credential `conn` opens with, under `spec`'s auth option. `parts` overrides the sealed
-/// parts (a Test with the form's unsaved values).
+/// The parts `typed` makes of `filed`, both kept to `keys` (the auth option's part names: a part
+/// of another option is stale). `None` typed keeps `filed`. An empty `typed` is no parts at all
+/// (*Forget*). Typed parts replace the filed parts of the same name and keep the others, so
+/// typing a new client secret keeps the tenant and client ids.
+fn merge(
+    filed: Option<SecretParts>,
+    typed: Option<SecretParts>,
+    keys: &[String],
+) -> Option<SecretParts> {
+    let keep = |parts: SecretParts| -> SecretParts {
+        parts
+            .into_iter()
+            .filter(|(k, _)| keys.contains(k))
+            .collect()
+    };
+    match typed {
+        Some(typed) if typed.is_empty() => Some(SecretParts::new()),
+        Some(typed) => {
+            let mut out = filed.map(keep).unwrap_or_default();
+            out.extend(keep(typed));
+            Some(out)
+        }
+        None => filed.map(keep),
+    }
+}
+
+/// The part names of `conn`'s auth option, empty when it takes no secret.
+fn secret_keys(spec: &DriverSpec, conn: &StoreConnection) -> Vec<String> {
+    match auth_option(spec, &conn.auth).map(|o| &o.kind) {
+        Ok(AuthKind::Secret { parts }) => parts.iter().map(|p| p.key.clone()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// File a save's secret parts: `typed` merged over the sealed ones ([`merge`]). An empty result
+/// forgets them. Nothing is written when nothing changes.
+pub fn file_parts(
+    secrets: &StoreSecrets,
+    project: ProjectId,
+    spec: &DriverSpec,
+    conn: &StoreConnection,
+    typed: Option<SecretParts>,
+) -> Result<(), crate::db::secrets::SecretsError> {
+    let filed = secrets.parts(project, conn.id);
+    match merge(filed.clone(), typed, &secret_keys(spec, conn)) {
+        Some(parts) if parts.is_empty() => secrets.forget(project, conn.id),
+        Some(parts) if Some(&parts) != filed.as_ref() => {
+            secrets.set(project, conn.id, &parts).map(|_| ())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The credential `conn` opens with, under `spec`'s auth option. `parts` is merged over the
+/// sealed parts (a Test with the form's unsaved values), as a save merges them.
 pub fn resolve(
     src: &Sources<'_>,
     spec: &DriverSpec,
@@ -97,10 +150,18 @@ pub fn resolve(
     let option = auth_option(spec, &conn.auth)?;
     match &option.kind {
         AuthKind::None => Ok((Credential::None, None)),
-        AuthKind::Ambient { .. } => Ok((Credential::Ambient, None)),
+        // Only this machine's choice binds it: a shared `cred = "ambient"` alone reads `None`
+        // (`D291`).
+        AuthKind::Ambient { .. } if conn.cred == CredentialRef::Ambient => {
+            Ok((Credential::Ambient, None))
+        }
+        AuthKind::Ambient { .. } => Err(config(
+            "choose the ambient sign-in for this connection on this machine",
+        )),
         AuthKind::Secret { .. } => {
-            let parts = parts
-                .or_else(|| src.secrets.parts(src.project, conn.id))
+            let filed = src.secrets.parts(src.project, conn.id);
+            let parts = merge(filed, parts, &secret_keys(spec, conn))
+                .filter(|p| !p.is_empty())
                 .ok_or_else(|| {
                     StoreFailure::new(
                         StoreErrorKind::Config,
@@ -283,4 +344,82 @@ fn spawn_sftp(
         guard: Box::new(ChildGuard(child)),
     };
     Ok((transport, SshDiag { stderr: said, done }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parts(pairs: &[(&str, &str)]) -> SecretParts {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn an_ambient_option_opens_only_with_this_machines_choice() {
+        use kubiq_proto::ids::StoreConnId;
+        use kubiq_proto::store::StoreAgentAccess;
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = StoreSecrets::new(
+            dir.path().to_path_buf(),
+            Arc::new(crate::db::secrets::MemoryKeys::new()),
+        );
+        let ssh = crate::db::tunnel::no_profiles();
+        let consent = ConsentSlot::default();
+        let src = Sources {
+            project: ProjectId::generate(),
+            secrets: &secrets,
+            ssh: &ssh,
+            config_root: dir.path(),
+            tokens: None,
+            consent: &consent,
+        };
+        let spec = kubiq_store::driver::azure::spec();
+        let mut conn = StoreConnection {
+            id: StoreConnId::generate(),
+            name: "blob".into(),
+            driver: spec.id.clone(),
+            params: Default::default(),
+            auth: "azure_cli".into(),
+            // A shared file's `ambient` with no local half.
+            cred: CredentialRef::None,
+            read_only: false,
+            agent: StoreAgentAccess::None,
+        };
+        assert!(resolve(&src, &spec, &conn, None).is_err());
+        conn.cred = CredentialRef::Ambient;
+        assert!(matches!(
+            resolve(&src, &spec, &conn, None),
+            Ok((Credential::Ambient, None))
+        ));
+    }
+
+    #[test]
+    fn a_tests_typed_parts_merge_over_the_filed_ones() {
+        let keys = ["tenant_id".to_string(), "client_secret".to_string()];
+        let filed = Some(parts(&[
+            ("tenant_id", "t"),
+            ("client_secret", "old"),
+            ("sas", "stale"),
+        ]));
+        assert_eq!(
+            merge(
+                filed.clone(),
+                Some(parts(&[("client_secret", "new")])),
+                &keys
+            ),
+            Some(parts(&[("tenant_id", "t"), ("client_secret", "new")]))
+        );
+        assert_eq!(
+            merge(filed.clone(), None, &keys),
+            Some(parts(&[("tenant_id", "t"), ("client_secret", "old")]))
+        );
+        assert_eq!(
+            merge(filed, Some(SecretParts::new()), &keys),
+            Some(SecretParts::new())
+        );
+        assert_eq!(merge(None, None, &keys), None);
+    }
 }

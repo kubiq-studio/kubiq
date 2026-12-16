@@ -533,6 +533,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G601 | Storage mode has no feature document. Its behaviour (the explorer section, the listing tab, the transfers, the connection form and the settings section) is spread over the workbench document, the transport contract and `help/storage/overview.md`. | [`features/workbench.md`](./features/workbench.md) |
 | G603 | The document grid does not right-align numbers. | [`features/workbench-db.md`](./features/workbench-db.md) |
 | G604 | The MongoDB form edits no URI option one by one. The options stay in one line. | [`features/workbench-db.md`](./features/workbench-db.md) |
+| G605 | A custom endpoint (a private link alias, a proxy, an unlisted sovereign cloud) cannot receive a Microsoft Entra or Azure CLI token (`D291`). A confirmation of that endpoint, recorded in this machine's `data-local.toml` or `db-agents.toml`, would let it. | [`tech/decisions.md`](./tech/decisions.md) |
 
 
 ## Related docs

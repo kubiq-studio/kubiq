@@ -749,7 +749,8 @@ impl Relay {
             // A stop or a close of something that never started: nothing to answer.
             Message::DbCancel { .. }
             | Message::DbCloseSession { .. }
-            | Message::DbJobCancel { .. } => {}
+            | Message::DbJobCancel { .. }
+            | Message::StoreCancel { .. } => {}
 
             // A runbook in a project this drone serves: its cells run here (`D243`).
             Message::Runbook {
@@ -1098,6 +1099,16 @@ fn refusal(message: &Message) -> Option<Message> {
 
     const NOT_HERE: &str =
         "this host is a drone: it serves a terminal, files and machine facts, and nothing else";
+
+    use kubiq_proto::ids::{ProjectId, StoreConnId};
+    use kubiq_proto::store::{StoreErrorKind, StoreFailure, StoreOp};
+    let store_unavailable = || StoreFailure::new(StoreErrorKind::Unavailable, NOT_HERE);
+    let store_done = |project_id: ProjectId, conn: StoreConnId, op: StoreOp| StoreDone {
+        project_id,
+        conn,
+        op: Box::new(op),
+        result: Err(store_unavailable()),
+    };
 
     Some(match message {
         // ── conversations, and the harness library behind them ──
@@ -1533,6 +1544,125 @@ fn refusal(message: &Message) -> Option<Message> {
             message: NOT_HERE.to_string(),
         },
 
+        // ── a project's object stores ──
+        // The drone has no store drivers: every request is `Unavailable`, in its family's own
+        // answer. `StoreCancel` stops a transfer that never started, and needs no answer.
+        StoreDrivers { project_id } => StoreDriversListed {
+            project_id: *project_id,
+            drivers: Vec::new(),
+        },
+        StoreConnections { project_id }
+        | SaveStoreConnection { project_id, .. }
+        | DeleteStoreConnection { project_id, .. } => StoreConnectionsListed {
+            project_id: *project_id,
+            conns: Vec::new(),
+        },
+        TestStoreConnection {
+            project_id, probe, ..
+        } => StoreTested {
+            project_id: *project_id,
+            probe: *probe,
+            result: Err(store_unavailable()),
+        },
+        StoreRoots { project_id, conn } => StoreRootsListed {
+            project_id: *project_id,
+            conn: *conn,
+            result: Err(store_unavailable()),
+        },
+        StoreList {
+            project_id,
+            conn,
+            root,
+            prefix,
+            request,
+            ..
+        } => StoreListed {
+            project_id: *project_id,
+            conn: *conn,
+            root: root.clone(),
+            prefix: prefix.clone(),
+            request: *request,
+            result: Err(store_unavailable()),
+        },
+        StoreStat {
+            project_id,
+            conn,
+            at,
+        } => StoreStated {
+            project_id: *project_id,
+            conn: *conn,
+            at: at.clone(),
+            result: Err(store_unavailable()),
+        },
+        StoreRead {
+            project_id,
+            conn,
+            at,
+            ..
+        } => StoreReadDone {
+            project_id: *project_id,
+            conn: *conn,
+            at: at.clone(),
+            result: Err(store_unavailable()),
+        },
+        StoreGet {
+            project_id,
+            conn,
+            at,
+            transfer,
+            ..
+        } => store_done(
+            *project_id,
+            *conn,
+            StoreOp::Get {
+                at: at.clone(),
+                transfer: *transfer,
+            },
+        ),
+        StorePut {
+            project_id,
+            conn,
+            at,
+            transfer,
+            ..
+        } => store_done(
+            *project_id,
+            *conn,
+            StoreOp::Put {
+                at: at.clone(),
+                transfer: *transfer,
+            },
+        ),
+        StoreDelete {
+            project_id,
+            conn,
+            at,
+        } => store_done(*project_id, *conn, StoreOp::Delete { at: at.clone() }),
+        StoreCopy {
+            project_id,
+            conn,
+            from,
+            to,
+        } => store_done(
+            *project_id,
+            *conn,
+            StoreOp::Copy {
+                from: from.clone(),
+                to: to.clone(),
+            },
+        ),
+        StoreMkdir {
+            project_id,
+            conn,
+            at,
+        } => store_done(*project_id, *conn, StoreOp::Mkdir { at: at.clone() }),
+        StorePresign {
+            project_id,
+            conn,
+            at,
+            ..
+        } => store_done(*project_id, *conn, StoreOp::Presign { at: at.clone() }),
+
         // ── code navigation: a drone keeps no symbol table and parses nothing ──
         // The family has no error variant, so the refusal is the empty answer.
         FindDefinition {
@@ -1584,5 +1714,52 @@ mod tests {
         assert_eq!(refusal.ext, ext.ext);
         assert!(refusal.refused.is_some());
         assert!(super::refusal(&Message::Ext(refusal)).is_none());
+    }
+
+    /// A drone has no store drivers: each store request gets its family's answer, `Unavailable`.
+    #[test]
+    fn a_store_request_is_refused_in_its_own_answer() {
+        use kubiq_proto::ids::{ProjectId, StoreConnId, StoreTransferId};
+        use kubiq_proto::store::{ObjRef, StoreDest, StoreErrorKind};
+        let (project_id, conn) = (ProjectId::generate(), StoreConnId::generate());
+        let at = ObjRef::new("bucket", "a.txt");
+        let Some(Message::StoreListed {
+            request, result, ..
+        }) = refusal(&Message::StoreList {
+            project_id,
+            conn,
+            root: "bucket".into(),
+            prefix: String::new(),
+            cursor: None,
+            request: 7,
+        })
+        else {
+            panic!("no StoreListed");
+        };
+        assert_eq!(request, 7);
+        assert_eq!(result.unwrap_err().kind, StoreErrorKind::Unavailable);
+        let Some(Message::StoreReadDone { result, .. }) = refusal(&Message::StoreRead {
+            project_id,
+            conn,
+            at: at.clone(),
+            len: None,
+        }) else {
+            panic!("no StoreReadDone");
+        };
+        assert_eq!(result.unwrap_err().kind, StoreErrorKind::Unavailable);
+        let Some(Message::StoreDone { result, .. }) = refusal(&Message::StoreGet {
+            project_id,
+            conn,
+            at,
+            dest: StoreDest::Temp,
+            transfer: StoreTransferId::generate(),
+        }) else {
+            panic!("no StoreDone");
+        };
+        assert_eq!(result.unwrap_err().kind, StoreErrorKind::Unavailable);
+        assert!(
+            refusal(&Message::StoreDrivers { project_id }).is_some(),
+            "the drivers list is answered, empty"
+        );
     }
 }

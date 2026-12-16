@@ -1016,6 +1016,17 @@ fn pct_encode(s: &str, keep: &[u8]) -> String {
     out
 }
 
+/// Whether `host` (no port) is a subdomain of one of `suffixes`: `acct.documents.azure.com`
+/// matches `documents.azure.com`, and `documents.azure.com.evil.example` does not. The drivers
+/// send an Azure bearer token only to such a host (`D291`).
+pub fn is_subdomain_of(host: &str, suffixes: &[&str]) -> bool {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    suffixes.iter().any(|s| {
+        host.strip_suffix(s)
+            .is_some_and(|p| p.ends_with('.') && p.len() > 1)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

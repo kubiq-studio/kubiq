@@ -225,8 +225,9 @@ impl From<StoreError> for StoreFailure {
     }
 }
 
-/// The secret parts a save or a test carries, by [`SecretPart::key`]. `None` keeps what is filed;
-/// `Some` replaces all of it (an empty map forgets it).
+/// The secret parts a save or a test carries, by [`SecretPart::key`]. `None` keeps what is filed.
+/// `Some` parts replace the filed parts of the same name, and the auth option's other filed parts
+/// stay. An empty map forgets them all.
 pub type SecretParts = Option<BTreeMap<String, Secret>>;
 
 #[cfg(test)]

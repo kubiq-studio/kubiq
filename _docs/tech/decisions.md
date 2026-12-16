@@ -6966,6 +6966,38 @@ legacy flow would strand the connections made through it before Microsoft retire
 **Cost:** two records name one Microsoft identity, and deleting the Entra connection leaves its
 Azure DevOps connections signed out until the user connects them again.
 
+### D291 — A shared connection file never sends this machine's Azure token to a host it names
+
+`data.toml` and `db.toml` are shared, and a project can commit them. They hold the endpoint of a
+connection (`account` and `endpoint_suffix`, a Databricks `host`, a Cosmos DB `host`) and its auth
+kind. Two rules keep a committed file from making this machine send its own sign-in to a host the
+file names:
+
+- **A bearer token goes only to an allowlisted Azure host.** The drivers check the endpoint before
+  they ask for a token, whatever its source (a Kubiq Entra connection, the Azure CLI, a service
+  principal). Azure Blob Storage takes `*.blob.core.windows.net`, `*.dfs.core.windows.net`, the
+  `*.blob.storage.azure.net` DNS zone endpoints and the China and US Government clouds' equivalents,
+  over HTTPS. Databricks takes `*.azuredatabricks.net`, `*.databricks.azure.cn` and
+  `*.databricks.azure.us`. Cosmos DB takes `*.documents.azure.com`, `*.documents.azure.cn` and
+  `*.documents.azure.us`. Any other host is refused with a message. A signature (an account key, a
+  SAS, an S3 key), a Databricks personal access token and OAuth M2M are not checked: they are the
+  service's own credentials, not this machine's identity.
+- **A storage connection's ambient credential binds only by this machine's choice.** A shared
+  `cred = "ambient"` reads unbound unless `data-local.toml` records `ambient = true` for it, as an
+  SSH profile id or a Kubiq connection id must be there. A teammate's clone chooses the Azure CLI
+  again in the form.
+
+**Why:** an attacker who can change a shared file could point the endpoint of a connection the user
+trusts at a host of their own, and the next open would hand that host a token for the
+user's Azure identity. An allowlist of suffixes is a few lines in each driver and needs no new
+state. Moving the ambient choice to the local half costs one field, because the local file holds
+the machine's ids.
+
+**Cost:** a custom endpoint (a private link alias, a proxy, a sovereign cloud not on the list)
+cannot use a token: it needs a key, a SAS or a PAT. The database family's ambient choice
+(`params["auth"] = "azure_cli"`) stays in `db.toml` and relies on the allowlist alone. Confirming
+a custom endpoint on this machine is `G605`.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

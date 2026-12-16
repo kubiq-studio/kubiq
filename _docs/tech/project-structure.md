@@ -107,7 +107,7 @@ project's own folder — `D30` — with one exception the person creating a proj
             ├── index/             the host's file index, deleted rather than repaired
             ├── db-secrets.toml    that project's sealed database passwords, this machine's key
             ├── data-secrets.toml  that project's sealed object-store secret parts, under the database key
-            ├── data-local.toml    the machine's part of an object-store connection: its SSH profile and Kubiq connection ids
+            ├── data-local.toml    the machine's part of an object-store connection: its SSH profile and Kubiq connection ids, its ambient choice
             ├── db-agents.toml     what agents may do with each database connection, this machine's
             ├── queries/           the query store: this person's private query files, never committed
             ├── query-connections.toml   the connection each query file last ran on, a cache
@@ -153,7 +153,8 @@ removes it with the project's directory.
 secret parts of each connection (an access key, an account key, a SAS token) as one sealed JSON
 object, under the database family's key and with the associated data `kubiq-data:v1:`. The file
 `data.toml` is the shared list, and `local/data-local.toml` holds the ids that name this machine's
-SSH profiles and Kubiq connections. A temporary download lands in the project's `.kubiq-tmp/`
+SSH profiles and Kubiq connections. It also records `ambient = true` when this machine chose the
+ambient credential: a shared `cred = "ambient"` alone reads unbound (`D291`). A temporary download lands in the project's `.kubiq-tmp/`
 folder, which holds a `.gitignore` that ignores everything (`G584`).
 
 `local/db-agents.toml` sits beside it, under the config root whatever the storage mode, for a

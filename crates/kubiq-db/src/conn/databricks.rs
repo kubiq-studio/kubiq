@@ -94,6 +94,25 @@ impl DatabricksAuth {
     pub fn uses_password(self) -> bool {
         matches!(self, DatabricksAuth::Pat | DatabricksAuth::M2m)
     }
+
+    /// Whether requests carry a Microsoft Entra token (from Kubiq or the Azure CLI), which only
+    /// an [`AZURE_HOSTS`] workspace may receive. A PAT and an M2M token are the workspace's own.
+    pub fn is_azure_token(self) -> bool {
+        matches!(self, DatabricksAuth::Entra | DatabricksAuth::AzureCli)
+    }
+}
+
+/// The workspace host suffixes of Azure Databricks: the public, China and US Government clouds.
+/// The host comes from the shared `db.toml`, so an Entra token goes to no other host (`D291`).
+pub const AZURE_HOSTS: &[&str] = &[
+    "azuredatabricks.net",
+    "databricks.azure.cn",
+    "databricks.azure.us",
+];
+
+/// Whether `host` may receive an Entra token: an Azure Databricks workspace.
+pub fn takes_azure_token(host: &str) -> bool {
+    super::is_subdomain_of(host, AZURE_HOSTS)
 }
 
 /// `params["http_path"]`, trimmed, when set.

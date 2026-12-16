@@ -236,8 +236,9 @@ impl StoreConnForm {
         }
     }
 
-    /// The secret parts a save or a test carries. Typed parts replace what is filed. Nothing typed
-    /// keeps it, unless *Forget* was pressed. An option with no parts sends nothing.
+    /// The secret parts a save or a test carries: only the typed ones. The host merges them over
+    /// what is filed, so a part left blank keeps its filed value. Nothing typed keeps it all,
+    /// unless *Forget* was pressed. An option with no parts sends nothing.
     pub fn secret_parts(&self, driver: &DriverSpec, text: &FormText) -> SecretParts {
         let Some(AuthKind::Secret { parts }) = self.auth_kind(driver) else {
             return None;

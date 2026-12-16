@@ -89,14 +89,24 @@ collection. The tab has a mode switch (`D288`): Find and Aggregate for MongoDB, 
 - **Edits.** The lower JSON pane shows the selected document. Edit then Save replaces the document by
   its id, and Cosmos DB takes the partition key from the document. Insert adds a document. Delete
   removes the selected one, behind a confirm. The host refuses all three on a read-only connection.
-  An edit whose text changed marks the tab dirty. Run, Refresh, the lock and a new selection refuse
-  until Save or Cancel, and a close asks on the "Unsaved changes" confirm.
+  An edit whose text changed marks the tab dirty. Run, Refresh, the lock, Explain and a new
+  selection refuse until Save or Cancel, and a close asks on the "Unsaved changes" confirm. Edit
+  and Insert wait while a first page is on its way. A first page that lands during an unsaved edit
+  keeps the edit, and the edit follows its document by id.
 
 The connection form shows a MongoDB row set (an SRV switch and a read-only options line) or a Cosmos DB
 row set (the five sign-in choices, tenant and client id for a service principal, an Emulator switch,
 and a Trust switch for a remote emulator). Databricks offers
 Entra and the Azure CLI only for a host that ends in `.azuredatabricks.net`. Changing the engine clears
-the form's `params`.
+the form's `params`. A Cosmos DB emulator with no key saved asks for no password: the driver fills
+the emulator's public key.
+
+**A Microsoft Entra token goes only to an Azure host** (`D291`). The host name comes from the shared
+`db.toml`, so the drivers check it before they ask for a token. Databricks with Entra or the Azure
+CLI connects only to `*.azuredatabricks.net`, `*.databricks.azure.cn` or `*.databricks.azure.us`. Cosmos
+DB with Entra, the Azure CLI or a service principal connects only to `*.documents.azure.com`,
+`*.documents.azure.cn` or `*.documents.azure.us`. Any other host is refused with a message. A
+personal access token, OAuth M2M and an account key go to any host.
 
 A connection may be flagged read-only,
 and carries a SSL choice. The Databases section of project settings lists them — name, engine,
