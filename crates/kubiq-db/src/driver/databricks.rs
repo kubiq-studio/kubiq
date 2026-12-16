@@ -118,13 +118,13 @@ pub(super) fn open(
 // ---- tokens -----------------------------------------------------------------------------------
 
 /// A token source and, for the sources the driver builds itself, the cache a `401` clears.
-struct Auth {
-    source: TokenSource,
-    cache: Option<Arc<TokenCache>>,
+pub(crate) struct Auth {
+    pub(crate) source: TokenSource,
+    pub(crate) cache: Option<Arc<TokenCache>>,
 }
 
 /// A token with its expiry, refreshed by `fetch` 2 minutes before it ends.
-struct TokenCache {
+pub(crate) struct TokenCache {
     held: Mutex<Option<(String, Instant)>>,
     fetch: Box<dyn Fn() -> std::result::Result<(String, Duration), String> + Send + Sync>,
 }
@@ -144,12 +144,12 @@ impl TokenCache {
         Ok(token)
     }
 
-    fn clear(&self) {
+    pub(crate) fn clear(&self) {
         *self.held.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 
-fn cached(
+pub(crate) fn cached(
     fetch: impl Fn() -> std::result::Result<(String, Duration), String> + Send + Sync + 'static,
 ) -> Auth {
     let cache = Arc::new(TokenCache {
@@ -187,7 +187,7 @@ fn own_token_source(cfg: &ConnectionConfig, agent: &ureq::Agent, base: &str) -> 
             let (agent, url) = (agent.clone(), format!("{base}/oidc/v1/token"));
             Ok(cached(move || m2m_token(&agent, &url, &id, &secret)))
         }
-        DatabricksAuth::AzureCli => Ok(cached(azure_cli_token)),
+        DatabricksAuth::AzureCli => Ok(cached(|| azure_cli_token(cfgx::AZURE_RESOURCE))),
         DatabricksAuth::Entra => Err(DbError::Connect(
             "a Microsoft Entra connection needs the Kubiq host to sign in".into(),
         )),
@@ -222,13 +222,14 @@ fn m2m_token(
     parse_token_response(&text, "access_token", "expires_in")
 }
 
-/// The Azure CLI's token for Azure Databricks.
-fn azure_cli_token() -> std::result::Result<(String, Duration), String> {
+/// The Azure CLI's token for an Azure `resource` (Azure Databricks here, Cosmos DB in
+/// `driver::cosmos`).
+pub(crate) fn azure_cli_token(resource: &str) -> std::result::Result<(String, Duration), String> {
     let args = [
         "account",
         "get-access-token",
         "--resource",
-        cfgx::AZURE_RESOURCE,
+        resource,
         "--output",
         "json",
     ];
@@ -273,7 +274,7 @@ fn azure_cli_token() -> std::result::Result<(String, Duration), String> {
 }
 
 /// `{token_key: "…", life_key: seconds}` → (token, life).
-fn parse_token_response(
+pub(crate) fn parse_token_response(
     text: &str,
     token_key: &str,
     life_key: &str,
@@ -354,7 +355,7 @@ impl Http {
 }
 
 /// The `message` of an API error body, or the body itself.
-fn error_message(text: &str) -> String {
+pub(crate) fn error_message(text: &str) -> String {
     serde_json::from_str::<Json>(text)
         .ok()
         .and_then(|v| {

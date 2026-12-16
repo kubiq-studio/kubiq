@@ -236,7 +236,7 @@ pub fn type_name(v: &Doc) -> &'static str {
 pub fn sample_fields(docs: &[Doc]) -> Vec<FieldStat> {
     // path → (first seen, present, type counts)
     let mut seen: Vec<(String, u32, BTreeMap<&'static str, u32>)> = Vec::new();
-    let mut note =
+    let note =
         |path: String, v: &Doc, seen: &mut Vec<(String, u32, BTreeMap<&'static str, u32>)>| {
             let i = match seen.iter().position(|(p, ..)| *p == path) {
                 Some(i) => i,

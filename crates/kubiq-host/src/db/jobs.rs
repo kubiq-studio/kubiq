@@ -889,7 +889,7 @@ fn unserved(kind: DbKind, feature: AdminFeature) -> DbFailure {
         DbKind::Postgres | DbKind::MsSql => {
             format!("The {kind} advanced mode has no {}.", feature.label())
         }
-        DbKind::MySql | DbKind::Sqlite | DbKind::Databricks => {
+        DbKind::MySql | DbKind::Sqlite | DbKind::Databricks | DbKind::MongoDb | DbKind::Cosmos => {
             "This engine has no advanced mode.".to_string()
         }
     };
@@ -902,7 +902,7 @@ pub(super) fn same_engine(batch: DbKind, conn: DbKind) -> Result<(), DbFailure> 
         return Ok(());
     }
     match conn {
-        DbKind::MySql | DbKind::Sqlite | DbKind::Databricks => {
+        DbKind::MySql | DbKind::Sqlite | DbKind::Databricks | DbKind::MongoDb | DbKind::Cosmos => {
             Err(unserved(conn, AdminFeature::Apply))
         }
         DbKind::Postgres | DbKind::MsSql => Err(DbFailure::new(
@@ -969,7 +969,11 @@ fn table_props(
             )
             .map(|p| Some(TableProps::Ms(p)))
         }
-        kind @ (DbKind::MySql | DbKind::Sqlite | DbKind::Databricks) => {
+        kind @ (DbKind::MySql
+        | DbKind::Sqlite
+        | DbKind::Databricks
+        | DbKind::MongoDb
+        | DbKind::Cosmos) => {
             return Err(unserved(kind, feature));
         }
     };
@@ -1014,7 +1018,11 @@ fn roles(
             ms.principals(database.unwrap_or_default())
                 .map(|p| Some(Principals::Ms(p)))
         }
-        kind @ (DbKind::MySql | DbKind::Sqlite | DbKind::Databricks) => {
+        kind @ (DbKind::MySql
+        | DbKind::Sqlite
+        | DbKind::Databricks
+        | DbKind::MongoDb
+        | DbKind::Cosmos) => {
             return Err(unserved(kind, feature));
         }
     };
@@ -2081,7 +2089,12 @@ fn run_statements(
     let begin = match kind {
         DbKind::MsSql => "BEGIN TRANSACTION",
         DbKind::MySql => "START TRANSACTION",
-        DbKind::Postgres | DbKind::Sqlite | DbKind::Databricks => "BEGIN",
+        // A document store never reaches a SQL batch: `connect` refuses it.
+        DbKind::Postgres
+        | DbKind::Sqlite
+        | DbKind::Databricks
+        | DbKind::MongoDb
+        | DbKind::Cosmos => "BEGIN",
     };
     if transactional && let Err(error) = control(conn, begin, limit.control()) {
         rollback(conn);

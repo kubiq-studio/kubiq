@@ -125,7 +125,7 @@ impl DbKind {
             DbKind::Postgres => Some("public"),
             DbKind::MsSql => Some("dbo"),
             DbKind::Databricks => Some("default"),
-            DbKind::MySql | DbKind::Sqlite => None,
+            DbKind::MySql | DbKind::Sqlite | DbKind::MongoDb | DbKind::Cosmos => None,
         }
     }
 
@@ -143,6 +143,8 @@ impl DbKind {
                 &[ObjectKind::Table, ObjectKind::View]
             }
             DbKind::MsSql => &[ObjectKind::Table, ObjectKind::View, ObjectKind::Synonym],
+            // A document store has collections, not relations ([`crate::doc`]).
+            DbKind::MongoDb | DbKind::Cosmos => &[],
         }
     }
 }

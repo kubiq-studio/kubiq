@@ -22,6 +22,8 @@ drivers = [
     "dep:tracing-core",
     "dep:socket2",
     "dep:ureq",
+    "dep:mongodb",
+    "dep:bson",
 ]
 
 [dependencies]
@@ -48,8 +50,9 @@ serde-saphyr = { version = "=1.0.0", default-features = false, features = ["dese
 rusqlite = { version = "0.40", optional = true, features = ["bundled", "column_decltype"] }
 mysql = { version = "28", optional = true, default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
 tiberius = { version = "0.13", optional = true, default-features = false, features = ["tds73", "rustls", "sql-browser-tokio"] }
-# `sync`: the SQL Server cancel signal (`Notify`); no new crate.
-tokio = { version = "1", optional = true, default-features = false, features = ["rt", "net", "time", "sync"] }
+# `sync`: the SQL Server cancel signal (`Notify`); no new crate. `rt-multi-thread`: the runtime
+# `mongodb::sync` starts for itself (`Runtime::new`); no new crate.
+tokio = { version = "1", optional = true, default-features = false, features = ["rt", "rt-multi-thread", "net", "time", "sync"] }
 tokio-util = { version = "0.7", optional = true, features = ["compat"] }
 futures-util = { version = "0.3", optional = true, default-features = false, features = ["std"] }
 chrono = { version = "0.4", optional = true, default-features = false, features = ["std"] }
@@ -66,3 +69,11 @@ socket2 = { version = "0.6", optional = true }
 # Databricks: the SQL Statement Execution REST API, blocking. The version and features
 # agent-manager already pulls: no new crate.
 ureq = { version = "3", optional = true, default-features = false, features = ["rustls"] }
+# MongoDB: the official driver, through its blocking `sync` API (one shared runtime inside the
+# crate). `default-features = false` drops bson 2 (`compat-3-0-0`): bson 3 only. `rustls-tls` is
+# rustls on aws-lc-rs, both already in the lock; the driver builds its TLS config with an explicit
+# provider, so the process default (`connectors::tls`) is untouched. `dns-resolver` (hickory) is
+# what resolves `mongodb+srv://`.
+mongodb = { version = "3.11", optional = true, default-features = false, features = ["compat-3-3-0", "bson-3", "rustls-tls", "dns-resolver", "sync"] }
+# The version `mongodb` pulls. `serde_json-1`: extended JSON in and out of a document.
+bson = { version = "3", optional = true, features = ["serde_json-1"] }

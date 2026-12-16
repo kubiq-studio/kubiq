@@ -12,6 +12,7 @@
 //! | ADO.NET / ODBC | `Server=h,1433;Database=db;User Id=u;Password=p`, `Driver={PostgreSQL Unicode};Server=h;…`, `Data Source=app.db` |
 //! | JDBC | `jdbc:postgresql://…`, `jdbc:mysql://…`, `jdbc:mariadb://…`, `jdbc:sqlserver://h\inst:1433;databaseName=db;user=u`, `jdbc:sqlite:path` |
 //! | Databricks | `databricks://token:<pat>@<host>:443/<catalog>?http_path=…`, `jdbc:databricks://<host>:443/default;httpPath=…;AuthMech=3;UID=token;PWD=…` ([`databricks`]) |
+//! | MongoDB | `mongodb://u:p@h1:27017,h2:27018/db?replicaSet=rs0`, `mongodb+srv://u:p@cluster0.example.net/?authSource=admin` ([`mongo`]: options kept verbatim) |
 //!
 //! Keys are case-insensitive and compared with spaces, `_` and `-` removed (`User Id` = `userid` =
 //! `USER_ID`). Values may be quoted `'…'`, `"…"` or `{…}` (doubled closing char escapes it).
@@ -41,9 +42,11 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub mod cosmos;
 pub mod databricks;
+pub mod mongo;
 
-/// The five engines.
+/// The engines: five relational, two document stores ([`DbKind::is_document`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DbKind {
@@ -55,15 +58,24 @@ pub enum DbKind {
     /// Databricks SQL: a SQL warehouse, reached over the SQL Statement Execution REST API.
     /// The tree is catalog (the database level) → schema → table. See [`databricks`].
     Databricks,
+    /// MongoDB: a document store, through [`crate::driver::connect_doc`]. The config keeps the
+    /// connection string's parts ([`mongo`]).
+    #[serde(rename = "mongodb")]
+    MongoDb,
+    /// Azure Cosmos DB through its native NoSQL API: a document store, through
+    /// [`crate::driver::connect_doc`]. See [`cosmos`].
+    Cosmos,
 }
 
 impl DbKind {
-    pub const ALL: [DbKind; 5] = [
+    pub const ALL: [DbKind; 7] = [
         DbKind::Postgres,
         DbKind::MySql,
         DbKind::Sqlite,
         DbKind::MsSql,
         DbKind::Databricks,
+        DbKind::MongoDb,
+        DbKind::Cosmos,
     ];
 
     /// The engine's default TCP port; `None` for SQLite (a file).
@@ -74,6 +86,8 @@ impl DbKind {
             DbKind::Sqlite => None,
             DbKind::MsSql => Some(1433),
             DbKind::Databricks => Some(443),
+            DbKind::MongoDb => Some(27017),
+            DbKind::Cosmos => Some(443),
         }
     }
 
@@ -84,6 +98,8 @@ impl DbKind {
             DbKind::Sqlite => "SQLite",
             DbKind::MsSql => "SQL Server",
             DbKind::Databricks => "Databricks SQL",
+            DbKind::MongoDb => "MongoDB",
+            DbKind::Cosmos => "Azure Cosmos DB",
         }
     }
 
@@ -95,12 +111,21 @@ impl DbKind {
             DbKind::Sqlite => "sqlite",
             DbKind::MsSql => "sqlserver",
             DbKind::Databricks => "databricks",
+            DbKind::MongoDb => "mongodb",
+            DbKind::Cosmos => "cosmos",
         }
     }
 
     /// SQLite is a file path; the others are host/port/database/user.
     pub fn is_file_based(self) -> bool {
         self == DbKind::Sqlite
+    }
+
+    /// A document store (MongoDB, Cosmos DB): it speaks [`crate::doc`] through
+    /// [`crate::driver::connect_doc`], never SQL through [`crate::driver::connect`]. The
+    /// relational paths (dialect, edits, DBML, structure, admin) do not apply to it.
+    pub fn is_document(self) -> bool {
+        matches!(self, DbKind::MongoDb | DbKind::Cosmos)
     }
 }
 
@@ -279,16 +304,21 @@ impl ConnectionConfig {
                 "a named instance is SQL Server only".into(),
             ));
         }
-        if self.kind == DbKind::Databricks {
-            return databricks::validate(self);
+        match self.kind {
+            DbKind::Databricks => databricks::validate(self),
+            DbKind::MongoDb => mongo::validate(self),
+            DbKind::Cosmos => cosmos::validate(self),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// The config as a URL in this crate's own dialect, for display and copy — it parses back
     /// through [`parse_connection_string`] to the same config (except `name`). With
     /// `mask_password` the password is written `***`.
     pub fn to_url(&self, mask_password: bool) -> String {
+        if self.kind == DbKind::MongoDb {
+            return mongo::to_url(self, mask_password);
+        }
         let mut query: Vec<(String, String)> = Vec::new();
         let mut out = String::new();
         if self.kind == DbKind::Sqlite {
@@ -481,6 +511,9 @@ fn parse_schemed(s: &str) -> Result<Option<ConnectionConfig>, ParseError> {
         "mysql" | "mariadb" | "mysqlx" => DbKind::MySql,
         "sqlserver" | "mssql" => DbKind::MsSql,
         "databricks" => DbKind::Databricks,
+        "mongodb" | "mongodb+srv" => {
+            return mongo::parse(lower == "mongodb+srv", rest).map(Some);
+        }
         _ if rest.starts_with("//") => return Err(ParseError::UnknownScheme(scheme.into())),
         _ => return Ok(None),
     };

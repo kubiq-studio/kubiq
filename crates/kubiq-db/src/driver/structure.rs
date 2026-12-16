@@ -50,7 +50,11 @@ pub(super) fn introspect(
     scope: &StructureScope,
     mut run: impl FnMut(&str) -> Result<Rows>,
 ) -> Result<Structure> {
-    let q = queries(kind, database, scope);
+    let Some(q) = queries(kind, database, scope) else {
+        return Err(super::DbError::Unsupported(format!(
+            "{kind} is a document store: it has no relational structure"
+        )));
+    };
     let tables = run(&q.tables)?;
     let columns = run(&q.columns)?;
     let indexes = run(&q.indexes)?;
@@ -64,14 +68,16 @@ pub(super) fn introspect(
     ))
 }
 
-fn queries(kind: DbKind, database: &str, scope: &StructureScope) -> Queries {
-    match kind {
+/// `None` for a document store.
+fn queries(kind: DbKind, database: &str, scope: &StructureScope) -> Option<Queries> {
+    Some(match kind {
         DbKind::Postgres => postgres(scope),
         DbKind::MySql => mysql(database),
         DbKind::Sqlite => sqlite(database),
         DbKind::MsSql => mssql(database, scope),
         DbKind::Databricks => databricks(database, scope),
-    }
+        DbKind::MongoDb | DbKind::Cosmos => return None,
+    })
 }
 
 // ── the engines ──────────────────────────────────────────────────────────────────────────────

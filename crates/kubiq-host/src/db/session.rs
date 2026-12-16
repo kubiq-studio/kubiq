@@ -701,6 +701,8 @@ pub fn version(conn: &mut dyn Connection) -> String {
         DbKind::MySql => "SELECT VERSION()",
         DbKind::MsSql => "SELECT @@VERSION",
         DbKind::Databricks => "SELECT current_version().dbsql_version",
+        // Not supported for a document store yet: `connect` refuses it.
+        DbKind::MongoDb | DbKind::Cosmos => return String::new(),
     };
     conn.query(sql, Some(1))
         .ok()

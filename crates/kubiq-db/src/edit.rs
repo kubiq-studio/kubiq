@@ -37,6 +37,8 @@ impl From<DbKind> for Dialect {
             DbKind::Sqlite => Dialect::Sqlite,
             DbKind::MsSql => Dialect::MsSql,
             DbKind::Databricks => Dialect::Databricks,
+            // A document store speaks no SQL: the generic dialect, never used in practice.
+            DbKind::MongoDb | DbKind::Cosmos => Dialect::Generic,
         }
     }
 }
@@ -47,7 +49,10 @@ impl From<DbKind> for Dialect {
 /// `[x]` (SQL Server; `]` doubled), `` `x` `` (Databricks, as MySQL).
 pub fn quote_ident(kind: DbKind, name: &str) -> String {
     match kind {
-        DbKind::Postgres | DbKind::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
+        // A document store has no SQL identifiers: the ANSI form, never used in practice.
+        DbKind::Postgres | DbKind::Sqlite | DbKind::MongoDb | DbKind::Cosmos => {
+            format!("\"{}\"", name.replace('"', "\"\""))
+        }
         DbKind::MySql | DbKind::Databricks => format!("`{}`", name.replace('`', "``")),
         DbKind::MsSql => format!("[{}]", name.replace(']', "]]")),
     }
@@ -82,6 +87,7 @@ pub fn qualified(kind: DbKind, table: &TableRef) -> String {
             (None, Some(s)) => format!("{}.{name}", q(s)),
             _ => name,
         },
+        DbKind::MongoDb | DbKind::Cosmos => name,
     }
 }
 
@@ -102,9 +108,11 @@ pub fn literal(kind: DbKind, value: &Value, data_type: &DataType) -> String {
     match value {
         Value::Null => "NULL".to_string(),
         Value::Bool(b) => match kind {
-            DbKind::Postgres | DbKind::MySql | DbKind::Databricks => {
-                if *b { "TRUE" } else { "FALSE" }.to_string()
-            }
+            DbKind::Postgres
+            | DbKind::MySql
+            | DbKind::Databricks
+            | DbKind::MongoDb
+            | DbKind::Cosmos => if *b { "TRUE" } else { "FALSE" }.to_string(),
             DbKind::Sqlite | DbKind::MsSql => if *b { "1" } else { "0" }.to_string(),
         },
         Value::Int(n) => n.to_string(),
@@ -192,14 +200,18 @@ fn bytes_literal(kind: DbKind, bytes: &[u8]) -> String {
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     match kind {
         DbKind::Postgres => format!("'\\x{hex}'::bytea"),
-        DbKind::MySql | DbKind::Sqlite | DbKind::Databricks => format!("X'{hex}'"),
+        DbKind::MySql | DbKind::Sqlite | DbKind::Databricks | DbKind::MongoDb | DbKind::Cosmos => {
+            format!("X'{hex}'")
+        }
         DbKind::MsSql => format!("0x{hex}"),
     }
 }
 
 fn text_literal(kind: DbKind, s: &str) -> String {
     match kind {
-        DbKind::Postgres => format!("'{}'", s.replace('\0', "").replace('\'', "''")),
+        DbKind::Postgres | DbKind::MongoDb | DbKind::Cosmos => {
+            format!("'{}'", s.replace('\0', "").replace('\'', "''"))
+        }
         DbKind::MySql => {
             let mut out = String::with_capacity(s.len() + 2);
             out.push('\'');
@@ -607,7 +619,9 @@ fn guarded_where(kind: DbKind, t: &str, key: &[(ColumnMeta, Value)], unique: boo
         DbKind::Postgres => format!("WHERE ctid IN (SELECT ctid FROM {t} WHERE {w} LIMIT 1)"),
         DbKind::Sqlite => format!("WHERE rowid IN (SELECT rowid FROM {t} WHERE {w} LIMIT 1)"),
         DbKind::MySql => format!("WHERE {w} LIMIT 1"),
-        DbKind::MsSql | DbKind::Databricks => format!("WHERE {w}"),
+        DbKind::MsSql | DbKind::Databricks | DbKind::MongoDb | DbKind::Cosmos => {
+            format!("WHERE {w}")
+        }
     }
 }
 
@@ -624,7 +638,14 @@ pub fn render_batch(
 mod tests {
     use super::*;
 
-    const ALL: [DbKind; 5] = DbKind::ALL;
+    /// The relational engines: a document store renders no SQL edit.
+    const ALL: [DbKind; 5] = [
+        DbKind::Postgres,
+        DbKind::MySql,
+        DbKind::Sqlite,
+        DbKind::MsSql,
+        DbKind::Databricks,
+    ];
 
     fn col(kind: DbKind, name: &str, native: &str, pk: bool) -> ColumnMeta {
         let mut c = ColumnMeta::new(kind, name, native);
@@ -1140,6 +1161,7 @@ mod tests {
                             && del.starts_with("DELETE TOP (1) FROM ")
                     );
                 }
+                DbKind::MongoDb | DbKind::Cosmos => unreachable!("not in ALL"),
                 // No single-row guard: the keyless edit hits every duplicate.
                 DbKind::Databricks => {
                     assert!(!up.contains("LIMIT") && !del.contains("LIMIT"));

@@ -236,6 +236,7 @@ pub fn map_native(kind: DbKind, native_type: &str) -> DataType {
             "timestamp_ntz" => DataType::DateTime,
             _ => other(),
         },
+        DbKind::MongoDb | DbKind::Cosmos => other(),
     }
 }
 

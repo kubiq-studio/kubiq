@@ -4,6 +4,10 @@
 //! `postgres` crate family cannot pass `just lock-agrees`), and [`databricks`] (the SQL Statement
 //! Execution REST API over blocking `ureq`).
 //!
+//! The document stores implement [`DocConnection`] instead, through [`connect_doc`]: `mongo`
+//! (the official `mongodb` crate's `sync` API) and `cosmos` (the Cosmos DB NoSQL REST API over
+//! `ureq`). [`connect`] refuses a document kind, and [`connect_doc`] a relational one.
+//!
 //! # The structure levels, per engine
 //!
 //! The tree is always `connection → database → [schema] → object group → object → columns`;
@@ -93,8 +97,10 @@
 //! on target `kubiq_db::sql`: engine, read-only flag, elapsed time, outcome and the SQL. Catalog
 //! queries are not logged.
 
+mod cosmos;
 mod databricks;
 mod doc;
+mod mongo;
 mod mssql;
 mod mysql;
 mod plan;
@@ -491,6 +497,30 @@ pub fn connect(cfg: &ConnectionConfig) -> Result<Box<dyn Connection>> {
         DbKind::MsSql => mssql::open(cfg),
         DbKind::Postgres => postgres::open(cfg),
         DbKind::Databricks => databricks::open(cfg, None),
+        DbKind::MongoDb | DbKind::Cosmos => Err(document_kind(cfg.kind)),
+    }
+}
+
+fn document_kind(kind: DbKind) -> DbError {
+    DbError::Unsupported(format!(
+        "{kind} is a document store: it opens through connect_doc, not as a SQL connection"
+    ))
+}
+
+/// Open a document store for `cfg` (MongoDB, Cosmos DB), after [`ConnectionConfig::validate`].
+/// `token` is the host's Entra sign-in, for a Cosmos DB config that uses a Kubiq connection;
+/// MongoDB ignores it. A relational kind is `Unsupported`: it opens through [`connect`].
+pub fn connect_doc(
+    cfg: &ConnectionConfig,
+    token: Option<TokenSource>,
+) -> Result<Box<dyn DocConnection>> {
+    cfg.validate()?;
+    match cfg.kind {
+        DbKind::MongoDb => mongo::connect(cfg),
+        DbKind::Cosmos => cosmos::connect(cfg, token),
+        kind => Err(DbError::Unsupported(format!(
+            "{kind} is not a document store: it opens through connect"
+        ))),
     }
 }
 
@@ -543,6 +573,18 @@ mod tests {
         assert!(matches!(
             connect(&cfg),
             Err(DbError::Config(ParseError::Missing("path")))
+        ));
+    }
+
+    #[test]
+    fn each_connect_refuses_the_other_model() {
+        let mut cfg = ConnectionConfig::new(DbKind::MongoDb);
+        cfg.host = Some("h".into());
+        assert!(matches!(connect(&cfg), Err(DbError::Unsupported(_))));
+        let cfg = ConnectionConfig::new(DbKind::Postgres);
+        assert!(matches!(
+            connect_doc(&cfg, None),
+            Err(DbError::Unsupported(_))
         ));
     }
 

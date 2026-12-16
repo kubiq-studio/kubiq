@@ -1252,7 +1252,9 @@ fn table_properties(
     let default_schema = match conn.kind {
         DbKind::MsSql => "dbo",
         DbKind::Databricks => "default",
-        DbKind::Postgres | DbKind::MySql | DbKind::Sqlite => "public",
+        DbKind::Postgres | DbKind::MySql | DbKind::Sqlite | DbKind::MongoDb | DbKind::Cosmos => {
+            "public"
+        }
     };
     let table = kubiq_db::TableRef {
         database: args.optional("database")?,
@@ -1676,7 +1678,7 @@ fn changes_of(args: &Args, kind: DbKind) -> Result<AdminBatch, String> {
     let changes = match kind {
         DbKind::Postgres => AdminBatch::Pg(change_list::<PgChange>(items)?),
         DbKind::MsSql => AdminBatch::Ms(change_list::<MsChange>(items)?),
-        DbKind::MySql | DbKind::Sqlite | DbKind::Databricks => {
+        DbKind::MySql | DbKind::Sqlite | DbKind::Databricks | DbKind::MongoDb | DbKind::Cosmos => {
             return Err("this engine has no advanced mode".to_string());
         }
     };
