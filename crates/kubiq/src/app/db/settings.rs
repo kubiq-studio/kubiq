@@ -138,6 +138,13 @@ impl AppState {
             port: text_input(window, cx, &hint, &text.port, false),
             database: text_input(window, cx, "Database", &text.database, false),
             user: text_input(window, cx, "User", &text.user, false),
+            http_path: text_input(
+                window,
+                cx,
+                "/sql/1.0/warehouses/<id>",
+                &text.http_path,
+                false,
+            ),
             password: text_input(window, cx, "Password", "", true),
             description: text_input(
                 window,
@@ -219,6 +226,7 @@ impl AppState {
             port: get(&inputs.port),
             database: get(&inputs.database),
             user: get(&inputs.user),
+            http_path: get(&inputs.http_path),
             password: None,
             description: get(&inputs.description),
         };
@@ -257,6 +265,7 @@ impl AppState {
         set(&inputs.port, &filled.port, window, cx);
         set(&inputs.database, &filled.database, window, cx);
         set(&inputs.user, &filled.user, window, cx);
+        set(&inputs.http_path, &filled.http_path, window, cx);
         if let Some(password) = &filled.password {
             set(&inputs.password, password, window, cx);
         }

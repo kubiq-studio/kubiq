@@ -1,5 +1,5 @@
 //! kubiq-db — the database engine: connection configs, typed values, SQL analysis and the
-//! read-only check, edit rendering and, behind the `drivers` feature, the four engines. A leaf:
+//! read-only check, edit rendering and, behind the `drivers` feature, the five engines. A leaf:
 //! it names no Kubiq crate and draws nothing.
 //!
 //! | Part | Modules | Feature |

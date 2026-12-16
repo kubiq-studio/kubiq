@@ -8,6 +8,11 @@
 //! profiles — a server's only), read-only, the Agents settings (access, default, description), and
 //! the answer to the last Test.
 //!
+//! Databricks draws its own fields in place of the server's: the workspace host, the warehouse
+//! HTTP path, the default catalog and how it signs in (a personal access token, a Microsoft Entra
+//! Kubiq connection, a service principal's client id and secret, or the Azure CLI). It has no
+//! port, SSL or SSH tunnel row: it always speaks HTTPS to the workspace.
+//!
 //! **The password field is write-only.** It is empty on open, even when one is saved; what it says
 //! beside the field comes from the list's `PasswordState`, and the form sends `Keep` unless
 //! something is typed or *Forget password* is pressed. It is a field of this form and saves with the
@@ -17,6 +22,8 @@ use gpui::{AnyElement, Context, Entity, IntoElement, ParentElement, Styled, Wind
 use gpui_component::IconName;
 use gpui_component::input::InputState;
 
+use kubiq_db::conn::databricks::DatabricksAuth;
+use kubiq_proto::connectors::{Connection, ProviderId};
 use kubiq_proto::db::{DbAgentAccess, DbKeystore, DbKind, SslMode, engine_has_advanced};
 use kubiq_proto::settings::SshProfile;
 
@@ -52,6 +59,7 @@ pub fn page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
         inputs,
         db.keystore.as_ref(),
         &app.workbench.settings.host.ssh_profiles,
+        &app.workbench.settings.host.connections,
         window,
         cx,
     )];
@@ -183,6 +191,7 @@ fn connection_group(
     inputs: &DbFormInputs,
     keystore: Option<&DbKeystore>,
     profiles: &[SshProfile],
+    connections: &[Connection],
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
@@ -218,7 +227,7 @@ fn connection_group(
             .child(label_hint(
                 "db-form-kind-hint",
                 "Engine",
-                "PostgreSQL, MySQL and MariaDB, SQLite or SQL Server.",
+                "PostgreSQL, MySQL and MariaDB, SQLite, SQL Server or a Databricks SQL warehouse.",
             ))
             .child(choice_group(
                 "db-form-kind",
@@ -324,8 +333,18 @@ fn connection_group(
                 )
                 .into_any_element(),
         ));
+    } else if kind == DbKind::Databricks {
+        // 4b ─ a Databricks SQL warehouse.
+        rows.extend(databricks_rows(
+            form,
+            inputs,
+            keystore,
+            connections,
+            window,
+            cx,
+        ));
     } else {
-        // 4b ─ a server.
+        // 4c ─ a server.
         rows.push(field_row(
             "db-form-host",
             "Host",
@@ -385,6 +404,7 @@ fn connection_group(
                 form,
                 inputs.password.clone(),
                 keystore,
+                ("Password", PASSWORD_HINT),
                 window,
                 cx,
             ));
@@ -431,6 +451,178 @@ fn connection_group(
     }
 
     form_group("Connection", rows)
+}
+
+/// The fields of a Databricks connection: where the warehouse is, and how it signs in.
+fn databricks_rows(
+    form: &DbConnForm,
+    inputs: &DbFormInputs,
+    keystore: Option<&DbKeystore>,
+    connections: &[Connection],
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
+    let mut rows = vec![
+        field_row(
+            "db-form-host",
+            "Workspace host",
+            "The workspace host, as adb-….azuredatabricks.net or ….cloud.databricks.com.",
+            &inputs.host,
+            window,
+            cx,
+        ),
+        field_row(
+            "db-form-http-path",
+            "HTTP path",
+            "The HTTP path of the SQL warehouse, from its Connection details tab.",
+            &inputs.http_path,
+            window,
+            cx,
+        ),
+        field_row(
+            "db-form-database",
+            "Default catalog",
+            "The catalog to open first. Empty lets the warehouse choose.",
+            &inputs.database,
+            window,
+            cx,
+        ),
+    ];
+    let auth = form.databricks_auth();
+    let options: Vec<(&str, Option<&str>)> = DatabricksAuth::ALL
+        .iter()
+        .map(|candidate| (candidate.label(), None))
+        .collect();
+    let selected = DatabricksAuth::ALL
+        .iter()
+        .position(|candidate| *candidate == auth)
+        .unwrap_or(0);
+    let view = cx.entity();
+    rows.push(hint_row(
+        "db-form-dbx-auth-hint",
+        "Sign in with",
+        "A personal access token, a Microsoft Entra connection from Connectors, a service \
+         principal's OAuth client id and secret, or the account the Azure CLI is signed in to.",
+        div()
+            .flex_none()
+            .w(px(CONTROL_WIDTH))
+            .child(choice_group(
+                "db-form-dbx-auth",
+                &options,
+                selected,
+                true,
+                move |ix, _, cx| {
+                    let Some(auth) = DatabricksAuth::ALL.get(ix).copied() else {
+                        return;
+                    };
+                    view.update(cx, |this, cx| {
+                        this.edit_db_form(cx, |form| form.set_databricks_auth(auth))
+                    });
+                },
+            ))
+            .into_any_element(),
+    ));
+    match auth {
+        DatabricksAuth::Pat => rows.push(password_row(
+            form,
+            inputs.password.clone(),
+            keystore,
+            (
+                "Token",
+                "Write-only: a saved token is used by the host and never shown. Leave it empty to \
+                 keep it.",
+            ),
+            window,
+            cx,
+        )),
+        DatabricksAuth::M2m => {
+            rows.push(field_row(
+                "db-form-user",
+                "Client id",
+                "The application (client) id of the service principal.",
+                &inputs.user,
+                window,
+                cx,
+            ));
+            rows.push(password_row(
+                form,
+                inputs.password.clone(),
+                keystore,
+                (
+                    "Client secret",
+                    "Write-only: a saved secret is used by the host and never shown. Leave it \
+                     empty to keep it.",
+                ),
+                window,
+                cx,
+            ));
+        }
+        DatabricksAuth::Entra => rows.push(entra_row(form, connections, cx)),
+        DatabricksAuth::AzureCli => {}
+    }
+    rows
+}
+
+/// The Microsoft Entra connection a Databricks connection signs in through: one of the Kubiq
+/// connections of that provider. One the form names that is gone is said, so the person sees why
+/// the connection cannot sign in.
+fn entra_row(
+    form: &DbConnForm,
+    connections: &[Connection],
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let entra: Vec<&Connection> = connections
+        .iter()
+        .filter(|held| held.provider == ProviderId::Entra)
+        .collect();
+    let options: Vec<(&str, Option<&str>)> = entra
+        .iter()
+        .map(|held| (held.label.as_str(), Some(held.account.as_str())))
+        .collect();
+    let ids: Vec<kubiq_proto::ids::ConnectionId> = entra.iter().map(|held| held.id).collect();
+    let chosen = form.entra_connection();
+    let selected = ids
+        .iter()
+        .position(|id| Some(*id) == chosen)
+        .unwrap_or(usize::MAX);
+    let view = cx.entity();
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_1()
+        .w(px(CONTROL_WIDTH))
+        .child(choice_group(
+            "db-form-dbx-connection",
+            &options,
+            selected,
+            true,
+            move |ix, _, cx| {
+                let Some(id) = ids.get(ix).copied() else {
+                    return;
+                };
+                view.update(cx, |this, cx| {
+                    this.edit_db_form(cx, |form| form.set_entra_connection(id))
+                });
+            },
+        ));
+    if entra.is_empty() {
+        column = column.child(status_line(
+            Status::Warning,
+            "No Microsoft Entra connection. Add one in Connectors, Connections.",
+        ));
+    } else if chosen.is_some_and(|id| !entra.iter().any(|held| held.id == id)) {
+        column = column.child(status_line(
+            Status::Warning,
+            "The Kubiq connection this connection used is gone. Pick another.",
+        ));
+    }
+    hint_row(
+        "db-form-dbx-connection-hint",
+        "Kubiq connection",
+        "The Microsoft Entra connection whose sign-in reaches the workspace.",
+        column.into_any_element(),
+    )
 }
 
 /// The SSH tunnel: none, or one of the saved SSH profiles. A profile the form names that is no
@@ -586,12 +778,18 @@ fn agents_group(
     )
 }
 
+/// What the password row says about a server's password.
+const PASSWORD_HINT: &str = "Write-only: a saved password is used by the host and never shown. \
+                             Leave it empty to keep it.";
+
 /// The write-only password: a field that is empty unless typed in, what the host holds, and the
-/// two choices about keeping it.
+/// two choices about keeping it. `label` is the row's label and hint: a token or a client secret
+/// is kept the same way.
 fn password_row(
     form: &DbConnForm,
     input: Entity<InputState>,
     keystore: Option<&DbKeystore>,
+    label: (&str, &str),
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
@@ -665,9 +863,8 @@ fn password_row(
     };
     hint_row(
         "db-form-password-hint",
-        "Password",
-        "Write-only: a saved password is used by the host and never shown. Leave it empty to keep \
-         it.",
+        label.0,
+        label.1,
         column.into_any_element(),
     )
 }

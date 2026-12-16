@@ -1,7 +1,8 @@
 //! `driver` — the contract every engine implements, and one module per engine: [`sqlite`]
 //! (rusqlite), [`mysql`] (the sync `mysql` crate) and [`mssql`] (tiberius on a private
 //! current-thread tokio runtime) and [`postgres`] (`sqlx-postgres` on the same pattern; the
-//! `postgres` crate family cannot pass `just lock-agrees`).
+//! `postgres` crate family cannot pass `just lock-agrees`), and [`databricks`] (the SQL Statement
+//! Execution REST API over blocking `ureq`).
 //!
 //! # The structure levels, per engine
 //!
@@ -15,6 +16,7 @@
 //! | MySQL / MariaDB | the server's databases (= schemas), system ones excluded | empty — database *is* the schema; call `objects(db, None)` | tables, views |
 //! | SQLite | `main` plus every attached database (`PRAGMA database_list`, `temp` excluded) | empty; call `objects(db, None)` | tables, views |
 //! | SQL Server | the server's databases (`sys.databases`) | the database's schemas (`sys.schemas`, fixed roles excluded) | tables, views, synonyms |
+//! | Databricks | the workspace's catalogs (`SHOW CATALOGS`) | the catalog's schemas, `information_schema` excluded | tables, views |
 //!
 //! Postgres cannot query across databases on one session: a driver asked about a database other
 //! than the one it is connected to opens (and may cache) a second session for it. That is the
@@ -42,6 +44,7 @@
 //! | MySQL / MariaDB | `START TRANSACTION READ ONLY` → stmt → `ROLLBACK` (an open transaction is committed implicitly by the `START`) | also `SET SESSION TRANSACTION READ ONLY` at login | the statement is prepared first (`COM_STMT_PREPARE` rejects two; a statement MySQL cannot prepare is refused) |
 //! | SQLite | `PRAGMA query_only = ON` for the call, and `sqlite3_stmt_readonly` must say true | opened `SQLITE_OPEN_READ_ONLY` | rusqlite refuses a second statement |
 //! | SQL Server | `BEGIN TRAN` → stmt → `ROLLBACK` — a **backstop only**: there is no read-only transaction, the statement really runs, and a `COMMIT` inside the batch escapes it. The parser is the main guard here. Refused if a transaction is already open | also `ApplicationIntent=ReadOnly` at login | not enforced (T-SQL needs no `;`) — the parser's job |
+//! | Databricks | **no server guard**: the driver runs [`crate::sql::check_read_only`] (Databricks dialect) and refuses what it does not allow | the same check on every call | the same check (a second statement is refused) |
 //!
 //! # Cancel and timeouts (layer 3)
 //!
@@ -58,6 +61,7 @@
 //! | MySQL / MariaDB | a short side connection runs `KILL QUERY <connection id>` | a client-side deadline thread that cancels the same way |
 //! | SQLite | `sqlite3_interrupt` (rusqlite's `InterruptHandle`) | a client-side deadline thread that interrupts |
 //! | SQL Server | a TDS Attention (tiberius `cancel_query`); the connection stays usable — if the attention itself fails the call answers `Disconnected` | the same attention, sent by a client-side deadline |
+//! | Databricks | `POST /api/2.0/sql/statements/{id}/cancel` | a client-side deadline in the poll loop that cancels the same way |
 //!
 //! Row limits are [`ExecOptions::row_limit`], as `query`'s `limit` always was.
 //!
@@ -73,6 +77,7 @@
 //! | MySQL | `EXPLAIN FORMAT=TREE`; MariaDB / old MySQL fall back to tabular `EXPLAIN` | `EXPLAIN ANALYZE` (MySQL 8.0.18+) in `START TRANSACTION` … `ROLLBACK`; elsewhere `Unsupported` |
 //! | SQLite | `EXPLAIN QUERY PLAN` (no costs) | the statement is also run inside a savepoint that is rolled back: the root gets the row count and the elapsed time |
 //! | SQL Server | `SET SHOWPLAN_XML ON` | `SET STATISTICS XML ON` in `BEGIN TRAN` … `ROLLBACK` (a savepoint inside an open transaction) |
+//! | Databricks | `EXPLAIN` (text, one node per operator line) | `Unsupported` |
 //!
 //! # Approximate row counts
 //!
@@ -88,6 +93,7 @@
 //! on target `kubiq_db::sql`: engine, read-only flag, elapsed time, outcome and the SQL. Catalog
 //! queries are not logged.
 
+mod databricks;
 mod mssql;
 mod mysql;
 mod plan;
@@ -98,6 +104,7 @@ mod structure;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+pub use databricks::TokenSource;
 pub use mssql::{MsBatchError, MsSql, MsStep};
 pub use sqlite::create_sqlite_database;
 
@@ -217,7 +224,7 @@ pub trait Connection: Send {
     fn is_read_only(&self) -> bool;
 
     /// A handle that cancels whatever statement this connection is running. Take it before
-    /// locking the connection for the call. `None` when the engine cannot cancel (all four can).
+    /// locking the connection for the call. `None` when the engine cannot cancel (all five can).
     fn cancel_handle(&self) -> Option<Arc<dyn CancelHandle>>;
 
     /// The plan of one statement (module docs, "Plans"). `analyze` executes it inside a
@@ -472,7 +479,8 @@ impl Drop for Watchdog {
     }
 }
 
-/// Open a connection for `cfg`, after [`ConnectionConfig::validate`].
+/// Open a connection for `cfg`, after [`ConnectionConfig::validate`]. A Databricks config with
+/// `auth = entra` needs the host's token: [`connect_with_token`].
 pub fn connect(cfg: &ConnectionConfig) -> Result<Box<dyn Connection>> {
     cfg.validate()?;
     match cfg.kind {
@@ -480,6 +488,20 @@ pub fn connect(cfg: &ConnectionConfig) -> Result<Box<dyn Connection>> {
         DbKind::MySql => mysql::open(cfg),
         DbKind::MsSql => mssql::open(cfg),
         DbKind::Postgres => postgres::open(cfg),
+        DbKind::Databricks => databricks::open(cfg, None),
+    }
+}
+
+/// [`connect`], with the bearer token of a Databricks connection coming from `token` in place of
+/// the config (the host's Entra sign-in). Other engines ignore `token`.
+pub fn connect_with_token(
+    cfg: &ConnectionConfig,
+    token: TokenSource,
+) -> Result<Box<dyn Connection>> {
+    cfg.validate()?;
+    match cfg.kind {
+        DbKind::Databricks => databricks::open(cfg, Some(token)),
+        _ => connect(cfg),
     }
 }
 

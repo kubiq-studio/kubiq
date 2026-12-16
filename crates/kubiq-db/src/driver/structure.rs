@@ -8,6 +8,7 @@
 //! | MySQL / MariaDB | `TABLE_COMMENT` / `COLUMN_COMMENT` | `enum(...)` inline, one `Enum` per column | `INDEX_TYPE` | functional key parts (the index is left out), foreign keys to another database |
 //! | SQLite | none — the engine has none | none | none | expression indexes (left out) |
 //! | SQL Server | `MS_Description` extended properties | none | none | included columns, filtered-index predicates |
+//! | Databricks | `comment` of the catalog's `information_schema` | none | none | indexes (only the informational primary key is written) |
 //!
 //! Views, sequences, triggers and check constraints are never written.
 
@@ -69,6 +70,7 @@ fn queries(kind: DbKind, database: &str, scope: &StructureScope) -> Queries {
         DbKind::MySql => mysql(database),
         DbKind::Sqlite => sqlite(database),
         DbKind::MsSql => mssql(database, scope),
+        DbKind::Databricks => databricks(database, scope),
     }
 }
 
@@ -300,6 +302,56 @@ fn mssql(database: &str, scope: &StructureScope) -> Queries {
             name("rc.name"),
             action("fk.delete_referential_action_desc"),
             action("fk.update_referential_action_desc")
+        ),
+        enums: None,
+    }
+}
+
+/// Databricks: the catalog's `information_schema` (Unity Catalog). Primary and foreign keys are
+/// informational there, but the catalog lists them.
+fn databricks(catalog: &str, scope: &StructureScope) -> Queries {
+    let is = format!("`{}`.information_schema", catalog.replace('`', "``"));
+    let lit = |s: &str| format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"));
+    let sp = |col: &str| match &scope.schema {
+        Some(s) => format!("{col} = {}", lit(s)),
+        None => format!("{col} <> 'information_schema'"),
+    };
+    Queries {
+        tables: format!(
+            "SELECT table_schema, table_name, comment FROM {is}.tables \
+             WHERE table_type NOT IN ('VIEW', 'MATERIALIZED_VIEW') AND {} ORDER BY 1, 2",
+            sp("table_schema")
+        ),
+        columns: format!(
+            "SELECT table_schema, table_name, column_name, full_data_type, \
+               CASE WHEN is_nullable = 'YES' THEN '1' ELSE '0' END, column_default, \
+               CASE WHEN is_identity = 'YES' THEN '1' ELSE '0' END, comment, \
+               NULL, NULL, '0', '0' \
+             FROM {is}.columns WHERE {} ORDER BY 1, 2, ordinal_position",
+            sp("table_schema")
+        ),
+        indexes: format!(
+            "SELECT k.table_schema, k.table_name, k.constraint_name, k.column_name, NULL, \
+               '1', '1', NULL \
+             FROM {is}.key_column_usage k JOIN {is}.table_constraints t \
+               ON t.constraint_schema = k.constraint_schema \
+              AND t.constraint_name = k.constraint_name \
+             WHERE t.constraint_type = 'PRIMARY KEY' AND {} \
+             ORDER BY 1, 2, 3, k.ordinal_position",
+            sp("k.table_schema")
+        ),
+        refs: format!(
+            "SELECT k.constraint_name, k.constraint_name, k.table_schema, k.table_name, \
+               k.column_name, u.table_schema, u.table_name, u.column_name, \
+               lower(r.delete_rule), lower(r.update_rule) \
+             FROM {is}.referential_constraints r \
+             JOIN {is}.key_column_usage k ON k.constraint_schema = r.constraint_schema \
+              AND k.constraint_name = r.constraint_name \
+             JOIN {is}.key_column_usage u ON u.constraint_schema = r.unique_constraint_schema \
+              AND u.constraint_name = r.unique_constraint_name \
+              AND u.ordinal_position = k.position_in_unique_constraint \
+             WHERE {} ORDER BY 3, 4, 1, k.ordinal_position",
+            sp("k.table_schema")
         ),
         enums: None,
     }

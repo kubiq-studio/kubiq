@@ -116,6 +116,7 @@ pub mod conversation;
 pub mod conversation_record;
 #[cfg(feature = "full")]
 pub mod coordinator;
+pub mod data;
 #[cfg(feature = "db")]
 pub mod db;
 pub mod discovery;

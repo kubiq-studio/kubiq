@@ -8,14 +8,20 @@
 //! **The password is write-only.** The form never holds one read back: a field the person types in,
 //! a *Forget password* flag, and the [`PasswordState`] the list reported. An Edit that touches
 //! nothing sends [`SecretEdit::Keep`].
+//!
+//! A Databricks connection keeps its warehouse HTTP path in a text field of its own, and its auth
+//! kind and Kubiq connection in `config.params` ([`kubiq_db::conn::databricks`]). The user field is
+//! the client id of a service principal, and the password field holds the token or the client
+//! secret.
 
 use gpui::Entity;
 use gpui_component::input::InputState;
+use kubiq_db::conn::databricks::{self, DatabricksAuth};
 use kubiq_proto::db::{
     ConnectionConfig, DbAgentAccess, DbAgentSettings, DbConnection, DbKind, PasswordState,
     SecretEdit, engine_has_advanced,
 };
-use kubiq_proto::ids::{DbConnId, DbProbeId, SshProfileId};
+use kubiq_proto::ids::{ConnectionId, DbConnId, DbProbeId, SshProfileId};
 use kubiq_proto::messages::Secret;
 
 /// The inputs a form types into. Built when the form opens, where there is a `Window`.
@@ -27,6 +33,8 @@ pub struct DbFormInputs {
     pub port: Entity<InputState>,
     pub database: Entity<InputState>,
     pub user: Entity<InputState>,
+    /// The warehouse HTTP path of a Databricks connection.
+    pub http_path: Entity<InputState>,
     /// Masked, and empty unless the person typed: the saved password is never shown.
     pub password: Entity<InputState>,
     /// What an agent reads about the connection, on one line.
@@ -41,6 +49,8 @@ pub struct FormText {
     pub port: String,
     pub database: String,
     pub user: String,
+    /// The warehouse HTTP path (Databricks only).
+    pub http_path: String,
     /// A password a pasted connection string carried; `None` when the field should be left alone.
     pub password: Option<String>,
     pub description: String,
@@ -118,6 +128,7 @@ impl DbConnForm {
                 &inputs.port,
                 &inputs.database,
                 &inputs.user,
+                &inputs.http_path,
                 &inputs.password,
                 &inputs.description,
             ]
@@ -148,8 +159,43 @@ impl DbConnForm {
             port: self.config.port.map(|p| p.to_string()).unwrap_or_default(),
             database: self.config.database.clone().unwrap_or_default(),
             user: self.config.user.clone().unwrap_or_default(),
+            http_path: databricks::http_path(&self.config)
+                .unwrap_or_default()
+                .to_string(),
             password: None,
             description: self.agent.description.clone(),
+        }
+    }
+
+    /// How a Databricks connection gets its token.
+    pub fn databricks_auth(&self) -> DatabricksAuth {
+        DatabricksAuth::of(&self.config)
+    }
+
+    /// Choose how a Databricks connection gets its token.
+    pub fn set_databricks_auth(&mut self, auth: DatabricksAuth) {
+        self.config
+            .params
+            .insert(databricks::AUTH.into(), auth.as_str().into());
+    }
+
+    /// The Kubiq connection a Databricks connection signs in through, when one is named and valid.
+    pub fn entra_connection(&self) -> Option<ConnectionId> {
+        databricks::connection_id(&self.config).and_then(|id| id.parse().ok())
+    }
+
+    /// Name the Kubiq connection a Databricks connection signs in through.
+    pub fn set_entra_connection(&mut self, id: ConnectionId) {
+        self.config
+            .params
+            .insert(databricks::CONNECTION.into(), id.to_string());
+    }
+
+    /// Whether the password field applies: a server's, unless the engine signs in another way.
+    pub fn uses_password(&self) -> bool {
+        match self.kind() {
+            DbKind::Databricks => self.databricks_auth().uses_password(),
+            kind => !kind.is_file_based() && !self.config.integrated_auth,
         }
     }
 
@@ -168,6 +214,9 @@ impl DbConnForm {
             port: parsed.port.map(|p| p.to_string()).unwrap_or_default(),
             database: parsed.database.clone().unwrap_or_default(),
             user: parsed.user.clone().unwrap_or_default(),
+            http_path: databricks::http_path(&parsed)
+                .unwrap_or_default()
+                .to_string(),
             password: password.clone(),
             description: self.agent.description.clone(),
         };
@@ -203,7 +252,7 @@ impl DbConnForm {
             config.host = some(&text.host);
             config.database = some(&text.database);
             config.user = some(&text.user);
-            config.port = match some(&text.port) {
+            config.port = match some(&text.port).filter(|_| config.kind != DbKind::Databricks) {
                 Some(port) => Some(
                     port.parse::<u16>()
                         .map_err(|_| format!("`{port}` is not a port"))?,
@@ -214,6 +263,31 @@ impl DbConnForm {
                 config.user = None;
             }
         }
+        if config.kind == DbKind::Databricks {
+            let auth = DatabricksAuth::of(&config);
+            match some(&text.http_path) {
+                Some(path) => config.params.insert(databricks::HTTP_PATH.into(), path),
+                None => config.params.remove(databricks::HTTP_PATH),
+            };
+            if auth != DatabricksAuth::Entra {
+                config.params.remove(databricks::CONNECTION);
+            }
+            if auth != DatabricksAuth::M2m {
+                config.user = None;
+            }
+            // The form draws no port, SSL or instance for Databricks: always HTTPS on 443.
+            config.port = None;
+            config.instance = None;
+            config.ssl = Default::default();
+        } else {
+            for key in [
+                databricks::HTTP_PATH,
+                databricks::AUTH,
+                databricks::CONNECTION,
+            ] {
+                config.params.remove(key);
+            }
+        }
         config.validate().map_err(|error| error.to_string())?;
         if config.name.is_empty() {
             config.name = config.default_name();
@@ -221,9 +295,11 @@ impl DbConnForm {
         Ok(config)
     }
 
-    /// The SSH profile to send: none for a file database, which has nothing to tunnel to.
+    /// The SSH profile to send: none for a file database, which has nothing to tunnel to, and none
+    /// for Databricks, whose HTTPS cannot go through a tunnel.
     pub fn collect_ssh(&self) -> Option<SshProfileId> {
-        self.ssh.filter(|_| !self.kind().is_file_based())
+        self.ssh
+            .filter(|_| !self.kind().is_file_based() && self.kind() != DbKind::Databricks)
     }
 
     /// The advanced mode is offered for a PostgreSQL or SQL Server connection that is not
@@ -286,7 +362,7 @@ impl DbConnForm {
 
     /// What this save does to the password, given what is typed in the field.
     pub fn secret_edit(&self, typed: &str) -> SecretEdit {
-        if self.config.integrated_auth || self.config.kind.is_file_based() {
+        if !self.uses_password() {
             return match self.saved {
                 PasswordState::None => SecretEdit::Keep,
                 _ => SecretEdit::Clear,
@@ -333,6 +409,7 @@ mod tests {
                 port: "5433".into(),
                 database: "shop".into(),
                 user: "ada".into(),
+                http_path: String::new(),
                 password: Some("s3cret".into()),
                 description: String::new(),
             }
@@ -350,6 +427,54 @@ mod tests {
         assert_eq!(config.port, Some(5433));
         assert_eq!(config.password, None);
         assert_eq!(config.name, "shop @ db.internal");
+    }
+
+    #[test]
+    fn a_databricks_form_keeps_its_http_path_and_auth_facts() {
+        let mut form = DbConnForm::new(DbKind::Postgres);
+        let parsed = parse_connection_string(
+            "databricks://token:dapi1@adb-1.2.azuredatabricks.net/main?http_path=/sql/1.0/warehouses/w1",
+        )
+        .unwrap();
+        let mut text = form.fill_from(parsed, "");
+        assert_eq!(form.kind(), DbKind::Databricks);
+        assert_eq!(text.http_path, "/sql/1.0/warehouses/w1");
+        assert_eq!(text.password.as_deref(), Some("dapi1"));
+        assert_eq!(form.databricks_auth(), DatabricksAuth::Pat);
+        assert!(form.uses_password());
+        let config = form.collect(&text).unwrap();
+        assert_eq!(
+            databricks::http_path(&config),
+            Some("/sql/1.0/warehouses/w1")
+        );
+        assert_eq!(config.user, None);
+        // An empty HTTP path does not save.
+        text.http_path.clear();
+        assert!(form.collect(&text).unwrap_err().contains("HTTP path"));
+        text.http_path = "/sql/1.0/warehouses/w1".into();
+        // Entra: a Kubiq connection, no password, and a typed user is dropped.
+        form.set_databricks_auth(DatabricksAuth::Entra);
+        assert!(!form.uses_password());
+        assert!(
+            form.collect(&text)
+                .unwrap_err()
+                .contains("Kubiq connection")
+        );
+        let id = ConnectionId::generate();
+        form.set_entra_connection(id);
+        assert_eq!(form.entra_connection(), Some(id));
+        text.user = "someone".into();
+        let config = form.collect(&text).unwrap();
+        assert_eq!(config.user, None);
+        assert_eq!(form.secret_edit("typed"), SecretEdit::Keep);
+        // M2M keeps the client id; another auth drops the Kubiq connection.
+        form.set_databricks_auth(DatabricksAuth::M2m);
+        let config = form.collect(&text).unwrap();
+        assert_eq!(config.user.as_deref(), Some("someone"));
+        assert_eq!(databricks::connection_id(&config), None);
+        // Never tunnelled.
+        form.ssh = Some(SshProfileId::generate());
+        assert_eq!(form.collect_ssh(), None);
     }
 
     #[test]

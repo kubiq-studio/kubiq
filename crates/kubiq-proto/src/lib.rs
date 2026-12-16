@@ -101,6 +101,7 @@ pub mod settings;
 pub mod share;
 pub mod ssh;
 pub mod stats;
+pub mod store;
 pub mod tasksrc;
 pub mod tests;
 pub mod tools;

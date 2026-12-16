@@ -96,7 +96,7 @@ impl DbConnection {
 pub fn engine_has_advanced(kind: DbKind) -> bool {
     match kind {
         DbKind::Postgres | DbKind::MsSql => true,
-        DbKind::MySql | DbKind::Sqlite => false,
+        DbKind::MySql | DbKind::Sqlite | DbKind::Databricks => false,
     }
 }
 
@@ -149,7 +149,7 @@ impl AdminFeature {
                 | AdminFeature::Backup
                 | AdminFeature::Extensions => false,
             },
-            DbKind::MySql | DbKind::Sqlite => false,
+            DbKind::MySql | DbKind::Sqlite | DbKind::Databricks => false,
         }
     }
 

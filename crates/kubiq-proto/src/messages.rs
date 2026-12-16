@@ -42,8 +42,8 @@ use crate::ids::{
     AiProviderId, AnnotationId, AskId, BlockId, BrowserReqId, CloneId, CommentId, ConnectId,
     ConnectionId, DbConnId, DbExportId, DbPlanId, DbProbeId, DbQueryId, DbSessionId, KbSourceId,
     McpSignInId, NavId, NotificationId, OauthAppId, PaneId, ProjectId, PublishId, RemoteCallId,
-    RepoQueryId, SearchId, SessionId, ShareId, SpawnId, SshProfileId, StepId, SuggestId, TaskId,
-    TaskSrcQueryId, ToolId,
+    RepoQueryId, SearchId, SessionId, ShareId, SpawnId, SshProfileId, StepId, StoreConnId,
+    StoreTransferId, SuggestId, TaskId, TaskSrcQueryId, ToolId,
 };
 use crate::kb::{KbSource, KbSourceState, KbSourceStatus};
 use crate::mcp::{McpAuthStatus, McpInfo, McpSignInStage};
@@ -3225,6 +3225,169 @@ pub enum Message {
         statements: Vec<String>,
     },
 
+    // ── Store family: UI → host ─────────────────────────────────────
+    // A project's object stores (S3, Azure Blob, SFTP, an edition's driver): the records are in
+    // `crate::store`. Every variant carries `project_id` and none carries a pane. A connection is
+    // named by `StoreConnId`, a transfer by `StoreTransferId`. A file on either side is a
+    // project-relative path, never a host path. Secret parts ride only towards the host, each in
+    // a `Secret`.
+    /// Every registered driver. Answered with [`Message::StoreDriversListed`].
+    StoreDrivers {
+        project_id: ProjectId,
+    },
+    /// This project's connections. Answered with [`Message::StoreConnectionsListed`].
+    StoreConnections {
+        project_id: ProjectId,
+    },
+    /// Create or edit a connection (an `id` the host does not hold is a new one). `secrets: None`
+    /// keeps the filed parts. Answered with [`Message::StoreConnectionsListed`] to every window.
+    SaveStoreConnection {
+        project_id: ProjectId,
+        conn: Box<crate::store::StoreConnection>,
+        secrets: crate::store::SecretParts,
+    },
+    /// Remove a connection and its sealed parts. Answered with
+    /// [`Message::StoreConnectionsListed`] to every window.
+    DeleteStoreConnection {
+        project_id: ProjectId,
+        id: StoreConnId,
+    },
+    /// Try a connection without saving it. `secrets: None` uses the parts filed under `conn.id`.
+    /// `probe` is the interface's, echoed. Answered with [`Message::StoreTested`].
+    TestStoreConnection {
+        project_id: ProjectId,
+        probe: u64,
+        conn: Box<crate::store::StoreConnection>,
+        secrets: crate::store::SecretParts,
+    },
+    /// The roots (buckets, containers, `/`). Answered with [`Message::StoreRootsListed`].
+    StoreRoots {
+        project_id: ProjectId,
+        conn: StoreConnId,
+    },
+    /// One page of the entries directly under `prefix` in `root`. `cursor` is the last page's.
+    /// `request` is the interface's, echoed. Answered with [`Message::StoreListed`].
+    StoreList {
+        project_id: ProjectId,
+        conn: StoreConnId,
+        root: String,
+        prefix: String,
+        cursor: Option<String>,
+        request: u64,
+    },
+    /// One object's facts. Answered with [`Message::StoreStated`].
+    StoreStat {
+        project_id: ProjectId,
+        conn: StoreConnId,
+        at: crate::store::ObjRef,
+    },
+    /// Download an object into the project or a temporary copy. Progress comes as
+    /// [`Message::StoreTransfer`], the end as [`Message::StoreDone`].
+    StoreGet {
+        project_id: ProjectId,
+        conn: StoreConnId,
+        at: crate::store::ObjRef,
+        dest: crate::store::StoreDest,
+        transfer: StoreTransferId,
+    },
+    /// Upload a project file (`src`, project-relative) to `at`. Progress and end as for a get.
+    StorePut {
+        project_id: ProjectId,
+        conn: StoreConnId,
+        at: crate::store::ObjRef,
+        src: String,
+        transfer: StoreTransferId,
+    },
+    /// Delete objects, in order; the first failure stops the rest. Answered with
+    /// [`Message::StoreDone`].
+    StoreDelete {
+        project_id: ProjectId,
+        conn: StoreConnId,
+        at: Vec<crate::store::ObjRef>,
+    },
+    /// Copy an object, on the server where the driver can. Answered with [`Message::StoreDone`].
+    StoreCopy {
+        project_id: ProjectId,
+        conn: StoreConnId,
+        from: crate::store::ObjRef,
+        to: crate::store::ObjRef,
+    },
+    /// Make a directory (a real one, or a `key/` marker). Answered with [`Message::StoreDone`].
+    StoreMkdir {
+        project_id: ProjectId,
+        conn: StoreConnId,
+        at: crate::store::ObjRef,
+    },
+    /// A GET URL valid for `ttl_secs`. Answered with [`Message::StoreDone`].
+    StorePresign {
+        project_id: ProjectId,
+        conn: StoreConnId,
+        at: crate::store::ObjRef,
+        ttl_secs: u64,
+    },
+    /// Stop a transfer. Answers nothing of its own: the transfer's [`Message::StoreDone`] says
+    /// `Cancelled`.
+    StoreCancel {
+        project_id: ProjectId,
+        transfer: StoreTransferId,
+    },
+
+    // ── Store family: host → UI ─────────────────────────────────────
+    /// Answer to [`Message::StoreDrivers`].
+    StoreDriversListed {
+        project_id: ProjectId,
+        drivers: Vec<crate::store::DriverSpec>,
+    },
+    /// The connections. To the asker on [`Message::StoreConnections`], to every window after a
+    /// save or a delete.
+    StoreConnectionsListed {
+        project_id: ProjectId,
+        conns: Vec<crate::store::StoreConnInfo>,
+    },
+    /// Answer to [`Message::TestStoreConnection`].
+    StoreTested {
+        project_id: ProjectId,
+        probe: u64,
+        result: Result<(), crate::store::StoreFailure>,
+    },
+    /// Answer to [`Message::StoreRoots`].
+    StoreRootsListed {
+        project_id: ProjectId,
+        conn: StoreConnId,
+        result: Result<Vec<crate::store::Root>, crate::store::StoreFailure>,
+    },
+    /// Answer to [`Message::StoreList`]; `root`, `prefix` and `request` are echoed.
+    StoreListed {
+        project_id: ProjectId,
+        conn: StoreConnId,
+        root: String,
+        prefix: String,
+        request: u64,
+        result: Result<crate::store::Listing, crate::store::StoreFailure>,
+    },
+    /// Answer to [`Message::StoreStat`].
+    StoreStated {
+        project_id: ProjectId,
+        conn: StoreConnId,
+        at: crate::store::ObjRef,
+        result: Result<crate::store::ObjMeta, crate::store::StoreFailure>,
+    },
+    /// A transfer's progress, at most about ten a second. `total` is `None` when the size is not
+    /// known.
+    StoreTransfer {
+        project_id: ProjectId,
+        transfer: StoreTransferId,
+        done: u64,
+        total: Option<u64>,
+    },
+    /// The end of a get, put, delete, copy, mkdir or presign.
+    StoreDone {
+        project_id: ProjectId,
+        conn: StoreConnId,
+        op: Box<crate::store::StoreOp>,
+        result: Result<crate::store::StoreOutcome, crate::store::StoreFailure>,
+    },
+
     // ── Work family: UI → host ──────────────────────────────────────
     // Every variant here is addressed by `project_id`, because the work belongs to a project: its
     // tasks are written down under that project's own directory, and its sessions and agents are
@@ -4933,6 +5096,29 @@ impl Message {
             | Message::ShareDeleted { project_id, .. }
             | Message::RemoteToolCall { project_id, .. }
             | Message::RemoteToolResult { project_id, .. }
+            | Message::StoreDrivers { project_id }
+            | Message::StoreConnections { project_id }
+            | Message::SaveStoreConnection { project_id, .. }
+            | Message::DeleteStoreConnection { project_id, .. }
+            | Message::TestStoreConnection { project_id, .. }
+            | Message::StoreRoots { project_id, .. }
+            | Message::StoreList { project_id, .. }
+            | Message::StoreStat { project_id, .. }
+            | Message::StoreGet { project_id, .. }
+            | Message::StorePut { project_id, .. }
+            | Message::StoreDelete { project_id, .. }
+            | Message::StoreCopy { project_id, .. }
+            | Message::StoreMkdir { project_id, .. }
+            | Message::StorePresign { project_id, .. }
+            | Message::StoreCancel { project_id, .. }
+            | Message::StoreDriversListed { project_id, .. }
+            | Message::StoreConnectionsListed { project_id, .. }
+            | Message::StoreTested { project_id, .. }
+            | Message::StoreRootsListed { project_id, .. }
+            | Message::StoreListed { project_id, .. }
+            | Message::StoreStated { project_id, .. }
+            | Message::StoreTransfer { project_id, .. }
+            | Message::StoreDone { project_id, .. }
             | Message::DbConnections { project_id, .. }
             | Message::SaveDbConnection { project_id, .. }
             | Message::DeleteDbConnection { project_id, .. }
@@ -5183,6 +5369,29 @@ impl Message {
             | Message::KbFileError { project_id, .. }
             | Message::KbChanged { project_id, .. }
             | Message::KbPath { project_id, .. }
+            | Message::StoreDrivers { project_id }
+            | Message::StoreConnections { project_id }
+            | Message::SaveStoreConnection { project_id, .. }
+            | Message::DeleteStoreConnection { project_id, .. }
+            | Message::TestStoreConnection { project_id, .. }
+            | Message::StoreRoots { project_id, .. }
+            | Message::StoreList { project_id, .. }
+            | Message::StoreStat { project_id, .. }
+            | Message::StoreGet { project_id, .. }
+            | Message::StorePut { project_id, .. }
+            | Message::StoreDelete { project_id, .. }
+            | Message::StoreCopy { project_id, .. }
+            | Message::StoreMkdir { project_id, .. }
+            | Message::StorePresign { project_id, .. }
+            | Message::StoreCancel { project_id, .. }
+            | Message::StoreDriversListed { project_id, .. }
+            | Message::StoreConnectionsListed { project_id, .. }
+            | Message::StoreTested { project_id, .. }
+            | Message::StoreRootsListed { project_id, .. }
+            | Message::StoreListed { project_id, .. }
+            | Message::StoreStated { project_id, .. }
+            | Message::StoreTransfer { project_id, .. }
+            | Message::StoreDone { project_id, .. }
             | Message::DbConnections { project_id, .. }
             | Message::SaveDbConnection { project_id, .. }
             | Message::DeleteDbConnection { project_id, .. }

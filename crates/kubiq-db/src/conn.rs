@@ -11,6 +11,7 @@
 //! | libpq key=value | `host=h port=5432 dbname=db user=u password='a b'` (always Postgres) |
 //! | ADO.NET / ODBC | `Server=h,1433;Database=db;User Id=u;Password=p`, `Driver={PostgreSQL Unicode};Server=h;…`, `Data Source=app.db` |
 //! | JDBC | `jdbc:postgresql://…`, `jdbc:mysql://…`, `jdbc:mariadb://…`, `jdbc:sqlserver://h\inst:1433;databaseName=db;user=u`, `jdbc:sqlite:path` |
+//! | Databricks | `databricks://token:<pat>@<host>:443/<catalog>?http_path=…`, `jdbc:databricks://<host>:443/default;httpPath=…;AuthMech=3;UID=token;PWD=…` ([`databricks`]) |
 //!
 //! Keys are case-insensitive and compared with spaces, `_` and `-` removed (`User Id` = `userid` =
 //! `USER_ID`). Values may be quoted `'…'`, `"…"` or `{…}` (doubled closing char escapes it).
@@ -40,7 +41,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-/// The four engines.
+pub mod databricks;
+
+/// The five engines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DbKind {
@@ -49,14 +52,18 @@ pub enum DbKind {
     MySql,
     Sqlite,
     MsSql,
+    /// Databricks SQL: a SQL warehouse, reached over the SQL Statement Execution REST API.
+    /// The tree is catalog (the database level) → schema → table. See [`databricks`].
+    Databricks,
 }
 
 impl DbKind {
-    pub const ALL: [DbKind; 4] = [
+    pub const ALL: [DbKind; 5] = [
         DbKind::Postgres,
         DbKind::MySql,
         DbKind::Sqlite,
         DbKind::MsSql,
+        DbKind::Databricks,
     ];
 
     /// The engine's default TCP port; `None` for SQLite (a file).
@@ -66,6 +73,7 @@ impl DbKind {
             DbKind::MySql => Some(3306),
             DbKind::Sqlite => None,
             DbKind::MsSql => Some(1433),
+            DbKind::Databricks => Some(443),
         }
     }
 
@@ -75,6 +83,7 @@ impl DbKind {
             DbKind::MySql => "MySQL / MariaDB",
             DbKind::Sqlite => "SQLite",
             DbKind::MsSql => "SQL Server",
+            DbKind::Databricks => "Databricks SQL",
         }
     }
 
@@ -85,6 +94,7 @@ impl DbKind {
             DbKind::MySql => "mysql",
             DbKind::Sqlite => "sqlite",
             DbKind::MsSql => "sqlserver",
+            DbKind::Databricks => "databricks",
         }
     }
 
@@ -247,7 +257,8 @@ impl ConnectionConfig {
     }
 
     /// What `kind` cannot do without. SQLite: a non-empty `path`. Network engines: no zero port,
-    /// `instance` only on SQL Server. A missing host is fine (`localhost`).
+    /// `instance` only on SQL Server. A missing host is fine (`localhost`), except on Databricks,
+    /// which also needs the facts [`databricks`] lists.
     pub fn validate(&self) -> Result<(), ParseError> {
         if self.kind == DbKind::Sqlite {
             let ok = self
@@ -267,6 +278,9 @@ impl ConnectionConfig {
             return Err(ParseError::Malformed(
                 "a named instance is SQL Server only".into(),
             ));
+        }
+        if self.kind == DbKind::Databricks {
+            return databricks::validate(self);
         }
         Ok(())
     }
@@ -293,7 +307,12 @@ impl ConnectionConfig {
         } else {
             out.push_str(self.kind.url_scheme());
             out.push_str("://");
-            if let Some(u) = &self.user {
+            // A Databricks token has no user: the URL spells it `token:<pat>@`.
+            let user = match (&self.user, &self.password) {
+                (None, Some(_)) if self.kind == DbKind::Databricks => Some("token".to_string()),
+                (u, _) => u.clone(),
+            };
+            if let Some(u) = &user {
                 out.push_str(&pct_encode(u, b""));
                 if let Some(p) = &self.password {
                     out.push(':');
@@ -461,6 +480,7 @@ fn parse_schemed(s: &str) -> Result<Option<ConnectionConfig>, ParseError> {
         "postgres" | "postgresql" | "pgsql" => DbKind::Postgres,
         "mysql" | "mariadb" | "mysqlx" => DbKind::MySql,
         "sqlserver" | "mssql" => DbKind::MsSql,
+        "databricks" => DbKind::Databricks,
         _ if rest.starts_with("//") => return Err(ParseError::UnknownScheme(scheme.into())),
         _ => return Ok(None),
     };
@@ -475,6 +495,21 @@ fn parse_schemed(s: &str) -> Result<Option<ConnectionConfig>, ParseError> {
         let (server, props) = rest.split_once(';').unwrap_or((rest, ""));
         if !server.is_empty() {
             b.server = Some(pct_decode(server)?);
+        }
+        for (k, v) in split_pairs(props)? {
+            b.apply(&k, v)?;
+        }
+        return b.finish().map(Some);
+    }
+    // JDBC Databricks: `host[:port][/schema];key=value;…`.
+    if kind == DbKind::Databricks && rest.contains(';') {
+        let (server, props) = rest.split_once(';').unwrap_or((rest, ""));
+        let (server, schema) = server.split_once('/').unwrap_or((server, ""));
+        if !server.is_empty() {
+            b.server = Some(pct_decode(server)?);
+        }
+        if !schema.is_empty() {
+            b.apply(databricks::SCHEMA, pct_decode(schema)?)?;
         }
         for (k, v) in split_pairs(props)? {
             b.apply(&k, v)?;
@@ -867,6 +902,9 @@ impl Builder {
             (Some(true), false) => SslMode::VerifyFull,
             (None, false) => self.cfg.ssl,
         };
+        if kind == DbKind::Databricks {
+            databricks::normalize(&mut self.cfg);
+        }
         Ok(self.cfg)
     }
 }

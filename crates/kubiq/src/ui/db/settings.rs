@@ -147,9 +147,12 @@ pub fn describe(conn: &DbConnection) -> String {
 }
 
 /// What the host holds for the password, as a word and the colour it earns. A file database and
-/// integrated auth have none to hold, and say nothing.
+/// integrated auth have none to hold, and say nothing. Nor does a Databricks connection that signs
+/// in through a Kubiq connection or the Azure CLI.
 fn password_word(conn: &DbConnection) -> Option<(&'static str, gpui::Rgba)> {
-    if conn.config.kind.is_file_based() || conn.config.integrated_auth {
+    let no_secret = conn.config.kind == DbKind::Databricks
+        && !kubiq_db::conn::databricks::DatabricksAuth::of(&conn.config).uses_password();
+    if conn.config.kind.is_file_based() || conn.config.integrated_auth || no_secret {
         return None;
     }
     Some(match conn.password {

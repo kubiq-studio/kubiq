@@ -889,7 +889,9 @@ fn unserved(kind: DbKind, feature: AdminFeature) -> DbFailure {
         DbKind::Postgres | DbKind::MsSql => {
             format!("The {kind} advanced mode has no {}.", feature.label())
         }
-        DbKind::MySql | DbKind::Sqlite => "This engine has no advanced mode.".to_string(),
+        DbKind::MySql | DbKind::Sqlite | DbKind::Databricks => {
+            "This engine has no advanced mode.".to_string()
+        }
     };
     DbFailure::new(DbFailureKind::Unsupported, why)
 }
@@ -900,7 +902,9 @@ pub(super) fn same_engine(batch: DbKind, conn: DbKind) -> Result<(), DbFailure> 
         return Ok(());
     }
     match conn {
-        DbKind::MySql | DbKind::Sqlite => Err(unserved(conn, AdminFeature::Apply)),
+        DbKind::MySql | DbKind::Sqlite | DbKind::Databricks => {
+            Err(unserved(conn, AdminFeature::Apply))
+        }
         DbKind::Postgres | DbKind::MsSql => Err(DbFailure::new(
             DbFailureKind::Unsupported,
             format!("These changes are for {batch}, and this connection is {conn}."),
@@ -965,7 +969,9 @@ fn table_props(
             )
             .map(|p| Some(TableProps::Ms(p)))
         }
-        kind @ (DbKind::MySql | DbKind::Sqlite) => return Err(unserved(kind, feature)),
+        kind @ (DbKind::MySql | DbKind::Sqlite | DbKind::Databricks) => {
+            return Err(unserved(kind, feature));
+        }
     };
     match read {
         Ok(Some(props)) => Ok(Box::new(props)),
@@ -1008,7 +1014,9 @@ fn roles(
             ms.principals(database.unwrap_or_default())
                 .map(|p| Some(Principals::Ms(p)))
         }
-        kind @ (DbKind::MySql | DbKind::Sqlite) => return Err(unserved(kind, feature)),
+        kind @ (DbKind::MySql | DbKind::Sqlite | DbKind::Databricks) => {
+            return Err(unserved(kind, feature));
+        }
     };
     match read {
         Ok(Some(principals)) => Ok(principals),
@@ -2068,10 +2076,12 @@ fn run_statements(
     let kind = conn.kind();
     select_database(conn, database).map_err(|f| at(0, "", f))?;
 
+    // Databricks has no multi-statement transaction: its batch runs in autocommit.
+    let transactional = transactional && kind != DbKind::Databricks;
     let begin = match kind {
         DbKind::MsSql => "BEGIN TRANSACTION",
         DbKind::MySql => "START TRANSACTION",
-        DbKind::Postgres | DbKind::Sqlite => "BEGIN",
+        DbKind::Postgres | DbKind::Sqlite | DbKind::Databricks => "BEGIN",
     };
     if transactional && let Err(error) = control(conn, begin, limit.control()) {
         rollback(conn);

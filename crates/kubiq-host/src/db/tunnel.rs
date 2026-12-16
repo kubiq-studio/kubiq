@@ -93,6 +93,13 @@ pub fn route(
     if config.kind == DbKind::Sqlite {
         return Ok(None);
     }
+    // HTTPS checks the workspace's certificate against its own host name, never `127.0.0.1`.
+    if config.kind == DbKind::Databricks {
+        return Err(DbFailure::new(
+            DbFailureKind::Config,
+            "a Databricks connection cannot go through an SSH tunnel",
+        ));
+    }
     // The driver would check the certificate against `127.0.0.1`, which it never names.
     if config.ssl == SslMode::VerifyFull {
         return Err(DbFailure::new(

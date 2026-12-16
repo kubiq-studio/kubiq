@@ -2,12 +2,12 @@
 name = "kubiq-db"
 version = "0.1.0"
 edition = "2024"
-description = "The database engine: connection configs, typed values, SQL analysis, edit rendering and, behind `drivers`, the four engines. A leaf — no Kubiq crate, no GPUI."
+description = "The database engine: connection configs, typed values, SQL analysis, edit rendering and, behind `drivers`, the five engines. A leaf — no Kubiq crate, no GPUI."
 publish = false
 
 [features]
 default = []
-# The four engines and the `driver` module: the host only. The interface builds without it, so it
+# The five engines and the `driver` module: the host only. The interface builds without it, so it
 # cannot open a connection.
 drivers = [
     "dep:rusqlite",
@@ -21,6 +21,7 @@ drivers = [
     "dep:sqlx-postgres",
     "dep:tracing-core",
     "dep:socket2",
+    "dep:ureq",
 ]
 
 [dependencies]
@@ -62,3 +63,6 @@ tracing-core = { version = "0.1", optional = true }
 # TCP keepalives on a PostgreSQL session's socket, set after the connect (`sqlx-postgres` 0.9 has
 # no option for them). Already in the lock through `tokio`: no new crate.
 socket2 = { version = "0.6", optional = true }
+# Databricks: the SQL Statement Execution REST API, blocking. The version and features
+# agent-manager already pulls: no new crate.
+ureq = { version = "3", optional = true, default-features = false, features = ["rustls"] }

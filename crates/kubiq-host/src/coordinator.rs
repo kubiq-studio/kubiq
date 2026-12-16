@@ -226,6 +226,7 @@ pub fn start(
         crate::mcp::ext::Registry::new(),
         kubiq_test::adapter::Registry::with_defaults(),
         crate::discovery::Registry::with_defaults(),
+        crate::data::Registry::with_defaults(),
     )
 }
 
@@ -249,6 +250,7 @@ pub fn start_with(
     mcp_servers: crate::mcp::ext::Registry,
     test_adapters: kubiq_test::adapter::Registry,
     discovery_sections: crate::discovery::Registry,
+    data_drivers: crate::data::Registry,
 ) {
     // Before any handshake: a library that builds its rustls config from the process default
     // (agent-manager's `ureq`, `mysql`, `tiberius`) gets `aws-lc-rs` and its post-quantum
@@ -271,6 +273,7 @@ pub fn start_with(
                 mcp_servers,
                 test_adapters,
                 discovery_sections,
+                data_drivers,
             );
             coordinator.exts = exts;
             coordinator.sync_drone_modes();
@@ -376,6 +379,9 @@ struct Coordinator {
     /// run SQL. Every driver call blocks, so none runs here — a tab's work is on that tab's own
     /// thread, and this only hands the message over with the addresses to answer to.
     db: crate::db::Db,
+    /// A project's object stores (`crate::data`): the same hand-over as `db`, for the `Store*`
+    /// family.
+    data: crate::data::Data,
     /// The thread that reads a project's repository. A status walk is seconds on a large tree, and
     /// seconds here would stall every pane behind it.
     git: Git,
@@ -1157,6 +1163,7 @@ impl Coordinator {
         mcp_servers: crate::mcp::ext::Registry,
         test_adapters: kubiq_test::adapter::Registry,
         discovery_sections: crate::discovery::Registry,
+        data_drivers: crate::data::Registry,
     ) -> Self {
         drones.bind(host.mailbox(To::Everyone));
         let runners = Arc::new(runners);
@@ -1232,6 +1239,30 @@ impl Coordinator {
                 .find(|profile| profile.id == id)
         });
         let db = crate::db::Db::new(root.path.clone(), ssh_profile.clone());
+        // A Databricks connection may sign in through a Kubiq Entra connection.
+        let token_settings = settings.clone();
+        let token_store = Arc::new(crate::connectors::store::Store::open(&root.path));
+        db.set_tokens(Arc::new(move |id, resource| {
+            let record = token_settings
+                .host()
+                .connections
+                .into_iter()
+                .find(|held| held.id == id)
+                .ok_or("the Kubiq connection of this connection no longer exists")?;
+            crate::connectors::refresh::token_for(&token_settings, &token_store, &record, resource)
+                .map_err(|error| error.to_string())
+        }));
+        // The object stores: the same SSH profiles for SFTP, and the connector family for a Kubiq
+        // connection's token.
+        let data = crate::data::Data::new(
+            root.path.clone(),
+            data_drivers,
+            ssh_profile.clone(),
+            Some(crate::data::cred::TokenReach {
+                settings: settings.clone(),
+                store: Arc::new(crate::connectors::store::Store::open(&root.path)),
+            }),
+        );
         // The PostgreSQL tool folders per major version, read from the settings at each search.
         let tool_settings = settings.clone();
         crate::db::utility::set_tool_dirs(Arc::new(move || {
@@ -1574,6 +1605,7 @@ impl Coordinator {
             files: Files::start(),
             kb,
             db,
+            data,
             git: Git::start(),
             quota: crate::quota::Quota::start(quota_root),
             quotas: crate::quota::Quotas::new(),
@@ -5571,6 +5603,39 @@ impl Coordinator {
                         everyone: self.host.mailbox(To::Everyone),
                         project_path,
                         workspace,
+                    },
+                    message,
+                );
+            }
+
+            // ── the store family ────────────────────────────────────
+            // Object stores: every driver call blocks, so `Data` queues each request on its
+            // connection's session and answers through the mailboxes handed over with it. A
+            // transfer's file is in the folder the window shows, so `data_root` names it.
+            message @ (Message::StoreDrivers { .. }
+            | Message::StoreConnections { .. }
+            | Message::SaveStoreConnection { .. }
+            | Message::DeleteStoreConnection { .. }
+            | Message::TestStoreConnection { .. }
+            | Message::StoreRoots { .. }
+            | Message::StoreList { .. }
+            | Message::StoreStat { .. }
+            | Message::StoreGet { .. }
+            | Message::StorePut { .. }
+            | Message::StoreDelete { .. }
+            | Message::StoreCopy { .. }
+            | Message::StoreMkdir { .. }
+            | Message::StorePresign { .. }
+            | Message::StoreCancel { .. }) => {
+                let project_path = data_root
+                    .or_else(|| message.project_id())
+                    .map(|root| self.kb_project_path(root))
+                    .unwrap_or_default();
+                self.data.handle(
+                    crate::data::Ctx {
+                        asker: self.host.mailbox(To::Client(client)),
+                        everyone: self.host.mailbox(To::Everyone),
+                        project_path,
                     },
                     message,
                 );
@@ -11823,6 +11888,7 @@ mod tests {
             crate::mcp::ext::Registry::new(),
             kubiq_test::adapter::Registry::default(),
             crate::discovery::Registry::new(),
+            crate::data::Registry::new(),
         );
         let client = hub.connect();
         (coordinator, client)
@@ -11882,6 +11948,18 @@ mod tests {
         assert!(answers[1].refused.is_some());
         assert_eq!(answers[2].ext, "test.boom");
         assert!(answers[2].refused.is_some());
+    }
+
+    /// A `Store*` request reaches the store family, and its answer reaches the asker.
+    #[test]
+    fn a_store_request_reaches_the_store_family() {
+        let (mut coordinator, client) = test_coordinator();
+        let project_id = ProjectId::generate();
+        coordinator.dispatch(client.id(), Message::StoreDrivers { project_id });
+        let listed = drain_all(&client)
+            .into_iter()
+            .any(|message| matches!(message, Message::StoreDriversListed { .. }));
+        assert!(listed);
     }
 
     #[test]

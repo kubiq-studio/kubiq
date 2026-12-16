@@ -136,8 +136,9 @@ struct SecretsFile {
     entries: BTreeMap<String, Entry>,
 }
 
+/// One sealed value on disk: a nonce and the ciphertext with its tag, both base64.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Entry {
+pub(crate) struct Entry {
     nonce: String,
     ciphertext: String,
 }
@@ -229,20 +230,7 @@ impl Secrets {
         }
 
         let mut file = self.read_file(project)?;
-        let (key, fresh) = match self.keys.load().map_err(SecretsError::Keystore)? {
-            Some(text) if decode_key(&text).is_some() => (decode_key(&text), false),
-            _ => {
-                let mut bytes = [0u8; 32];
-                SystemRandom::new()
-                    .fill(&mut bytes)
-                    .map_err(|_| SecretsError::Keystore("no source of randomness".into()))?;
-                self.keys
-                    .store(&STANDARD.encode(bytes))
-                    .map_err(SecretsError::Keystore)?;
-                (aead_key(&bytes), true)
-            }
-        };
-        let key = key.ok_or_else(|| SecretsError::Keystore("the key is unusable".into()))?;
+        let (key, fresh) = key_or_create(self.keys.as_ref())?;
         if fresh {
             file.entries.clear();
         }
@@ -270,8 +258,7 @@ impl Secrets {
 
     /// The key as a usable AEAD key, or `None` when it is not there, not readable or not ours.
     fn read_key(&self) -> Option<LessSafeKey> {
-        self.keys.usable().ok()?;
-        decode_key(&self.keys.load().ok()??)
+        read_key(self.keys.as_ref())
     }
 
     fn read_file(&self, project: ProjectId) -> Result<SecretsFile, SecretsError> {
@@ -308,6 +295,32 @@ impl Secrets {
     }
 }
 
+/// The install's key as a usable AEAD key, or `None` when it is not there, not readable or not
+/// ours. Shared with the object-store secrets (`crate::data::secrets`): one key per install.
+pub(crate) fn read_key(keys: &dyn KeySource) -> Option<LessSafeKey> {
+    keys.usable().ok()?;
+    decode_key(&keys.load().ok()??)
+}
+
+/// The install's key, created and filed when there is none or the filed one is unusable. The
+/// flag says it is fresh: whatever the old key sealed no longer opens.
+pub(crate) fn key_or_create(keys: &dyn KeySource) -> Result<(LessSafeKey, bool), SecretsError> {
+    let (key, fresh) = match keys.load().map_err(SecretsError::Keystore)? {
+        Some(text) if decode_key(&text).is_some() => (decode_key(&text), false),
+        _ => {
+            let mut bytes = [0u8; 32];
+            SystemRandom::new()
+                .fill(&mut bytes)
+                .map_err(|_| SecretsError::Keystore("no source of randomness".into()))?;
+            keys.store(&STANDARD.encode(bytes))
+                .map_err(SecretsError::Keystore)?;
+            (aead_key(&bytes), true)
+        }
+    };
+    let key = key.ok_or_else(|| SecretsError::Keystore("the key is unusable".into()))?;
+    Ok((key, fresh))
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -327,7 +340,7 @@ fn decode_key(text: &str) -> Option<LessSafeKey> {
     aead_key(&STANDARD.decode(text.trim()).ok()?)
 }
 
-fn seal(key: &LessSafeKey, aad: &str, plain: &str) -> Result<Entry, SecretsError> {
+pub(crate) fn seal(key: &LessSafeKey, aad: &str, plain: &str) -> Result<Entry, SecretsError> {
     let mut nonce = [0u8; NONCE_LEN];
     SystemRandom::new()
         .fill(&mut nonce)
@@ -345,7 +358,7 @@ fn seal(key: &LessSafeKey, aad: &str, plain: &str) -> Result<Entry, SecretsError
     })
 }
 
-fn open(key: &LessSafeKey, aad: &str, entry: &Entry) -> Option<String> {
+pub(crate) fn open(key: &LessSafeKey, aad: &str, entry: &Entry) -> Option<String> {
     let nonce: [u8; NONCE_LEN] = STANDARD.decode(&entry.nonce).ok()?.try_into().ok()?;
     let mut buffer = STANDARD.decode(&entry.ciphertext).ok()?;
     let plain = key

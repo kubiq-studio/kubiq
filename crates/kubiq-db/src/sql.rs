@@ -29,8 +29,8 @@ use std::ops::{ControlFlow, Range};
 
 use sqlparser::ast::{ObjectName, Query, SetExpr, Statement, Visit, Visitor};
 use sqlparser::dialect::{
-    Dialect as SpDialect, GenericDialect, MsSqlDialect, MySqlDialect, PostgreSqlDialect,
-    SQLiteDialect,
+    DatabricksDialect, Dialect as SpDialect, GenericDialect, MsSqlDialect, MySqlDialect,
+    PostgreSqlDialect, SQLiteDialect,
 };
 use sqlparser::parser::{Parser, ParserError};
 use sqlparser::tokenizer::{Location, Token, TokenWithSpan, Tokenizer};
@@ -42,6 +42,8 @@ pub enum Dialect {
     MySql,
     Sqlite,
     MsSql,
+    /// Databricks SQL (Spark SQL): backtick identifiers, backslash escapes in strings.
+    Databricks,
     Generic,
 }
 
@@ -52,6 +54,7 @@ impl Dialect {
             Dialect::MySql => Box::new(MySqlDialect {}),
             Dialect::Sqlite => Box::new(SQLiteDialect {}),
             Dialect::MsSql => Box::new(MsSqlDialect {}),
+            Dialect::Databricks => Box::new(DatabricksDialect {}),
             Dialect::Generic => Box::new(GenericDialect {}),
         }
     }
@@ -312,7 +315,12 @@ fn scan_split(sql: &str, dialect: Dialect) -> Vec<Piece> {
                 i = sql[i + 2..].find("*/").map_or(b.len(), |n| i + 2 + n + 2);
             }
             b'\'' | b'"' | b'`' => {
-                i = skip_quoted(b, i, c, c == b'\'' && dialect == Dialect::MySql)
+                let backslash = match dialect {
+                    Dialect::MySql => c == b'\'',
+                    Dialect::Databricks => c != b'`',
+                    _ => false,
+                };
+                i = skip_quoted(b, i, c, backslash)
             }
             b'[' if dialect == Dialect::MsSql => i = skip_quoted(b, i, b']', false),
             b'$' if dialect == Dialect::Postgres => {

@@ -113,9 +113,10 @@ impl ObjectKind {
 }
 
 impl DbKind {
-    /// Whether the tree has a schema level under each database (Postgres, SQL Server).
+    /// Whether the tree has a schema level under each database (Postgres, SQL Server, and
+    /// Databricks under each catalog).
     pub fn has_schemas(self) -> bool {
-        matches!(self, DbKind::Postgres | DbKind::MsSql)
+        matches!(self, DbKind::Postgres | DbKind::MsSql | DbKind::Databricks)
     }
 
     /// The schema to expand by default: `public` / `dbo`; `None` without a schema level.
@@ -123,6 +124,7 @@ impl DbKind {
         match self {
             DbKind::Postgres => Some("public"),
             DbKind::MsSql => Some("dbo"),
+            DbKind::Databricks => Some("default"),
             DbKind::MySql | DbKind::Sqlite => None,
         }
     }
@@ -137,7 +139,9 @@ impl DbKind {
                 ObjectKind::Sequence,
                 ObjectKind::Function,
             ],
-            DbKind::MySql | DbKind::Sqlite => &[ObjectKind::Table, ObjectKind::View],
+            DbKind::MySql | DbKind::Sqlite | DbKind::Databricks => {
+                &[ObjectKind::Table, ObjectKind::View]
+            }
             DbKind::MsSql => &[ObjectKind::Table, ObjectKind::View, ObjectKind::Synonym],
         }
     }

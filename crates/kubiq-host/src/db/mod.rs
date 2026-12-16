@@ -66,6 +66,7 @@ use jobs::Job;
 pub use kubiq_db::driver::Connection;
 pub use reach::{DbReach, Opened, ReachConn};
 use secrets::{KeySource, Secrets};
+pub use session::TokenLookup;
 pub use session::Workspace;
 use session::{Origin, Runs, Session};
 use store::StoredConnection;
@@ -139,6 +140,9 @@ struct Inner {
     editors: Editors,
     /// The SSH profiles a connection may tunnel through, as the host's settings hold them.
     ssh: SshLookup,
+    /// The Kubiq connections' tokens ([`Db::set_tokens`]). Unset: a Databricks connection that
+    /// signs in through a Kubiq connection cannot dial.
+    tokens: std::sync::OnceLock<TokenLookup>,
     /// The reach generation of each connection ([`reach`]).
     reaches: Mutex<HashMap<DbConnId, u64>>,
 }
@@ -166,6 +170,7 @@ impl Db {
             runs: Arc::new(Runs::default()),
             editors: Editors::default(),
             ssh,
+            tokens: std::sync::OnceLock::new(),
             reaches: Mutex::default(),
         });
         let (admin, queue) = flume::unbounded::<Admin>();
@@ -181,6 +186,12 @@ impl Db {
             tracing::warn!("the database connection list has no thread: {error}");
         }
         Self { inner, admin }
+    }
+
+    /// Give the sessions the Kubiq connections' tokens, for a Databricks connection that signs in
+    /// through a Microsoft Entra connection. The first call wins.
+    pub fn set_tokens(&self, tokens: TokenLookup) {
+        let _ = self.inner.tokens.set(tokens);
     }
 
     /// Answer one message of the family. Never blocks.
@@ -1039,6 +1050,7 @@ impl Inner {
             runs: this.runs.clone(),
             ssh: this.ssh.clone(),
             config_root: this.root.clone(),
+            tokens: this.tokens.get().cloned(),
             closed: Default::default(),
             announce,
             dialled: None,

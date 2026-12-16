@@ -5562,6 +5562,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-core",
+ "ureq 3.4.2",
 ]
 
 [[package]]
@@ -5617,6 +5618,7 @@ dependencies = [
  "kubiq-notebook",
  "kubiq-proto",
  "kubiq-runbook",
+ "kubiq-store",
  "kubiq-test",
  "kubiq-tunnel",
  "libc",
@@ -5682,6 +5684,7 @@ dependencies = [
  "kubiq-db",
  "kubiq-notebook",
  "kubiq-runbook",
+ "kubiq-store",
  "kubiq-test",
  "markdown",
  "parking_lot",
@@ -5716,8 +5719,15 @@ dependencies = [
 name = "kubiq-store"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "hmac 0.13.0",
+ "httpdate",
+ "quick-xml 0.42.0",
  "serde",
+ "serde_json",
+ "sha2 0.11.0",
  "thiserror 2.0.21",
+ "ureq 3.4.2",
 ]
 
 [[package]]

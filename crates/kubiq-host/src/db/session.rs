@@ -11,18 +11,23 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use kubiq_db::conn::databricks::{self, DatabricksAuth};
 use kubiq_db::conn::{ConnectionConfig, DbKind};
 use kubiq_db::driver::{self, CancelHandle, Connection};
 use kubiq_db::mssql::MsServer;
 use kubiq_proto::bus::{ClientId, Mailbox};
 use kubiq_proto::db::{DbConnState, DbFailure, DbFailureKind};
-use kubiq_proto::ids::{DbConnId, DbJobId, DbQueryId, DbSessionId, ProjectId};
+use kubiq_proto::ids::{ConnectionId, DbConnId, DbJobId, DbQueryId, DbSessionId, ProjectId};
 use kubiq_proto::messages::Message;
 
 use super::jobs::{self, Job};
 use super::secrets::Secrets;
 use super::store;
 use super::tunnel::{self, SshLookup, Tunnel};
+
+/// How a session gets a bearer token of a Kubiq connection for an Azure resource: the connector
+/// family's `token_for`, read at dial time. The error is the message the user sees.
+pub type TokenLookup = Arc<dyn Fn(ConnectionId, &str) -> Result<String, String> + Send + Sync>;
 
 /// How long a job's cancel waits before it goes out the second time ([`Runs::cancel_job`]).
 const REFIRE: Duration = Duration::from_secs(1);
@@ -46,6 +51,9 @@ pub struct Origin {
     pub ssh: SshLookup,
     /// Kubiq's config root, where the askpass helper finds a profile's secret.
     pub config_root: PathBuf,
+    /// The Kubiq connections' tokens, for a Databricks connection that signs in through one.
+    /// `None` on a host without the connector family.
+    pub tokens: Option<TokenLookup>,
     /// Set when the [`Session`] handle is dropped — a disconnect, a closed tab, a gone window. A
     /// dial still in flight (a tunnel takes up to 20 s) then ends silently rather than announcing
     /// a `Connected` nobody asked for any more.
@@ -630,13 +638,19 @@ pub(super) fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
         }
         None => {}
     }
-    let asked_none =
-        config.password.is_none() && config.kind != DbKind::Sqlite && !config.integrated_auth;
+    let asked_none = config.password.is_none()
+        && config.kind != DbKind::Sqlite
+        && !config.integrated_auth
+        && (config.kind != DbKind::Databricks || DatabricksAuth::of(&config).uses_password());
     let tunnel = tunnel::route(&mut config, stored.ssh, &o.ssh, &o.config_root)?;
     if o.closed() {
         return Err(closed());
     }
-    let mut conn = driver::connect(&config).map_err(|e| {
+    let opened = match entra_token(o, &config)? {
+        Some(token) => driver::connect_with_token(&config, token),
+        None => driver::connect(&config),
+    };
+    let mut conn = opened.map_err(|e| {
         let mut failure = jobs::failure(&e);
         // A server that wants a password the host never held is a prompt, not a dead end.
         if asked_none
@@ -651,6 +665,34 @@ pub(super) fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
     Ok((conn, tunnel, server, config))
 }
 
+/// The token source of a Databricks connection that signs in through a Kubiq Entra connection;
+/// `None` for every other connection.
+fn entra_token(
+    o: &Origin,
+    config: &ConnectionConfig,
+) -> Result<Option<driver::TokenSource>, DbFailure> {
+    if config.kind != DbKind::Databricks || DatabricksAuth::of(config) != DatabricksAuth::Entra {
+        return Ok(None);
+    }
+    let tokens = o.tokens.clone().ok_or_else(|| {
+        DbFailure::new(
+            DbFailureKind::Config,
+            "this host cannot redeem a Kubiq connection",
+        )
+    })?;
+    let id: ConnectionId = databricks::connection_id(config)
+        .and_then(|id| id.parse().ok())
+        .ok_or_else(|| {
+            DbFailure::new(
+                DbFailureKind::Config,
+                "choose a Kubiq connection for this connection",
+            )
+        })?;
+    Ok(Some(Arc::new(move || {
+        tokens(id, databricks::AZURE_RESOURCE)
+    })))
+}
+
 /// The server's version string, first line of it; empty when it will not say.
 pub fn version(conn: &mut dyn Connection) -> String {
     let sql = match conn.kind() {
@@ -658,6 +700,7 @@ pub fn version(conn: &mut dyn Connection) -> String {
         DbKind::Postgres => "SHOW server_version",
         DbKind::MySql => "SELECT VERSION()",
         DbKind::MsSql => "SELECT @@VERSION",
+        DbKind::Databricks => "SELECT current_version().dbsql_version",
     };
     conn.query(sql, Some(1))
         .ok()
