@@ -2375,7 +2375,14 @@ impl AppState {
         if label.is_empty() {
             return;
         }
+        // A tenant is not where a registration lives: it is typed for every application.
+        let tenanted = provider.instance_need() == kubiq_proto::connectors::InstanceNeed::Tenant;
         let (instance, client_id, oauth_app) = match &registration {
+            Some(app) if tenanted => (
+                (!instance.is_empty()).then_some(instance),
+                Some(app.client_id.clone()),
+                Some(app.id),
+            ),
             Some(app) => (
                 app.origin.clone(),
                 Some(app.client_id.clone()),

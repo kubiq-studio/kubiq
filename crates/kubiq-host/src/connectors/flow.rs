@@ -15,8 +15,6 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde_json::Value;
-use sha2::{Digest, Sha256};
 use kubiq_proto::bus::Mailbox;
 use kubiq_proto::connectors::{
     AuthKind, CertInfo, ConnectError, ConnectStage, Connection, ProviderId, TrustedCert,
@@ -24,12 +22,14 @@ use kubiq_proto::connectors::{
 use kubiq_proto::ids::{ConnectId, ConnectionId, OauthAppId};
 use kubiq_proto::messages::{Message, Secret};
 use kubiq_proto::settings::{HostSettings, SettingsLayer};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::settings::Settings;
 
 use super::http::{self, Failure};
 use super::store::{Store, Token};
-use super::{app, providers};
+use super::{app, providers, refresh};
 
 /// The loopback port an authorization code comes back on, and the redirect URI it forms.
 ///
@@ -94,6 +94,7 @@ fn run(job: Job) {
         AuthKind::Device => device(&job),
         AuthKind::Oauth => pkce(&job),
         AuthKind::Probe => probe(&job),
+        AuthKind::Cli => cli(&job),
     };
     match outcome {
         Ok(()) => {}
@@ -217,7 +218,7 @@ fn pin(job: &Job, origin: &str) -> Option<String> {
         .map(|held| held.sha256)
 }
 
-// ── the four flows ───────────────────────────────────────────────────
+// ── the five flows ───────────────────────────────────────────────────
 
 /// A pasted personal access token: ask, check it against the instance, write it down.
 fn token(job: &Job) -> Result<(), Failure> {
@@ -387,18 +388,57 @@ fn pkce(job: &Job) -> Result<(), Failure> {
     capture(job, token, account, scopes)
 }
 
+/// The provider's own command-line tool, already signed in: the Azure CLI for Entra.
+///
+/// A Graph token from `az account get-access-token` says who is signed in. What is stored is an
+/// empty token: the CLI holds the credential, and `refresh::token_for` asks it each time.
+fn cli(job: &Job) -> Result<(), Failure> {
+    if job.provider != ProviderId::Entra {
+        return Err(ConnectError::NoApplication.into());
+    }
+    pending(job, ConnectStage::Exchanging);
+    let account = whoami(job, &cli_token(job)?)?;
+    capture(job, Token::default(), account, Vec::new())
+}
+
+/// A Graph token from the Azure CLI, for the tenant the job names.
+fn cli_token(job: &Job) -> Result<String, Failure> {
+    refresh::az_token(job.instance.as_deref(), refresh::GRAPH)
+        .map(|(token, _)| token)
+        .map_err(|error| match error {
+            refresh::TokenError::NotSignedIn => ConnectError::Denied.into(),
+            other => ConnectError::Http(other.to_string()).into(),
+        })
+}
+
 /// An existing connection, checked against its instance.
 ///
 /// Not authentication — but a flow all the same, because it is a handshake, and this is the one
-/// place an existing connection's certificate can be confirmed or replaced.
+/// place an existing connection's certificate can be confirmed or replaced. A connection made
+/// through the CLI is checked with a fresh token from the CLI.
 fn probe(job: &Job) -> Result<(), Failure> {
     let id = job.connection.ok_or(ConnectError::BadInstance)?;
-    let stored = job
-        .store
-        .token(job.provider, id)
-        .ok_or(ConnectError::NoSecureStore)?;
-    pending(job, ConnectStage::Exchanging);
-    whoami(job, &stored.access_token)?;
+    let through_cli = job
+        .settings
+        .host()
+        .connections
+        .iter()
+        .any(|held| held.id == id && held.auth == AuthKind::Cli);
+    let token = match through_cli {
+        true => {
+            pending(job, ConnectStage::Exchanging);
+            cli_token(job)?
+        }
+        false => {
+            let stored = job
+                .store
+                .token(job.provider, id)
+                .ok_or(ConnectError::NoSecureStore)?;
+            pending(job, ConnectStage::Exchanging);
+            stored.access_token
+        }
+    };
+    whoami(job, &token)?;
     let status = job.store.status(job.provider, id, now_ms());
     job.asker.send(Message::ConnectionStatus {
         connection: id,

@@ -4212,6 +4212,7 @@ fn auth_label(kind: AuthKind) -> &'static str {
         AuthKind::Device => "Enter a code",
         AuthKind::Oauth => "Open a browser",
         AuthKind::Probe => "Check",
+        AuthKind::Cli => "Use the signed-in CLI",
     }
 }
 
@@ -6924,11 +6925,18 @@ fn choosing_connector(
     if let Some(provider) = chosen {
         rows.extend(application);
 
-        if picked_app == ConnectApp::Instance && provider.instance_need() != InstanceNeed::Never {
+        // A tenant is asked for whichever application signs in: it is not an install.
+        let tenanted = provider.instance_need() == InstanceNeed::Tenant;
+        if (picked_app == ConnectApp::Instance || tenanted)
+            && provider.instance_need() != InstanceNeed::Never
+        {
             let about = match provider.instance_need() {
                 InstanceNeed::Required => {
                     "The base URL of the install. This provider has no \
                                            hosted service."
+                }
+                InstanceNeed::Tenant => {
+                    "The tenant: a tenant id or a domain, or common. Empty is organizations."
                 }
                 _ => "The base URL of a self-managed install. Empty is the provider's own cloud.",
             };
