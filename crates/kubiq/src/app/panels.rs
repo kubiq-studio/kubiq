@@ -782,6 +782,17 @@ impl AppState {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
         }
+        let docs: Vec<String> = self
+            .projects
+            .get(&project)
+            .map(|open| open.db.docs.iter().map(|tab| tab.key.clone()).collect())
+            .unwrap_or_default();
+        for key in docs {
+            let kind = PanelKind::DbDocs(key);
+            if !self.panels.contains_key(&kind) {
+                self.pending_panels.push(PanelEdit::Open(kind));
+            }
+        }
         let listings: Vec<String> = self
             .projects
             .get(&project)

@@ -264,6 +264,12 @@ fn mark(node: &Node, state: &DbConnState) -> (Icon, Rgba) {
         NodeKind::Column { pk: false } => (Icon::new(IconName::Dash), theme::text_faint()),
         NodeKind::Note => (Icon::new(IconName::Dash), theme::text_faint()),
         NodeKind::Admin => (Icon::new(IconName::Settings), theme::text_faint()),
+        NodeKind::Collection { .. } => (Icon::new(IconName::Inbox), theme::accent()),
+        NodeKind::Indexes(_) => (Icon::new(IconName::Folder), theme::text_faint()),
+        NodeKind::Index { unique: true } => (Icon::new(IconName::SortAscending), theme::warning()),
+        NodeKind::Index { unique: false } => {
+            (Icon::new(IconName::SortAscending), theme::text_muted())
+        }
         // The entry's own mark (`ext::db_admin`), in the one colour every Admin row takes.
         NodeKind::AdminPanel(id) => (
             crate::ext::db_admin::entry(*id)
@@ -324,9 +330,25 @@ fn line(
         (NodeKind::Connection, _, DbConnState::Connected { server }) if !server.is_empty() => {
             (theme::text(), format!("{} \u{b7} {server}", node.label))
         }
-        (NodeKind::Column { .. } | NodeKind::Group(_) | NodeKind::Note | NodeKind::Admin, _, _) => {
-            (theme::text_muted(), node.label.clone())
+        (
+            NodeKind::Column { .. }
+            | NodeKind::Group(_)
+            | NodeKind::Note
+            | NodeKind::Admin
+            | NodeKind::Indexes(_),
+            _,
+            _,
+        ) => (theme::text_muted(), node.label.clone()),
+        (NodeKind::Collection { info, .. }, _, _) => {
+            (theme::text(), crate::state::db::tree::collection_tip(info))
         }
+        (NodeKind::Index { unique }, _, _) => (
+            theme::text(),
+            match unique {
+                true => format!("{} \u{b7} unique \u{b7} {}", node.label, node.detail),
+                false => format!("{} \u{b7} {}", node.label, node.detail),
+            },
+        ),
         _ => (theme::text(), node.label.clone()),
     };
     // A synonym's own name is never the part that gives: it keeps its width, and the target
@@ -431,9 +453,12 @@ fn line(
     }
 
     // The estimate, pushed to the far end by the label's own `flex_1`.
-    if let NodeKind::Object(obj) = &node.kind
-        && let Some(count) = approx_label(obj)
-    {
+    let estimate = match &node.kind {
+        NodeKind::Object(obj) => approx_label(obj),
+        NodeKind::Collection { info, .. } => info.count.map(crate::state::db::tree::humanise_rows),
+        _ => None,
+    };
+    if let Some(count) = estimate {
         line = line.child(
             div()
                 .id(("db-count", ix))

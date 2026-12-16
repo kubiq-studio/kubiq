@@ -224,6 +224,11 @@ pub enum PanelKind {
     /// (`db_object_key`). The active subtab is the state's own view, not part of the key. A
     /// `dbobject:` tab gets no state back after a restart and stays hidden, like [`Self::DbPlan`].
     DbItem(String),
+    /// One document tab of a document store (MongoDB, Cosmos DB; `state/db/docs.rs`), named by its
+    /// key — `dbdoc:<conn>:<database>:<collection>`. A centre tab, several at once, one per
+    /// collection. A restored one rebuilds from the key and runs its first page again, like
+    /// [`Self::DbItem`].
+    DbDocs(String),
     /// The window's database jobs (PostgreSQL advanced mode): a list and the log of the one
     /// selected. One per window. A bottom panel beside the SQL tabs, read while the work goes on.
     /// Never rebuilt from a saved layout: the jobs live in memory only.
@@ -295,6 +300,8 @@ impl PanelKind {
     pub const LEGACY_DB_SETTINGS: &'static str = "kubiq.db.settings";
     /// The name every plan analyzer tab answers, on [`Self::DB_ITEM`]'s terms.
     pub const DB_PLAN: &'static str = "kubiq.db.plan";
+    /// The name every document tab answers, on [`Self::DB_ITEM`]'s terms.
+    pub const DB_DOCS: &'static str = "kubiq.db.docs";
 
     /// The name every named-board tab answers, on [`Self::DB_ITEM`]'s terms: the slug travels in
     /// the payload.
@@ -347,6 +354,7 @@ impl PanelKind {
             | PanelKind::DbAdmin(_)
             | PanelKind::DbPlan(_)
             | PanelKind::DbItem(_)
+            | PanelKind::DbDocs(_)
             | PanelKind::StoreListing(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
@@ -383,6 +391,7 @@ impl PanelKind {
             | PanelKind::DbAdmin(_)
             | PanelKind::DbPlan(_)
             | PanelKind::DbItem(_)
+            | PanelKind::DbDocs(_)
             | PanelKind::StoreListing(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
@@ -450,6 +459,7 @@ impl PanelKind {
             PanelKind::DbSql(_) => Self::DB_SQL,
             PanelKind::DbAdmin(_) => Self::DB_ADMIN,
             PanelKind::DbPlan(_) => Self::DB_PLAN,
+            PanelKind::DbDocs(_) => Self::DB_DOCS,
             PanelKind::DbJobs => "kubiq.db.jobs",
             PanelKind::StoreListing(_) => Self::STORE_LISTING,
             PanelKind::Browser(_) => Self::BROWSER,
@@ -550,7 +560,8 @@ impl PanelKind {
             PanelKind::DbItem(key)
             | PanelKind::DbSql(key)
             | PanelKind::DbAdmin(key)
-            | PanelKind::DbPlan(key) => Some(key.as_str()),
+            | PanelKind::DbPlan(key)
+            | PanelKind::DbDocs(key) => Some(key.as_str()),
             _ => None,
         }
     }
@@ -675,6 +686,7 @@ impl PanelKind {
             | PanelKind::DbSql(_)
             | PanelKind::DbAdmin(_)
             | PanelKind::DbPlan(_)
+            | PanelKind::DbDocs(_)
             | PanelKind::StoreListing(_) => {
                 at.has_project && at.file_open && self.lens_admits(at)
             }
@@ -761,6 +773,7 @@ impl PanelKind {
                     | PanelKind::DbAdmin(_)
                     | PanelKind::DbPlan(_)
                     | PanelKind::DbItem(_)
+                    | PanelKind::DbDocs(_)
                     | PanelKind::StoreListing(_)
                     | PanelKind::Board(_)
                     | PanelKind::Task
@@ -781,6 +794,7 @@ impl PanelKind {
                 | PanelKind::DbAdmin(_)
                 | PanelKind::DbPlan(_)
                 | PanelKind::DbItem(_)
+                | PanelKind::DbDocs(_)
                 | PanelKind::DbJobs
                 | PanelKind::StoreListing(_)
                 | PanelKind::Browser(_)

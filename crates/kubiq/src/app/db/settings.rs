@@ -130,7 +130,7 @@ impl AppState {
             conn_string: text_input(
                 window,
                 cx,
-                "postgres://user@host/db  \u{b7}  Server=h;Database=d  \u{b7}  /path/to/file.db",
+                "postgres://user@host/db  \u{b7}  mongodb://host/db  \u{b7}  Server=h;Database=d  \u{b7}  /path/to/file.db",
                 "",
                 false,
             ),
@@ -145,6 +145,14 @@ impl AppState {
                 &text.http_path,
                 false,
             ),
+            tenant_id: text_input(window, cx, "Directory (tenant) id", &text.tenant_id, false),
+            client_id: text_input(
+                window,
+                cx,
+                "Application (client) id",
+                &text.client_id,
+                false,
+            ),
             password: text_input(window, cx, "Password", "", true),
             description: text_input(
                 window,
@@ -154,6 +162,15 @@ impl AppState {
                 false,
             ),
         });
+        // The Databricks sign-in choices follow the workspace host as it is typed. The
+        // subscription ends with the input.
+        if let Some(inputs) = &form.inputs {
+            cx.subscribe(
+                &inputs.host,
+                |_, _, _: &gpui_component::input::InputEvent, cx| cx.notify(),
+            )
+            .detach();
+        }
         self.workbench.open_menu = None;
         let snapshot = form.values(cx);
         if let Some(db) = self.db_mut(cx) {
@@ -198,13 +215,7 @@ impl AppState {
 
     /// Choose the engine. What was typed stays; the port field's hint follows the engine.
     pub fn pick_db_form_kind(&mut self, kind: DbKind, window: &mut Window, cx: &mut Context<Self>) {
-        self.edit_db_form(cx, |form| {
-            form.config.kind = kind;
-            if kind != DbKind::MsSql {
-                form.config.integrated_auth = false;
-                form.config.instance = None;
-            }
-        });
+        self.edit_db_form(cx, |form| form.set_kind(kind));
         if let Some(port) = self
             .db(cx)
             .and_then(|db| db.form.as_ref())
@@ -227,6 +238,8 @@ impl AppState {
             database: get(&inputs.database),
             user: get(&inputs.user),
             http_path: get(&inputs.http_path),
+            tenant_id: get(&inputs.tenant_id),
+            client_id: get(&inputs.client_id),
             password: None,
             description: get(&inputs.description),
         };
@@ -266,6 +279,8 @@ impl AppState {
         set(&inputs.database, &filled.database, window, cx);
         set(&inputs.user, &filled.user, window, cx);
         set(&inputs.http_path, &filled.http_path, window, cx);
+        set(&inputs.tenant_id, &filled.tenant_id, window, cx);
+        set(&inputs.client_id, &filled.client_id, window, cx);
         if let Some(password) = &filled.password {
             set(&inputs.password, password, window, cx);
         }

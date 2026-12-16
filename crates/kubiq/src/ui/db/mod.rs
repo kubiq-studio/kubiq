@@ -8,7 +8,8 @@
 //! [`item`] is the object tab, a centre tab whose subtabs Data, Structure and DDL draw the
 //! [`table`] tab or the [`object`] panel. [`admin`] is the admin tab of an advanced connection, a
 //! centre tab whose subtabs are the pages [`roles`], [`tablespaces`], [`pg_settings`] and
-//! [`activity`]. [`keys`] holds the actions and bindings of both tab kinds.
+//! [`activity`]. [`docs`] is the document tab of a MongoDB or Cosmos DB collection. [`keys`]
+//! holds the actions and bindings of both tab kinds.
 
 use gpui::{AnyElement, Context, IntoElement, Styled, Window, div, px};
 
@@ -21,6 +22,7 @@ pub mod activity;
 pub mod admin;
 pub mod analyzer;
 pub mod copy;
+pub mod docs;
 pub mod explorer;
 pub mod item;
 pub mod jobs;

@@ -31,6 +31,7 @@ fn every_kind() -> Vec<PanelKind> {
         PanelKind::DbItem("db:01J0::main:person".to_string()),
         PanelKind::DbSql("dbsql:01J0".to_string()),
         PanelKind::StoreListing("store:01J0:bucket:logs/".to_string()),
+        PanelKind::DbDocs("dbdoc:01J0:shop:orders".to_string()),
         PanelKind::Task,
         PanelKind::AgentsExplorer,
     ]
@@ -94,6 +95,7 @@ fn a_centre_panel_takes_only_the_centre() {
         PanelKind::DbItem("db:01J0::main:person".to_string()),
         PanelKind::DbSql("dbsql:01J0".to_string()),
         PanelKind::StoreListing("store:01J0:bucket:".to_string()),
+        PanelKind::DbDocs("dbdoc:01J0:shop:orders".to_string()),
     ] {
         assert!(kind.class().allows(Region::Centre), "{kind:?}");
         for region in [Region::Left, Region::Right, Region::Bottom] {
@@ -192,6 +194,8 @@ fn the_names_a_saved_layout_is_keyed_by_are_fixed() {
     assert_eq!(PanelKind::DbItem(String::new()).home(), Region::Centre);
     assert_eq!(PanelKind::DbSql(String::new()).name(), "kubiq.db.sql");
     assert_eq!(PanelKind::DbSql(String::new()).home(), Region::Centre);
+    assert_eq!(PanelKind::DbDocs(String::new()).name(), "kubiq.db.docs");
+    assert_eq!(PanelKind::DbDocs(String::new()).home(), Region::Centre);
     assert_eq!(PanelKind::Task.name(), "kubiq.task");
     assert_eq!(PanelKind::Task.home(), Region::Right);
     assert_eq!(PanelKind::AgentsExplorer.name(), "kubiq.agents.explorer");
@@ -288,6 +292,7 @@ fn every_name_but_a_terminal_a_file_and_a_chat_rebuilds() {
             | PanelKind::DbItem(_)
             | PanelKind::DbSql(_)
             | PanelKind::StoreListing(_)
+            | PanelKind::DbDocs(_)
             | PanelKind::Chat(_) => {
                 assert_eq!(PanelKind::from_name(kind.name()), None, "{kind:?}")
             }
@@ -549,6 +554,7 @@ fn a_mode_s_own_panels_say_so() {
                 | PanelKind::DbItem(_)
                 | PanelKind::DbSql(_)
                 | PanelKind::StoreListing(_)
+                | PanelKind::DbDocs(_)
                 | PanelKind::Task
                 | PanelKind::AgentsExplorer
         );

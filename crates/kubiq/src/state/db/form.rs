@@ -12,10 +12,17 @@
 //! A Databricks connection keeps its warehouse HTTP path in a text field of its own, and its auth
 //! kind and Kubiq connection in `config.params` ([`kubiq_db::conn::databricks`]). The user field is
 //! the client id of a service principal, and the password field holds the token or the client
-//! secret.
+//! secret. Entra and the Azure CLI are offered only for an Azure Databricks workspace
+//! ([`databricks_auths`]).
+//!
+//! A MongoDB connection is a server's form: its URI options stay in `config.params`, untouched.
+//! A Cosmos DB connection keeps its account endpoint in the host field and its auth facts in
+//! `config.params` ([`kubiq_db::conn::cosmos`]): the auth kind, the Kubiq connection, and the
+//! tenant and client ids of a service principal, which have text fields of their own.
 
 use gpui::Entity;
 use gpui_component::input::InputState;
+use kubiq_db::conn::cosmos::{self, CosmosAuth};
 use kubiq_db::conn::databricks::{self, DatabricksAuth};
 use kubiq_proto::db::{
     ConnectionConfig, DbAgentAccess, DbAgentSettings, DbConnection, DbKind, PasswordState,
@@ -35,6 +42,10 @@ pub struct DbFormInputs {
     pub user: Entity<InputState>,
     /// The warehouse HTTP path of a Databricks connection.
     pub http_path: Entity<InputState>,
+    /// The tenant id of a Cosmos DB service principal.
+    pub tenant_id: Entity<InputState>,
+    /// The client id of a Cosmos DB service principal.
+    pub client_id: Entity<InputState>,
     /// Masked, and empty unless the person typed: the saved password is never shown.
     pub password: Entity<InputState>,
     /// What an agent reads about the connection, on one line.
@@ -51,6 +62,10 @@ pub struct FormText {
     pub user: String,
     /// The warehouse HTTP path (Databricks only).
     pub http_path: String,
+    /// The tenant id of a service principal (Cosmos DB only).
+    pub tenant_id: String,
+    /// The client id of a service principal (Cosmos DB only).
+    pub client_id: String,
     /// A password a pasted connection string carried; `None` when the field should be left alone.
     pub password: Option<String>,
     pub description: String,
@@ -129,6 +144,8 @@ impl DbConnForm {
                 &inputs.database,
                 &inputs.user,
                 &inputs.http_path,
+                &inputs.tenant_id,
+                &inputs.client_id,
                 &inputs.password,
                 &inputs.description,
             ]
@@ -162,9 +179,64 @@ impl DbConnForm {
             http_path: databricks::http_path(&self.config)
                 .unwrap_or_default()
                 .to_string(),
+            tenant_id: param(&self.config, cosmos::TENANT_ID),
+            client_id: param(&self.config, cosmos::CLIENT_ID),
             password: None,
             description: self.agent.description.clone(),
         }
+    }
+
+    /// Choose the engine. The engine-specific parameters (URI options, auth facts) of another
+    /// engine do not carry over: they mean something else there, or nothing.
+    pub fn set_kind(&mut self, kind: DbKind) {
+        if kind == self.config.kind {
+            return;
+        }
+        self.config.kind = kind;
+        self.config.params.clear();
+        if kind != DbKind::MsSql {
+            self.config.integrated_auth = false;
+            self.config.instance = None;
+        }
+    }
+
+    /// How a Cosmos DB connection signs its requests.
+    pub fn cosmos_auth(&self) -> CosmosAuth {
+        CosmosAuth::of(&self.config)
+    }
+
+    /// Choose how a Cosmos DB connection signs its requests.
+    pub fn set_cosmos_auth(&mut self, auth: CosmosAuth) {
+        self.config
+            .params
+            .insert(cosmos::AUTH.into(), auth.as_str().into());
+    }
+
+    /// The URI options of a MongoDB connection, as `key=value`, sorted by key. The `srv` marker
+    /// is not an option.
+    pub fn mongo_options(&self) -> Vec<String> {
+        self.config
+            .params
+            .iter()
+            .filter(|(key, _)| key.as_str() != kubiq_db::conn::mongo::SRV)
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect()
+    }
+
+    /// Whether a MongoDB connection uses DNS seed list discovery (`mongodb+srv://`).
+    pub fn mongo_srv(&self) -> bool {
+        kubiq_db::conn::mongo::is_srv(&self.config)
+    }
+
+    /// Switch DNS seed list discovery on or off.
+    pub fn set_mongo_srv(&mut self, srv: bool) {
+        match srv {
+            true => self
+                .config
+                .params
+                .insert(kubiq_db::conn::mongo::SRV.into(), "true".into()),
+            false => self.config.params.remove(kubiq_db::conn::mongo::SRV),
+        };
     }
 
     /// How a Databricks connection gets its token.
@@ -195,6 +267,7 @@ impl DbConnForm {
     pub fn uses_password(&self) -> bool {
         match self.kind() {
             DbKind::Databricks => self.databricks_auth().uses_password(),
+            DbKind::Cosmos => self.cosmos_auth().uses_password(),
             kind => !kind.is_file_based() && !self.config.integrated_auth,
         }
     }
@@ -217,6 +290,8 @@ impl DbConnForm {
             http_path: databricks::http_path(&parsed)
                 .unwrap_or_default()
                 .to_string(),
+            tenant_id: param(&parsed, cosmos::TENANT_ID),
+            client_id: param(&parsed, cosmos::CLIENT_ID),
             password: password.clone(),
             description: self.agent.description.clone(),
         };
@@ -252,7 +327,8 @@ impl DbConnForm {
             config.host = some(&text.host);
             config.database = some(&text.database);
             config.user = some(&text.user);
-            config.port = match some(&text.port).filter(|_| config.kind != DbKind::Databricks) {
+            let no_port = matches!(config.kind, DbKind::Databricks | DbKind::Cosmos);
+            config.port = match some(&text.port).filter(|_| !no_port) {
                 Some(port) => Some(
                     port.parse::<u16>()
                         .map_err(|_| format!("`{port}` is not a port"))?,
@@ -279,7 +355,31 @@ impl DbConnForm {
             config.port = None;
             config.instance = None;
             config.ssl = Default::default();
-        } else {
+        } else if config.kind == DbKind::Cosmos {
+            let auth = CosmosAuth::of(&config);
+            // The account endpoint may be pasted as a URL: it is kept as a host and a port.
+            if let Some((host, port)) = config.host.as_deref().and_then(cosmos::normalize_endpoint)
+            {
+                config.host = Some(host);
+                config.port = port;
+            }
+            let set = |config: &mut ConnectionConfig, key: &str, value: &str, keep: bool| {
+                match some(value).filter(|_| keep) {
+                    Some(value) => config.params.insert(key.into(), value),
+                    None => config.params.remove(key),
+                };
+            };
+            let sp = auth == CosmosAuth::ServicePrincipal;
+            set(&mut config, cosmos::TENANT_ID, &text.tenant_id, sp);
+            set(&mut config, cosmos::CLIENT_ID, &text.client_id, sp);
+            if auth != CosmosAuth::Entra {
+                config.params.remove(cosmos::CONNECTION);
+            }
+            // The form draws no user, SSL or instance for Cosmos DB: HTTPS, signed per request.
+            config.user = None;
+            config.instance = None;
+            config.ssl = Default::default();
+        } else if config.kind != DbKind::MongoDb {
             for key in [
                 databricks::HTTP_PATH,
                 databricks::AUTH,
@@ -296,10 +396,14 @@ impl DbConnForm {
     }
 
     /// The SSH profile to send: none for a file database, which has nothing to tunnel to, and none
-    /// for Databricks, whose HTTPS cannot go through a tunnel.
+    /// for Databricks and Cosmos DB, whose HTTPS cannot go through a tunnel.
     pub fn collect_ssh(&self) -> Option<SshProfileId> {
-        self.ssh
-            .filter(|_| !self.kind().is_file_based() && self.kind() != DbKind::Databricks)
+        self.ssh.filter(|_| self.can_tunnel())
+    }
+
+    /// Whether the engine can go through an SSH tunnel.
+    pub fn can_tunnel(&self) -> bool {
+        !self.kind().is_file_based() && !matches!(self.kind(), DbKind::Databricks | DbKind::Cosmos)
     }
 
     /// The advanced mode is offered for a PostgreSQL or SQL Server connection that is not
@@ -387,6 +491,40 @@ impl DbConnForm {
     }
 }
 
+/// A trimmed `params[key]`, empty when absent.
+fn param(config: &ConnectionConfig, key: &str) -> String {
+    cosmos::param(config, key).unwrap_or_default().to_string()
+}
+
+/// Whether a Databricks workspace host is on Azure: `….azuredatabricks.net`. An empty host counts,
+/// so the choices do not jump while the person types.
+pub fn is_azure_databricks(host: &str) -> bool {
+    let host = host.trim().trim_end_matches('/').to_ascii_lowercase();
+    let host = host.strip_prefix("https://").unwrap_or(&host);
+    host.is_empty() || host.ends_with("azuredatabricks.net")
+}
+
+/// The sign-in choices the form offers for a Databricks workspace at `host`: Microsoft Entra and
+/// the Azure CLI only on Azure. The saved choice `current` stays in the list, so the form never
+/// hides what the connection uses ([`databricks_auth_mismatch`] says why it is wrong).
+pub fn databricks_auths(host: &str, current: DatabricksAuth) -> Vec<DatabricksAuth> {
+    let azure = is_azure_databricks(host);
+    DatabricksAuth::ALL
+        .into_iter()
+        .filter(|auth| {
+            azure
+                || *auth == current
+                || !matches!(auth, DatabricksAuth::Entra | DatabricksAuth::AzureCli)
+        })
+        .collect()
+}
+
+/// Whether `current` needs Azure and the workspace at `host` is not an Azure one.
+pub fn databricks_auth_mismatch(host: &str, current: DatabricksAuth) -> bool {
+    matches!(current, DatabricksAuth::Entra | DatabricksAuth::AzureCli)
+        && !is_azure_databricks(host)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,6 +548,8 @@ mod tests {
                 database: "shop".into(),
                 user: "ada".into(),
                 http_path: String::new(),
+                tenant_id: String::new(),
+                client_id: String::new(),
                 password: Some("s3cret".into()),
                 description: String::new(),
             }
@@ -475,6 +615,138 @@ mod tests {
         // Never tunnelled.
         form.ssh = Some(SshProfileId::generate());
         assert_eq!(form.collect_ssh(), None);
+    }
+
+    #[test]
+    fn databricks_offers_entra_and_the_azure_cli_only_on_azure() {
+        use DatabricksAuth::*;
+        assert!(is_azure_databricks(""));
+        assert!(is_azure_databricks("adb-1.2.azuredatabricks.net"));
+        assert!(is_azure_databricks("https://ADB-1.2.AzureDatabricks.net/"));
+        assert!(!is_azure_databricks("dbc-1.cloud.databricks.com"));
+        assert_eq!(databricks_auths("", Pat), vec![Pat, Entra, M2m, AzureCli]);
+        assert_eq!(
+            databricks_auths("dbc-1.cloud.databricks.com", Pat),
+            vec![Pat, M2m]
+        );
+        // A saved Entra choice stays visible on a host that no longer matches, with a warning.
+        assert_eq!(
+            databricks_auths("dbc-1.cloud.databricks.com", Entra),
+            vec![Pat, Entra, M2m]
+        );
+        assert!(databricks_auth_mismatch(
+            "dbc-1.cloud.databricks.com",
+            Entra
+        ));
+        assert!(!databricks_auth_mismatch(
+            "adb-1.azuredatabricks.net",
+            Entra
+        ));
+        assert!(!databricks_auth_mismatch("dbc-1.cloud.databricks.com", M2m));
+    }
+
+    #[test]
+    fn a_pasted_mongodb_url_fills_the_server_fields_and_keeps_its_options() {
+        let mut form = DbConnForm::new(DbKind::Postgres);
+        let parsed = parse_connection_string(
+            "mongodb://ada:pw@h1:27017,h2:27018/shop?replicaSet=rs0&authSource=admin",
+        )
+        .unwrap();
+        let text = form.fill_from(parsed, "");
+        assert_eq!(form.kind(), DbKind::MongoDb);
+        assert_eq!(text.host, "h1:27017,h2:27018");
+        assert_eq!(text.database, "shop");
+        assert_eq!(text.user, "ada");
+        assert_eq!(text.password.as_deref(), Some("pw"));
+        assert!(form.uses_password());
+        assert_eq!(
+            form.mongo_options(),
+            vec!["authSource=admin".to_string(), "replicaSet=rs0".to_string()]
+        );
+        let config = form.collect(&text).unwrap();
+        assert_eq!(
+            config.params.get("replicaSet").map(String::as_str),
+            Some("rs0")
+        );
+        assert_eq!(config.port, None);
+        // SRV is a switch, not an option.
+        form.set_mongo_srv(true);
+        assert!(form.mongo_srv());
+        assert_eq!(form.mongo_options().len(), 2);
+        // A tunnel is offered: one host goes through a local forward.
+        assert!(form.can_tunnel());
+    }
+
+    #[test]
+    fn a_cosmos_form_keeps_its_endpoint_and_auth_facts() {
+        let mut form = DbConnForm::new(DbKind::Postgres);
+        form.set_kind(DbKind::Cosmos);
+        assert_eq!(form.cosmos_auth(), CosmosAuth::Key);
+        assert!(form.uses_password());
+        let mut text = FormText {
+            host: "https://acct.documents.azure.com:443/".into(),
+            port: "5432".into(),
+            user: "someone".into(),
+            database: "shop".into(),
+            ..Default::default()
+        };
+        let config = form.collect(&text).unwrap();
+        assert_eq!(config.host.as_deref(), Some("acct.documents.azure.com"));
+        assert_eq!(config.port, None, "the port comes from the endpoint only");
+        assert_eq!(config.user, None);
+        assert_eq!(config.database.as_deref(), Some("shop"));
+        assert!(!form.can_tunnel());
+        form.ssh = Some(SshProfileId::generate());
+        assert_eq!(form.collect_ssh(), None);
+        // The emulator keeps its port.
+        text.host = "https://localhost:8081/".into();
+        assert_eq!(form.collect(&text).unwrap().port, Some(8081));
+        text.host = "acct.documents.azure.com".into();
+        // A service principal needs the tenant and the client ids; other auths drop them.
+        form.set_cosmos_auth(CosmosAuth::ServicePrincipal);
+        assert!(form.collect(&text).unwrap_err().contains("tenant id"));
+        text.tenant_id = "t".into();
+        text.client_id = " c ".into();
+        let config = form.collect(&text).unwrap();
+        assert_eq!(
+            config.params.get(cosmos::CLIENT_ID).map(String::as_str),
+            Some("c")
+        );
+        assert!(form.uses_password());
+        form.set_cosmos_auth(CosmosAuth::Entra);
+        assert!(!form.uses_password());
+        assert!(
+            form.collect(&text)
+                .unwrap_err()
+                .contains("Kubiq connection")
+        );
+        let id = ConnectionId::generate();
+        form.set_entra_connection(id);
+        let config = form.collect(&text).unwrap();
+        assert_eq!(config.params.get(cosmos::TENANT_ID), None);
+        assert_eq!(
+            config.params.get(cosmos::AUTH).map(String::as_str),
+            Some("entra")
+        );
+        // Another engine does not inherit the auth facts.
+        form.set_kind(DbKind::Databricks);
+        assert!(form.config.params.is_empty());
+        assert_eq!(form.databricks_auth(), DatabricksAuth::Pat);
+    }
+
+    #[test]
+    fn a_pasted_cosmos_connection_string_fills_the_endpoint() {
+        let mut form = DbConnForm::new(DbKind::Postgres);
+        let parsed = parse_connection_string(
+            "AccountEndpoint=https://acct.documents.azure.com:443/;AccountKey=abc==;",
+        )
+        .unwrap();
+        let text = form.fill_from(parsed, "");
+        assert_eq!(form.kind(), DbKind::Cosmos);
+        assert_eq!(text.host, "acct.documents.azure.com");
+        assert_eq!(text.password.as_deref(), Some("abc=="));
+        assert_eq!(form.cosmos_auth(), CosmosAuth::Key);
+        assert!(form.collect(&text).is_ok());
     }
 
     #[test]

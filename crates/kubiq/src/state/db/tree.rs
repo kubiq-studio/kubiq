@@ -2,17 +2,18 @@
 //! the right-click menu's pure half.
 //!
 //! Levels follow the driver contract: connection → database → [schema] → object group → object →
-//! column. A node's children are fetched the first time it is expanded, by one `DbTree` request
+//! column. A document connection (MongoDB, Cosmos DB) has connection → database → collection →
+//! the Indexes folder → index, with no schema level. A node's children are fetched the first time it is expanded, by one `DbTree` request
 //! whose `DbNode` is derived from the node alone ([`Node::request`]); the groups under a schema (or
 //! a database without schemas) arrive together with their objects, because one `Objects` listing
 //! answers all of them. **No GPUI value but two handles** — the tree's scroll and the keyboard's
 //! focus — and nothing here sends: every mutator answers with the request the caller should make.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use kubiq_proto::db::{
-    AdminFeature, DbConnState, DbConnection, DbKind, DbListing, DbNode, DbObject, ObjectKind,
-    StructureScope, TableRef, engine_has_advanced,
+    AdminFeature, CollKind, CollRef, CollectionInfo, DbConnState, DbConnection, DbKind, DbListing,
+    DbNode, DbObject, ObjectKind, StructureScope, TableRef, engine_has_advanced,
 };
 use kubiq_proto::ids::{DbConnId, DbProbeId, ProjectId};
 
@@ -40,6 +41,17 @@ pub enum NodeKind {
     Admin,
     /// A row of the Admin group, named by its entry in `ext::db_admin`: a press runs the entry.
     AdminPanel(SlotId),
+    /// A collection (MongoDB) or a container (Cosmos DB) of a document store's database.
+    Collection {
+        database: String,
+        info: CollectionInfo,
+    },
+    /// The Indexes folder under a collection.
+    Indexes(CollRef),
+    /// One index of a collection: its keys are the row's detail.
+    Index {
+        unique: bool,
+    },
 }
 
 /// The base's own Admin rows, for the panels that write a count on theirs. Each is a seeded entry
@@ -99,7 +111,9 @@ impl Node {
             | NodeKind::Column { .. }
             | NodeKind::Note
             | NodeKind::Admin
-            | NodeKind::AdminPanel(_) => Load::Done,
+            | NodeKind::AdminPanel(_)
+            | NodeKind::Collection { .. }
+            | NodeKind::Index { .. } => Load::Done,
             NodeKind::Object(ref obj) if !obj.kind.is_relation() => Load::Done,
             _ => Load::Idle,
         };
@@ -132,7 +146,10 @@ impl Node {
     /// Whether the row has a disclosure arrow.
     pub fn expandable(&self) -> bool {
         match &self.kind {
-            NodeKind::Column { .. } | NodeKind::Note | NodeKind::AdminPanel(_) => false,
+            NodeKind::Column { .. }
+            | NodeKind::Note
+            | NodeKind::AdminPanel(_)
+            | NodeKind::Index { .. } => false,
             // A sequence or a function has no columns.
             NodeKind::Object(obj) => obj.kind.is_relation(),
             _ => true,
@@ -161,6 +178,17 @@ impl Node {
             NodeKind::Database(name) => Some(name.clone()),
             NodeKind::Schema { database, .. } => Some(database.clone()),
             NodeKind::Object(obj) => obj.database.clone(),
+            NodeKind::Collection { database, .. } => Some(database.clone()),
+            _ => None,
+        }
+    }
+
+    /// The collection a double-click opens in a document tab, with what the explorer knows of it.
+    pub fn collection(&self) -> Option<(CollRef, &CollectionInfo)> {
+        match &self.kind {
+            NodeKind::Collection { database, info } => {
+                Some((CollRef::new(database.clone(), info.name.clone()), info))
+            }
             _ => None,
         }
     }
@@ -188,6 +216,10 @@ impl Node {
     pub fn request(&self, kind: DbKind) -> Option<DbNode> {
         match &self.kind {
             NodeKind::Connection => Some(DbNode::Databases),
+            NodeKind::Database(database) if kind.is_document() => Some(DbNode::Collections {
+                database: database.clone(),
+            }),
+            NodeKind::Indexes(coll) => Some(DbNode::Indexes { coll: coll.clone() }),
             NodeKind::Database(database) if kind.has_schemas() => Some(DbNode::Schemas {
                 database: database.clone(),
             }),
@@ -207,7 +239,9 @@ impl Node {
             | NodeKind::Column { .. }
             | NodeKind::Note
             | NodeKind::Admin
-            | NodeKind::AdminPanel(_) => None,
+            | NodeKind::AdminPanel(_)
+            | NodeKind::Collection { .. }
+            | NodeKind::Index { .. } => None,
         }
     }
 
@@ -258,6 +292,8 @@ impl Node {
                 .cloned()
                 .chain(std::iter::once(obj.name.clone()))
                 .collect(),
+            NodeKind::Collection { database, info } => vec![database.clone(), info.name.clone()],
+            NodeKind::Indexes(_) | NodeKind::Index { .. } => return None,
             NodeKind::Column { .. }
             | NodeKind::Group(_)
             | NodeKind::Note
@@ -285,6 +321,9 @@ impl Node {
             NodeKind::Column { .. } => node::NodeKind::Column,
             NodeKind::Note => node::NodeKind::Note,
             NodeKind::AdminPanel(slot) => node::NodeKind::Contributed(*slot),
+            NodeKind::Collection { .. } => node::NodeKind::Collection,
+            NodeKind::Indexes(_) => node::NodeKind::Group,
+            NodeKind::Index { .. } => node::NodeKind::Object,
         };
         let mut badges = Vec::new();
         if !self.detail.is_empty() {
@@ -370,6 +409,61 @@ fn fill(parent: &Node, kind: DbKind, listing: DbListing, advanced: bool) -> Vec<
                 Node::new(pid, "s", conn, kind, schema)
             })
             .collect(),
+        (NodeKind::Database(database), DbListing::Collections(collections)) => {
+            let mut nodes: Vec<Node> = collections
+                .into_iter()
+                .map(|info| {
+                    let coll = CollRef::new(database.clone(), info.name.clone());
+                    let label = info.name.clone();
+                    let mut node = Node::new(
+                        pid,
+                        "k",
+                        conn,
+                        NodeKind::Collection {
+                            database: database.clone(),
+                            info,
+                        },
+                        &label,
+                    );
+                    let indexes =
+                        Node::new(&node.id, "i", conn, NodeKind::Indexes(coll), "Indexes");
+                    node.children = vec![indexes];
+                    node
+                })
+                .collect();
+            if nodes.is_empty() {
+                nodes.push(Node::new(
+                    pid,
+                    "n",
+                    conn,
+                    NodeKind::Note,
+                    "(no collections)",
+                ));
+            }
+            nodes
+        }
+        (NodeKind::Indexes(_), DbListing::Indexes(indexes)) => {
+            let mut nodes: Vec<Node> = indexes
+                .iter()
+                .map(|index| {
+                    let mut node = Node::new(
+                        pid,
+                        "x",
+                        conn,
+                        NodeKind::Index {
+                            unique: index.unique,
+                        },
+                        &index.name,
+                    );
+                    node.detail = index.keys.to_string();
+                    node
+                })
+                .collect();
+            if nodes.is_empty() {
+                nodes.push(Node::new(pid, "n", conn, NodeKind::Note, "(no indexes)"));
+            }
+            nodes
+        }
         (_, DbListing::Objects(objects)) => groups(pid, conn, kind, objects),
         (_, DbListing::Columns(columns)) => columns
             .iter()
@@ -471,6 +565,25 @@ pub fn approx_label(obj: &DbObject) -> Option<String> {
         .map(humanise_rows)
 }
 
+/// What a collection row's tooltip says: its name, its kind, the estimated count and the partition
+/// key, those the store gave.
+pub fn collection_tip(info: &CollectionInfo) -> String {
+    let kind = match info.kind {
+        CollKind::Collection => "collection",
+        CollKind::View => "view",
+        CollKind::TimeSeries => "time series",
+        CollKind::Container => "container",
+    };
+    let mut tip = format!("{} \u{b7} {kind}", info.name);
+    if let Some(count) = info.count {
+        tip.push_str(&format!(" \u{b7} {} documents", humanise_rows(count)));
+    }
+    if let Some(key) = &info.partition_key {
+        tip.push_str(&format!(" \u{b7} partition key {key}"));
+    }
+    tip
+}
+
 /// One visible line of the flattened tree: the generic tree's row over this tree's nodes.
 pub type Row<'a> = gtree::Row<'a, Node>;
 
@@ -525,6 +638,14 @@ pub enum DbMenuRow {
     AdvancedSchema,
     /// A sequence or a function of an advanced PostgreSQL connection: Properties and Copy DDL.
     AdvancedObject,
+    /// The root of a document connection: no SQL editor and no DBML.
+    DocConnection {
+        connected: bool,
+    },
+    /// A database of a document connection.
+    DocDatabase,
+    /// A collection of a document connection.
+    Collection,
     /// A table of an advanced connection whose engine serves table properties and none of the
     /// PostgreSQL rows' other features (SQL Server): [`Self::Relation`]'s entries plus Properties.
     PropsTable,
@@ -547,6 +668,8 @@ pub enum DbAction {
     DisableAdvanced,
     Remove,
     OpenData,
+    /// A collection's document tab.
+    OpenDocs,
     OpenInSql,
     CopyName,
     /// DBML export, to the clipboard.
@@ -583,6 +706,9 @@ impl DbMenuRow {
         use AdminFeature as F;
         match self {
             DbMenuRow::Connection { .. }
+            | DbMenuRow::DocConnection { .. }
+            | DbMenuRow::DocDatabase
+            | DbMenuRow::Collection
             | DbMenuRow::Container
             | DbMenuRow::Relation
             | DbMenuRow::Column => &[],
@@ -625,6 +751,7 @@ impl DbAction {
             DbAction::DisableAdvanced => "Disable advanced mode",
             DbAction::Remove => "Remove",
             DbAction::OpenData => "Open data",
+            DbAction::OpenDocs => "Open",
             DbAction::OpenInSql => "Open in SQL editor",
             DbAction::CopyName => "Copy name",
             DbAction::CopyDbml => "DBML: Copy to clipboard",
@@ -691,6 +818,19 @@ pub fn db_menu_entries(row: DbMenuRow) -> Vec<DbAction> {
                 vec![vec![DbAction::Connect], manage]
             }
         }
+        DbMenuRow::DocConnection { connected } => {
+            let manage = vec![DbAction::EditConnection, DbAction::Remove];
+            match connected {
+                true => vec![vec![DbAction::Refresh, DbAction::Disconnect], manage],
+                false => vec![vec![DbAction::Connect], manage],
+            }
+        }
+        DbMenuRow::DocDatabase => vec![vec![DbAction::Refresh, DbAction::CopyName]],
+        DbMenuRow::Collection => vec![vec![
+            DbAction::OpenDocs,
+            DbAction::Refresh,
+            DbAction::CopyName,
+        ]],
         DbMenuRow::Container => vec![
             vec![DbAction::NewSql, DbAction::RefreshCounts],
             DBML.to_vec(),
@@ -831,6 +971,8 @@ pub struct DbTreeState {
     /// The connections in advanced mode, with their engine: their root lists the Admin group,
     /// and their rows offer what the engine serves ([`Self::serves`]).
     pub advanced: HashMap<DbConnId, DbKind>,
+    /// The document connections (MongoDB, Cosmos DB): their rows offer the document menus.
+    pub documents: HashSet<DbConnId>,
     /// The Test each settings row last sent, looked up in `DbState::probes`.
     pub tests: HashMap<DbConnId, DbProbeId>,
     /// The password prompt's field, made when the prompt first needs one.
@@ -861,6 +1003,11 @@ impl DbTreeState {
             .iter()
             .filter(|conn| conn.is_advanced())
             .map(|conn| (conn.id, conn.config.kind))
+            .collect();
+        self.documents = connections
+            .iter()
+            .filter(|conn| conn.config.kind.is_document())
+            .map(|conn| conn.id)
             .collect();
         let mut held = std::mem::take(&mut self.roots);
         self.roots = connections
@@ -1111,6 +1258,17 @@ impl DbTreeState {
         advanced: Option<bool>,
     ) -> Option<DbMenuRow> {
         let node = self.node(conn, id)?;
+        if self.documents.contains(&conn) {
+            return Some(match &node.kind {
+                NodeKind::Connection => DbMenuRow::DocConnection {
+                    connected: matches!(state, DbConnState::Connected { .. }),
+                },
+                NodeKind::Database(_) => DbMenuRow::DocDatabase,
+                NodeKind::Collection { .. } => DbMenuRow::Collection,
+                NodeKind::Index { .. } => DbMenuRow::Column,
+                _ => return None,
+            });
+        }
         Some(match &node.kind {
             NodeKind::Connection => DbMenuRow::Connection {
                 connected: matches!(state, DbConnState::Connected { .. }),
@@ -1144,7 +1302,10 @@ impl DbTreeState {
             | NodeKind::Group(_)
             | NodeKind::Note
             | NodeKind::Admin
-            | NodeKind::AdminPanel(_) => return None,
+            | NodeKind::AdminPanel(_)
+            | NodeKind::Collection { .. }
+            | NodeKind::Indexes(_)
+            | NodeKind::Index { .. } => return None,
         })
     }
 }
@@ -1652,5 +1813,96 @@ mod tests {
         assert_eq!(names(&tree)[tree.cursor_index().unwrap()], "Views");
         tree.step(-100);
         assert_eq!(tree.cursor_index(), Some(0));
+    }
+
+    #[test]
+    fn a_document_tree_lists_collections_and_their_indexes() {
+        let mut saved = connection("docs");
+        saved.config = ConnectionConfig::new(DbKind::Cosmos);
+        saved.config.name = "docs".into();
+        let id = saved.id;
+        let kind = DbKind::Cosmos;
+        let mut tree = DbTreeState::default();
+        tree.sync(&[saved]);
+        assert!(tree.documents.contains(&id));
+        assert_eq!(tree.connect(id, kind), Toggled::Ask(DbNode::Databases));
+        tree.apply(
+            id,
+            kind,
+            &DbNode::Databases,
+            Ok(DbListing::Names(vec!["shop".into()])),
+        );
+        let db = tree.root(id).unwrap().children[0].id.clone();
+        assert_eq!(
+            tree.toggle(id, &db, kind),
+            Toggled::Ask(DbNode::Collections {
+                database: "shop".into()
+            })
+        );
+        let info = CollectionInfo {
+            name: "orders".into(),
+            kind: CollKind::Container,
+            count: Some(1200),
+            partition_key: Some("/tenantId".into()),
+        };
+        tree.apply(
+            id,
+            kind,
+            &DbNode::Collections {
+                database: "shop".into(),
+            },
+            Ok(DbListing::Collections(vec![info.clone()])),
+        );
+        let coll = tree.node(id, &db).unwrap().children[0].clone();
+        let (coll_ref, held) = coll.collection().unwrap();
+        assert_eq!(coll_ref, CollRef::new("shop", "orders"));
+        assert_eq!(held.partition_key.as_deref(), Some("/tenantId"));
+        assert_eq!(coll.database().as_deref(), Some("shop"));
+        assert_eq!(
+            collection_tip(&info),
+            "orders \u{b7} container \u{b7} ~1.2k documents \u{b7} partition key /tenantId"
+        );
+        // The collection holds the Indexes folder at once; the folder asks for the indexes.
+        assert_eq!(tree.toggle(id, &coll.id, kind), Toggled::Done);
+        let folder = coll.children[0].id.clone();
+        let want = DbNode::Indexes {
+            coll: CollRef::new("shop", "orders"),
+        };
+        assert_eq!(tree.toggle(id, &folder, kind), Toggled::Ask(want.clone()));
+        tree.apply(
+            id,
+            kind,
+            &want,
+            Ok(DbListing::Indexes(vec![kubiq_proto::db::IndexInfo {
+                name: "status_1".into(),
+                keys: serde_json::json!({"status": 1}),
+                unique: true,
+            }])),
+        );
+        let index = &tree.node(id, &folder).unwrap().children[0];
+        assert_eq!(index.label, "status_1");
+        assert!(!index.expandable());
+        // The menus are the document ones.
+        let state = DbConnState::Connected { server: "x".into() };
+        assert_eq!(
+            tree.menu_row(id, &coll.id, &state, None),
+            Some(DbMenuRow::Collection)
+        );
+        assert_eq!(
+            db_menu_entries(DbMenuRow::Collection),
+            vec![DbAction::OpenDocs, DbAction::Refresh, DbAction::CopyName]
+        );
+        assert_eq!(
+            tree.menu_row(id, &db, &state, None),
+            Some(DbMenuRow::DocDatabase)
+        );
+        assert_eq!(
+            tree.menu_row(id, &id.to_string(), &state, None),
+            Some(DbMenuRow::DocConnection { connected: true })
+        );
+        assert!(
+            !db_menu_entries(DbMenuRow::DocConnection { connected: true })
+                .contains(&DbAction::NewSql)
+        );
     }
 }

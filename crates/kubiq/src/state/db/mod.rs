@@ -27,6 +27,7 @@ pub mod admin;
 pub mod analyzer;
 pub mod changes;
 pub mod copy;
+pub mod docs;
 pub mod form;
 pub mod item;
 pub mod jobs;
@@ -47,6 +48,7 @@ pub mod utility;
 
 pub use activity::{DbActivityTab, db_activity_from_key, db_activity_key};
 pub use admin::{AdminPage, DbAdminTab, db_admin_from_key, db_admin_key};
+pub use docs::{DbDocsTab, db_docs_from_key, db_docs_key};
 pub use form::DbConnForm;
 pub use open_file::{SqliteOpen, SqliteStage, SqliteStep};
 pub use pg_settings::{DbSettingsTab, db_settings_from_key, db_settings_key};
@@ -98,6 +100,9 @@ pub fn db_sql_from_key(key: &str) -> Option<DbSessionId> {
 
 /// What a tab is called when its state has gone: the table's name, `Roles`, or `SQL`.
 pub fn db_tab_label(key: &str) -> String {
+    if let Some((_, coll)) = db_docs_from_key(key) {
+        return coll.collection;
+    }
     match db_table_from_key(key) {
         Some((_, table)) => table.name,
         None if db_roles_from_key(key).is_some() => "Roles".to_string(),
@@ -136,6 +141,8 @@ pub struct DbState {
     pub tables: Vec<DbTableTab>,
     /// The SQL tabs open, in the order they were opened.
     pub sqls: Vec<DbSqlTab>,
+    /// The document tabs open (MongoDB, Cosmos DB), in the order they were opened.
+    pub docs: Vec<DbDocsTab>,
     /// The admin tabs open, one per connection at most. Each draws the state of its active page
     /// from the four page lists below.
     pub admins: Vec<DbAdminTab>,
@@ -306,6 +313,18 @@ impl DbState {
             .find(|tab| tab.file.as_deref() == Some(address))
     }
 
+    pub fn docs_tab(&self, key: &str) -> Option<&DbDocsTab> {
+        self.docs.iter().find(|tab| tab.key == key)
+    }
+
+    pub fn docs_tab_mut(&mut self, key: &str) -> Option<&mut DbDocsTab> {
+        self.docs.iter_mut().find(|tab| tab.key == key)
+    }
+
+    pub fn docs_by_session(&mut self, session: DbSessionId) -> Option<&mut DbDocsTab> {
+        self.docs.iter_mut().find(|tab| tab.session == session)
+    }
+
     pub fn admin_tab(&self, key: &str) -> Option<&DbAdminTab> {
         self.admins.iter().find(|tab| tab.key == key)
     }
@@ -426,6 +445,7 @@ impl DbState {
             || self.settings_tab(key).is_some()
             || self.plan_tab(key).is_some()
             || self.object_tab(key).is_some()
+            || self.docs_tab(key).is_some()
     }
 
     /// Every open tab's key, tables first.
@@ -446,6 +466,7 @@ impl DbState {
             || !self.settings.is_empty()
             || !self.plans.is_empty()
             || !self.objects.is_empty()
+            || !self.docs.is_empty()
     }
 }
 

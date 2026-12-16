@@ -456,6 +456,7 @@ impl WorkbenchPanel {
             PanelKind::DbSql(key) => db::sql::tab(app, key),
             PanelKind::DbAdmin(key) => db::admin::tab(app, key, cx),
             PanelKind::DbPlan(key) => db::analyzer::tab(app, key),
+            PanelKind::DbDocs(key) => db::docs::tab(app, key, cx),
             PanelKind::DbJobs => db::jobs::tab(app, cx),
             PanelKind::StoreListing(key) => crate::ui::store::listing::tab(app, key, cx),
             PanelKind::Browser(key) => browser::tab(app, key, cx),
@@ -742,7 +743,8 @@ impl BasePanel for WorkbenchPanel {
                 PanelKind::DbItem(_)
                 | PanelKind::DbSql(_)
                 | PanelKind::DbAdmin(_)
-                | PanelKind::DbPlan(_) => app.closed_db_panel(&kind, cx),
+                | PanelKind::DbPlan(_)
+                | PanelKind::DbDocs(_) => app.closed_db_panel(&kind, cx),
                 PanelKind::StoreListing(_) => app.closed_store_panel(&kind, cx),
                 PanelKind::Browser(_) => app.closed_browser_panel(&kind, cx),
                 PanelKind::Extension(_) => app.closed_ext_panel(&kind, cx),
@@ -898,6 +900,7 @@ fn body(
         PanelKind::DbSql(key) => db::sql::render(app, key, cx),
         PanelKind::DbAdmin(key) => db::admin::render(app, key, window, cx),
         PanelKind::DbPlan(key) => db::analyzer::render(app, key, window, cx),
+        PanelKind::DbDocs(key) => db::docs::render(app, key, window, cx),
         PanelKind::DbJobs => db::jobs::render(app, window, cx),
         PanelKind::StoreListing(key) => crate::ui::store::listing::render(app, key, window, cx),
         PanelKind::Browser(key) => browser::render(app, key, window, cx),
@@ -1747,6 +1750,14 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     // holds the tab (`AppState::belongs_here`), so a tab keeps its place through a switch and is
     // dropped after a restart. A layout from before the payload names no tab.
     // A storage listing rebuilds from its key; the window lists it again (`AppState::restore_store_listings`).
+    // A document tab rebuilds from its key; the window runs its first page again
+    // (`AppState::restore_db_docs`).
+    if name == PanelKind::DB_DOCS {
+        let PanelInfo::Panel(payload) = &state.info else {
+            return None;
+        };
+        return key_from_payload(payload).map(PanelKind::DbDocs);
+    }
     if name == PanelKind::STORE_LISTING {
         let PanelInfo::Panel(payload) = &state.info else {
             return None;
@@ -2157,6 +2168,16 @@ mod tests {
     /// The table tab and the object panel a layout from before the object tab names restore as
     /// the object tab of their key. The object tab restores as itself. Two leaves of one object
     /// leave one leaf.
+    #[test]
+    fn a_document_tab_restores_from_its_key() {
+        let payload = |key: &str| serde_json::json!({ "panel": { "key": key } });
+        let key = "dbdoc:01J0:shop:orders:2024";
+        assert_eq!(
+            leaf(&saved(PanelKind::DB_DOCS, payload(key))),
+            Some(PanelKind::DbDocs(key.to_string()))
+        );
+    }
+
     #[test]
     fn the_pre_object_tabs_restore_as_the_object_tab() {
         let payload = |key: &str| serde_json::json!({ "panel": { "key": key } });
