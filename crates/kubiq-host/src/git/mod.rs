@@ -14,6 +14,7 @@
 //! stuck behind badges. A second full refresh for a project still walking replaces the queued one
 //! rather than lining up behind it. A write is never replaced; it runs, then re-observes.
 
+pub(crate) mod auth;
 pub mod graph;
 pub mod history;
 pub mod nested;

@@ -126,7 +126,8 @@ crates/kubiq-host/src/
 │   ├── nested.rs
 │   ├── write.rs
 │   ├── worktree.rs
-│   └── release.rs
+│   ├── release.rs
+│   └── auth.rs
 ├── settings.rs
 ├── shells.rs
 ├── conversation.rs
@@ -1002,6 +1003,7 @@ the documents in its row.
 | `crates/kubiq-host/src/files/diff.rs` | [`architecture.md`](./architecture.md), [`version-control.md`](./version-control.md) |
 | `crates/kubiq-host/src/files/ignored.rs` | [`version-control.md`](./version-control.md) |
 | `crates/kubiq-host/src/files/mod.rs` | [`architecture.md`](./architecture.md), [`wip/web-panel-phase6.md`](../wip/web-panel-phase6.md) |
+| `crates/kubiq-host/src/git/auth.rs` | [`version-control.md`](./version-control.md) |
 | `crates/kubiq-host/src/git/graph.rs` | [`version-control.md`](./version-control.md) |
 | `crates/kubiq-host/src/git/history.rs` | [`version-control.md`](./version-control.md) |
 | `crates/kubiq-host/src/git/mod.rs` | [`architecture.md`](./architecture.md), [`version-control.md`](./version-control.md) |

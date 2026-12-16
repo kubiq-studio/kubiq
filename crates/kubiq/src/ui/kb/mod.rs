@@ -68,8 +68,9 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     }
 
     let font_size = row_font();
+    let root = crate::ui::explorer::kb_root(app, cx);
     let rows: Vec<AnyElement> = kb
-        .rows()
+        .rows_in(root.as_deref())
         .iter()
         .map(|row| line(row, font_size, cx))
         .collect();

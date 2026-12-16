@@ -61,17 +61,21 @@ fn lens_on_screen(app: &AppState) -> Option<&'static crate::ext::rail::LensSpec>
         .and_then(|spec| spec.lens.as_ref())
 }
 
-/// The project's KB folder sources that sit inside the project, as project-relative paths. The
-/// empty path is a source on the project folder itself.
-pub fn kb_folders(app: &AppState, cx: &App) -> Vec<String> {
-    // A KB source records its folder under the main workspace's folder. Read against that, the
-    // relative folders are the same in every workspace, so the leaf filter follows the workspace
-    // pill (§11).
-    let Some(root) = app.project(cx).and_then(|project| {
+/// The folder a KB source's path is read against: the main workspace's folder. Read against that,
+/// the relative folders are the same in every workspace, so the leaf filter follows the workspace
+/// pill (§11).
+pub fn kb_root(app: &AppState, cx: &App) -> Option<String> {
+    app.project(cx).and_then(|project| {
         crate::state::WindowRegistry::read(cx)
             .project(app.project_of(project, cx))
             .map(|entry| entry.record.path.clone())
-    }) else {
+    })
+}
+
+/// The project's KB folder sources that sit inside the project, as project-relative paths. The
+/// empty path is a source on the project folder itself.
+pub fn kb_folders(app: &AppState, cx: &App) -> Vec<String> {
+    let Some(root) = kb_root(app, cx) else {
         return Vec::new();
     };
     let Some(kb) = app.kb(cx) else {
@@ -88,22 +92,11 @@ pub fn kb_folders(app: &AppState, cx: &App) -> Vec<String> {
     folders_inside(&root, &folders)
 }
 
-/// The folders that sit inside `root`, relative to it. Both sides are read with `/` as the
-/// separator, so a Windows path with `\` compares too.
+/// The folders that sit inside `root`, relative to it (`state::kb::relative_in`).
 fn folders_inside(root: &str, folders: &[&str]) -> Vec<String> {
-    let root = root.replace('\\', "/");
-    let root = root.trim_end_matches('/');
     folders
         .iter()
-        .filter_map(|path| {
-            let path = path.replace('\\', "/");
-            let path = path.trim_end_matches('/');
-            if path == root {
-                Some(String::new())
-            } else {
-                path.strip_prefix(&format!("{root}/")).map(str::to_string)
-            }
-        })
+        .filter_map(|path| crate::state::kb::relative_in(root, path))
         .collect()
 }
 
@@ -862,7 +855,15 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
         .border_r_1()
         .border_color(theme::border())
         .child(header(
-            crate::ui::workspace::explorer_trigger(app, cx),
+            crate::ui::workspace::explorer_trigger(app, cx).map(|trigger| {
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w(px(0.))
+                    .child(trigger)
+                    .children(crate::ui::workspace::explorer_refresh(app, cx))
+                    .into_any_element()
+            }),
             div()
                 .flex()
                 .items_center()

@@ -165,18 +165,28 @@ pub fn relative_in(project_root: &Path, path: &str) -> String {
     if !as_path.is_absolute() || project_root.as_os_str().is_empty() {
         return path.to_string();
     }
-    match as_path.strip_prefix(project_root) {
-        Ok(inside) if inside.as_os_str().is_empty() => ".".to_string(),
-        Ok(inside) => {
-            let relative = inside.to_string_lossy().replace('\\', "/");
-            if is_home_relative(&relative) {
-                format!("./{relative}")
-            } else {
-                relative
-            }
-        }
-        Err(_) => path.to_string(),
+    let Some(inside) = inside_root(project_root, as_path) else {
+        return path.to_string();
+    };
+    if inside.as_os_str().is_empty() {
+        return ".".to_string();
     }
+    let relative = inside.to_string_lossy().replace('\\', "/");
+    if is_home_relative(&relative) {
+        format!("./{relative}")
+    } else {
+        relative
+    }
+}
+
+/// `path` below `root`, as written first. Failing that, both are resolved on disk, so a folder
+/// that differs from the root only by a symlink (`/tmp` and `/private/tmp`) is still inside it.
+fn inside_root(root: &Path, path: &Path) -> Option<PathBuf> {
+    if let Ok(inside) = path.strip_prefix(root) {
+        return Some(inside.to_path_buf());
+    }
+    let (root, path) = (root.canonicalize().ok()?, path.canonicalize().ok()?);
+    path.strip_prefix(root).ok().map(Path::to_path_buf)
 }
 
 /// [`relative_in`]'s inverse: a relative setting resolved against `project_root`, so every
@@ -1316,6 +1326,30 @@ mod tests {
     fn follows_spells_the_harness_directories_as_their_stores_do() {
         assert!(FOLLOWS.contains(&crate::agent::DEFINITIONS_DIR));
         assert!(FOLLOWS.contains(&crate::catalog::CATALOG_DIR));
+    }
+
+    /// The picker may answer through a symlink the project root does not use (`/tmp` against
+    /// `/private/tmp`): the folder is still inside the project.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_through_a_symlink_to_the_root_is_still_relative() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().canonicalize().unwrap().join("proj");
+        std::fs::create_dir_all(real.join("docs")).unwrap();
+        let link = dir.path().canonicalize().unwrap().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        assert_eq!(
+            relative_in(&real, link.join("docs").to_str().unwrap()),
+            "docs"
+        );
+        assert_eq!(relative_in(&real, link.to_str().unwrap()), ".");
+        let other = dir.path().canonicalize().unwrap().join("other");
+        std::fs::create_dir(&other).unwrap();
+        assert_eq!(
+            relative_in(&real, other.to_str().unwrap()),
+            other.to_str().unwrap()
+        );
     }
 
     #[test]

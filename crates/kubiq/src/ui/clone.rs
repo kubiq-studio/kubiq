@@ -289,8 +289,8 @@ fn row(clone: &CloneState, repo: &RemoteRepo, cx: &mut Context<AppState>) -> Any
 
 /// The other half: a URL, validated as it is typed.
 ///
-/// An ssh remote parses and is refused with a sentence — see `state::clone::check_url` — because
-/// "not a repository" would be a lie about a URL that plainly is one.
+/// An https or an ssh remote is accepted — see `state::clone::check_url`. Anything else reads as
+/// "not a repository URL".
 fn url_field(
     app: &AppState,
     clone: &CloneState,

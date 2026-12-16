@@ -46,8 +46,8 @@ pub struct RemoteRepo {
 /// Where a clone comes from.
 ///
 /// The two arms differ in one thing that matters: a connection lends its token, so a private
-/// repository is reachable, and a bare URL is anonymous. The interface picks by how the user got
-/// here — a row in a listing, or a URL they pasted.
+/// repository is reachable, and a bare https URL is anonymous. The interface picks by how the
+/// user got here — a row in a listing, or a URL they pasted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RepoSource {
@@ -58,7 +58,9 @@ pub enum RepoSource {
         repo: String,
         clone_url: String,
     },
-    /// A URL and nothing else. Whatever the network allows unauthenticated is what this can reach.
+    /// A URL and nothing else. Over https it is anonymous: whatever the network allows
+    /// unauthenticated is what it can reach. Over ssh it uses the host's ssh chain, the agent and
+    /// `~/.ssh`.
     Url(String),
 }
 
@@ -122,16 +124,20 @@ pub enum CloneStage {
 pub enum CloneError {
     /// The transfer failed: a reset, a timeout, no route.
     Network(String),
-    /// The credential was refused, or there was none and the repository is not public.
+    /// The credential was refused, or there was none and the repository is not public. Over ssh,
+    /// no key the agent holds or `~/.ssh` has was accepted.
     Auth,
+    /// The ssh host key is not one this machine trusts: unknown, or changed. The detail is
+    /// libgit2's own sentence.
+    HostKey(String),
     /// No such repository, or none this identity can see — the provider does not distinguish, and
     /// neither does this.
     NotFound,
     /// The destination folder is already there. Refused rather than merged into: a clone that
     /// lands in someone's existing work is the failure nobody can undo.
     Exists,
-    /// A URL Kubiq will not clone from — an `ssh`/`git@` remote. Clones go over https, so an ssh
-    /// URL is parsed only so this can say what is wrong instead of "not a repository".
+    /// A URL Kubiq will not fetch from: anything but `https://` or an ssh URL
+    /// ([`is_fetchable_url`]).
     Unsupported(String),
     /// The host declined for a reason of its own: a path outside the roots it will write to, a
     /// name that is not a folder name.
@@ -140,13 +146,15 @@ pub enum CloneError {
 
 /// A repository URL, taken apart.
 ///
-/// `clone_url` is always normalised to `https://<host>/<owner>/<name>.git`, whatever form the text
-/// arrived in — so an ssh URL yields the https remote its owner would have pasted, and the caller
-/// decides whether to refuse it.
+/// `clone_url` keeps the transport the text arrived in. An https URL is normalised to
+/// `https://<host>/<owner>/<name>.git`. An ssh URL stays ssh, with its user, its port and its path
+/// exactly as typed: `user@host:path` or `ssh://[user@]host[:port]/path`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedRepo {
+    /// The host name only. No user and no port.
     pub host: String,
-    /// The owner, or the full group path on a provider with subgroups: `group/sub`.
+    /// The owner, or the full group path on a provider with subgroups: `group/sub`. Empty for an
+    /// ssh path with no folder before the name, such as `git@host:repo.git`.
     pub owner: String,
     pub name: String,
     pub clone_url: String,
@@ -166,6 +174,105 @@ const NOT_REPOS: [&str; 5] = [
 /// has to end in `.git`, which is the only way to tell a repository from a page.
 const KNOWN_HOSTS: [&str; 2] = ["github.com", "gitlab.com"];
 
+/// An ssh URL, taken apart. `path` is as typed, which is what a clone needs: `team/thing`,
+/// `v3/org/proj/repo` and `/srv/git/repo.git` all stay as they are. `owner` and `name` are for
+/// display only, with the `.git` and any leading `/` taken off.
+struct SshUrl<'a> {
+    user: Option<&'a str>,
+    host: &'a str,
+    port: Option<&'a str>,
+    path: &'a str,
+    owner: &'a str,
+    name: &'a str,
+    scp: bool,
+}
+
+/// A user, a host or a path part with a space or a control character in it is not a URL. Search
+/// text such as `error in user@db:5432/app` has to fail here.
+fn clean(part: &str) -> bool {
+    !part.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// Split `user@host:path` (scp-like, any user) or `ssh://[user@]host[:port]/path`.
+///
+/// The user is limited to letters, digits, `.`, `_` and `-`, and the host to letters, digits, `.`
+/// and `-`. A password in the user part is refused: a secret does not belong in a URL that is
+/// stored and logged. The path needs a last segment, and no empty segment before it. This is the
+/// one function both [`is_fetchable_url`] and [`parse_repo_url`] ask.
+fn ssh_parts(text: &str) -> Option<SshUrl<'_>> {
+    if !clean(text) {
+        return None;
+    }
+    let (user, host, port, path, scp) = if let Some(rest) = text.strip_prefix("ssh://") {
+        let (authority, path) = rest.split_once('/')?;
+        let (user, hostport) = match authority.rsplit_once('@') {
+            Some((user, hostport)) => (Some(user), hostport),
+            None => (None, authority),
+        };
+        let (host, port) = match hostport.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (hostport, None),
+        };
+        (user, host, port, path, false)
+    } else if text.contains("://") {
+        return None;
+    } else {
+        let (user, rest) = text.split_once('@')?;
+        let (host, path) = rest.split_once(':')?;
+        (Some(user), host, None, path, true)
+    };
+    let user_ok = user.is_none_or(|u| {
+        !u.is_empty()
+            && !u.starts_with('-')
+            && u.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    });
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    let host_ok = !host.is_empty()
+        && !host.starts_with('-')
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'));
+    if !(user_ok && port_ok && host_ok) {
+        return None;
+    }
+    let trimmed = path.trim_end_matches('/');
+    let trimmed = trimmed.strip_suffix(".git").unwrap_or(trimmed);
+    let (owner, name) = match trimmed.trim_start_matches('/').rsplit_once('/') {
+        Some((owner, name)) => (owner, name),
+        None => ("", trimmed.trim_start_matches('/')),
+    };
+    if name.is_empty() || (!owner.is_empty() && owner.split('/').any(str::is_empty)) {
+        return None;
+    }
+    Some(SshUrl {
+        user,
+        host,
+        port,
+        path,
+        owner,
+        name,
+        scp,
+    })
+}
+
+/// Is this a URL this build can fetch: `https://`, or an ssh URL in either form?
+///
+/// The one answer every check shares: the clone modal, the clone itself, the branch listing and a
+/// knowledge-base git source. `http://`, `git://` and `file://` are not.
+pub fn is_fetchable_url(url: &str) -> bool {
+    let url = url.trim();
+    match url.strip_prefix("https://") {
+        Some(rest) => !rest.is_empty(),
+        None => ssh_parts(url).is_some(),
+    }
+}
+
+/// Is this an ssh URL, in either form?
+pub fn is_ssh_url(url: &str) -> bool {
+    ssh_parts(url.trim()).is_some()
+}
+
 /// Is this text a repository URL, and which one?
 ///
 /// Total by construction: every rejection is `None`, and nothing here panics on input a user typed
@@ -179,16 +286,25 @@ pub fn parse_repo_url(text: &str) -> Option<ParsedRepo> {
         return None;
     }
 
-    let (host, path, known) = if let Some(rest) = text.strip_prefix("git@") {
-        // `git@host:owner/name.git`. Parsed so the caller can say "ssh is not supported"; the
-        // clone URL it yields is the https one.
-        let (host, path) = rest.split_once(':')?;
-        (host, path, true)
-    } else {
-        let rest = text.strip_prefix("https://")?;
-        let (host, path) = rest.split_once('/')?;
-        (host, path, false)
-    };
+    if let Some(ssh) = ssh_parts(text) {
+        let host = ssh.host.to_ascii_lowercase();
+        let user = ssh.user.map(|user| format!("{user}@")).unwrap_or_default();
+        let clone_url = if ssh.scp {
+            format!("{user}{host}:{}", ssh.path)
+        } else {
+            let port = ssh.port.map(|port| format!(":{port}")).unwrap_or_default();
+            format!("ssh://{user}{host}{port}/{}", ssh.path)
+        };
+        return Some(ParsedRepo {
+            clone_url,
+            host,
+            owner: ssh.owner.to_string(),
+            name: ssh.name.to_string(),
+        });
+    }
+
+    let rest = text.strip_prefix("https://")?;
+    let (host, path) = rest.split_once('/')?;
 
     let host = host.trim_end_matches('/').to_ascii_lowercase();
     if host.is_empty() || host.contains('@') {
@@ -199,7 +315,7 @@ pub fn parse_repo_url(text: &str) -> Option<ParsedRepo> {
     let had_git = path.ends_with(".git");
     let path = path.strip_suffix(".git").unwrap_or(path);
     // Without a `.git` suffix, only the hosts we know the path shape of are repositories.
-    if !known && !had_git && !KNOWN_HOSTS.contains(&host.as_str()) {
+    if !had_git && !KNOWN_HOSTS.contains(&host.as_str()) {
         return None;
     }
 

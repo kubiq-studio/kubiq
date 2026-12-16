@@ -258,6 +258,34 @@ impl AppState {
         });
     }
 
+    /// The explorer header's refresh: ask again for the project's workspaces, and for the git
+    /// state of the root on screen (the overview, the working tree, the refs and the history), and the
+    /// overview and working tree of every other open root of the project.
+    /// Both read the repository on disk, so a change made outside Kubiq shows up. Local only.
+    pub fn refresh_workspaces(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        self.ask_workspaces(project, cx);
+        self.refresh_git(cx);
+        // A root kept in the background reads its branch from its own cached overview, which
+        // `root_label` prefers over the fresh workspace row. Ask for that overview again too.
+        for root in self.open_roots(project, cx) {
+            if root == project {
+                continue;
+            }
+            let repo = self.git_repo_of(root);
+            self.bus.send(Message::ProjectGit {
+                project_id: root,
+                repo,
+            });
+            self.bus.send(Message::RefreshProjectGit {
+                project_id: root,
+                full: true,
+            });
+        }
+    }
+
     /// The workspace family. Answers with the message when it belongs to another family.
     pub(super) fn receive_workspace(
         &mut self,

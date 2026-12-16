@@ -230,6 +230,32 @@ fn a_repository_url_collapses_the_list_to_a_clone_row() {
     );
 }
 
+/// An ssh remote is a clone row when it is surely one, and search text otherwise.
+#[test]
+fn an_ssh_remote_collapses_the_list_only_when_it_is_surely_one() {
+    let project = ProjectId::generate();
+    for text in [
+        "git@github.com:acme/router.git",
+        "git@host:team/thing",
+        "ssh://git@host:2222/team/thing.git",
+        "deploy@host:srv/thing.git",
+    ] {
+        let found = ask(text, project, &[], &[]);
+        assert_eq!(found[0].group, Group::Clone, "{text}");
+        assert!(found.iter().all(|row| row.group != Group::Search), "{text}");
+    }
+    // Package specs and workspace filters look like `user@host:path`, and error text has spaces.
+    for text in [
+        "ui@workspace:packages/ui",
+        "lodash@npm:@scope/lodash",
+        "error in user@db:5432/app",
+    ] {
+        let found = ask(text, project, &[], &[]);
+        assert!(found.iter().all(|row| row.group != Group::Clone), "{text}");
+        assert_eq!(found[0].group, Group::Search, "{text}");
+    }
+}
+
 /// Ordinary text is still a filter. Nothing about "router" is a URL, so the groups answer as they
 /// always did.
 #[test]

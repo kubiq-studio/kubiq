@@ -108,7 +108,10 @@ shape: a first full-width `Picker` and every row below it drawn inert until that
 name is seeded from whatever the form points at until the user types their own. The kind is a folder,
 a git repository or a wiki. Then comes the one thing that kind needs. A folder is chosen through
 **Kubiq's own host-backed file picker**, never the platform dialog, because the path has to be one on
-the machine the *host* runs on. A repository takes a URL with a **Check** button beside it that sends
+the machine the *host* runs on. The bus carries the absolute path. A source row and the folder field
+show a folder inside the project as a project-relative path (`.` for the project folder itself), read
+against the main workspace's folder, and any other folder as absolute. The folder field keeps the
+absolute path in its tooltip (`state::kb::folder_label`). A repository takes a URL with a **Check** button beside it that sends
 `ListRepoBranches` — the clone modal's own ask, answered in the same `receive_repo` arm — and fills
 the branch picker from the answer, plus a store picker over `KbStore`. Access is read-only by default
 and is fixed on read-write for a wiki. Save appends the source and commits the whole list as one
@@ -403,7 +406,13 @@ status bar's branch item, and the titlebar project menu (the workspaces listed u
 row). The menu lists main, then the linked workspaces with their binding shown faint, then *Not
 opened* worktrees git lists that are not workspaces (a click adopts one), then New workspace… and
 Prune. A linked row offers Forget and Remove…. A missing folder shows as `folder missing`. The window
-sends `ListWorkspaces` when the menu opens and when a project opens.
+sends `ListWorkspaces` when the menu opens and when a project opens. A **refresh** icon button sits
+directly beside the explorer header's selector, and shows only when the selector shows. It asks
+`ListWorkspaces` again and refreshes the git state of the root on screen (`AppState::refresh_workspaces()`,
+which calls `refresh_git()`) and the overview and working tree of every other open root of the
+project, because a section heading and a tab label read a root's cached head, so a branch changed outside Kubiq reaches the selector, the menu rows,
+the status bar and the file tree's marks. The reads are local: it never fetches. The button is
+active while the git refresh is pending.
 
 **New workspace… is one dialog with three modes.** New takes a branch name and a base, and the base
 defaults to main's branch. Existing takes a local branch from the list, or a name in a text field.
@@ -538,9 +547,14 @@ modal of its own. With a connection to GitHub, GitLab or Gitea the modal lists t
 repositories and filters them as the user types; a repository URL pasted into the modal's own field
 needs no connection at all, and is what reaches a public repository. Either way the branch is picked
 from what the remote actually has — the provider's branch API for a connection, an anonymous ref
-listing for a bare URL — the destination folder is chosen in the platform's dialog, and shallow is a
-checkbox. **https only:** an `ssh` remote is recognised and named as unsupported rather than
-attempted. The connection last used is remembered, so the modal reopens where it was left.
+listing for a bare URL, anonymous over https and through the ssh chain over ssh — the destination folder is chosen in the platform's dialog, and shallow is a
+checkbox. A pasted URL may be https, `user@host:path` or `ssh://[user@]host[:port]/path`. An ssh
+URL stays ssh, with its path as typed, and uses the same credentials as fetch and push: the ssh
+agent, then `~/.ssh/id_ed25519`, `id_rsa` and `id_ecdsa`. A key file with a passphrase is skipped,
+so such a key must be loaded in the agent. An https URL stays anonymous. `http://`, `git://` and
+`file://` are not a repository URL. The branches of a pasted URL are asked 600 ms after the last
+keystroke, because over ssh each ask is a login. The connection last used is remembered, so the
+modal reopens where it was left.
 
 **"Open remote project…" is the picker's third way in**, sitting below Add and Clone. With no
 remote host attached it opens the "Connect to a remote host" modal instead of a dead end, since the
@@ -3053,7 +3067,7 @@ field's, instead of landing in the middle of the centred row and covering the te
 | A project with live HTTP publishes is closed | The window sends `StopPublish` with no id, and the host stops every publish of that root. A sibling workspace keeps its own (`D260`) |
 | An ephemeral project is closed | The row says the clone will be discarded and closes only on a second, explicit click. The host deletes the folder when it forgets the record |
 | A clone is cancelled, or fails | The modal names the reason and stays open with what was typed. The partial destination is removed, and no project appears |
-| A repository URL is pasted that is `ssh` | The modal names it as unsupported and offers nothing to click. https is the only transport a clone runs over |
+| A repository URL is pasted that is `ssh` | The clone runs over ssh with the agent and the keys in `~/.ssh`. When no key is accepted, the modal says so and says that a key with a passphrase must be loaded in the agent. When the host is not in `~/.ssh/known_hosts`, the modal says to connect once with `ssh` |
 | A connection's provider has no repository listing | The modal says the provider is unsupported. A pasted URL still works, because it needs no connection |
 | The repository listing is cut short | The modal says so, and a filter that matches nothing against a cut-short listing asks the provider to search rather than claiming there is nothing |
 | A project open in another window is opened here | It leaves that window, which stays open on the empty state if it held nothing else. Its panes and its conversations move with it, still running; a pane the user had detached arrives detached, and the scrollback does not survive the move |

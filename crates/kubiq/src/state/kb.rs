@@ -81,15 +81,41 @@ impl KbSourceView {
     }
 
     /// The one line under the source's name: where it comes from.
-    pub fn origin(&self) -> String {
+    ///
+    /// A folder inside `root` (the project's folder) is shown relative to it.
+    pub fn origin_in(&self, root: Option<&str>) -> String {
         match &self.status.source.origin {
-            KbOrigin::Folder { path } => path.clone(),
+            KbOrigin::Folder { path } => folder_label(root, path),
             KbOrigin::Git { url, branch, .. } => match branch {
                 Some(branch) => format!("{url} · {branch}"),
                 None => url.clone(),
             },
             KbOrigin::Internal => "Wiki".to_string(),
         }
+    }
+}
+
+/// `path` relative to `root`, or `None` when it is outside. The project folder itself is the empty
+/// string. Both sides are read with `/` as the separator, so a Windows path with `\` compares too.
+pub fn relative_in(root: &str, path: &str) -> Option<String> {
+    let root = root.replace('\\', "/");
+    let root = root.trim_end_matches('/');
+    let path = path.replace('\\', "/");
+    let path = path.trim_end_matches('/');
+    if path == root {
+        Some(String::new())
+    } else {
+        path.strip_prefix(&format!("{root}/")).map(str::to_string)
+    }
+}
+
+/// How a folder source is shown: project-relative inside the project (`.` for the project folder),
+/// absolute elsewhere or when the project folder is unknown.
+pub fn folder_label(root: Option<&str>, path: &str) -> String {
+    match root.and_then(|root| relative_in(root, path)) {
+        Some(relative) if relative.is_empty() => ".".to_string(),
+        Some(relative) => relative,
+        None => path.to_string(),
     }
 }
 
@@ -882,6 +908,12 @@ impl KbState {
 
     /// Every row the panel draws, sources and their open folders flattened in order.
     pub fn rows(&self) -> Vec<KbRow> {
+        self.rows_in(None)
+    }
+
+    /// [`Self::rows`], with a source's folder shown relative to `root` (see
+    /// [`KbSourceView::origin_in`]).
+    pub fn rows_in(&self, root: Option<&str>) -> Vec<KbRow> {
         let mut rows = Vec::new();
         for view in &self.sources {
             let id = view.id();
@@ -893,7 +925,7 @@ impl KbState {
                 kind: KbRowKind::Root {
                     expanded: view.expanded,
                     state: view.status.state.clone(),
-                    origin: view.origin(),
+                    origin: view.origin_in(root),
                     error: view.error.clone(),
                 },
                 selected: false,
@@ -1327,6 +1359,35 @@ mod tests {
                 protected: false,
             },
             state: KbSourceState::Ready,
+        }
+    }
+
+    #[test]
+    fn a_folder_source_shows_relative_inside_the_project_and_absolute_outside() {
+        let folder = |path: &str| {
+            let mut view = KbSourceView::new(status("x"));
+            view.status.source.origin = KbOrigin::Folder { path: path.into() };
+            view
+        };
+        let root = Some("/work/demo");
+        assert_eq!(folder("/work/demo/docs/kb").origin_in(root), "docs/kb");
+        assert_eq!(folder("/work/demo").origin_in(root), ".");
+        assert_eq!(folder("/work/demo/").origin_in(root), ".");
+        assert_eq!(folder("/work/demo-other/x").origin_in(root), "/work/demo-other/x");
+        assert_eq!(folder("/elsewhere/kb").origin_in(root), "/elsewhere/kb");
+        assert_eq!(folder("/work/demo/docs").origin_in(None), "/work/demo/docs");
+        assert_eq!(folder("C:\\p\\notes").origin_in(Some("C:/p")), "notes");
+
+        // The explorer's source row reads the same label.
+        let mut kb = KbState::default();
+        kb.sources.push(folder("/work/demo/docs"));
+        match &kb.rows_in(root)[0].kind {
+            KbRowKind::Root { origin, .. } => assert_eq!(origin, "docs"),
+            _ => panic!("the first row is the source"),
+        }
+        match &kb.rows()[0].kind {
+            KbRowKind::Root { origin, .. } => assert_eq!(origin, "/work/demo/docs"),
+            _ => panic!("the first row is the source"),
         }
     }
 

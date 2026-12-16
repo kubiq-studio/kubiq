@@ -1244,7 +1244,7 @@ for `push` or `fetch`, since the transport is in the build.
 
 **Half reversed by `D122`, then by `D123`.** What reversed is "and nothing else": fetch, pull and
 push use the same transports. What stands is a clone still being the write that creates a
-repository where there was none, and still over https (`G149`).
+repository where there was none. It speaks ssh as well since `D123` (`G149`).
 
 ### D73 — A clone runs on its own thread, never on the git worker
 
@@ -2595,8 +2595,9 @@ no apply or pop (`G84`).
 
 `git2` is compiled with `ssh` as well as `https`. An existing remote whose URL is `git@host:path`
 or `ssh://…` is fetched, pulled and pushed with libssh2. Credentials are the ssh agent, then the
-default identity files under `~/.ssh`, then git's credential helper for https. Cloning stays
-https-only (`G149`).
+default identity files under `~/.ssh`, then git's credential helper for https. A clone and a
+knowledge-base git source use the same chain, from `crates/kubiq-host/src/git/auth.rs`, and accept
+`git@host:path` and `ssh://` URLs (`G149`). A pasted https URL stays anonymous.
 
 The alternative was rewriting an ssh remote to https. That would fetch a public GitHub repository
 and fail a private one the user's ssh key can read. Linking the transport the URL names is
@@ -2609,7 +2610,8 @@ callback runs.
 
 **Cost.** libssh2 in the host's tree — another C library, another compile, and ssh that is
 libssh2's rather than OpenSSH's: `~/.ssh/config` Host aliases and `IdentityFile` are not read. The
-agent and the well-known identity files are. Clone still refuses ssh (`G149`).
+agent and the well-known identity files are. A host key that is not in `~/.ssh/known_hosts` fails
+the clone with its own sentence.
 
 ### D124 — An SSH profile is the interface's record and its secret is the host's
 

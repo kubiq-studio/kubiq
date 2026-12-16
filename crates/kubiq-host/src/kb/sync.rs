@@ -19,7 +19,10 @@ use kubiq_proto::ids::KbSourceId;
 use kubiq_proto::kb::{KbOrigin, KbSourceState};
 use kubiq_proto::messages::Message;
 
+use kubiq_proto::repos::{is_fetchable_url, is_ssh_url};
+
 use super::SyncJob as Job;
+use crate::git::auth::{describe, redact_url, remote_auth};
 
 /// The floor between two progress messages, on [`crate::repos::clone::THROTTLE`]'s own reasoning:
 /// nobody can read a message a network thread can produce thousands of a second.
@@ -71,10 +74,8 @@ fn run(job: Job) {
 
 /// Clone a git source that has never been fetched, or whose last attempt left nothing behind.
 fn clone(job: &Job, url: &str, branch: Option<&str>) -> Result<(), String> {
-    if !url.starts_with("https://") {
-        return Err(format!(
-            "{url:?} is not a URL this build can fetch (https only)"
-        ));
+    if !is_fetchable_url(url) {
+        return Err(not_fetchable(url));
     }
     // A directory that exists but is not a repository is a previous attempt's litter, not
     // something to clone into — the same call `occupied` in `repos::clone` decides against, minus
@@ -89,7 +90,7 @@ fn clone(job: &Job, url: &str, branch: Option<&str>) -> Result<(), String> {
 
     stage(job, "counting objects".to_string());
     let mut fetch = git2::FetchOptions::new();
-    fetch.remote_callbacks(progress_callbacks(job));
+    fetch.remote_callbacks(progress_callbacks(job, url));
 
     let mut builder = git2::build::RepoBuilder::new();
     builder.fetch_options(fetch);
@@ -98,8 +99,26 @@ fn clone(job: &Job, url: &str, branch: Option<&str>) -> Result<(), String> {
     }
     builder
         .clone(url, &job.dest)
-        .map_err(|error| error.message().to_string())?;
+        .map_err(|error| describe(&error, url))?;
     Ok(())
+}
+
+fn not_fetchable(url: &str) -> String {
+    format!(
+        "{:?} is not a URL this build can fetch (https or ssh only)",
+        redact_url(url)
+    )
+}
+
+/// Point the checkout's `origin` at the configured URL. The credentials are chosen from the
+/// configured URL, so the fetch has to go where that URL says. A source edited to another URL on
+/// the same branch would otherwise fetch from the old one with the new one's credentials.
+fn align_origin(repo: &git2::Repository, url: &str) -> Result<(), git2::Error> {
+    match repo.find_remote("origin") {
+        Ok(remote) if remote.url().is_ok_and(|held| held == url) => Ok(()),
+        Ok(_) => repo.remote_set_url("origin", url),
+        Err(_) => Ok(()),
+    }
 }
 
 /// Refresh a source that is already a repository: fetch, then hard-reset the branch that is
@@ -109,7 +128,11 @@ fn clone(job: &Job, url: &str, branch: Option<&str>) -> Result<(), String> {
 /// gone.
 fn refresh(job: &Job, url: &str) -> Result<(), String> {
     stage(job, "checking for updates".to_string());
+    if !is_fetchable_url(url) {
+        return Err(not_fetchable(url));
+    }
     let repo = git2::Repository::open(&job.dest).map_err(|error| error.message().to_string())?;
+    align_origin(&repo, url).map_err(|error| error.message().to_string())?;
 
     let head = repo.head().map_err(|error| error.message().to_string())?;
     let head_name = head
@@ -126,11 +149,11 @@ fn refresh(job: &Job, url: &str) -> Result<(), String> {
         .map_err(|error| error.message().to_string())?;
 
     let mut fetch_opts = git2::FetchOptions::new();
-    fetch_opts.remote_callbacks(progress_callbacks(job));
+    fetch_opts.remote_callbacks(progress_callbacks(job, url));
     let refspec = format!("+refs/heads/{branch_name}:refs/remotes/origin/{branch_name}");
     remote
         .fetch(&[refspec.as_str()], Some(&mut fetch_opts), None)
-        .map_err(|error| error.message().to_string())?;
+        .map_err(|error| describe(&error, url))?;
 
     stage(job, "updating the working tree".to_string());
     let refname = format!("refs/remotes/origin/{branch_name}");
@@ -148,8 +171,15 @@ fn refresh(job: &Job, url: &str) -> Result<(), String> {
 /// Callbacks that turn libgit2's own progress into a throttled [`KbSourceState::Syncing`], on
 /// [`crate::repos::clone::THROTTLE`]'s own rule: `transfer_progress` fires per object, and nobody
 /// can read that many messages a second.
-fn progress_callbacks(job: &Job) -> git2::RemoteCallbacks<'static> {
-    let mut callbacks = git2::RemoteCallbacks::new();
+///
+/// An ssh URL also gets the shared credential chain ([`crate::git::auth`]). An https URL stays
+/// anonymous, as it was.
+fn progress_callbacks(job: &Job, url: &str) -> git2::RemoteCallbacks<'static> {
+    let mut callbacks = if is_ssh_url(url) {
+        remote_auth()
+    } else {
+        git2::RemoteCallbacks::new()
+    };
     let (asker, project_id, source_id) = (job.asker.clone(), job.project_id, job.source.id);
     let overrides = job.overrides.clone();
     let mut spoke = Instant::now() - THROTTLE;
@@ -204,4 +234,27 @@ fn post(job: &Job, state: KbSourceState) {
         source: job.source.id,
         state,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin_follows_the_configured_url() {
+        let dir = std::env::temp_dir().join(format!("kubiq-kb-origin-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let repo = git2::Repository::init(&dir).unwrap();
+        repo.remote("origin", "https://old.example/a/b.git").unwrap();
+
+        align_origin(&repo, "git@new.example:a/b.git").unwrap();
+        let remote = repo.find_remote("origin").unwrap();
+        assert_eq!(remote.url().unwrap(), "git@new.example:a/b.git");
+
+        // No origin is left alone: the fetch goes to an anonymous remote.
+        let bare = git2::Repository::init(dir.join("other")).unwrap();
+        align_origin(&bare, "git@new.example:a/b.git").unwrap();
+        assert!(bare.find_remote("origin").is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

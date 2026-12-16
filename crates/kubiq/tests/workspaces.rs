@@ -1095,3 +1095,75 @@ fn compare_with_another_workspace_diffs_the_two_buffers(cx: &mut TestAppContext)
     let rows = cx.update(|cx| state.read(cx).item_compare_targets(&foreign, cx));
     assert_eq!(rows, vec![(p, "main".to_string())]);
 }
+
+/// The explorer's refresh button: one click asks again for the workspaces and for the git state of
+/// the root on screen. Local reads only, so no fetch or other write goes out.
+#[gpui::test]
+fn the_refresh_button_asks_for_workspaces_and_git_and_nothing_remote(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let p = fx.project;
+    let ws = ProjectId::generate();
+    fx.deliver(
+        Message::ProjectChanged {
+            project: project(
+                vec![WorkspaceRecord {
+                    id: ws,
+                    name: "b".into(),
+                    path: "/tmp/kubiq.worktrees/b".into(),
+                    branch: Some("b".into()),
+                    base: None,
+                    origin: WorkspaceOrigin::Adopted,
+                    binding: None,
+                }],
+                p,
+            ),
+        },
+        cx,
+    );
+
+    let check = |said: &[Message], shown: ProjectId| {
+        assert!(
+            said.iter()
+                .any(|m| matches!(m, Message::ListWorkspaces { project_id } if *project_id == p)),
+            "the workspaces are asked for the owner"
+        );
+        assert!(
+            said.iter().any(
+                |m| matches!(m, Message::RefreshProjectGit { project_id, .. } if *project_id == shown)
+            ),
+            "the working tree of the root on screen"
+        );
+        assert!(
+            said.iter()
+                .any(|m| matches!(m, Message::ProjectGit { project_id, .. } if *project_id == shown)),
+            "the overview that carries the branch"
+        );
+        assert!(
+            said.iter().all(|m| !matches!(m, Message::WriteProjectGit { .. })),
+            "no fetch and no other write"
+        );
+    };
+
+    fx.said();
+    fx.act(cx, |s, _, cx| s.refresh_workspaces(cx));
+    check(&fx.said(), p);
+
+    // On a linked workspace the workspaces are still the owner's, the git state is the root's,
+    // and main, open in the background, is asked again as well.
+    fx.act(cx, |s, _, cx| s.switch_workspace(ws, cx));
+    fx.said();
+    fx.act(cx, |s, _, cx| s.refresh_workspaces(cx));
+    let said = fx.said();
+    check(&said, ws);
+    assert!(
+        said.iter()
+            .any(|m| matches!(m, Message::ProjectGit { project_id, .. } if *project_id == p)),
+        "main's overview, which carries its head label"
+    );
+    assert!(
+        said.iter().any(
+            |m| matches!(m, Message::RefreshProjectGit { project_id, .. } if *project_id == p)
+        ),
+        "main's working tree"
+    );
+}

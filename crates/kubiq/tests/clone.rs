@@ -104,15 +104,30 @@ fn the_filter_runs_in_memory_and_only_asks_the_provider_when_it_runs_dry() {
 }
 
 #[test]
-fn an_ssh_url_is_refused_with_a_sentence_rather_than_called_unparseable() {
-    let refused = check_url("git@github.com:acme/router.git").expect("not empty");
-    assert!(refused.unwrap_err().contains("https"));
+fn an_ssh_url_is_accepted_and_keeps_its_transport() {
+    let parsed = check_url("git@github.com:acme/router.git")
+        .expect("not empty")
+        .unwrap();
+    assert_eq!(parsed.clone_url, "git@github.com:acme/router.git");
+    assert!(check_url("ssh://git@host:2222/a/b.git").unwrap().is_ok());
+    // Plain http and git:// are still not a repository URL.
+    assert!(check_url("http://github.com/acme/router").unwrap().is_err());
+    assert!(check_url("git://github.com/acme/router.git").unwrap().is_err());
     assert!(check_url("  ").is_none());
     assert!(
         check_url("https://github.com/acme/router")
             .expect("not empty")
             .is_ok()
     );
+}
+
+#[test]
+fn the_ssh_failure_sentences_name_what_to_fix() {
+    use kubiq::state::clone::clone_error_note;
+    use kubiq_proto::repos::CloneError;
+    assert!(clone_error_note(&CloneError::Auth).contains("~/.ssh"));
+    let note = clone_error_note(&CloneError::HostKey("unknown host".to_string()));
+    assert!(note.contains("known_hosts") && note.contains("unknown host"));
 }
 
 #[test]

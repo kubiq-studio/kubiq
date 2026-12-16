@@ -107,7 +107,7 @@ impl Repos {
     /// One repository's branches, however the user got to it.
     ///
     /// A connection asks the provider; a pasted URL has no provider to ask and is answered by git
-    /// itself, anonymously.
+    /// itself: anonymously over https, and with the ssh chain over ssh.
     pub fn branches(&self, query_id: RepoQueryId, source: RepoSource, asker: Mailbox) {
         let (settings, store) = (self.settings.clone(), self.store.clone());
         query_thread(

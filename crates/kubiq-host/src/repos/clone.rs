@@ -24,9 +24,12 @@ use kubiq_proto::bus::{ClientId, Mailbox};
 use kubiq_proto::connectors::ProviderId;
 use kubiq_proto::ids::CloneId;
 use kubiq_proto::messages::Message;
-use kubiq_proto::repos::{CloneError, CloneRequest, CloneStage, RepoSource};
+use kubiq_proto::repos::{
+    CloneError, CloneRequest, CloneStage, RepoSource, is_fetchable_url, is_ssh_url,
+};
 
 use crate::connectors::store::Store;
+use crate::git::auth::{redact_url, remote_auth};
 use crate::settings::Settings;
 
 use super::Registered;
@@ -101,9 +104,10 @@ fn run(job: Job) {
 fn fetch(job: &Job, destination: &Path) -> Result<(), CloneError> {
     stage(job, CloneStage::Resolving);
     let (url, credential) = resolve(job)?;
-    if !url.starts_with("https://") {
+    if !is_fetchable_url(&url) {
         return Err(CloneError::Unsupported(url));
     }
+    tracing::info!("clone {}: from {}", job.clone_id, redact_url(&url));
     if let Some(parent) = destination.parent()
         && let Err(error) = std::fs::create_dir_all(parent)
     {
@@ -113,10 +117,17 @@ fn fetch(job: &Job, destination: &Path) -> Result<(), CloneError> {
         )));
     }
 
-    let mut callbacks = git2::RemoteCallbacks::new();
-    if let Some((user, secret)) = credential {
-        callbacks.credentials(move |_, _, _| git2::Cred::userpass_plaintext(&user, &secret));
-    }
+    // An ssh URL uses the shared chain: the agent, then `~/.ssh`. A pasted https URL stays
+    // anonymous, and a connection lends its token.
+    let mut callbacks = if is_ssh_url(&url) {
+        remote_auth()
+    } else {
+        let mut callbacks = git2::RemoteCallbacks::new();
+        if let Some((user, secret)) = credential {
+            callbacks.credentials(move |_, _, _| git2::Cred::userpass_plaintext(&user, &secret));
+        }
+        callbacks
+    };
     let (asker, clone_id) = (job.asker.clone(), job.clone_id);
     let answers = job.answers.clone();
     let mut spoke = Instant::now() - THROTTLE;
@@ -255,11 +266,14 @@ fn occupied(destination: &Path) -> bool {
 
 /// What libgit2 said, in the vocabulary the interface draws.
 ///
-/// Shared with [`super::list`], whose anonymous ref listing fails the same ways for the same
-/// reasons.
+/// Shared with [`super::list`], whose ref listing fails the same ways for the same reasons.
 pub fn error(error: git2::Error) -> CloneError {
     match error.code() {
         git2::ErrorCode::Auth => CloneError::Auth,
+        // An ssh host key only. A TLS certificate keeps libgit2's own message.
+        git2::ErrorCode::Certificate if error.class() == git2::ErrorClass::Ssh => {
+            CloneError::HostKey(error.message().to_string())
+        }
         git2::ErrorCode::NotFound => CloneError::NotFound,
         git2::ErrorCode::Exists => CloneError::Exists,
         _ => CloneError::Network(error.message().to_string()),

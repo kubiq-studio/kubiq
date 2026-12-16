@@ -283,6 +283,49 @@ fn a_task_created_with_the_workspace_id_lands_in_the_project() {
     assert!(tasks.iter().any(|task| task.title == "one store"));
 }
 
+/// The list is the project's: `dispatch` reads a workspace id as its owner, so a folder inside the
+/// main workspace is read back as the main workspace's folder from a linked workspace too, and the
+/// answer names the owner.
+#[test]
+fn a_kb_folder_resolves_in_the_main_checkout_from_a_linked_workspace() {
+    use kubiq_proto::ids::KbSourceId;
+    use kubiq_proto::kb::{KbOrigin, KbSource};
+
+    let (_hub, ui) = coordinator();
+    let main = a_repo();
+    let project_id = add_project(&ui, &main);
+    let workspace = create(&ui, project_id, new_branch("feat/kb")).unwrap();
+    let docs = main.join("docs").to_string_lossy().into_owned();
+    let source = KbSource {
+        id: KbSourceId::generate(),
+        name: "docs".to_string(),
+        origin: KbOrigin::Folder { path: docs.clone() },
+        filter: String::new(),
+        access: Default::default(),
+        protected: false,
+    };
+
+    // Saved from the project (stored relative), then listed from both.
+    ui.send(Message::SetKbSources {
+        project_id,
+        sources: vec![source],
+    });
+    for asked in [project_id, workspace] {
+        ui.send(Message::KbSources { project_id: asked });
+        let listed = wait_for(&ui, |m| match m {
+            Message::KbSourcesListed {
+                project_id: p,
+                sources,
+            } if p == project_id => Some(sources),
+            _ => None,
+        });
+        match &listed[0].source.origin {
+            KbOrigin::Folder { path } => assert_eq!(path, &docs, "asked as {asked:?}"),
+            other => panic!("not a folder: {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn remove_refuses_uncommitted_changes_and_deletes_a_merged_branch_only() {
     let (_hub, ui) = coordinator();

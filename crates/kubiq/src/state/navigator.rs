@@ -187,10 +187,15 @@ pub fn rows(
 
     // A repository URL is likewise an answer rather than a filter: it names one repository, so
     // the list collapses to the one thing that can be done with it.
-    if let Some(parsed) = parse_repo_url(query) {
+    if let Some(parsed) = parse_repo_url(query).filter(|parsed| unambiguous(query, parsed)) {
+        let label = if parsed.owner.is_empty() {
+            format!("Clone {}", parsed.name)
+        } else {
+            format!("Clone {}/{}", parsed.owner, parsed.name)
+        };
         let mut found = vec![NavRow {
             group: Group::Clone,
-            label: format!("Clone {}/{}", parsed.owner, parsed.name),
+            label,
             detail: parsed.host.clone(),
             dest: None,
             adrift: false,
@@ -334,6 +339,19 @@ pub fn rows(
 const SYMBOLS_MAX: usize = 50;
 
 /// One project symbol: its kind sigil, name and container, and the place it is defined.
+/// Whether a parsed repository is surely a repository and not search text. `user@host:path` is
+/// also what a package spec (`lodash@npm:@scope/lodash`) or a workspace filter
+/// (`ui@workspace:packages/ui`) looks like, so a scp-like URL collapses the list only when its
+/// user is `git` or its path ends in `.git`. An https or `ssh://` URL names its transport.
+fn unambiguous(query: &str, parsed: &kubiq_proto::repos::ParsedRepo) -> bool {
+    let text = query.trim();
+    if text.starts_with("https://") || text.starts_with("ssh://") {
+        return true;
+    }
+    let user = text.split_once('@').map_or("", |(user, _)| user);
+    user == "git" || parsed.clone_url.ends_with(".git")
+}
+
 fn symbol_row(project: ProjectId, symbol: &NavTarget) -> NavRow {
     let sigil = crate::state::references::sigil(symbol.kind);
     let label = match &symbol.container {

@@ -204,7 +204,9 @@ A path a shared setting holds — a knowledge-base folder in `kb.toml`, a SQLite
 project definition's write grant — is stored **relative to the project's folder** when it lies
 inside it, with `/` separators, and resolved back to absolute on read, so a teammate's clone points
 at its own checkout (`project_dir::relative_in` / `resolve_in`). A path outside the project, or a
-`~`-prefixed one, is stored as typed; an absolute in-project path written before this is rewritten
+`~`-prefixed one, is stored as typed. A path that differs from the project folder only by a symlink
+(`/tmp` against `/private/tmp`) counts as inside. A linked workspace answers the main workspace's
+folder, so the list reads the same from every workspace. An absolute in-project path written before this is rewritten
 relative on its next save.
 
 The project still gets its `<config root>/projects/<ulid>/` directory, holding one file the tree

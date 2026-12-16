@@ -5,7 +5,7 @@ kind: tech
 status: draft
 summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, browser, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
-updated: 2026-12-15
+updated: 2026-12-16
 verified: 2026-12-15
 code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/ext.rs, crates/kubiq-host/src/ext.rs, crates/kubiq-host/src/mcp/ext.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-proto/src/publish.rs, crates/kubiq-host/src/publish.rs, crates/kubiq/src/app/publish.rs, crates/kubiq-proto/src/share.rs, crates/kubiq-host/src/share/mod.rs, crates/kubiq-host/src/share/send.rs, crates/kubiq-host/src/share/pack.rs, crates/kubiq/src/app/share.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs]
 depends_on: [tech-architecture]
@@ -3725,12 +3725,18 @@ answers safe — the answer to the query before last is thrown away on arrival.
 **A `RepoSource` is a `Connection` or a `Url`, and the second needs no connection at all.** A public
 repository is cloned from a pasted URL, which is why `ListRepoBranches` takes a source rather than a
 connection: a connection's branches come from the provider's branch API, and a bare URL's come from
-an anonymous ref listing against the remote. `parse_repo_url` in
+a ref listing against the remote, anonymous over https and through the ssh chain over ssh. `parse_repo_url` in
 `crates/kubiq-proto/src/repos.rs` is the single place a repository URL is sniffed, so the modal, the
-navigator and the host all agree on what one is. It normalises whatever it is given to
-`https://<host>/<owner>/<name>.git`, `git@host:owner/name` included, so an ssh remote is understood
-well enough to be named as unsupported rather than read as "not a repository"; refusing it is the
-caller's, which is why `ParsedRepo` carries no flag for it.
+navigator and the host all agree on what one is. It normalises an https URL to
+`https://<host>/<owner>/<name>.git`. It keeps an ssh URL as ssh, with its user and port:
+`user@host:path` or `ssh://[user@]host[:port]/path`, with the path exactly as typed and no `.git`
+added. `owner` and `name` are for display, and `owner` is empty for `git@host:repo.git`. A nested
+path and a `name.wiki.git` repository parse. The user, host and port are limited to plain
+characters, and a space or a control character anywhere refuses the text, so search text is not a
+URL. The navigator offers a scp-like URL as a clone only when its user is `git` or its path ends in
+`.git`. `is_fetchable_url` is the one predicate for "a URL this build can
+fetch" (https or ssh), shared by the modal, the clone, the branch listing and a knowledge-base git
+source. `http://`, `git://` and `file://` are refused.
 
 **A destination is a parent folder and a name, not a path.** `CloneRequest` carries the two apart
 because the modal offers them as two fields, and joining them is the half that touches disk — which
@@ -3743,8 +3749,10 @@ provider to search.
 
 **A clone reports a stage, not a percentage.** `CloneStage` is `Resolving`, `Counting`, `Receiving`,
 `CheckingOut` or `Registering`, and `ClonePending` is throttled host-side rather than sent per
-object. `CloneError` is `Network`, `Auth`, `NotFound`, `Exists`, `Unsupported` or `Refused` —
-`Unsupported` is what a provider with no repository listing and an `ssh` URL both answer, and
+object. `CloneError` is `Network`, `Auth`, `HostKey`, `NotFound`, `Exists`, `Unsupported` or `Refused` —
+`Auth` over ssh means no key of the agent or of `~/.ssh` was accepted, `HostKey` is an ssh host key
+the machine does not trust (a TLS certificate failure stays a `Network` error), `Unsupported` is what a provider with no repository listing and a URL
+that is not fetchable both answer, and
 `Refused` is a request the host would not run at all. `RepoError` carries the same `CloneError`
 rather than a kind of its own, because a listing fails for the same reasons and the interface writes
 the same sentence. `CancelClone` and a failure are the same outcome on disk: the partial destination is

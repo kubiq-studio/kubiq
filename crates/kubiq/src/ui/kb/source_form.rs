@@ -97,12 +97,13 @@ pub fn edit_page(
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
+    let root = crate::ui::explorer::kb_root(app, cx);
     // Everything the page reads off the source, owned, so the listeners below can borrow `cx`.
     let Some((name, origin, writable, protected, locked, is_git, state)) =
         app.kb(cx).and_then(|kb| kb.source(source)).map(|view| {
             (
                 view.name().to_string(),
-                view.origin(),
+                view.origin_in(root.as_deref()),
                 view.status.source.is_writable(),
                 view.is_protected(),
                 view.locked().is_some(),
@@ -392,6 +393,7 @@ fn body(
     // a source that fails after it is saved rather than before.
     if form.kind == Some(KbKind::Folder) {
         let path = form.path.clone();
+        let root = crate::ui::explorer::kb_root(app, cx);
         rows = rows.child(hint_row(
             "kb-source-folder-hint",
             "Folder",
@@ -415,8 +417,9 @@ fn body(
                         .border_l(px(theme::accent_edge()))
                         .border_color(theme::border())
                         .child(match path {
-                            Some(path) => elided(
+                            Some(path) => crate::ui::kit::elided_with(
                                 "kb-source-folder-path",
+                                crate::state::kb::folder_label(root.as_deref(), &path),
                                 path,
                                 theme::text(),
                                 theme::font(Family::Chrome, Role::Label),

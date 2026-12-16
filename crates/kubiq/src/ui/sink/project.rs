@@ -1259,6 +1259,7 @@ fn kb(app: &AppState, form: Form, window: &Window, cx: &mut Context<AppState>) -
     }
 
     let sources = app.kb(cx).map(|kb| &kb.sources);
+    let root = crate::ui::explorer::kb_root(app, cx);
     let count = count.unwrap_or(0);
     let rows: Vec<AnyElement> = sources
         .map(|sources| {
@@ -1284,7 +1285,7 @@ fn kb(app: &AppState, form: Form, window: &Window, cx: &mut Context<AppState>) -
                     list_row_with(
                         crate::ui::eid("project-kb-row", id),
                         view.name(),
-                        &view.origin(),
+                        &view.origin_in(root.as_deref()),
                         chips,
                         vec![
                             row_action(

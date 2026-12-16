@@ -102,6 +102,25 @@ pub fn explorer_trigger(app: &AppState, cx: &mut Context<AppState>) -> Option<An
     )
 }
 
+/// The refresh beside the explorer's workspace selector. `None` where the selector is `None`.
+/// It reads the busy state from the Git screen's own `Refreshing` word.
+pub fn explorer_refresh(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
+    shown_branch(app, cx)?;
+    let busy = app
+        .open_project(cx)
+        .is_some_and(|open| open.git_view.pending == Some(crate::state::git::GitPending::Refresh));
+    Some(
+        crate::ui::kit::icon_button(
+            "explorer-workspace-refresh",
+            IconName::RefreshCw,
+            "Refresh workspaces and git status",
+            busy,
+            cx.listener(|this, _, _, cx| this.refresh_workspaces(cx)),
+        )
+        .into_any_element(),
+    )
+}
+
 /// The status bar's branch item made a trigger: a click opens the workspace menu upward. On a
 /// linked workspace it wears the branch mark.
 pub fn status_trigger(

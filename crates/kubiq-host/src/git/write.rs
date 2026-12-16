@@ -7,11 +7,12 @@
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
-    BranchType, ErrorCode, FetchOptions, IndexAddOption, PushOptions, RemoteCallbacks, Repository,
+    BranchType, ErrorCode, FetchOptions, IndexAddOption, PushOptions, Repository,
     RepositoryState, build::CheckoutBuilder,
 };
 use kubiq_proto::git::{GitError, GitResetMode, GitWriteOp};
 
+use super::auth::{redact_url, remote_auth};
 use super::observe::map_error;
 
 /// Open the repository at `root` and apply `op`. The worker uses [`apply`] on its cached handle;
@@ -803,17 +804,6 @@ fn fetch_branch(repo: &Repository, name: &str) -> Result<(), GitError> {
     fetch_remote(repo, &remote, &[&spec])
 }
 
-/// `url` with any userinfo taken out of its authority, so a token written into a remote URL never
-/// reaches the log. Every URL this module logs goes through here.
-pub fn redact_url(url: &str) -> String {
-    let start = url.find("://").map_or(0, |at| at + 3);
-    let end = url[start..].find('/').map_or(url.len(), |at| start + at);
-    match url[start..end].rfind('@') {
-        Some(at) => format!("{}{}", &url[..start], &url[start + at + 1..]),
-        None => url.to_string(),
-    }
-}
-
 fn pull(repo: &Repository) -> Result<(), GitError> {
     let head = repo.head().map_err(map_error)?;
     if !head.is_branch() {
@@ -979,136 +969,4 @@ fn default_remote(names: &[String]) -> Option<&str> {
         .find(|name| *name == "origin")
         .or_else(|| names.first())
         .map(String::as_str)
-}
-
-fn remote_auth() -> RemoteCallbacks<'static> {
-    let mut auth = Auth::default();
-    let mut callbacks = RemoteCallbacks::new();
-    callbacks.credentials(move |url, username, allowed| auth.cred(url, username, allowed));
-    callbacks
-}
-
-/// Every credential source is offered once. libgit2 calls the callback again after each rejected
-/// credential and stops only when the callback fails, so a source offered twice — a credential
-/// helper holding a stale token — loops for ever and the fetch never answers.
-#[derive(Default)]
-struct Auth {
-    calls: usize,
-    tried_username: bool,
-    tried_agent: bool,
-    tried_key: usize,
-    tried_helper: bool,
-    tried_default: bool,
-}
-
-const SSH_KEYS: &[&str] = &["id_ed25519", "id_rsa", "id_ecdsa"];
-
-/// A ceiling on callback calls, above the number of sources, in case a source is added without
-/// its own `tried_` flag.
-const MAX_AUTH_CALLS: usize = 8;
-
-impl Auth {
-    fn cred(
-        &mut self,
-        url: &str,
-        username: Option<&str>,
-        allowed: git2::CredentialType,
-    ) -> Result<git2::Cred, git2::Error> {
-        self.calls += 1;
-        if self.calls > MAX_AUTH_CALLS {
-            tracing::warn!(
-                "git auth for {}: gave up after {MAX_AUTH_CALLS} attempts",
-                redact_url(url)
-            );
-            return Err(git2::Error::from_str("authentication failed"));
-        }
-        let user = username.unwrap_or("git");
-
-        // libgit2 asks for a username before any key when the URL did not carry one.
-        if allowed.contains(git2::CredentialType::USERNAME) && !self.tried_username {
-            self.tried_username = true;
-            return git2::Cred::username(user);
-        }
-
-        if allowed.contains(git2::CredentialType::SSH_KEY) {
-            if !self.tried_agent {
-                self.tried_agent = true;
-                if let Ok(cred) = git2::Cred::ssh_key_from_agent(user) {
-                    return Ok(cred);
-                }
-            }
-            if let Some(home) = home_dir() {
-                let ssh = home.join(".ssh");
-                while self.tried_key < SSH_KEYS.len() {
-                    let name = SSH_KEYS[self.tried_key];
-                    self.tried_key += 1;
-                    let private = ssh.join(name);
-                    if !private.is_file() {
-                        continue;
-                    }
-                    if let Ok(cred) = git2::Cred::ssh_key(user, None, &private, None) {
-                        return Ok(cred);
-                    }
-                }
-            }
-        }
-
-        if allowed.contains(git2::CredentialType::USER_PASS_PLAINTEXT) && !self.tried_helper {
-            self.tried_helper = true;
-            if let Ok(config) = git2::Config::open_default()
-                && let Ok(cred) = git2::Cred::credential_helper(&config, url, username)
-            {
-                tracing::debug!("git auth for {}: credential helper", redact_url(url));
-                return Ok(cred);
-            }
-        }
-
-        if allowed.contains(git2::CredentialType::DEFAULT) && !self.tried_default {
-            self.tried_default = true;
-            return git2::Cred::default();
-        }
-
-        tracing::warn!("git auth for {}: no credential left to try", redact_url(url));
-        Err(git2::Error::from_str("authentication failed"))
-    }
-}
-
-fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn libgit2_links_ssh() {
-        assert!(
-            git2::Version::get().ssh(),
-            "git@host:path remotes need libgit2's ssh transport"
-        );
-    }
-
-    #[test]
-    fn redact_url_drops_userinfo_only() {
-        use super::redact_url;
-        assert_eq!(
-            redact_url("https://user:tok3n@github.com/a/b.git"),
-            "https://github.com/a/b.git"
-        );
-        assert_eq!(
-            redact_url("https://x-access-token:t@ghe.example:8443/a@b.git"),
-            "https://ghe.example:8443/a@b.git"
-        );
-        assert_eq!(
-            redact_url("ssh://git@host:22/repo.git"),
-            "ssh://host:22/repo.git"
-        );
-        assert_eq!(redact_url("git@github.com:a/b.git"), "github.com:a/b.git");
-        assert_eq!(
-            redact_url("https://github.com/a/b.git"),
-            "https://github.com/a/b.git"
-        );
-        assert_eq!(redact_url("/srv/repos/a.git"), "/srv/repos/a.git");
-    }
 }

@@ -180,16 +180,12 @@ impl CloneState {
 /// What a pasted URL amounts to. `None` is an empty field, which is not yet wrong; `Err` is the
 /// sentence the modal prints under it.
 ///
-/// The sniffing itself is [`parse_repo_url`]'s and is never redone here — an ssh remote parses,
-/// and is refused with a sentence rather than passed off as "not a repository", which is the whole
-/// reason that function bothers to parse one.
+/// The sniffing itself is [`parse_repo_url`]'s and is never redone here. An https or an ssh remote
+/// parses. Anything else, `http://` and `git://` included, reads as "not a repository URL".
 pub fn check_url(text: &str) -> Option<Result<ParsedRepo, &'static str>> {
     let text = text.trim();
     if text.is_empty() {
         return None;
-    }
-    if text.starts_with("git@") || text.starts_with("ssh://") {
-        return Some(Err("Kubiq clones over https. Paste the https URL instead."));
     }
     Some(parse_repo_url(text).ok_or("That is not a repository URL."))
 }
@@ -218,9 +214,16 @@ pub fn stage_note(stage: &CloneStage) -> String {
 pub fn clone_error_note(error: &CloneError) -> String {
     match error {
         CloneError::Network(detail) => format!("The transfer failed: {detail}"),
-        CloneError::Auth => {
-            "That credential was refused, or the repository is not public.".to_string()
-        }
+        // Over ssh the same variant means no key was accepted. The sentence is the host's
+        // (`kubiq_host::git::auth`) and cannot be shared across the crate line, so it is
+        // written to fit both transports.
+        CloneError::Auth => "The credential was refused. For https, the repository may not be \
+             public. For ssh, the agent and the keys in ~/.ssh were not accepted."
+            .to_string(),
+        CloneError::HostKey(detail) => format!(
+            "The ssh host key is not trusted ({detail}). Connect once with the ssh command \
+             to add the host to ~/.ssh/known_hosts."
+        ),
         CloneError::NotFound => "No repository there, or none this identity can see.".to_string(),
         CloneError::Exists => {
             "There is already a folder at that destination. Nothing was written.".to_string()

@@ -12,15 +12,19 @@
 //! nothing to clone and nothing to call it.
 //!
 //! Branches for a pasted URL have no API to ask: there is no connection, so git itself is asked,
-//! anonymously, over the same https the clone would use.
+//! over the same transport the clone would use: anonymously over https, and with the ssh chain
+//! (`crate::git::auth`) over ssh.
 
 use serde_json::Value;
 use kubiq_proto::connectors::{ConnectError, ProviderId};
+use kubiq_proto::repos::{is_fetchable_url, is_ssh_url};
+
 use kubiq_proto::repos::{CloneError, RemoteRepo};
 
 use crate::connectors::flow::encode;
 use crate::connectors::http::{self, Failure};
 use crate::connectors::providers;
+use crate::git::auth::remote_auth;
 
 /// How many pages of a listing are read before it is called truncated.
 ///
@@ -130,26 +134,29 @@ pub fn branches(who: &Identity, repo: &str) -> Result<(Vec<String>, Option<Strin
 ///
 /// There is no API to ask — a pasted URL names a host, not a product — so git is asked directly.
 /// The refs are listed without fetching anything, which is why this is cheap enough to do while a
-/// dialog is open.
+/// dialog is open. An https URL is asked anonymously. An ssh URL uses the shared credential chain
+/// ([`crate::git::auth`]).
 pub fn remote_branches(url: &str) -> Result<(Vec<String>, Option<String>), CloneError> {
-    if !url.starts_with("https://") {
+    if !is_fetchable_url(url) {
         return Err(CloneError::Unsupported(url.to_string()));
     }
     let mut remote = git2::Remote::create_detached(url).map_err(git)?;
-    remote.connect(git2::Direction::Fetch).map_err(git)?;
-    let names = remote
+    let callbacks = is_ssh_url(url).then(remote_auth);
+    let connection = remote
+        .connect_auth(git2::Direction::Fetch, callbacks, None)
+        .map_err(git)?;
+    let names = connection
         .list()
         .map_err(git)?
         .iter()
         .filter_map(|head| head.name().strip_prefix("refs/heads/").map(String::from))
         .collect();
     // `default_branch` answers a full ref, not a name.
-    let default = remote
+    let default = connection
         .default_branch()
         .ok()
         .and_then(|branch| branch.as_str().ok().map(str::to_string))
         .map(|name| name.trim_start_matches("refs/heads/").to_string());
-    let _ = remote.disconnect();
     Ok((names, default))
 }
 

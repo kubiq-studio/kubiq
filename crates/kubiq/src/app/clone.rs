@@ -18,6 +18,10 @@ use kubiq_proto::repos::{CloneRequest, CloneStage, RemoteRepo};
 /// typed word is one request rather than five.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
 
+/// How long the URL field must rest before the branches are asked. Longer than the filter's,
+/// because over ssh an ask is a login.
+const BRANCH_DEBOUNCE: Duration = Duration::from_millis(600);
+
 impl AppState {
     /// Open the clone modal. `prefill` is a URL the user already has — the omni search's clone row
     /// hands one over — which puts the modal straight into its URL half.
@@ -177,10 +181,33 @@ impl AppState {
             clone.branches.clear();
             clone.branch = None;
         }
+        if was != clone.url {
+            // An answer to an earlier URL is stale the moment the text changes.
+            clone.branches_query = None;
+        }
         if settled && was != clone.url {
             let name = clone.default_name();
             self.rename_clone(name, window, cx);
-            self.ask_clone_branches(cx);
+            // Over ssh each ask is a real login, and may raise an agent prompt. So it waits until
+            // the typing stops, and a URL that has moved on by then is not asked at all.
+            let url = self
+                .workbench
+                .clone_project
+                .as_ref()
+                .map(|clone| clone.url.clone())
+                .unwrap_or_default();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(BRANCH_DEBOUNCE).await;
+                let _ = this.update(cx, |this, cx| {
+                    let current = this.workbench.clone_project.as_ref().is_some_and(|clone| {
+                        clone.url == url && clone.mode == CloneMode::Url
+                    });
+                    if current {
+                        this.ask_clone_branches(cx);
+                    }
+                });
+            })
+            .detach();
         }
         cx.notify();
     }

@@ -5,7 +5,7 @@ kind: wip
 status: current
 summary: A project's knowledge base as it stands — a per-project list of sources persisted as one TOML file, a folder read where it lies, a git repository cloned and refreshed, an internal wiki, a host-side write half (`kb/ops.rs`) behind six new messages, the `kubiq-kb` MCP server that reaches it, the explorer's right-click menu that reaches it from the interface, and a document as a dock tab — the same `OpenFile` the IDE's editor uses, with its own Save gated on the source's write access.
 read_when: you are touching the knowledge base's sources, its git sync worker, its write half, its `kubiq-kb` MCP server, or its explorer panel or document tabs
-updated: 2026-12-15
+updated: 2026-12-16
 verified: 2026-12-15
 code_anchors: [crates/kubiq-proto/src/kb.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/kb/ops.rs, crates/kubiq-host/src/kb/vault.rs, crates/kubiq-host/src/kb/store.rs, crates/kubiq-host/src/kb/sync.rs, crates/kubiq-host/src/mcp/kb.rs, crates/kubiq/src/state/kb.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/app/kb.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/ui/kb/mod.rs, crates/kubiq/src/ui/kb/source_form.rs, crates/kubiq/src/ui/kb/password.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq/tests/kb.rs]
 depends_on: [tech-architecture, tech-transport, feat-workbench, tech-decisions]
@@ -48,8 +48,8 @@ composes that path a second time.
 `<config root>/projects/<project ulid>/kb.toml`, `version` at the top, written atomically, missing
 read as an empty list rather than an error — `store::file::FileTaskStore`'s own convention.
 `crates/kubiq-host/src/kb/sync.rs` is the git fetch, on a thread of its own, on the shape
-`repos::clone` set: a first clone requires `https://` and removes what it wrote if it fails, a
-refresh fetches and hard-resets whatever branch is actually checked out — read off `HEAD`, not off
+`repos::clone` set: a first clone requires an https or an ssh URL (the ssh credential chain is `git/auth.rs`, shared with fetch, pull and push) and removes what it wrote if it fails, a
+refresh points the checkout's `origin` at the configured URL, then fetches and hard-resets whatever branch is actually checked out — read off `HEAD`, not off
 the source's own `branch` field, since a source edited to name a different branch is a new checkout
 once its directory is gone. Progress is throttled the same 250ms `repos::clone::THROTTLE` uses, and
 there is no cancel: a fetch already running is left to finish rather than torn down under a working
