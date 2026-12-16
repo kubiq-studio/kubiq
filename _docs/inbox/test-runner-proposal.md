@@ -107,6 +107,12 @@ picks **one execution model instance**, and every suite uses it. Instances are p
 pick is a per-machine binding, not a field of the committed configuration. No suite has a model of
 its own. The default is the tests channel's default, the "user" instance.
 
+**Until the execution model lands, a run goes through `sh -c`.** The worker starts each adapter's
+command as `sh -c '<command>'` in the suite's root folder, with Kubiq's own environment and the
+suite's variables. There is no binding and no origin rule in that interim. The execution model then
+replaces `sh -c` with the bound instance, and the rules below apply. On Windows the interim shell
+is PowerShell with `-NoProfile -Command` (verify).
+
 - **The origin rule overrides the binding.** A run that an agent starts through the MCP server uses
   the starting agent's execution model: its full resolved isol8 run. That is the agent's policy
   layers from its definition and its launch, the "isolated" instance's environment configuration,
@@ -131,7 +137,6 @@ add no shim and install nothing in the project.
 | test2json | `go test -json` |
 | jest JSON | jest `--json --outputFile`. jest-junit is a package, so the adapter does not use it |
 | libtest text | `cargo test` plain output, parsed line by line (verify) |
-| nextest libtest-json | nextest's experimental JSON stream, where the adapter enables it |
 
 The parsers are a closed set. They ignore unknown fields. Kubiq places each report file per run:
 the adapter's `{report}` path is a file in the project's data directory, under a folder per run, and
@@ -215,7 +220,7 @@ here. "Tree" says where the tree comes from when the tool cannot list.
 | Gradle | `build.gradle(.kts)` plus JUnit | none. Static parse, fills from results | JUnit XML | java-debug attach | JaCoCo XML |
 | `dotnet test` | a test project with a test SDK or framework package | `dotnet test --list-tests` (text) | TRX | netcoredbg | coverlet, cobertura |
 | `go test` | `go.mod` plus `_test.go` | `go test -list '.*'`, subtests from a static `t.Run` parse or results | test2json | delve test mode | `-coverprofile` |
-| nextest | `Cargo.toml`, and `cargo nextest --version` succeeds | `cargo nextest list --message-format json` | JUnit XML, or libtest-json | CodeLLDB | `cargo llvm-cov`, lcov |
+| nextest | `Cargo.toml`, `cargo nextest --version` succeeds, and the project's nextest config has a JUnit profile | `cargo nextest list --message-format json` | JUnit XML | CodeLLDB | `cargo llvm-cov`, lcov |
 | `cargo test` | `Cargo.toml`, no nextest | `cargo test -- --list --format terse` | libtest text | CodeLLDB | `cargo llvm-cov`, lcov |
 
 ### Python: pytest
@@ -274,11 +279,11 @@ from the reports. The JUnit Console Launcher `discover` (1.10 and later, verify)
 
 - **Select.** nextest `-E 'test(=name)'`, joined with `|` for a set. `cargo test` takes one name
   filter with `--exact`, so a set of ids runs one process per binary with one filter each (verify).
-- **nextest output.** JUnit is configured in a nextest profile, normally in the project's
-  `.config/nextest.toml`. The adapter must not edit the project. It passes its own profile through
-  `--tool-config-file kubiq:<path>` and `--profile <name>`, and the JUnit file lands under the target
-  folder (verify, open question 6). The alternative is `NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1` with
-  `--message-format libtest-json-plus`. It is experimental: pin the version, keep the parser tolerant.
+- **nextest output.** The adapter reads nextest only through its standard output, JUnit XML. JUnit
+  is configured in a nextest profile in the project's `.config/nextest.toml`. When the project has
+  such a profile, the adapter runs it and reads the JUnit file. When it has none, the suite uses the
+  `cargo test` adapter. The adapter never edits the project and never uses nextest's experimental
+  formats.
 - **cargo test output.** libtest's JSON is nightly-only (RFC 3558). Plain libtest text gives
   `test <name> ... ok|FAILED|ignored` lines and a failures section, parsed line by line (verify).
 - **Debug.** `cargo test --no-run --message-format=json` gives the executable. It runs under CodeLLDB
@@ -387,7 +392,7 @@ disturbs debugging.
 
 | Phase | Scope | Rough cost |
 |---|---|---|
-| 0 | The test crate and the adapter seam. The adapters for pytest, `go test`, nextest and `cargo test`, vitest and jest. The parsers JUnit XML, test2json, jest JSON, libtest text and nextest libtest-json. The worker on the shared cell layer. The `kubiq-tests` MCP server. The explorer tree with run actions. The results view. The tests section of project discovery | 4 to 5 weeks |
+| 0 | The test crate and the adapter seam. The adapters for pytest, `go test`, nextest and `cargo test`, vitest and jest. The parsers JUnit XML, test2json, jest JSON, libtest text. The worker runs commands through `sh -c` until the execution model lands. The worker on the shared cell layer. The `kubiq-tests` MCP server. The explorer tree with run actions. The results view. The tests section of project discovery | 4 to 5 weeks |
 | 1 | Maven, Gradle, `dotnet test` and node:test, the TRX parser, the Java static parse, `custom` | 2 to 3 weeks |
 | 2 | Debug a test. Blocked on the debugger proposal: no DAP crate is in the tree | 1 to 2 weeks |
 | 3 | Watch mode, coverage and its gutter | 2 weeks |
@@ -445,11 +450,7 @@ Java and .NET are in phase 1 because their discovery costs more: Java needs a st
    per-machine trust.
 4. Config schema versioning: a schema version, and what happens to a configuration when the schema
    or an adapter changes.
-5. Whether the tests channel's default instance uses the Login shell environment source on a macOS
-   desktop launch. Tests fail without `JAVA_HOME` or nvm's `node`, and the App source lacks them.
-6. How the nextest adapter turns on JUnit without editing the project: a tool config file with a
-   Kubiq profile, an environment variable, or libtest-json instead.
-7. Existing MCP test servers (privsim/mcp-test-runner, `@paretools/test`, jwilger/mcp-pytest-runner,
+5. Existing MCP test servers (privsim/mcp-test-runner, `@paretools/test`, jwilger/mcp-pytest-runner,
    djankies/vitest-mcp) are small and of unverified maturity. Each spawns its own run, invisible to
    the UI. In-host wins for shared runs, but the tool names could be borrowed.
 

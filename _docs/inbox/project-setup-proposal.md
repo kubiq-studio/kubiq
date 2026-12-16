@@ -37,8 +37,10 @@ wizard puts both in one view: the draft on the left, the conversation on the rig
    - the project's context menu,
    - the command palette.
 2. **Choose.** A dialog with:
-   - **Agent:** one of the project's agents or harnesses. The agent runs under its own execution
-     model, "isolated" by default ([execution model](./execution-model-proposal.md)).
+   - **Agent:** required. Discovery always runs with an agent, and nothing fills the draft without
+     one. Only an agent with a structured conversation is offered, because the discovery view
+     draws its chat panel. A terminal-only harness is not offered. The agent runs under its own
+     execution model, "isolated" by default ([execution model](./execution-model-proposal.md)).
    - **Sections:** which ones to discover. All are ticked by default. Started from a stale signal,
      only that section is ticked.
    - **Custom prompt:** text the user adds to Kubiq's built-in discovery prompt. For example: "the
@@ -152,6 +154,8 @@ goes in the [transport contract](../tech/transport-contract.md).
   finish the discovery alone.
 - Save is the approval, and Kubiq's write records the trust fingerprint. **Cost:** an edit outside
   the wizard needs its own review path.
+- Discovery always runs with an agent that has a chat view, shown inside the discovery view.
+  **Cost:** no discovery without an agent, and a terminal-only harness cannot drive it.
 - Kubiq runs nothing for the agent before Save. The user's Try is the only exception. **Cost:** the
   agent's own shell must be able to run the project's tools to check its guesses.
 - Sections are an open seam, and the wizard writes only Kubiq's configuration, never the project's
@@ -162,11 +166,7 @@ goes in the [transport contract](../tech/transport-contract.md).
 
 1. Whether the discovery MCP server is a new server or new tools on `PROJECT_INFO`
    (`crates/kubiq-host/src/mcp/catalogue.rs`).
-2. Whether a harness without a structured chat (a terminal-only harness) can drive the discovery, with a
-   terminal pane on the right instead of the chat panel.
-3. Whether a discovery can run with no agent at all: detection fills the draft, and the user edits and
-   saves.
-4. Re-running on a configured project: the agent proposes changes only, or the whole configuration
+2. Re-running on a configured project: the agent proposes changes only, or the whole configuration
    again with the diff.
 
 ## Related docs
