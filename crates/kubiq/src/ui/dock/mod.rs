@@ -118,8 +118,8 @@ pub struct WorkbenchPanel {
     /// the library reports both the same way and the only thing that tells them apart is a
     /// displaced panel being re-added in the same edit.
     ///
-    /// A chat tab and a mission panel are the two the settle drops on purpose — `D156`'s rule
-    /// that a switch places neither — keeping the entity and dropping only the placement, so
+    /// A chat tab, a mission panel, an extension panel and a browser tab of another project are
+    /// what the settle drops on purpose — `D156`'s rule that a switch places none — keeping the entity and dropping only the placement, so
     /// nothing re-adds them and [`BasePanel::on_removed`] was reading the sweep as the user
     /// closing the tab: `closed_chat_tab` then took the tab out of the project and the panel out
     /// of `AppState::panels`, and the mode's own blob could never rebuild the leaf again (`T-52`).
@@ -174,9 +174,9 @@ impl WorkbenchPanel {
     }
 
     /// Say that the window is about to leave this panel out of the tree on purpose — see
-    /// [`Self::displaced`]. Called by `AppState::settle_layout` for the one panel it takes out
-    /// without putting back, and only for a panel that was on screen, so the flag is always
-    /// consumed by the removal it was set for.
+    /// [`Self::displaced`]. Called by `AppState::settle_layout` and `AppState::sweep_strangers` for
+    /// a panel they take out without putting back, and only for a panel that was in the tree, so
+    /// the flag is always consumed by the removal it was set for.
     pub fn displace(&mut self) {
         self.displaced = true;
     }
@@ -630,36 +630,7 @@ impl BasePanel for WorkbenchPanel {
         let app = self.app.clone();
         cx.defer(move |cx| {
             _ = app.update(cx, |app, cx| {
-                // Which panel is displayed is what gives contextual help its `panel.<name>` rung.
-                // Pushed from here for the reason the focused pane is: the dock is where this is
-                // decided, and the window learns it rather than asking.
-                app.note_active_panel(kind.clone(), cx);
-                match kind.pane() {
-                    Some(pane_id) => app.focus_pane(pane_id, cx),
-                    None => {
-                        app.blur_panes(cx);
-                        // A file panel becoming the displayed tab is what makes its file the
-                        // active one: the dock is where that is decided, and the editor learns it
-                        // from here.
-                        if let Some(key) = kind.tab_key() {
-                            app.activate_file(key, cx);
-                        }
-                        // The same one mode along: a document panel becoming the displayed tab
-                        // is what moves the documents explorer's highlight onto it.
-                        if let Some(key) = kind.kb_key() {
-                            app.activate_kb_doc(key, cx);
-                        }
-                        // A board tab becoming the displayed one is what puts the tasks view on
-                        // that board (`T-360`); the default board's is the centre panel.
-                        if let Some(key) = kind.board_key() {
-                            app.select_board(kubiq_proto::work::BoardId(key.to_string()), cx);
-                        } else if kind == PanelKind::Centre
-                            && app.workbench.rail_mode == crate::state::RailMode::TASKS
-                        {
-                            app.select_board(kubiq_proto::work::BoardId::DEFAULT, cx);
-                        }
-                    }
-                }
+                app.panel_displayed(kind, cx);
             });
         });
     }
@@ -799,6 +770,7 @@ impl BasePanel for WorkbenchPanel {
             .or_else(|| self.kind.db_key())
             .or_else(|| self.kind.board_key())
             .or_else(|| self.kind.ext_key())
+            .or_else(|| self.kind.browser_key())
         {
             state.info = PanelInfo::panel(file_payload(key));
         }
@@ -1750,7 +1722,17 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
         return mission_from_payload(payload)
             .and_then(|kind| kind.mission_id().map(PanelKind::MissionView));
     }
-    // An edition's panel rebuilds from its key, and only while this build has its spec.
+    // A browser tab's key is of this process. The window keeps the leaf only while the project
+    // holds the tab (`AppState::belongs_here`), so a tab keeps its place through a switch and is
+    // dropped after a restart. A layout from before the payload names no tab.
+    if name == PanelKind::BROWSER {
+        let PanelInfo::Panel(payload) = &state.info else {
+            return None;
+        };
+        return key_from_payload(payload).map(PanelKind::Browser);
+    }
+    // An edition's panel rebuilds from its key, and only while this build has its spec. Whether it
+    // was opened here in this process is the window's to say (`AppState::belongs_here`).
     if name == PanelKind::EXTENSION {
         let PanelInfo::Panel(payload) = &state.info else {
             return None;

@@ -168,6 +168,20 @@ impl AppState {
         cx.notify();
     }
 
+    /// Queue a panel for each browser tab of the project being entered. A tab opened while the
+    /// project was in the background has none, and neither has one whose panel was taken out of the
+    /// tree in a mode with no saved layout. `Self::settle_panels` skips a tab the tree holds, and
+    /// puts the others behind the tab on display.
+    pub(super) fn queue_browser_panels(&mut self, project: ProjectId) {
+        let Some(open) = self.projects.get(&project) else {
+            return;
+        };
+        for tab in &open.browser.tabs {
+            self.pending_panels
+                .push(PanelEdit::Open(PanelKind::Browser(tab.key.clone())));
+        }
+    }
+
     /// Destroy a tab's webview and answer every command still waiting on it.
     pub(super) fn release_browser_tab(&mut self, key: &str) {
         // `close` cancels whatever sign-in the page was still waiting on.
@@ -481,6 +495,11 @@ impl AppState {
             // Settled in `settle_browser`, which has the window the focus belongs to.
             BrowserEvent::PageFocused => {
                 self.browser_claim_keyboard = true;
+                return;
+            }
+            // Answered in `settle_presentation`, which has the window.
+            BrowserEvent::Presentation(ask) => {
+                self.presentation_asks.push((key.to_string(), ask));
                 return;
             }
             BrowserEvent::Script { token, raw } => {

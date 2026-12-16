@@ -1769,6 +1769,10 @@ impl AppState {
                 };
                 open.prefs = view.clone();
                 let restore = (!open.restored).then(|| view.clone());
+                if restore.is_some() {
+                    // The arrangement up to now was a default, not how the user left a place.
+                    self.forget_places(id);
+                }
                 if showing {
                     self.workbench.rail_mode = view.rail_mode;
                     self.workbench.file_filter = view.file_filter.clone();

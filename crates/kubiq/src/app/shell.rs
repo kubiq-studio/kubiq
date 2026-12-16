@@ -185,6 +185,8 @@ impl AppState {
             return;
         };
         self.parked.insert(project, open.prefs);
+        self.forget_places(project);
+        self.close_ext_panels_of(project, cx);
 
         for pane in open.panes {
             self.bus.send(Message::CloseWorkspace { pane_id: pane.id });
@@ -234,6 +236,8 @@ impl AppState {
         // Before the project leaves, so what it is carrying is what the user was last looking at.
         self.remember(project, cx);
         let mut open = self.projects.remove(&project)?;
+        self.forget_places(project);
+        self.close_ext_panels_of(project, cx);
         // The webviews are this window's native children and cannot move: they close here, and
         // the taking window rebuilds them at each tab's last address.
         self.close_project_browsers(&open.browser.tabs);
@@ -340,6 +344,9 @@ impl AppState {
         };
         let view = open.prefs.clone();
         let focused = open.focused_pane;
+        // A focus request that still waits is for the project being left.
+        self.pending_editor_focus = None;
+        self.pending_focus = None;
 
         // A background project keeps its own furniture, so entering one is where it reaches the
         // window rather than the other way round. The window's own fields are part of that: the
@@ -387,6 +394,7 @@ impl AppState {
         self.sync_file_panels(project);
         self.sync_chat_panels(project);
         self.sync_board_panels(project);
+        self.queue_browser_panels(project);
         // The one exception to a project opening with the right region closed: a persistent
         // agent's tab, shown the moment the work that names it is in hand. If it has not arrived
         // yet, the `WorkList` answer settles this instead.
@@ -399,7 +407,12 @@ impl AppState {
         self.explorer_filter_gen = self.explorer_filter_gen.wrapping_add(1);
         self.spawn_explorer_filter(view.file_filter.clone(), cx);
 
-        self.pending_focus = focused;
+        // The project's pane takes the keyboard, unless the window knows which panel had it when
+        // the user left this place (`Self::return_to_place`).
+        if !self.remembers_focus((project, view.rail_mode)) {
+            self.pending_focus = focused;
+        }
+        self.note_move();
         if let Some(pane_id) = focused {
             self.bus.send(Message::Focus { pane_id });
         }
@@ -826,6 +839,9 @@ impl AppState {
         }
         self.workbench.rail_mode = mode;
         self.workbench.open_menu = None;
+        // A focus request that still waits is for the mode being left.
+        self.pending_editor_focus = None;
+        self.pending_focus = None;
         // Search, the log and — unless it is following the reader — help are the window's
         // furniture and not any one mode's, so they go before the incoming arrangement lands
         // (`D156`). A mode that had one of them open named it in its own blob, and the restore is
@@ -892,6 +908,7 @@ impl AppState {
         if let Some(on_enter) = mode.spec().and_then(|spec| spec.on_enter) {
             on_enter(self, cx);
         }
+        self.note_move();
         self.sync_help_follow(cx);
         // The first visit to a mode with a flow of its own starts it.
         self.check_onboarding(cx);
@@ -1922,6 +1939,7 @@ impl AppState {
 
     /// Bring the console on screen: its region back if it was put away, and its tab to the front.
     pub fn reveal_console(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_presentation();
         let panel = self.panel(PanelKind::Logs, cx);
         dock::reveal(
             &self.dock.clone(),
@@ -1936,6 +1954,7 @@ impl AppState {
     /// Bring the search panel on screen: its region back if it was put away, and its tab to the
     /// front.
     pub fn reveal_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_presentation();
         let panel = self.panel(PanelKind::Search, cx);
         dock::reveal(
             &self.dock.clone(),
@@ -1955,6 +1974,7 @@ impl AppState {
     /// Bring the outline panel on screen, and parse the buffer for it if it was put away while
     /// the file changed underneath it.
     pub fn reveal_outline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_presentation();
         let panel = self.panel(PanelKind::Outline, cx);
         dock::reveal(
             &self.dock.clone(),
@@ -1973,6 +1993,7 @@ impl AppState {
     /// file", and a panel that opens without the keyboard in the field reads as nothing having
     /// happened.
     pub fn reveal_explorer_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_presentation();
         let panel = self.panel(PanelKind::Explorer, cx);
         dock::reveal(
             &self.dock.clone(),
@@ -2008,12 +2029,16 @@ impl Render for AppState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The dock is settled first: a panel that arrived on a message has to be in the tree
         // before the frame that focuses it, and a restored arrangement before either. Visibility
-        // leads, because installing a layout asks every panel for it.
+        // leads, because installing a layout asks every panel for it. The place comes first of
+        // all: it reads the dock and the focus as the last frame left them.
+        let arrival = self.settle_place(window, cx);
+        self.settle_presentation(window, cx);
         self.settle_visibility(cx);
         self.settle_explorer_leaves(cx);
         self.settle_mode(window, cx);
         self.settle_layout(window, cx);
-        self.settle_panels(window, cx);
+        let revealed = self.settle_panels(window, cx);
+        self.return_to_place(arrival, revealed, window, cx);
         self.take_focus(window, cx);
         self.attach_arrived_files(window, cx);
         self.attach_kb_docs(window, cx);
@@ -2070,6 +2095,7 @@ impl Render for AppState {
         self.sync_settings_fields(window, cx);
         self.sync_catalog_fields(window, cx);
         self.sync_policy_fields(window, cx);
+        self.skip_opens();
         // Made anonymous straight away so the frame stops borrowing the window: the queue below
         // is drained on the same `&mut self` the tree was built from.
         let tree = ui::shell::render(self, window, cx).into_any_element();

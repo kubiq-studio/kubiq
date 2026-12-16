@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: The window's shell — the activity rail and the eleven modes it selects between, the dock of movable panels the user arranges around the centre, the titlebar and its navigator, the projects a window holds and the empty state one with none shows, the picker that adds, clones and opens them, project and application settings, the Tools dialog, the file picker any screen raises, and the status bar that reports on all of it. Each mode's own screen has a document of its own.
 read_when: you are changing the window layout, the rail, the dock, where a panel may sit or when it is drawn, the titlebar, the navigator, the project picker, cloning a project, project or application settings, the Tools dialog, remote hosts, the file picker, vim mode, or the status bar
-updated: 2026-12-15
-verified: 2026-12-15
-code_anchors: [crates/kubiq/src/ext/panel.rs, crates/kubiq/src/app/extension.rs, crates/kubiq/src/state/workspace.rs, crates/kubiq/src/app/workspace.rs, crates/kubiq/src/ui/workspace.rs, crates/kubiq/tests/workspaces.rs, crates/kubiq/src/ui/trust.rs, crates/kubiq/src/app/browser.rs, crates/kubiq/src/state/browser.rs, crates/kubiq/src/ui/browser.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/ui/search.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/state/mod.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/windows.rs, crates/kubiq/src/state/when.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/tests/prefs.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/ui/overflow_menu.rs, crates/kubiq/src/ui/new_project_menu.rs, crates/kubiq/src/ui/run_tool_menu.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/tests/new_project.rs, crates/kubiq/tests/dock.rs, crates/kubiq/tests/mode_restore.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/rail.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/tests/rail_container.rs, crates/kubiq/src/ui/project_face.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/project_menu.rs, crates/kubiq/src/ui/all_projects.rs, crates/kubiq/src/ui/empty.rs, crates/kubiq/src/ui/status_bar.rs, crates/kubiq/src/state/updates.rs, crates/kubiq/src/app/updates.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/tests/settings.rs, crates/kubiq/tests/settings_container.rs, crates/kubiq/src/state/catalog.rs, crates/kubiq/src/app/catalog.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/tests/catalog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-host/src/cli_shortcut.rs, crates/kubiq-host/src/shell_integration.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/tests/file_picker.rs, crates/kubiq/src/state/vim/mod.rs, crates/kubiq/src/state/vim/step.rs, crates/kubiq/src/state/vim/motion.rs, crates/kubiq/src/state/vim/object.rs, crates/kubiq/src/state/vim/search.rs, crates/kubiq/src/app/vim.rs, crates/kubiq/tests/vim.rs, crates/kubiq/src/state/nav.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/src/state/navigator.rs, crates/kubiq/src/app/nav.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/tests/nav.rs, crates/kubiq/tests/nav_text.rs, crates/kubiq/tests/bookmarks.rs, crates/kubiq/tests/navigator.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/clone.rs, crates/kubiq/src/app/clone.rs, crates/kubiq/src/ui/clone.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/list.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/state/run_picker.rs, crates/kubiq/src/state/about.rs, crates/kubiq/src/app/about.rs, crates/kubiq/src/ui/about.rs, crates/kubiq/src/state/devtools.rs, crates/kubiq/src/app/devtools.rs, crates/kubiq/src/ui/devtools.rs, crates/kubiq/src/devtools/mod.rs, crates/kubiq/src/devtools/codec.rs, crates/kubiq/src/devtools/detect.rs, crates/kubiq/src/devtools/diff.rs, crates/kubiq/src/devtools/hash.rs, crates/kubiq/src/devtools/jwt.rs, crates/kubiq/src/devtools/lorem.rs, crates/kubiq/src/devtools/time.rs, crates/kubiq/src/devtools/uuids.rs, crates/kubiq/src/app/policy.rs, crates/kubiq/src/state/policy.rs, crates/kubiq/src/ui/policy.rs, crates/kubiq/src/state/quick_open.rs, crates/kubiq/src/app/quick_open.rs, crates/kubiq/tests/quick_open.rs]
+updated: 2026-12-16
+verified: 2026-12-16
+code_anchors: [crates/kubiq/src/ext/panel.rs, crates/kubiq/src/app/extension.rs, crates/kubiq/src/state/workspace.rs, crates/kubiq/src/app/workspace.rs, crates/kubiq/src/ui/workspace.rs, crates/kubiq/tests/workspaces.rs, crates/kubiq/src/ui/trust.rs, crates/kubiq/src/app/browser.rs, crates/kubiq/src/state/browser.rs, crates/kubiq/src/ui/browser.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/ui/search.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/place.rs, crates/kubiq/src/app/present.rs, crates/kubiq/src/state/mod.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/windows.rs, crates/kubiq/src/state/when.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/tests/prefs.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/ui/overflow_menu.rs, crates/kubiq/src/ui/new_project_menu.rs, crates/kubiq/src/ui/run_tool_menu.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/tests/new_project.rs, crates/kubiq/tests/dock.rs, crates/kubiq/tests/mode_restore.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/rail.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/tests/rail_container.rs, crates/kubiq/src/ui/project_face.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/project_menu.rs, crates/kubiq/src/ui/all_projects.rs, crates/kubiq/src/ui/empty.rs, crates/kubiq/src/ui/status_bar.rs, crates/kubiq/src/state/updates.rs, crates/kubiq/src/app/updates.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/tests/settings.rs, crates/kubiq/tests/settings_container.rs, crates/kubiq/src/state/catalog.rs, crates/kubiq/src/app/catalog.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/tests/catalog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-host/src/cli_shortcut.rs, crates/kubiq-host/src/shell_integration.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/tests/file_picker.rs, crates/kubiq/src/state/vim/mod.rs, crates/kubiq/src/state/vim/step.rs, crates/kubiq/src/state/vim/motion.rs, crates/kubiq/src/state/vim/object.rs, crates/kubiq/src/state/vim/search.rs, crates/kubiq/src/app/vim.rs, crates/kubiq/tests/vim.rs, crates/kubiq/src/state/nav.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/src/state/navigator.rs, crates/kubiq/src/app/nav.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/tests/nav.rs, crates/kubiq/tests/nav_text.rs, crates/kubiq/tests/bookmarks.rs, crates/kubiq/tests/navigator.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/clone.rs, crates/kubiq/src/app/clone.rs, crates/kubiq/src/ui/clone.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/list.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/state/run_picker.rs, crates/kubiq/src/state/about.rs, crates/kubiq/src/app/about.rs, crates/kubiq/src/ui/about.rs, crates/kubiq/src/state/devtools.rs, crates/kubiq/src/app/devtools.rs, crates/kubiq/src/ui/devtools.rs, crates/kubiq/src/devtools/mod.rs, crates/kubiq/src/devtools/codec.rs, crates/kubiq/src/devtools/detect.rs, crates/kubiq/src/devtools/diff.rs, crates/kubiq/src/devtools/hash.rs, crates/kubiq/src/devtools/jwt.rs, crates/kubiq/src/devtools/lorem.rs, crates/kubiq/src/devtools/time.rs, crates/kubiq/src/devtools/uuids.rs, crates/kubiq/src/app/policy.rs, crates/kubiq/src/state/policy.rs, crates/kubiq/src/ui/policy.rs, crates/kubiq/src/state/quick_open.rs, crates/kubiq/src/app/quick_open.rs, crates/kubiq/tests/quick_open.rs]
 depends_on: [tech-ui]
 review_cycle: monthly
 ---
@@ -218,6 +218,25 @@ by default, kept when *Persist profile* is on in both the Kubiq and the project 
 sections, or an ephemeral private store when the project's *Private profile* is on
 (`ViewPrefs`). The project's Browser section also clears its history and resets the profile; the
 history is host-kept (`BrowserHistory*`, [`transport-contract.md`](../tech/transport-contract.md)).
+**A browser tab can fill the window** (`app/present.rs`). *Enter full screen* in the `⋯` menu, the
+same row in the page's own right-click menu, and `alt-shift-f` enter the presentation and leave it.
+The page alone is drawn: no titlebar, rail, status bar, region, tab strip or address bar. A width
+set for the tab does not apply. The window goes to full screen, and leaves it at the end unless it
+was full screen before. Two presses of Escape within 500 ms end the presentation
+(`escape_presentation()`). The page gets each Escape too. A dialog or a menu that is up hides the
+page and keeps its own Escape. The presentation also ends when the tab closes, when the project or
+the rail mode changes, when the user opens or reveals another panel, and when the user leaves full
+screen by the system's own means. What a host message opens, for an agent, does not end it
+(`note_user_opens()`). The system ignores a full screen request during its animation, so the window
+asks again until the state holds for one second, and gives up after eight (`Screen`). It is never
+saved. `ui::shell` draws the page in place of the dock and the dock does not change, so no panel
+closes, the saved layout does not change, and the webview keeps its page. The page has the
+keyboard, so its keys are read from native events, never from a page script
+(`web_view::PresentationAsk`). On macOS a local event monitor takes `alt-shift-f` before the page
+can type its glyph and notes Escape, and `willOpenMenu:withEvent:`, added to `WryWebView` at
+runtime, puts the row in the native menu. On Windows WebView2's `AcceleratorKeyPressed` and
+`ContextMenuRequested` do the same.
+
 **A page behind HTTP Basic or Digest asks for a sign-in.** `wry`'s navigation delegate does not
 answer `webView:didReceiveAuthenticationChallenge:completionHandler:`, so on macOS
 `web_view::auth` adds it to `WryNavigationDelegate` at runtime: for a browser tab's webview it
@@ -2159,7 +2178,7 @@ The panels, each one a `PanelKind` in `state/dock.rs`:
 | Browser | `ui/browser.rs`, `ui/web_view.rs` | Centre | The centre, one per open tab | The `BrowserTab` its key (`browser:<n>`) names, in the project's `BrowserState` (`state/browser.rs`); `app/browser.rs` holds its lifecycle and the API the MCP handler calls |
 | Terminal | `ui/terminal.rs` | Free | Bottom, at `DOCK_HEIGHT` | The pane it names, and the window's emulator for it |
 | Log console | `ui/logs.rs` | Free | Bottom, beside the terminals | `LogState` over the process-wide sink |
-| Extension | `ext/panel.rs`, drawn by the edition's spec | Centre | The centre, one per key, in every mode while the project it was opened in is on screen (`AppState::ext_projects`; a panel restored from a saved layout shows with any project) | The edition's own (`D265`). The dock holds only the key (`<spec id>[/<suffix>]`), which rides a saved layout as a payload; a key with no spec in this build is dropped on restore. `AppState::open_ext_panel` opens one, and `ExtPanelSpec::closed` hears its close. Empty in the base |
+| Extension | `ext/panel.rs`, drawn by the edition's spec | Centre | The centre, one per key, only in the project and the rail mode it was opened in (`AppState::ext_places`) | The edition's own (`D265`). The dock holds only the key (`<spec id>[/<suffix>]`), which rides a saved layout as a payload. The layout gives an open panel its place back on a return in the same process. It never opens one, so none comes back after a restart. `AppState::open_ext_panel` opens one, by a gesture only, and `ExtPanelSpec::closed` hears its close. Empty in the base |
 
 What the centre panel draws, and what each of those brings with it. In IDE mode it is only the page
 saying no file is open, because the files are panels of their own:
@@ -2289,6 +2308,29 @@ only. Second, a panel the saved arrangement does not name is added to its home r
 group as the displayed tab. `settle_layout()` now reads the displayed tab of each group with
 `dock::displayed()` before the adds and puts it back with `dock::reselect()` after them. The
 order of the tabs is never changed by either step.
+
+**A place comes back as the user left it** (`app/place.rs`). A place is a project root in one rail
+mode. `settle_place()` runs first in each frame. It notes which panel has the keyboard and, when the
+window has moved, the tab each dock group displayed. `return_to_place()` runs after
+`settle_panels()` and displays those tabs again. The keyboard then goes back to the panel that had
+it, and to the same element in it. This covers every tab kind and every region, and the lenses,
+which share one saved arrangement. A tab that closed in the meantime leaves the choice to its
+group. A panel the gesture itself opens or reveals keeps its group and the keyboard. A dialog or a
+menu that is up keeps the keyboard. A region the user closed stays closed. A region the window
+closed because the last place hides every panel in it opens again (`hidden_regions`). None of this
+is written down as the user's arrangement. The memory is in the process only: after a restart the
+saved arrangement gives the displayed tabs. On Windows the interface does not know that a page has
+the keyboard, so there the keyboard does not go back to a page.
+
+**Two kinds of panel belong to where they were opened.** A browser tab belongs to its project, and an
+extension panel to its project and rail mode (`AppState::belongs_here`). `sweep_strangers()` takes
+any other one out of the tree on each settle, so a mode with no saved arrangement does not inherit
+it. The panel is kept, and its own place brings it back. A saved arrangement can name one the
+process never opened there. That leaf is dropped. An agent can open a browser tab in a project that
+is in the background: the tab waits in the project. `enter_project()` queues every browser tab of
+the project, and one the tree does not hold joins its group behind the displayed tab
+(`queue_browser_panels()`). A project that leaves the window closes the extension panels that are
+open in no other place, and their specs are told (`close_ext_panels_of()`).
 
 **The search is per project.** Each `OpenProject` holds its own `SearchState`: the query text, the
 three options and the results. The query field is one entity for the window, and
@@ -2500,8 +2542,8 @@ tab. KB admits its explorer, the outline and documents. DB admits its explorer, 
 and query files (`ItemKey::is_query_file`). Every lens writes its arrangement under the IDE's entry
 (`RailMode::layout_slot`), so a switch between two lenses rebuilds nothing. `enter_rail_mode()`
 skips the restore and calls `arrive_in_lens()`, which queues the lens's left furniture when the
-window holds none and reveals the tab the lens last had in front (`WorkbenchState::lens_tabs`,
-written by `note_active_panel()`). `PanelKind::is_drawn()` asks the lens filter for every kind
+window holds none. The tab the lens displayed comes back as in every other place
+(`return_to_place()`). `PanelKind::is_drawn()` asks the lens filter for every kind
 `is_lens_governed()` names, so a refused tab is hidden, not closed, and comes back in a lens that
 admits it. In a lens the centre page steps aside for the open tabs the lens admits, and for no
 others. A full mode draws no lens-governed panel. The arrangements KB and DB saved before the merge

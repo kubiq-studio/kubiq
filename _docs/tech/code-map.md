@@ -789,7 +789,9 @@ crates/kubiq/src/
 │   ├── publish.rs
 │   ├── share.rs
 │   ├── extension.rs
-│   └── quick_open.rs
+│   ├── quick_open.rs
+│   ├── place.rs       the return to a project and rail mode: displayed tabs and keyboard
+│   └── present.rs     the browser's full screen presentation
 ├── version.rs
 ├── ext/
 │   ├── id.rs
@@ -1232,8 +1234,10 @@ the documents in its row.
 | `crates/kubiq/src/app/onboarding.rs` | [`features/onboarding.md`](../features/onboarding.md), [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/app/panels.rs` | [`features/chat.md`](../features/chat.md), [`features/panes-and-terminals.md`](../features/panes-and-terminals.md), [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/app/picker.rs` | [`features/chat.md`](../features/chat.md), [`features/workbench.md`](../features/workbench.md), [`components.md`](./components.md) |
+| `crates/kubiq/src/app/place.rs` | [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/app/plan.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
 | `crates/kubiq/src/app/policy.rs` | [`features/workbench.md`](../features/workbench.md) |
+| `crates/kubiq/src/app/present.rs` | [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/app/projects.rs` | [`features/chat.md`](../features/chat.md), [`features/drone.md`](../features/drone.md), [`features/workbench.md`](../features/workbench.md), [`wip/settings-ux.md`](../wip/settings-ux.md) |
 | `crates/kubiq/src/app/publish.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq/src/app/quick_open.rs` | [`features/workbench.md`](../features/workbench.md) |

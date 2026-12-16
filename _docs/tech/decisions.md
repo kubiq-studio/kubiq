@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-15
+updated: 2026-12-16
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -5555,7 +5555,7 @@ person is watching. The web-panel machinery exists to make a tenant we ship safe
 outside, which is the opposite of a page the user typed.
 
 **Cost:** a project open in two windows gives the agent only the window the host chose, with no way
-for the agent to name another; browser tabs are not part of a saved arrangement; and the page is
+for the agent to name another; a saved arrangement keeps a browser tab's place for this process only; and the page is
 whatever the platform webview is, with none of the tenant's confinement.
 
 ### D225 — The tape redacts remote-tool contents, and still records the message
@@ -6540,7 +6540,9 @@ owner-prefixed extension id, an optional project, an optional pane and a JSON pa
 never reads the payload. The host hands the envelope to the `kubiq_host::ext::Handler` registered
 under its id, and a window hands it to the `ext::message` receiver registered under the same id.
 Three interface containers come with it. `ext::panel` draws an edition's panels as
-`PanelKind::Extension(key)`, and the key rides a saved layout. `ext::db_admin` holds the rows of the
+`PanelKind::Extension(key)`, and the key rides a saved layout. The layout gives an open panel its
+place back and never opens one: a panel opens by a gesture, in one project and one rail mode, and a
+restart closes it. `ext::db_admin` holds the rows of the
 explorer's Admin group and an edition's right-click entries on an advanced PostgreSQL connection.
 The base's own four Admin rows are its seeded entries. A host handler reaches the saved connections
 through `DbReach`, which opens the sealed password and the SSH tunnel on the host and never crosses

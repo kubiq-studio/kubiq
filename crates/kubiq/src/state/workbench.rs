@@ -826,10 +826,6 @@ pub struct WorkbenchState {
     /// focus is decided, the way the focused pane is — it is what gives the help ladder its
     /// `panel.<name>` rung.
     pub active_panel: Option<crate::state::dock::PanelKind>,
-    /// The tab each lens last had in front, by lens. A switch to a lens brings its tab back
-    /// (`inbox-unified-explorer` §5.2). Memory only: a restored arrangement carries the displayed
-    /// tab of each group.
-    pub lens_tabs: std::collections::HashMap<RailMode, crate::state::dock::PanelKind>,
     /// The brand mark's spin, while one is running. See [`MarkState`].
     pub mark: MarkState,
 
@@ -1229,7 +1225,6 @@ impl Default for WorkbenchState {
             theme_prompt: None,
             open_menu: None,
             active_panel: None,
-            lens_tabs: std::collections::HashMap::new(),
             mark: MarkState::default(),
             project_filter: String::new(),
             project_cursor: 0,

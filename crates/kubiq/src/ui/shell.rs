@@ -7,6 +7,7 @@
 //! The chrome does not move. The titlebar, the rail and the status bar are the frame the dock is
 //! drawn inside, and `D18`'s window edge is theirs rather than the dock's.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, px};
 
 use crate::app::{
@@ -170,51 +171,12 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .on_action(cx.listener(|this, _: &RailSlot9, _, cx| this.activate_rail_mode_slot(9, cx)))
         .bg(theme::app_bg())
         .text_color(theme::text())
-        // The window wears its project's colour down its whole left edge.
-        .border_l(px(theme::accent_edge() * 2.0))
-        .border_color(app.project_tint(cx))
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .child(rail::mark(app, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .child(titlebar::render(app, window, cx)),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h(px(0.))
-                .child(rail::render(app, window, cx))
-                .child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .min_h(px(0.))
-                        .children(
-                            (app.workbench.rail_mode == RailMode::GIT && app.project(cx).is_some())
-                                .then(|| git::toolbar(app, cx)),
-                        )
-                        .children(
-                            (app.workbench.rail_mode == RailMode::GIT)
-                                .then(|| crate::ui::workspace::handoff_row(app, cx))
-                                .flatten(),
-                        )
-                        .children(crate::ui::trust::strip(app, cx))
-                        .child(app.dock().clone())
-                        .ui_id(ui_id::WORKSPACE),
-                ),
-        )
-        .child(status_bar::render(app, window, cx))
+        .map(|root| match app.presented().map(str::to_string) {
+            // A page that fills the window is drawn in place of the dock and everything around
+            // it. The dock itself does not change (`app/present.rs`).
+            Some(key) => root.child(crate::ui::browser::presented(app, &key, cx)),
+            None => furniture(root, app, window, cx),
+        })
         // Project settings is a form with a nav, not the kit's one-question modal, so it is
         // painted here — over the window — rather than from the picker that asked for it.
         .children(
@@ -803,12 +765,67 @@ fn git_confirm(
     ))
 }
 
+/// The window's own furniture around the dock: the titlebar, the rail, the dock and the status bar.
+fn furniture(
+    root: gpui::Stateful<gpui::Div>,
+    app: &AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> gpui::Stateful<gpui::Div> {
+    root
+        // The window wears its project's colour down its whole left edge.
+        .border_l(px(theme::accent_edge() * 2.0))
+        .border_color(app.project_tint(cx))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .child(rail::mark(app, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(titlebar::render(app, window, cx)),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h(px(0.))
+                .child(rail::render(app, window, cx))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .min_h(px(0.))
+                        .children(
+                            (app.workbench.rail_mode == RailMode::GIT && app.project(cx).is_some())
+                                .then(|| git::toolbar(app, cx)),
+                        )
+                        .children(
+                            (app.workbench.rail_mode == RailMode::GIT)
+                                .then(|| crate::ui::workspace::handoff_row(app, cx))
+                                .flatten(),
+                        )
+                        .children(crate::ui::trust::strip(app, cx))
+                        .child(app.dock().clone())
+                        .ui_id(ui_id::WORKSPACE),
+                ),
+        )
+        .child(status_bar::render(app, window, cx))
+}
+
 /// Whether anything is painted over the dock this frame.
 ///
 /// A child webview is a native view the platform stacks over the whole window, so it cannot be
 /// covered by a modal the way an element can — the window has to take it off screen instead. The
 /// list is the overlays above, and a new one belongs here as well as there.
-fn overlaid(app: &AppState, cx: &App) -> bool {
+pub(crate) fn overlaid(app: &AppState, cx: &App) -> bool {
     let workbench = &app.workbench;
     workbench.project_settings.is_some()
         || workbench.settings.open

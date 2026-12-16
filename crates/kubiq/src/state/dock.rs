@@ -221,8 +221,9 @@ pub enum PanelKind {
     /// Never rebuilt from a saved layout: the jobs live in memory only.
     DbJobs,
     /// One internal-browser tab, named by its key — `state/browser`'s `browser:<n>`. A centre tab,
-    /// several at once, in every rail mode. Never saved into a layout: a page is not something a
-    /// saved arrangement can put back.
+    /// several at once, in every rail mode. The key rides a saved layout, which gives the tab its
+    /// place back on a mode or project switch. A layout never opens a page: after a restart the
+    /// leaf is dropped.
     Browser(String),
     /// One named task board (`T-360`), named by its slug. The default board is [`Self::Centre`] in
     /// Tasks mode, so this is only ever a *named* one. A centre tab beside it, never closable: a
@@ -232,8 +233,9 @@ pub enum PanelKind {
     /// they are looking at, so it has to survive the rail-mode change that takes them there.
     Help,
     /// One panel an edition draws (`ext::panel`, `D265`), named by its key: the spec's id, or the
-    /// id and `/` and the edition's own suffix. A centre tab, drawn in every mode while a project is
-    /// open. The key rides a saved layout; a key whose spec this build lacks is dropped on restore.
+    /// id and `/` and the edition's own suffix. It opens by a gesture only, and is drawn only in the
+    /// project and the rail mode it was opened in. The key rides a saved layout, which gives the
+    /// panel its place back after a switch. A restart brings none back.
     Extension(String),
 }
 
@@ -287,6 +289,10 @@ impl PanelKind {
     /// The name every extension panel answers, on [`Self::DB_ITEM`]'s terms: the key travels in
     /// the payload.
     pub const EXTENSION: &'static str = "kubiq.ext";
+
+    /// The name every browser tab answers, on [`Self::DB_ITEM`]'s terms: the key travels in the
+    /// payload, and means something in this process only.
+    pub const BROWSER: &'static str = "kubiq.browser";
 
     /// The name every item tab answers, on [`Self::DB_ITEM`]'s terms: the tab key travels in the
     /// payload. The active facet does not.
@@ -418,7 +424,7 @@ impl PanelKind {
             PanelKind::DbAdmin(_) => Self::DB_ADMIN,
             PanelKind::DbPlan(_) => Self::DB_PLAN,
             PanelKind::DbJobs => "kubiq.db.jobs",
-            PanelKind::Browser(_) => "kubiq.browser",
+            PanelKind::Browser(_) => Self::BROWSER,
             PanelKind::Board(_) => Self::BOARD,
             PanelKind::Task => "kubiq.task",
             PanelKind::AgentsExplorer => "kubiq.agents.explorer",
@@ -653,8 +659,8 @@ impl PanelKind {
             // along. It wants a project for the panel's reason: the record is the project's.
             PanelKind::MissionView(_) => at.has_project,
             PanelKind::Help => true,
-            // A document an edition draws: in every mode, while the project it was opened in is on
-            // screen (`file_open` carries that, as for a browser tab).
+            // A panel an edition draws: only in the project and the mode it was opened in
+            // (`file_open` carries that, from `AppState::ext_open_here`).
             PanelKind::Extension(_) => at.has_project && at.file_open,
         }
     }

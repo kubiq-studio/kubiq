@@ -15,11 +15,14 @@ use gpui::{AppContext as _, Entity, TestAppContext, WindowHandle};
 use gpui_component::Root;
 use gpui_component::dock::InsertTarget;
 use kubiq::app::{AppState, BusHub};
+use kubiq::ext::SlotId;
+use kubiq::ext::panel;
 use kubiq::state::RailMode;
 use kubiq::state::WindowRegistry;
-use kubiq::state::dock::Region;
+use kubiq::state::dock::{PanelKind, Region};
 use kubiq::state::editor::ViewLayout;
 use kubiq::state::prefs;
+use kubiq::ui::dock::WorkbenchPanel;
 use kubiq::ui::dock::placement_of;
 use kubiq_proto::bus;
 use kubiq_proto::ids::{ProjectId, TaskId};
@@ -46,6 +49,7 @@ impl Fixture {
     }
 
     fn start(pointed: bool, cx: &mut TestAppContext) -> Self {
+        register_panels();
         let snapshot = a_project();
         let project = snapshot.record.id;
         let (hub, host) = bus::hub();
@@ -191,6 +195,171 @@ impl Fixture {
         cx.run_until_parked();
     }
 
+    /// Open an edition's panel, the way its own gesture does.
+    fn open_ext(&self, key: &str, cx: &mut TestAppContext) {
+        let key = key.to_string();
+        self.gesture(cx, move |state, _, cx| state.open_ext_panel(key, cx));
+    }
+
+    /// Whether the user can see a panel of this kind.
+    fn sees(&self, kind: &PanelKind, cx: &mut TestAppContext) -> bool {
+        self.state
+            .read_with(cx, |state, cx| state.kind_on_screen(kind, cx))
+    }
+
+    /// The panel of one kind, where the tree holds it.
+    fn panel(&self, kind: &PanelKind, cx: &mut TestAppContext) -> Option<Entity<WorkbenchPanel>> {
+        self.state.read_with(cx, |state, cx| {
+            let dock = state.dock().read(cx);
+            [Region::Centre, Region::Left, Region::Right, Region::Bottom]
+                .into_iter()
+                .filter_map(|region| dock.layout(placement_of(region)))
+                .flat_map(|tree| tree.panels())
+                .filter_map(|id| dock.panel(id)?.view().downcast::<WorkbenchPanel>().ok())
+                .find(|panel| panel.read(cx).kind() == kind)
+        })
+    }
+
+    /// Click a tab: its group displays it.
+    fn click_tab(&self, kind: &PanelKind, cx: &mut TestAppContext) {
+        let id = self
+            .panel(kind, cx)
+            .expect("the tab is in the tree")
+            .entity_id();
+        self.gesture(cx, move |state, window, cx| {
+            state.dock().clone().update(cx, |dock, cx| {
+                dock.select_panel(id.into(), window, cx);
+            });
+        });
+    }
+
+    /// Click a tab's close.
+    fn close_tab(&self, kind: &PanelKind, cx: &mut TestAppContext) {
+        let panel = self.panel(kind, cx).expect("the tab is in the tree");
+        self.window
+            .update(cx, |_, window, cx| {
+                kubiq::ui::dock::close_panel(&panel, window, cx);
+            })
+            .expect("the window is open");
+        cx.run_until_parked();
+    }
+
+    /// The layout of one mode in the last preferences the window wrote since the last call.
+    fn saved(&self, mode: RailMode) -> Option<prefs::ModeLayout> {
+        let mut last = None;
+        while let Ok(event) = self.host.recv_timeout(std::time::Duration::from_millis(50)) {
+            if let bus::FromClient::Said {
+                message:
+                    Message::SetPreferences {
+                        scope: Scope::Project(_),
+                        value,
+                    },
+                ..
+            } = event
+            {
+                last = prefs::decode::<prefs::ViewPrefs>(&value);
+            }
+        }
+        last?.modes.get(&mode.layout_slot()).cloned()
+    }
+
+    /// A file open in the centre with its text in an editor.
+    fn open_text(&self, path: &str, cx: &mut TestAppContext) {
+        self.open_file(path, cx);
+        let bytes = b"one\ntwo\nthree\n".to_vec();
+        let project = self.state.read_with(cx, |state, cx| state.project(cx));
+        self.deliver(
+            Message::ProjectFileContents {
+                project_id: project.expect("a project is on screen"),
+                rel_path: path.to_string(),
+                contents: kubiq_proto::files::FileContents {
+                    len: bytes.len() as u64,
+                    version: Some(kubiq_proto::files::FileVersion {
+                        len: bytes.len() as u64,
+                        modified: None,
+                    }),
+                    bytes,
+                    truncated: false,
+                    is_binary: false,
+                },
+            },
+            cx,
+        );
+    }
+
+    /// A browser tab in the centre. The test window has no native handle, so it has no webview.
+    fn open_page(&self, url: &str, cx: &mut TestAppContext) -> PanelKind {
+        let mut key = None;
+        self.gesture(cx, |state, _, cx| key = state.open_browser(url, true, cx));
+        PanelKind::Browser(key.expect("a tab opened"))
+    }
+
+    /// An agent opens a page in a new tab of a project.
+    fn agent_opens_page(&self, project: ProjectId, url: &str, cx: &mut TestAppContext) {
+        self.deliver(
+            Message::BrowserCommand {
+                project_id: project,
+                req_id: kubiq_proto::ids::BrowserReqId::generate(),
+                cmd: kubiq_proto::browser::BrowserCmd::Open {
+                    url: url.to_string(),
+                    new_tab: true,
+                },
+            },
+            cx,
+        );
+    }
+
+    /// Long enough for a full screen state to count as settled.
+    fn settle_screen(&self, cx: &mut TestAppContext) {
+        for _ in 0..8 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(250));
+            cx.run_until_parked();
+        }
+    }
+
+    fn present(&self, key: &str, cx: &mut TestAppContext) {
+        self.gesture(cx, |state, window, cx| {
+            state.toggle_presentation(key, window, cx)
+        });
+    }
+
+    fn presented(&self, cx: &mut TestAppContext) -> Option<String> {
+        self.state
+            .read_with(cx, |state, _| state.presented().map(str::to_string))
+    }
+
+    fn full_screen(&self, cx: &mut TestAppContext) -> bool {
+        self.window
+            .update(cx, |_, window, _| window.is_fullscreen())
+            .expect("the window is open")
+    }
+
+    fn keys(&self, keys: &str, cx: &mut TestAppContext) {
+        cx.simulate_keystrokes(self.window.into(), keys);
+        cx.run_until_parked();
+    }
+
+    /// The panel that has the keyboard.
+    fn keyboard(&self, cx: &mut TestAppContext) -> Option<PanelKind> {
+        self.window
+            .update(cx, |_, window, cx| {
+                let focused = window.focused(cx)?;
+                let dock = self.state.read(cx).dock().read(cx);
+                [Region::Centre, Region::Left, Region::Right, Region::Bottom]
+                    .into_iter()
+                    .filter_map(|region| dock.layout(placement_of(region)))
+                    .flat_map(|tree| tree.panels())
+                    .filter_map(|id| dock.panel(id)?.view().downcast::<WorkbenchPanel>().ok())
+                    .map(|panel| panel.read(cx))
+                    .find(|panel| {
+                        gpui::Focusable::focus_handle(*panel, cx).contains(&focused, window)
+                    })
+                    .map(|panel| panel.kind().clone())
+            })
+            .expect("the window is open")
+    }
+
     fn mode(&self, cx: &mut TestAppContext) -> RailMode {
         self.state
             .read_with(cx, |state, _| state.workbench.rail_mode)
@@ -239,6 +408,44 @@ impl Fixture {
             state.set_view_layout(&key, layout, cx)
         });
     }
+}
+
+/// An edition's two panels, one per home: the centre and the bottom dock. Once per process,
+/// before any window resolves the registry.
+fn register_panels() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let mut reg = panel::base_registry();
+        for (id, home) in [
+            (CENTRE_EXT, Region::Centre),
+            (BOTTOM_EXT, Region::Bottom),
+            (COUNTED_EXT, Region::Centre),
+        ] {
+            panel::register(
+                &mut reg,
+                panel::ExtPanelSpec {
+                    id: SlotId(id),
+                    title: |_, key, _| key.to_string().into(),
+                    render: |_, _, _, _| gpui::IntoElement::into_any_element(gpui::div()),
+                    closed: (id == COUNTED_EXT).then_some(|_, _, _| {
+                        CLOSED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }),
+                    home,
+                },
+            );
+        }
+        panel::install(reg);
+    });
+}
+
+const CENTRE_EXT: &str = "test.centre";
+const BOTTOM_EXT: &str = "test.bottom";
+/// The panel that counts how often its spec was told of a close. One test uses it.
+const COUNTED_EXT: &str = "test.counted";
+static CLOSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn ext(key: &str) -> PanelKind {
+    PanelKind::Extension(key.to_string())
 }
 
 fn a_project() -> ProjectSnapshot {
@@ -1249,4 +1456,542 @@ fn a_file_opens_in_the_first_lens_that_shows_it(cx: &mut TestAppContext) {
                 .contains(&kubiq::state::node::RootKind::Files)
         );
     });
+}
+
+/// An extension panel shows where it was opened and nowhere else: not in another mode, with or
+/// without a saved layout, and not in another lens of the shared arrangement. It comes back where
+/// it was opened, and the switch is not a close.
+#[gpui::test]
+fn an_extension_panel_stays_in_its_mode(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    for key in [CENTRE_EXT, BOTTOM_EXT] {
+        fixture.open_ext(key, cx);
+        assert!(fixture.sees(&ext(key), cx), "{key} opens on its gesture");
+    }
+
+    // Git has no saved layout on the first visit, and has one on the second.
+    for round in 0..2 {
+        fixture.switch_to(RailMode::GIT, cx);
+        assert!(
+            !fixture.holds("kubiq.ext", cx),
+            "round {round}: not in Git's tree: {:?}",
+            fixture.panels(cx)
+        );
+        // Make Git write its own arrangement down.
+        fixture.toggle_region(Region::Left, cx);
+        let blob = format!("{:?}", fixture.saved(RailMode::GIT));
+        assert!(!blob.contains("kubiq.ext"), "round {round}: {blob}");
+
+        fixture.switch_to(RailMode::IDE, cx);
+        for key in [CENTRE_EXT, BOTTOM_EXT] {
+            assert!(
+                fixture.panel(&ext(key), cx).is_some(),
+                "round {round}: {key} is back where it was opened: {:?}",
+                fixture.panels(cx)
+            );
+        }
+        assert!(fixture.sees(&ext(BOTTOM_EXT), cx), "round {round}");
+    }
+
+    fixture.switch_to(RailMode::KB, cx);
+    for key in [CENTRE_EXT, BOTTOM_EXT] {
+        assert!(!fixture.sees(&ext(key), cx), "{key} is hidden in KB");
+    }
+    fixture.switch_to(RailMode::IDE, cx);
+    assert!(fixture.sees(&ext(BOTTOM_EXT), cx));
+}
+
+/// A close is for every place. A layout that still names the panel does not bring it back, and a
+/// new open in one mode does not bring it back in the other.
+#[gpui::test]
+fn a_closed_extension_panel_stays_closed(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let key = ext(CENTRE_EXT);
+    fixture.switch_to(RailMode::IDE, cx);
+    fixture.open_ext(CENTRE_EXT, cx);
+    fixture.switch_to(RailMode::GIT, cx);
+    // The window kept the panel out of the tree. The gesture must still put it in this one.
+    fixture.open_ext(CENTRE_EXT, cx);
+    assert!(fixture.sees(&key, cx), "a second mode shows it when asked");
+
+    fixture.close_tab(&key, cx);
+    assert!(fixture.panel(&key, cx).is_none());
+    fixture.switch_to(RailMode::IDE, cx);
+    assert!(
+        fixture.panel(&key, cx).is_none(),
+        "the IDE's layout named it, and it was closed: {:?}",
+        fixture.panels(cx)
+    );
+
+    fixture.switch_to(RailMode::GIT, cx);
+    fixture.open_ext(CENTRE_EXT, cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    assert!(fixture.panel(&key, cx).is_none());
+    fixture.switch_to(RailMode::GIT, cx);
+    assert!(fixture.sees(&key, cx));
+}
+
+/// A layout on disk that names an extension panel opens none after a start.
+#[gpui::test]
+fn a_saved_layout_opens_no_extension_panel(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    fixture.open_ext(CENTRE_EXT, cx);
+    fixture.open_ext(BOTTOM_EXT, cx);
+    fixture.switch_to(RailMode::GIT, cx);
+    let infected = fixture
+        .saved(RailMode::IDE)
+        .expect("the IDE wrote its layout");
+    assert!(format!("{infected:?}").contains("kubiq.ext"));
+
+    let second = fixture.also_holding(cx);
+    let mut view = prefs::ViewPrefs {
+        rail_mode: RailMode::IDE,
+        ..prefs::ViewPrefs::default()
+    };
+    for mode in [RailMode::IDE, RailMode::TASKS] {
+        view.modes.insert(mode, infected.clone());
+    }
+    fixture.deliver(
+        Message::Preferences {
+            scope: Scope::Project(second),
+            value: Some(prefs::encode(&view)),
+        },
+        cx,
+    );
+    fixture.activate(second, cx);
+    for mode in [RailMode::IDE, RailMode::TASKS, RailMode::IDE] {
+        fixture.switch_to(mode, cx);
+        assert!(
+            !fixture.holds("kubiq.ext", cx),
+            "{mode:?}: {:?}",
+            fixture.panels(cx)
+        );
+    }
+}
+
+/// The same key opened from two projects shows in both, and a project that did not open it does
+/// not show it.
+#[gpui::test]
+fn an_extension_panel_belongs_to_the_projects_that_opened_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let first = fixture.project;
+    let second = fixture.also_holding(cx);
+    let key = ext(CENTRE_EXT);
+
+    fixture.activate(first, cx);
+    fixture.open_ext(CENTRE_EXT, cx);
+    fixture.activate(second, cx);
+    assert!(fixture.panel(&key, cx).is_none());
+    fixture.activate(first, cx);
+    assert!(fixture.sees(&key, cx), "back where it was opened");
+
+    fixture.activate(second, cx);
+    fixture.open_ext(CENTRE_EXT, cx);
+    assert!(fixture.sees(&key, cx), "the second project's own gesture");
+    fixture.activate(first, cx);
+    assert!(fixture.sees(&key, cx));
+}
+
+/// The lenses share one arrangement. Each lens displays the tab it displayed before, whatever tab
+/// the user picked in the lens between, and the switch is not written down as a rearrangement.
+#[gpui::test]
+fn a_lens_displays_its_tab_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    for path in ["src/a.rs", "src/b.rs"] {
+        fixture.open_file(path, cx);
+    }
+    let (a, b) = (PanelKind::item("src/a.rs"), PanelKind::item("src/b.rs"));
+    fixture.click_tab(&a, cx);
+
+    fixture.switch_to(RailMode::EXPLORER, cx);
+    fixture.click_tab(&b, cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    assert!(fixture.sees(&a, cx), "the IDE's own tab");
+    fixture.switch_to(RailMode::EXPLORER, cx);
+    assert!(fixture.sees(&b, cx), "the Explorer's own tab");
+
+    // A tab that no lens governs is remembered too: an extension panel in front of the files.
+    fixture.switch_to(RailMode::IDE, cx);
+    fixture.open_ext(CENTRE_EXT, cx);
+    fixture.switch_to(RailMode::EXPLORER, cx);
+    assert!(fixture.sees(&b, cx));
+    fixture.switch_to(RailMode::IDE, cx);
+    assert!(fixture.sees(&ext(CENTRE_EXT), cx));
+
+    // Closed while the user was away: the group's own choice stands.
+    fixture.click_tab(&a, cx);
+    fixture.switch_to(RailMode::EXPLORER, cx);
+    fixture.close_tab(&a, cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    assert!(fixture.sees(&b, cx) || fixture.sees(&ext(CENTRE_EXT), cx));
+}
+
+/// A gesture that moves the window and opens a file shows that file, not the remembered tab.
+#[gpui::test]
+fn an_explicit_open_wins_over_the_remembered_tab(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    for path in ["src/a.rs", "src/b.rs"] {
+        fixture.open_file(path, cx);
+    }
+    let (a, b) = (PanelKind::item("src/a.rs"), PanelKind::item("src/b.rs"));
+    fixture.switch_to(RailMode::GIT, cx);
+
+    // One already open, then one that is new.
+    let revealed = a.clone();
+    fixture.gesture(cx, move |state, _, cx| {
+        state.open_in_home_lens(revealed, cx)
+    });
+    assert_eq!(fixture.mode(cx), RailMode::IDE);
+    assert!(fixture.sees(&a, cx) && !fixture.sees(&b, cx));
+
+    fixture.switch_to(RailMode::GIT, cx);
+    fixture.gesture(cx, |state, _, cx| {
+        state.set_rail_mode(RailMode::IDE, cx);
+        state.select_file("src/c.rs".to_string(), cx);
+    });
+    assert!(fixture.sees(&PanelKind::item("src/c.rs"), cx));
+}
+
+/// The keyboard goes back to the panel that had it, across a mode, a lens and a project, and not
+/// to the file the dock displays beside it.
+#[gpui::test]
+fn the_keyboard_comes_back_with_the_place(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let first = fixture.project;
+    let second = fixture.also_holding(cx);
+    fixture.activate(first, cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    fixture.open_text("src/a.rs", cx);
+    let a = PanelKind::item("src/a.rs");
+    assert_eq!(fixture.keyboard(cx), Some(a.clone()), "the editor has it");
+    let round_trips = |cx: &mut TestAppContext, want: &PanelKind| {
+        for mode in [RailMode::GIT, RailMode::EXPLORER] {
+            fixture.switch_to(mode, cx);
+            // The click on the rail takes the focus out of every panel first.
+            fixture.gesture(cx, |state, window, cx| {
+                state.workbench_focus.focus(window, cx)
+            });
+            fixture.switch_to(RailMode::IDE, cx);
+            assert_eq!(fixture.keyboard(cx).as_ref(), Some(want), "after {mode:?}");
+        }
+        fixture.activate(second, cx);
+        fixture.activate(first, cx);
+        assert_eq!(fixture.keyboard(cx).as_ref(), Some(want), "after a project");
+        assert!(fixture.sees(&a, cx));
+    };
+    let cursor = |cx: &mut TestAppContext| {
+        fixture.state.read_with(cx, |state, cx| {
+            let file = state.file("src/a.rs", cx).expect("the file is open");
+            file.buffer().expect("it has a buffer").read(cx).cursor()
+        })
+    };
+    fixture.gesture(cx, |state, window, cx| {
+        let buffer = state.file("src/a.rs", cx).and_then(|file| file.buffer());
+        let buffer = buffer.expect("it has a buffer").clone();
+        buffer.update(cx, |buffer, cx| {
+            buffer.set_cursor_position(gpui_component::input::Position::new(2, 3), window, cx)
+        });
+    });
+    let at = cursor(cx);
+    assert_ne!(at, 0);
+    round_trips(cx, &a);
+    assert_eq!(cursor(cx), at, "the caret did not move");
+
+    fixture.gesture(cx, |state, window, cx| {
+        state.reveal_explorer_filter(window, cx)
+    });
+    round_trips(cx, &PanelKind::Explorer);
+}
+
+/// A dialog that is up over the switch keeps the keyboard.
+#[gpui::test]
+fn a_return_takes_no_keyboard_from_a_dialog(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    fixture.open_text("src/a.rs", cx);
+    fixture.switch_to(RailMode::GIT, cx);
+    fixture.gesture(cx, |state, window, cx| {
+        state.workbench_focus.focus(window, cx);
+        state.workbench.file_dialog = Some(kubiq::state::workbench::FileDialog::PasteImage);
+        state.set_rail_mode(RailMode::IDE, cx);
+    });
+    assert_eq!(fixture.keyboard(cx), None);
+}
+
+/// A browser tab keeps its place in the strip, and a displayed one is displayed again. It is never
+/// in another project's window arrangement.
+#[gpui::test]
+fn a_browser_tab_comes_back_where_it_was(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let first = fixture.project;
+    let second = fixture.also_holding(cx);
+    fixture.activate(first, cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    let one = fixture.open_page("http://one.test/", cx);
+    fixture.open_file("src/a.rs", cx);
+    let two = fixture.open_page("http://two.test/", cx);
+    fixture.open_file("src/b.rs", cx);
+    fixture.click_tab(&one, cx);
+    let before = fixture.panels(cx);
+
+    fixture.switch_to(RailMode::GIT, cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    assert!(fixture.sees(&one, cx), "after a mode");
+    assert_eq!(fixture.panels(cx), before, "in the same order");
+
+    fixture.activate(second, cx);
+    assert!(
+        !fixture.holds("kubiq.browser", cx),
+        "{:?}",
+        fixture.panels(cx)
+    );
+    fixture.activate(first, cx);
+    assert!(fixture.sees(&one, cx), "after a project");
+    assert!(fixture.panel(&two, cx).is_some());
+}
+
+/// An agent can open a page in a project the window holds in the background. The project on screen
+/// does not change, and the tab is there when the user goes to its project, behind the tab on
+/// display.
+#[gpui::test]
+fn a_page_opened_in_the_background_waits_for_its_project(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let first = fixture.project;
+    let second = fixture.also_holding(cx);
+    fixture.activate(second, cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    fixture.open_file("src/z.rs", cx);
+    fixture.activate(first, cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    fixture.open_file("src/a.rs", cx);
+    let before = fixture.dump(cx);
+
+    fixture.agent_opens_page(second, "http://agent.test/", cx);
+    assert_eq!(fixture.dump(cx), before);
+    assert!(fixture.sees(&PanelKind::item("src/a.rs"), cx));
+
+    fixture.activate(second, cx);
+    assert!(
+        fixture.holds("kubiq.browser", cx),
+        "{:?}",
+        fixture.panels(cx)
+    );
+    assert!(fixture.sees(&PanelKind::item("src/z.rs"), cx));
+    fixture.activate(first, cx);
+    assert!(!fixture.holds("kubiq.browser", cx));
+}
+
+/// A mode with no saved layout has nothing that names the tab, and the tab still comes back.
+#[gpui::test]
+fn a_browser_tab_comes_back_to_a_mode_with_no_layout(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let first = fixture.project;
+    let second = fixture.also_holding(cx);
+    fixture.activate(first, cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    let page = fixture.open_page("http://one.test/", cx);
+    fixture.switch_to(RailMode::TEAMS, cx);
+    assert!(fixture.panel(&page, cx).is_some());
+
+    fixture.activate(second, cx);
+    assert!(fixture.panel(&page, cx).is_none());
+    fixture.activate(first, cx);
+    assert_eq!(fixture.mode(cx), RailMode::TEAMS);
+    assert!(
+        fixture.panel(&page, cx).is_some(),
+        "{:?}",
+        fixture.panels(cx)
+    );
+}
+
+/// A project that leaves the window takes its extension panels with it, and the spec is told once.
+/// A panel that another project also opened stays there.
+#[gpui::test]
+fn a_closed_project_closes_its_extension_panels(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let fixture = Fixture::open(cx);
+    let first = fixture.project;
+    let second = fixture.also_holding(cx);
+    fixture.activate(second, cx);
+    fixture.open_ext(CENTRE_EXT, cx);
+    fixture.activate(first, cx);
+    for key in [CENTRE_EXT, COUNTED_EXT] {
+        fixture.open_ext(key, cx);
+    }
+    assert!(fixture.sees(&ext(COUNTED_EXT), cx));
+    assert_eq!(CLOSED.load(SeqCst), 0);
+
+    fixture.gesture(cx, move |state, _, cx| state.close_project(first, true, cx));
+    assert_eq!(CLOSED.load(SeqCst), 1);
+    assert!(fixture.panel(&ext(COUNTED_EXT), cx).is_none());
+    assert!(fixture.panel(&ext(CENTRE_EXT), cx).is_some());
+
+    fixture.gesture(cx, move |state, _, cx| state.take_project(first, cx));
+    fixture.activate(first, cx);
+    assert!(!fixture.holds("kubiq.ext", cx), "{:?}", fixture.panels(cx));
+    assert_eq!(CLOSED.load(SeqCst), 1);
+}
+
+/// The page fills a full screen window, and the dock does not change. A double Escape puts the
+/// window back.
+#[gpui::test]
+fn a_presented_page_changes_no_arrangement(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.bind_keys(kubiq::ui::browser::key_bindings()));
+    let fixture = Fixture::open(cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    fixture.open_file("src/a.rs", cx);
+    let page = fixture.open_page("http://one.test/", cx);
+    let key = page.browser_key().unwrap().to_string();
+    let layout = fixture.dump(cx);
+    let _ = fixture.saved(RailMode::IDE);
+
+    fixture.present(&key, cx);
+    assert_eq!(fixture.presented(cx), Some(key.clone()));
+    assert!(fixture.full_screen(cx));
+    assert_eq!(fixture.dump(cx), layout);
+    assert!(
+        fixture.saved(RailMode::IDE).is_none(),
+        "nothing is written down"
+    );
+
+    // One Escape is the page's. A second that comes late is a first one again.
+    fixture.keys("escape", cx);
+    assert_eq!(fixture.presented(cx), Some(key.clone()));
+    fixture.keys("escape", cx);
+    assert_eq!(fixture.presented(cx), None);
+    assert!(!fixture.full_screen(cx));
+    assert_eq!(fixture.dump(cx), layout);
+    assert!(fixture.sees(&page, cx));
+
+    // The shortcut leaves as well as enters, and a window that was full screen stays so.
+    fixture.settle_screen(cx);
+    fixture.gesture(cx, |_, window, _| window.toggle_fullscreen());
+    fixture.present(&key, cx);
+    fixture.keys("alt-shift-f", cx);
+    assert_eq!(fixture.presented(cx), None);
+    fixture.settle_screen(cx);
+    assert!(fixture.full_screen(cx));
+}
+
+/// Holding the shortcut toggles once.
+#[gpui::test]
+fn a_held_shortcut_toggles_once(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    let page = fixture.open_page("http://one.test/", cx);
+    let key = page.browser_key().unwrap().to_string();
+    let press = |is_held: bool, cx: &mut TestAppContext| {
+        // The bare handle: the event reaches views that a lease on the root would block.
+        cx.update_window(fixture.window.into(), |_, window, cx| {
+            let event = gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("alt-shift-f").unwrap(),
+                is_held,
+                prefer_character_input: false,
+            };
+            window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx);
+        })
+        .expect("the window is open");
+        cx.run_until_parked();
+        fixture.presented(cx).is_some()
+    };
+    fixture.present(&key, cx);
+    assert!(press(true, cx), "a repeat");
+    assert!(press(true, cx), "a repeat");
+    assert!(!press(false, cx), "a press");
+}
+
+/// The page hides every panel, so one the user opens ends the presentation. An agent's does not.
+#[gpui::test]
+fn a_presentation_gives_way_to_what_the_user_opens(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    let page = fixture.open_page("http://one.test/", cx);
+    let key = page.browser_key().unwrap().to_string();
+
+    fixture.present(&key, cx);
+    fixture.agent_opens_page(fixture.project, "http://agent.test/", cx);
+    assert_eq!(fixture.presented(cx), Some(key.clone()), "an agent's tab");
+
+    let linked = fixture.open_page("http://two.test/", cx);
+    assert_eq!(fixture.presented(cx), None, "a link in a new tab");
+    assert!(!fixture.full_screen(cx));
+    assert!(fixture.sees(&linked, cx));
+
+    fixture.present(&key, cx);
+    fixture.open_file("src/a.rs", cx);
+    assert_eq!(fixture.presented(cx), None, "a file");
+    assert!(fixture.sees(&PanelKind::item("src/a.rs"), cx));
+
+    fixture.present(&key, cx);
+    fixture.reveal_console(cx);
+    assert_eq!(fixture.presented(cx), None, "a panel past the queue");
+}
+
+#[gpui::test]
+fn only_a_quick_second_escape_with_nothing_over_the_page_ends_it(cx: &mut TestAppContext) {
+    use std::time::{Duration, Instant};
+    let fixture = Fixture::open(cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    let page = fixture.open_page("http://one.test/", cx);
+    let key = page.browser_key().unwrap().to_string();
+    fixture.present(&key, cx);
+    let start = Instant::now();
+    let press = |after: u64, cx: &mut TestAppContext| {
+        fixture.gesture(cx, |state, window, cx| {
+            state.escape_presentation(start + Duration::from_millis(after), window, cx)
+        });
+        fixture.presented(cx).is_some()
+    };
+    assert!(press(0, cx));
+    assert!(press(700, cx), "too late");
+
+    fixture.gesture(cx, |state, _, _| {
+        state.workbench.file_dialog = Some(kubiq::state::workbench::FileDialog::PasteImage)
+    });
+    assert!(press(800, cx), "the dialog's own Escape");
+    fixture.gesture(cx, |state, _, _| state.workbench.file_dialog = None);
+    assert!(press(900, cx), "a first one again");
+    assert!(!press(1300, cx));
+}
+
+/// The presentation belongs to its tab, its place and the full screen window.
+#[gpui::test]
+fn a_presentation_ends_with_what_it_shows(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let first = fixture.project;
+    let second = fixture.also_holding(cx);
+    fixture.activate(first, cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    let page = fixture.open_page("http://one.test/", cx);
+    let key = page.browser_key().unwrap().to_string();
+    let ended = |why: &str, cx: &mut TestAppContext| {
+        assert_eq!(fixture.presented(cx), None, "{why}");
+        assert!(!fixture.full_screen(cx), "{why}");
+    };
+
+    fixture.present(&key, cx);
+    fixture.switch_to(RailMode::GIT, cx);
+    ended("a mode switch", cx);
+    fixture.switch_to(RailMode::IDE, cx);
+
+    fixture.present(&key, cx);
+    fixture.activate(second, cx);
+    ended("a project switch", cx);
+    fixture.activate(first, cx);
+
+    // The user leaves full screen with the system's own control.
+    fixture.present(&key, cx);
+    fixture.settle_screen(cx);
+    assert!(fixture.presented(cx).is_some());
+    fixture.gesture(cx, |_, window, _| window.toggle_fullscreen());
+    fixture.settle_screen(cx);
+    ended("the system", cx);
+
+    fixture.present(&key, cx);
+    fixture.close_tab(&page, cx);
+    ended("the tab closed", cx);
 }

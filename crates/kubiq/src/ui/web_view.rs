@@ -216,6 +216,43 @@ pub enum BrowserEvent {
         realm: String,
         failed: bool,
     },
+    /// A key or a menu row that enters or leaves the presentation (`app/present.rs`). Read from
+    /// native events only: no page script can send it.
+    Presentation(PresentationAsk),
+}
+
+/// What the user asked of the presentation while the page had the keyboard or the mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresentationAsk {
+    /// The shortcut, or the row of the page's own menu.
+    Toggle,
+    /// Escape was pressed at this time. The page gets the key too.
+    Escape(std::time::Instant),
+}
+
+/// The tabs that fill their window now, for the row of the page's own menu. The menu opens from a
+/// native callback, which cannot read `AppState`.
+static PRESENTED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Say whether tab `key` fills its window.
+pub fn set_presented(key: &str, on: bool) {
+    if let Ok(mut tabs) = PRESENTED.lock() {
+        tabs.retain(|tab| tab != key);
+        if on {
+            tabs.push(key.to_string());
+        }
+    }
+}
+
+/// The row that enters or leaves the presentation of tab `key`, in the `⋯` menu and in the page's.
+pub fn presentation_label(key: &str) -> &'static str {
+    let on = PRESENTED
+        .lock()
+        .is_ok_and(|tabs| tabs.iter().any(|tab| tab == key));
+    match on {
+        true => "Exit full screen",
+        false => "Enter full screen",
+    }
 }
 
 static EVENTS: std::sync::Mutex<Vec<(String, BrowserEvent)>> = std::sync::Mutex::new(Vec::new());
@@ -366,6 +403,7 @@ pub fn open_browser(
         platform::open_with(key, builder, window, cx)?;
         if let Some(view) = platform::view(key) {
             auth::register(view.read(cx).raw(), key, profile.dir_name());
+            presentation::register(view.read(cx).raw(), key);
         }
         Ok(())
     }
@@ -843,6 +881,8 @@ pub fn close(key: &str) {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         auth::forget(key);
+        #[cfg(target_os = "macos")]
+        presentation::forget(key);
         platform::close(key);
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -1403,6 +1443,444 @@ mod auth {
     }
 }
 
+// ── Presentation (Windows) ──────────────────────────────────────────────
+//
+// WebView2 is a window of its own, so gpui hears no key a page has. `AcceleratorKeyPressed` is
+// raised in this process before the page for Escape and for every key held with Alt, whatever frame
+// has the focus. `ContextMenuRequested` (`ICoreWebView2_11`) lets the host add a row to the page's
+// own menu, and WebView2 still draws that menu.
+
+#[cfg(target_os = "windows")]
+mod presentation {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND, COREWEBVIEW2_KEY_EVENT_KIND,
+        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+        COREWEBVIEW2_PHYSICAL_KEY_STATUS, ICoreWebView2_11,
+        ICoreWebView2AcceleratorKeyPressedEventArgs, ICoreWebView2ContextMenuRequestedEventArgs,
+        ICoreWebView2Environment9,
+    };
+    use webview2_com::{
+        AcceleratorKeyPressedEventHandler, ContextMenuRequestedEventHandler,
+        CustomItemSelectedEventHandler,
+    };
+    use windows_core::{HSTRING, Interface as _};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_CONTROL, VK_ESCAPE, VK_F, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    };
+
+    use super::{BrowserEvent, PresentationAsk, presentation_label, push};
+
+    /// Report tab `key`'s presentation gestures from here on.
+    pub(super) fn register(webview: &wry::WebView, key: &str) {
+        use wry::WebViewExtWindows as _;
+        let mut token = 0i64;
+
+        let owner = key.to_string();
+        let keys = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            if let Some(args) = args
+                // SAFETY: COM calls on the UI thread, on the event's own arguments.
+                && let Some((ask, taken)) = unsafe { pressed(&args) }
+            {
+                if let Some(ask) = ask {
+                    push(&owner, BrowserEvent::Presentation(ask));
+                }
+                if taken {
+                    // SAFETY: as above.
+                    unsafe { args.SetHandled(true)? };
+                }
+            }
+            Ok(())
+        }));
+        // SAFETY: a COM registration on the UI thread; the handler lives as long as the webview.
+        if let Err(err) = unsafe {
+            webview
+                .controller()
+                .add_AcceleratorKeyPressed(&keys, &mut token)
+        } {
+            tracing::warn!(target: "kubiq::browser", "page keys not watched: {err}");
+        }
+
+        let (Ok(view), Ok(environment)) = (
+            webview.webview().cast::<ICoreWebView2_11>(),
+            webview.environment().cast::<ICoreWebView2Environment9>(),
+        ) else {
+            tracing::warn!(target: "kubiq::browser", "WebView2 older than ICoreWebView2_11; its menu has no full screen row");
+            return;
+        };
+        let owner = key.to_string();
+        let menu = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
+            if let Some(args) = args {
+                // SAFETY: as above.
+                unsafe { add_row(&owner, &environment, &args)? };
+            }
+            Ok(())
+        }));
+        // SAFETY: as above.
+        if let Err(err) = unsafe { view.add_ContextMenuRequested(&menu, &mut token) } {
+            tracing::warn!(target: "kubiq::browser", "page menu not extended: {err}");
+        }
+    }
+
+    /// What a key means for the presentation, and whether the page must not see it. A key that
+    /// repeats means nothing, but a held shortcut still stays away from the page.
+    unsafe fn pressed(
+        args: &ICoreWebView2AcceleratorKeyPressedEventArgs,
+    ) -> Option<(Option<PresentationAsk>, bool)> {
+        let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+        let mut code = 0u32;
+        let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+        unsafe {
+            args.KeyEventKind(&mut kind).ok()?;
+            args.VirtualKey(&mut code).ok()?;
+            args.PhysicalKeyStatus(&mut status).ok()?;
+        }
+        if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+            && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
+        {
+            return None;
+        }
+        let down = |key: u16| unsafe { GetKeyState(i32::from(key)) } < 0;
+        let (alt, shift) = (down(VK_MENU), down(VK_SHIFT));
+        if down(VK_CONTROL) || down(VK_LWIN) || down(VK_RWIN) {
+            return None;
+        }
+        let first = !status.WasKeyDown.as_bool();
+        if code == u32::from(VK_F) && alt && shift {
+            return Some((first.then_some(PresentationAsk::Toggle), true));
+        }
+        let escape = code == u32::from(VK_ESCAPE) && !alt && !shift && first;
+        escape.then(|| {
+            (
+                Some(PresentationAsk::Escape(std::time::Instant::now())),
+                false,
+            )
+        })
+    }
+
+    /// Put "Enter full screen" or "Exit full screen" last in the page's menu.
+    unsafe fn add_row(
+        key: &str,
+        environment: &ICoreWebView2Environment9,
+        args: &ICoreWebView2ContextMenuRequestedEventArgs,
+    ) -> windows_core::Result<()> {
+        let owner = key.to_string();
+        let chosen = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+            push(&owner, BrowserEvent::Presentation(PresentationAsk::Toggle));
+            Ok(())
+        }));
+        let (mut count, mut token) = (0u32, 0i64);
+        unsafe {
+            let row = environment.CreateContextMenuItem(
+                &HSTRING::from(presentation_label(key)),
+                None,
+                COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+            )?;
+            row.add_CustomItemSelected(&chosen, &mut token)?;
+            let rows = args.MenuItems()?;
+            rows.Count(&mut count)?;
+            rows.InsertValueAtIndex(count, &row)
+        }
+    }
+}
+
+// ── Presentation (macOS) ────────────────────────────────────────────────
+//
+// A key the page has goes from AppKit to the page: gpui hears the ones with ⌘ and a few function
+// keys, and ⌥⇧F would type a glyph in the page. A local event monitor sees every key down of this
+// process before any view does, so the shortcut is taken there and Escape is noted there. It works
+// for a page with frames, and no page script takes part.
+//
+// `wry`'s webview class does not answer `willOpenMenu:withEvent:`. This adds the method, so the
+// page's own menu keeps its rows and gets one more.
+
+#[cfg(target_os = "macos")]
+mod presentation {
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::ptr::NonNull;
+
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{MainThreadMarker, MainThreadOnly as _};
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSMenu, NSMenuItem, NSView};
+    use objc2_foundation::NSString;
+
+    use super::{BrowserEvent, PresentationAsk, presentation_label, push};
+
+    /// The Escape key and the F key of a Latin layout, as hardware key codes.
+    const ESCAPE: u16 = 53;
+    const F: u16 = 3;
+
+    thread_local! {
+        /// Each browser tab's webview, by address.
+        static TABS: RefCell<HashMap<usize, String>> = RefCell::new(HashMap::new());
+        /// The time of the last key event that meant something for the presentation.
+        static LAST: Cell<f64> = const { Cell::new(0.0) };
+    }
+
+    /// What the webview's class answered `willOpenMenu:withEvent:` with before [`install_menu`].
+    static INHERITED: std::sync::OnceLock<Imp> = std::sync::OnceLock::new();
+
+    type WillOpenMenu = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut NSMenu, *mut NSEvent);
+
+    /// Report tab `key`'s presentation gestures from here on.
+    pub(super) fn register(webview: &wry::WebView, key: &str) {
+        use wry::WebViewExtMacOS as _;
+        let wk = webview.webview();
+        let object: &AnyObject = wk.as_ref();
+        install_menu(object.class());
+        watch_keys();
+        TABS.with_borrow_mut(|tabs| {
+            tabs.retain(|_, tab| tab != key);
+            tabs.insert(Retained::as_ptr(&wk) as usize, key.to_string());
+        });
+    }
+
+    pub(super) fn forget(key: &str) {
+        TABS.with_borrow_mut(|tabs| tabs.retain(|_, tab| tab != key));
+    }
+
+    /// The browser tab whose page `event` is for.
+    fn page_of(event: &NSEvent) -> Option<String> {
+        let window = event.window(MainThreadMarker::new()?)?;
+        let responder = window.firstResponder()?;
+        let mut view: Retained<NSView> = responder.downcast::<NSView>().ok()?;
+        loop {
+            let at = Retained::as_ptr(&view) as usize;
+            if let Some(key) = TABS.with_borrow(|tabs| tabs.get(&at).cloned()) {
+                return Some(key);
+            }
+            // SAFETY: a plain accessor, on the main thread.
+            view = unsafe { view.superview() }?;
+        }
+    }
+
+    /// What a key of the page means for the presentation, and whether the page must not see it.
+    /// A key that repeats means nothing, but a held shortcut still stays away from the page.
+    fn pressed(
+        code: u16,
+        letter: &str,
+        flags: NSEventModifierFlags,
+        repeat: bool,
+    ) -> Option<(Option<PresentationAsk>, bool)> {
+        let held = flags
+            & (NSEventModifierFlags::Command
+                | NSEventModifierFlags::Control
+                | NSEventModifierFlags::Option
+                | NSEventModifierFlags::Shift);
+        // The key that types F. A layout with no Latin letters has it by position only.
+        let f = letter.eq_ignore_ascii_case("f") || (code == F && !letter.is_ascii());
+        if f && held == NSEventModifierFlags::Option | NSEventModifierFlags::Shift {
+            return Some(((!repeat).then_some(PresentationAsk::Toggle), true));
+        }
+        (code == ESCAPE && held.is_empty() && !repeat).then(|| {
+            (
+                Some(PresentationAsk::Escape(std::time::Instant::now())),
+                false,
+            )
+        })
+    }
+
+    /// [`pressed`], for an event that may come a second time. WebKit can give a key the page did
+    /// not use back to the application, and the monitor then sees the same event again. `last` is
+    /// the time of the last event that had a meaning. The second sight means nothing more, and a
+    /// shortcut still stays away from the page. A time of zero is no time.
+    fn once(
+        (ask, taken): (Option<PresentationAsk>, bool),
+        at: f64,
+        last: f64,
+    ) -> (Option<PresentationAsk>, bool) {
+        (ask.filter(|_| at == 0.0 || at != last), taken)
+    }
+
+    /// Watch this process's key downs, once. The monitor lives as long as the process.
+    fn watch_keys() {
+        static WATCH: std::sync::Once = std::sync::Once::new();
+        WATCH.call_once(|| {
+            let seen = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+                // SAFETY: AppKit hands the block a live event for the length of the call.
+                let key = unsafe { event.as_ref() };
+                let letter = key
+                    .charactersIgnoringModifiers()
+                    .map(|text| text.to_string())
+                    .unwrap_or_default();
+                let meaning = pressed(key.keyCode(), &letter, key.modifierFlags(), key.isARepeat());
+                let Some(meaning) = meaning else {
+                    return event.as_ptr();
+                };
+                let Some(page) = page_of(key) else {
+                    return event.as_ptr();
+                };
+                let at = key.timestamp();
+                let (ask, taken) = once(meaning, at, LAST.replace(at));
+                if let Some(ask) = ask {
+                    push(&page, BrowserEvent::Presentation(ask));
+                }
+                match taken {
+                    true => std::ptr::null_mut(),
+                    false => event.as_ptr(),
+                }
+            });
+            // SAFETY: the block returns the event it was given, or null to end its dispatch.
+            let monitor = unsafe {
+                NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &seen)
+            };
+            match monitor {
+                Some(monitor) => std::mem::forget(monitor),
+                None => {
+                    tracing::warn!(target: "kubiq::browser", "page keys not watched")
+                }
+            }
+        });
+    }
+
+    /// `willOpenMenu:withEvent:`: the inherited one, then one row for the presentation.
+    unsafe extern "C-unwind" fn will_open_menu(
+        this: *mut AnyObject,
+        cmd: Sel,
+        menu: *mut NSMenu,
+        event: *mut NSEvent,
+    ) {
+        if let Some(&inherited) = INHERITED.get() {
+            // SAFETY: the inherited method has exactly this signature.
+            unsafe {
+                let inherited: WillOpenMenu = std::mem::transmute(inherited);
+                inherited(this, cmd, menu, event);
+            }
+        }
+        let key = TABS.with_borrow(|tabs| tabs.get(&(this as usize)).cloned());
+        let (Some(key), Some(mtm)) = (key, MainThreadMarker::new()) else {
+            return;
+        };
+        // SAFETY: AppKit passes a live menu, on the main thread.
+        let Some(menu) = (unsafe { menu.as_ref() }) else {
+            return;
+        };
+        // SAFETY: `toggle` is added to this object's class beside this method, and the menu closes
+        // before the webview goes.
+        let row = unsafe {
+            let row = NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(presentation_label(&key)),
+                Some(objc2::sel!(kubiqTogglePresentation:)),
+                &NSString::from_str("f"),
+            );
+            row.setTarget(this.as_ref());
+            row
+        };
+        row.setKeyEquivalentModifierMask(
+            NSEventModifierFlags::Option | NSEventModifierFlags::Shift,
+        );
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        menu.addItem(&row);
+    }
+
+    /// The row's action.
+    unsafe extern "C-unwind" fn toggle(this: *mut AnyObject, _cmd: Sel, _sender: *mut AnyObject) {
+        if let Some(key) = TABS.with_borrow(|tabs| tabs.get(&(this as usize)).cloned()) {
+            push(&key, BrowserEvent::Presentation(PresentationAsk::Toggle));
+        }
+    }
+
+    /// Add [`will_open_menu`] and [`toggle`] to `wry`'s webview class, once per process. Other
+    /// webviews of that class (a web panel) are not in `TABS`, so their menu does not change.
+    fn install_menu(class: &AnyClass) {
+        static INSTALL: std::sync::Once = std::sync::Once::new();
+        INSTALL.call_once(|| {
+            let opens = objc2::sel!(willOpenMenu:withEvent:);
+            if let Some(method) = class.instance_method(opens) {
+                let _ = INHERITED.set(method.implementation());
+            }
+            let menu: WillOpenMenu = will_open_menu;
+            let action: unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) = toggle;
+            // SAFETY: `wry`'s class does not define either method itself, so both are added. The
+            // first has the `v@:@@` signature it inherits from `NSView`, the second an action's.
+            let added = unsafe {
+                let class = class as *const _ as *mut _;
+                let row = objc2::ffi::class_addMethod(
+                    class,
+                    objc2::sel!(kubiqTogglePresentation:),
+                    std::mem::transmute::<_, Imp>(action),
+                    c"v@:@".as_ptr(),
+                );
+                row.as_bool()
+                    && objc2::ffi::class_addMethod(
+                        class,
+                        opens,
+                        std::mem::transmute::<_, Imp>(menu),
+                        c"v@:@@".as_ptr(),
+                    )
+                    .as_bool()
+            };
+            if !added {
+                tracing::warn!(target: "kubiq::browser", "page menu not extended");
+            }
+        });
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_shortcut_is_taken_from_the_page_and_escape_is_not() {
+            let both = NSEventModifierFlags::Option | NSEventModifierFlags::Shift;
+            let toggles = |code, letter: &str, flags, repeat| {
+                matches!(
+                    pressed(code, letter, flags, repeat),
+                    Some((Some(PresentationAsk::Toggle), true))
+                )
+            };
+            // Caps Lock and the like do not count.
+            assert!(toggles(
+                F,
+                "F",
+                both | NSEventModifierFlags::CapsLock,
+                false
+            ));
+            assert!(toggles(F, "\u{410}", both, false), "a Cyrillic layout");
+            assert!(!toggles(F, "U", both, false), "F's place on Dvorak");
+            assert!(!toggles(F, "F", NSEventModifierFlags::Shift, false));
+            assert!(!toggles(
+                F,
+                "F",
+                both | NSEventModifierFlags::Command,
+                false
+            ));
+            // Held down: nothing more happens, and no glyph reaches the page.
+            assert!(matches!(pressed(F, "F", both, true), Some((None, true))));
+
+            let none = NSEventModifierFlags::empty();
+            assert!(matches!(
+                pressed(ESCAPE, "\u{1b}", none, false),
+                Some((Some(PresentationAsk::Escape(_)), false))
+            ));
+            assert!(pressed(ESCAPE, "\u{1b}", none, true).is_none());
+            assert!(pressed(ESCAPE, "\u{1b}", both, false).is_none());
+            assert!(pressed(0, "a", none, false).is_none());
+        }
+
+        #[test]
+        fn one_event_seen_twice_counts_once() {
+            let escape = (
+                Some(PresentationAsk::Escape(std::time::Instant::now())),
+                false,
+            );
+            assert_eq!(once(escape, 12.5, 0.0), escape);
+            assert_eq!(once(escape, 12.5, 12.5), (None, false));
+            assert_eq!(once(escape, 12.7, 12.5), escape, "a second press");
+            assert_eq!(once(escape, 0.0, 0.0), escape, "an event with no time");
+            let toggle = (Some(PresentationAsk::Toggle), true);
+            assert_eq!(
+                once(toggle, 12.5, 12.5),
+                (None, true),
+                "and no glyph reaches the page"
+            );
+        }
+    }
+}
+
 // ── The keyboard, when a page holds it (macOS) ──────────────────────────
 //
 // A webview is a subview of gpui's own view, and gpui's view answers every key *equivalent*
@@ -1565,6 +2043,33 @@ pub fn claim_keyboard(window: &mut Window, cx: &mut App) {
     let _ = (window, cx);
 }
 
+/// Whether a page of `window` has the native keyboard. Windows tells gpui nothing about it, and
+/// gpui hears no key there either.
+pub fn page_has_keyboard(window: &Window, cx: &App) -> bool {
+    #[cfg(target_os = "macos")]
+    return keyboard_page(window, cx).is_some();
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, cx);
+        false
+    }
+}
+
+/// Put the keyboard in the page of tab `key`: gpui's focus on its webview, and the native keyboard
+/// in it. `false` when there is no webview.
+pub fn enter_page(key: &str, window: &mut Window, cx: &mut App) -> bool {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    if let Some(view) = platform::view(key) {
+        let handle = gpui::Focusable::focus_handle(view.read(cx), cx);
+        window.focus(&handle, cx);
+        focus_page(key, &handle, cx);
+        return true;
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = (key, window, cx);
+    false
+}
+
 /// Hand an edit shortcut to the page when a webview of `window` holds the keyboard: the matching
 /// selector (`copy:`, `paste:` …) is sent down the responder chain from it, the way an Edit menu
 /// would, and `true` says gpui must not dispatch the key. Anywhere else this is `false` and gpui
@@ -1599,6 +2104,21 @@ pub fn forward_edit_key(keystroke: &gpui::Keystroke, window: &Window, cx: &App) 
         let _ = (keystroke, window, cx);
         false
     }
+}
+
+/// Give the native keyboard back to the page of tab `key`, when `handle` is the one its webview
+/// holds gpui's focus with ([`claim_keyboard`]). Nothing for any other handle: the address field
+/// is gpui's own.
+pub fn focus_page(key: &str, handle: &gpui::FocusHandle, cx: &App) {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    if let Some(view) = platform::view(key) {
+        let view = view.read(cx);
+        if gpui::Focusable::focus_handle(view, cx) == *handle {
+            let _ = view.raw().focus();
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = (key, handle, cx);
 }
 
 /// Whether `key` has a live webview behind it.

@@ -230,7 +230,11 @@ wry = { version = "0.53.3", package = "lb-wry", features = ["mac-proxy"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = [
     "NSApplication",
+    # The browser's full screen shortcut and its row in the page's own menu.
+    "NSEvent",
     "NSImage",
+    "NSMenu",
+    "NSMenuItem",
     "NSPasteboard",
     "NSResponder",
     # The browser tab's edit keys: whether the window's first responder is inside a webview.
@@ -289,6 +293,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
+    "Win32_UI_Input_KeyboardAndMouse",
 ] }
 # The browser tab's HTTP sign-in: WebView2's `BasicAuthenticationRequested` (`ui/web_view.rs`).
 # Both already in the graph behind `lb-wry`, at the versions it resolves, so these are the same

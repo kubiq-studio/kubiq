@@ -78,6 +78,8 @@ this far: a pane is an ID, a title, and an emulator reading one end of the bus.
 | `agent_setup.rs` | The onboarding's Default agent step: `default_agent_configured`, the harness/model picks, the catalogue ask, `SetDefaultAgent` on passing the step |
 | `agents.rs` | The agents screen's behaviour: columns, bench, composers |
 | `chat.rs`, `panels.rs` | Chat tabs, and the dock's panels |
+| `place.rs` | The return to a project and rail mode: the displayed tab of each group, and the keyboard |
+| `present.rs` | The browser's full screen presentation: enter, leave, double Escape, the window's full screen |
 | `plan.rs` | The annotated document: open (dialog or tab), save, the `DocumentWire` trait (every plan-family message), `document_md_event` (each `MdViewEvent` to a verb), `refresh_document_decor`, the composer and the rail's focus |
 | `editor.rs`, `explorer.rs`, `picker.rs`, `nav.rs` | Files: open/save, the tree, the picker, navigation and bookmarks |
 | `code_nav.rs` | Go to definition and find occurrences, in the file and across the project: the buffer's `show_document` hook, the nav family's requests (`FindDefinition`, `FindReferences`, `ProjectSymbols`, `CancelNav`) and replies (`receive_nav`), the syntax hints, the popover's state changes, the References panel's mutators, the outline's right-click menu, `go_to_symbol`, one history entry for each jump |

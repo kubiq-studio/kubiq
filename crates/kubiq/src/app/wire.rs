@@ -449,7 +449,13 @@ impl AppState {
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             while let Ok(message) = from_host.recv_async().await {
                 if this
-                    .update(cx, |this, cx| this.receive(host, message, cx))
+                    .update(cx, |this, cx| {
+                        // What a message opens is not the user's gesture. It does not end a
+                        // presentation, and what was queued before it can.
+                        this.note_user_opens();
+                        this.receive(host, message, cx);
+                        this.skip_opens();
+                    })
                     .is_err()
                 {
                     return;
@@ -4425,6 +4431,10 @@ impl AppState {
         let Some(key) = self.pending_editor_focus.clone() else {
             return;
         };
+        // A dialog or a menu that is up keeps the keyboard. The editor gets its turn after it.
+        if self.top_layer().is_some() || crate::ui::shell::overlaid(self, cx) {
+            return;
+        }
         let Some(project) = self.project(cx) else {
             return;
         };

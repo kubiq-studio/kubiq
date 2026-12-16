@@ -158,6 +158,11 @@ impl AppState {
     /// task. The left opens onto that mode's explorer — the IDE's, Git's refs, the knowledge
     /// base's, the agents list — and a mode with no left-hand furniture is left be.
     pub fn toggle_region(&mut self, region: Region, window: &mut Window, cx: &mut Context<Self>) {
+        // The user decides about this region now, so a return to a place does not.
+        if let Some((root, mode)) = self.place(cx) {
+            self.hidden_regions
+                .remove(&(root, mode.layout_slot(), region));
+        }
         self.dock.update(cx, |dock, cx| {
             dock.toggle_dock(dock::placement_of(region), window, cx);
         });
@@ -299,6 +304,20 @@ impl AppState {
         if close.is_empty() {
             return;
         }
+        // Emptied for the eye only: the panels are there and this place hides them. The place that
+        // shows them opens the region again (`Self::return_to_place`).
+        if let Some((root, mode)) = self.place(cx) {
+            let held = dock::groups(&self.dock, cx);
+            for region in &close {
+                if held
+                    .iter()
+                    .any(|(at, _, ids)| at == region && !ids.is_empty())
+                {
+                    self.hidden_regions
+                        .insert((root, mode.layout_slot(), *region));
+                }
+            }
+        }
         self.dock.update(cx, |dock, cx| {
             for region in close {
                 dock.toggle_dock(dock::placement_of(region), window, cx);
@@ -396,8 +415,8 @@ impl AppState {
     /// Arrive in a lens whose arrangement is already on screen, or was just restored.
     ///
     /// The lens's own explorer is put in its home region when the window holds none — the shared
-    /// tree may have been arranged in another lens. The tab the lens last had in front comes back,
-    /// while the window still holds it.
+    /// tree may have been arranged in another lens. The tabs the lens displayed come back at the
+    /// end of the frame ([`Self::return_to_place`]).
     pub(super) fn arrive_in_lens(&mut self, mode: RailMode) {
         let explorer = mode
             .spec()
@@ -407,11 +426,6 @@ impl AppState {
             && !self.panels.contains_key(&kind)
         {
             self.pending_panels.push(PanelEdit::Open(kind));
-        }
-        if let Some(kind) = self.workbench.lens_tabs.get(&mode).cloned()
-            && self.panels.contains_key(&kind)
-        {
-            self.pending_panels.push(PanelEdit::Reveal(kind));
         }
     }
 
@@ -627,7 +641,10 @@ impl AppState {
             self.db_admin_pages.entry(key).or_insert(page);
         }
         for kind in kinds {
-            let tab = kind.home() == Region::Centre && kind != PanelKind::Centre;
+            let tab = kind.home() == Region::Centre
+                && kind != PanelKind::Centre
+                // A saved layout never opens an extension panel.
+                && kind.ext_key().is_none();
             if tab && !self.panels.contains_key(&kind) {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
@@ -850,18 +867,35 @@ impl AppState {
     /// [`Self::search_for`] all go through and which adds the panel if the tree does not hold it —
     /// so the guarantee the flag was standing in for is already the gesture's, and the panel's
     /// presence is the arrangement's business alone.
-    pub(super) fn settle_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    ///
+    /// Answers with the panels the queue revealed, for [`Self::return_to_place`].
+    pub(super) fn settle_panels(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<PanelKind> {
+        let mut revealed = Vec::new();
         // The outline follows the tab on screen, and a tab switch does not pass through here on a
         // message — it is noticed in the frame that draws the new one.
         self.settle_outline(cx);
         self.settle_foreign_items(cx);
         self.settle_compares(cx);
-        if self.pending_panels.is_empty() {
-            return;
-        }
-        for edit in std::mem::take(&mut self.pending_panels) {
+        let queue = std::mem::take(&mut self.pending_panels);
+        let asked: Vec<PanelKind> = queue
+            .iter()
+            .filter_map(|edit| match edit {
+                PanelEdit::Reveal(kind) => Some(kind.clone()),
+                PanelEdit::Open(_) | PanelEdit::Close(_) => None,
+            })
+            .collect();
+        for edit in queue {
             match edit {
                 PanelEdit::Open(kind) => {
+                    // A browser tab of a project in the background, which an agent can open. The
+                    // project holds the tab, and `Self::enter_project` queues it again.
+                    if !self.belongs_here(&kind, cx) {
+                        continue;
+                    }
                     // An unattached chat tab is only worth a panel in a region that is asking to
                     // be filled: a project is seeded with one empty tab (`seeded_chats`), and
                     // adding it here is what used to leave an empty agent panel in the right
@@ -881,10 +915,29 @@ impl AppState {
                     if dock::holds(&self.dock.clone(), &panel, cx) {
                         continue;
                     }
+                    // A browser tab nobody asked to see joins its group behind the tab on display,
+                    // and the saved layout does not take the addition as the user's.
+                    let behind = panel.read(cx).kind().browser_key().is_some()
+                        && !asked.contains(panel.read(cx).kind());
+                    if behind {
+                        let written = self.is_settled_echo(cx);
+                        let shown = dock::displayed(&self.dock, cx);
+                        dock::add(&self.dock.clone(), &panel, home, window, cx);
+                        dock::reselect(&self.dock.clone(), &shown, window, cx);
+                        if written {
+                            self.note_settled(cx);
+                        }
+                        continue;
+                    }
                     dock::add(&self.dock.clone(), &panel, home, window, cx);
                 }
                 PanelEdit::Reveal(kind) => {
+                    // Asked for in a place the window has left since: it is not put in this one.
+                    if !self.belongs_here(&kind, cx) {
+                        continue;
+                    }
                     let home = kind.home_in(self.workbench.rail_mode);
+                    revealed.push(kind.clone());
                     let panel = self.panel(kind, cx);
                     dock::reveal(&self.dock.clone(), &panel, home, window, cx);
                 }
@@ -895,6 +948,7 @@ impl AppState {
                 }
             }
         }
+        revealed
     }
 
     /// Whether a panel kind is a chat tab attached to nothing, bound for a right region that is
@@ -985,6 +1039,26 @@ impl AppState {
         }
     }
 
+    /// Take out of the tree every panel that does not belong to the place on screen
+    /// ([`Self::belongs_here`]). Answers whether there was one.
+    ///
+    /// A mode with no saved arrangement keeps the tree of the mode before it, so a restore is not
+    /// the only way such a panel stays. The entity is kept, and the removal is not a close
+    /// (`WorkbenchPanel::displace`): the layout of the panel's own place brings it back.
+    fn sweep_strangers(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let strangers: Vec<Entity<WorkbenchPanel>> = self
+            .panels
+            .iter()
+            .filter(|(kind, panel)| panel.read(cx).attached() && !self.belongs_here(kind, cx))
+            .map(|(_, panel)| panel.clone())
+            .collect();
+        for panel in &strangers {
+            panel.update(cx, |panel, _| panel.displace());
+            dock::remove(&self.dock.clone(), panel, window, cx);
+        }
+        !strangers.is_empty()
+    }
+
     /// Rebuild a saved arrangement, on the frame after it arrives.
     ///
     /// A layout this build cannot use — a stale version, or one whose panels it has all lost — is
@@ -995,10 +1069,11 @@ impl AppState {
         if reset {
             self.sweep_furniture(window, cx);
         }
+        let swept = self.sweep_strangers(window, cx);
         let Some(saved) = self.pending_layout.take() else {
             // A project with nothing written down keeps the tree it arrived on, so the region the
             // furniture just left has to be put away rather than left as an empty bar.
-            if reset {
+            if reset || swept {
                 self.collapse_empty_regions(window, cx);
                 self.note_settled(cx);
             }
@@ -1015,6 +1090,19 @@ impl AppState {
             .map(|(kind, _)| kind.clone())
             .collect();
         let app = self.this.clone();
+        // The chats of the project on screen. Entering another project closed their panels, and
+        // an id the project still holds is one this process made.
+        let chats: HashSet<ChatId> = self
+            .open_project(cx)
+            .map(|open| open.chats.iter().map(|tab| tab.id).collect())
+            .unwrap_or_default();
+        // The extension panels and browser tabs the saved arrangement may put back: those opened
+        // here in this process.
+        let strangers: HashSet<PanelKind> = dock::kinds_in(&saved)
+            .into_iter()
+            .chain(panels.keys().cloned())
+            .filter(|kind| !self.belongs_here(kind, cx))
+            .collect();
         let mut kept = HashMap::new();
         {
             let mut build = |kind: PanelKind, cx: &mut App| {
@@ -1025,10 +1113,19 @@ impl AppState {
                 // run or the last, is dropped rather than rebuilt from a stale name. A chat tab's
                 // *real* population is `Self::sync_chat_panels`, driven by `OpenProject::chats`,
                 // not this restore.
+                //
+                // A chat tab of the project on screen is the exception: the id is this process's
+                // own, and the leaf says where the tab was and whether it was in front.
                 if (kind.pane().is_some() || kind.chat_id().is_some())
                     && !panels.contains_key(&kind)
                     && !kept.contains_key(&kind)
+                    && !kind.chat_id().is_some_and(|id| chats.contains(&id))
                 {
+                    return None;
+                }
+                // An extension panel opens by a gesture only, and comes back only where it was
+                // opened. A layout on disk can name one that was never opened there.
+                if strangers.contains(&kind) {
                     return None;
                 }
                 Some(
@@ -1117,6 +1214,12 @@ impl AppState {
                 kept.insert(kind, panel);
                 continue;
             }
+            // An extension panel opened elsewhere and a browser tab of another project: the
+            // entity is kept, and `Self::sweep_strangers` already took it out of the tree.
+            if strangers.contains(&kind) {
+                kept.insert(kind, panel);
+                continue;
+            }
             // A mode's own panels belong to that mode's blob. Putting one back here would leave a
             // panel this mode hides in this mode's tree.
             // A tab from another workspace has no tab key, but it is a file tab all the same.
@@ -1124,6 +1227,8 @@ impl AppState {
                 && (kind.pane().is_some()
                     || kind.tab_key().is_some()
                     || kind.item_key().is_some_and(|item| item.is_foreign())
+                    || kind.ext_key().is_some()
+                    || kind.browser_key().is_some()
                     || on_screen.contains(&kind));
             if restorable {
                 let home = kind.home_in(self.workbench.rail_mode);
@@ -1180,8 +1285,16 @@ impl AppState {
     /// is delivered after this frame's update has finished, so a flag set across the settle is
     /// already cleared by the time anything could read it. An arrangement still exactly the one
     /// the settle installed is the settle's own echo; anything else is a real edit.
-    fn note_settled(&mut self, cx: &App) {
+    pub(super) fn note_settled(&mut self, cx: &App) {
         self.settled_layout = Some(self.current_layout(cx));
+    }
+
+    /// Whether the arrangement on screen is the one written down for `place`.
+    pub(super) fn is_written_down(&self, (root, mode): place::Place, cx: &App) -> bool {
+        self.projects
+            .get(&root)
+            .and_then(|open| open.prefs.modes.get(&mode.layout_slot()))
+            .is_some_and(|saved| *saved == self.current_layout(cx))
     }
 
     /// The arrangement on screen, shaped as [`AppState::remember`] would write it down.
@@ -1276,12 +1389,10 @@ impl AppState {
                 pane_on_screen: kind.pane().is_some_and(|id| on_screen.contains(&id)),
                 file_open: match db_tab {
                     Some(key) => db.is_some_and(|db| db.holds_tab(key)),
-                    // An extension panel is "open" in the project it was opened in.
-                    None if kind.ext_key().is_some() => kind.ext_key().is_some_and(|key| {
-                        self.ext_projects
-                            .get(key)
-                            .is_none_or(|project| Some(*project) == self.project(cx))
-                    }),
+                    // An extension panel is "open" in the project and mode it was opened in.
+                    None if kind.ext_key().is_some() => kind
+                        .ext_key()
+                        .is_some_and(|key| self.ext_open_here(key, cx)),
                     None if kind.board_key().is_some() => board_enabled,
                     None if kind.browser_key().is_some() => browser_open,
                     // A query store file is open while its SQL tab is.

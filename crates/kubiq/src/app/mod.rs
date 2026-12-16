@@ -808,10 +808,19 @@ pub struct AppState {
     pinned_tabs: HashSet<PanelKind>,
     /// Panels waiting for the frame that can put them in the dock or take them out of it.
     pending_panels: Vec<PanelEdit>,
-    /// The project each extension panel was opened in, by panel key: the panel is drawn only
-    /// while that project is on screen. A panel restored from a saved layout has no entry and is
-    /// drawn with any project.
-    ext_projects: HashMap<String, ProjectId>,
+    /// The places each extension panel was opened in, by panel key. The panel is restored and
+    /// drawn only there. A key with no entry was not opened in this process, or was closed: a
+    /// saved layout that names it does not bring it back ([`Self::belongs_here`]).
+    ext_places: HashMap<String, HashSet<place::Place>>,
+    /// How the user left each place, for the return to it (`app/place.rs`).
+    places: HashMap<place::Place, place::PlaceMemory>,
+    /// The place the last frame drew.
+    drawn_place: Option<place::Place>,
+    /// How many panel edits the last move to a place queued ([`Self::note_move`]).
+    place_mark: usize,
+    /// The regions the window itself put away because every panel in them is hidden, by root and
+    /// layout slot. A return to the place whose tab was in one opens it again.
+    hidden_regions: HashSet<(ProjectId, RailMode, Region)>,
     /// Whether the close question has already been answered yes, so the close that follows it is
     /// let through rather than asked about again.
     pub(super) closing: bool,
@@ -965,6 +974,18 @@ pub struct AppState {
     pub browser_auth_prompt: Option<browser::AuthPrompt>,
     /// Sign-in questions from other tabs, raised one at a time once the window has a frame.
     browser_auth_asks: Vec<browser::AuthAsk>,
+    /// The browser tab whose page fills the window, while one does (`app/present.rs`).
+    presentation: Option<present::Presentation>,
+    /// The full screen state a presentation asked the system for, until the system has settled on
+    /// it.
+    screen: Option<present::Screen>,
+    /// Whether the loop that watches the window's full screen state runs.
+    screen_watching: bool,
+    /// Keys and menu rows of a page that enter or leave a presentation, by tab, waiting for the
+    /// frame that has the window.
+    presentation_asks: Vec<(String, crate::ui::web_view::PresentationAsk)>,
+    /// Where gpui's focus is during a presentation: on this or, when there is a webview, in it.
+    pub presentation_focus: FocusHandle,
 
     /// Whether this window should take a project from the first catalogue that arrives. True only
     /// for the window the binary opened.
@@ -1623,8 +1644,10 @@ mod notifications;
 mod onboarding;
 mod panels;
 mod picker;
+mod place;
 mod plan;
 mod policy;
+mod present;
 mod projects;
 pub mod publish;
 mod quick_open;

@@ -3,10 +3,11 @@
 //! panels open: the centre (a centre tab), or a side region or the bottom dock (a free panel).
 //!
 //! A panel is named by a **key**: the spec's id, or the id, a `/` and whatever the edition puts
-//! after it to tell two panels of one spec apart (`studio.pg/01J…`). The key is what a saved
-//! layout carries, so a panel comes back where the user left it. A saved panel whose spec this
-//! build does not have is dropped on restore. A spec keeps its panels' state itself (a
-//! `gpui::Global`); the dock holds only the key.
+//! after it to tell two panels of one spec apart (`studio.pg/01J…`). A panel opens by a gesture
+//! only, of the user or of an agent (`AppState::open_ext_panel`). It belongs to the project and
+//! the rail mode it was opened in: it comes back there after a switch, and shows in no other.
+//! After a restart no panel comes back. A saved layout carries the key, which gives the panel its
+//! position. A spec keeps its panels' state itself (a `gpui::Global`); the dock holds only the key.
 //!
 //! The order is resolved **once** and cached for the process, never walked in a draw path.
 

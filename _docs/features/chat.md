@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: Editor-like chat tabs — many, movable to any dockable region, each a view onto a host-owned conversation or onto none, drawn by the composer, transcript and tool blocks the whole window shares.
 read_when: you are changing a chat tab, the control that starts or attaches a conversation, or which conversation a tab shows
-updated: 2026-11-10
+updated: 2026-12-16
 verified: 2026-12-15
 code_anchors: [crates/kubiq/src/ui/chat/mod.rs, crates/kubiq/src/ui/chat/sidebar.rs, crates/kubiq/src/state/chat.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/app/chat.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/boot.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/conversation/info.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/ask.rs, crates/kubiq/src/app/ask.rs, crates/kubiq/src/ui/ask.rs, crates/kubiq-proto/src/ask.rs]
 depends_on: [feat-workbench]
@@ -634,6 +634,8 @@ region put a chat beside Git's changes panel and into Git's blob (`D156`).
 **A mode switch never places a chat tab.** `settle_layout`'s leftover loop keeps a chat panel the
 incoming blob does not name and drops only its *placement* (a `ChatId` is minted per process, so a
 rebuild cannot recreate it); the tab returns from its own mode's blob or the user's reveal.
+A project switch closes the panels of the project left. On the return, `settle_layout` rebuilds a
+leaf whose `ChatId` the project still holds, so the tab keeps its place and its selection.
 **Dropping the placement is not closing the tab** (`T-52`): the library reports an installed-over
 panel as it reports a clicked ×, so the sweep marks it with `WorkbenchPanel::displace` (taken, not
 read: one removal) to keep `closed_chat_tab` from firing on it.

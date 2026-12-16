@@ -973,6 +973,23 @@ fn attaching_shows_the_agent_in_every_project_mode_even_with_the_slot_band_full(
             .update(cx, |state, cx| state.set_rail_mode(mode, cx));
         cx.run_until_parked();
 
+        // One conversation on no tab at all — exactly what the chevron lists. Its start claims a
+        // tab, so it is detached, and the first of the band below takes that tab.
+        let hidden = AgentId::generate();
+        fixture.started(an_agent(hidden, "hidden"), cx);
+        fixture.state.update(cx, |state, cx| {
+            let tab = state
+                .open_project(cx)
+                .unwrap()
+                .chats
+                .iter()
+                .find(|tab| tab.attached == Some(hidden))
+                .map(|tab| tab.id)
+                .expect("its start claimed a tab");
+            state.attach_chat(tab, None, cx);
+        });
+        cx.run_until_parked();
+
         // Fill the band: one conversation per chat slot, each claiming a tab of its own.
         let mut agents = Vec::new();
         for n in 0..CHATS_MAX {
@@ -988,8 +1005,16 @@ fn attaching_shows_the_agent_in_every_project_mode_even_with_the_slot_band_full(
             "{mode:?}: the band is full, so nothing can be minted"
         );
 
-        // One more conversation, on no tab at all — exactly what the chevron lists.
-        let hidden = AgentId::generate();
+        assert!(
+            fixture.state.read_with(cx, |state, cx| state
+                .open_project(cx)
+                .unwrap()
+                .chats
+                .iter()
+                .all(|tab| tab.attached.is_some() && tab.attached != Some(hidden))),
+            "{mode:?}: every tab is taken, and none by the hidden one"
+        );
+
         fixture
             .state
             .update(cx, |state, cx| state.reveal_agent_for_mode(hidden, cx));

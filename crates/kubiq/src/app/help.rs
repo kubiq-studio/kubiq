@@ -88,6 +88,7 @@ impl AppState {
     /// Bring the panel on screen showing one page, by id. What a `kubiq://<project>/help/<id>` link
     /// arrives at, and what a link inside a page follows.
     pub fn open_help_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_presentation();
         self.ensure_help(cx);
         let panel = self.panel(PanelKind::Help, cx);
         dock::reveal(
@@ -277,16 +278,41 @@ impl AppState {
         None
     }
 
+    /// A panel became the displayed tab of its group: the help ladder, the focused pane, the active
+    /// file or document and the board on screen follow it.
+    ///
+    /// Called by the dock (`WorkbenchPanel::set_active`), because the dock is where this is
+    /// decided, and by `Self::return_to_place` for the panel that gets the keyboard back.
+    pub fn panel_displayed(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
+        self.note_active_panel(kind.clone(), cx);
+        if let Some(pane_id) = kind.pane() {
+            self.focus_pane(pane_id, cx);
+            return;
+        }
+        self.blur_panes(cx);
+        if let Some(key) = kind.tab_key() {
+            self.activate_file(key, cx);
+        }
+        // A document panel moves the documents explorer's highlight onto it.
+        if let Some(key) = kind.kb_key() {
+            self.activate_kb_doc(key, cx);
+        }
+        // A board tab puts the tasks view on that board (`T-360`). The default board's is the
+        // centre panel.
+        if let Some(key) = kind.board_key() {
+            self.select_board(kubiq_proto::work::BoardId(key.to_string()), cx);
+        } else if kind == PanelKind::Centre
+            && self.workbench.rail_mode == crate::state::RailMode::TASKS
+        {
+            self.select_board(kubiq_proto::work::BoardId::DEFAULT, cx);
+        }
+    }
+
     /// Note which panel the dock is displaying, so the context ladder has a rung 2 to read.
     ///
     /// Pushed from the dock — where focus is decided — rather than read back from it, the same way
     /// the focused pane is. Also the "window changed" edge follow mode watches for.
     pub fn note_active_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
-        let mode = self.workbench.rail_mode;
-        if mode.is_lens() && kind.is_lens_governed() && kind.home() == crate::state::Region::Centre
-        {
-            self.workbench.lens_tabs.insert(mode, kind.clone());
-        }
         self.workbench.active_panel = Some(kind);
         self.sync_help_follow(cx);
     }

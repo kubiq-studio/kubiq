@@ -9,26 +9,68 @@ use kubiq_proto::ext::ExtMessage;
 
 impl AppState {
     /// Open the extension panel named `key` in the centre, or bring it forward when it is open.
-    /// A key whose spec this build lacks opens nothing. The panel belongs to the project on
-    /// screen: it is drawn only while that project is (`PanelKind::is_drawn`).
+    /// A key whose spec this build lacks opens nothing, and neither does a window with no project.
+    ///
+    /// The panel belongs to the project and the rail mode on screen: it comes back there, and
+    /// nowhere else, until it is closed or the process ends. Opening the same key in a second
+    /// place adds that place.
     pub fn open_ext_panel(&mut self, key: impl Into<String>, cx: &mut Context<Self>) {
         let key = key.into();
         if crate::ext::panel::spec(&key).is_none() {
             tracing::warn!("no extension panel is registered for {key}");
             return;
         }
-        if let Some(project) = self.project(cx) {
-            self.ext_projects.insert(key.clone(), project);
-        }
-        let kind = PanelKind::Extension(key);
-        if !self.panels.contains_key(&kind) {
-            self.pending_panels.push(PanelEdit::Open(kind.clone()));
-        }
-        self.pending_panels.push(PanelEdit::Reveal(kind));
+        let Some(place) = self.place(cx) else {
+            return;
+        };
+        self.ext_places
+            .entry(key.clone())
+            .or_default()
+            .insert(place);
+        // `Reveal` alone: it adds a panel the dock does not hold. The window can have the panel of
+        // a key and no place for it in the tree, after a switch took it out.
+        self.pending_panels
+            .push(PanelEdit::Reveal(PanelKind::Extension(key)));
         cx.notify();
     }
 
-    /// The user closed an extension panel: its spec is told, and the window forgets the panel.
+    /// Whether the dock may hold this panel in the place on screen. `false` for an extension panel
+    /// that was not opened here, and for a browser tab of another project. Every other kind has
+    /// rules of its own.
+    ///
+    /// The lenses share one arrangement, so this asks about the arrangement.
+    /// [`Self::ext_open_here`] then hides the panel in a lens it was not opened in.
+    pub(super) fn belongs_here(&self, kind: &PanelKind, cx: &App) -> bool {
+        if let Some(key) = kind.browser_key() {
+            return self
+                .open_project(cx)
+                .is_some_and(|open| open.browser.tab(key).is_some());
+        }
+        let Some(key) = kind.ext_key() else {
+            return true;
+        };
+        let Some((root, mode)) = self.place(cx) else {
+            return false;
+        };
+        self.ext_places.get(key).is_some_and(|places| {
+            places
+                .iter()
+                .any(|(id, at)| *id == root && at.layout_slot() == mode.layout_slot())
+        })
+    }
+
+    /// Whether the extension panel named `key` was opened in the project and the rail mode on
+    /// screen.
+    pub(super) fn ext_open_here(&self, key: &str, cx: &App) -> bool {
+        self.place(cx).is_some_and(|place| {
+            self.ext_places
+                .get(key)
+                .is_some_and(|places| places.contains(&place))
+        })
+    }
+
+    /// The user closed an extension panel: its spec is told, and the window forgets the panel in
+    /// every place. The saved layouts that still name it do not bring it back.
     pub(crate) fn closed_ext_panel(&mut self, kind: &PanelKind, cx: &mut Context<Self>) {
         if let Some(key) = kind.ext_key()
             && let Some(closed) = crate::ext::panel::spec(key).and_then(|spec| spec.closed)
@@ -36,10 +78,35 @@ impl AppState {
             closed(self, key, cx);
         }
         if let Some(key) = kind.ext_key() {
-            self.ext_projects.remove(key);
+            self.ext_places.remove(key);
         }
         self.panels.remove(kind);
         cx.notify();
+    }
+
+    /// A project left this window: its extension panels are no longer open in it. A panel that is
+    /// open nowhere else closes, and its spec is told, as after a click on its ×.
+    pub(super) fn close_ext_panels_of(&mut self, root: ProjectId, cx: &mut Context<Self>) {
+        let mut closed = Vec::new();
+        self.ext_places.retain(|key, places| {
+            places.retain(|(id, _)| *id != root);
+            if places.is_empty() {
+                closed.push(key.clone());
+            }
+            !places.is_empty()
+        });
+        for key in closed {
+            let kind = PanelKind::Extension(key);
+            let panel = self.panels.get(&kind).cloned();
+            self.closed_ext_panel(&kind, cx);
+            // The tree still has the panel, and it leaves through a `Window`. The spec was told
+            // above, so this removal is not one more close.
+            if let Some(panel) = panel.filter(|panel| panel.read(cx).attached()) {
+                panel.update(cx, |panel, _| panel.displace());
+                self.panels.insert(kind.clone(), panel);
+                self.pending_panels.push(PanelEdit::Close(kind));
+            }
+        }
     }
 
     /// Send an edition's message to the host that serves its project (the window's active host

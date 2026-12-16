@@ -106,6 +106,26 @@ fn shortcut(rest: &str) -> String {
     }
 }
 
+/// Whether a key is the presentation's shortcut, the same one on every platform. [`tab_frame`]
+/// reads it as a key event: an action does not say that the key is held down and repeats. While
+/// the page has the keyboard it is read natively (`web_view::PresentationAsk`).
+fn is_present_key(key: &gpui::Keystroke) -> bool {
+    let wanted = gpui::Modifiers {
+        alt: true,
+        shift: true,
+        ..Default::default()
+    };
+    key.key == "f" && key.modifiers == wanted
+}
+
+/// The presentation's shortcut, as the `⋯` menu shows it.
+fn present_shortcut() -> &'static str {
+    match cfg!(target_os = "macos") {
+        true => "\u{2325}\u{21e7}F",
+        false => "Alt+Shift+F",
+    }
+}
+
 fn tab_of<'a>(app: &'a AppState, key: &str, cx: &gpui::App) -> Option<&'a BrowserTab> {
     app.open_project(cx)?.browser.tab(key)
 }
@@ -195,7 +215,35 @@ pub fn render(
             .into_any_element()
     });
 
-    let [zoom_in, zoom_out, zoom_reset, reload, hard] = [0; 5].map(|_| key.to_string());
+    tab_frame(key, cx)
+        .child(bar(app, tab, loading, window, cx))
+        .child(body)
+        .into_any_element()
+}
+
+/// The page alone, for a window it fills (`app/present.rs`). The width set for the tab does not
+/// apply here.
+pub fn presented(app: &AppState, key: &str, cx: &mut Context<AppState>) -> AnyElement {
+    tab_frame(key, cx)
+        .track_focus(&app.presentation_focus)
+        // Escape while gpui has the keyboard. The page's own Escape comes from a native event,
+        // and gpui can hear that key too, so it does not count here.
+        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+            if event.keystroke.key == "escape"
+                && !event.keystroke.modifiers.modified()
+                && !event.is_held
+                && !web_view::page_has_keyboard(window, cx)
+            {
+                this.escape_presentation(std::time::Instant::now(), window, cx);
+            }
+        }))
+        .children(web_view::element(key))
+        .into_any_element()
+}
+
+/// The tab's root, with the keys that work anywhere in it.
+fn tab_frame(key: &str, cx: &mut Context<AppState>) -> gpui::Div {
+    let [zoom_in, zoom_out, zoom_reset, reload, hard, present] = [0; 6].map(|_| key.to_string());
     div()
         .size_full()
         .flex()
@@ -217,9 +265,18 @@ pub fn render(
         .on_action(cx.listener(move |this, _: &BrowserHardReload, _, cx| {
             this.browser_hard_reload(&hard, cx);
         }))
-        .child(bar(app, tab, loading, window, cx))
-        .child(body)
-        .into_any_element()
+        .on_key_down(
+            cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                if !web_view::SUPPORTED || !is_present_key(&event.keystroke) {
+                    return;
+                }
+                // A repeat toggles nothing, and types nothing in the address field.
+                cx.stop_propagation();
+                if !event.is_held {
+                    this.toggle_presentation(&present, window, cx);
+                }
+            }),
+        )
 }
 
 fn bar(
@@ -280,6 +337,7 @@ fn bar(
 #[derive(Clone, Copy)]
 enum More {
     Screenshot,
+    Present,
     /// `true` bypasses the cache.
     Reload(bool),
     /// `Some(true)` in, `Some(false)` out, `None` back to 100%.
@@ -305,7 +363,7 @@ fn more(app: &AppState, tab: &BrowserTab, cx: &mut Context<AppState>) -> AnyElem
         icon_button(
             eid("browser-more", &key),
             IconName::EllipsisVertical,
-            "More: reload, zoom, width",
+            "More: full screen, reload, zoom, width",
             menu.is_some(),
             cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 let at = event.position();
@@ -320,6 +378,13 @@ fn more(app: &AppState, tab: &BrowserTab, cx: &mut Context<AppState>) -> AnyElem
         let mut rows: Vec<(ContextItem, Option<More>)> = Vec::new();
         if web_view::SCREENSHOT {
             rows.push((ContextItem::new("Copy screenshot"), Some(More::Screenshot)));
+            rows.push((ContextItem::separator(), None));
+        }
+        if web_view::SUPPORTED {
+            rows.push((
+                ContextItem::new(web_view::presentation_label(&key)).detail(present_shortcut()),
+                Some(More::Present),
+            ));
             rows.push((ContextItem::separator(), None));
         }
         rows.extend([
@@ -400,6 +465,7 @@ fn more(app: &AppState, tab: &BrowserTab, cx: &mut Context<AppState>) -> AnyElem
                     Some(More::Screenshot) => {
                         this.browser_screenshot(&target, cx);
                     }
+                    Some(More::Present) => this.toggle_presentation(&target, window, cx),
                     Some(More::Reload(false)) => {
                         this.browser_reload(&target, cx);
                     }

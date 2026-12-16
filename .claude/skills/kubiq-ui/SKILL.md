@@ -65,7 +65,7 @@ message in `crates/kubiq-proto/src/messages.rs`. `just ui` enforces it.
 - **A side panel defaults to the dock (`PanelKind`, `state/dock.rs`).** Only a panel meaningful in
   exactly one rail mode stays out of it — brought inline by that mode's own render function instead
   of given a `PanelKind`, so it can never be dragged loose or left on screen after the mode
-  changes. `PanelKind::Browser` is the one editor tab that is a raw webview (`ui/browser.rs`); a webview is a native view over the window, so an overlay that must cover it goes through `ui::shell::overlaid`.
+  changes. `PanelKind::Browser` is the one editor tab that is a raw webview (`ui/browser.rs`); a webview is a native view over the window, so an overlay that must cover it goes through `ui::shell::overlaid`. In a presentation (`app/present.rs`) `ui::shell` draws that page in place of the dock and the furniture around it.
 - **A settings row has at most one quick verb, then its Edit.** The row's Edit pencil
   (`row_action(.., RowAction::Edit, ..)`) opens the drill-in. The one quick verb is a labelled
   `kit::row_verb` ("Test", "Clone", "Disconnect", "Forget") and stands before the Edit. Delete of a

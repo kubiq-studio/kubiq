@@ -555,6 +555,7 @@ impl AppState {
 
     /// Bring the References panel on screen.
     pub fn reveal_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_presentation();
         let panel = self.panel(PanelKind::References, cx);
         dock::reveal(
             &self.dock.clone(),
