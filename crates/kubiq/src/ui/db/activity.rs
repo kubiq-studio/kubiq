@@ -199,7 +199,7 @@ fn toolbar(
 
     // The search field gives way first, down to its minimum. Then the two strips move what does
     // not fit into their own More panels: the pickers and the check box as whole controls.
-    let filters = ToolStrip::new("db-activity-filters")
+    let filters = ToolStrip::new(format!("db-activity-filters-{key}"))
         .gap(8.)
         .item(StripItem::element("database", 130., database).inline("Database"))
         .item(
@@ -226,7 +226,7 @@ fn toolbar(
             ]),
         );
     let pause_label = if tab.paused { "Resume" } else { "Pause" };
-    let actions = ToolStrip::new("db-activity-actions")
+    let actions = ToolStrip::new(format!("db-activity-actions-{key}"))
         .end()
         .gap(4.)
         .item(
@@ -962,7 +962,7 @@ fn top(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
         .child(
             bar()
                 .child(
-                    ToolStrip::new("db-activity-sort").item(
+                    ToolStrip::new(format!("db-activity-sort-{key}")).item(
                         StripItem::element(
                             "sort",
                             180.,

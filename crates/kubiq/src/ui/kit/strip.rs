@@ -818,7 +818,13 @@ impl RenderOnce for ToolStrip {
             let open = open_at.is_some();
             let bounds = state.clone();
             let end = self.end;
+            let close = on_dismiss.clone();
             let click = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                // A second click on More closes the panel it opened.
+                if open {
+                    close(window, cx);
+                    return;
+                }
                 let at = bounds.borrow().more.map(|b| {
                     let x = if end { b.right() } else { b.left() };
                     (f32::from(x), f32::from(b.bottom()))
@@ -876,6 +882,7 @@ impl RenderOnce for ToolStrip {
             .flatten()
             .map(|at| {
                 let dismiss = on_dismiss.clone();
+                let button = state.clone();
                 deferred(
                     anchored()
                         .position(point(px(at.0), px(at.1)))
@@ -901,7 +908,18 @@ impl RenderOnce for ToolStrip {
                                 // Painted over whatever raised it: a click here must not also
                                 // land on a control underneath.
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_mouse_down_out(move |_, window, cx| dismiss(window, cx)),
+                                // A press on the More button is left to its click, which
+                                // closes the panel. Closing here too would let that click
+                                // open it again.
+                                .on_mouse_down_out(move |event, window, cx| {
+                                    let on_more = button
+                                        .borrow()
+                                        .more
+                                        .is_some_and(|b| b.contains(&event.position));
+                                    if !on_more {
+                                        dismiss(window, cx);
+                                    }
+                                }),
                         ),
                 )
                 .priority(MENU_LAYER)

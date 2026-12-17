@@ -1436,7 +1436,8 @@ fn a_file_opens_in_the_first_lens_that_shows_it(cx: &mut TestAppContext) {
     fixture.state.update(cx, |state, cx| {
         state
             .workbench
-            .folded_roots
+            .explorer_sections
+            .folded
             .insert(kubiq::state::node::RootKind::Files);
         let dest = kubiq::state::nav::Destination::new(
             fixture.project,
@@ -1452,8 +1453,8 @@ fn a_file_opens_in_the_first_lens_that_shows_it(cx: &mut TestAppContext) {
         assert!(
             !state
                 .workbench
-                .folded_roots
-                .contains(&kubiq::state::node::RootKind::Files)
+                .explorer_sections
+                .is_folded(kubiq::state::node::RootKind::Files)
         );
     });
 }

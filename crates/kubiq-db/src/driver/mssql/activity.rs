@@ -142,7 +142,7 @@ pub(super) fn top_sql(database: Option<&str>, sort: TopSort) -> String {
     };
     format!(
         "SELECT TOP ({TOP_CAP}) \
-           CAST(LEFT(x.stmt, {TOP_QUERY_CUT}) AS nvarchar({TOP_QUERY_CUT})), \
+           CAST(LEFT(x.stmt, {TOP_QUERY_CUT}) AS nvarchar(max)), \
            CAST(DB_NAME(pa.dbid) AS nvarchar(128)), \
            CAST(qs.execution_count AS nvarchar(20)), CAST(qs.total_worker_time AS nvarchar(20)), \
            CAST(qs.total_elapsed_time AS nvarchar(20)), \
