@@ -8,6 +8,18 @@
 //! profiles — a server's only), read-only, the Agents settings (access, default, description), and
 //! the answer to the last Test.
 //!
+//! Databricks draws its own fields in place of the server's: the workspace host, the warehouse
+//! HTTP path, the default catalog and how it signs in (a personal access token, a Microsoft Entra
+//! Kubiq connection, a service principal's client id and secret, or the Azure CLI). It has no
+//! port, SSL or SSH tunnel row: it always speaks HTTPS to the workspace. Entra and the Azure CLI
+//! are offered only for an Azure Databricks workspace host.
+//!
+//! MongoDB draws the server's fields, a DNS seed list switch and its URI options, read-only.
+//! Azure Cosmos DB draws the account endpoint, the default database and how it signs in (an
+//! account key, a connection string, a Microsoft Entra Kubiq connection, a service principal or the
+//! Azure CLI). An Emulator switch targets the local emulator, and a Trust switch beside it accepts
+//! a remote emulator's certificate. It has no port, SSL or SSH tunnel row either.
+//!
 //! **The password field is write-only.** It is empty on open, even when one is saved; what it says
 //! beside the field comes from the list's `PasswordState`, and the form sends `Keep` unless
 //! something is typed or *Forget password* is pressed. It is a field of this form and saves with the
@@ -17,11 +29,16 @@ use gpui::{AnyElement, Context, Entity, IntoElement, ParentElement, Styled, Wind
 use gpui_component::IconName;
 use gpui_component::input::InputState;
 
+use kubiq_db::conn::cosmos::CosmosAuth;
+use kubiq_db::conn::databricks::DatabricksAuth;
+use kubiq_proto::connectors::{Connection, ProviderId};
 use kubiq_proto::db::{DbAgentAccess, DbKeystore, DbKind, SslMode, engine_has_advanced};
 use kubiq_proto::settings::SshProfile;
 
 use crate::app::AppState;
-use crate::state::db::form::{DbConnForm, DbFormInputs};
+use crate::state::db::form::{
+    DbConnForm, DbFormInputs, databricks_auth_mismatch, databricks_auths,
+};
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{
     Status, Width, check_box, check_box_if, check_label, choice_group, delete_control,
@@ -52,6 +69,7 @@ pub fn page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
         inputs,
         db.keystore.as_ref(),
         &app.workbench.settings.host.ssh_profiles,
+        &app.workbench.settings.host.connections,
         window,
         cx,
     )];
@@ -183,6 +201,7 @@ fn connection_group(
     inputs: &DbFormInputs,
     keystore: Option<&DbKeystore>,
     profiles: &[SshProfile],
+    connections: &[Connection],
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
@@ -218,7 +237,8 @@ fn connection_group(
             .child(label_hint(
                 "db-form-kind-hint",
                 "Engine",
-                "PostgreSQL, MySQL and MariaDB, SQLite or SQL Server.",
+                "PostgreSQL, MySQL and MariaDB, SQLite, SQL Server, a Databricks SQL warehouse, MongoDB \
+                 or Azure Cosmos DB for NoSQL.",
             ))
             .child(choice_group(
                 "db-form-kind",
@@ -240,8 +260,8 @@ fn connection_group(
     rows.push(hint_row(
         "db-form-string-hint",
         "Connection string",
-        "A URL, an ADO.NET, ODBC or JDBC string, a libpq key=value line, or a SQLite path. Parse \
-         fills the fields below from it.",
+        "A URL (MongoDB included), an ADO.NET, ODBC or JDBC string, a Cosmos DB connection \
+         string, a libpq key=value line, or a SQLite path. Parse fills the fields below from it.",
         div()
             .flex()
             .flex_none()
@@ -324,12 +344,31 @@ fn connection_group(
                 )
                 .into_any_element(),
         ));
+    } else if kind == DbKind::Databricks {
+        // 4b ─ a Databricks SQL warehouse.
+        rows.extend(databricks_rows(
+            form,
+            inputs,
+            keystore,
+            connections,
+            window,
+            cx,
+        ));
+    } else if kind == DbKind::Cosmos {
+        // 4c ─ an Azure Cosmos DB account.
+        rows.extend(cosmos_rows(form, inputs, keystore, connections, window, cx));
     } else {
-        // 4b ─ a server.
+        // 4d ─ a server.
         rows.push(field_row(
             "db-form-host",
             "Host",
-            "A host name or address. Empty means localhost.",
+            match kind {
+                DbKind::MongoDb => {
+                    "A host name, or a seed list as h1:27017,h2:27018. With a DNS seed list, the \
+                     cluster's SRV name."
+                }
+                _ => "A host name or address. Empty means localhost.",
+            },
             &inputs.host,
             window,
             cx,
@@ -350,6 +389,9 @@ fn connection_group(
             window,
             cx,
         ));
+        if kind == DbKind::MongoDb {
+            rows.extend(mongo_rows(form, cx));
+        }
         if kind == DbKind::MsSql {
             rows.push(hint_row(
                 "db-form-integrated-hint",
@@ -385,6 +427,7 @@ fn connection_group(
                 form,
                 inputs.password.clone(),
                 keystore,
+                ("Password", PASSWORD_HINT),
                 window,
                 cx,
             ));
@@ -427,10 +470,416 @@ fn connection_group(
                 ))
                 .into_any_element(),
         ));
-        rows.push(tunnel_row(form, profiles, cx));
+        if form.can_tunnel() {
+            rows.push(tunnel_row(form, profiles, cx));
+        }
     }
 
     form_group("Connection", rows)
+}
+
+/// The fields of a Databricks connection: where the warehouse is, and how it signs in.
+fn databricks_rows(
+    form: &DbConnForm,
+    inputs: &DbFormInputs,
+    keystore: Option<&DbKeystore>,
+    connections: &[Connection],
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
+    let mut rows = vec![
+        field_row(
+            "db-form-host",
+            "Workspace host",
+            "The workspace host, as adb-….azuredatabricks.net or ….cloud.databricks.com.",
+            &inputs.host,
+            window,
+            cx,
+        ),
+        field_row(
+            "db-form-http-path",
+            "HTTP path",
+            "The HTTP path of the SQL warehouse, from its Connection details tab.",
+            &inputs.http_path,
+            window,
+            cx,
+        ),
+        field_row(
+            "db-form-database",
+            "Default catalog",
+            "The catalog to open first. Empty lets the warehouse choose.",
+            &inputs.database,
+            window,
+            cx,
+        ),
+    ];
+    let auth = form.databricks_auth();
+    // Entra and the Azure CLI only reach an Azure workspace. A saved choice stays, with a warning.
+    let host = inputs.host.read(cx).value().to_string();
+    let choices = databricks_auths(&host, auth);
+    let options: Vec<(&str, Option<&str>)> = choices
+        .iter()
+        .map(|candidate| (candidate.label(), None))
+        .collect();
+    let selected = choices
+        .iter()
+        .position(|candidate| *candidate == auth)
+        .unwrap_or(0);
+    let view = cx.entity();
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_1()
+        .w(px(CONTROL_WIDTH))
+        .child(choice_group(
+            "db-form-dbx-auth",
+            &options,
+            selected,
+            true,
+            move |ix, _, cx| {
+                let Some(auth) = choices.get(ix).copied() else {
+                    return;
+                };
+                view.update(cx, |this, cx| {
+                    this.edit_db_form(cx, |form| form.set_databricks_auth(auth))
+                });
+            },
+        ));
+    if databricks_auth_mismatch(&host, auth) {
+        column = column.child(status_line(
+            Status::Warning,
+            "Microsoft Entra and the Azure CLI sign in to Azure Databricks only. Pick another way \
+             for this workspace.",
+        ));
+    }
+    rows.push(hint_row(
+        "db-form-dbx-auth-hint",
+        "Sign in with",
+        "A personal access token or a service principal's OAuth client id and secret. On Azure \
+         Databricks, also a Microsoft Entra connection from Connectors or the Azure CLI's account.",
+        column.into_any_element(),
+    ));
+    match auth {
+        DatabricksAuth::Pat => rows.push(password_row(
+            form,
+            inputs.password.clone(),
+            keystore,
+            (
+                "Token",
+                "Write-only: a saved token is used by the host and never shown. Leave it empty to \
+                 keep it.",
+            ),
+            window,
+            cx,
+        )),
+        DatabricksAuth::M2m => {
+            rows.push(field_row(
+                "db-form-user",
+                "Client id",
+                "The application (client) id of the service principal.",
+                &inputs.user,
+                window,
+                cx,
+            ));
+            rows.push(password_row(
+                form,
+                inputs.password.clone(),
+                keystore,
+                (
+                    "Client secret",
+                    "Write-only: a saved secret is used by the host and never shown. Leave it \
+                     empty to keep it.",
+                ),
+                window,
+                cx,
+            ));
+        }
+        DatabricksAuth::Entra => rows.push(entra_row(
+            form,
+            connections,
+            "The Microsoft Entra connection whose sign-in reaches the workspace.",
+            cx,
+        )),
+        DatabricksAuth::AzureCli => {}
+    }
+    rows
+}
+
+/// The fields of an Azure Cosmos DB account: the endpoint, the default database, and how it signs
+/// in.
+fn cosmos_rows(
+    form: &DbConnForm,
+    inputs: &DbFormInputs,
+    keystore: Option<&DbKeystore>,
+    connections: &[Connection],
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
+    let auth = form.cosmos_auth();
+    let mut rows = vec![
+        field_row(
+            "db-form-host",
+            "Account endpoint",
+            match auth {
+                CosmosAuth::ConnectionString => {
+                    "Optional: the connection string names the account endpoint."
+                }
+                _ => "The account endpoint, as acct.documents.azure.com or its https:// URL.",
+            },
+            &inputs.host,
+            window,
+            cx,
+        ),
+        field_row(
+            "db-form-database",
+            "Default database",
+            "The database to open first. Empty lists every database of the account.",
+            &inputs.database,
+            window,
+            cx,
+        ),
+    ];
+    let emulator = form.cosmos_emulator();
+    rows.push(hint_row(
+        "db-form-cosmos-emulator-hint",
+        "Emulator",
+        "The local Cosmos DB emulator: localhost:8081 when the endpoint is empty, and its public \
+         key when the account key is empty. Its self-signed certificate is accepted on a \
+         loopback host.",
+        div()
+            .flex_none()
+            .w(px(CONTROL_WIDTH))
+            .child(toggle_pill(
+                "db-form-cosmos-emulator",
+                "Emulator",
+                theme::accent(),
+                emulator,
+                cx.listener(|this, _, window, cx| this.toggle_db_form_cosmos_emulator(window, cx)),
+            ))
+            .into_any_element(),
+    ));
+    if emulator {
+        let trust = form.cosmos_trust_cert();
+        rows.push(hint_row(
+            "db-form-cosmos-trust-hint",
+            "Trust the server certificate",
+            "Accept the emulator's self-signed certificate on a host that is not this computer. \
+             Do this only on a network you trust.",
+            div()
+                .flex_none()
+                .w(px(CONTROL_WIDTH))
+                .child(toggle_pill(
+                    "db-form-cosmos-trust",
+                    "Trust",
+                    theme::warning(),
+                    trust,
+                    cx.listener(move |this, _, _, cx| {
+                        this.edit_db_form(cx, |form| form.set_cosmos_trust_cert(!trust))
+                    }),
+                ))
+                .into_any_element(),
+        ));
+    }
+    let options: Vec<(&str, Option<&str>)> = CosmosAuth::ALL
+        .iter()
+        .map(|candidate| (candidate.label(), None))
+        .collect();
+    let selected = CosmosAuth::ALL
+        .iter()
+        .position(|candidate| *candidate == auth)
+        .unwrap_or(0);
+    let view = cx.entity();
+    rows.push(hint_row(
+        "db-form-cosmos-auth-hint",
+        "Sign in with",
+        "An account key, a connection string, a Microsoft Entra connection from Connectors, a \
+         service principal, or the account the Azure CLI is signed in to.",
+        div()
+            .flex_none()
+            .w(px(CONTROL_WIDTH))
+            .child(choice_group(
+                "db-form-cosmos-auth",
+                &options,
+                selected,
+                true,
+                move |ix, _, cx| {
+                    let Some(auth) = CosmosAuth::ALL.get(ix).copied() else {
+                        return;
+                    };
+                    view.update(cx, |this, cx| {
+                        this.edit_db_form(cx, |form| form.set_cosmos_auth(auth))
+                    });
+                },
+            ))
+            .into_any_element(),
+    ));
+    let secret = |label: &'static str| {
+        (
+            label,
+            "Write-only: a saved secret is used by the host and never shown. Leave it empty to \
+             keep it.",
+        )
+    };
+    match auth {
+        CosmosAuth::Key => rows.push(password_row(
+            form,
+            inputs.password.clone(),
+            keystore,
+            secret("Account key"),
+            window,
+            cx,
+        )),
+        CosmosAuth::ConnectionString => rows.push(password_row(
+            form,
+            inputs.password.clone(),
+            keystore,
+            secret("Connection string"),
+            window,
+            cx,
+        )),
+        CosmosAuth::Entra => rows.push(entra_row(
+            form,
+            connections,
+            "The Microsoft Entra connection whose sign-in reaches the account.",
+            cx,
+        )),
+        CosmosAuth::ServicePrincipal => {
+            rows.push(field_row(
+                "db-form-tenant",
+                "Tenant id",
+                "The directory (tenant) id of the service principal.",
+                &inputs.tenant_id,
+                window,
+                cx,
+            ));
+            rows.push(field_row(
+                "db-form-client",
+                "Client id",
+                "The application (client) id of the service principal.",
+                &inputs.client_id,
+                window,
+                cx,
+            ));
+            rows.push(password_row(
+                form,
+                inputs.password.clone(),
+                keystore,
+                secret("Client secret"),
+                window,
+                cx,
+            ));
+        }
+        CosmosAuth::AzureCli => {}
+    }
+    rows
+}
+
+/// What a MongoDB connection has beyond a server's fields: the DNS seed list switch and the URI
+/// options, read-only (a pasted connection string sets them).
+fn mongo_rows(form: &DbConnForm, cx: &mut Context<AppState>) -> Vec<AnyElement> {
+    let srv = form.mongo_srv();
+    let mut rows = vec![hint_row(
+        "db-form-srv-hint",
+        "DNS seed list",
+        "Find the members through the SRV record of the host (mongodb+srv://). It takes no port.",
+        div()
+            .flex_none()
+            .w(px(CONTROL_WIDTH))
+            .child(toggle_pill(
+                "db-form-srv",
+                "SRV",
+                theme::accent(),
+                srv,
+                cx.listener(move |this, _, _, cx| {
+                    this.edit_db_form(cx, |form| form.set_mongo_srv(!srv))
+                }),
+            ))
+            .into_any_element(),
+    )];
+    let options = form.mongo_options();
+    if !options.is_empty() {
+        let text = options.join("&");
+        rows.push(hint_row(
+            "db-form-options-hint",
+            "Options",
+            "The URI options of the pasted connection string. Paste another string to change them.",
+            div()
+                .flex_none()
+                .w(px(CONTROL_WIDTH))
+                .child(elided(
+                    "db-form-options",
+                    text,
+                    theme::text_muted(),
+                    theme::font(Family::Chrome, Role::Label),
+                ))
+                .into_any_element(),
+        ));
+    }
+    rows
+}
+
+/// The Microsoft Entra connection a Databricks or Cosmos DB connection signs in through: one of the
+/// Kubiq connections of that provider. One the form names that is gone is said, so the person sees
+/// why the connection cannot sign in. `hint` says what the sign-in reaches.
+fn entra_row(
+    form: &DbConnForm,
+    connections: &[Connection],
+    hint: &str,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let entra: Vec<&Connection> = connections
+        .iter()
+        .filter(|held| held.provider == ProviderId::Entra)
+        .collect();
+    let options: Vec<(&str, Option<&str>)> = entra
+        .iter()
+        .map(|held| (held.label.as_str(), Some(held.account.as_str())))
+        .collect();
+    let ids: Vec<kubiq_proto::ids::ConnectionId> = entra.iter().map(|held| held.id).collect();
+    let chosen = form.entra_connection();
+    let selected = ids
+        .iter()
+        .position(|id| Some(*id) == chosen)
+        .unwrap_or(usize::MAX);
+    let view = cx.entity();
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_1()
+        .w(px(CONTROL_WIDTH))
+        .child(choice_group(
+            "db-form-dbx-connection",
+            &options,
+            selected,
+            true,
+            move |ix, _, cx| {
+                let Some(id) = ids.get(ix).copied() else {
+                    return;
+                };
+                view.update(cx, |this, cx| {
+                    this.edit_db_form(cx, |form| form.set_entra_connection(id))
+                });
+            },
+        ));
+    if entra.is_empty() {
+        column = column.child(status_line(
+            Status::Warning,
+            "No Microsoft Entra connection. Add one in Connectors, Connections.",
+        ));
+    } else if chosen.is_some_and(|id| !entra.iter().any(|held| held.id == id)) {
+        column = column.child(status_line(
+            Status::Warning,
+            "The Kubiq connection this connection used is gone. Pick another.",
+        ));
+    }
+    hint_row(
+        "db-form-dbx-connection-hint",
+        "Kubiq connection",
+        hint,
+        column.into_any_element(),
+    )
 }
 
 /// The SSH tunnel: none, or one of the saved SSH profiles. A profile the form names that is no
@@ -586,12 +1035,18 @@ fn agents_group(
     )
 }
 
+/// What the password row says about a server's password.
+const PASSWORD_HINT: &str = "Write-only: a saved password is used by the host and never shown. \
+                             Leave it empty to keep it.";
+
 /// The write-only password: a field that is empty unless typed in, what the host holds, and the
-/// two choices about keeping it.
+/// two choices about keeping it. `label` is the row's label and hint: a token or a client secret
+/// is kept the same way.
 fn password_row(
     form: &DbConnForm,
     input: Entity<InputState>,
     keystore: Option<&DbKeystore>,
+    label: (&str, &str),
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
@@ -665,9 +1120,8 @@ fn password_row(
     };
     hint_row(
         "db-form-password-hint",
-        "Password",
-        "Write-only: a saved password is used by the host and never shown. Leave it empty to keep \
-         it.",
+        label.0,
+        label.1,
         column.into_any_element(),
     )
 }

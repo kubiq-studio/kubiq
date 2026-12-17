@@ -753,6 +753,10 @@ pub struct ConnectState {
     /// Whether the application picker's list is down. Held here because a picker over a modal
     /// draws its own layer and the modal is redrawn from state on every frame.
     pub app_open: bool,
+    /// The Entra connection picked for [`AuthKind::Entra`], which signs the new connection in.
+    pub via: Option<kubiq_proto::ids::ConnectionId>,
+    /// Whether the Entra connection picker's list is down.
+    pub via_open: bool,
     pub step: ConnectStep,
 }
 

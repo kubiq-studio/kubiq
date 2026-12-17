@@ -1219,10 +1219,12 @@ impl AppState {
             FileDialog::DiscardChanges { key } => {
                 self.close_file_dialog(cx);
                 // An object tab's pending edits or batch ask the same question
-                // (`close_active_db_tab`). So does an admin tab's pending batch. Their state goes
+                // (`close_active_db_tab`). So do an admin tab's pending batch and a document
+                // tab's unsaved edit. Their state goes
                 // before the close, so the close does not ask again.
                 if crate::state::db::item::is_item_key(&key)
                     || crate::state::db::db_admin_from_key(&key).is_some()
+                    || crate::state::db::db_docs_from_key(&key).is_some()
                 {
                     if let Some(project) = self.project(cx) {
                         self.discard_db_tab(project, &key, cx);

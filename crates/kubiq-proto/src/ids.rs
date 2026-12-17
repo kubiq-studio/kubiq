@@ -415,6 +415,19 @@ ulid_id! {
 }
 
 ulid_id! {
+    /// One saved object-store connection of a project (S3, Azure Blob, SFTP). Minted **host-side**
+    /// on the first save, [`DbConnId`]'s discipline: a connection exists only once it is on disk.
+    StoreConnId
+}
+
+ulid_id! {
+    /// One object transfer, from the `StoreGet` or `StorePut` that asks for it to the `StoreDone`
+    /// that ends it. Minted by the **interface**, so its progress row shows before the host
+    /// answers. `StoreCancel` stops it by this id.
+    StoreTransferId
+}
+
+ulid_id! {
     /// One browser command, from the `BrowserCommand` an agent's `kubiq-browser` tool call sent to
     /// the `BrowserReply` that ends it. Minted **host-side**, by the MCP listener that parks the
     /// call — [`AskId`]'s discipline: a reply naming a command the host no longer holds (a second

@@ -13,6 +13,7 @@
 //!   `(window, connection)` for the tree; the cancel registry
 //! - `tunnel` — the SSH local forward a connection naming an SSH profile is dialled through
 //! - `jobs` — each message turned into a job, and the three read-only layers
+//! - `docs` — a document connection's jobs (MongoDB, Cosmos DB) and its read-only gate
 //! - `maintenance` — a `VACUUM`, `ANALYZE`, `REINDEX` or `CLUSTER` job on the connection's admin
 //!   session (`Key::Admin`), its notices streamed as `DbJobOutput`
 //! - `copy` — an import or an export over `COPY`, the host streaming the file, on the same admin
@@ -29,6 +30,7 @@
 
 pub mod agent;
 pub mod copy;
+pub mod docs;
 pub mod editors;
 pub mod jobs;
 pub mod maintenance;
@@ -66,6 +68,7 @@ use jobs::Job;
 pub use kubiq_db::driver::Connection;
 pub use reach::{DbReach, Opened, ReachConn};
 use secrets::{KeySource, Secrets};
+pub use session::TokenLookup;
 pub use session::Workspace;
 use session::{Origin, Runs, Session};
 use store::StoredConnection;
@@ -139,6 +142,9 @@ struct Inner {
     editors: Editors,
     /// The SSH profiles a connection may tunnel through, as the host's settings hold them.
     ssh: SshLookup,
+    /// The Kubiq connections' tokens ([`Db::set_tokens`]). Unset: a Databricks connection that
+    /// signs in through a Kubiq connection cannot dial.
+    tokens: std::sync::OnceLock<TokenLookup>,
     /// The reach generation of each connection ([`reach`]).
     reaches: Mutex<HashMap<DbConnId, u64>>,
 }
@@ -166,6 +172,7 @@ impl Db {
             runs: Arc::new(Runs::default()),
             editors: Editors::default(),
             ssh,
+            tokens: std::sync::OnceLock::new(),
             reaches: Mutex::default(),
         });
         let (admin, queue) = flume::unbounded::<Admin>();
@@ -181,6 +188,12 @@ impl Db {
             tracing::warn!("the database connection list has no thread: {error}");
         }
         Self { inner, admin }
+    }
+
+    /// Give the sessions the Kubiq connections' tokens, for a Databricks or Cosmos DB connection
+    /// that signs in through a Microsoft Entra connection. The first call wins.
+    pub fn set_tokens(&self, tokens: TokenLookup) {
+        let _ = self.inner.tokens.set(tokens);
     }
 
     /// Answer one message of the family. Never blocks.
@@ -485,6 +498,78 @@ impl Db {
                         edits,
                     },
                 );
+            }
+            Message::DbDocQuery {
+                project_id,
+                conn,
+                session,
+                request,
+                coll,
+                query,
+                page,
+                read_only,
+            } => {
+                self.inner.runs.begin(ctx.client, session, request);
+                let job = docs::DocJob::Query {
+                    session,
+                    request,
+                    coll,
+                    query: *query,
+                    page,
+                    read_only,
+                };
+                self.doc_job(&ctx, project_id, conn, session, job);
+            }
+            Message::DbDocSchema {
+                project_id,
+                conn,
+                session,
+                request,
+                coll,
+                sample,
+            } => {
+                let job = docs::DocJob::Schema {
+                    session,
+                    request,
+                    coll,
+                    sample,
+                };
+                self.doc_job(&ctx, project_id, conn, session, job);
+            }
+            Message::DbDocApply {
+                project_id,
+                conn,
+                session,
+                request,
+                coll,
+                edits,
+            } => {
+                self.inner.runs.begin(ctx.client, session, request);
+                let job = docs::DocJob::Apply {
+                    session,
+                    request,
+                    coll,
+                    edits,
+                };
+                self.doc_job(&ctx, project_id, conn, session, job);
+            }
+            Message::DbDocExplain {
+                project_id,
+                conn,
+                session,
+                request,
+                coll,
+                query,
+            } => {
+                self.inner.runs.begin(ctx.client, session, request);
+                let job = docs::DocJob::Explain {
+                    session,
+                    request,
+                    coll,
+                    query: *query,
+                    read_only: false,
+                };
+                self.doc_job(&ctx, project_id, conn, session, job);
             }
             Message::DbMaintenance {
                 project_id,
@@ -841,6 +926,7 @@ impl Db {
         let secrets = self.inner.secrets.clone();
         let lookup = self.inner.ssh.clone();
         let config_root = self.inner.root.clone();
+        let tokens = self.inner.tokens.get().cloned();
         let spawned = std::thread::Builder::new()
             .name("kubiq-db-test".into())
             .spawn(move || {
@@ -855,9 +941,19 @@ impl Db {
                 session::bind_workspace(&mut config, ctx.workspace.as_ref(), &ctx.project_path);
                 let result =
                     tunnel::route(&mut config, ssh, &lookup, &config_root).and_then(|_tunnel| {
-                        driver::connect(&config)
-                            .and_then(|mut conn| conn.ping().map(|()| session::version(&mut *conn)))
-                            .map_err(|e| jobs::failure(&e))
+                        let token = session::entra_token(tokens.as_ref(), &config)?;
+                        if config.kind.is_document() {
+                            return driver::connect_doc(&config, token)
+                                .and_then(|mut conn| conn.ping())
+                                .map(|()| config.kind.display_name().to_string())
+                                .map_err(|e| jobs::failure(&e));
+                        }
+                        match token {
+                            Some(token) => driver::connect_with_token(&config, token),
+                            None => driver::connect(&config),
+                        }
+                        .and_then(|mut conn| conn.ping().map(|()| session::version(&mut *conn)))
+                        .map_err(|e| jobs::failure(&e))
                     });
                 ctx.asker.send(Message::DbTested {
                     project_id: project,
@@ -868,6 +964,25 @@ impl Db {
         if let Err(error) = spawned {
             tracing::warn!("a database test could not start a thread: {error}");
         }
+    }
+
+    /// Queue a document job on the tab's session.
+    fn doc_job(
+        &self,
+        ctx: &Ctx,
+        project_id: ProjectId,
+        conn: DbConnId,
+        session: DbSessionId,
+        job: docs::DocJob,
+    ) {
+        self.inner.submit(
+            ctx,
+            Key::Tab(ctx.client, session),
+            project_id,
+            conn,
+            Some(session),
+            Job::Doc(job),
+        );
     }
 
     #[cfg(test)]
@@ -1039,6 +1154,7 @@ impl Inner {
             runs: this.runs.clone(),
             ssh: this.ssh.clone(),
             config_root: this.root.clone(),
+            tokens: this.tokens.get().cloned(),
             closed: Default::default(),
             announce,
             dialled: None,

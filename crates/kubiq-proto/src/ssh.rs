@@ -1,6 +1,6 @@
 //! The system `ssh`/`scp` argv an [`SshProfile`] stands for — shared by every caller that shells to
 //! the system client: the interface's drone dial and deployer (`crates/kubiq/src/app/ssh_connect.rs`)
-//! and the host's database tunnel (`crates/kubiq-host/src/db/tunnel.rs`).
+//! and the host's database tunnel (`crates/kubiq-host/src/db/tunnel.rs`) and SFTP data connection.
 //!
 //! It lives in the contract crate only because that is the one crate both halves depend on, and
 //! the profile it reads is defined here too ([`crate::settings`]). It builds a [`Command`] and
@@ -282,6 +282,28 @@ pub fn tunnel_command(
     Some(command)
 }
 
+/// The argv of an SFTP session: `ssh … -T -s <target> sftp`, over the same
+/// [`apply_connection_options`] and [`apply_askpass`] a dial reads.
+///
+/// `-s` asks the far `sshd` for its `sftp` subsystem, so the child's stdin and stdout carry the
+/// SFTP protocol itself and the caller speaks it over those pipes. `-T` asks for no tty, which
+/// would mangle the binary stream. A [`SshAuth::ConfigAlias`] profile gets `BatchMode=yes`, as in
+/// [`tunnel_command`]. Streams are left for the caller to pipe. `None` when the target cannot be
+/// put in an argv.
+pub fn sftp_command(profile: &SshProfile, config_root: Option<&str>) -> Option<Command> {
+    let target = typable_target(profile)?;
+    let mut command = Command::new("ssh");
+    apply_connection_options(&mut command, profile, ConnectionKind::Ssh);
+    if matches!(profile.auth, SshAuth::ConfigAlias) {
+        command.arg("-o").arg("BatchMode=yes");
+    }
+    command.arg("-T").arg("-s").arg(target).arg("sftp");
+    apply_askpass(&mut command, profile, config_root);
+    put_in_own_session(&mut command);
+    no_window(&mut command);
+    Some(command)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,6 +433,30 @@ mod tests {
         ));
         assert!(is_host_key_failure("Host key verification failed."));
         assert!(!is_host_key_failure("Connection refused"));
+    }
+
+    #[test]
+    fn an_sftp_session_asks_for_the_subsystem_through_the_profile() {
+        let command = sftp_command(&profile(SshAuth::Agent), None).expect("a typable profile");
+        let argv = args(&command);
+        assert_eq!(command.get_program(), "ssh");
+        for expected in ["-p", "2222", "-l", "ops", "BatchMode=yes", "-T"] {
+            assert!(argv.contains(&expected.to_string()), "{expected} in {argv:?}");
+        }
+        assert_eq!(
+            argv[argv.len() - 3..],
+            ["-s", "bastion.example", "sftp"].map(String::from)
+        );
+        let alias = sftp_command(&profile(SshAuth::ConfigAlias), None).unwrap();
+        let alias = args(&alias);
+        assert!(alias.contains(&"BatchMode=yes".to_string()));
+        assert!(!alias.contains(&"-p".to_string()));
+        let secret =
+            sftp_command(&profile(SshAuth::Password { has_password: true }), Some("/r")).unwrap();
+        assert!(!args(&secret).contains(&"BatchMode=yes".to_string()));
+        let mut dashed = profile(SshAuth::Agent);
+        dashed.host = "-oProxyCommand=x".into();
+        assert!(sftp_command(&dashed, None).is_none());
     }
 
     #[test]

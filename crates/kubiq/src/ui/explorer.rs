@@ -28,6 +28,7 @@ use crate::ui::kit::{
     ContextItem, KubiqIcon, badge, context_menu, disclosure, elided, elided_with, file_row,
     filter_bar, icon_button, kind_icon, mono, panel, panel_header, twisty, view_switch,
 };
+use crate::ui::store::listing::DraggedObjects;
 
 /// The roots the explorer draws a section for: the lens on screen's, in `RootKind::ALL`'s order.
 /// The databases' section only while the project draws the DB mode, which is opt-in. A full mode
@@ -46,6 +47,7 @@ pub fn roots(app: &AppState, cx: &App) -> Vec<RootKind> {
             !matches!(root, RootKind::Data | RootKind::Queries)
                 || app.mode_enabled(RailMode::DB, cx)
         })
+        .filter(|root| *root != RootKind::Storage || app.mode_enabled(RailMode::STORAGE, cx))
         .filter(|root| {
             *root != RootKind::Files
                 || lens.roots != [RootKind::Files, RootKind::Kb]
@@ -105,6 +107,7 @@ pub fn title(app: &AppState, cx: &App) -> &'static str {
     match roots(app, cx).as_slice() {
         [RootKind::Kb] => "Documents",
         [RootKind::Data] => "Databases",
+        [RootKind::Storage] => "Storage",
         _ => "Explorer",
     }
 }
@@ -172,6 +175,7 @@ fn section(
         RootKind::Kb => crate::ui::kb::render(app, cx),
         RootKind::Data => crate::ui::db::explorer::render(app, cx),
         RootKind::Queries => crate::ui::db::queries::render(app, cx),
+        RootKind::Storage => crate::ui::store::explorer::render(app, cx),
     }
 }
 
@@ -235,6 +239,7 @@ fn quick_list(
             RootKind::Files | RootKind::Queries => Icon::new(IconName::File),
             RootKind::Kb => Icon::new(KubiqIcon::ModeKb),
             RootKind::Data => Icon::new(IconName::LayoutDashboard),
+            RootKind::Storage => Icon::new(KubiqIcon::ModeStorage),
         };
         let name = div()
             .flex_1()
@@ -576,13 +581,14 @@ fn icon_colour(status: Option<GitStatus>, readable: bool) -> Rgba {
 /// is the folder's answer, not the drag's.
 ///
 /// Its own payload type, so a row dragged inside the tree (a move) and files dragged in from the
-/// platform's file manager (`ExternalPaths`, an import) never answer each other's drop.
+/// platform's file manager (`ExternalPaths`, an import) never answer each other's drop. A Storage
+/// listing takes it too, as an upload (`ui/store/listing.rs`).
 #[derive(Clone)]
-struct DraggedPath(String);
+pub(crate) struct DraggedPath(pub(crate) String);
 
 /// What follows the pointer during a drag. The row stays where it is and a label travels, the same
 /// shape the task board's drag has.
-struct Ghost(SharedString);
+pub(crate) struct Ghost(pub(crate) SharedString);
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -955,6 +961,24 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                     cx.stop_propagation();
                     this.drop_external_paths_on(paths.paths(), String::new(), cx);
                 }))
+                // Objects dragged from a Storage listing download into the project root; a folder
+                // row claims them before this sees them.
+                .on_drag_move(
+                    cx.listener(|this, event: &DragMoveEvent<DraggedObjects>, _, cx| {
+                        let over = event.bounds.contains(&event.event.position);
+                        this.drag_path_over(over.then(String::new), cx);
+                    }),
+                )
+                .on_drop(cx.listener(|this, dragged: &DraggedObjects, _, cx| {
+                    cx.stop_propagation();
+                    this.store_drop_download(
+                        dragged.conn,
+                        dragged.root.clone(),
+                        dragged.keys.clone(),
+                        String::new(),
+                        cx,
+                    );
+                }))
                 .children(filtered_out.then(|| empty_panel("Nothing matches")))
                 .children(rows),
         );
@@ -1052,6 +1076,7 @@ fn line(
             false => parent_of(&row.path),
         };
         let lit_into = into.clone();
+        let objects_into = into.clone();
         line = line
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
@@ -1064,6 +1089,28 @@ fn line(
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                 cx.stop_propagation();
                 this.drop_external_paths_on(paths.paths(), into.clone(), cx);
+            }));
+        // Objects dragged from a Storage listing download into the same folder.
+        let lit_into = objects_into.clone();
+        let into = objects_into;
+        line = line
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<DraggedObjects>, _, cx| {
+                    if event.bounds.contains(&event.event.position) {
+                        cx.stop_propagation();
+                        this.drag_path_over(Some(lit_into.clone()), cx);
+                    }
+                }),
+            )
+            .on_drop(cx.listener(move |this, dragged: &DraggedObjects, _, cx| {
+                cx.stop_propagation();
+                this.store_drop_download(
+                    dragged.conn,
+                    dragged.root.clone(),
+                    dragged.keys.clone(),
+                    into.clone(),
+                    cx,
+                );
             }));
     }
 

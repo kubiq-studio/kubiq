@@ -3,10 +3,10 @@ id: feat-connectors
 title: Connectors
 kind: feature
 status: draft
-summary: Named authenticated identities at GitHub, GitLab, Gitea, Azure DevOps, Atlassian and Google Workspace — cloud or self-hosted, several per provider — created by completing a flow, with the token in the OS keychain and an untrusted certificate resolved by pinning one confirmed fingerprint to the instance.
+summary: Named authenticated identities at GitHub, GitLab, Gitea, Azure DevOps, Atlassian, Google Workspace and Microsoft Entra ID — cloud or self-hosted, several per provider — created by completing a flow, with the token in the OS keychain and an untrusted certificate resolved by pinning one confirmed fingerprint to the instance.
 read_when: you are changing how Kubiq authenticates against an external service, where those tokens live, or how a browser-based login reaches the application
-updated: 2026-12-08
-verified: 2026-10-27
+updated: 2026-12-16
+verified: 2026-12-16
 code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/refresh.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
 depends_on: [tech-transport, tech-agent-manager, feat-workbench]
 review_cycle: quarterly
@@ -40,18 +40,48 @@ Experimental › *Enable experimental settings* is on (`Tier::Experimental`, off
 hides the section only: existing connections stay on the host, and a consumer that picks one
 (the clone modal, a task binding) still lists them.
 
+**Microsoft Entra ID is an identity that data connections redeem**. One sign-in gives a
+token for any Azure resource the user consented to, such as storage, Databricks or Cosmos DB. The connection
+stores a refresh token and nothing for one resource. A consumer asks for a token with a resource
+(`https://storage.azure.com`, `https://cosmos.azure.com`, or the Databricks application id) and the host redeems the refresh
+token for `<resource>/.default`. The instance field of an Entra connection is the **tenant**
+(`InstanceNeed::Tenant`): empty means `organizations`, and a GUID, a domain or `common` are also
+valid. A URL is refused, because it would put a second host into the endpoint. A tenant needs no
+client id. Entra offers three flows: `Oauth` (browser), `Device` and `Cli`. There is no `Token` flow,
+because a pasted Entra token lasts one hour and serves one resource.
+
+**`Cli` signs in through the Azure CLI** (`D281`). The connection stores no token. Each redeem runs
+`az account get-access-token`, and the CLI keeps the credential. A signed-out CLI reads as not
+signed in. A resource that needs consent returns the consent URL to the caller, and the interface
+opens it. The authority host is fixed to `login.microsoftonline.com`.
+
+**An Azure DevOps connection can sign in through an Entra connection** (`AuthKind::Entra`, `D290`).
+The flow is offered for Azure DevOps Services only. A server on premises keeps the token flow. The
+user picks an existing Entra connection, or "New Entra connection…" turns the page to the Entra
+provider. No browser opens. The host redeems a token for the Azure DevOps resource
+(`499b84ac-1321-427f-aa17-267ca6975798`, `AZURE_DEVOPS_RESOURCE`) through that connection, and the
+Azure DevOps profile service names the account. The record names the Entra connection in `via` and
+Kubiq stores no token for it. Every use asks the Entra connection again, so a task sync, a
+repository listing and a clone work unchanged. The connection's status is the Entra connection's
+status. The legacy browser flow and the token flow stay on offer beside it.
+
+**Deleting an Entra connection leaves its Azure DevOps connections in place, signed out.** The
+Disconnect question counts the Azure DevOps connections that sign in through it. Such a connection
+then reads `Missing`, its row says that its Entra connection was deleted, and every token request
+answers none.
+
 **Several connections per provider is the ordinary case.** Nothing in the record is unique per
 provider: two GitHub connections differ only by id, and every consumer takes a connection id rather
 than a provider name. One is the degenerate case, not the design.
 
-**Six providers in the picker, seven in the enum.** GitHub, GitLab, Gitea, Azure DevOps, Atlassian
-and Google Workspace are what the connections screen offers, and a user cannot add to them. Forgejo
+**Seven providers in the picker, eight in the enum.** GitHub, GitLab, Gitea, Azure DevOps, Atlassian,
+Google Workspace and Microsoft Entra ID are what the connections screen offers, and a user cannot add to them. Forgejo
 connects as `gitea` against its own instance, because it is a fork with the same API surface and the
 same base path.
 
-**Trello is the seventh, and the picker never offers it.** A Trello identity authenticates a board a
+**Trello is the eighth, and the picker never offers it.** A Trello identity authenticates a board a
 project's tasks are bound to, so it is obtained in the task-source setup surface rather than here —
-`ProviderId::all()` answers the six the picker draws, `ProviderId::every()` answers what a table
+`ProviderId::all()` answers the seven the picker draws, `ProviderId::every()` answers what a table
 keyed by provider must cover, and `pickable()` is the question between them. Two things about it are
 unlike every other row (`D183`): the flow is `Token` only, because Trello's token comes off an
 authorize page the user copies from rather than a callback; and the secret is a **pair**, an API key
@@ -207,6 +237,22 @@ A runbook's secret values are filed under `runbook` (`runbook_key`), one item pe
 object of name to value. What they are for is in
 [`workbench-runbooks.md`](./workbench-runbooks.md).
 
+`providers.rs` holds the Entra row and `tenant()`, which checks the tenant text and puts it between
+the host and the path of every browser endpoint (`web_url`). `flow.rs` adds the fifth flow, `cli`,
+and checks a `Cli` connection with a fresh CLI token. `refresh.rs` holds `token_for(settings,
+store, connection, resource)`, the one call a data connection uses. For Entra it redeems the
+refresh token for the resource, or asks `az_token` for a `Cli` connection, and caches the answer in
+memory until 60 seconds before it expires (`SKEW_SECS`). For any other provider it ignores the
+resource and returns `access_token`. It runs under the connection's refresh gate. `TokenError` says
+`NotSignedIn`, `NeedsConsent { url }` or `Failed`. `access_token` answers an `AuthKind::Entra`
+connection through `via_token`, which calls `token_for` on the Entra connection that `via` names.
+`connectors::status` and `connectors::via` read the same link for the status of such a connection.
+`flow.rs` adds the sixth flow, `entra`, which stores no token and checks the Azure DevOps profile
+(`app.vssps.visualstudio.com/_apis/profile/profiles/me`). A probe of such a connection runs the
+same check. The consumers are the object-store service (`crates/kubiq-host/src/data/cred.rs`, and the `Store*`
+family of the transport contract) and the Databricks and
+Cosmos DB drivers in [`workbench-db.md`](./workbench-db.md).
+
 `connectors/app.rs` decides which application a flow authenticates as, over four sources in order of
 how specific they are: the connection's own client id, the registration the connection or the flow
 names, a registration matching the provider and origin, and the id compiled into the build.
@@ -262,6 +308,10 @@ it does.
 - **A refresh is refused, or the provider does not answer.** The call uses the old token. A token
   that expired fails at the provider, and the row reads `Expired`. A refusal with `invalid_grant`
   also drops the refresh token, so the row reads `Expired` at once.
+- **The Entra connection of an Azure DevOps connection is deleted or signed out.** The Azure DevOps
+  connection has no token. A deleted one reads `Missing` with a line that says so. A signed-out one
+  reads the Entra connection's own status. Creating one through a signed-out Entra connection fails
+  with a line that says to test or reconnect it first.
 
 ## Related docs
 

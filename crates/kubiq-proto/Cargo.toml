@@ -12,6 +12,9 @@ publish = false
 # The database model the contract's records are made of (`db.rs` re-exports it). Default features
 # only: no driver and no async runtime enter the interface's graph through here.
 kubiq-db = { path = "../kubiq-db" }
+# The object-store model the store family's records are made of (`store.rs` re-exports it). Default
+# features only: no driver enters the interface's graph through here.
+kubiq-store = { path = "../kubiq-store" }
 # What every cell document shares (origin, run status, the doc event `QueueDocEvent` carries). Pure.
 kubiq-cells = { path = "../kubiq-cells" }
 # The notebook model the notebook family's records are made of (`notebook.rs` re-exports it). A pure

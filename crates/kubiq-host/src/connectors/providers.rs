@@ -9,8 +9,8 @@
 //! shell decide which application a flow authenticates as, which is a different question from
 //! which account it logs in.
 
+use kubiq_proto::connectors::{ConnectError, InstanceNeed, ProviderId, origin};
 use serde_json::Value;
-use kubiq_proto::connectors::{ConnectError, ProviderId, origin};
 
 /// The providers this build ships a registered application for.
 ///
@@ -168,6 +168,49 @@ const TRELLO: Provider = Provider {
     client_id: None,
 };
 
+/// Microsoft Entra ID: the v2 endpoints of one tenant, and Microsoft Graph for "who am I".
+///
+/// The browser endpoints sit under the tenant (`<cloud_web>/<tenant>/oauth2/v2.0/…`), so
+/// [`web_url`] puts [`tenant`] between the host and the path. The scopes ask for a refresh token
+/// and Graph's `User.Read` only. A resource (storage, Databricks) is asked for later, through
+/// `refresh::token_for`, with the same refresh token.
+const ENTRA: Provider = Provider {
+    cloud_api: "https://graph.microsoft.com",
+    cloud_web: "https://login.microsoftonline.com",
+    api_base: "",
+    scopes: "offline_access openid profile https://graph.microsoft.com/User.Read",
+    whoami: "/v1.0/me",
+    account_keys: &["userPrincipalName", "mail"],
+    secret_prompt: "Access token",
+    authorize: "/oauth2/v2.0/authorize",
+    token: "/oauth2/v2.0/token",
+    device: "/oauth2/v2.0/devicecode",
+    client_id: option_env!("KUBIQ_OAUTH_ENTRA_CLIENT_ID"),
+};
+
+/// The tenant an Entra connection signs in to.
+pub const DEFAULT_TENANT: &str = "organizations";
+
+/// The tenant an instance names: [`DEFAULT_TENANT`] when empty, the trimmed text otherwise.
+///
+/// A tenant is a GUID, a domain, `organizations` or `common`, so anything beyond letters, digits,
+/// `.`, `-` and `_` is [`ConnectError::BadInstance`]. A URL is refused here: it would put a second
+/// host into the endpoint.
+pub fn tenant(instance: Option<&str>) -> Result<&str, ConnectError> {
+    let tenant = instance.map(str::trim).filter(|text| !text.is_empty());
+    let Some(tenant) = tenant else {
+        return Ok(DEFAULT_TENANT);
+    };
+    let valid = tenant
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    if valid {
+        Ok(tenant)
+    } else {
+        Err(ConnectError::BadInstance)
+    }
+}
+
 /// The row for a provider.
 pub fn of(provider: ProviderId) -> &'static Provider {
     match provider {
@@ -178,6 +221,7 @@ pub fn of(provider: ProviderId) -> &'static Provider {
         ProviderId::Atlassian => &ATLASSIAN,
         ProviderId::Google => &GOOGLE,
         ProviderId::Trello => &TRELLO,
+        ProviderId::Entra => &ENTRA,
     }
 }
 
@@ -195,18 +239,30 @@ pub fn api_url(
     path: &str,
 ) -> Result<String, ConnectError> {
     let row = of(provider);
+    if provider.instance_need() == InstanceNeed::Tenant {
+        tenant(instance)?;
+        return Ok(format!("{}{path}", row.cloud_api));
+    }
     Ok(match instance {
         Some(instance) => format!("{}{}{path}", root(instance)?, row.api_base),
         None => format!("{}{path}", row.cloud_api),
     })
 }
 
-/// A URL at the instance root — the OAuth endpoints, which do not live under the API base.
+/// A URL at the instance root — the OAuth endpoints, which do not live under the API base. For a
+/// tenant provider the root is the cloud's web host and the tenant.
 pub fn web_url(
     provider: ProviderId,
     instance: Option<&str>,
     path: &str,
 ) -> Result<String, ConnectError> {
+    if provider.instance_need() == InstanceNeed::Tenant {
+        return Ok(format!(
+            "{}/{}{path}",
+            of(provider).cloud_web,
+            tenant(instance)?
+        ));
+    }
     Ok(match instance {
         Some(instance) => format!("{}{path}", root(instance)?),
         None => format!("{}{path}", of(provider).cloud_web),
@@ -219,6 +275,10 @@ pub fn instance_origin(
     provider: ProviderId,
     instance: Option<&str>,
 ) -> Result<String, ConnectError> {
+    if provider.instance_need() == InstanceNeed::Tenant {
+        tenant(instance)?;
+        return origin(of(provider).cloud_api).ok_or(ConnectError::BadInstance);
+    }
     match instance {
         Some(instance) => origin(instance).ok_or(ConnectError::BadInstance),
         None => origin(of(provider).cloud_api).ok_or(ConnectError::BadInstance),
@@ -241,4 +301,40 @@ pub fn account_name(provider: ProviderId, body: &Value) -> Option<String> {
 fn root(instance: &str) -> Result<&str, ConnectError> {
     origin(instance).ok_or(ConnectError::BadInstance)?;
     Ok(instance.strip_suffix('/').unwrap_or(instance))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_entra_endpoint_sits_under_the_tenant() {
+        assert_eq!(
+            web_url(ProviderId::Entra, None, ENTRA.token).unwrap(),
+            "https://login.microsoftonline.com/organizations/oauth2/v2.0/token"
+        );
+        assert_eq!(
+            web_url(
+                ProviderId::Entra,
+                Some(" contoso.onmicrosoft.com "),
+                ENTRA.device
+            )
+            .unwrap(),
+            "https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/devicecode"
+        );
+        assert_eq!(
+            api_url(ProviderId::Entra, Some("common"), ENTRA.whoami).unwrap(),
+            "https://graph.microsoft.com/v1.0/me"
+        );
+        assert_eq!(
+            instance_origin(ProviderId::Entra, Some("common")).unwrap(),
+            "https://graph.microsoft.com"
+        );
+        // A URL or a path is not a tenant: it would put another host into the endpoint.
+        assert_eq!(
+            web_url(ProviderId::Entra, Some("https://evil.example"), ENTRA.token),
+            Err(ConnectError::BadInstance)
+        );
+        assert_eq!(tenant(Some("a/b")), Err(ConnectError::BadInstance));
+    }
 }

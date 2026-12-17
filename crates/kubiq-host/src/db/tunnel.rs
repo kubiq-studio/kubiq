@@ -93,6 +93,23 @@ pub fn route(
     if config.kind == DbKind::Sqlite {
         return Ok(None);
     }
+    // HTTPS checks the workspace's certificate against its own host name, never `127.0.0.1`.
+    if config.kind == DbKind::Databricks {
+        return Err(DbFailure::new(
+            DbFailureKind::Config,
+            "a Databricks connection cannot go through an SSH tunnel",
+        ));
+    }
+    // The same for Cosmos DB: HTTPS against the account's own host name.
+    if config.kind == DbKind::Cosmos {
+        return Err(DbFailure::new(
+            DbFailureKind::Config,
+            "a Cosmos DB connection cannot go through an SSH tunnel",
+        ));
+    }
+    if config.kind == DbKind::MongoDb {
+        mongo_tunnel(config)?;
+    }
     // The driver would check the certificate against `127.0.0.1`, which it never names.
     if config.ssl == SslMode::VerifyFull {
         return Err(DbFailure::new(
@@ -117,6 +134,42 @@ pub fn route(
     config.port = Some(tunnel.local_port);
     config.instance = None;
     Ok(Some(tunnel))
+}
+
+/// What a MongoDB config needs to go through one local forward: one host, no DNS seed list, and
+/// no certificate check against the server's name. The driver then talks to that one server
+/// (`directConnection=true`) and does not follow the replica set to hosts the tunnel does not
+/// reach.
+fn mongo_tunnel(config: &mut ConnectionConfig) -> Result<(), DbFailure> {
+    let refuse = |why: &str| Err(DbFailure::new(DbFailureKind::Config, why));
+    if kubiq_db::conn::mongo::is_srv(config) {
+        return refuse("a mongodb+srv connection cannot go through an SSH tunnel; name one host");
+    }
+    if config.host.as_deref().is_some_and(|h| h.contains(',')) {
+        return refuse("a MongoDB seed list cannot go through an SSH tunnel; name one host");
+    }
+    let on = |key: &str| {
+        config
+            .params
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case(key) && v.eq_ignore_ascii_case("true"))
+    };
+    if (on("tls") || on("ssl")) && !on("tlsAllowInvalidHostnames") && !on("tlsInsecure") {
+        return refuse(
+            "TLS host verification is not supported through an SSH tunnel; set \
+             tlsAllowInvalidHostnames=true or dial direct",
+        );
+    }
+    if !config
+        .params
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("directConnection"))
+    {
+        config
+            .params
+            .insert("directConnection".into(), "true".into());
+    }
+    Ok(())
 }
 
 /// Start `ssh -N -L` on a free loopback port and wait until the port answers, `ssh` exits, or
@@ -256,6 +309,39 @@ mod tests {
             route(&mut file, named, &lookup, Path::new(""))
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn a_document_store_tunnels_only_through_one_mongodb_host() {
+        let named = Some(SshProfileId::generate());
+        let refused = |config: &mut ConnectionConfig| {
+            route(config, named, &no_profiles(), Path::new(""))
+                .err()
+                .expect("refused")
+                .message
+        };
+        let mut cosmos = ConnectionConfig::new(DbKind::Cosmos);
+        assert!(refused(&mut cosmos).contains("Cosmos DB"));
+        let mut srv = ConnectionConfig::new(DbKind::MongoDb);
+        srv.host = Some("cluster0.example.net".into());
+        srv.params.insert("srv".into(), "true".into());
+        assert!(refused(&mut srv).contains("mongodb+srv"));
+        let mut seeds = ConnectionConfig::new(DbKind::MongoDb);
+        seeds.host = Some("h1:27017,h2:27018".into());
+        assert!(refused(&mut seeds).contains("seed list"));
+        let mut tls = ConnectionConfig::new(DbKind::MongoDb);
+        tls.host = Some("db".into());
+        tls.params.insert("tls".into(), "true".into());
+        assert!(refused(&mut tls).contains("TLS"));
+        // One host passes the MongoDB checks, is told to talk to that server only, and then
+        // fails on the missing profile.
+        let mut one = ConnectionConfig::new(DbKind::MongoDb);
+        one.host = Some("db".into());
+        assert!(refused(&mut one).contains("profile"));
+        assert_eq!(
+            one.params.get("directConnection").map(String::as_str),
+            Some("true")
         );
     }
 

@@ -106,6 +106,8 @@ pub enum KubiqIcon {
     ModeKb,
     /// the style reference, where every primitive is looked at side by side
     ModeSink,
+    /// the project's object stores and file servers — a bucket, the mark for stored files
+    ModeStorage,
     /// work items that leave the board once done — a square whose corner is open and a tick on its way out through it
     ModeTasks,
     /// the orchestration graph of agents working together
@@ -249,6 +251,7 @@ impl IconNamed for KubiqIcon {
             Self::ModeIde => "icons/mode-ide.svg",
             Self::ModeKb => "icons/mode-kb.svg",
             Self::ModeSink => "icons/mode-sink.svg",
+            Self::ModeStorage => "icons/mode-storage.svg",
             Self::ModeTasks => "icons/mode-tasks.svg",
             Self::ModeTeams => "icons/mode-teams.svg",
             Self::PaneAwaiting => "icons/pane-awaiting.svg",
@@ -347,6 +350,7 @@ pub const ALL: &[KubiqIcon] = &[
     KubiqIcon::ModeIde,
     KubiqIcon::ModeKb,
     KubiqIcon::ModeSink,
+    KubiqIcon::ModeStorage,
     KubiqIcon::ModeTasks,
     KubiqIcon::ModeTeams,
     KubiqIcon::PaneAwaiting,
@@ -455,6 +459,7 @@ pub fn bytes(path: &str) -> Option<&'static [u8]> {
         "icons/mode-ide.svg" => ours!("mode-ide"),
         "icons/mode-kb.svg" => ours!("mode-kb"),
         "icons/mode-sink.svg" => ours!("mode-sink"),
+        "icons/mode-storage.svg" => ours!("mode-storage"),
         "icons/mode-tasks.svg" => ours!("mode-tasks"),
         "icons/mode-teams.svg" => ours!("mode-teams"),
         "icons/pane-awaiting.svg" => ours!("pane-awaiting"),

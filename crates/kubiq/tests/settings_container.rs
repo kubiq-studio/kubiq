@@ -70,6 +70,7 @@ fn the_project_dialog_draws_the_same_rows_in_the_same_order() {
             "Task sync",
             "Knowledge base",
             "Databases",
+            "Storage",
             "Documentation",
             "Integrations",
             "Browser",

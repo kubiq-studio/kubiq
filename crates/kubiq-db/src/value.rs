@@ -216,6 +216,27 @@ pub fn map_native(kind: DbKind, native_type: &str) -> DataType {
             n if n.contains("real") || n.contains("floa") || n.contains("doub") => DataType::Float,
             _ => other(),
         },
+        // Databricks SQL type names (`type_name` of a result manifest, `data_type` of
+        // `information_schema.columns`). `ARRAY`, `MAP`, `STRUCT`, `VARIANT` and `INTERVAL` stay
+        // `Other`.
+        DbKind::Databricks => match name.as_str() {
+            "boolean" => DataType::Bool,
+            "tinyint" | "byte" => int(8),
+            "smallint" | "short" => int(16),
+            "int" | "integer" => int(32),
+            "bigint" | "long" => int(64),
+            "decimal" | "dec" | "numeric" => dec(n0.or(Some(10)), n1.or(Some(0))),
+            "float" | "real" | "double" => DataType::Float,
+            "string" => DataType::Text { max_len: None },
+            "varchar" => DataType::Text { max_len: n0 },
+            "char" => DataType::Char { len: n0 },
+            "binary" => DataType::Bytes,
+            "date" => DataType::Date,
+            "timestamp" => DataType::DateTimeTz,
+            "timestamp_ntz" => DataType::DateTime,
+            _ => other(),
+        },
+        DbKind::MongoDb | DbKind::Cosmos => other(),
     }
 }
 

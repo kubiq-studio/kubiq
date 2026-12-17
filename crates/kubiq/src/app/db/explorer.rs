@@ -116,6 +116,9 @@ impl AppState {
         };
         let (relation, expandable) = (node.table_ref().is_some(), node.expandable());
         let admin = node.admin_panel();
+        let collection = node
+            .collection()
+            .map(|(coll, info)| (coll, info.partition_key.clone()));
         // A sequence or a function has no table: a double-click opens its object panel.
         let leaf = (!relation
             && !expandable
@@ -127,6 +130,13 @@ impl AppState {
         self.focus_db_tree(window, cx);
         if let Some(panel) = admin {
             self.open_db_admin_panel(conn, panel, window, cx);
+            cx.notify();
+            return;
+        }
+        if let Some((coll, partition_key)) = collection
+            && clicks >= 2
+        {
+            self.open_db_docs(conn, coll, partition_key, cx);
             cx.notify();
             return;
         }
@@ -282,13 +292,15 @@ impl AppState {
                     node.database(),
                     node.table_ref(),
                     crate::state::db::object::object_ref(node),
+                    node.collection()
+                        .map(|(coll, info)| (coll, info.partition_key.clone())),
                 )
             })
         else {
             cx.notify();
             return;
         };
-        let (label, database, table, object) = node;
+        let (label, database, table, object, collection) = node;
 
         match action {
             DbAction::Connect => self.connect_db(conn, cx),
@@ -314,9 +326,21 @@ impl AppState {
                 };
                 self.open_db_sql_text(conn, database, text, cx);
             }
+            // A collection fetches nothing of its own: its database lists it again, count included.
+            DbAction::Refresh if collection.is_some() => {
+                let id = menu.node.clone();
+                self.with_db_tree(conn, cx, |tree, kind| {
+                    tree.refresh_parent(conn, kind, |node| node.id == id)
+                });
+            }
             DbAction::Refresh | DbAction::RefreshCounts => {
                 let id = menu.node.clone();
                 self.with_db_tree(conn, cx, |tree, kind| tree.refresh(conn, &id, kind));
+            }
+            DbAction::OpenDocs => {
+                if let Some((coll, partition_key)) = collection {
+                    self.open_db_docs(conn, coll, partition_key, cx);
+                }
             }
             DbAction::EditConnection => {
                 self.open_db_settings(cx);

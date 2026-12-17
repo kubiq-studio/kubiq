@@ -205,6 +205,7 @@ impl DbReach {
             runs: inner.runs.clone(),
             ssh: inner.ssh.clone(),
             config_root: inner.root.clone(),
+            tokens: inner.tokens.get().cloned(),
             closed: Default::default(),
             announce: false,
             dialled: None,

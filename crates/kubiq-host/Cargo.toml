@@ -118,6 +118,9 @@ keyring = { version = "4", optional = true }
 # The database explorer's engine, with its four drivers: the host opens every connection, the
 # interface never does (`D199`). Behind `db`.
 kubiq-db = { path = "../kubiq-db", features = ["drivers"], optional = true }
+# The object-store engine. The model is always here, so the driver registry (`data::registry`)
+# compiles in every build; `data` turns on its drivers (S3, Azure Blob, SFTP).
+kubiq-store = { path = "../kubiq-store" }
 # Sealing a saved database password: AES-256-GCM, a fresh nonce per write, the connection's identity
 # as associated data (`D201`). Already in the build graph through `rustls`. Behind `db`.
 ring = { version = "0.17", optional = true }
@@ -233,6 +236,10 @@ db = [
     "harness",
     "listener",
 ]
+# The object-store explorer: `data/` (S3, Azure Blob, SFTP). It seals its secret parts under the
+# database family's key (`db::secrets`) and redeems a Kubiq connection through the connector
+# family, which is why it names `db`. Without it the driver registry is empty.
+data = ["kubiq-store/drivers", "db"]
 # Share via wormhole: `share/`. It reaches the server through the connector family's TLS
 # (`connectors::tls`), which is why it names the `harness` + `listener` pair, `db`'s way. `ring`
 # is the Send protocol's HKDF and AES-GCM, and `base64` its URL-safe keys.
@@ -246,7 +253,7 @@ share = [
 ]
 # Everything above, together — what the coordinator needs, and what `default` turns on. Not a
 # lean embedder's feature; it exists so `coordinator` has one name to gate on instead of five.
-full = ["git", "index", "harness", "listener", "desktop", "db", "share"]
+full = ["git", "index", "harness", "listener", "desktop", "db", "share", "data"]
 # The on-device assist backend. Off, `assist::select` answers with the stub backend, which reports
 # assistance unavailable — a complete build, and the only one possible on a machine without a
 # Swift toolchain and the macOS 26 SDK. Not a default here: `kubiq-app` turns it on, so switching it

@@ -116,8 +116,11 @@ pub mod conversation;
 pub mod conversation_record;
 #[cfg(feature = "full")]
 pub mod coordinator;
+pub mod data;
 #[cfg(feature = "db")]
 pub mod db;
+// It starts an agent and reads the test suites (`tests`): both need the harness.
+#[cfg(feature = "harness")]
 pub mod discovery;
 #[cfg(feature = "listener")]
 pub mod drone;

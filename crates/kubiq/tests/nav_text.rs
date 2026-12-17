@@ -28,6 +28,7 @@ fn views() -> Vec<View> {
         View::Kb,
         View::Git,
         View::Db,
+        View::Storage,
         View::Logs,
         View::Ide {
             key: "crates/kubiq/src/app/nav.rs".into(),
@@ -241,6 +242,8 @@ fn a_file_is_a_node_address_with_a_preferred_lens() {
     // A bare view still opens it, with or without a lens.
     let db = Destination::from_str(&format!("kubiq://{id}/db")).unwrap();
     assert_eq!((db.view, db.lens), (View::Db, None));
+    let storage = Destination::from_str(&format!("kubiq://{id}/storage")).unwrap();
+    assert_eq!((storage.view, storage.lens), (View::Storage, None));
     let db = Destination::from_str(&format!("kubiq://{id}/db?lens=all")).unwrap();
     assert_eq!(
         db.lens.as_deref(),

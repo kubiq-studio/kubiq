@@ -6,7 +6,8 @@
 //! Assumptions about the server session, all of them the defaults: Postgres
 //! `standard_conforming_strings = on` (backslash is an ordinary character in `'…'`); MySQL without
 //! `NO_BACKSLASH_ESCAPES` (backslash escapes in `'…'`, which [`literal`] doubles); SQLite and SQL
-//! Server have no such switch for string literals.
+//! Server have no such switch for string literals. Databricks always reads backslash escapes in
+//! `'…'`, and two adjacent literals concatenate, so [`literal`] escapes `'` as `\'` there.
 //!
 //! * [`quote_ident`] / [`qualified`] — identifiers per dialect. `qualified` follows the
 //!   [`TableRef`] rule: Postgres drops the database, SQL Server writes `db.schema.name`, MySQL and
@@ -19,7 +20,8 @@
 //!   [`key_for_row`]: the primary key, or every column when there is none. A keyless edit can hit
 //!   duplicate rows, so [`has_unique_key`] / [`RowEdit::has_unique_key`] tell the UI to warn, and
 //!   `render` adds a single-row guard where the engine has one (`LIMIT 1` on MySQL, `TOP (1)` on
-//!   SQL Server, a `ctid` / `rowid` sub-select on Postgres / SQLite).
+//!   SQL Server, a `ctid` / `rowid` sub-select on Postgres / SQLite). Databricks has no guard: a
+//!   keyless edit there hits every duplicate row.
 
 use crate::conn::DbKind;
 use crate::model::{ColumnMeta, TableRef};
@@ -34,6 +36,9 @@ impl From<DbKind> for Dialect {
             DbKind::MySql => Dialect::MySql,
             DbKind::Sqlite => Dialect::Sqlite,
             DbKind::MsSql => Dialect::MsSql,
+            DbKind::Databricks => Dialect::Databricks,
+            // A document store speaks no SQL: the generic dialect, never used in practice.
+            DbKind::MongoDb | DbKind::Cosmos => Dialect::Generic,
         }
     }
 }
@@ -41,11 +46,14 @@ impl From<DbKind> for Dialect {
 // ---- identifiers ------------------------------------------------------------------------------
 
 /// `name` quoted for `kind`: `"x"` (Postgres, SQLite; `"` doubled), `` `x` `` (MySQL; `` ` `` doubled),
-/// `[x]` (SQL Server; `]` doubled).
+/// `[x]` (SQL Server; `]` doubled), `` `x` `` (Databricks, as MySQL).
 pub fn quote_ident(kind: DbKind, name: &str) -> String {
     match kind {
-        DbKind::Postgres | DbKind::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
-        DbKind::MySql => format!("`{}`", name.replace('`', "``")),
+        // A document store has no SQL identifiers: the ANSI form, never used in practice.
+        DbKind::Postgres | DbKind::Sqlite | DbKind::MongoDb | DbKind::Cosmos => {
+            format!("\"{}\"", name.replace('"', "\"\""))
+        }
+        DbKind::MySql | DbKind::Databricks => format!("`{}`", name.replace('`', "``")),
         DbKind::MsSql => format!("[{}]", name.replace(']', "]]")),
     }
 }
@@ -74,6 +82,12 @@ pub fn qualified(kind: DbKind, table: &TableRef) -> String {
             (None, Some(s)) => format!("{}.{name}", q(s)),
             (None, None) => name,
         },
+        DbKind::Databricks => match (&table.database, &table.schema) {
+            (Some(d), Some(s)) => format!("{}.{}.{name}", q(d), q(s)),
+            (None, Some(s)) => format!("{}.{name}", q(s)),
+            _ => name,
+        },
+        DbKind::MongoDb | DbKind::Cosmos => name,
     }
 }
 
@@ -94,7 +108,11 @@ pub fn literal(kind: DbKind, value: &Value, data_type: &DataType) -> String {
     match value {
         Value::Null => "NULL".to_string(),
         Value::Bool(b) => match kind {
-            DbKind::Postgres | DbKind::MySql => if *b { "TRUE" } else { "FALSE" }.to_string(),
+            DbKind::Postgres
+            | DbKind::MySql
+            | DbKind::Databricks
+            | DbKind::MongoDb
+            | DbKind::Cosmos => if *b { "TRUE" } else { "FALSE" }.to_string(),
             DbKind::Sqlite | DbKind::MsSql => if *b { "1" } else { "0" }.to_string(),
         },
         Value::Int(n) => n.to_string(),
@@ -164,6 +182,16 @@ fn float_literal(kind: DbKind, f: f64) -> String {
             format!("'{name}'::float8")
         }
         DbKind::Sqlite if f.is_infinite() => if f > 0.0 { "9e999" } else { "-9e999" }.to_string(),
+        DbKind::Databricks => {
+            let name = if f.is_nan() {
+                "NaN"
+            } else if f > 0.0 {
+                "Infinity"
+            } else {
+                "-Infinity"
+            };
+            format!("CAST('{name}' AS DOUBLE)")
+        }
         _ => "NULL".to_string(),
     }
 }
@@ -172,14 +200,18 @@ fn bytes_literal(kind: DbKind, bytes: &[u8]) -> String {
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     match kind {
         DbKind::Postgres => format!("'\\x{hex}'::bytea"),
-        DbKind::MySql | DbKind::Sqlite => format!("X'{hex}'"),
+        DbKind::MySql | DbKind::Sqlite | DbKind::Databricks | DbKind::MongoDb | DbKind::Cosmos => {
+            format!("X'{hex}'")
+        }
         DbKind::MsSql => format!("0x{hex}"),
     }
 }
 
 fn text_literal(kind: DbKind, s: &str) -> String {
     match kind {
-        DbKind::Postgres => format!("'{}'", s.replace('\0', "").replace('\'', "''")),
+        DbKind::Postgres | DbKind::MongoDb | DbKind::Cosmos => {
+            format!("'{}'", s.replace('\0', "").replace('\'', "''"))
+        }
         DbKind::MySql => {
             let mut out = String::with_capacity(s.len() + 2);
             out.push('\'');
@@ -189,6 +221,20 @@ fn text_literal(kind: DbKind, s: &str) -> String {
                     '\\' => out.push_str("\\\\"),
                     '\0' => out.push_str("\\0"),
                     '\u{1a}' => out.push_str("\\Z"),
+                    c => out.push(c),
+                }
+            }
+            out.push('\'');
+            out
+        }
+        DbKind::Databricks => {
+            let mut out = String::with_capacity(s.len() + 2);
+            out.push('\'');
+            for c in s.chars() {
+                match c {
+                    '\'' => out.push_str("\\'"),
+                    '\\' => out.push_str("\\\\"),
+                    '\0' => out.push_str("\\0"),
                     c => out.push(c),
                 }
             }
@@ -573,7 +619,9 @@ fn guarded_where(kind: DbKind, t: &str, key: &[(ColumnMeta, Value)], unique: boo
         DbKind::Postgres => format!("WHERE ctid IN (SELECT ctid FROM {t} WHERE {w} LIMIT 1)"),
         DbKind::Sqlite => format!("WHERE rowid IN (SELECT rowid FROM {t} WHERE {w} LIMIT 1)"),
         DbKind::MySql => format!("WHERE {w} LIMIT 1"),
-        DbKind::MsSql => format!("WHERE {w}"),
+        DbKind::MsSql | DbKind::Databricks | DbKind::MongoDb | DbKind::Cosmos => {
+            format!("WHERE {w}")
+        }
     }
 }
 
@@ -590,7 +638,14 @@ pub fn render_batch(
 mod tests {
     use super::*;
 
-    const ALL: [DbKind; 4] = DbKind::ALL;
+    /// The relational engines: a document store renders no SQL edit.
+    const ALL: [DbKind; 5] = [
+        DbKind::Postgres,
+        DbKind::MySql,
+        DbKind::Sqlite,
+        DbKind::MsSql,
+        DbKind::Databricks,
+    ];
 
     fn col(kind: DbKind, name: &str, native: &str, pk: bool) -> ColumnMeta {
         let mut c = ColumnMeta::new(kind, name, native);
@@ -645,13 +700,22 @@ mod tests {
         }
     }
 
+    /// `s` between quotes, its `'` escaped the way `k` reads it.
+    fn quoted(k: DbKind, s: &str) -> String {
+        if k == DbKind::Databricks {
+            format!("'{}'", s.replace('\'', "\\'"))
+        } else {
+            format!("'{}'", s.replace('\'', "''"))
+        }
+    }
+
     #[test]
     fn text_quotes_are_doubled_everywhere() {
         for k in ALL {
-            assert_eq!(lit(k, Value::Text("it's".into())), "'it''s'");
+            assert_eq!(lit(k, Value::Text("it's".into())), quoted(k, "it's"));
             assert_eq!(
                 lit(k, Value::Text("'; DROP TABLE t; --".into())),
-                "'''; DROP TABLE t; --'"
+                quoted(k, "'; DROP TABLE t; --")
             );
             assert_eq!(lit(k, Value::Text(String::new())), "''");
         }
@@ -1020,9 +1084,10 @@ mod tests {
             assert!(edit.has_unique_key());
             let sql = render(k, &tb, &edit).unwrap();
             let expect = format!(
-                "UPDATE {} SET {} = 'O''Neil', {} = NULL WHERE {} = 7",
+                "UPDATE {} SET {} = {}, {} = NULL WHERE {} = 7",
                 qualified(k, &tb),
                 quote_ident(k, "name"),
+                quoted(k, "O'Neil"),
                 quote_ident(k, "note"),
                 quote_ident(k, "id")
             );
@@ -1096,6 +1161,11 @@ mod tests {
                             && del.starts_with("DELETE TOP (1) FROM ")
                     );
                 }
+                DbKind::MongoDb | DbKind::Cosmos => unreachable!("not in ALL"),
+                // No single-row guard: the keyless edit hits every duplicate.
+                DbKind::Databricks => {
+                    assert!(!up.contains("LIMIT") && !del.contains("LIMIT"));
+                }
             }
             // sqlparser has no `UPDATE TOP (n)` / `DELETE TOP (n)`; T-SQL does
             if k != DbKind::MsSql {
@@ -1158,11 +1228,12 @@ mod tests {
             assert_eq!(
                 sql,
                 format!(
-                    "INSERT INTO {} ({}, {}, {}) VALUES (1, 'a''b', NULL)",
+                    "INSERT INTO {} ({}, {}, {}) VALUES (1, {}, NULL)",
                     qualified(k, &tb),
                     quote_ident(k, "id"),
                     quote_ident(k, "name"),
-                    quote_ident(k, "note")
+                    quote_ident(k, "note"),
+                    quoted(k, "a'b")
                 )
             );
             assert!(sql::analyze(&sql, k.into()).error.is_none(), "{sql}");

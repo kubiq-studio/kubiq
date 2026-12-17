@@ -285,6 +285,31 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             lens: Some(lens::db()),
         },
     );
+    // Directly after DB, and opt-in under the same rule.
+    register(
+        reg,
+        RailModeSpec {
+            id: ids::RAIL_STORAGE,
+            group: ids::RAIL_PROJECT,
+            label: "Storage",
+            note: "Browse the project's object stores and file servers.",
+            slug: "storage",
+            icon: || Icon::new(KubiqIcon::ModeStorage),
+            ui_id: uid::RAIL_MODE_STORAGE,
+            availability: Availability::OptIn,
+            has_pane_region: true,
+            needs_project: true,
+            opens_left: true,
+            opens_right: false,
+            centre: Some(|app, window, cx| crate::ui::store::centre(app, window, cx)),
+            default_layout: Some(crate::ui::dock::default_db_layout),
+            destination: Some(|_app, _project, _cx| Some(View::Storage)),
+            furniture: Some(AppState::queue_db_furniture),
+            side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
+            on_enter: Some(AppState::ask_store_on_arrival),
+            lens: Some(lens::storage()),
+        },
+    );
     register(
         reg,
         RailModeSpec {
@@ -780,6 +805,23 @@ mod lens {
                 NodeKind::QueryFile,
             ],
             leaves: |path, is_dir, _| is_dir || crate::state::item::is_query_path(path),
+        }
+    }
+
+    /// The object stores: their explorer section, the listing tabs and the preview. The project
+    /// files are there too, so a file drags onto a listing (an upload) and an object drags onto a
+    /// project folder (a download).
+    pub fn storage() -> LensSpec {
+        LensSpec {
+            admits: |kind| {
+                matches!(
+                    kind,
+                    PanelKind::Explorer | PanelKind::StoreListing(_) | PanelKind::StorePreview(_)
+                )
+            },
+            roots: &[RootKind::Files, RootKind::Storage],
+            home_for: &[],
+            leaves: crate::ext::rail::every_leaf,
         }
     }
 

@@ -123,6 +123,30 @@ const MSSQL: &str = "
     app_name has_perms_by_name
 ";
 
+/// Databricks SQL (Spark SQL). No `reflect`/`java_method`, no `sleep`, no `http_request`, no
+/// `ai_*`, no `read_files`/`read_kafka` and other table-valued readers of outside data.
+const DATABRICKS: &str = "
+    collect_list collect_set array_agg string_agg listagg count_if bool_and bool_or
+    approx_count_distinct approx_percentile percentile median first last max_by min_by
+    nvl nvl2 ifnull if iff isnull isnotnull nanvl zeroifnull nullifzero
+    div try_add try_subtract try_multiply try_divide bround cbrt log2 pmod positive negative
+    rand random hex unhex bin conv factorial hypot
+    lcase ucase initcap lpad rpad instr locate split split_part translate ascii chr char
+    format_string printf regexp_extract regexp_extract_all regexp_replace regexp_like rlike
+    regexp_count regexp_substr substr concat_ws contains startswith endswith btrim
+    md5 sha sha1 sha2 crc32 base64 unbase64 encode decode to_char to_number try_to_number
+    date_add date_sub datediff date_diff dateadd timestampadd timestampdiff date_format
+    date_trunc trunc to_date to_timestamp try_to_timestamp from_unixtime unix_timestamp
+    year quarter month day dayofmonth dayofweek dayofyear weekofyear hour minute second
+    last_day next_day months_between add_months make_date make_timestamp now current_timezone
+    from_utc_timestamp to_utc_timestamp
+    try_cast to_json from_json get_json_object json_tuple schema_of_json
+    array map struct named_struct array_contains array_distinct array_join array_size
+    cardinality size element_at explode explode_outer posexplode inline flatten sequence
+    sort_array transform filter aggregate exists forall map_keys map_values
+    current_catalog current_schema current_database current_version uuid
+";
+
 /// Whether the call `name` is on the allowlist for `dialect`. `name` is lower-case, unqualified.
 pub(super) fn is_allowed(dialect: Dialect, name: &str) -> bool {
     let listed = |table: &str| table.split_whitespace().any(|w| w == name);
@@ -132,8 +156,13 @@ pub(super) fn is_allowed(dialect: Dialect, name: &str) -> bool {
             Dialect::MySql => listed(MYSQL),
             Dialect::Sqlite => listed(SQLITE),
             Dialect::MsSql => listed(MSSQL),
+            Dialect::Databricks => listed(DATABRICKS),
             Dialect::Generic => {
-                listed(POSTGRES) || listed(MYSQL) || listed(SQLITE) || listed(MSSQL)
+                listed(POSTGRES)
+                    || listed(MYSQL)
+                    || listed(SQLITE)
+                    || listed(MSSQL)
+                    || listed(DATABRICKS)
             }
         }
 }

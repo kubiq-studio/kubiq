@@ -34,11 +34,11 @@ pub const OAUTH_REDIRECT: &str = "http://127.0.0.1:47821/callback";
 
 /// The services Kubiq can hold an identity at.
 ///
-/// Closed, and an eighth is a change to this enum and to the host's table beside it. Forgejo is a
+/// Closed, and a ninth is a change to this enum and to the host's table beside it. Forgejo is a
 /// Gitea fork with the same API surface and the same `/api/v1` base, so it connects as
 /// [`ProviderId::Gitea`] against its own instance rather than earning a row.
 ///
-/// **Six of these are identities a user picks from the connections screen; [`ProviderId::Trello`]
+/// **Seven of these are identities a user picks from the connections screen; [`ProviderId::Trello`]
 /// is not.** It is authenticated through the task-source layer's own setup surface, because it is
 /// a board a project's tasks are bound to rather than an account cloning and browsing read. The
 /// closed list the connections screen offers is a rule about what a *user* can add, and this enum
@@ -53,6 +53,10 @@ pub enum ProviderId {
     Atlassian,
     Google,
     Trello,
+    /// Microsoft's identity platform. One sign-in redeems a token for any Azure resource the user
+    /// consented to — storage, Databricks — so a data connection names this connection and the
+    /// resource it is for.
+    Entra,
 }
 
 /// Which flow produced a connection, and which one a picker is offering.
@@ -73,7 +77,18 @@ pub enum AuthKind {
     Oauth,
     /// Not authentication — an existing connection, checked against its instance.
     Probe,
+    /// The provider's own command-line tool, already signed in on this machine — the Azure CLI
+    /// for [`ProviderId::Entra`]. Kubiq stores no token for it: it asks the tool for each one.
+    Cli,
+    /// Another connection signs in: an Azure DevOps connection that redeems its tokens through a
+    /// [`ProviderId::Entra`] connection, named by [`Connection::via`]. Kubiq stores no token for
+    /// it, and no browser opens to make it.
+    Entra,
 }
+
+/// The Azure DevOps resource id. An Entra connection redeems a token for it
+/// (`<resource>/.default`).
+pub const AZURE_DEVOPS_RESOURCE: &str = "499b84ac-1321-427f-aa17-267ca6975798";
 
 /// Whether a provider needs to be told where it lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,12 +99,16 @@ pub enum InstanceNeed {
     Optional,
     /// Self-hosted only: there is no cloud to fall back to.
     Required,
+    /// One cloud, and the instance names a directory in it rather than an address: the Entra
+    /// tenant (`organizations` when empty, `common`, a tenant id or a domain). Never a URL, and
+    /// never a reason to ask for a client id.
+    Tenant,
 }
 
 impl ProviderId {
     /// The providers the connections screen offers, in the order it offers them.
     ///
-    /// Six, and [`ProviderId::Trello`] is deliberately not among them: a Trello identity is
+    /// Seven, and [`ProviderId::Trello`] is deliberately not among them: a Trello identity is
     /// obtained where a board is bound, so offering it here would be a second, unreachable way to
     /// hold one. Use [`ProviderId::every`] for a question about the enum rather than about the
     /// picker.
@@ -101,6 +120,7 @@ impl ProviderId {
             ProviderId::AzureDevops,
             ProviderId::Atlassian,
             ProviderId::Google,
+            ProviderId::Entra,
         ]
     }
 
@@ -114,6 +134,7 @@ impl ProviderId {
             ProviderId::Atlassian,
             ProviderId::Google,
             ProviderId::Trello,
+            ProviderId::Entra,
         ]
     }
 
@@ -133,6 +154,7 @@ impl ProviderId {
             ProviderId::Atlassian => "Atlassian",
             ProviderId::Google => "Google Workspace",
             ProviderId::Trello => "Trello",
+            ProviderId::Entra => "Microsoft (Entra ID)",
         }
     }
 
@@ -147,6 +169,7 @@ impl ProviderId {
             ProviderId::Atlassian => "AT",
             ProviderId::Google => "GO",
             ProviderId::Trello => "TR",
+            ProviderId::Entra => "EN",
         }
     }
 
@@ -157,6 +180,7 @@ impl ProviderId {
             ProviderId::Gitea => InstanceNeed::Required,
             // Trello ships one cloud and nothing to self-host.
             ProviderId::Google | ProviderId::Trello => InstanceNeed::Never,
+            ProviderId::Entra => InstanceNeed::Tenant,
             _ => InstanceNeed::Optional,
         }
     }
@@ -167,12 +191,13 @@ impl ProviderId {
     /// *Server* has no browser flow at all, so an on-premises connection is simply never offered
     /// one — the interface reads this list rather than special-casing a provider.
     pub fn flows(self, self_hosted: bool) -> &'static [AuthKind] {
-        use AuthKind::{Device, Oauth, Token};
+        use AuthKind::{Cli, Device, Entra, Oauth, Token};
         match (self, self_hosted) {
             (ProviderId::Github, _) => &[Token, Device],
             (ProviderId::Gitlab, _) => &[Token, Oauth],
             (ProviderId::Gitea, true) => &[Token, Oauth],
-            (ProviderId::AzureDevops, false) => &[Token, Oauth],
+            // Azure DevOps Services accepts an Entra token. A server on premises does not.
+            (ProviderId::AzureDevops, false) => &[Token, Oauth, Entra],
             (ProviderId::AzureDevops, true) => &[Token],
             (ProviderId::Atlassian, false) => &[Token, Oauth],
             (ProviderId::Atlassian, true) => &[Token],
@@ -181,6 +206,9 @@ impl ProviderId {
             // a paste, not a callback — so the token flow is the only one, and the material it
             // captures is a *pair*: the API key and the token, in one field (`D183`).
             (ProviderId::Trello, false) => &[Token],
+            // A tenant is not a self-hosted install, so both answers are the same. No token flow:
+            // a pasted Entra token lasts an hour and redeems for one resource only.
+            (ProviderId::Entra, _) => &[Oauth, Device, Cli],
             // Gitea has no cloud, and neither Google nor Trello a self-hosted install.
             (ProviderId::Gitea, false) | (ProviderId::Google | ProviderId::Trello, true) => &[],
         }
@@ -202,6 +230,7 @@ impl ProviderId {
             ProviderId::Atlassian => Some("https://atlassian.net"),
             ProviderId::Google => Some("https://console.cloud.google.com"),
             ProviderId::Trello => Some("https://trello.com"),
+            ProviderId::Entra => Some("https://entra.microsoft.com"),
         }
     }
 
@@ -211,7 +240,9 @@ impl ProviderId {
     /// is registered *on that install* by whoever administers it — so there is no built-in id to
     /// fall back to and asking is the normal case, not the exception.
     pub fn needs_client_id(self, kind: AuthKind, self_hosted: bool) -> bool {
-        matches!(kind, AuthKind::Oauth | AuthKind::Device) && self_hosted
+        matches!(kind, AuthKind::Oauth | AuthKind::Device)
+            && self_hosted
+            && self.instance_need() != InstanceNeed::Tenant
     }
 }
 
@@ -288,6 +319,10 @@ pub struct Connection {
     /// application this build ships, or one that needed no application at all.
     #[serde(default)]
     pub oauth_app: Option<OauthAppId>,
+    /// The [`ProviderId::Entra`] connection that signs this one in, when [`Self::auth`] is
+    /// [`AuthKind::Entra`]. `None` for every other flow.
+    #[serde(default)]
+    pub via: Option<ConnectionId>,
 }
 
 /// An OAuth application Kubiq authenticates *as*, registered by the user rather than built in.
@@ -551,6 +586,7 @@ mod tests {
                 InstanceNeed::Required => assert!(cloud.is_empty()),
                 InstanceNeed::Never => assert!(hosted.is_empty()),
                 InstanceNeed::Optional => assert!(!cloud.is_empty() && !hosted.is_empty()),
+                InstanceNeed::Tenant => assert_eq!(cloud, hosted),
             }
         }
     }
@@ -615,5 +651,63 @@ mod tests {
         assert!(!ProviderId::Gitlab.needs_client_id(AuthKind::Oauth, false));
         // A pasted token needs no application at all, wherever it is going.
         assert!(!ProviderId::Gitlab.needs_client_id(AuthKind::Token, true));
+        // A tenant is a directory at Microsoft's one cloud, not an install of its own.
+        assert!(!ProviderId::Entra.needs_client_id(AuthKind::Oauth, true));
+    }
+
+    #[test]
+    fn entra_is_a_pickable_tenant_provider_with_a_cli_flow() {
+        assert!(ProviderId::Entra.pickable());
+        assert_eq!(ProviderId::Entra.instance_need(), InstanceNeed::Tenant);
+        assert_eq!(
+            ProviderId::Entra.flows(false),
+            &[AuthKind::Oauth, AuthKind::Device, AuthKind::Cli]
+        );
+        assert_eq!(ProviderId::Entra.label(), "Microsoft (Entra ID)");
+        let wire = serde_json::to_string(&ProviderId::Entra).unwrap();
+        assert_eq!(wire, "\"entra\"");
+        assert_eq!(serde_json::to_string(&AuthKind::Cli).unwrap(), "\"cli\"");
+    }
+
+    #[test]
+    fn only_azure_devops_services_signs_in_through_an_entra_connection() {
+        assert_eq!(
+            ProviderId::AzureDevops.flows(false),
+            &[AuthKind::Token, AuthKind::Oauth, AuthKind::Entra]
+        );
+        // A server on premises takes a token and nothing else.
+        assert!(
+            !ProviderId::AzureDevops
+                .flows(true)
+                .contains(&AuthKind::Entra)
+        );
+        for &provider in ProviderId::every() {
+            if provider != ProviderId::AzureDevops {
+                assert!(!provider.flows(false).contains(&AuthKind::Entra));
+                assert!(!provider.flows(true).contains(&AuthKind::Entra));
+            }
+        }
+        assert!(!ProviderId::AzureDevops.needs_client_id(AuthKind::Entra, false));
+        assert_eq!(
+            serde_json::to_string(&AuthKind::Entra).unwrap(),
+            "\"entra\""
+        );
+    }
+
+    #[test]
+    fn a_connection_written_before_via_existed_still_loads() {
+        let older = r#"{"id":"01J00000000000000000000000","provider":"azure_devops","label":"work",
+            "instance":null,"auth":"token","account":"me"}"#;
+        let connection: Connection = serde_json::from_str(older).expect("an older row parses");
+        assert_eq!(connection.via, None);
+        let entra = ConnectionId::generate();
+        let backed = Connection {
+            auth: AuthKind::Entra,
+            via: Some(entra),
+            ..connection
+        };
+        let again: Connection =
+            serde_json::from_str(&serde_json::to_string(&backed).unwrap()).unwrap();
+        assert_eq!(again.via, Some(entra));
     }
 }

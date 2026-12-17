@@ -443,6 +443,7 @@ fn kind_of(view: &View) -> &'static str {
         View::Kb => "Knowledge",
         View::Git => "Git",
         View::Db => "Databases",
+        View::Storage => "Storage",
         View::Logs => "Logs",
         View::Ide { .. } => "File",
         View::Explorer { .. } => "Folder",

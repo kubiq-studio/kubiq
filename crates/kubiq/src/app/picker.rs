@@ -179,6 +179,12 @@ impl AppState {
                     self.set_new_mission_plan_file(target, cx);
                 }
             }
+            // A storage listing's Upload and Download: each answer becomes transfers.
+            PickerOwner::StoreUpload => self.store_upload_picked(picked, cx),
+            PickerOwner::StoreDownload => {
+                let folder = picked.into_iter().next().unwrap_or_default();
+                self.store_download_into(&folder, cx);
+            }
             PickerOwner::KbFolder => {
                 if let Some(path) = picked.into_iter().next() {
                     self.accept_kb_source_folder(path, window, cx);
@@ -965,7 +971,9 @@ impl AppState {
             | PickerOwner::SkillFolder { .. }
             | PickerOwner::TaskAttachment { .. }
             | PickerOwner::NewMissionAttachment
-            | PickerOwner::NewMissionPlan => {}
+            | PickerOwner::NewMissionPlan
+            | PickerOwner::StoreUpload
+            | PickerOwner::StoreDownload => {}
         }
         self.close_host_browse();
         cx.notify();

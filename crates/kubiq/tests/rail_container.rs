@@ -41,6 +41,7 @@ fn the_rail_draws_the_same_ten_modes_in_the_same_order() {
             "IDE",
             "Git",
             "DB",
+            "Storage",
             "Agents",
             "Teams",
             "KB",
@@ -63,7 +64,7 @@ fn the_two_groups_hold_what_they_always_held() {
     assert_eq!(
         project,
         [
-            "Explorer", "IDE", "Git", "DB", "Agents", "Teams", "KB", "Tasks"
+            "Explorer", "IDE", "Git", "DB", "Storage", "Agents", "Teams", "KB", "Tasks"
         ]
     );
     let slots: Vec<&str> = RailMode::project_modes().map(|m| m.label()).collect();
@@ -78,8 +79,8 @@ fn every_slug_is_the_one_a_help_page_already_claims() {
     assert_eq!(
         slugs,
         [
-            "control", "teamsall", "sink", "ext-demo", "explorer", "ide", "git", "db", "agents",
-            "teams", "kb", "tasks",
+            "control", "teamsall", "sink", "ext-demo", "explorer", "ide", "git", "db",
+            "storage", "agents", "teams", "kb", "tasks",
         ]
     );
 }
@@ -100,6 +101,7 @@ fn a_first_visit_opens_the_same_regions() {
     assert_eq!(regions(RailMode::IDE), (true, false, false));
     assert_eq!(regions(RailMode::KB), (true, false, false));
     assert_eq!(regions(RailMode::DB), (true, false, false));
+    assert_eq!(regions(RailMode::STORAGE), (true, false, false));
     assert_eq!(regions(RailMode::AGENTS), (true, false, false));
     assert_eq!(regions(RailMode::TASKS), (false, false, true));
     for mode in [
@@ -173,10 +175,11 @@ fn every_base_mode_is_always_available() {
         }
         // The database explorer is the base's one opt-in mode: off until a project ticks it in
         // General > Modes, so a project that has never heard of it does not draw it.
-        if spec.id == ids::RAIL_DB {
+        if spec.id == ids::RAIL_DB || spec.id == ids::RAIL_STORAGE {
             assert!(
                 matches!(spec.availability, Availability::OptIn),
-                "DB is `OptIn`"
+                "`{}` is `OptIn`",
+                spec.id
             );
             continue;
         }
@@ -317,7 +320,10 @@ fn a_schema_five_blob_reads_its_modes_under_the_old_names() {
     // being a contribution rather than a conversion — and so is DB, which post-dates the schema.
     for spec in rail::modes() {
         // DB, the demo and the Explorer lens came after the rename, so none has a legacy name.
-        if spec.id == ids::EXT_DEMO_RAIL || spec.id == ids::RAIL_DB || spec.id == ids::RAIL_EXPLORER
+        if spec.id == ids::EXT_DEMO_RAIL
+            || spec.id == ids::RAIL_DB
+            || spec.id == ids::RAIL_STORAGE
+            || spec.id == ids::RAIL_EXPLORER
         {
             continue;
         }

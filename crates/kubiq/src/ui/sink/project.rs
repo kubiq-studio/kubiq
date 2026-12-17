@@ -552,6 +552,26 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
     add(
         ids::SETTINGS_PROJECT_CONTENT,
         SettingsSectionSpec {
+            gate: SectionGate::WithRecord,
+            // Asked on arrival, for the Databases section's reason.
+            on_show: Some(AppState::on_show_project_storage),
+            ..section(
+                ids::PROJECT_STORAGE,
+                "Storage",
+                &[
+                    "storage", "s3", "bucket", "azure", "blob", "sftp", "objects", "files",
+                ],
+                // The rail's own Storage mark.
+                || Icon::new(KubiqIcon::ModeStorage),
+                |ctx, window, cx| {
+                    crate::ui::store::settings::render(ctx.app, ctx.form, window, cx)
+                },
+            )
+        },
+    );
+    add(
+        ids::SETTINGS_PROJECT_CONTENT,
+        SettingsSectionSpec {
             gate: SectionGate::SinkOnly,
             ..section(
                 ids::PROJECT_DOCUMENTATION,

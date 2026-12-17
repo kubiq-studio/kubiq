@@ -70,6 +70,7 @@ impl View {
             View::Kb => "kb",
             View::Git => "git",
             View::Db => "db",
+            View::Storage => "storage",
             View::Logs => "logs",
             View::Ide { .. } => "ide",
             View::Explorer { .. } => "explorer",
@@ -111,7 +112,7 @@ impl fmt::Display for Destination {
         }
         write!(f, "/{slug}")?;
         match &self.view {
-            View::Control | View::Kb | View::Git | View::Db | View::Logs => {}
+            View::Control | View::Kb | View::Git | View::Db | View::Storage | View::Logs => {}
             View::Ide { key } => write!(f, "/{}", encode(key))?,
             View::Explorer { path } | View::Query { path } => write!(f, "/{}", encode(path))?,
             View::Terminal { pane } => write!(f, "/{pane}")?,
@@ -270,6 +271,7 @@ fn parse_view(slug: &str, item: Option<&str>) -> Result<View, NotALink> {
         "kb" => none(View::Kb),
         "git" => none(View::Git),
         "db" => none(View::Db),
+        "storage" => none(View::Storage),
         "logs" => none(View::Logs),
         // Everything up to the fragment, however many segments that is.
         "ide" => {

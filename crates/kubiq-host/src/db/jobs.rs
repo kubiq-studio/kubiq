@@ -229,6 +229,8 @@ pub enum Job {
     Copy(super::copy::Copy),
     /// A backup or a restore through an external tool, on the connection's admin session.
     Utility(super::utility::Utility),
+    /// A document connection's job ([`super::docs`]). A relational session refuses it.
+    Doc(super::docs::DocJob),
 }
 
 /// Who goes first on an agent's signal: the job starting it, or the caller giving up. Exactly one
@@ -441,6 +443,7 @@ impl Job {
             Job::Maintenance(m) => return m.refuse(o, failure),
             Job::Copy(c) => return c.refuse(o, failure),
             Job::Utility(u) => return u.refuse(o, failure),
+            Job::Doc(d) => return d.refuse(o, failure),
         })
     }
 }
@@ -851,6 +854,12 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
         Job::Maintenance(m) => super::maintenance::run(o, conn, m),
         Job::Copy(c) => super::copy::run(o, conn, c),
         Job::Utility(u) => super::utility::run(o, conn, u),
+        Job::Doc(d) => {
+            if let Some(message) = d.refuse(o, super::docs::not_document(conn.kind())) {
+                o.say(message);
+            }
+            true
+        }
     }
 }
 
@@ -889,7 +898,9 @@ fn unserved(kind: DbKind, feature: AdminFeature) -> DbFailure {
         DbKind::Postgres | DbKind::MsSql => {
             format!("The {kind} advanced mode has no {}.", feature.label())
         }
-        DbKind::MySql | DbKind::Sqlite => "This engine has no advanced mode.".to_string(),
+        DbKind::MySql | DbKind::Sqlite | DbKind::Databricks | DbKind::MongoDb | DbKind::Cosmos => {
+            "This engine has no advanced mode.".to_string()
+        }
     };
     DbFailure::new(DbFailureKind::Unsupported, why)
 }
@@ -900,7 +911,9 @@ pub(super) fn same_engine(batch: DbKind, conn: DbKind) -> Result<(), DbFailure> 
         return Ok(());
     }
     match conn {
-        DbKind::MySql | DbKind::Sqlite => Err(unserved(conn, AdminFeature::Apply)),
+        DbKind::MySql | DbKind::Sqlite | DbKind::Databricks | DbKind::MongoDb | DbKind::Cosmos => {
+            Err(unserved(conn, AdminFeature::Apply))
+        }
         DbKind::Postgres | DbKind::MsSql => Err(DbFailure::new(
             DbFailureKind::Unsupported,
             format!("These changes are for {batch}, and this connection is {conn}."),
@@ -965,7 +978,13 @@ fn table_props(
             )
             .map(|p| Some(TableProps::Ms(p)))
         }
-        kind @ (DbKind::MySql | DbKind::Sqlite) => return Err(unserved(kind, feature)),
+        kind @ (DbKind::MySql
+        | DbKind::Sqlite
+        | DbKind::Databricks
+        | DbKind::MongoDb
+        | DbKind::Cosmos) => {
+            return Err(unserved(kind, feature));
+        }
     };
     match read {
         Ok(Some(props)) => Ok(Box::new(props)),
@@ -1008,7 +1027,13 @@ fn roles(
             ms.principals(database.unwrap_or_default())
                 .map(|p| Some(Principals::Ms(p)))
         }
-        kind @ (DbKind::MySql | DbKind::Sqlite) => return Err(unserved(kind, feature)),
+        kind @ (DbKind::MySql
+        | DbKind::Sqlite
+        | DbKind::Databricks
+        | DbKind::MongoDb
+        | DbKind::Cosmos) => {
+            return Err(unserved(kind, feature));
+        }
     };
     match read {
         Ok(Some(principals)) => Ok(principals),
@@ -1470,7 +1495,7 @@ fn dbml(
         .map_err(|e| failure(&e))
 }
 
-fn keeps<T>(result: &Result<T, DbFailure>) -> bool {
+pub(super) fn keeps<T>(result: &Result<T, DbFailure>) -> bool {
     result
         .as_ref()
         .map_or_else(|e| e.kind != DbFailureKind::Disconnected, |_| true)
@@ -1505,6 +1530,9 @@ fn tree(conn: &mut Box<dyn Connection>, node: &DbNode) -> Result<DbListing, DbFa
             .objects(database, schema.as_deref())
             .map(DbListing::Objects),
         DbNode::Columns { table } => conn.columns(table).map(DbListing::Columns),
+        DbNode::Collections { .. } | DbNode::Indexes { .. } => {
+            return Err(super::docs::not_document(conn.kind()));
+        }
     };
     listing.map_err(|e| failure(&e))
 }
@@ -2068,10 +2096,17 @@ fn run_statements(
     let kind = conn.kind();
     select_database(conn, database).map_err(|f| at(0, "", f))?;
 
+    // Databricks has no multi-statement transaction: its batch runs in autocommit.
+    let transactional = transactional && kind != DbKind::Databricks;
     let begin = match kind {
         DbKind::MsSql => "BEGIN TRANSACTION",
         DbKind::MySql => "START TRANSACTION",
-        DbKind::Postgres | DbKind::Sqlite => "BEGIN",
+        // A document store never reaches a SQL batch: `connect` refuses it.
+        DbKind::Postgres
+        | DbKind::Sqlite
+        | DbKind::Databricks
+        | DbKind::MongoDb
+        | DbKind::Cosmos => "BEGIN",
     };
     if transactional && let Err(error) = control(conn, begin, limit.control()) {
         rollback(conn);

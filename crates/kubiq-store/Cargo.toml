@@ -1,0 +1,37 @@
+[package]
+name = "kubiq-store"
+version = "0.1.0"
+edition = "2024"
+license-file = "../../LICENSE"
+description = "The object-store engine: the driver spec, the `ObjectStore` trait and its model and, behind `drivers`, the S3, Azure Blob and SFTP drivers. A leaf — no Kubiq crate, no GPUI."
+publish = false
+
+[features]
+default = []
+# The drivers: the host only. The interface builds without it, so it cannot open a store.
+drivers = [
+    "dep:ureq",
+    "dep:sha2",
+    "dep:hmac",
+    "dep:base64",
+    "dep:quick-xml",
+    "dep:serde_json",
+    "dep:httpdate",
+]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "2"
+# The S3 and Azure REST calls, blocking. The build agent-manager already uses: rustls, no tokio.
+ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
+# SigV4 (S3) and SharedKey and SAS (Azure) signatures. The versions kubiq-db already pulls.
+sha2 = { version = "0.11", default-features = false, optional = true }
+hmac = { version = "0.13", default-features = false, optional = true }
+# The Azure account key and the signatures it makes.
+base64 = { version = "0.22", default-features = false, features = ["alloc"], optional = true }
+# The S3 and Azure listing and error bodies. Already in the lock: no new crate.
+quick-xml = { version = "0.42", optional = true }
+# The Entra token answers (service principal, Azure CLI).
+serde_json = { version = "1", optional = true }
+# RFC 1123 dates: `Last-Modified`, `x-ms-date`. Already in the lock.
+httpdate = { version = "1", optional = true }

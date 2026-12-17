@@ -11,6 +11,8 @@
 //! | libpq key=value | `host=h port=5432 dbname=db user=u password='a b'` (always Postgres) |
 //! | ADO.NET / ODBC | `Server=h,1433;Database=db;User Id=u;Password=p`, `Driver={PostgreSQL Unicode};Server=h;…`, `Data Source=app.db` |
 //! | JDBC | `jdbc:postgresql://…`, `jdbc:mysql://…`, `jdbc:mariadb://…`, `jdbc:sqlserver://h\inst:1433;databaseName=db;user=u`, `jdbc:sqlite:path` |
+//! | Databricks | `databricks://token:<pat>@<host>:443/<catalog>?http_path=…`, `jdbc:databricks://<host>:443/default;httpPath=…;AuthMech=3;UID=token;PWD=…` ([`databricks`]) |
+//! | MongoDB | `mongodb://u:p@h1:27017,h2:27018/db?replicaSet=rs0`, `mongodb+srv://u:p@cluster0.example.net/?authSource=admin` ([`mongo`]: options kept verbatim) |
 //!
 //! Keys are case-insensitive and compared with spaces, `_` and `-` removed (`User Id` = `userid` =
 //! `USER_ID`). Values may be quoted `'…'`, `"…"` or `{…}` (doubled closing char escapes it).
@@ -40,7 +42,11 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-/// The four engines.
+pub mod cosmos;
+pub mod databricks;
+pub mod mongo;
+
+/// The engines: five relational, two document stores ([`DbKind::is_document`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DbKind {
@@ -49,14 +55,27 @@ pub enum DbKind {
     MySql,
     Sqlite,
     MsSql,
+    /// Databricks SQL: a SQL warehouse, reached over the SQL Statement Execution REST API.
+    /// The tree is catalog (the database level) → schema → table. See [`databricks`].
+    Databricks,
+    /// MongoDB: a document store, through [`crate::driver::connect_doc`]. The config keeps the
+    /// connection string's parts ([`mongo`]).
+    #[serde(rename = "mongodb")]
+    MongoDb,
+    /// Azure Cosmos DB through its native NoSQL API: a document store, through
+    /// [`crate::driver::connect_doc`]. See [`cosmos`].
+    Cosmos,
 }
 
 impl DbKind {
-    pub const ALL: [DbKind; 4] = [
+    pub const ALL: [DbKind; 7] = [
         DbKind::Postgres,
         DbKind::MySql,
         DbKind::Sqlite,
         DbKind::MsSql,
+        DbKind::Databricks,
+        DbKind::MongoDb,
+        DbKind::Cosmos,
     ];
 
     /// The engine's default TCP port; `None` for SQLite (a file).
@@ -66,6 +85,9 @@ impl DbKind {
             DbKind::MySql => Some(3306),
             DbKind::Sqlite => None,
             DbKind::MsSql => Some(1433),
+            DbKind::Databricks => Some(443),
+            DbKind::MongoDb => Some(27017),
+            DbKind::Cosmos => Some(443),
         }
     }
 
@@ -75,6 +97,9 @@ impl DbKind {
             DbKind::MySql => "MySQL / MariaDB",
             DbKind::Sqlite => "SQLite",
             DbKind::MsSql => "SQL Server",
+            DbKind::Databricks => "Databricks SQL",
+            DbKind::MongoDb => "MongoDB",
+            DbKind::Cosmos => "Azure Cosmos DB",
         }
     }
 
@@ -85,12 +110,22 @@ impl DbKind {
             DbKind::MySql => "mysql",
             DbKind::Sqlite => "sqlite",
             DbKind::MsSql => "sqlserver",
+            DbKind::Databricks => "databricks",
+            DbKind::MongoDb => "mongodb",
+            DbKind::Cosmos => "cosmos",
         }
     }
 
     /// SQLite is a file path; the others are host/port/database/user.
     pub fn is_file_based(self) -> bool {
         self == DbKind::Sqlite
+    }
+
+    /// A document store (MongoDB, Cosmos DB): it speaks [`crate::doc`] through
+    /// [`crate::driver::connect_doc`], never SQL through [`crate::driver::connect`]. The
+    /// relational paths (dialect, edits, DBML, structure, admin) do not apply to it.
+    pub fn is_document(self) -> bool {
+        matches!(self, DbKind::MongoDb | DbKind::Cosmos)
     }
 }
 
@@ -247,7 +282,8 @@ impl ConnectionConfig {
     }
 
     /// What `kind` cannot do without. SQLite: a non-empty `path`. Network engines: no zero port,
-    /// `instance` only on SQL Server. A missing host is fine (`localhost`).
+    /// `instance` only on SQL Server. A missing host is fine (`localhost`), except on Databricks,
+    /// which also needs the facts [`databricks`] lists.
     pub fn validate(&self) -> Result<(), ParseError> {
         if self.kind == DbKind::Sqlite {
             let ok = self
@@ -268,13 +304,21 @@ impl ConnectionConfig {
                 "a named instance is SQL Server only".into(),
             ));
         }
-        Ok(())
+        match self.kind {
+            DbKind::Databricks => databricks::validate(self),
+            DbKind::MongoDb => mongo::validate(self),
+            DbKind::Cosmos => cosmos::validate(self),
+            _ => Ok(()),
+        }
     }
 
     /// The config as a URL in this crate's own dialect, for display and copy — it parses back
     /// through [`parse_connection_string`] to the same config (except `name`). With
     /// `mask_password` the password is written `***`.
     pub fn to_url(&self, mask_password: bool) -> String {
+        if self.kind == DbKind::MongoDb {
+            return mongo::to_url(self, mask_password);
+        }
         let mut query: Vec<(String, String)> = Vec::new();
         let mut out = String::new();
         if self.kind == DbKind::Sqlite {
@@ -293,7 +337,12 @@ impl ConnectionConfig {
         } else {
             out.push_str(self.kind.url_scheme());
             out.push_str("://");
-            if let Some(u) = &self.user {
+            // A Databricks token has no user: the URL spells it `token:<pat>@`.
+            let user = match (&self.user, &self.password) {
+                (None, Some(_)) if self.kind == DbKind::Databricks => Some("token".to_string()),
+                (u, _) => u.clone(),
+            };
+            if let Some(u) = &user {
                 out.push_str(&pct_encode(u, b""));
                 if let Some(p) = &self.password {
                     out.push(':');
@@ -412,6 +461,9 @@ pub fn parse_connection_string_with(
     }
     let mut cfg = if let Some(cfg) = parse_schemed(s)? {
         cfg
+    } else if let Some(cfg) = cosmos::parse(s) {
+        // `AccountEndpoint=…;AccountKey=…;`: a Cosmos DB string, whatever the hint says.
+        cfg
     } else if is_sqlite_path(s) || (hint == Some(DbKind::Sqlite) && !s.contains('=')) {
         let mut c = ConnectionConfig::new(DbKind::Sqlite);
         c.path = Some(PathBuf::from(s));
@@ -461,6 +513,10 @@ fn parse_schemed(s: &str) -> Result<Option<ConnectionConfig>, ParseError> {
         "postgres" | "postgresql" | "pgsql" => DbKind::Postgres,
         "mysql" | "mariadb" | "mysqlx" => DbKind::MySql,
         "sqlserver" | "mssql" => DbKind::MsSql,
+        "databricks" => DbKind::Databricks,
+        "mongodb" | "mongodb+srv" => {
+            return mongo::parse(lower == "mongodb+srv", rest).map(Some);
+        }
         _ if rest.starts_with("//") => return Err(ParseError::UnknownScheme(scheme.into())),
         _ => return Ok(None),
     };
@@ -475,6 +531,21 @@ fn parse_schemed(s: &str) -> Result<Option<ConnectionConfig>, ParseError> {
         let (server, props) = rest.split_once(';').unwrap_or((rest, ""));
         if !server.is_empty() {
             b.server = Some(pct_decode(server)?);
+        }
+        for (k, v) in split_pairs(props)? {
+            b.apply(&k, v)?;
+        }
+        return b.finish().map(Some);
+    }
+    // JDBC Databricks: `host[:port][/schema];key=value;…`.
+    if kind == DbKind::Databricks && rest.contains(';') {
+        let (server, props) = rest.split_once(';').unwrap_or((rest, ""));
+        let (server, schema) = server.split_once('/').unwrap_or((server, ""));
+        if !server.is_empty() {
+            b.server = Some(pct_decode(server)?);
+        }
+        if !schema.is_empty() {
+            b.apply(databricks::SCHEMA, pct_decode(schema)?)?;
         }
         for (k, v) in split_pairs(props)? {
             b.apply(&k, v)?;
@@ -867,6 +938,9 @@ impl Builder {
             (Some(true), false) => SslMode::VerifyFull,
             (None, false) => self.cfg.ssl,
         };
+        if kind == DbKind::Databricks {
+            databricks::normalize(&mut self.cfg);
+        }
         Ok(self.cfg)
     }
 }
@@ -942,6 +1016,17 @@ fn pct_encode(s: &str, keep: &[u8]) -> String {
     out
 }
 
+/// Whether `host` (no port) is a subdomain of one of `suffixes`: `acct.documents.azure.com`
+/// matches `documents.azure.com`, and `documents.azure.com.evil.example` does not. The drivers
+/// send an Azure bearer token only to such a host (`D291`).
+pub fn is_subdomain_of(host: &str, suffixes: &[&str]) -> bool {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    suffixes.iter().any(|s| {
+        host.strip_suffix(s)
+            .is_some_and(|p| p.ends_with('.') && p.len() > 1)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -952,6 +1037,15 @@ mod tests {
 
     fn some(s: &str) -> Option<String> {
         Some(s.to_string())
+    }
+
+    #[test]
+    fn a_cosmos_connection_string_is_recognised() {
+        let c = p("AccountEndpoint=https://acct.documents.azure.com:443/;AccountKey=abc==;");
+        assert_eq!(c.kind, DbKind::Cosmos);
+        assert_eq!(c.host, some("acct.documents.azure.com"));
+        assert_eq!(c.password, some("abc=="));
+        assert_eq!(c.params.get(cosmos::AUTH).map(String::as_str), Some("key"));
     }
 
     #[test]

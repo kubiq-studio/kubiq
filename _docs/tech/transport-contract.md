@@ -3,7 +3,7 @@ id: tech-transport
 title: Transport contract
 kind: tech
 status: draft
-summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, browser, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
+summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, store, browser, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
 updated: 2026-12-16
 verified: 2026-12-15
@@ -1478,6 +1478,10 @@ for a plan tab's "Ask agent" (`D267`).
 | `TestDbConnection` | UI → host | `project_id`, `probe`, `id?`, `config`, `password` (`Keep` = the saved one), `ssh?` (the profile the Test tunnels through) | `DbTested` |
 | `DbPassword` | UI → host | `project_id`, `conn`, `password` (`Secret`), `remember` | `DbConnectionState` |
 | `DbTree` | UI → host | `project_id`, `conn`, `node` (`DbNode`) | `DbTreeListing` |
+| `DbDocQuery` | UI → host | `project_id`, `conn`, `session`, `request` (`DbQueryId`), `coll` (`CollRef`), `query` (`DocQuery`: `Find { filter, projection?, sort? }` · `Aggregate { pipeline }` · `Sql { text, params }`), `page` (`Page`: `skip`, `limit`, `continuation?`), `read_only` (the tab's lock) | `DbDocPage` |
+| `DbDocSchema` | UI → host | `project_id`, `conn`, `session`, `request`, `coll`, `sample` (documents to read, 1 000 at most) | `DbDocSchemaResult` |
+| `DbDocApply` | UI → host | `project_id`, `conn`, `session`, `request`, `coll`, `edits` (`DocEdit`: `Insert { doc }` · `Replace { id, doc, partition? }` · `Delete { id, partition? }`) | `DbDocApplied` |
+| `DbDocExplain` | UI → host | `project_id`, `conn`, `session`, `request`, `coll`, `query` — only where `DocCaps::of(kind).explain` | `DbDocExplained` |
 | `DbExportDbml` | UI → host | `project_id`, `conn`, `request` (`DbExportId`), `database?` (`None` = the session's current one), `scope` (`StructureScope`) — runs on the window's tree session, catalog reads only | `DbDbmlReady` |
 | `DbTableProps` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `table` (`TableRef`) — runs on the window's tree session, catalog reads only; PostgreSQL or SQL Server with the advanced mode on | `DbTablePropsResult` |
 | `DbObjectProps` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `object` (`PgObjectRef`: a database, schema, view, sequence or function) — as `DbTableProps`, in the database the reference names | `DbObjectPropsResult` |
@@ -1505,6 +1509,10 @@ for a plan tab's "Ask agent" (`D267`).
 | `DbTested` | host → UI | `project_id`, `probe`, `result` (`Result<String /* server version */, DbFailure>`) | — |
 | `DbConnectionState` | host → UI | `project_id`, `conn`, `state` (`DbConnState`) | — |
 | `DbTreeListing` | host → UI | `project_id`, `conn`, `node`, `result` (`Result<DbListing, DbFailure>`) | — |
+| `DbDocPage` | host → UI | `project_id`, `session`, `request`, `result` (`DocPage`: `docs[]`, `has_more`, `continuation?`, `charge?`, `elapsed_ms`) | — |
+| `DbDocSchemaResult` | host → UI | `project_id`, `session`, `request`, `result` (`FieldStat[]`: `path`, `types[]`, `present`; `_id` or `id` first) | — |
+| `DbDocApplied` | host → UI | `project_id`, `session`, `request`, `result` (`ApplyReport`: `inserted`, `replaced`, `deleted`) | — |
+| `DbDocExplained` | host → UI | `project_id`, `session`, `request`, `result` (the plan, a `Doc`) | — |
 | `DbDbmlReady` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<String /* DBML */, DbFailure>`) | — |
 | `DbTablePropsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Box<admin::TableProps>, DbFailure>`, an engine enum) — `Unsupported` off an advanced engine or with the mode off, `Unavailable` from a drone | — |
 | `DbObjectPropsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Box<PgObjectProps>, DbFailure>`) — the version, the role and tablespace names, the `PgObject` and its DDL; failures as `DbTablePropsResult` | — |
@@ -1565,8 +1573,8 @@ goes to the asker only.
 | `PasswordState` | `None` · `Saved` · `Missing` (filed, cannot be opened) · `Session` (in the host's memory only) |
 | `SecretEdit` | `Keep` · `Set(Secret)` · `Clear` |
 | `DbKeystore` | `Ready` · `Unavailable(reason)` |
-| `DbNode` | `Databases` · `Schemas { database }` · `Objects { database, schema? }` · `Columns { table }` |
-| `DbListing` | `Names[]` · `Objects[]` (`DbObject`) · `Columns[]` (`ColumnMeta`) |
+| `DbNode` | `Databases` · `Schemas { database }` · `Objects { database, schema? }` · `Columns { table }` · `Collections { database }` · `Indexes { coll }` (the last two for a document store) |
+| `DbListing` | `Names[]` · `Objects[]` (`DbObject`) · `Columns[]` (`ColumnMeta`) · `Collections[]` (`CollectionInfo`: `name`, `kind`, `count?`, `partition_key?`) · `Indexes[]` (`IndexInfo`: `name`, `keys`, `unique`) |
 | `StructureScope` | `schema?` (`None` = every schema bar the system ones; ignored without a schema level), `tables[]` (empty = all; each `name` or `schema.name`) — defined in `kubiq_db::dbml` |
 | `DbRun` | `Query` · `Explain { analyze, buffers, confirmed, generic_plan, memory, serialize, timing_off }` (every field but `analyze` defaults to `false`; PostgreSQL only, other engines ignore them. `confirmed`: the user agreed that the analyze may write. The last four ask for `GENERIC_PLAN`, `MEMORY`, `SERIALIZE` and `TIMING OFF`, and the capture drops each one the server version or the analyze flag does not allow) · `WhatIf { index, buffers, generic_plan }` (PostgreSQL with HypoPG: the plain plan as if `index`, one `CREATE INDEX`, existed. Always read-only, and nothing is built. A database without HypoPG fails it) |
 | `DbRunOptions` | `read_only`, `timeout_ms?`, `row_limit?` |
@@ -1587,6 +1595,16 @@ goes to the asker only.
 print one. The bus tape also replaces a database password with `***` in `DbAdminApply`, `SaveDbConnection`, `TestDbConnection` and `DbConnectionsListed`. Nothing towards the interface carries a decrypted password: a listing says
 `PasswordState`, and `config.password` is `None` on every record the host sends.
 
+**A document connection has its own four jobs.** MongoDB and Cosmos DB (`DbKind::is_document`) have a
+tree of `Databases` → `Collections` → `Indexes` and no schema level. A document is canonical
+extended JSON (`Doc`). The four `DbDoc*` requests run on the tab's session as `DbQuery` does, and
+`request` is the id `DbCancel` names. A relational connection answers each of them `Unsupported`,
+and a document connection answers a relational job the same way. What an engine speaks is
+`DocCaps::of(kind)`, read from the connection's kind (`D285`). A read-only connection, or a request
+with `read_only` set, refuses a query that writes (`$out`, `$merge`, or a text that is not one
+`SELECT`) with `ReadOnly` before it reaches the server. An edit batch on a read-only connection is
+refused the same way. The first failing edit stops the batch, and the edits before it stay applied.
+
 **Structured, not SQL, where the host must be authoritative.** A table page and a batch of row edits
 travel as a `TableRef` plus fragments and as `RowEdit`s, never as rendered SQL: the host renders
 them with the same `kubiq_db::edit` functions the interface used for its preview, so the statement
@@ -1604,6 +1622,55 @@ there, so it is the `last` one. `DbCancel` answers nothing: the statement being 
 the `db` feature — the drone — answers every request with `DbFailureKind::Unavailable`, the
 connection list with `DbKeystore::Unavailable`, and says nothing to `DbCancel` and
 `DbCloseSession`. `DbFailure::position` is a field the host never fills.
+
+## The store family
+
+A project's object-store connections (S3 and compatible, Azure Blob and ADLS Gen2, SFTP) and what
+is in them (`D277`). Like the database family it is scoped by `project_id` on **every** variant, and
+`Message::project_id()` lists every one. The model (`DriverSpec`, `ObjRef`, `Listing`, `ObjMeta`,
+`Root`, `StoreError`) is defined in `crates/kubiq-store` and re-exported by
+`crates/kubiq-proto/src/store.rs`, which adds the records below. The interface holds no per-driver
+code: it draws a connection form from the driver's `DriverSpec`.
+
+Two ids, in `ids.rs`: `StoreConnId`, minted by the interface for a new connection and kept by the
+host on the first save, and `StoreTransferId`, minted by the interface for one get or put, the handle
+`StoreCancel` stops it by.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `StoreDrivers` | UI → host | `project_id` | `StoreDriversListed` |
+| `StoreConnections` | UI → host | `project_id` | `StoreConnectionsListed` |
+| `SaveStoreConnection` | UI → host | `project_id`, a `StoreConnection`, `secrets: Option<..>` (`None` keeps the filed parts, typed parts replace the filed parts of the same name, an empty map forgets them all) | `StoreConnectionsListed` to every window |
+| `DeleteStoreConnection` | UI → host | `project_id`, `id` | `StoreConnectionsListed` to every window |
+| `TestStoreConnection` | UI → host | `project_id`, a `StoreConnection`, `secrets` (merged over the filed parts, as a save merges them), `probe` | `StoreTested` |
+| `StoreRoots` | UI → host | `project_id`, `conn` | `StoreRootsListed` |
+| `StoreList` | UI → host | `project_id`, `conn`, `root`, `prefix`, `cursor`, `request` | `StoreListed` |
+| `StoreStat` | UI → host | `project_id`, `conn`, an `ObjRef` | `StoreStated` |
+| `StoreGet` | UI → host | `project_id`, `conn`, an `ObjRef`, a `StoreDest`, `transfer` | `StoreTransfer`, then `StoreDone` |
+| `StorePut` | UI → host | `project_id`, `conn`, a project-relative `src`, the target, `transfer` | `StoreTransfer`, then `StoreDone` |
+| `StoreDelete`, `StoreCopy`, `StoreMkdir`, `StorePresign` | UI → host | `project_id`, `conn`, the objects | `StoreDone` |
+| `StoreCancel` | UI → host | `project_id`, `transfer` | nothing: the transfer's `StoreDone` says `Cancelled` |
+| `StoreRead` | UI → host | `project_id`, `conn`, an `ObjRef`, `len: Option<u64>` (the first `len` bytes, `None` for all) | `StoreReadDone` with a `StoreHead` (`bytes`, `truncated`). No file is written. More than `READ_MAX` (8 MiB) fails |
+| `StoreDriversListed`, `StoreConnectionsListed`, `StoreTested`, `StoreRootsListed`, `StoreListed`, `StoreStated`, `StoreReadDone`, `StoreTransfer`, `StoreDone` | host → UI | the answers above, each with a `Result<_, StoreFailure>` where it can fail | — |
+
+**A connection holds a reference, never material.** A `StoreConnection` names its driver by id
+(`kubiq.s3`, `kubiq.azure-blob`, `kubiq.sftp`, or an edition's), a `params` map of the form's
+values, the `auth` option the user picked and a `CredentialRef`. The reference is `None`, `Sealed`,
+`SshProfile(id)`, `Connection(id)` (a Kubiq Entra connection) or `Ambient` (the Azure CLI or the
+environment). Secret parts cross the bus only towards the host, each in a `Secret`. The host
+resolves the reference into a short-lived `Credential` for the driver. `Ambient` binds only on a
+machine whose `data-local.toml` records that choice, and the Azure Blob driver sends a bearer token
+only to an Azure Storage endpoint (`D291`).
+
+**A listing is paged by a cursor.** `StoreList` carries the last page's `cursor`, and `StoreListed`
+echoes `root`, `prefix` and `request`. A read-only connection makes the host refuse `put`, `delete`,
+`copy` and `mkdir` with `ReadOnly` before the driver hears of them. A download goes to a project
+path or, for `StoreDest::Temp`, to `.kubiq-tmp/<transfer>/<name>` in the project, and
+`StoreOutcome::Downloaded` carries the path. A failure is a `StoreFailure` with a `StoreErrorKind`
+(`Config`, `Connect`, `Denied`, `NotFound`, `Unsupported`, `ReadOnly`, `Cancelled`, `NeedsConsent`,
+`NotSignedIn`, `Unavailable`, `Other`). `NeedsConsent` carries the consent URL. A host built without
+the `data` feature answers every request with `Unavailable`, and so does a drone, in each request's
+own answer.
 
 ## The work family
 
@@ -3503,7 +3570,7 @@ is unique per provider, and every consumer takes a connection id rather than a p
 |---|---|---|---|
 | `ListConnections` | UI → host | — | `Connections` |
 | `Connections` | host → UI | `connections`, `bundled` | — |
-| `BeginConnect` | UI → host | `connect_id`, `provider`, `instance?`, `label`, `auth`, `client_id?`, `oauth_app?` | `ConnectPending`, then `ConnectCaptured` or `ConnectFailed` |
+| `BeginConnect` | UI → host | `connect_id`, `provider`, `instance?`, `label`, `auth`, `client_id?`, `oauth_app?`, `via?` (the Entra connection for `auth: entra`) | `ConnectPending`, then `ConnectCaptured` or `ConnectFailed` |
 | `ConnectPending` | host → UI | `connect_id`, `stage` | — |
 | `ConnectCaptured` | host → UI | `connect_id`, `connection` | `Connections` follows |
 | `ConnectFailed` | host → UI | `connect_id`, `error` | — |

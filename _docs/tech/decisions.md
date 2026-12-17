@@ -6484,7 +6484,7 @@ downloads, 72 hours). A link carries its key, so anyone who has it can download.
 
 ### D262 — Every agent write to a database is confirmed by the user through an armed dialog
 
-A write tool of `kubiq-sql-write` (`execute`, `apply_changes`, `edit_rows`, and `run_editor` on
+A write tool of `kubiq-sql-write` (`execute`, `apply_changes`, `edit_rows`, `edit_documents`, and `run_editor` on
 text that fails the read-only gate) runs nothing when it is called. It checks its arguments,
 renders the SQL, files the write in `mcp/sql/confirm.rs` and arms a confirm dialog against the
 calling conversation (`D210`). The dialog rises when the turn ends and shows the connection, the
@@ -6777,6 +6777,226 @@ needs would change the behaviour of every unconfined run.
 
 **Cost:** the `isol8` kind, the `exec` field on the start messages, the other channels and a
 kind for another user remain to build (`G573`).
+
+### D277 — Object storage is a `Store*` message family and a `kubiq-store` leaf crate, and DB mode keeps its `Db*` family
+
+Object stores (S3 and compatible, Azure Blob and ADLS Gen2, SFTP) get their own family, `Store*`,
+beside `Db*`. The engine is a new leaf crate, `kubiq-store`, with the driver spec, the model and,
+behind a `drivers` feature, the drivers. The host side is `kubiq-host/src/data/`, behind the `data`
+feature, and the drivers register through `Contributions::data_drivers`. A connection holds a driver
+id, a parameter map and a `CredentialRef`, never a secret. The proposal's rename of `Db*` to
+`Data*` is not done.
+
+**Why:** the rename touches every `Db*` message, state type and document for no change in what DB
+mode does. An object store has no table, no SQL and no row edit, so it shares only the credential
+and the registry with a database.
+
+**Cost:** two families do two jobs that look alike (a connection list, a test, a credential). The
+document model of the proposal (MongoDB, Cosmos DB) is a part of the `Db*` family (`DbDoc*`
+messages, `D282`), so DB mode serves both shapes of database.
+
+### D278 — S3 and Azure Blob are spoken over REST with blocking `ureq`, not through the `object_store` crate
+
+The drivers sign and send the requests themselves: SigV4 for S3, SharedKey, SAS or a bearer token for
+Azure. They parse the XML listings with `quick-xml`. The HTTP client is `ureq` 3 with rustls, the
+build `agent-manager` already uses. No async runtime enters the host.
+
+**Why:** `object_store` cannot list buckets or containers, has no cursor paging for a delimiter
+listing and brings an async stack with it. A driver is small, and its calls are a handful.
+
+**Cost:** Kubiq owns the signing code and the vendor quirks of each service. Uploads are single
+requests, so an object past 256 MiB needs multipart or block upload (`G585`). Only
+`login.microsoftonline.com` is an authority host (`G583`).
+
+### D279 — SFTP is a blocking SFTP v3 client over the system `ssh`, built from an SSH profile
+
+`kubiq_proto::ssh::sftp_command(profile, config_root)` builds `ssh … -T -s <target> sftp` from the
+profile, with the same connection options and askpass as every other `ssh` Kubiq spawns. The host
+passes the child's stdin and stdout to the `kubiq.sftp` driver as a `Transport`. The driver speaks
+SFTP v3 over the pipes. No SSH library is added to the build.
+
+**Why:** the user's SSH profiles, `ConfigAlias` entries, agent, keys and host key checks all work
+unchanged, and a secret never leaves the keychain-to-askpass path (`D125`).
+
+**Cost:** SFTP needs an `ssh` binary on the machine. Protocol version 3 has no server-side copy, so
+a copy is a download and an upload.
+
+### D280 — Databricks is a `DbKind` in DB mode, over the SQL Statement Execution API
+
+`DbKind::Databricks` is a relational driver in `kubiq-db`. It sends statements to
+`/api/2.0/sql/statements` on a SQL warehouse, with blocking `ureq`. The tree is catalog (the
+`databases()` level), schema, table. Sign-in is a personal access token (the sealed password), a
+Kubiq Entra connection, an OAuth service principal or the Azure CLI. The Entra token comes through
+`Db::set_tokens` and `TokenLookup`, a closure the coordinator installs, so `kubiq-db` names no Kubiq
+crate.
+
+**Why:** a warehouse answers SQL, so the table views, the SQL tab, Explain and the agents' SQL
+servers work with no new code. A JDBC or ODBC driver would add a native dependency.
+
+**Cost:** there is no server read-only transaction, so the parser is the only read-only guard. A
+row count is never known, and a result is JSON inline.
+
+### D281 — A Kubiq Entra connection can sign in through the Azure CLI, as a fifth `AuthKind`
+
+`AuthKind::Cli` is a flow that stores no token. It asks `az account get-access-token` for each
+resource, and the connection row shows the signed-in account. `AuthKind::Probe` only checks an existing
+connection and cannot create one, so the Azure CLI is a connector flow and not a probe. `token_for(connection, resource)` is the one call that redeems a token, for
+the refresh token or the CLI, and it caches the answer in memory.
+
+**Why:** a person who already runs `az login` signs in to nothing a second time, and a company that
+blocks the Kubiq application registration can still use the CLI.
+
+**Cost:** the CLI must be installed and signed in. Kubiq cannot refresh it, and a consent a resource
+needs is solved in the browser, outside Kubiq (`G586`).
+
+### D282 — MongoDB runs on the official driver's sync API
+
+`DbKind::MongoDb` is a document engine in `kubiq-db`. It uses the `mongodb` crate (3.x) through its
+blocking `sync` API, with rustls on `aws-lc-rs` and the `dns-resolver` feature for `mongodb+srv://`.
+The crate starts one shared runtime of its own, so the host gets no async code. The driver builds its
+own TLS config, so the process default stays as `D200` sets it. A document is canonical extended
+JSON, through `bson` 3.
+
+**Why:** the wire protocol, SCRAM, replica set discovery and `+srv` are too large to write again, and
+the official driver is the one every server version supports.
+
+**Cost:** about 40 new crates, among them `hickory` for DNS, and one more `tokio` feature
+(`rt-multi-thread`). The lock grows by about 540 lines, and the Studio `Cargo.lock` takes a new seed
+from the base. A MongoDB seed list or `+srv` name cannot use an SSH tunnel.
+
+### D283 — Cosmos DB is reached through its native NoSQL REST API, not its MongoDB API
+
+`DbKind::Cosmos` speaks SQL over `x-ms-version: 2018-12-31` REST with blocking `ureq`, as the object
+stores do (`D278`). It signs with the account key (HMAC-SHA256) or sends a bearer token from a Kubiq
+Entra connection, the Azure CLI or a service principal. It has no SDK.
+
+**Why:** the NoSQL API is the one every Cosmos DB account has, it has the partition key and the
+request charge, and an Entra token for `https://cosmos.azure.com` works on it. An account with the
+MongoDB API is a MongoDB server, and MongoDB mode serves it.
+
+**Cost:** Kubiq owns the signing code, the paging and the retry on `429`. There is no `explain`, and
+a cross-partition query has the limits of `D284`.
+
+### D284 — A cross-partition Cosmos DB query runs once for each partition key range, with no merge
+
+The gateway refuses a cross-partition query that has `ORDER BY`, `TOP`, `DISTINCT`, `GROUP BY`,
+`OFFSET` or an aggregate. The driver reads the partition key ranges and runs the query on each range
+in turn. The range and its own continuation travel in the page's continuation. The pages of the
+ranges follow each other, and nothing merges them.
+
+**Why:** a merge needs a client-side query engine (sorting, grouping, folding aggregates) that
+repeats the SDK's. A grid to browse and sample needs none of it.
+
+**Cost:** `ORDER BY` holds inside one range only, `TOP n` gives up to `n` documents from each range
+and an aggregate gives one row for each range (`G595`).
+
+### D285 — `DocCaps::of(kind)` is the one source of what a document engine speaks
+
+`kubiq_db::doc::DocCaps::of(DbKind)` returns the query forms (`find`, `aggregate`, `sql`), `explain`
+and `server_read_only` of an engine, and `None` for a relational one. The interface and the MCP tools
+read it from a saved connection's kind, before any dial. No wire field carries it.
+
+**Why:** a capability that crosses the wire can disagree with the driver that answers. A function of
+the kind cannot, and a new engine adds one arm.
+
+**Cost:** the interface links the default half of `kubiq-db` to call it. A capability that depends on
+the server version, not on the engine, has no place here.
+
+### D286 — Storage is a section of the unified Explorer under a lens, not a `StoreExplorer` panel kind
+
+The Storage rail mode is a lens (`lens::storage()`: `RootKind::Storage`, `PanelKind::Explorer` and
+`PanelKind::StoreListing`). Its tree is the Storage section of the one Explorer, and a folder opens as
+a `StoreListing` tab. The explorer proposal names a separate `StoreExplorer` kind.
+
+**Why:** the Explorer is one panel with a section for each root. A second explorer panel would repeat
+the folding, the context menu and the focus rules the one panel has.
+
+**Cost:** the Explorer lens draws a Storage section too, once the mode is on, and the section's code
+branches on the root kind.
+
+### D287 — A temporary copy of a remote object lives in `<project>/.kubiq-tmp/<transfer>/`
+
+A download with `StoreDest::Temp` goes to `.kubiq-tmp/<transfer>/<name>` inside the project. The IDE
+opens it as a project file, and its path is a project path (`D277`). Nothing deletes it (`G584`).
+
+**Why:** the interface holds no host path, and a path outside the project is not one the file family
+reads.
+
+**Cost:** the folder sits in the project tree, so a version control tool sees it, and it grows until
+the user removes it.
+
+### D288 — Aggregate is a mode of the document tab, not a `DbPipeline` panel
+
+A document tab (`PanelKind::DbDocs`) holds Find and Aggregate modes for MongoDB and one SQL mode for
+Cosmos DB. The data explorers proposal names a separate `PanelKind::DbPipeline` tab for the pipeline.
+
+**Why:** a pipeline and a find run on the same collection and show the same grid, JSON pane and
+paging. Two panel kinds would repeat all three.
+
+**Cost:** the tab has a mode switch, and a pipeline has no tab of its own to keep beside the find.
+
+### D289 — A storage connection's agent access lives in `data-local.toml`, and only three store tools are confirmed
+
+The data explorers proposal renames `db-agents.toml` to `data-agents.toml` and keeps every agent
+access in it. The tree keeps `db-agents.toml` for the database family and puts a storage
+connection's access (`StoreConnection::agent`) in `data-local.toml`, beside the SSH profile and the
+Kubiq connection a credential names. `kubiq-store-write` also answers the read tools, as
+`kubiq-sql-write` does. `upload`, `delete` and `copy` wait for the user's Apply (`D262`). `mkdir`
+and `presign` run at once.
+
+**Why:** the DB family keeps its `Db*` names (no `Db*` to `Data*` rename), and `data-local.toml`
+is the file that holds this machine's half of a storage connection. A rename would move a file for no
+reader. `mkdir` replaces nothing, and `presign` changes nothing in the store.
+
+**Cost:** two files hold agent access, one per family. A presigned URL hands out read access with
+no dialog, so only a `rw` connection offers it.
+
+### D290 — An Entra-backed Azure DevOps connection is a connection of its own, and the legacy flow stays
+
+The data connectors proposal (§5.2) gives an `AzureDevops` connection an Entra flow that holds an
+Entra connection id. The tree adds `AuthKind::Entra` and an optional `Connection::via`. The
+Azure DevOps connection stores no token. `refresh::access_token` asks the Entra connection that
+`via` names for a token for the Azure DevOps resource. The legacy `vso.*` browser flow and the
+token flow stay on offer for Azure DevOps Services beside the new one.
+
+**Why:** every Azure DevOps consumer (task sync, repository listing, clone) already takes a
+connection id and calls `access_token`. A connection of its own keeps them unchanged. Removing the
+legacy flow would strand the connections made through it before Microsoft retires it.
+
+**Cost:** two records name one Microsoft identity, and deleting the Entra connection leaves its
+Azure DevOps connections signed out until the user connects them again.
+
+### D291 — A shared connection file never sends this machine's Azure token to a host it names
+
+`data.toml` and `db.toml` are shared, and a project can commit them. They hold the endpoint of a
+connection (`account` and `endpoint_suffix`, a Databricks `host`, a Cosmos DB `host`) and its auth
+kind. Two rules keep a committed file from making this machine send its own sign-in to a host the
+file names:
+
+- **A bearer token goes only to an allowlisted Azure host.** The drivers check the endpoint before
+  they ask for a token, whatever its source (a Kubiq Entra connection, the Azure CLI, a service
+  principal). Azure Blob Storage takes `*.blob.core.windows.net`, `*.dfs.core.windows.net`, the
+  `*.blob.storage.azure.net` DNS zone endpoints and the China and US Government clouds' equivalents,
+  over HTTPS. Databricks takes `*.azuredatabricks.net`, `*.databricks.azure.cn` and
+  `*.databricks.azure.us`. Cosmos DB takes `*.documents.azure.com`, `*.documents.azure.cn` and
+  `*.documents.azure.us`. Any other host is refused with a message. A signature (an account key, a
+  SAS, an S3 key), a Databricks personal access token and OAuth M2M are not checked: they are the
+  service's own credentials, not this machine's identity.
+- **A storage connection's ambient credential binds only by this machine's choice.** A shared
+  `cred = "ambient"` reads unbound unless `data-local.toml` records `ambient = true` for it, as an
+  SSH profile id or a Kubiq connection id must be there. A teammate's clone chooses the Azure CLI
+  again in the form.
+
+**Why:** an attacker who can change a shared file could point the endpoint of a connection the user
+trusts at a host of their own, and the next open would hand that host a token for the
+user's Azure identity. An allowlist of suffixes is a few lines in each driver and needs no new
+state. Moving the ambient choice to the local half costs one field, because the local file holds
+the machine's ids.
+
+**Cost:** a custom endpoint (a private link alias, a proxy, a sovereign cloud not on the list)
+cannot use a token: it needs a key, a SAS or a PAT. The database family's ambient choice
+(`params["auth"] = "azure_cli"`) stays in `db.toml` and relies on the allowlist alone. Confirming
+a custom endpoint on this machine is `G605`.
 
 ## Related docs
 

@@ -8,7 +8,7 @@
 //! package owns — `explorer.rs` the tree, `table.rs` the pages and edits, `table_props.rs` the
 //! property views' batch, `roles.rs` the Roles panel, `tablespaces.rs` the Tablespaces panel,
 //! `pg_settings.rs` the Settings panel, `activity.rs` the Activity panel and its
-//! poll, `sql.rs` the statements,
+//! poll, `sql.rs` the statements, `docs.rs` the document tabs' pages, samples, edits and plans,
 //! `settings.rs` the file creation.
 //!
 //! **A reply for a tab the user has closed is discarded by id** — the handlers look the session
@@ -27,6 +27,7 @@ mod activity;
 mod admin;
 mod analyzer;
 mod copy;
+mod docs;
 mod explorer;
 mod item;
 mod maintenance;
@@ -385,7 +386,7 @@ impl AppState {
     /// with it, and the host is told to drop the session. Called from the panel's `on_removed`,
     /// like `closed_file_panel`.
     ///
-    /// An object tab or an admin tab that holds pending changes asks first, like a file tab: the
+    /// An object tab, an admin tab or a document tab that holds pending changes asks first, like a file tab: the
     /// panel comes back and the Unsaved-changes question is raised. Discard answers it through
     /// [`Self::discard_db_tab`].
     pub fn closed_db_panel(&mut self, kind: &PanelKind, cx: &mut Context<Self>) {
@@ -395,9 +396,10 @@ impl AppState {
         let Some(key) = kind.db_key().map(str::to_string) else {
             return;
         };
-        let blocked = self.projects.get(&project).is_some_and(|open| {
-            open.db.item_close_blocked(&key) || open.db.admin_close_blocked(&key)
-        });
+        let blocked = self
+            .projects
+            .get(&project)
+            .is_some_and(|open| open.db.close_blocked(&key));
         if blocked {
             self.workbench.file_dialog = Some(FileDialog::DiscardChanges { key });
             self.pending_panels.push(PanelEdit::Open(kind.clone()));
@@ -416,6 +418,8 @@ impl AppState {
         self.drop_db_tab_state(project, key);
         let kind = if crate::state::db::db_admin_from_key(key).is_some() {
             PanelKind::DbAdmin(key.to_string())
+        } else if crate::state::db::db_docs_from_key(key).is_some() {
+            PanelKind::DbDocs(key.to_string())
         } else if crate::state::db::item::is_item_key(key) {
             PanelKind::DbItem(key.to_string())
         } else {
@@ -456,6 +460,16 @@ impl AppState {
             }
             return;
         }
+        if crate::state::db::db_docs_from_key(key).is_some() {
+            let session = self.projects.get_mut(&project).and_then(|open| {
+                let at = open.db.docs.iter().position(|tab| tab.key == key)?;
+                Some(open.db.docs.remove(at).session)
+            });
+            if let Some(session) = session {
+                self.close_db_session(project, session);
+            }
+            return;
+        }
         let session = self.projects.get_mut(&project).and_then(|open| {
             match (db_table_from_key(key), db_sql_from_key(key)) {
                 (Some(_), _) => open
@@ -489,7 +503,8 @@ impl AppState {
             kind @ (PanelKind::DbItem(_)
             | PanelKind::DbSql(_)
             | PanelKind::DbAdmin(_)
-            | PanelKind::DbPlan(_)),
+            | PanelKind::DbPlan(_)
+            | PanelKind::DbDocs(_)),
         ) = self.workbench.active_panel.clone()
         else {
             return false;
@@ -503,7 +518,7 @@ impl AppState {
         let Some(open) = self.projects.get(&project) else {
             return false;
         };
-        if open.db.item_close_blocked(&key) || open.db.admin_close_blocked(&key) {
+        if open.db.close_blocked(&key) {
             self.workbench.file_dialog = Some(FileDialog::DiscardChanges { key });
             cx.notify();
             return true;
@@ -536,6 +551,14 @@ impl AppState {
             .map(|tab| (tab.key(), tab.session))
             .collect();
         open.db.tables.retain(|tab| tab.conn != conn);
+        let docs: Vec<_> = open
+            .db
+            .docs
+            .iter()
+            .filter(|tab| tab.conn == conn)
+            .map(|tab| (tab.key.clone(), tab.session))
+            .collect();
+        open.db.docs.retain(|tab| tab.conn != conn);
         // A query file's tab stays open: its session goes, and the next run opens a fresh one.
         let files: Vec<DbSessionId> = open
             .db
@@ -565,6 +588,11 @@ impl AppState {
                 .push(PanelEdit::Close(PanelKind::DbSql(key)));
             self.close_db_session(project, session);
         }
+        for (key, session) in docs {
+            self.pending_panels
+                .push(PanelEdit::Close(PanelKind::DbDocs(key)));
+            self.close_db_session(project, session);
+        }
     }
 
     /// Build the widgets the tabs and the connection form queued, in `render`, where there is a
@@ -575,6 +603,7 @@ impl AppState {
         }
         self.build_db_table_widgets(window, cx);
         self.build_db_sql_widgets(window, cx);
+        self.build_db_docs_widgets(window, cx);
         self.build_db_roles_widgets(window, cx);
         self.build_db_spaces_widgets(window, cx);
         self.build_db_object_widgets(window, cx);
@@ -628,6 +657,7 @@ impl AppState {
                             .map(|tab| tab.conn),
                     )
                     .chain(open.db.roles.iter().map(|tab| tab.conn))
+                    .chain(open.db.docs.iter().map(|tab| tab.conn))
                     .chain(open.db.activity.iter().map(|tab| tab.conn))
                     .filter(|conn| open.db.connection(*conn).is_none())
                     .collect();
@@ -852,6 +882,34 @@ impl AppState {
                 };
                 self.on_db_query_result(project_id, reply, cx)
             }
+
+            Message::DbDocPage {
+                project_id,
+                session,
+                request,
+                result,
+            } => self.on_db_doc_page(project_id, session, request, result, cx),
+
+            Message::DbDocSchemaResult {
+                project_id,
+                session,
+                request,
+                result,
+            } => self.on_db_doc_schema(project_id, session, request, result, cx),
+
+            Message::DbDocApplied {
+                project_id,
+                session,
+                request,
+                result,
+            } => self.on_db_doc_applied(project_id, session, request, result, cx),
+
+            Message::DbDocExplained {
+                project_id,
+                session,
+                request,
+                result,
+            } => self.on_db_doc_explained(project_id, session, request, result, cx),
 
             Message::DbFileCreated { project_id, path } => {
                 self.on_db_file_created(project_id, path, cx)

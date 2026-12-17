@@ -68,6 +68,7 @@ pub mod shapes;
 pub mod sink;
 pub mod stats;
 pub mod status;
+pub mod store;
 pub mod tasksrc;
 pub mod teams;
 pub mod tests;

@@ -15,6 +15,7 @@ order = [
     "git/",
     "kb/",
     "db/",
+    "storage/",
     "tasks/",
     "teams/",
     "remote/",

@@ -32,9 +32,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use kubiq_proto::bus::{ClientId, Mailbox};
-use kubiq_proto::connectors::{AuthKind, ConnectError, OauthApp, ProviderId, origin as as_origin};
+use kubiq_proto::connectors::{
+    AuthKind, ConnectError, Connection, OauthApp, ProviderId, origin as as_origin,
+};
 use kubiq_proto::ids::{ConnectId, ConnectionId, OauthAppId};
-use kubiq_proto::messages::{ConnectionInfo, Message, Secret};
+use kubiq_proto::messages::{ConnectionInfo, LoginStatus, Message, Secret};
 use kubiq_proto::settings::{HostSettings, SettingsLayer};
 
 use crate::reply::Reply;
@@ -149,9 +151,7 @@ impl Connectors {
         if !probe {
             return vec![Reply::Asker(Message::ConnectionStatus {
                 connection,
-                status: self
-                    .store
-                    .status(record.provider, connection, flow::now_ms()),
+                status: status(&host, &self.store, record, flow::now_ms()),
             })];
         }
         let provider = record.provider;
@@ -171,6 +171,7 @@ impl Connectors {
             client_id,
             oauth_app,
             Some(connection),
+            record.via,
             asker,
             everyone,
         )
@@ -296,12 +297,13 @@ impl Connectors {
         auth: AuthKind,
         client_id: Option<String>,
         oauth_app: Option<OauthAppId>,
+        via: Option<ConnectionId>,
         asker: Mailbox,
         everyone: Mailbox,
     ) -> Vec<Reply> {
         self.start(
-            client, connect_id, provider, instance, label, auth, client_id, oauth_app, None, asker,
-            everyone,
+            client, connect_id, provider, instance, label, auth, client_id, oauth_app, None, via,
+            asker, everyone,
         )
     }
 
@@ -353,6 +355,7 @@ impl Connectors {
         client_id: Option<String>,
         oauth_app: Option<OauthAppId>,
         connection: Option<ConnectionId>,
+        via: Option<ConnectionId>,
         asker: Mailbox,
         everyone: Mailbox,
     ) -> Vec<Reply> {
@@ -379,6 +382,7 @@ impl Connectors {
             client_id,
             oauth_app,
             connection,
+            via,
             answers: queue,
             settings: self.settings.clone(),
             store: self.store.clone(),
@@ -427,8 +431,8 @@ pub fn infos(settings: &HostSettings, store: Option<&Store>, now_ms: i64) -> Vec
         .iter()
         .map(|connection| ConnectionInfo {
             status: match store {
-                Some(store) => store.status(connection.provider, connection.id, now_ms),
-                None => kubiq_proto::messages::LoginStatus::Missing,
+                Some(store) => status(settings, store, connection, now_ms),
+                None => LoginStatus::Missing,
             },
             pinned: connection
                 .instance
@@ -443,6 +447,35 @@ pub fn infos(settings: &HostSettings, store: Option<&Store>, now_ms: i64) -> Vec
             connection: connection.clone(),
         })
         .collect()
+}
+
+/// What the credential of `connection` says about itself, without a network call.
+///
+/// A connection signed in through an Entra connection ([`AuthKind::Entra`]) has no token of its
+/// own: it reads that connection's status, and `Missing` once that connection is gone.
+pub fn status(
+    settings: &HostSettings,
+    store: &Store,
+    connection: &Connection,
+    now_ms: i64,
+) -> LoginStatus {
+    match connection.auth {
+        AuthKind::Entra => match via(settings, connection) {
+            Some(entra) => store.status(entra.provider, entra.id, now_ms),
+            None => LoginStatus::Missing,
+        },
+        _ => store.status(connection.provider, connection.id, now_ms),
+    }
+}
+
+/// The Entra connection that signs `connection` in, while it exists. `None` for a connection
+/// that names none, or names one that was deleted.
+pub fn via<'a>(settings: &'a HostSettings, connection: &Connection) -> Option<&'a Connection> {
+    let id = connection.via?;
+    settings
+        .connections
+        .iter()
+        .find(|held| held.id == id && held.provider == ProviderId::Entra)
 }
 
 /// One registration by id. A secret can only be set on a registration that exists, since the id it

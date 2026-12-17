@@ -3,11 +3,11 @@ id: feat-workbench-db
 title: DB mode — connections, tables and SQL
 kind: feature
 status: draft
-summary: The rail's opt-in DB mode — the project's saved database connections (PostgreSQL, MySQL/MariaDB, SQLite, SQL Server) and the Databases section that edits them, the explorer tree, table tabs that page, filter and edit rows, SQL tabs with a timer, Stop, Explain and a read-only guard enforced in three layers by the host, the DBML export, where `db.toml` and the sealed passwords live, and the `kubiq-db` engine and host sessions behind it.
+summary: The rail's opt-in DB mode — the project's saved database connections (PostgreSQL, MySQL/MariaDB, SQLite, SQL Server, Databricks, MongoDB, Azure Cosmos DB) and the Databases section that edits them, the explorer tree, table tabs that page, filter and edit rows, SQL tabs with a timer, Stop, Explain and a read-only guard enforced in three layers by the host, the DBML export, where `db.toml` and the sealed passwords live, and the `kubiq-db` engine and host sessions behind it.
 read_when: you are changing the DB mode — the explorer, a table or SQL tab, the connection form, the Databases settings section, the host's database sessions, how a password is kept, or the `kubiq-db` engine
 updated: 2026-12-16
-verified: 2026-12-15
-code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs, crates/kubiq-host/src/db/queries.rs, crates/kubiq/src/state/db/queries.rs, crates/kubiq/src/app/db/queries.rs, crates/kubiq/src/ui/db/queries.rs, crates/kubiq/tests/db_queries.rs]
+verified: 2026-12-16
+code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-db/src/doc.rs, crates/kubiq-db/src/driver/doc.rs, crates/kubiq-db/src/driver/mongo.rs, crates/kubiq-db/src/driver/cosmos.rs, crates/kubiq-db/src/conn/mongo.rs, crates/kubiq-db/src/conn/cosmos.rs, crates/kubiq-host/src/db/docs.rs, crates/kubiq-host/src/mcp/sql/docs.rs, crates/kubiq-host/src/mcp/store/mod.rs, crates/kubiq-host/src/mcp/store/confirm.rs, crates/kubiq-host/src/data/agent.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs, crates/kubiq-host/src/db/queries.rs, crates/kubiq/src/state/db/queries.rs, crates/kubiq/src/app/db/queries.rs, crates/kubiq/src/ui/db/queries.rs, crates/kubiq/tests/db_queries.rs, crates/kubiq/src/state/db/docs.rs, crates/kubiq/src/state/db/form.rs, crates/kubiq/src/app/db/docs.rs, crates/kubiq/src/app/db/explorer.rs, crates/kubiq/src/app/db/settings.rs, crates/kubiq/src/ui/db/docs.rs]
 depends_on: [feat-workbench, tech-transport, tech-ui, tech-architecture]
 review_cycle: monthly
 ---
@@ -45,7 +45,70 @@ The connection is then selected in the explorer and dialled. Every other double-
 editor as before.
 
 **A connection is a name and an engine's fields.** PostgreSQL, MySQL/MariaDB and SQL Server take a
-host, port, database, user and password; SQLite takes a file. A connection may be flagged read-only,
+host, port, database, user and password; SQLite takes a file.
+
+**Databricks is a SQL warehouse** (`D280`). Its form has the workspace host, the warehouse HTTP
+path, a default catalog and an optional default schema. It has no port, SSL or SSH tunnel row,
+because it always speaks HTTPS to the workspace. A **Sign in** choice offers four ways: a personal
+access token (the password, sealed as for any engine), a **Microsoft Entra** connection (a Kubiq
+connection, redeemed for the Databricks resource), an OAuth service principal (client id and
+secret, **M2M**) and the Azure CLI. The tree is catalog, schema, table. The catalog is the
+database level, so the database picker lists catalogs. Databricks has no server read-only
+transaction, so a read-only connection is guarded by the parser alone. A connection string
+`databricks://token:<pat>@<host>/<catalog>?http_path=…` or the JDBC form fills the fields.
+
+**MongoDB and Cosmos DB are document stores** (`D282`, `D283`). `DbKind::is_document` names them.
+Their tree is database, collection or container, then index, with no schema level. Their data is
+documents, not rows: canonical extended JSON, with `{"$oid": …}` and `{"$date": …}` for the types JSON
+lacks. A MongoDB connection holds the parts of a connection string. A string `mongodb://…` or
+`mongodb+srv://…` fills the fields, and every URI option (`authSource`, `replicaSet`, `tls`) stays as
+written. A string with `readonly=true` makes the connection read-only. A Cosmos DB connection
+holds the account host, an optional default database and an auth kind of five (the form has a choice for it): the account key
+(the password), a Kubiq **Microsoft Entra** connection (redeemed for `https://cosmos.azure.com`), the
+Azure CLI, a service principal (tenant, client id and secret) and a connection string
+(`AccountEndpoint=…;AccountKey=…;`). `params["emulator"]` targets the local emulator. Its empty
+endpoint is `localhost:8081`, and its empty key is the emulator's public key. The driver accepts the
+emulator's self-signed certificate on a loopback host only, or on another host with
+`params["trust_cert"]`. It always uses the configured endpoint, never the account metadata's.
+
+**A document connection is read-only by the host's gate.** No document driver has a server-side
+read-only mode (`DocCaps::server_read_only`). On a read-only connection, or in a run the tab locks,
+a query that writes is refused before the driver: a pipeline with `$out` or `$merge` at any depth, or
+a text that is not one `SELECT`. An edit batch on a read-only connection is refused too. A MongoDB
+connection can use an SSH tunnel only with one host: a seed list, `+srv` and a TLS host check are
+refused with a message, and the host sets `directConnection=true`. A Cosmos DB connection cannot use
+a tunnel, because it speaks HTTPS to its own host name. 
+
+**The document tab** (`PanelKind::DbDocs`, `kubiq.db.docs`, key `dbdoc:<conn>:<db>:<coll>`) opens
+from a collection in the explorer. The tree goes connection, database, collection, then Indexes and
+each index, with the menus `DocConnection`, `DocDatabase` and `Collection`. One tab shows one
+collection. The tab has a mode switch (`D288`): Find and Aggregate for MongoDB, SQL for Cosmos DB.
+- **Result.** A Grid or JSON toggle. The grid takes its columns from the sampled documents, and a
+  note counts the shapes it saw. A Cosmos DB page shows its RU charge. Load more continues by skip
+  (MongoDB) or by continuation token (Cosmos DB). Explain shows the engine's plan.
+- **Edits.** The lower JSON pane shows the selected document. Edit then Save replaces the document by
+  its id, and Cosmos DB takes the partition key from the document. Insert adds a document. Delete
+  removes the selected one, behind a confirm. The host refuses all three on a read-only connection.
+  An edit whose text changed marks the tab dirty. Run, Refresh, the lock, Explain and a new
+  selection refuse until Save or Cancel, and a close asks on the "Unsaved changes" confirm. Edit
+  and Insert wait while a first page is on its way. A first page that lands during an unsaved edit
+  keeps the edit, and the edit follows its document by id.
+
+The connection form shows a MongoDB row set (an SRV switch and a read-only options line) or a Cosmos DB
+row set (the five sign-in choices, tenant and client id for a service principal, an Emulator switch,
+and a Trust switch for a remote emulator). Databricks offers
+Entra and the Azure CLI only for a host that ends in `.azuredatabricks.net`. Changing the engine clears
+the form's `params`. A Cosmos DB emulator with no key saved asks for no password: the driver fills
+the emulator's public key.
+
+**A Microsoft Entra token goes only to an Azure host** (`D291`). The host name comes from the shared
+`db.toml`, so the drivers check it before they ask for a token. Databricks with Entra or the Azure
+CLI connects only to `*.azuredatabricks.net`, `*.databricks.azure.cn` or `*.databricks.azure.us`. Cosmos
+DB with Entra, the Azure CLI or a service principal connects only to `*.documents.azure.com`,
+`*.documents.azure.cn` or `*.documents.azure.us`. Any other host is refused with a message. A
+personal access token, OAuth M2M and an account key go to any host.
+
+A connection may be flagged read-only,
 and carries a SSL choice. The Databases section of project settings lists them — name, engine,
 where it points (elided), a read-only chip, and whether a password is Saved, "No password saved"
 or held for the Session only — each with Test (its answer is a status line under the row) and Edit
@@ -122,7 +185,7 @@ copies that text, and **Open in SQL editor** opens it in a new SQL tab, to run t
 The edits stay pending in the table tab. A table with no primary key says so with a badge ("edits match on all columns"). Paging, refresh and filtering refuse while edits are pending.
 
 **A close never drops pending changes silently.** `⌘W`, ×, *Close others*, *Close all* and a dock
-removal bring back an object tab with pending edits or a pending batch, or an admin tab with a batch, and ask on the
+removal bring back an object tab with pending edits or a pending batch, an admin tab with a batch, or a document tab with an unsaved edit, and ask on the
 "Unsaved changes" confirm. Discard closes it. A query tab closes at once: a store file's text is
 written as it is typed, and its last text is written on the close.
 
@@ -219,6 +282,9 @@ The messages, ids and failure kinds are the database family of
 | Fact | Value |
 |---|---|
 | Rail slug, help context | `db`, `rail.db` |
+| Document engines | `DbKind::MongoDb` (`mongodb`, port 27017) and `DbKind::Cosmos` (`cosmos`, port 443). `DocCaps::of(kind)` says what each speaks: MongoDB `find`, `aggregate` and `explain`, Cosmos DB SQL only. Neither has a server read-only guard |
+| Cosmos DB config | `params["auth"]` is `key` (default), `entra`, `azure_cli`, `service_principal` or `connection_string`. `params["connection"]` is the Kubiq connection id, `params["tenant_id"]` and `params["client_id"]` the service principal. The password is the key, the client secret or the connection string |
+| Document limits | a page 1 000 documents (`MAX_DOCS`), a sample 1 000, an `edit_documents` call 200 edits |
 | Panel kinds | the Databases section of the one `Explorer` (`kubiq.explorer`, Edge / Left), `DbItem` (the object tab, `kubiq.db.item`, Centre), `DbSql` (an agent's shared editor, `kubiq.db.sql`, Free / Bottom), a query file's item tab (`kubiq.item`, Centre), the Queries section of the one `Explorer` |
 | Object and SQL tab payloads | `db:<conn>:<database>:<schema>:<name>` (a relation) or `dbobject:<conn>:<object>` (an object of an advanced connection), `dbsql:<session id>`, `queries://<path>` (a query store file's item tab) |
 | Settings slot | `ext_ids::PROJECT_DB`, section *Databases*, drawn like the knowledge base's |
@@ -245,15 +311,24 @@ is never overwritten.
 ## Implementation
 
 **The engine, `crates/kubiq-db`.** A leaf crate that names no Kubiq crate. By default the model
-(`model.rs`, `plan.rs`) and the pure engine: `conn.rs` (configuration and connection-string
-parsing), `value.rs` (`DataType`, `Value`, `parse_input`), `sql.rs` with `sql/readonly.rs` (analysis,
+(`model.rs`, `plan.rs`) and the pure engine: `conn.rs` and `conn/databricks.rs` (configuration, connection-string
+parsing and `DatabricksAuth`), `value.rs` (`DataType`, `Value`, `parse_input`), `sql.rs` with `sql/readonly.rs` (analysis,
 `statement_at`, `check_read_only`), and `edit.rs` (`select_table`, `count_table`,
 `validate_fragment`, `RowEdit`, `render_batch`). The `drivers` feature adds `driver/` — the
-`Connection` trait, `connect` and the four engines (`sqlite.rs`, `postgres.rs`, `mysql.rs`,
-`mssql.rs`), plus the `EXPLAIN` parsers in `driver/plan.rs` and the structure queries in
+`Connection` trait, `connect` and the engines (`sqlite.rs`, `postgres.rs`, `mysql.rs`,
+`mssql.rs`) and the Databricks driver (`databricks.rs`, REST over blocking `ureq`, no JDBC), plus the `EXPLAIN` parsers in `driver/plan.rs` and the structure queries in
 `driver/structure.rs`. `dbml.rs` is the structure model and `to_dbml`, in the default half. The interface links the default half
 and `just ui` fails if a driver crate reaches its tree; only the host enables `drivers`.
 `crates/kubiq-proto/src/db.rs` re-exports the model and adds the records the contract owns.
+
+**The document engines.** `doc.rs` (default half) is the model: `Doc`, `CollRef`, `DocQuery`, `Page`,
+`DocPage`, `DocEdit`, `DocCaps`, `check_read_only` and `sample_fields`. `conn/mongo.rs` and
+`conn/cosmos.rs` are the configurations and the connection-string parsers. `driver/doc.rs` is the
+`DocConnection` trait, and `driver::connect_doc` dispatches by kind. `driver/mongo.rs` uses the
+`mongodb` sync API and `bson`. `driver/cosmos.rs` is REST over blocking `ureq`: the key signature,
+bearer tokens, the retry on `429` and the partition key ranges. A cross-partition query that the
+gateway refuses runs once for each range with no merge (`D284`). A Cosmos Entra token comes through
+the same `TokenLookup` as Databricks, for the resource `https://cosmos.azure.com`.
 
 **The host, `crates/kubiq-host/src/db/`.** `mod.rs` is `Db`, a concrete service the coordinator owns
 behind the `db` feature (part of `full`), and installs `aws-lc-rs` as the process's default TLS
@@ -266,7 +341,14 @@ each message into a job and applies the read-only layers. A cancel publishes the
 handle and `DbCancel` fires it on a one-off thread. `Db::client_gone`, closing a session, a
 disconnect and a saved edit or removal of a connection drop its sessions. `tunnel.rs` opens a
 connection's SSH forward before the driver dials (`route` rewrites the config to the local end) and
-kills it on drop; the profile is looked up in the host settings at dial time. `kubiq-drone` is built
+kills it on drop; the profile is looked up in the host settings at dial time. A Databricks connection with
+the `entra` auth gets its bearer token through `TokenLookup`, a closure the coordinator installs
+with `Db::set_tokens`. It calls `token_for` of the connector family (see
+[`connectors.md`](./connectors.md)) with the Databricks resource
+`2ff814a6-3304-4ab8-85cb-cd0e6f879c1d`. The driver asks for a token before each request and once
+more after a `401`, through `connect_with_token`. `connect` refuses `entra`. `docs.rs` runs every job of a document session: the tree, a page, a sample, edits and a plan. It
+holds both layers of the read-only gate and the page caps. A session holds a relational or a document
+connection, and refuses the other kind's jobs `Unsupported`. `kubiq-drone` is built
 without the `db` feature and answers the whole family `Unavailable`.
 
 **The agents' half of the host.** `store.rs`'s `split` and `join` are the one place that says
@@ -294,17 +376,17 @@ the filter and `db_menu_entries`, all pure; `Node` implements the generic tree's
 `visible` and the cursor moves are `state/tree.rs`'s, `DbTreeState::view` is its `TreeState` (the
 filter, the cursor by node id, the scroll and the focus), and `Node::uri` and `Node::describe` give a
 node's `data/<conn>/…` address and its shared `state/node.rs` form), `table.rs`, `sql.rs` (including `pick`, the pure Run
-rule), `pending.rs` (the edit buffer), `changes.rs` (the pending batch of the property views and the Roles page), `roles.rs` (the Roles page: `DbRolesTab`, the role edits and `role_ddl`), `form.rs` and `open_file.rs` (a project file opened as
+rule), `pending.rs` (the edit buffer), `changes.rs` (the pending batch of the property views and the Roles page), `roles.rs` (the Roles page: `DbRolesTab`, the role edits and `role_ddl`), `docs.rs` (`DbDocsTab`, the document tab), `form.rs` and `open_file.rs` (a project file opened as
 SQLite: `is_sqlite_name`, the header, and `DbState::sqlite_step`, which answers wait, reveal,
 create or missing as the header and the list arrive; `app/db/explorer.rs` drives it from the
 `ProjectFileContents` and `DbConnectionsListed` arms, and a header read is not queued for an
 editor tab). `app/db/` holds the handlers: `mod.rs` is
 the only place a `Db*` message is built and `receive_db` the only place its replies arrive, called
 from `app/wire.rs`; `close_active_db_tab()` answers `⌘W` (`close_active_editor()` asks it first) and
-raises `FileDialog::DiscardChanges` for a tab with pending edits, as `closed_db_panel` does for a × or a dock close, and `discard_db_tab` is the answer Discard; `explorer.rs`, `table.rs`, `sql.rs` and `settings.rs` own their gestures, `table_props.rs` the property views' batch, and `roles.rs` the Roles page (`receive_db` routes a `DbAdminApplied` to the panel that sent it, by request).
+raises `FileDialog::DiscardChanges` for a tab with pending edits, as `closed_db_panel` does for a × or a dock close, and `discard_db_tab` is the answer Discard; `explorer.rs`, `table.rs`, `sql.rs`, `docs.rs` and `settings.rs` own their gestures, `table_props.rs` the property views' batch, and `roles.rs` the Roles page (`receive_db` routes a `DbAdminApplied` to the panel that sent it, by request).
 `ui/db/` draws: `explorer.rs`, `item.rs` (the object tab and its subtab row), `table.rs` with `grid.rs`, `cell_input.rs`, `json.rs` and
 `table_props.rs` (the Structure view strip and the property views of an advanced connection) and
-`table_edit.rs` (the Pending strip, the property dialogs and the apply confirm), `roles.rs` (the Roles page), `sql.rs`
+`table_edit.rs` (the Pending strip, the property dialogs and the apply confirm), `roles.rs` (the Roles page), `docs.rs` (the document tab), `sql.rs`
 with `results.rs` and `plan.rs` (and `render_query`, the Query facet, with its connection picker), `queries.rs` (the explorer's
 Queries section), `conn_form.rs`, `settings.rs`, and `keys.rs` for the actions and
 bindings in the `DbTable` and `DbSql` key contexts. Widgets that need a `Window` are queued and built
@@ -328,7 +410,7 @@ Two servers, `kubiq-sql-read` and `kubiq-sql-write` (`mcp/sql/`, `D202`), let an
 connections a user opened to agents. Neither is in a default set: an agent definition names them.
 The read server sees every `ro` and `rw` connection and always runs read-only (the parser gate and
 the engine's guard); the write server sees `rw` connections only and adds `execute`,
-`apply_changes` and `edit_rows`. The read server refuses these three by name (`write_only`).
+`apply_changes`, `edit_rows` and `edit_documents`. The read server refuses these four by name (`write_only`).
 
 | Tool | What it does |
 |---|---|
@@ -355,6 +437,11 @@ the engine's guard); the write server sees `rw` connections only and adds `execu
 | `execute` (write only, confirmed) | up to 20 statements, each autocommitted, stopping at the first failure |
 | `apply_changes` (write only, advanced, confirmed) | up to 50 `PgChange`s or `MsChange`s, `timeout_ms?` for the whole batch (each statement runs with the time that is left), run as the window's batch is: one transaction unless a `CONCURRENTLY` index change, `CREATE`/`DROP TABLESPACE`, `CREATE`/`DROP DATABASE` or `ALTER DATABASE … SET TABLESPACE` forbids it, and such a change runs alone |
 | `edit_rows` (write only, confirmed) | up to 200 row edits of one table (`insert`, `update`, `delete`), as `RowEdit`s in one transaction; a key must name every primary key column |
+| `collections` | a document connection: with no `database` its databases, else the collections or containers of one with kind, estimated count and partition key |
+| `find`, `aggregate` | MongoDB: `filter`, `projection`, `sort` in extended JSON, or a `pipeline`, on one `collection`; `skip`, `max_docs` (1 000 at most), `timeout_ms?`. A pipeline with `$out` or `$merge` is refused. A cut answer sets `more` |
+| `sample_schema` | the field paths of a sample of one collection, one level deep, with types and the count of documents that hold each; `sample` (default 100) |
+| `query` on Cosmos DB | the SQL text runs as a document query (`collection`, `continuation?`), with no parameters (`G599`). On MongoDB `query` answers that `find` or `aggregate` is the tool |
+| `edit_documents` (write only, confirmed) | up to 200 edits (`insert`, `replace`, `delete` by `id`, with a `partition` on Cosmos DB) of one collection, in order. The first failure stops the batch |
 | `get_blob` | the rest of a cut or binary cell, by id |
 | `open_editor`, `read_editor`, `edit_editor`, `run_editor` | the named query editors shared with the user; a writing `run_editor` is confirmed |
 
@@ -363,6 +450,7 @@ from `StoredConnection::advanced`). Only `table_properties`, `list_roles`, `prev
 `apply_changes` serve SQL Server. Every other advanced tool refuses it by name. A change travels as its serde JSON: an object with one key,
 the change kind, whose value holds the fields (`{"AddColumn": {"table": {"schema": "public",
 "name": "t"}, "column": {...}}}`). The tool description lists every kind and its fields.
+`edit_documents` is confirmed as `edit_rows` is: the dialog names the collection and the count of edits (`Write::Docs`), and the thread that runs the applied writes calls `docs::run_confirmed`.
 `edit_rows` reads each value as JSON against the column's type with `kubiq_db::value::parse_input`
 and runs the batch through `AgentDb::apply_edits` (`Job::AgentEdits`, the window's `apply_edits`).
 
@@ -409,6 +497,50 @@ blobs, 64 MiB in all and 16 MiB each; a blob expires 10 minutes after it was las
 Each SQL `tools/call` runs on a thread of its own (`kubiq-sql-call`), at most 8 at once; a ninth is
 refused as busy. A confirmed write runs later, on `kubiq-sql-confirm`, outside that cap. The host waits `timeout_ms` plus 10 seconds, then cancels. The editors'
 `agent_title` is the calling agent's name in the MCP registry.
+
+## The storage MCP servers
+
+Two servers, `kubiq-store-read` and `kubiq-store-write` (`mcp/store/`), let an agent use the
+Storage mode's object stores (S3, Azure Blob, SFTP). Neither is in a default set: an agent
+definition names them. Each connection has an agent access, `none` (the default), `ro` or `rw`,
+picked in the storage connection form's Access group. It is this machine's choice, kept in
+`data-local.toml` (`StoreConnection::agent`), never in the shared `data.toml`. The form saves `rw`
+as `ro` on a read-only connection. The read server sees every `ro` and `rw` connection. The write
+server sees `rw` connections only and adds the change tools, which the read server refuses by name
+(`write_only`).
+
+| Tool | What it does |
+|---|---|
+| `connections` | name, driver, access, read-only |
+| `roots` | the buckets, containers, or `/` |
+| `list` | one page under `root` and `prefix`: name, key, kind, size, modified, and the next `cursor` |
+| `stat` | size, modified, ETag, content type, the driver's own pairs |
+| `read_text` | a text object whole. An object over `max_bytes` (at most 200 000, the SQL servers' output cap) is refused, and so is a binary one: a NUL byte or bytes that are not UTF-8 |
+| `download` | the object into the project at `path` |
+| `upload` (write only, confirmed) | a project file to `root`/`key` |
+| `delete` (write only, confirmed) | up to 100 keys of one root, in order. The first failure stops the rest |
+| `copy` (write only, confirmed) | `root`/`key` to `to_root`/`to_key` on the same connection |
+| `mkdir` (write only) | a folder, at once |
+| `presign` (write only) | a GET URL, `ttl_secs` default 3 600, at most 7 days, at once |
+
+**Every call goes through the `data` service.** `data::agent::AgentData` sends the window's own
+`Store*` message to `Data::handle` with a mailbox that delivers into a channel, and the call thread
+waits on it. So an agent's call uses the connection's session, its read-only gate, and the guarded
+project paths of a transfer: `download` and `upload` refuse a path that leaves the project, in the
+tool and again in the session. `AgentData` refuses a connection whose access is `none`, and a
+change without `rw`. A change on a read-only connection is refused by the tool, before any dialog,
+and by the session's gate.
+
+**`upload`, `delete` and `copy` wait for the user's Apply**, on the SQL servers' path (`D262`).
+The tool files a `StoreWrite` in `store::confirm::StoreWrites` and arms a "Store write" dialog. The
+coordinator decides, dismisses, forgets and takes these rows beside the database writes, and
+`settle_batch` runs the applied ones on the same `kubiq-sql-confirm` thread, after any database
+write of the batch. A conversation has at most 10 changes waiting. A terminal pane cannot file
+one. `mkdir` and `presign` change nothing that was there, so they run at once.
+
+Answers are TOON. `read_text` answers the text itself. Each call runs on a thread of its own as a
+`ServiceReach`, at most 8 at once. A listing, a stat or a read is waited for 2 minutes, a transfer
+30 minutes, after which the transfer is cancelled.
 
 ## DBML export
 

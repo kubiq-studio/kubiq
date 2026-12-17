@@ -236,6 +236,12 @@ pub struct Contributions {
     /// suites. Handed to the coordinator's discovery service. `register` substitutes by id,
     /// `remove` drops a seeded one. Unconditional, for the reason `task_providers` is.
     pub discovery_sections: kubiq_host::discovery::Registry,
+    /// The object-store drivers (`kubiq_host::data::DataDriver`): a spec the connection form is
+    /// drawn from and a factory the host opens a connection with. **Seeded with the base's own**
+    /// (S3, Azure Blob, SFTP) where the host's `data` feature is compiled in. Handed to the
+    /// coordinator's store family. `register` substitutes by id, `remove` drops a seeded one.
+    /// Unconditional, for the reason `task_providers` is.
+    pub data_drivers: kubiq_host::data::Registry,
     /// The settings container, both instances — the application overlay and the project dialog
     /// (`D180`). Seeded with the base's own 15 + 8.
     #[cfg(feature = "ui")]
@@ -315,6 +321,7 @@ impl Default for Contributions {
             mcp_servers: kubiq_host::mcp::ext::Registry::new(),
             test_adapters: kubiq_test::adapter::Registry::with_defaults(),
             discovery_sections: kubiq_host::discovery::Registry::with_defaults(),
+            data_drivers: kubiq_host::data::Registry::with_defaults(),
             #[cfg(feature = "ui")]
             settings_sections: kubiq::ext::settings::base_registry(),
             #[cfg(feature = "ui")]
@@ -574,6 +581,7 @@ pub fn run(boot: Boot) {
         boot.contributions.mcp_servers,
         boot.contributions.test_adapters,
         boot.contributions.discovery_sections,
+        boot.contributions.data_drivers,
     );
 
     // After the coordinator, so a client that attaches in the same breath has something to talk to,

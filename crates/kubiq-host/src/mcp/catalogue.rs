@@ -69,6 +69,15 @@ pub const KUBIQ_SQL_READ: &str = "kubiq-sql-read";
 /// user marked read-write only (`D202`). Not in a default set — a definition names it.
 pub const KUBIQ_SQL_WRITE: &str = "kubiq-sql-write";
 
+/// The slug of the object-store server that only reads: list, stat, read text and download, on
+/// every storage connection the user opened to agents. Not in a default set — a definition names it.
+pub const KUBIQ_STORE_READ: &str = "kubiq-store-read";
+
+/// The slug of the object-store server that also changes: the read tools plus `upload`, `delete`,
+/// `copy`, `mkdir` and `presign`, on connections the user marked read-write only, each destructive
+/// change confirmed (`D262`). Not in a default set — a definition names it.
+pub const KUBIQ_STORE_WRITE: &str = "kubiq-store-write";
+
 /// The slug of the runbook server: read and write a `*.runbook.md`, see what can run next, read
 /// run output, and *ask* the human to run a cell or judge a check — never run one (`crate::runbook`).
 /// Served to every hosted agent ([`ALWAYS_MCPS`]).
@@ -358,6 +367,67 @@ const MISSION_TASK_SCHEMA: &str = r#"{
     },
     "required": ["title"]
 }"#;
+// ── the object-store servers ──────────────────────────────────────────────────────────────────
+//
+// Both answer the reading tools. The write server adds the changes (`mcp::store::write_only`).
+// An object is `root` (bucket, container, `/`) plus `key`.
+
+const STORE_CONNECTIONS: ToolSpec = ToolSpec {
+    name: "connections",
+    description: "The storage connections you may use: name, driver, access (read or write) and whether the connection is read-only. Omit `connection` on the other tools when there is only one.",
+    schema: r#"{"type": "object", "properties": {}, "additionalProperties": false}"#,
+};
+const STORE_ROOTS: ToolSpec = ToolSpec {
+    name: "roots",
+    description: "The roots of a connection: its buckets, containers, or `/` for SFTP.",
+    schema: r#"{"type": "object", "properties": {"connection": {"type": "string"}}, "additionalProperties": false}"#,
+};
+const STORE_LIST: ToolSpec = ToolSpec {
+    name: "list",
+    description: "One page of the entries directly under `prefix` in `root`: name, key, kind (object or prefix), size and modified time. Pass the answer's `cursor` back for the next page.",
+    schema: r#"{"type": "object", "properties": {"connection": {"type": "string"}, "root": {"type": "string"}, "prefix": {"type": "string", "description": "A folder-like prefix ending in '/'. Omit for the top."}, "cursor": {"type": "string"}}, "required": ["root"], "additionalProperties": false}"#,
+};
+const STORE_STAT: ToolSpec = ToolSpec {
+    name: "stat",
+    description: "One object's facts: size, modified time, ETag, content type and the driver's other headers.",
+    schema: r#"{"type": "object", "properties": {"connection": {"type": "string"}, "root": {"type": "string"}, "key": {"type": "string"}}, "required": ["root", "key"], "additionalProperties": false}"#,
+};
+const STORE_READ_TEXT: ToolSpec = ToolSpec {
+    name: "read_text",
+    description: "A text object's whole content. Refuses a binary object (NUL bytes or not UTF-8) and one larger than `max_bytes` (at most 200000): use download for those.",
+    schema: r#"{"type": "object", "properties": {"connection": {"type": "string"}, "root": {"type": "string"}, "key": {"type": "string"}, "max_bytes": {"type": "integer", "minimum": 1, "maximum": 200000, "default": 200000}}, "required": ["root", "key"], "additionalProperties": false}"#,
+};
+const STORE_DOWNLOAD: ToolSpec = ToolSpec {
+    name: "download",
+    description: "Copy an object into the project, at `path` (relative to the project folder; it replaces a file there). A path that leaves the project is refused.",
+    schema: r#"{"type": "object", "properties": {"connection": {"type": "string"}, "root": {"type": "string"}, "key": {"type": "string"}, "path": {"type": "string"}}, "required": ["root", "key", "path"], "additionalProperties": false}"#,
+};
+const STORE_UPLOAD: ToolSpec = ToolSpec {
+    name: "upload",
+    description: "Upload the project file at `path` to `root`/`key`, replacing an object there. Waits for the user's Apply.",
+    schema: r#"{"type": "object", "properties": {"connection": {"type": "string"}, "root": {"type": "string"}, "key": {"type": "string"}, "path": {"type": "string", "description": "Relative to the project folder."}}, "required": ["root", "key", "path"], "additionalProperties": false}"#,
+};
+const STORE_DELETE: ToolSpec = ToolSpec {
+    name: "delete",
+    description: "Delete up to 100 objects of one root, in order. Waits for the user's Apply. The first failure stops the rest.",
+    schema: r#"{"type": "object", "properties": {"connection": {"type": "string"}, "root": {"type": "string"}, "keys": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 100}}, "required": ["root", "keys"], "additionalProperties": false}"#,
+};
+const STORE_COPY: ToolSpec = ToolSpec {
+    name: "copy",
+    description: "Copy `root`/`key` to `to_root`/`to_key` on the same connection (`to_root` defaults to `root`), replacing an object there. Waits for the user's Apply.",
+    schema: r#"{"type": "object", "properties": {"connection": {"type": "string"}, "root": {"type": "string"}, "key": {"type": "string"}, "to_root": {"type": "string"}, "to_key": {"type": "string"}}, "required": ["root", "key", "to_key"], "additionalProperties": false}"#,
+};
+const STORE_MKDIR: ToolSpec = ToolSpec {
+    name: "mkdir",
+    description: "Make a folder: a directory on SFTP, a folder marker on S3 or Azure Blob. Runs at once.",
+    schema: r#"{"type": "object", "properties": {"connection": {"type": "string"}, "root": {"type": "string"}, "key": {"type": "string"}}, "required": ["root", "key"], "additionalProperties": false}"#,
+};
+const STORE_PRESIGN: ToolSpec = ToolSpec {
+    name: "presign",
+    description: "A URL that downloads one object without a credential, valid for `ttl_secs` (default 3600, at most 604800). Anyone with the URL can read the object until it expires. Not every driver or credential can sign one.",
+    schema: r#"{"type": "object", "properties": {"connection": {"type": "string"}, "root": {"type": "string"}, "key": {"type": "string"}, "ttl_secs": {"type": "integer", "minimum": 1, "maximum": 604800, "default": 3600}}, "required": ["root", "key"], "additionalProperties": false}"#,
+};
+
 // ── the SQL servers ───────────────────────────────────────────────────────────────────────────
 //
 // Both servers answer the same tools bar `execute`, which only the write server has. The
@@ -411,19 +481,112 @@ const SQL_EXPORT_DBML: ToolSpec = ToolSpec {
 };
 const SQL_QUERY: ToolSpec = ToolSpec {
     name: "query",
-    description: "Run one read-only SQL statement. Results come back as TOON, a table with the column names once. At most `max_rows` rows are read (`more_rows` says there were more). A text cell longer than `max_field_size` characters is cut and ends in `[blob:<id>:<total>]`; binary cells are always `[blob:...]`. Start with a small `max_field_size` (100 to 200) and call get_blob for the one cell you need whole. Pass `panel` to also show the query and its result to the user in a named query panel.",
+    description: "Run one read-only SQL statement. Results come back as TOON, a table with the column names once. At most `max_rows` rows are read (`more_rows` says there were more). A text cell longer than `max_field_size` characters is cut and ends in `[blob:<id>:<total>]`; binary cells are always `[blob:...]`. Start with a small `max_field_size` (100 to 200) and call get_blob for the one cell you need whole. Pass `panel` to also show the query and its result to the user in a named query panel. On a Cosmos DB connection the SQL is a Cosmos DB NoSQL `SELECT` over the container `collection`; it answers documents, `max_rows` is the page size (at most 1000) and `continuation` fetches the next page.",
     schema: r#"{
         "type": "object",
         "properties": {
             "sql": {"type": "string"},
             "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
             "database": {"type": "string"},
+            "collection": {"type": "string", "description": "Cosmos DB only: the container."},
+            "continuation": {"type": "string", "description": "Cosmos DB only: the `continuation` of the previous page."},
             "max_rows": {"type": "integer", "minimum": 1, "maximum": 10000},
             "max_field_size": {"type": "integer", "minimum": 0, "maximum": 100000, "description": "Characters kept per text cell."},
             "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000},
             "panel": {"type": "string", "maxLength": 64, "description": "Show the query and result to the user in the query panel of this name."}
         },
         "required": ["sql", "max_rows", "max_field_size"]
+    }"#,
+};
+const SQL_COLLECTIONS: ToolSpec = ToolSpec {
+    name: "collections",
+    description: "A document connection (MongoDB, Cosmos DB): with no `database` (and none on the connection) its databases, else the collections or containers of one, with kind, estimated count and partition key.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string"}
+        }
+    }"#,
+};
+const SQL_FIND: ToolSpec = ToolSpec {
+    name: "find",
+    description: "MongoDB: read documents of one collection with a filter, a projection and a sort, all in extended JSON. At most `max_docs` documents come back as TOON (`more` says there were more); `skip` pages. Call sample_schema first to learn the field names.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "collection": {"type": "string"},
+            "filter": {"type": "object"},
+            "projection": {"type": "object"},
+            "sort": {"type": "object"},
+            "skip": {"type": "integer", "minimum": 0},
+            "max_docs": {"type": "integer", "minimum": 1, "maximum": 1000},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["collection", "max_docs"]
+    }"#,
+};
+const SQL_AGGREGATE: ToolSpec = ToolSpec {
+    name: "aggregate",
+    description: "MongoDB: run an aggregation pipeline (a JSON array of stages) on one collection, read-only: a pipeline with $out or $merge is refused. At most `max_docs` documents come back as TOON.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "collection": {"type": "string"},
+            "pipeline": {"type": "array", "items": {"type": "object"}},
+            "skip": {"type": "integer", "minimum": 0},
+            "max_docs": {"type": "integer", "minimum": 1, "maximum": 1000},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["collection", "pipeline", "max_docs"]
+    }"#,
+};
+const SQL_SAMPLE_SCHEMA: ToolSpec = ToolSpec {
+    name: "sample_schema",
+    description: "A document collection's shape (MongoDB, Cosmos DB): the field paths seen in a sample of `sample` documents, one level deep, with their types and in how many documents each is present. `_id` or `id` first.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "collection": {"type": "string"},
+            "sample": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["collection"]
+    }"#,
+};
+const SQL_EDIT_DOCUMENTS: ToolSpec = ToolSpec {
+    name: "edit_documents",
+    description: "Ask to insert, replace or delete documents by id in one collection of a document connection (MongoDB, Cosmos DB). Nothing runs at once: the user is asked to Apply or Reject the edits when your turn ends, so end your turn after this call. Once applied they run in order and the first failure stops the rest. Each edit is {op: insert|replace|delete, id, doc, partition}: `doc` for insert and replace, `id` (extended JSON, e.g. {\"$oid\": \"...\"}) for replace and delete, `partition` (the partition key value) on Cosmos DB.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "collection": {"type": "string"},
+            "edits": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 200,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "op": {"type": "string", "enum": ["insert", "replace", "delete"]},
+                        "id": {},
+                        "doc": {"type": "object"},
+                        "partition": {}
+                    },
+                    "required": ["op"]
+                }
+            },
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["collection", "edits"]
     }"#,
 };
 const SQL_EXECUTE: ToolSpec = ToolSpec {
@@ -2415,7 +2578,7 @@ pub const SERVERS: &[ServerSpec] = &[
     ServerSpec {
         name: KUBIQ_SQL_READ,
         title: "SQL (read)",
-        description: "Read the project's databases: the connections the user let agents use, queried read-only. Look before you write SQL (list_objects, describe_table), ask for few rows and short fields, and fetch the one cell you need whole with get_blob. A named editor lets you and the user work on a query together.",
+        description: "Read the project's databases: the connections the user let agents use, queried read-only. Look before you write SQL (list_objects, describe_table), ask for few rows and short fields, and fetch the one cell you need whole with get_blob. A named editor lets you and the user work on a query together. A document connection (MongoDB, Cosmos DB) answers collections, find, aggregate, sample_schema, and query on Cosmos DB.",
         tools: &[
             SQL_LIST_CONNECTIONS,
             SQL_LIST_OBJECTS,
@@ -2441,6 +2604,10 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_TRY_INDEX,
             SQL_EXPORT_TABLE,
             SQL_GET_BLOB,
+            SQL_COLLECTIONS,
+            SQL_FIND,
+            SQL_AGGREGATE,
+            SQL_SAMPLE_SCHEMA,
             SQL_OPEN_EDITOR,
             SQL_READ_EDITOR,
             SQL_EDIT_EDITOR,
@@ -2450,7 +2617,7 @@ pub const SERVERS: &[ServerSpec] = &[
     ServerSpec {
         name: KUBIQ_SQL_WRITE,
         title: "SQL (read and write)",
-        description: "Read and change the project's databases, on the connections the user marked read-write. Everything the read server does, plus execute, apply_changes, edit_rows, cancel_backend, terminate_backend, run_maintenance, import_table, backup_database and restore_database. Every write waits for the user: they are asked to Apply or Reject it when your turn ends, and the outcome arrives as your next message. Look before you write (list_objects, describe_table), keep statements narrow, and end your turn after asking for a write.",
+        description: "Read and change the project's databases, on the connections the user marked read-write. Everything the read server does, plus execute, apply_changes, edit_rows, edit_documents, cancel_backend, terminate_backend, run_maintenance, import_table, backup_database and restore_database. Every write waits for the user: they are asked to Apply or Reject it when your turn ends, and the outcome arrives as your next message. Look before you write (list_objects, describe_table), keep statements narrow, and end your turn after asking for a write.",
         tools: &[
             SQL_LIST_CONNECTIONS,
             SQL_LIST_OBJECTS,
@@ -2485,10 +2652,46 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_BACKUP_DATABASE,
             SQL_RESTORE_DATABASE,
             SQL_GET_BLOB,
+            SQL_COLLECTIONS,
+            SQL_FIND,
+            SQL_AGGREGATE,
+            SQL_SAMPLE_SCHEMA,
+            SQL_EDIT_DOCUMENTS,
             SQL_OPEN_EDITOR,
             SQL_READ_EDITOR,
             SQL_EDIT_EDITOR,
             SQL_RUN_EDITOR,
+        ],
+    },
+    ServerSpec {
+        name: KUBIQ_STORE_READ,
+        title: "Storage (read)",
+        description: "Read the project's object stores (S3, Azure Blob, SFTP): the storage connections the user let agents use. Find what you need with roots and list (page with `cursor`), check it with stat, read a small text object with read_text, and copy anything else into the project with download. Results are TOON (compact, YAML-like).",
+        tools: &[
+            STORE_CONNECTIONS,
+            STORE_ROOTS,
+            STORE_LIST,
+            STORE_STAT,
+            STORE_READ_TEXT,
+            STORE_DOWNLOAD,
+        ],
+    },
+    ServerSpec {
+        name: KUBIQ_STORE_WRITE,
+        title: "Storage (read and write)",
+        description: "Read and change the project's object stores, on the storage connections the user marked read-write. Everything the read server does, plus upload, delete, copy, mkdir and presign. upload, delete and copy wait for the user: they are asked to Apply or Reject the change when your turn ends, and the outcome arrives as your next message. End your turn after asking for one. A read-only connection refuses every change.",
+        tools: &[
+            STORE_CONNECTIONS,
+            STORE_ROOTS,
+            STORE_LIST,
+            STORE_STAT,
+            STORE_READ_TEXT,
+            STORE_DOWNLOAD,
+            STORE_UPLOAD,
+            STORE_DELETE,
+            STORE_COPY,
+            STORE_MKDIR,
+            STORE_PRESIGN,
         ],
     },
 ];
@@ -2683,6 +2886,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn both_sql_servers_read_documents_and_only_the_write_server_edits_them() {
+        let names = |server_name: &str| -> Vec<&'static str> {
+            server(server_name)
+                .unwrap()
+                .tools
+                .iter()
+                .map(|t| t.name)
+                .collect()
+        };
+        for name in [KUBIQ_SQL_READ, KUBIQ_SQL_WRITE] {
+            for tool in ["collections", "find", "aggregate", "sample_schema", "query"] {
+                assert!(names(name).contains(&tool), "{name}/{tool}");
+            }
+        }
+        assert!(!names(KUBIQ_SQL_READ).contains(&"edit_documents"));
+        assert!(names(KUBIQ_SQL_WRITE).contains(&"edit_documents"));
+        #[cfg(feature = "db")]
+        assert!(crate::mcp::sql::write_only("edit_documents"));
     }
 
     #[test]

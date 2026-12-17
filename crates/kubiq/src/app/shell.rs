@@ -1516,6 +1516,11 @@ impl AppState {
             if !self.run_detail_back(window, cx) {
                 self.close_db_form(cx);
             }
+        } else if self.store(cx).is_some_and(|store| store.form.is_some()) {
+            // The storage connection page is a drill-in of the Storage section, as above.
+            if !self.run_detail_back(window, cx) {
+                self.close_store_form(cx);
+            }
         } else if self.workbench.project_settings.is_some() {
             // The leave guard: a drill-in page's Back first, then the discard question.
             self.leave_project_settings(ProjectLeave::Close, window, cx);
@@ -1562,6 +1567,7 @@ impl AppState {
         self.drop_explorer_menu(cx);
         self.drop_kb_menu(cx);
         self.drop_db_menu(cx);
+        self.drop_store_menu(cx);
         self.logs.menu = None;
         cx.notify();
     }
@@ -2046,6 +2052,7 @@ impl Render for AppState {
         self.attach_arrived_files(window, cx);
         self.attach_kb_docs(window, cx);
         self.build_db_widgets(window, cx);
+        self.build_store_widgets(window, cx);
         self.settle_browser(window, cx);
         // Which document the annotation surface is pointed at follows the editor's active tab, so
         // it is settled before the buffer that document is read into.

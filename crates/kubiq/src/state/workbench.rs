@@ -77,6 +77,8 @@ impl RailMode {
     pub const KB: RailMode = RailMode(ids::RAIL_KB);
     /// The database explorer: opt-in, after the IDE in the PROJECT group.
     pub const DB: RailMode = RailMode(ids::RAIL_DB);
+    /// The object stores and file servers: opt-in, after DB in the PROJECT group.
+    pub const STORAGE: RailMode = RailMode(ids::RAIL_STORAGE);
     pub const TASKS: RailMode = RailMode(ids::RAIL_TASKS);
     /// The kitchen sink: the application's own test bench. The one mode with no project behind it
     /// at all — see [`super::sink`].
@@ -418,6 +420,8 @@ pub enum MenuId {
     /// The database explorer's right-click menu. Which row is on `DbState::menu`. Its own id for
     /// `Kb`'s reason: another explorer can be on screen and only one menu is open.
     Db,
+    /// The Storage explorer's right-click menu. Which row is on `StoreState::menu`.
+    Store,
     /// An outline row's right-click menu. Which definition is on `AppState::outline_menu`.
     OutlineRow,
     /// A SQL tab's connection or database picker. Which tab and which picker is on its

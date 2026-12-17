@@ -434,6 +434,114 @@ fn connections_round_trip_without_the_password_in_the_file_or_the_listing() {
 }
 
 #[test]
+fn a_document_job_on_a_sql_connection_is_unsupported() {
+    let rig = Rig::new();
+    let conn = rig.people();
+    let (session, request) = (DbSessionId::generate(), DbQueryId::generate());
+    rig.send(Message::DbDocQuery {
+        project_id: rig.project,
+        conn,
+        session,
+        request,
+        coll: kubiq_proto::db::CollRef::new("main", "person"),
+        query: Box::new(kubiq_proto::db::DocQuery::Find {
+            filter: serde_json::json!({}),
+            projection: None,
+            sort: None,
+        }),
+        page: kubiq_proto::db::Page::default(),
+        read_only: false,
+    });
+    let failure = rig.next(|m| match m {
+        Message::DbDocPage {
+            request: r, result, ..
+        } if r == request => Some(result.unwrap_err()),
+        _ => None,
+    });
+    assert_eq!(failure.kind, DbFailureKind::Unsupported);
+    rig.send(Message::DbTree {
+        project_id: rig.project,
+        conn,
+        node: DbNode::Collections {
+            database: "main".into(),
+        },
+    });
+    let listed = rig.next(|m| match m {
+        Message::DbTreeListing { result, .. } => Some(result),
+        _ => None,
+    });
+    assert_eq!(listed.unwrap_err().kind, DbFailureKind::Unsupported);
+}
+
+#[test]
+fn a_document_store_without_its_secret_needs_one() {
+    let mut cosmos = ConnectionConfig::new(DbKind::Cosmos);
+    cosmos.host = Some("acct.documents.azure.com".into());
+    assert!(session::needs_secret(&cosmos), "an account key is a secret");
+    cosmos.params.insert("auth".into(), "entra".into());
+    assert!(!session::needs_secret(&cosmos));
+    cosmos
+        .params
+        .insert("auth".into(), "service_principal".into());
+    assert!(session::needs_secret(&cosmos));
+    cosmos.password = Some("s".into());
+    assert!(!session::needs_secret(&cosmos));
+
+    // The emulator with a blank key: the preset fills the emulator's public key.
+    let mut emulator = ConnectionConfig::new(DbKind::Cosmos);
+    emulator.params.insert("emulator".into(), "true".into());
+    assert!(
+        !session::needs_secret(&emulator),
+        "the emulator key applies"
+    );
+    emulator
+        .params
+        .insert("auth".into(), "connection_string".into());
+    assert!(
+        session::needs_secret(&emulator),
+        "a connection string is typed"
+    );
+
+    let mut mongo = ConnectionConfig::new(DbKind::MongoDb);
+    mongo.host = Some("db.example.com".into());
+    assert!(!session::needs_secret(&mongo), "no user, no password");
+    mongo.user = Some("ada".into());
+    assert!(session::needs_secret(&mongo));
+    mongo
+        .params
+        .insert("authMechanism".into(), "MONGODB-X509".into());
+    assert!(!session::needs_secret(&mongo));
+}
+
+#[test]
+fn an_entra_cosmos_connection_asks_the_token_hook_for_cosmos() {
+    let mut cosmos = ConnectionConfig::new(DbKind::Cosmos);
+    cosmos.params.insert("auth".into(), "entra".into());
+    let id = kubiq_proto::ids::ConnectionId::generate();
+    cosmos.params.insert("connection".into(), id.to_string());
+    let asked = Arc::new(Mutex::new(None));
+    let seen = asked.clone();
+    let tokens: TokenLookup = Arc::new(move |c, resource: &str| {
+        *seen.lock().unwrap() = Some((c, resource.to_string()));
+        Ok("t".into())
+    });
+    let source = session::entra_token(Some(&tokens), &cosmos)
+        .unwrap()
+        .expect("a token source");
+    assert_eq!(source().unwrap(), "t");
+    assert_eq!(
+        *asked.lock().unwrap(),
+        Some((id, kubiq_db::conn::cosmos::AZURE_RESOURCE.to_string()))
+    );
+    cosmos.params.insert("auth".into(), "key".into());
+    assert!(
+        session::entra_token(Some(&tokens), &cosmos)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn the_tree_lists_databases_objects_and_columns() {
     let rig = Rig::new();
     let conn = rig.people();
