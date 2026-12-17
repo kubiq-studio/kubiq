@@ -348,18 +348,23 @@ fn a_picked_effort_rides_on_the_next_turn() {
         panic!("expected the pickers, got {options:?}");
     };
     let ids: Vec<_> = options.iter().map(|o| o.id.as_str()).collect();
-    assert_eq!(ids, ["model", "reasoning_effort"]);
+    assert_eq!(ids, ["model", "thinking", "mode"]);
 
     bridge
         .send(AgentInput::SetConfigOption {
-            config_id: "reasoning_effort".to_string(),
+            config_id: "thinking".to_string(),
             value: ConfigSetting::Text("high".to_string()),
         })
         .expect("pick");
-    assert!(matches!(
-        bridge.next_event().unwrap().unwrap(),
-        AgentEvent::ConfigOptionUpdate { .. }
-    ));
+    // The plan's rate-limit windows are read at the handshake and may arrive before the echo.
+    let mut echoed = bridge.next_event().unwrap().unwrap();
+    while matches!(echoed, AgentEvent::RateLimitUpdate { .. }) {
+        echoed = bridge.next_event().unwrap().unwrap();
+    }
+    assert!(
+        matches!(echoed, AgentEvent::ConfigOptionUpdate { .. }),
+        "{echoed:?}"
+    );
     bridge.send(AgentInput::prompt("go")).expect("turn/start");
 
     let written = std::fs::read_to_string(&stdin_log).unwrap();

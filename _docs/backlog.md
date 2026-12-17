@@ -270,8 +270,6 @@ change what Kubiq does (here), or where a document lives (there)?
 | G576 | The icon set has no glyph for a skipped test and none for discover. The results view uses a stand-in. | [`inbox/test-runner-proposal.md`](./inbox/test-runner-proposal.md) |
 | G577 | The discovery agent gets no news of the person's acts, and a discovery cannot resume after a restart (phase 2). | [`inbox/project-setup-proposal.md`](./inbox/project-setup-proposal.md) |
 | G578 | The discovery draft has no runnable-tools section (phase 1). The base has the test suites section only. | [`inbox/project-setup-proposal.md`](./inbox/project-setup-proposal.md) |
-| G579 | The test `mcp::catalogue::…the_browser_server_is_in_no_default_set` expects 12 tools, and the server has 14. | [`tech/transport-contract.md`](./tech/transport-contract.md) |
-| G580 | The test `feedback::tests::the_interface_sees_a_prefix_never_the_key` fails on the current tree. | [`tech/transport-contract.md`](./tech/transport-contract.md) |
 
 ## Open questions — a decision nobody has made
 

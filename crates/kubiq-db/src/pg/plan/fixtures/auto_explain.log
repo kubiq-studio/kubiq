@@ -1,0 +1,27 @@
+2026-12-12 10:42:00.123 UTC [1234] LOG:  duration: 68.307 ms  plan:
+	Query Text: SELECT c.region, count(*), sum(o.total)
+	  FROM orders o JOIN customers c ON c.id = o.customer_id
+	  WHERE c.region IN ('eu', 'us')
+	  GROUP BY c.region ORDER BY c.region
+	GroupAggregate  (cost=2441.55..2442.21 rows=2 width=48) (actual time=65.210..66.940 rows=2 loops=1)
+	  Group Key: c.region
+	  ->  Gather Merge  (cost=2441.55..2441.95 rows=4 width=48) (actual time=65.190..66.910 rows=4 loops=1)
+	        Workers Planned: 1
+	        Workers Launched: 1
+	        ->  Sort  (cost=1441.54..1441.55 rows=2 width=48) (actual time=60.120..60.130 rows=2 loops=2)
+	              Sort Key: c.region
+	              Sort Method: quicksort  Memory: 25kB
+	              Worker 0:  Sort Method: quicksort  Memory: 25kB
+	              ->  Hash Join  (cost=21.05..1441.50 rows=2 width=48) (actual time=0.480..60.050 rows=2 loops=2)
+	                    Hash Cond: (o.customer_id = c.id)
+	                    ->  Parallel Seq Scan on orders o  (cost=0.00..1215.29 rows=58829 width=12) (actual time=0.012..28.400 rows=50000 loops=2)
+	                    ->  Hash  (cost=20.90..20.90 rows=12 width=44) (actual time=0.310..0.311 rows=12 loops=2)
+	                          Buckets: 1024  Batches: 1  Memory Usage: 9kB
+	                          ->  Bitmap Heap Scan on customers c  (cost=4.20..20.90 rows=12 width=44) (actual time=0.090..0.290 rows=12 loops=2)
+	                                Recheck Cond: (region = ANY ('{eu,us}'::text[]))
+	                                ->  Bitmap Index Scan on customers_region_idx  (cost=0.00..4.19 rows=12 width=0) (actual time=0.070..0.070 rows=12 loops=2)
+	                                      Index Cond: (region = ANY ('{eu,us}'::text[]))
+2026-12-12 10:42:01.004 UTC [1234] LOG:  duration: 0.052 ms  plan:
+	Query Text: SELECT name FROM customers WHERE id = 42
+	Index Scan using customers_pkey on customers  (cost=0.28..8.29 rows=1 width=32) (actual time=0.030..0.032 rows=1 loops=1)
+	  Index Cond: (id = 42)

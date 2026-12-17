@@ -2927,7 +2927,7 @@ mod tests {
         ] {
             assert!(!set.contains(&KUBIQ_BROWSER));
         }
-        assert_eq!(server(KUBIQ_BROWSER).unwrap().tools.len(), 12);
+        assert_eq!(server(KUBIQ_BROWSER).unwrap().tools.len(), 14);
     }
 
     #[test]

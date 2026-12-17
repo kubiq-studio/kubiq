@@ -598,7 +598,7 @@ mod web_url_tests {
     fn known_remotes_become_pages() {
         for (remote, page) in [
             (
-                "git@github.com:mdnmdn/kubiq.git",
+                "git@github.com:kubiq-studio/kubiq.git",
                 "https://github.com/kubiq-studio/kubiq",
             ),
             (

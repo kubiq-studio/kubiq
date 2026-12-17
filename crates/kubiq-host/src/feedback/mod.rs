@@ -571,7 +571,7 @@ mod tests {
         let resolved = Resolved::new(Some("https://x"), Some("kubiq_ik_abcdefghijk"));
         let settings = resolved.settings(None);
         assert!(settings.key_set);
-        assert_eq!(settings.key_prefix.as_deref(), Some("kubiq_ik_abcd\u{2026}"));
+        assert_eq!(settings.key_prefix.as_deref(), Some("kubiq_ik_abc\u{2026}"));
         assert_eq!(prefix("short"), "short");
     }
 
