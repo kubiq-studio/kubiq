@@ -43,7 +43,7 @@ pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
 pub fn render(
     app: &AppState,
     key: &str,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let Some(db) = app.db(cx) else {

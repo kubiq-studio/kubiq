@@ -750,7 +750,7 @@ const SQL_LIST_SETTINGS: ToolSpec = ToolSpec {
 };
 const SQL_LIST_ACTIVITY: ToolSpec = ToolSpec {
     name: "list_activity",
-    description: "What a PostgreSQL server is doing now, as the user's Activity panel shows it: the client sessions (pid, user, application, database, state, wait, seconds in the query or state, the query, blocked_by: the pids it waits for, own: Kubiq's own session), the locks (pid, relation, lock type, mode, granted), the prepared transactions, and the cumulative counters (transactions, blocks hit and read, temp files and bytes, sampled_at). A rate is the difference of two calls over their sampled_at. Needs a connection with the PostgreSQL advanced mode on.",
+    description: "What a PostgreSQL or SQL Server instance is doing now, as the user's Activity panel shows it: the client sessions (pid, user, application, database, state, wait, seconds in the query or state, the query, blocked_by: the pids it waits for, own: Kubiq's own session), the locks (pid, relation, lock type, mode, granted), the prepared transactions, and the cumulative counters (transactions, blocks hit and read, temp files and bytes, sampled_at). A rate is the difference of two calls over their sampled_at. On SQL Server the same shape is read from the DMVs: pid is the session_id, wait is the wait_type, the counters are server-wide (transactions: batch requests, blocks hit and read: the buffer cache hit ratio, temp bytes: the tempdb space in use now), and there are no prepared transactions. Needs a connection with the PostgreSQL or SQL Server advanced mode on.",
     schema: r#"{
         "type": "object",
         "properties": {
@@ -762,7 +762,7 @@ const SQL_LIST_ACTIVITY: ToolSpec = ToolSpec {
 };
 const SQL_CANCEL_BACKEND: ToolSpec = ToolSpec {
     name: "cancel_backend",
-    description: "Ask to cancel the running query of one PostgreSQL session (pg_cancel_backend). The session stays connected. Nothing runs at once: the user is asked to Apply or Reject it when your turn ends, so end your turn after this call. The outcome arrives as your next message. Find the pid with list_activity. Needs a connection with the PostgreSQL advanced mode on.",
+    description: "Ask to cancel the running query of one PostgreSQL session (pg_cancel_backend). The session stays connected. Nothing runs at once: the user is asked to Apply or Reject it when your turn ends, so end your turn after this call. The outcome arrives as your next message. Find the pid with list_activity. SQL Server has no cancel of another session's query: use terminate_backend. Needs a connection with the PostgreSQL advanced mode on.",
     schema: r#"{
         "type": "object",
         "properties": {
@@ -775,7 +775,7 @@ const SQL_CANCEL_BACKEND: ToolSpec = ToolSpec {
 };
 const SQL_TERMINATE_BACKEND: ToolSpec = ToolSpec {
     name: "terminate_backend",
-    description: "Ask to end one PostgreSQL session (pg_terminate_backend). Its open transaction rolls back and its client loses the connection. Nothing runs at once: the user is asked to Apply or Reject it when your turn ends, so end your turn after this call. The outcome arrives as your next message. Prefer cancel_backend when only a query must stop. Needs a connection with the PostgreSQL advanced mode on.",
+    description: "Ask to end one PostgreSQL or SQL Server session (pg_terminate_backend, KILL). Its open transaction rolls back and its client loses the connection. Nothing runs at once: the user is asked to Apply or Reject it when your turn ends, so end your turn after this call. The outcome arrives as your next message. Prefer cancel_backend when only a query must stop. On SQL Server it runs KILL <pid>. Needs a connection with the PostgreSQL or SQL Server advanced mode on.",
     schema: r#"{
         "type": "object",
         "properties": {

@@ -3,6 +3,9 @@
 //!
 //! The counters are cumulative. A rate (transactions per second) is the difference of two
 //! samples, so the reader of two snapshots computes it ([`tps`]).
+//!
+//! SQL Server fills the same model from its DMVs (`driver/mssql/activity.rs` names the mapping),
+//! so one panel, one state and one message serve both engines.
 
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +30,70 @@ pub struct PgActivity {
     pub stats: PgActivityStats,
     /// Every database that accepts connections, for the database choice.
     pub databases: Vec<String>,
+    /// The heaviest cached statements, in the order the request asked ([`TopSort`]), at most
+    /// [`TOP_CAP`]. Read only when the request asks for them, and only on SQL Server.
+    #[serde(default)]
+    pub top: Vec<TopQuery>,
+}
+
+/// A round carries at most this many heavy statements.
+pub const TOP_CAP: usize = 50;
+/// A heavy statement's text is cut at this many characters, on the server.
+pub const TOP_QUERY_CUT: usize = 16_000;
+
+/// The cost the heavy statements are ordered by, the largest total first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TopSort {
+    #[default]
+    Cpu,
+    Duration,
+    Reads,
+    Executions,
+}
+
+impl TopSort {
+    pub const ALL: [TopSort; 4] = [
+        TopSort::Cpu,
+        TopSort::Duration,
+        TopSort::Reads,
+        TopSort::Executions,
+    ];
+
+    /// The choice's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            TopSort::Cpu => "Total CPU",
+            TopSort::Duration => "Total duration",
+            TopSort::Reads => "Total reads",
+            TopSort::Executions => "Executions",
+        }
+    }
+}
+
+/// One cached statement and what its runs cost since its plan was cached
+/// (`sys.dm_exec_query_stats`). The times are microseconds.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TopQuery {
+    /// The statement: the slice of its batch the plan covers, passwords redacted.
+    pub query: String,
+    /// The server cut the text at [`TOP_QUERY_CUT`] characters.
+    #[serde(default)]
+    pub query_truncated: bool,
+    pub database: Option<String>,
+    pub executions: i64,
+    pub cpu_us: i64,
+    pub duration_us: i64,
+    /// Logical reads, in pages.
+    pub reads: i64,
+    /// The last run, as the server writes it (ISO 8601).
+    pub last_run: Option<String>,
+}
+
+impl TopQuery {
+    /// `total` over the executions. `None` before the first one.
+    pub fn per_run(&self, total: i64) -> Option<f64> {
+        (self.executions > 0).then(|| total as f64 / self.executions as f64)
+    }
 }
 
 /// One client session.

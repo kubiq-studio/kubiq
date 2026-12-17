@@ -615,6 +615,7 @@ impl AppState {
             conn,
             request,
             database: Some(database),
+            top: None,
         });
         cx.notify();
     }

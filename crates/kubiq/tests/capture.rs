@@ -1935,3 +1935,142 @@ fn strips_capture() {
         }
     }
 }
+
+/// One Activity round for the capture: `n` sessions, one blocked, and counters at `at`.
+fn activity_round(n: i32, at: f64) -> Box<kubiq_db::pg::activity::PgActivity> {
+    use kubiq_db::pg::activity::{PgActivity, PgActivityStats, PgLock, PgSession};
+    let sessions = (0..n)
+        .map(|i| PgSession {
+            pid: 4100 + i,
+            user: Some(if i % 2 == 0 { "app" } else { "report" }.into()),
+            application: "swingo-api".into(),
+            database: Some("swingo".into()),
+            state: Some(if i % 3 == 0 { "active" } else { "idle" }.into()),
+            query: "SELECT o.id, o.total FROM orders o WHERE o.customer_id = $1".into(),
+            query_secs: Some(2.5 + f64::from(i)),
+            state_secs: Some(40.0 + f64::from(i)),
+            blocked_by: if i == 3 { vec![4100] } else { Vec::new() },
+            own: i == 1,
+            ..PgSession::default()
+        })
+        .collect();
+    Box::new(PgActivity {
+        sessions,
+        locks: vec![PgLock {
+            pid: 4103,
+            database: Some("swingo".into()),
+            relation: Some("orders".into()),
+            lock_type: "relation".into(),
+            mode: "RowExclusiveLock".into(),
+            granted: false,
+            ..PgLock::default()
+        }],
+        stats: PgActivityStats {
+            transactions: (at * 37.0 + (at * 1.3).sin() * 40.0) as i64,
+            blocks_hit: 9_900 + (at as i64 % 7) * 10,
+            blocks_read: 100,
+            temp_files: 2,
+            temp_bytes: 4_096 * (at as i64 % 5 + 1),
+            sampled_at: at,
+        },
+        databases: vec!["postgres".into(), "swingo".into()],
+        top: (0..8)
+            .map(|i| kubiq_db::pg::activity::TopQuery {
+                query: format!(
+                    "SELECT o.id, o.total, c.name FROM dbo.orders o JOIN dbo.customers c \
+                     ON c.id = o.customer_id WHERE o.created_at >= @p{i} ORDER BY o.total DESC"
+                ),
+                database: Some("swingo".into()),
+                executions: 1_200 / (i + 1),
+                cpu_us: 9_000_000 / (i + 1),
+                duration_us: 14_000_000 / (i + 1),
+                reads: 480_000 / (i + 1),
+                last_run: Some("2026-12-17T10:42:07.513".into()),
+                ..Default::default()
+            })
+            .collect(),
+        ..PgActivity::default()
+    })
+}
+
+/// The Activity page of an advanced connection's admin tab, seeded with rounds, at a wide, a mid
+/// and a narrow window, for PostgreSQL and SQL Server. `KUBIQ_SHOTS` names the folder.
+#[test]
+#[ignore]
+fn db_activity_capture() {
+    use kubiq_proto::db::{ConnectionConfig, DbConnection, DbKeystore, DbKind, PasswordState};
+    use kubiq_proto::ids::{DbConnId, DbQueryId};
+    for (kind, engine) in [(DbKind::Postgres, "pg"), (DbKind::MsSql, "ms")] {
+        for (w, tag) in [(1440., "wide"), (900., "mid"), (640., "narrow")] {
+            let mut fx = open_sized(w, 700.);
+            let conn = DbConnId::generate();
+            let mut config = ConnectionConfig::new(kind);
+            config.name = "main".to_string();
+            fx.send(Message::DbConnectionsListed {
+                project_id: fx.project,
+                connections: vec![DbConnection {
+                    id: conn,
+                    config,
+                    password: PasswordState::default(),
+                    agent: Default::default(),
+                    ssh: None,
+                    advanced: true,
+                }],
+                keystore: DbKeystore::Ready,
+            });
+            fx.mode(RailMode::DB);
+            let state = fx.state.clone();
+            state.update(&mut fx.cx, |s, cx| s.open_db_activity(conn, cx));
+            fx.cx.run_until_parked();
+            fx.shot(&format!("db-activity-{engine}-{tag}-open"));
+            let key = kubiq::state::db::db_activity_key(conn);
+            for round in 0..12 {
+                state.update(&mut fx.cx, |s, cx| {
+                    let tab = s
+                        .db_mut(cx)
+                        .and_then(|db| db.activity_tab_mut(&key))
+                        .expect("the Activity page");
+                    let request = DbQueryId::generate();
+                    tab.asked(request, std::time::Instant::now());
+                    tab.accept(
+                        request,
+                        Ok(activity_round(6, 1_000.0 + f64::from(round) * 2.0)),
+                    );
+                    tab.paused = true;
+                    cx.notify();
+                });
+            }
+            fx.cx.run_until_parked();
+            fx.shot(&format!("db-activity-{engine}-{tag}"));
+            if kind == DbKind::MsSql && tag != "mid" {
+                state.update(&mut fx.cx, |s, cx| {
+                    let tab = s
+                        .db_mut(cx)
+                        .and_then(|db| db.activity_tab_mut(&key))
+                        .expect("the Activity page");
+                    tab.view = kubiq::state::db::activity::ActivityView::Top;
+                    cx.notify();
+                });
+                fx.cx.run_until_parked();
+                fx.shot(&format!("db-activity-{engine}-{tag}-top"));
+                let round = activity_round(6, 1.0);
+                let q = round.top[0].clone();
+                fx.cx.update(|cx| {
+                    kubiq::ui::cells::zoom::open_text(
+                        cx,
+                        "Statement 1".into(),
+                        format!("{} runs \u{b7} avg CPU 7.50 ms", q.executions),
+                        q.query
+                            .replace(" ON ", "\n  ON ")
+                            .replace(" WHERE", "\nWHERE"),
+                        Some("sql"),
+                    )
+                });
+                fx.cx.run_until_parked();
+                fx.shot(&format!("db-activity-{engine}-{tag}-query"));
+                fx.cx.update(kubiq::ui::cells::zoom::close);
+                fx.cx.run_until_parked();
+            }
+        }
+    }
+}

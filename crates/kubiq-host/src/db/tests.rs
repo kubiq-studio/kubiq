@@ -684,18 +684,19 @@ fn a_batch_runs_only_on_its_own_engine() {
 #[test]
 fn a_postgres_only_feature_is_refused_on_sql_server_by_name() {
     use kubiq_proto::db::AdminFeature;
-    let refused = jobs::serves(DbKind::MsSql, AdminFeature::Activity).unwrap_err();
+    let refused = jobs::serves(DbKind::MsSql, AdminFeature::Settings).unwrap_err();
     assert_eq!(refused.kind, DbFailureKind::Unsupported);
     assert!(
         refused.message.contains("SQL Server"),
         "{}",
         refused.message
     );
-    assert!(refused.message.contains("Activity"), "{}", refused.message);
+    assert!(refused.message.contains("Settings"), "{}", refused.message);
     for feature in [
         AdminFeature::TableProps,
         AdminFeature::Principals,
         AdminFeature::Apply,
+        AdminFeature::Activity,
     ] {
         assert!(jobs::serves(DbKind::MsSql, feature).is_ok());
     }
@@ -802,6 +803,7 @@ fn activity_and_signals_are_refused_off_postgres_advanced() {
         conn,
         request,
         database: None,
+        top: None,
     });
     let (asked, result) = rig.next(|m| match m {
         Message::DbActivityResult {
@@ -1929,6 +1931,7 @@ fn postgres_advanced_mode_end_to_end() {
         conn,
         request: DbQueryId::generate(),
         database: Some(db.into()),
+        top: None,
     });
     let activity = rig
         .next(|m| match m {

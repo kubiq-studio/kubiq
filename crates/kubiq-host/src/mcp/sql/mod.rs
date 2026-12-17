@@ -1592,6 +1592,13 @@ fn signal_backend(
         "cancel_backend"
     };
     let conn = advanced(true, who, args, reach, tool, AdminFeature::Activity)?;
+    let ms = conn.kind == DbKind::MsSql;
+    if ms && !terminate {
+        return Err(
+            "SQL Server cannot cancel the query of another session; terminate_backend runs KILL"
+                .to_string(),
+        );
+    }
     let activity = reach
         .db
         .activity(who.key, who.project, &who.path, conn.id, None, timeout)
@@ -1620,7 +1627,11 @@ fn signal_backend(
             },
             conn,
             database: None,
-            preview: vec![kubiq_db::pg::activity::signal_sql(pid, terminate)],
+            preview: vec![if ms {
+                format!("KILL {pid}")
+            } else {
+                kubiq_db::pg::activity::signal_sql(pid, terminate)
+            }],
             write: Write::Signal {
                 pid,
                 terminate,
@@ -2363,15 +2374,16 @@ mod tests {
             extensions: kind == DbKind::Postgres,
         };
         let ms = conn(DbKind::MsSql);
-        let refusal = refuse_engine("list_activity", AdminFeature::Activity, &ms).unwrap_err();
-        assert!(refusal.contains("list_activity"), "{refusal}");
+        let refusal = refuse_engine("list_settings", AdminFeature::Settings, &ms).unwrap_err();
+        assert!(refusal.contains("list_settings"), "{refusal}");
         assert!(refusal.contains("PostgreSQL connections only"), "{refusal}");
         assert!(refusal.contains("'main' is mssql"), "{refusal}");
         assert!(refuse_engine("list_roles", AdminFeature::Principals, &ms).is_ok());
         assert!(refuse_engine("apply_changes", AdminFeature::Apply, &ms).is_ok());
         assert!(refuse_engine("table_properties", AdminFeature::TableProps, &ms).is_ok());
+        assert!(refuse_engine("list_activity", AdminFeature::Activity, &ms).is_ok());
         let pg = conn(DbKind::Postgres);
-        assert!(refuse_engine("list_activity", AdminFeature::Activity, &pg).is_ok());
+        assert!(refuse_engine("list_settings", AdminFeature::Settings, &pg).is_ok());
     }
 
     fn columns() -> Vec<kubiq_db::ColumnMeta> {

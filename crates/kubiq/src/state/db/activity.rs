@@ -1,6 +1,11 @@
-//! The Activity panel of an advanced PostgreSQL connection: the last round the host read
-//! (`DbActivity`), the counters' history for the sparklines, the toolbar's choices, the selected
-//! session and the Cancel or Terminate question.
+//! The Activity panel of an advanced PostgreSQL or SQL Server connection: the last round the host
+//! read (`DbActivity`), the counters' history for the sparklines, the toolbar's choices, the
+//! selected session and the Cancel or Terminate question.
+//!
+//! **Both engines share one model** (`PgActivity`). [`DbActivityTab::engine`] says which one
+//! filled it: SQL Server has no Prepared list and no Cancel (its one signal, `KILL`, ends the
+//! session), and has a Top queries list. A round reads the heaviest statements only while that
+//! list is on screen ([`DbActivityTab::wants_top`]).
 //!
 //! **One panel per connection**, keyed `dbactivity:<conn>`. **The panel polls only while it is
 //! drawn and not paused.** The render marks the panel drawn ([`DbActivityTab::mark_drawn`]); a
@@ -18,8 +23,10 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use kubiq_db::pg::activity::{self, PgActivity, PgActivityStats, PgLock, PgPrepared, PgSession};
-use kubiq_proto::db::DbFailure;
+use kubiq_db::pg::activity::{
+    self, PgActivity, PgActivityStats, PgLock, PgPrepared, PgSession, TopQuery, TopSort,
+};
+use kubiq_proto::db::{DbFailure, DbKind};
 use kubiq_proto::ids::{DbConnId, DbQueryId};
 
 use super::table::describe_failure;
@@ -47,21 +54,34 @@ pub fn db_activity_from_key(key: &str) -> Option<DbConnId> {
     key.strip_prefix(ACTIVITY_PREFIX)?.parse::<DbConnId>().ok()
 }
 
-/// The three lists under the stat tiles.
+/// The lists under the stat tiles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ActivityView {
     #[default]
     Sessions,
     Locks,
     Prepared,
+    /// The heaviest cached statements: SQL Server only.
+    Top,
 }
 
 impl ActivityView {
-    pub const ALL: [ActivityView; 3] = [
-        ActivityView::Sessions,
-        ActivityView::Locks,
-        ActivityView::Prepared,
-    ];
+    /// The lists an engine shows: PostgreSQL has prepared transactions, SQL Server the heaviest
+    /// statements.
+    pub fn of(engine: DbKind) -> &'static [ActivityView] {
+        match engine {
+            DbKind::MsSql => &[
+                ActivityView::Sessions,
+                ActivityView::Locks,
+                ActivityView::Top,
+            ],
+            _ => &[
+                ActivityView::Sessions,
+                ActivityView::Locks,
+                ActivityView::Prepared,
+            ],
+        }
+    }
 }
 
 /// The toolbar's open choice list.
@@ -69,6 +89,8 @@ impl ActivityView {
 pub enum ActivityMenu {
     Database,
     Interval,
+    /// The order of the Top queries list.
+    Sort,
 }
 
 /// One round, as the sparklines draw it.
@@ -124,6 +146,8 @@ impl SessionText {
 pub struct DbActivityTab {
     pub key: String,
     pub conn: DbConnId,
+    /// The engine of the connection: PostgreSQL unless the state was made for SQL Server.
+    pub engine: DbKind,
     /// The `DbActivity` whose reply is still wanted.
     pub request: Option<DbQueryId>,
     /// When the last `DbActivity` went.
@@ -144,6 +168,8 @@ pub struct DbActivityTab {
     /// Matched, lowercase, against the pid, the user, the application, the database and the query.
     pub filter: String,
     pub view: ActivityView,
+    /// The order of the Top queries list.
+    pub top_sort: TopSort,
     /// Seconds between rounds, one of [`INTERVALS`].
     pub interval: u64,
     pub paused: bool,
@@ -165,6 +191,7 @@ impl DbActivityTab {
         Self {
             key: db_activity_key(conn),
             conn,
+            engine: DbKind::Postgres,
             request: None,
             asked_at: None,
             activity: None,
@@ -176,6 +203,7 @@ impl DbActivityTab {
             hide_idle: false,
             filter: String::new(),
             view: ActivityView::Sessions,
+            top_sort: TopSort::Cpu,
             interval: INTERVALS[1],
             paused: false,
             selected: None,
@@ -327,6 +355,41 @@ impl DbActivityTab {
         self.activity.as_ref().map_or(&[], |a| &a.prepared)
     }
 
+    /// The order a round asks the heaviest statements in: only while their list is on screen.
+    pub fn wants_top(&self) -> Option<TopSort> {
+        (self.view == ActivityView::Top).then_some(self.top_sort)
+    }
+
+    /// Order the heaviest statements by `sort`. The reply to a request in the old order is not
+    /// taken, and the poll asks again at once.
+    pub fn set_top_sort(&mut self, sort: TopSort) {
+        if self.top_sort == sort {
+            return;
+        }
+        self.top_sort = sort;
+        self.request = None;
+        self.asked_at = None;
+        self.drawn.set(true);
+    }
+
+    /// The heaviest statements the list shows, after the filter (matched against the text and
+    /// the database).
+    pub fn visible_top(&self) -> Vec<&TopQuery> {
+        let needle = self.filter.trim().to_lowercase();
+        self.activity
+            .as_ref()
+            .map_or(&[][..], |a| &a.top)
+            .iter()
+            .filter(|q| {
+                needle.is_empty()
+                    || q.query.to_lowercase().contains(&needle)
+                    || q.database
+                        .as_deref()
+                        .is_some_and(|d| d.to_lowercase().contains(&needle))
+            })
+            .collect()
+    }
+
     pub fn session(&self, pid: i32) -> Option<&PgSession> {
         self.sessions().iter().find(|s| s.pid == pid)
     }
@@ -345,8 +408,25 @@ impl DbActivityTab {
         self.history.iter().rev().find_map(|s| s.tps)
     }
 
-    /// Ask before signalling `pid`. `false` when the session is not listed or is Kubiq's own.
+    /// Whether the engine can cancel a session's query and keep the session: PostgreSQL only.
+    pub fn can_cancel(&self) -> bool {
+        self.engine != DbKind::MsSql
+    }
+
+    /// The engine's name, as a prompt or a question writes it.
+    pub fn engine_name(&self) -> &'static str {
+        match self.engine {
+            DbKind::MsSql => "SQL Server",
+            _ => "PostgreSQL",
+        }
+    }
+
+    /// Ask before signalling `pid`. `false` when the session is not listed or is Kubiq's own, or
+    /// for a cancel the engine cannot do.
     pub fn ask_signal(&mut self, pid: i32, terminate: bool) -> bool {
+        if !terminate && !self.can_cancel() {
+            return false;
+        }
         let Some(s) = self.session(pid).filter(|s| !s.own) else {
             return false;
         };
@@ -438,7 +518,8 @@ impl DbActivityTab {
     pub fn agent_prompt(&self, connection: &str) -> Option<String> {
         let s = self.selected_session()?;
         let mut text = format!(
-            "On the PostgreSQL connection '{connection}', look at session {}: {}.\n\nIts query:\n```sql\n{}\n```\n",
+            "On the {} connection '{connection}', look at session {}: {}.\n\nIts query:\n```sql\n{}\n```\n",
+            self.engine_name(),
             s.pid,
             self.summary(s),
             s.query
@@ -482,6 +563,15 @@ pub fn bytes(n: i64) -> String {
         n if n < 1024.0 * 1024.0 => format!("{:.1} kB", n / 1024.0),
         n if n < 1024.0 * 1024.0 * 1024.0 => format!("{:.1} MB", n / (1024.0 * 1024.0)),
         n => format!("{:.1} GB", n / (1024.0 * 1024.0 * 1024.0)),
+    }
+}
+
+/// A count: `840`, `12.3k`, `4.5M`.
+pub fn count(n: f64) -> String {
+    match n.max(0.0) {
+        n if n < 1000.0 => format!("{n:.0}"),
+        n if n < 1_000_000.0 => format!("{:.1}k", n / 1000.0),
+        n => format!("{:.1}M", n / 1_000_000.0),
     }
 }
 
@@ -731,5 +821,50 @@ mod tests {
         assert_eq!(bytes(4096), "4.0 kB");
         assert_eq!(rate(1234.0), "1.2k");
         assert_eq!(rate(84.4), "84");
+        assert_eq!(count(840.0), "840");
+        assert_eq!(count(12_345.0), "12.3k");
+        assert_eq!(count(4_500_000.0), "4.5M");
+    }
+
+    #[test]
+    fn the_top_list_is_read_only_while_it_shows_and_a_new_order_asks_again() {
+        let mut tab = DbActivityTab::new(DbConnId::generate());
+        tab.engine = DbKind::MsSql;
+        assert_eq!(tab.wants_top(), None);
+        tab.view = ActivityView::Top;
+        assert_eq!(tab.wants_top(), Some(TopSort::Cpu));
+        assert!(ActivityView::of(DbKind::MsSql).contains(&ActivityView::Top));
+        assert!(!ActivityView::of(DbKind::Postgres).contains(&ActivityView::Top));
+        let request = DbQueryId::generate();
+        tab.asked(request, Instant::now());
+        tab.set_top_sort(TopSort::Reads);
+        assert_eq!(tab.wants_top(), Some(TopSort::Reads));
+        assert!(tab.request.is_none() && tab.due(Instant::now()));
+        let round = Box::new(PgActivity {
+            top: vec![
+                TopQuery {
+                    query: "SELECT * FROM orders".into(),
+                    database: Some("shop".into()),
+                    ..TopQuery::default()
+                },
+                TopQuery {
+                    query: "UPDATE stock SET n = 0".into(),
+                    database: Some("ware".into()),
+                    ..TopQuery::default()
+                },
+            ],
+            ..PgActivity::default()
+        });
+        assert!(
+            !tab.accept(request, Ok(round.clone())),
+            "the old order is not taken"
+        );
+        let request = DbQueryId::generate();
+        tab.asked(request, Instant::now());
+        assert!(tab.accept(request, Ok(round)));
+        assert_eq!(tab.visible_top().len(), 2);
+        tab.filter = "WARE".into();
+        assert_eq!(tab.visible_top()[0].query, "UPDATE stock SET n = 0");
+        assert!(!tab.ask_signal(1, false), "SQL Server has no cancel");
     }
 }

@@ -2875,18 +2875,23 @@ pub enum Message {
         conn: DbConnId,
         request: DbQueryId,
     },
-    /// One round of the Activity panel of an advanced PostgreSQL connection, on the window's
-    /// tree session: sessions, locks, prepared transactions and counters. `database` `None` reads
-    /// every database. The panel asks again on its own timer. Answered with
+    /// One round of the Activity panel of an advanced PostgreSQL or SQL Server connection, on the
+    /// window's tree session: sessions, locks, prepared transactions and counters. SQL Server
+    /// fills the same [`PgActivity`] from its DMVs, with no prepared transaction. `database`
+    /// `None` reads every database. `top` asks SQL Server for its heaviest cached statements too,
+    /// in that order (`PgActivity::top`). The panel asks again on its own timer. Answered with
     /// [`Message::DbActivityResult`].
     DbActivity {
         project_id: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
         database: Option<String>,
+        #[serde(default)]
+        top: Option<crate::db::TopSort>,
     },
     /// Cancel the running query of backend `pid` (`terminate` false), or end its session
-    /// (`pg_terminate_backend`). Advanced PostgreSQL connections that are not read-only. Only a
+    /// (`pg_terminate_backend`, `KILL` on SQL Server, which refuses a cancel). Advanced
+    /// PostgreSQL and SQL Server connections that are not read-only. Only a
     /// client backend other than the asking session is signalled, and, when `backend_start` is
     /// given (`PgSession::backend_start`), only while the pid still names that session, and, when
     /// `database` is given, only while it is connected to that database. Answered with

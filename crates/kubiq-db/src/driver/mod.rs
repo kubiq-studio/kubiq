@@ -304,10 +304,14 @@ pub trait Connection: Send {
 
     /// One round of the Activity panel ([`crate::pg::activity::PgActivity`]): sessions, locks,
     /// prepared transactions and counters, narrowed to `database` when given. Catalog queries
-    /// only, unlogged. Only PostgreSQL has it; every other engine answers `Ok(None)`.
+    /// only, unlogged. PostgreSQL and SQL Server have it (SQL Server fills the same model from
+    /// its DMVs). With `top`, SQL Server also reads its heaviest cached statements in that order
+    /// ([`crate::pg::activity::PgActivity::top`]); PostgreSQL ignores it. Every other engine
+    /// answers `Ok(None)`.
     fn activity(
         &mut self,
         _database: Option<&str>,
+        _top: Option<crate::pg::activity::TopSort>,
     ) -> Result<Option<crate::pg::activity::PgActivity>> {
         Ok(None)
     }
@@ -317,8 +321,9 @@ pub trait Connection: Send {
     /// backend that reads the activity, when it is another connection), started at
     /// `backend_start` when given, and connected to `database` when given
     /// ([`crate::pg::activity::guarded_signal_sql`]); any other target is a
-    /// [`crate::DbError::Query`] naming why. Answers whether the server sent the signal. Only
-    /// PostgreSQL has it; every other engine answers `Ok(None)`.
+    /// [`crate::DbError::Query`] naming why. Answers whether the server sent the signal.
+    /// PostgreSQL has both signals. SQL Server has `terminate` only (`KILL`), and refuses a cancel.
+    /// Every other engine answers `Ok(None)`.
     fn signal_backend(
         &mut self,
         _pid: i32,

@@ -1316,7 +1316,7 @@ fn activity_reads_and_the_signal_is_guarded() {
 
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let act = loop {
-        let act = c.activity(Some(db)).unwrap().unwrap();
+        let act = c.activity(Some(db), None).unwrap().unwrap();
         if act.sessions.iter().any(|s| !s.blocked_by.is_empty())
             || std::time::Instant::now() > deadline
         {
@@ -1373,7 +1373,7 @@ fn activity_reads_and_the_signal_is_guarded() {
                 .any(|l| l.pid == 0 && l.prepared.as_deref() == Some("kubiq_live_gid"))
         );
     }
-    let everything = c.activity(None).unwrap().unwrap();
+    let everything = c.activity(None, None).unwrap().unwrap();
     assert!(everything.sessions.len() >= act.sessions.len());
 
     // the guard: not this session, not a pid whose backend_start moved on

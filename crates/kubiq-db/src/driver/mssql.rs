@@ -23,7 +23,11 @@
 //!   [`Connection`] (proposal §6.2): [`MsSql::server`], [`MsSql::table_props`] (`props.rs`),
 //!   [`MsSql::principals`] (`principals.rs`) and [`MsSql::run_batch`]. A caller holding a
 //!   `Box<dyn Connection>` reaches them through [`Connection::as_mssql`].
+//! - The Activity panel is the exception: [`Connection::activity`] and
+//!   [`Connection::signal_backend`] read the DMVs and run `KILL` (`activity.rs`), into the model
+//!   PostgreSQL fills.
 
+mod activity;
 mod principals;
 mod props;
 
@@ -620,6 +624,38 @@ impl Connection for MsSql {
                 .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
                 .collect())
         })
+    }
+
+    fn activity(
+        &mut self,
+        database: Option<&str>,
+        top: Option<crate::pg::activity::TopSort>,
+    ) -> Result<Option<crate::pg::activity::PgActivity>> {
+        activity::read(database, top, |sql| self.text_rows(sql)).map(Some)
+    }
+
+    /// SQL Server has one signal, `KILL`: it ends the session. A cancel of the running query
+    /// alone has no statement, and is refused.
+    fn signal_backend(
+        &mut self,
+        pid: i32,
+        terminate: bool,
+        backend_start: Option<&str>,
+        reader: Option<i32>,
+        database: Option<&str>,
+    ) -> Result<Option<bool>> {
+        if !terminate {
+            return Err(DbError::Query(
+                "SQL Server cannot cancel the query of another session: KILL ends the session"
+                    .into(),
+            ));
+        }
+        let sql = activity::kill_sql(pid, backend_start, reader, database);
+        let started = Instant::now();
+        let result = self.text_rows(&sql).and_then(|rows| {
+            activity::kill_outcome(pid, rows.first().map(Vec::as_slice)).map_err(DbError::Query)
+        });
+        log_statement(DbKind::MsSql, "signal", &sql, false, started, result).map(Some)
     }
 }
 

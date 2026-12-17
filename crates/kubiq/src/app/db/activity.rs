@@ -1,5 +1,6 @@
-//! The Activity panel's handlers (PostgreSQL advanced mode): opening it, the poll, the rounds
-//! arriving, the toolbar, the selection, Cancel and Terminate, and Ask agent.
+//! The Activity panel's handlers (PostgreSQL and SQL Server advanced mode): opening it, the poll,
+//! the rounds arriving, the toolbar, the selection, Cancel and Terminate, the order of the Top
+//! queries list, the query's read-only view, and Ask agent.
 //!
 //! **The poll is the panel's own.** Each panel starts one loop when its widgets are built. The
 //! loop ticks every [`TICK`] and sends `DbActivity` only when [`DbActivityTab::due`] says so: the
@@ -17,7 +18,7 @@ use crate::state::settings::Status;
 use crate::ui::db::activity::ActivityWidgets;
 use gpui::{App, Window};
 use gpui_component::input::{InputEvent, InputState};
-use kubiq_db::pg::activity::PgActivity;
+use kubiq_db::pg::activity::{PgActivity, TopSort};
 use kubiq_proto::db::DbConnState;
 
 /// How often the poll loop looks at its panel.
@@ -55,13 +56,14 @@ impl AppState {
             return true;
         }
         let request = DbQueryId::generate();
-        let (conn, database) = (tab.conn, tab.database.clone());
+        let (conn, database, top) = (tab.conn, tab.database.clone(), tab.wants_top());
         tab.asked(request, now);
         self.bus.send(Message::DbActivity {
             project_id: project,
             conn,
             request,
             database,
+            top,
         });
         cx.notify();
         true
@@ -187,10 +189,43 @@ impl AppState {
         view: ActivityView,
         cx: &mut Context<Self>,
     ) {
-        if let Some(tab) = self.db_activity_mut(key, cx) {
-            tab.view = view;
-            cx.notify();
+        let Some(tab) = self.db_activity_mut(key, cx) else {
+            return;
+        };
+        tab.view = view;
+        cx.notify();
+        // The Top queries list is read only while it shows: read it now.
+        if view == ActivityView::Top {
+            self.db_activity_refresh(key, cx);
         }
+    }
+
+    /// The order of the Top queries list, by its index in [`TopSort::ALL`].
+    pub(crate) fn db_activity_pick_sort(
+        &mut self,
+        key: &str,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.db_activity_mut(key, cx) else {
+            return;
+        };
+        tab.menu = None;
+        tab.set_top_sort(TopSort::ALL.get(index).copied().unwrap_or_default());
+        self.db_activity_refresh(key, cx);
+    }
+
+    /// Show a query whole, read-only, in the zoom dialog (`ui::cells::zoom`): selectable, Copy all
+    /// in the header, Esc, × and an outside click close it.
+    pub(crate) fn db_activity_show_query(
+        &mut self,
+        title: String,
+        facts: String,
+        query: String,
+        cx: &mut Context<Self>,
+    ) {
+        crate::ui::cells::zoom::open_text(cx, title, facts, query, Some("sql"));
+        cx.notify();
     }
 
     pub(crate) fn db_activity_toggle_idle(&mut self, key: &str, cx: &mut Context<Self>) {

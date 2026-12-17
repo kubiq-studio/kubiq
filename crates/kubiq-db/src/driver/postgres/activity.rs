@@ -120,6 +120,7 @@ pub fn read(
         prepared,
         stats,
         databases,
+        top: Vec::new(),
     })
 }
 

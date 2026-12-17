@@ -353,13 +353,18 @@ impl Db {
                 conn,
                 request,
                 database,
+                top,
             } => self.inner.submit(
                 &ctx,
                 Key::Meta(ctx.client, conn),
                 project_id,
                 conn,
                 None,
-                Job::Activity { request, database },
+                Job::Activity {
+                    request,
+                    database,
+                    top,
+                },
             ),
             Message::DbSignalBackend {
                 project_id,
