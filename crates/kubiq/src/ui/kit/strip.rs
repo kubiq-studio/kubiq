@@ -50,6 +50,9 @@ pub type ClickAction = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// How a strip decorates one element it builds itself — a `ui_id` mark, a live dot.
 type Decorate = Box<dyn FnOnce(Stateful<Div>) -> Stateful<Div>>;
 
+/// What opens the More panel at a point, in window coordinates.
+type OpenAt = Rc<dyn Fn((f32, f32), &mut Window, &mut App)>;
+
 /// The width of the strip's own More button when it is a square.
 const MORE_SQUARE: f32 = 30.0;
 /// The width of a rule: 1px and a 4px margin each side.
@@ -282,7 +285,8 @@ struct SplitMenu {
 enum Kind {
     Button {
         id: ElementId,
-        icon: Icon,
+        /// Boxed: an icon is large, and the enum would carry its size in every variant.
+        icon: Box<Icon>,
         tip: SharedString,
         label: Option<SharedString>,
         active: bool,
@@ -334,7 +338,7 @@ impl StripItem {
             pinned: false,
             kind: Kind::Button {
                 id: id.into(),
-                icon: icon.into(),
+                icon: Box::new(icon.into()),
                 tip: tip.into(),
                 label: None,
                 active,
@@ -590,7 +594,7 @@ fn measure(report: impl Fn(Bounds<Pixels>, &mut Window) + 'static) -> impl IntoE
 /// Who owns the panel's open state, when the caller does.
 struct Owner {
     at: Option<(f32, f32)>,
-    on_open: Rc<dyn Fn((f32, f32), &mut Window, &mut App)>,
+    on_open: OpenAt,
     on_dismiss: Action,
 }
 
@@ -609,7 +613,7 @@ pub struct ToolStrip {
     shrink: f32,
     tail: Vec<StripRow>,
     owner: Option<Owner>,
-    decorate: Option<Box<dyn FnOnce(Stateful<Div>) -> Stateful<Div>>>,
+    decorate: Option<Decorate>,
     decorate_more: Option<Decorate>,
 }
 
@@ -755,24 +759,23 @@ impl RenderOnce for ToolStrip {
                 state.borrow().open
             }
         };
-        let (on_open, on_dismiss): (Rc<dyn Fn((f32, f32), &mut Window, &mut App)>, Action) =
-            match self.owner {
-                Some(owner) => (owner.on_open, owner.on_dismiss),
-                None => {
-                    let opener = state.clone();
-                    let closer = state.clone();
-                    (
-                        Rc::new(move |at, window: &mut Window, _: &mut App| {
-                            opener.borrow_mut().open = Some(at);
-                            window.refresh();
-                        }),
-                        Rc::new(move |window: &mut Window, _: &mut App| {
-                            closer.borrow_mut().open = None;
-                            window.refresh();
-                        }),
-                    )
-                }
-            };
+        let (on_open, on_dismiss): (OpenAt, Action) = match self.owner {
+            Some(owner) => (owner.on_open, owner.on_dismiss),
+            None => {
+                let opener = state.clone();
+                let closer = state.clone();
+                (
+                    Rc::new(move |at, window: &mut Window, _: &mut App| {
+                        opener.borrow_mut().open = Some(at);
+                        window.refresh();
+                    }),
+                    Rc::new(move |window: &mut Window, _: &mut App| {
+                        closer.borrow_mut().open = None;
+                        window.refresh();
+                    }),
+                )
+            }
+        };
 
         // Every control is built once: on the strip, or in the panel.
         let mut shown: Vec<AnyElement> = Vec::new();
@@ -1014,9 +1017,9 @@ fn strip_element(item: StripItem, flush: bool, state: &Shared) -> AnyElement {
             ..
         } => {
             let mut button = if enabled {
-                icon_button(id, icon, tip, active, move |e, w, cx| on_click(e, w, cx))
+                icon_button(id, *icon, tip, active, move |e, w, cx| on_click(e, w, cx))
             } else {
-                icon_button_if(id, icon, tip, false, move |e, w, cx| on_click(e, w, cx))
+                icon_button_if(id, *icon, tip, false, move |e, w, cx| on_click(e, w, cx))
             };
             if flush {
                 button = button.h_full();
@@ -1086,7 +1089,7 @@ fn panel_element(
         } => {
             let label = label.unwrap_or(tip);
             let mut row = StripRow::new(label.clone())
-                .icon(icon)
+                .icon(*icon)
                 .active(active)
                 .enabled(enabled)
                 .action(on_click);

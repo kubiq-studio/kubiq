@@ -23,7 +23,9 @@
 //! [`SUPPORTED`] is `false`, nothing here is compiled, and `app/web_panel.rs` keeps the external
 //! browser that phase 5 shipped.
 
-use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window, canvas, div, px};
+use gpui::{AnyElement, App, IntoElement, Window, div};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use gpui::{ParentElement, Styled, canvas, px};
 
 /// Whether this build can host a webview inside the window at all. The one thing the rest of the
 /// interface asks before offering to edit in place.
