@@ -94,10 +94,15 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
     }
 }
 
-/// One store file's text.
-pub fn read(data: &ProjectData, path: &str) -> Result<String, String> {
+/// One store file's text. `None` when the file does not exist: it was deleted or renamed outside
+/// Kubiq, and the caller treats it as deleted.
+pub fn read(data: &ProjectData, path: &str) -> Result<Option<String>, String> {
     let file = checked(data, path)?;
-    std::fs::read_to_string(&file).map_err(|e| format!("Query file not read: {e}"))
+    match std::fs::read_to_string(&file) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Query file not read: {e}")),
+    }
 }
 
 /// A free top-level store path for a new query named after `stem`: `stem.sql`, else
@@ -283,9 +288,14 @@ mod tests {
             Ok("top.sql")
         );
         assert_eq!(list(&data), vec!["top.sql"]);
-        assert_eq!(read(&data, "top.sql").as_deref(), Ok("select 1;"));
+        assert_eq!(read(&data, "top.sql"), Ok(Some("select 1;".into())));
         write(&data, "top.sql", "select 3;").expect("saved");
-        assert_eq!(read(&data, "top.sql").as_deref(), Ok("select 3;"));
+        assert_eq!(read(&data, "top.sql"), Ok(Some("select 3;".into())));
+        assert_eq!(
+            read(&data, "gone.sql"),
+            Ok(None),
+            "a missing file reads as gone"
+        );
         assert!(
             write(&data, "gone.sql", "lost").is_err(),
             "a save never creates a file"
@@ -314,8 +324,8 @@ mod tests {
             "a name taken in another letter case is taken"
         );
         assert_eq!(
-            read(&data, "main.sql").as_deref(),
-            Ok("a"),
+            read(&data, "main.sql"),
+            Ok(Some("a".into())),
             "never overwritten"
         );
         let all = cache(&data);
