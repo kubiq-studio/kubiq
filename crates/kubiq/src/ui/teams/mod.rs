@@ -50,7 +50,9 @@ use crate::state::teams::{Algo, TeamsSpan, ZOOM_STEP};
 use crate::state::{MenuId, TeamsCreateStage, TeamsSelection};
 use crate::theme;
 use crate::theme::{Family, Role};
-use crate::ui::kit::{self, MultiPicker, Picker, check_box, icon_button, section_label, stepper};
+use crate::ui::kit::{
+    self, MultiPicker, Picker, StripItem, ToolStrip, check_box, section_label, stepper,
+};
 use crate::ui::project_face::project_face;
 use crate::ui::work::bucket_colour;
 use crate::ui::{handler, indexed};
@@ -225,6 +227,109 @@ fn toolbar(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
             }
         }));
 
+    // Two strips: the filters at the left, the actions and the view controls at the right. Each
+    // moves what it has no room for into its own More panel, so on a narrow screen the two never
+    // run into each other. A label and its picker are one unit, and move together.
+    let filters = ToolStrip::new("teams-filters")
+        .gap(8.)
+        .item(StripItem::element(
+            "teams-sessions",
+            150.,
+            labelled(
+                if spanning { "Projects" } else { "Session" },
+                sessions_picker,
+            ),
+        ))
+        .item(StripItem::gap(12.))
+        .item(StripItem::element(
+            "teams-buckets",
+            150.,
+            labelled("States", states),
+        ))
+        .item(StripItem::gap(12.))
+        .item(StripItem::element(
+            "teams-hide-done",
+            90.,
+            hide_done_check(graph.hide_done, cx),
+        ));
+    let actions = ToolStrip::new("teams-actions")
+        .end()
+        .gap(8.)
+        .item(create_split(app, cx))
+        .item(StripItem::gap(12.))
+        // The zoom stepper moves whole: in the panel it keeps its own − and +, so a zoom is still
+        // one click a step.
+        .item(
+            StripItem::element(
+                "teams-zoom",
+                122.,
+                stepper(
+                    "teams-zoom",
+                    format!("{}%", graph.zoom_pct()),
+                    cx.listener(|this, _, _, cx| this.zoom_teams(-ZOOM_STEP, cx)),
+                    cx.listener(|this, _, _, cx| this.zoom_teams(ZOOM_STEP, cx)),
+                ),
+            )
+            .inline("Zoom"),
+        )
+        .item(
+            StripItem::element(
+                "teams-layout",
+                110.,
+                Picker::new("teams-layout", graph.algo.label())
+                    .icon(IconName::LayoutDashboard)
+                    // A row carries the arrangement's hint as well as its name: "Hex" and
+                    // "Spider" say nothing about what a pick would do to the canvas, and the
+                    // trigger goes on reading as the bare name because that is what the control
+                    // is reporting.
+                    .items(Algo::ALL.map(|a| format!("{} \u{2014} {}", a.label(), a.hint())))
+                    .selected(Algo::ALL.iter().position(|&a| a == graph.algo).unwrap_or(0))
+                    .open(app.workbench.open_menu == Some(MenuId::GraphLayout))
+                    .on_toggle(handler(&view, |this, _, cx| {
+                        this.open_menu(MenuId::GraphLayout, cx)
+                    }))
+                    .on_dismiss(handler(&view, |this, _, cx| this.close_menu(cx)))
+                    .on_pick(indexed(&view, |this, index, _, cx| {
+                        this.set_teams_layout(index, cx)
+                    })),
+            )
+            .inline("Layout"),
+        )
+        .item(StripItem::button(
+            "teams-fit",
+            IconName::Maximize,
+            "Fit to window",
+            false,
+            cx.listener(|this, _, _, cx| this.reset_teams_zoom(cx)),
+        ))
+        .item(
+            StripItem::button(
+                "teams-rearrange",
+                IconName::RotateCw,
+                "Rearrange \u{2014} lay the graph out again",
+                false,
+                cx.listener(|this, _, _, cx| this.tidy_teams(cx)),
+            )
+            .label("Rearrange"),
+        )
+        .item(StripItem::gap(12.))
+        // The right dock's own `+`: the chat panel a card's selection opens
+        // (`AppState::open_teams_agent_panel`) has always offered *New agent* or *attach existing*
+        // through its own header the moment it is on screen — the IDE and KB modes get one for
+        // free because a persistent agent's tab joins that dock at project entry. Teams has
+        // nothing there until a card is clicked, so this reveals the same panel with no agent
+        // pointed at yet, through `AppState::open_teams_agent_panel`'s own reuse-or-mint step.
+        .item(
+            StripItem::button(
+                "teams-new-agent-panel",
+                IconName::Plus,
+                "Open the agent panel \u{2014} new agent or attach existing",
+                false,
+                cx.listener(|this, _, _, cx| this.open_teams_new_agent_panel(cx)),
+            )
+            .label("Open the agent panel"),
+        );
+
     div()
         .h(px(theme::titlebar_height()))
         .px_3()
@@ -235,71 +340,22 @@ fn toolbar(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
         .bg(theme::pane_bg())
         .border_b_1()
         .border_color(theme::border())
-        .child(section_label(if spanning { "Projects" } else { "Session" }))
-        .child(sessions_picker)
-        .child(div().w(px(12.)).flex_none())
-        .child(section_label("States"))
-        .child(states)
-        .child(div().w(px(12.)).flex_none())
-        .child(hide_done_check(graph.hide_done, cx))
+        .child(filters)
         .child(div().flex_1().min_w(px(0.)))
-        .child(create_split(app, cx))
+        .child(actions)
         .children(teams_create_overlay(app, cx))
-        .child(div().w(px(12.)).flex_none())
-        .child(stepper(
-            "teams-zoom",
-            format!("{}%", graph.zoom_pct()),
-            cx.listener(|this, _, _, cx| this.zoom_teams(-ZOOM_STEP, cx)),
-            cx.listener(|this, _, _, cx| this.zoom_teams(ZOOM_STEP, cx)),
-        ))
-        .child(
-            Picker::new("teams-layout", graph.algo.label())
-                .icon(IconName::LayoutDashboard)
-                // A row carries the arrangement's hint as well as its name: "Hex" and "Spider"
-                // say nothing about what a pick would do to the canvas, and the trigger goes on
-                // reading as the bare name because that is what the control is reporting.
-                .items(Algo::ALL.map(|a| format!("{} \u{2014} {}", a.label(), a.hint())))
-                .selected(Algo::ALL.iter().position(|&a| a == graph.algo).unwrap_or(0))
-                .open(app.workbench.open_menu == Some(MenuId::GraphLayout))
-                .on_toggle(handler(&view, |this, _, cx| {
-                    this.open_menu(MenuId::GraphLayout, cx)
-                }))
-                .on_dismiss(handler(&view, |this, _, cx| this.close_menu(cx)))
-                .on_pick(indexed(&view, |this, index, _, cx| {
-                    this.set_teams_layout(index, cx)
-                })),
-        )
-        .child(icon_button(
-            "teams-fit",
-            IconName::Maximize,
-            "Fit to window",
-            false,
-            cx.listener(|this, _, _, cx| this.reset_teams_zoom(cx)),
-        ))
-        .child(icon_button(
-            "teams-rearrange",
-            IconName::RotateCw,
-            "Rearrange \u{2014} lay the graph out again",
-            false,
-            cx.listener(|this, _, _, cx| this.tidy_teams(cx)),
-        ))
-        .child(div().w(px(12.)).flex_none())
-        .child(
-            // The right dock's own `+`: the chat panel a card's selection opens
-            // (`AppState::open_teams_agent_panel`) has always offered *New agent* or *attach
-            // existing* through its own header the moment it is on screen — the IDE and KB modes
-            // get one for free because a persistent agent's tab joins that dock at project entry.
-            // Teams has nothing there until a card is clicked, so this reveals the same panel with
-            // no agent pointed at yet, through `AppState::open_teams_agent_panel`'s own
-            // reuse-or-mint step.
-            icon_button(
-                "teams-new-agent-panel",
-                IconName::Plus,
-                "Open the agent panel \u{2014} new agent or attach existing",
-                false,
-                cx.listener(|this, _, _, cx| this.open_teams_new_agent_panel(cx)),
-            ),
-        )
+        .into_any_element()
+}
+
+/// A filter's name and its picker, one unit on the strip and in its More panel.
+fn labelled(label: &'static str, picker: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .child(section_label(label))
+        .child(picker)
         .into_any_element()
 }
 
@@ -316,32 +372,26 @@ fn toolbar(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
 /// when the canvas spans more than one ([`AppState::open_teams_add_agent`]). **The chevron's menu
 /// offers New agent**, which asks the project question in a second stage
 /// ([`AppState::open_teams_create_menu`], [`AppState::pick_teams_create_menu`]).
-fn create_split(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .child(icon_button(
-            "teams-create",
-            IconName::Plus,
-            "New agent",
-            false,
-            cx.listener(|this, event: &ClickEvent, window, cx| {
-                let at = (f32::from(event.position().x), f32::from(event.position().y));
-                this.open_teams_add_agent(at, window, cx);
-            }),
-        ))
-        .child(icon_button(
-            "teams-create-menu",
-            IconName::ChevronDown,
-            "New agent or mission",
-            app.workbench.open_menu == Some(MenuId::TeamsCreate),
-            cx.listener(|this, event: &ClickEvent, _, cx| {
-                let at = (f32::from(event.position().x), f32::from(event.position().y));
-                this.open_teams_create_menu(at, cx);
-            }),
-        ))
-        .into_any_element()
+fn create_split(app: &AppState, cx: &mut Context<AppState>) -> StripItem {
+    StripItem::button(
+        "teams-create",
+        IconName::Plus,
+        "New agent",
+        false,
+        cx.listener(|this, event: &ClickEvent, window, cx| {
+            let at = (f32::from(event.position().x), f32::from(event.position().y));
+            this.open_teams_add_agent(at, window, cx);
+        }),
+    )
+    .menu(
+        "teams-create-menu",
+        "New agent or mission",
+        app.workbench.open_menu == Some(MenuId::TeamsCreate),
+        cx.listener(|this, event: &ClickEvent, _, cx| {
+            let at = (f32::from(event.position().x), f32::from(event.position().y));
+            this.open_teams_create_menu(at, cx);
+        }),
+    )
 }
 
 /// The split button's chevron menu, at whichever of its stages is down (§9's last bullet, M15):

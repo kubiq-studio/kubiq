@@ -1102,11 +1102,15 @@ click turns the mode off, its tooltip `ui::titlebar::INSTANT_HELP_TIP` says so) 
 the screen you are standing on, this one waits for you to point at a part of it, so they are
 neighbours. `ui::titlebar::control_icon` maps each button's `UiId` to the icon it draws, for the
 onboarding that shows them.
-Then **Settings**, and the overflow chevron flush against it as the fifth split button in the row:
-settings is the one thing in that menu reached often enough to stand on the strip, and the chevron
-keeps the rest — Explore the project in browser (needing
-a project), Capture this window (needing a project and the capture switch on), and Help
-— each row left off whole rather than drawn disabled when its condition fails, in that order.
+Then the theme switch and **About** (`KubiqIcon::TitlebarAbout`, the Kubiq mark). **Settings** is the
+strip's right-most control, pinned, with the overflow chevron flush against it as the fifth split
+button in the row. The chevron is the More button of the right strip (`kit::ToolStrip`,
+`ui/titlebar.rs`'s `app_strip`): its panel lists the controls the strip has no room for, a rule,
+then the fixed rows of `ui::menus::overflow` — Explore the project in browser (needing a project),
+Capture this window (needing a project and the capture switch on), Help, Click for instant help and
+Show onboarding — each row left off whole rather than drawn disabled when its condition fails, in
+that order. A fixed row that repeats a hidden control (Help) is drawn once. The open state is
+`WorkbenchState::overflow_menu`, so Escape and `close_menu` close it.
 **Remote hosts** has its own pair between add-a-project and the back/forward arrows, a rule on each
 side (`Tier::Experimental`, so absent otherwise): a **Connect to a remote host** button
 (`KubiqIcon::HostRemote`) and a chevron whose menu (`ext::ids::MENU_REMOTE`) holds *Remote hosts*, the
@@ -1123,7 +1127,9 @@ key paths and the tunnel allow-list, and warns that the token is the only protec
 is not loopback and there is no TLS. Every change is a `SetSettings` on the host layer. While any
 mode is serving, the Connect button carries a green dot (`theme::success`) pulsing on a two-second
 period.
-Then the theme switch, and last of all **About** (`KubiqIcon::TitlebarAbout`, the Kubiq mark), the strip's right-most control. The overflow chevron lights while its own menu is open, the rule
+Both titlebar strips give way on a narrow window: the left strip (`project_strip`) moves what does
+not fit into its own More panel, the `⌘K` field shrinks to 160px, and the two strips never overlap.
+The overflow chevron lights while its own menu is open, the rule
 every menu-raising control in this strip follows; the bell lights while its list is up, carries a
 badge of what has not been read, and flashes when something arrives —
 [`notifications.md`](./notifications.md) owns all of it. The overflow menu's **Show onboarding** restarts
@@ -2786,10 +2792,12 @@ chevron shares the device (`WorkbenchState::run_tool_menu`, `MenuId::RunTool`) b
 four: its overlay is the run picker above, a filter field and not a flat list. Every
 `pick_*_menu` is one call to `AppState::pick_menu_row`, which resolves the index against
 `menus::entries` — the very list the overlay drew — and runs what it finds; a heading, a hairline
-or an index past the end does nothing. The overlays (`ui::overflow_menu`,
+or an index past the end does nothing. The overlays (`ui::overflow_menu::remote_overlay`,
 `ui::new_pane_menu`, `ui::new_project_menu`, `ui::hidden_agents_menu`) are a `let Some(at)` and one
 call each, painted from the window root beside the tab menu, for the same reason: the titlebar
-draws the chevron but does not own what the menu offers.
+draws the chevron but does not own what the menu offers. The overflow menu is the exception. The
+titlebar's right strip draws it as its More panel, because the panel also holds the controls the
+strip has no room for. Its rows still come from `menus::entries`.
 
 **A bar menu is an extension container** (`D177`, `D178`), the third after the settings nav and the
 rail. `ext::menu` holds a `MenuBlockSpec` — an id, the menu it belongs to, and an

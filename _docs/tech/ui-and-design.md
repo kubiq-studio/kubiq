@@ -5,9 +5,9 @@ kind: tech
 status: current
 summary: The GPUI rendering model, the complete theme token set and the rule that no colour escapes it, how a palette is switched, the shape every surface, modal and dialog is drawn in, the page every primitive is looked at on, and the design assets screens are built against.
 read_when: you are building or restyling a screen, adding a colour or a size, switching or extending a palette, raising a modal or the file picker, looking at a primitive on the style reference, or looking for the wireframe a layout came from
-updated: 2026-12-15
-verified: 2026-12-15
-code_anchors: [crates/kubiq/src/theme.rs, crates/kubiq/src/ui/onboarding/mod.rs, assets/icons/icons.yaml, _tools/icons.py, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/mod.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/board/mod.rs, crates/kubiq/src/state/board.rs, crates/kubiq/src/ui/kit/mod.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/ui/kit/colour.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/ui/kit/canvas.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/kit/overlay.rs, crates/kubiq/src/state/overlay.rs, crates/kubiq/src/ui/kit/ribbon.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/src/ui/kit/popover.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/ui/sink/style.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/tests/dismiss.rs, crates/kubiq/src/ui/remote_hosts.rs]
+updated: 2026-12-17
+verified: 2026-12-17
+code_anchors: [crates/kubiq/src/theme.rs, crates/kubiq/src/ui/onboarding/mod.rs, assets/icons/icons.yaml, _tools/icons.py, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/mod.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/board/mod.rs, crates/kubiq/src/state/board.rs, crates/kubiq/src/ui/kit/mod.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/ui/kit/colour.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/ui/kit/canvas.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/kit/overlay.rs, crates/kubiq/src/state/overlay.rs, crates/kubiq/src/ui/kit/ribbon.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/src/ui/kit/popover.rs, crates/kubiq/src/ui/kit/strip.rs, crates/kubiq/tests/tool_strip.rs, crates/kubiq/src/ui/teams/mod.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/ui/sink/style.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/tests/dismiss.rs, crates/kubiq/src/ui/remote_hosts.rs]
 depends_on: [tech-architecture]
 review_cycle: quarterly
 ---
@@ -477,10 +477,48 @@ is a required argument of `icon_button` itself, so no icon button lacks one. The
 way in, the chevron is `SPLIT_CHEVRON_WIDTH`, half an icon button, set flush against the action with
 no gap and no rule between them, and the pair is wrapped in a group so the row's own hairline spacing
 falls either side of both rather than between them. Narrower *is* the affordance: a second 30px
-square beside the first reads as two controls. It has its own helper in `ui/titlebar.rs` for the
-reason the back and forward controls do, and **every chevron in the titlebar goes through it** — add
-a project, run a tool, new agent, new terminal, and the overflow chevron beside Settings — so the row
-holds one chevron shape rather than a mixture of split halves and square buttons.
+square beside the first reads as two controls. It is `kit::split_chevron`, not an `icon_button`, for
+the reason the back and forward controls have their own helper, and **every split chevron goes
+through it** — add a project, run a tool, new agent, new terminal, Teams' new agent, and the
+overflow chevron beside Settings — so a row holds one chevron shape rather than a mixture of split
+halves and square buttons. A strip builds the pair with `StripItem::button(..).menu(..)`. The
+chevron's list opens under the chevron's bottom-left corner, not under the pointer, and the menu
+clamps itself inside the window (`snap_to_window_with_margin`).
+
+**A button strip gives way gracefully when its row is too short.** This is the default for every
+strip of chrome controls, new or old: it is a `kit::ToolStrip`, never a bare row of buttons. With
+room, the strip draws every control as before. When the row is too short, the controls that do not
+fit move into a More panel. The More button is a 30px `⋯` at the strip's end, or a split chevron
+flush against a pinned last control (`more_as_chevron`). The strip measures the width it got and
+the width of each control on the previous frame, and `kit::strip::fit` makes the split:
+
+- **Controls drop from the end of the strip.** The order of what stays never changes. A pinned
+  control (`pin`) never drops: the titlebar's Settings, the board's New task.
+- **A button becomes a row** in the panel: its icon, its label (the tooltip, or `label` where the
+  tooltip is a sentence), its action. An active button draws its icon in the accent.
+- **A split button stays one unit.** On the strip the pair drops together. In the panel it is one
+  row: the row's body runs the button, and a chevron at the row's right end opens the same list.
+  That list cascades beside the row, its top level with the row's top, and the panel closes as it
+  opens. One menu is open at a time, so Escape or an outside click closes the list alone.
+- **A picker, a zoom stepper or a check box moves whole.** The panel draws it in a row, its label at
+  the left (`inline`) and the control at the right. The panel stays open while the user works it,
+  so a zoom is still one click a step. A control whose action fits a row better takes `rows`.
+- **A separator is a group boundary or decoration.** On the strip a separator shows only between
+  two shown controls, so none dangles at an edge or beside the More button. In the panel a group
+  boundary (`rule`, `gap`) becomes a horizontal rule between two hidden groups. A `decorative`
+  separator is dropped.
+- **Two strips in one bar never overlap.** A strip takes its natural width as its flex basis and
+  shrinks from there, so two strips share the shortfall. Put a `flex_1` spacer between them.
+- **A panel with rows of its own** (`tail`) keeps the More button whatever the width. The titlebar's
+  right strip puts the overflow menu's rows there, and a fixed row that repeats a hidden control is
+  drawn once.
+
+The open state is the strip's own by default, keyed by window and strip id, and an outside click
+closes the panel. `open_state` hands it to the caller, as the titlebar does with
+`WorkbenchState::overflow_menu`, so Escape closes it too. Converted strips: the titlebar's two
+(`ui/titlebar.rs`), the explorer header (`ui/explorer.rs`), the Teams toolbar
+(`ui/teams/mod.rs`) and the board toolbar (`ui/board/mod.rs`). The style reference draws one wide
+and one narrow.
 
 Circles survive in exactly one place: state dots, which are dots.
 

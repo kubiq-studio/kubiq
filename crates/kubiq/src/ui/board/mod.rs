@@ -31,6 +31,8 @@
 pub mod detail;
 pub mod form;
 
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, AppContext as _, Context, DragMoveEvent, Entity, Focusable,
     InteractiveElement, IntoElement, ParentElement, Render, Rgba, ScrollWheelEvent, SharedString,
@@ -51,9 +53,10 @@ use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::eid;
 use crate::ui::empty;
+use crate::ui::kit::strip::ClickAction;
 use crate::ui::kit::{
-    KubiqIcon, MultiPicker, Picker, PickerStyle, card, field, ghost_button, icon_button, meter,
-    mono, pill, primary_button, section_label, tag, toggle_pill,
+    KubiqIcon, MultiPicker, Picker, PickerStyle, StripItem, StripRow, ToolStrip, card, field,
+    ghost_button, meter, mono, pill, primary_button, section_label, tag, toggle_pill,
 };
 use crate::ui::work::{activity_colour, bucket_colour};
 use crate::ui::{handler, indexed};
@@ -365,6 +368,124 @@ fn toolbar(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> impl 
         mission_picker = mission_picker.selected(ix);
     }
 
+    // The filters and the actions are two strips. Each moves what it has no room for into its
+    // own More panel, so on a narrow board neither runs into the other or past the edge.
+    let filters = ToolStrip::new("board-filters")
+        .gap(8.)
+        .item(StripItem::element("board-labels", 120., tags))
+        .items((!named).then(|| StripItem::element("board-mission", 130., mission_picker)));
+
+    let new_agent: ClickAction =
+        Rc::new(cx.listener(|this, _, window, cx| this.open_new_agent_direct(window, cx)));
+    let new_mission: ClickAction =
+        Rc::new(cx.listener(|this, _, window, cx| this.open_new_mission(window, cx)));
+    let new_task: ClickAction =
+        Rc::new(cx.listener(|this, _, window, cx| this.new_task(window, cx)));
+    let mission_label = format!("New {}", app.mission_term(cx).to_lowercase());
+    let call = |f: &ClickAction| {
+        let f = f.clone();
+        move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| f(event, window, cx)
+    };
+
+    let mut actions = ToolStrip::new("board-actions")
+        .end()
+        .gap(12.)
+        .item(
+            StripItem::element(
+                "board-ready-only",
+                96.,
+                toggle_pill(
+                    "board-ready-only",
+                    "Ready only",
+                    theme::warning(),
+                    board.ready_only,
+                    cx.listener(|this, _, _, cx| this.toggle_board_ready_only(cx)),
+                ),
+            )
+            .inline("Filter"),
+        )
+        // No `Show everything` here. It appeared only while something was filtered and vanished
+        // again the moment it was pressed, so every control to its right — the popup toggle, the
+        // archive, three `+` buttons — slid sideways under the pointer each time the filter field
+        // took or lost a character. Each filter is already undone where it is set: the field is
+        // cleared by emptying it, a label pill and `Ready only` by clicking them again, the
+        // mission picker by its own `all missions` row. `BoardState::clear_filters` stays, because
+        // `crates/kubiq/tests/board.rs` is what pins that behaviour.
+        .item(StripItem::button(
+            "board-popup-toggle",
+            IconName::Maximize,
+            "Open in a popup",
+            board.popup,
+            cx.listener(|this, _, _, cx| this.toggle_board_popup(cx)),
+        ))
+        // Files every `Done`/`Abandoned` task away at once (`T-190`); the host decides which
+        // tasks qualify and the panel stops drawing them the moment its answer arrives.
+        .item(StripItem::button(
+            "board-archive-done",
+            IconName::Inbox,
+            "Archive done and abandoned tasks",
+            false,
+            cx.listener(|this, _, _, cx| this.archive_done_tasks(cx)),
+        ));
+    if !named {
+        // Straight to the form, the way Teams' own `+ Add agent` goes — the `+` menu's second row
+        // offers conversations to attach to a surface, and this board draws no agent to attach
+        // one to. The aim is `NewAgentSurface::Chat` (`T-109`): what it starts opens as a chat tab
+        // in the right dock, beside this board, rather than jumping the window to the agents
+        // screen.
+        actions = actions.item(
+            StripItem::element(
+                "board-new-agent",
+                100.,
+                ghost_button(
+                    "board-new-agent",
+                    Some(IconName::Plus),
+                    "New agent",
+                    call(&new_agent),
+                ),
+            )
+            .rows(vec![
+                StripRow::new("New agent")
+                    .icon(IconName::Plus)
+                    .action(new_agent),
+            ]),
+        );
+        // The mission dialog's own entry point, beside the ordinary ways a task is made —
+        // labelled with the project's own word for a mission, the same reading
+        // `ui::board::detail` already gives the level chip.
+        actions = actions.item(
+            StripItem::element(
+                "board-new-mission",
+                110.,
+                ghost_button(
+                    "board-new-mission",
+                    Some(IconName::Plus),
+                    mission_label.clone(),
+                    call(&new_mission),
+                ),
+            )
+            .rows(vec![
+                StripRow::new(mission_label)
+                    .icon(IconName::Plus)
+                    .action(new_mission),
+            ]),
+        );
+    }
+    // The one primary action stays on the strip whatever its width.
+    actions = actions.item(
+        StripItem::element(
+            "board-new-task",
+            100.,
+            primary_button(
+                "board-new-task",
+                Some(IconName::Plus),
+                "New task",
+                call(&new_task),
+            ),
+        )
+        .pin(),
+    );
+
     div()
         .min_h(px(theme::titlebar_height()))
         .px_3()
@@ -377,75 +498,9 @@ fn toolbar(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> impl 
         .border_b_1()
         .border_color(theme::border())
         .child(filter_field(app, window, cx))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(tags)
-                .children((!named).then_some(mission_picker)),
-        )
-        .child(toggle_pill(
-            "board-ready-only",
-            "Ready only",
-            theme::warning(),
-            board.ready_only,
-            cx.listener(|this, _, _, cx| this.toggle_board_ready_only(cx)),
-        ))
-        // No `Show everything` here. It appeared only while something was filtered and vanished
-        // again the moment it was pressed, so every control to its right — the popup toggle, the
-        // archive, three `+` buttons — slid sideways under the pointer each time the filter field
-        // took or lost a character. Each filter is already undone where it is set: the field is
-        // cleared by emptying it, a label pill and `Ready only` by clicking them again, the
-        // mission picker by its own `all missions` row. `BoardState::clear_filters` stays, because
-        // `crates/kubiq/tests/board.rs` is what pins that behaviour.
-        .child(icon_button(
-            "board-popup-toggle",
-            IconName::Maximize,
-            "Open in a popup",
-            board.popup,
-            cx.listener(|this, _, _, cx| this.toggle_board_popup(cx)),
-        ))
-        // Files every `Done`/`Abandoned` task away at once (`T-190`); the host decides which
-        // tasks qualify and the panel stops drawing them the moment its answer arrives.
-        .child(icon_button(
-            "board-archive-done",
-            IconName::Inbox,
-            "Archive done and abandoned tasks",
-            false,
-            cx.listener(|this, _, _, cx| this.archive_done_tasks(cx)),
-        ))
-        // Straight to the form, the way Teams' own `+ Add agent` goes — the `+` menu's second row
-        // offers conversations to attach to a surface, and this board draws no agent to attach one
-        // to. The aim is `NewAgentSurface::Chat` (`T-109`): what it starts opens as a chat tab in
-        // the right dock, beside this board, rather than jumping the window to the agents screen.
-        .children((!named).then(|| {
-            ghost_button(
-                "board-new-agent",
-                Some(IconName::Plus),
-                "New agent",
-                cx.listener(|this, _, window, cx| this.open_new_agent_direct(window, cx)),
-            )
-        }))
-        // The mission dialog's own entry point, beside the ordinary ways a task is made — labelled
-        // with the project's own word for a mission, the same reading `ui::board::detail` already
-        // gives the level chip.
-        .children((!named).then(|| {
-            ghost_button(
-                "board-new-mission",
-                Some(IconName::Plus),
-                format!("New {}", app.mission_term(cx).to_lowercase()),
-                cx.listener(|this, _, window, cx| this.open_new_mission(window, cx)),
-            )
-        }))
-        .child(primary_button(
-            "board-new-task",
-            Some(IconName::Plus),
-            "New task",
-            cx.listener(|this, _, window, cx| this.new_task(window, cx)),
-        ))
+        .child(filters)
+        .child(div().flex_1().min_w(px(0.)))
+        .child(actions)
         .into_any_element()
 }
 
@@ -454,6 +509,8 @@ fn filter_field(app: &AppState, window: &Window, cx: &App) -> impl IntoElement {
     let focused = app.task_filter.read(cx).focus_handle(cx).is_focused(window);
     field(theme::border(), focused)
         .w(px(260.))
+        .min_w(px(120.))
+        .flex_shrink(1.)
         .h(px(28.))
         .px_2()
         .gap_2()

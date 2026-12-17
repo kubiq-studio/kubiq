@@ -62,6 +62,11 @@ message in `crates/kubiq-proto/src/messages.rs`. `just ui` enforces it.
 - **An icon-only or otherwise unlabelled action always carries a tooltip.** No control's meaning
   may live in its icon alone. `kit::icon_button` takes the `tip` as a required argument, so the
   compiler enforces it. `icon_button_if` adds `enabled`. Known gap: `G444` (`_docs/backlog.md`).
+- **A button strip is a `kit::ToolStrip`** (`ui/kit/strip.rs`), never a bare row of buttons. What
+  does not fit moves into its More panel: a button becomes a row, a split button one row with a
+  cascading chevron, a picker or stepper moves whole (`inline`), a group rule becomes a menu rule.
+  Two strips in one bar share the shortfall and never overlap. Rules: "A button strip gives way
+  gracefully" in `_docs/tech/ui-and-design.md`.
 - **A side panel defaults to the dock (`PanelKind`, `state/dock.rs`).** Only a panel meaningful in
   exactly one rail mode stays out of it — brought inline by that mode's own render function instead
   of given a `PanelKind`, so it can never be dragged loose or left on screen after the mode

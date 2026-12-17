@@ -25,8 +25,9 @@ use crate::theme;
 use crate::ui::eid;
 use crate::ui::empty::empty_panel;
 use crate::ui::kit::{
-    ContextItem, KubiqIcon, badge, context_menu, disclosure, elided, elided_with, file_row,
-    filter_bar, icon_button, kind_icon, mono, panel, panel_header, twisty, view_switch,
+    ContextItem, KubiqIcon, StripItem, StripRow, ToolStrip, badge, context_menu, disclosure,
+    elided, elided_with, file_row, filter_bar, kind_icon, mono, panel, panel_header, section_label,
+    twisty, view_switch,
 };
 use crate::ui::store::listing::DraggedObjects;
 
@@ -794,11 +795,10 @@ fn answer(
 }
 
 /// The panel header: `panel_header`'s shape, with the workspace dropdown in the label's slot when
-/// the folder is a git repository (D254). The buttons to its right do not move.
+/// the folder is a git repository (D254). The buttons to its right are a `kit::ToolStrip`: in a
+/// narrow panel what does not fit moves into its More panel, and the label keeps a minimum width.
 fn header(trigger: Option<AnyElement>, actions: impl IntoElement) -> AnyElement {
-    let Some(trigger) = trigger else {
-        return panel_header("Explorer", actions).into_any_element();
-    };
+    let trigger = trigger.unwrap_or_else(|| section_label("Explorer").into_any_element());
     div()
         .h(px(38.))
         .px_3()
@@ -810,19 +810,12 @@ fn header(trigger: Option<AnyElement>, actions: impl IntoElement) -> AnyElement 
         .child(
             div()
                 .flex_1()
-                .min_w(px(0.))
+                .min_w(px(64.))
                 .flex()
                 .items_center()
                 .child(trigger),
         )
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                .child(actions),
-        )
+        .child(actions)
         .into_any_element()
 }
 
@@ -952,18 +945,27 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                     .children(crate::ui::workspace::explorer_refresh(app, cx))
                     .into_any_element()
             }),
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(view_switch(
-                    "explorer-tree",
-                    "explorer-list",
-                    tree,
-                    cx.listener(|this, _, _, cx| this.set_explorer_view(ExplorerView::Tree, cx)),
-                    cx.listener(|this, _, _, cx| this.set_explorer_view(ExplorerView::List, cx)),
-                ))
-                .child(icon_button(
+            ToolStrip::new("explorer-actions")
+                .end()
+                .item(
+                    StripItem::element(
+                        "explorer-view",
+                        60.,
+                        view_switch(
+                            "explorer-tree",
+                            "explorer-list",
+                            tree,
+                            cx.listener(|this, _, _, cx| {
+                                this.set_explorer_view(ExplorerView::Tree, cx)
+                            }),
+                            cx.listener(|this, _, _, cx| {
+                                this.set_explorer_view(ExplorerView::List, cx)
+                            }),
+                        ),
+                    )
+                    .inline("View"),
+                )
+                .item(StripItem::button(
                     "explorer-new",
                     IconName::Plus,
                     "New file or folder",
@@ -975,15 +977,25 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                         this.open_explorer_menu(None, (f32::from(at.x), f32::from(at.y)), cx);
                     }),
                 ))
-                .child(follow_button(explorer.follow, cx))
-                .child(icon_button(
+                .item(
+                    StripItem::element("explorer-follow", 30., follow_button(explorer.follow, cx))
+                        .rows(vec![
+                            StripRow::new(explorer.follow.label())
+                                .icon(KubiqIcon::ExplorerFollow)
+                                .active(explorer.follow != Follow::Off)
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.cycle_explorer_follow(cx)),
+                                ),
+                        ]),
+                )
+                .item(StripItem::button(
                     "explorer-collapse",
                     IconName::ChevronsUpDown,
                     "Collapse all folders",
                     false,
                     cx.listener(|this, _, _, cx| this.collapse_explorer(cx)),
                 ))
-                .child(icon_button(
+                .item(StripItem::button(
                     "explorer-hidden",
                     IconName::Eye,
                     "Show hidden files",

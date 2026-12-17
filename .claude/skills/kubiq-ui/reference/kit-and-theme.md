@@ -270,6 +270,17 @@ popover is the second caller after the conversation screen's delegate panel. `on
 outside-click handler — `Some(Rc::new(handler(...)))` for a panel painted over the window,
 `None` for one drawn inside a trigger that already owns the click that closes it.
 
+### `strip.rs` — the button strip that gives way
+
+`ToolStrip::new(id)` with `StripItem::button(id, icon, tip, active, on_click)` (`.menu(..)` makes it a
+split button, `.label`, `.enabled`, `.pin`, `.decorate`), `StripItem::element(key, width, el)`
+(`.inline(label)` or `.rows(..)`), `StripItem::rule()`, `StripItem::gap(w)` (`.decorative()`).
+Strip options: `.end()`, `.flush()`, `.gap(px)`, `.more_as_chevron()`, `.tail(rows)`,
+`.open_state(at, on_open, on_dismiss)`, `.decorate(..)`, `.decorate_more(..)`. The split is the
+pure `strip::fit(slots, budget, gap, more_width, always_more)`, tested in `tests/tool_strip.rs`.
+Also `split_chevron`, `split_pair`, `rule`. Specimen: a wide and a narrow strip on the style
+reference. Rules: `_docs/tech/ui-and-design.md`, "A button strip gives way gracefully".
+
 ### `files.rs` — chrome the picker and the explorer share
 
 `ROW_FONT = 12.5`, `row_height(font_size)`, `row_indent(font_size)`, `file_row(...)`,

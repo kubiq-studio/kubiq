@@ -50,6 +50,7 @@ pub mod quota;
 mod ribbon;
 pub mod settings;
 pub mod slider;
+pub mod strip;
 pub mod tree;
 
 pub use colour::{HsvAction, colour_picker};
@@ -92,3 +93,4 @@ pub use settings::{
     status_line,
 };
 pub use slider::{Slider, slider_state};
+pub use strip::{StripItem, StripRow, ToolStrip, split_chevron, split_pair};

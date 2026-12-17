@@ -499,12 +499,9 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             (app.workbench.open_menu == Some(crate::state::MenuId::NewPane))
                 .then(|| crate::ui::new_pane_menu::overlay(app, window, cx)),
         )
-        // The titlebar's overflow chevron menu, named a point by a click on the chevron itself.
-        // Painted here for the same reason the new-pane menu just above is.
-        .children(
-            (app.workbench.open_menu == Some(crate::state::MenuId::Overflow))
-                .then(|| crate::ui::overflow_menu::overlay(app, window, cx)),
-        )
+        // The titlebar's More panel is not painted here: the strip that owns the chevron draws it
+        // (`ui::titlebar::app_strip`, `kit::ToolStrip`), because it holds the strip's hidden
+        // controls as well as the overflow menu's rows.
         // The workspace menu, named a point by whichever of its three triggers was clicked.
         .children(
             (app.workbench.open_menu == Some(crate::state::MenuId::Workspace))
