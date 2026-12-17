@@ -524,7 +524,8 @@ window's menus and before its dialogs. `open_state` hands the state to the calle
 does with `WorkbenchState::overflow_menu`. Converted strips: the titlebar's two
 (`ui/titlebar.rs`), the explorer header (`ui/explorer.rs`), the Git toolbar (`ui/git/mod.rs`), the
 Teams toolbar (`ui/teams/mod.rs`), the board toolbar (`ui/board/mod.rs`), the WBS toolbar
-(`ui/mission/wbs.rs`) and the test explorer's toolbar (`ui/tests.rs`). The style reference draws one
+(`ui/mission/wbs.rs`), the test explorer's toolbar (`ui/tests.rs`) and the database Activity
+toolbar and Top queries order row (`ui/db/activity.rs`). The style reference draws one
 wide and one narrow. `strips_capture` in `crates/kubiq/tests/capture.rs` photographs them at three
 window widths, with the More panels open.
 

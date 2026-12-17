@@ -205,8 +205,10 @@ Success opens the new object's panel. A failure stays in the question.
 
 **Activity** is the first Admin row. It opens the admin tab on its **Activity page** (keyed
 `dbactivity:<conn>`, `state/db/activity.rs`). The page polls `DbActivity` every 1, 2, 5, 10 or 30 s,
-only while it is drawn, with one request in flight. Pause stops the poll. It has a database picker,
-**Hide idle**, a filter, four stat tiles with sparklines (sessions, TPS, blocks hit, temp, the
+only while it is drawn, with one request in flight. Pause stops the poll. Its toolbar is a filter
+field and two `kit::ToolStrip`s. The filter field shrinks first. Then the database picker and
+**Hide idle** (left strip) and the interval picker, Pause and Refresh (right strip) move into their
+More panels. It has four stat tiles with sparklines (sessions, TPS, blocks hit, temp, the
 `db_chart_1..4` tokens, `kit::spark`) and the views Sessions, Locks and Prepared. TPS comes from two
 samples of the same database. A tile shows its figure over its caption, each on one line, cut with
 an ellipsis when narrow. The sparkline stands at its right. A tile is at least 200 px wide: the

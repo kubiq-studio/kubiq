@@ -34,8 +34,8 @@ use crate::theme::{self, Family, Role};
 use crate::ui::indexed;
 use crate::ui::kit::panel::{Tab, tab_strip};
 use crate::ui::kit::{
-    Picker, RowAction, badge, check_label, confirm_modal, elided, field, ghost_button, icon_button,
-    icon_button_if, loading, row_action, spark,
+    Picker, RowAction, StripItem, StripRow, ToolStrip, badge, check_label, confirm_modal, elided,
+    field, ghost_button, icon_button, loading, row_action, spark,
 };
 use crate::ui::viewer::note;
 use kubiq_db::pg::activity::{TopQuery, TopSort};
@@ -197,47 +197,99 @@ fn toolbar(
         this.db_activity_close_menu(&close, cx)
     }));
 
+    // The search field gives way first, down to its minimum. Then the two strips move what does
+    // not fit into their own More panels: the pickers and the check box as whole controls.
+    let filters = ToolStrip::new("db-activity-filters")
+        .gap(8.)
+        .item(StripItem::element("database", 130., database).inline("Database"))
+        .item(
+            StripItem::element(
+                "hide-idle",
+                84.,
+                check_label(
+                    eid("db-activity-idle", key),
+                    "Hide idle",
+                    tab.hide_idle,
+                    true,
+                    click(cx, key, |this, key, _, cx| {
+                        this.db_activity_toggle_idle(key, cx)
+                    }),
+                ),
+            )
+            .rows(vec![
+                StripRow::new("Hide idle")
+                    .icon(IconName::Check)
+                    .active(tab.hide_idle)
+                    .on_click(click(cx, key, |this, key, _, cx| {
+                        this.db_activity_toggle_idle(key, cx)
+                    })),
+            ]),
+        );
+    let pause_label = if tab.paused { "Resume" } else { "Pause" };
+    let actions = ToolStrip::new("db-activity-actions")
+        .end()
+        .gap(4.)
+        .item(
+            StripItem::element(
+                "interval",
+                110.,
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .child(muted("Refresh"))
+                    .child(interval),
+            )
+            .inline("Refresh every"),
+        )
+        .item(
+            StripItem::element(
+                "pause",
+                60.,
+                ghost_button(
+                    eid("db-activity-pause", key),
+                    None,
+                    pause_label,
+                    click(cx, key, |this, key, _, cx| {
+                        this.db_activity_toggle_pause(key, cx)
+                    }),
+                ),
+            )
+            .rows(vec![StripRow::new(pause_label).on_click(click(
+                cx,
+                key,
+                |this, key, _, cx| this.db_activity_toggle_pause(key, cx),
+            ))]),
+        )
+        .item(
+            StripItem::button(
+                "db-activity-refresh",
+                IconName::RotateCw,
+                "Read the activity now",
+                false,
+                click(cx, key, |this, key, _, cx| {
+                    this.db_activity_refresh(key, cx)
+                }),
+            )
+            .enabled(tab.request.is_none())
+            .pin(),
+        );
+
     bar()
         .pr_1()
-        .child(database)
-        .child(check_label(
-            eid("db-activity-idle", key),
-            "Hide idle",
-            tab.hide_idle,
-            true,
-            click(cx, key, |this, key, _, cx| {
-                this.db_activity_toggle_idle(key, cx)
-            }),
-        ))
         .child(
             field(theme::border(), false)
                 .flex_1()
+                .min_w(px(theme::scaled(48.)))
                 .max_w(px(theme::scaled(360.)))
                 .h_full()
-                .min_w(px(0.))
                 .px_2()
                 .child(Input::new(&widgets.filter).appearance(false)),
         )
-        .child(div().flex_1())
-        .child(muted("Refresh"))
-        .child(interval)
-        .child(ghost_button(
-            eid("db-activity-pause", key),
-            None,
-            if tab.paused { "Resume" } else { "Pause" },
-            click(cx, key, |this, key, _, cx| {
-                this.db_activity_toggle_pause(key, cx)
-            }),
-        ))
-        .child(icon_button_if(
-            eid("db-activity-refresh", key),
-            IconName::RotateCw,
-            "Read the activity now",
-            tab.request.is_none(),
-            click(cx, key, |this, key, _, cx| {
-                this.db_activity_refresh(key, cx)
-            }),
-        ))
+        .child(filters)
+        .child(div().flex_1().min_w(px(0.)))
+        .child(actions)
         .into_any_element()
 }
 
@@ -909,10 +961,29 @@ fn top(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
         .flex_none()
         .child(
             bar()
-                .child(muted("Order by"))
-                .child(sort)
-                .child(div().flex_1())
-                .child(muted("Cost since the plan was cached. Times in ms.").pr_2()),
+                .child(
+                    ToolStrip::new("db-activity-sort").item(
+                        StripItem::element(
+                            "sort",
+                            180.,
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap_2()
+                                .child(muted("Order by"))
+                                .child(sort),
+                        )
+                        .inline("Order by"),
+                    ),
+                )
+                // The note shrinks first and ends in an ellipsis; its tooltip holds the whole text.
+                .child(div().flex_1().min_w(px(0.)).flex().pr_2().child(elided(
+                    eid("db-activity-top-note", key),
+                    "Cost since the plan was cached. Times in ms.",
+                    theme::text_muted(),
+                    theme::font(Family::Chrome, Role::Label),
+                ))),
         )
         .child(header(&TOP_COLUMNS));
     scroller(
