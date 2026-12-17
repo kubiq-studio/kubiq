@@ -927,6 +927,7 @@ mod filter;
 mod keys;
 mod menu;
 mod rows;
+pub mod sections;
 pub mod templates;
 mod tree;
 

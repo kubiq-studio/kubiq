@@ -260,6 +260,11 @@ pub struct InterfacePrefs {
     /// done none, which is what a first run is.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub onboarding_done: std::collections::BTreeSet<String>,
+    /// The explorer's folded sections and the weights the open ones share the height by. Global,
+    /// so every mode and every project draws the same sections the same size. `default`, so no
+    /// schema bump.
+    #[serde(default)]
+    pub explorer_sections: crate::state::explorer::sections::ExplorerSections,
     /// Every key in the blob this build does not know, kept as it was found and written back out.
     ///
     /// Serde drops what a struct does not name, so without this a blob carrying more than this
@@ -288,6 +293,7 @@ impl Default for InterfacePrefs {
             last_start: None,
             last_start_by_project: Default::default(),
             onboarding_done: Default::default(),
+            explorer_sections: Default::default(),
             rest: Default::default(),
         }
     }

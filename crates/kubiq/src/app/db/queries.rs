@@ -43,7 +43,8 @@ impl AppState {
         let kind = PanelKind::item(query_tab_key(path));
         self.land_for(crate::state::node::RootKind::Queries, &kind, cx);
         self.workbench
-            .folded_roots
+            .explorer_sections
+            .folded
             .remove(&crate::state::node::RootKind::Queries);
         self.pending_panels
             .push(PanelEdit::Reveal(PanelKind::Explorer));

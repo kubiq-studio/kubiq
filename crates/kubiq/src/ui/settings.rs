@@ -1473,6 +1473,13 @@ fn file_explorer(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             )
             .into_any_element(),
         ),
+    ];
+    rows.extend(
+        crate::state::node::RootKind::ALL
+            .into_iter()
+            .map(|root| explorer_section_row(app, root, cx)),
+    );
+    rows.extend([
         folder_row(
             "Default project folder",
             "Where a clone lands unless the clone modal points somewhere else.",
@@ -1490,7 +1497,7 @@ fn file_explorer(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             true,
             cx,
         ),
-    ];
+    ]);
     // A chooser the system refused to open is said here, where it was asked.
     if let Some(error) = app
         .workbench
@@ -1513,6 +1520,49 @@ fn file_explorer(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         "app-file-explorer",
         section_bar("app-file-explorer", "File explorer", None, None, None, None),
         rows,
+    )
+}
+
+/// Whether the explorer shows one section: `Auto` lets the mode that owns it decide, `Show` and
+/// `Hide` decide for every mode.
+fn explorer_section_row(
+    app: &AppState,
+    root: crate::state::node::RootKind,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    use crate::state::explorer::sections::SectionShow;
+    let current = app
+        .workbench
+        .settings
+        .ui
+        .explorer_sections
+        .get(&root)
+        .copied()
+        .unwrap_or_default();
+    let labels: Vec<(&str, Option<&str>)> = SectionShow::ALL
+        .iter()
+        .map(|show| (show.label(), None))
+        .collect();
+    let view = cx.entity();
+    setting_row(
+        &format!("{} section", root.label()),
+        "Auto shows the section while the mode that owns it is enabled. Show shows it while \
+         that mode is off too. Hide never shows it.",
+        choice_group(
+            ElementId::Name(format!("app-settings-explorer-section-{}", root.label()).into()),
+            &labels,
+            SectionShow::ALL
+                .iter()
+                .position(|show| *show == current)
+                .unwrap_or(0),
+            true,
+            crate::ui::indexed(&view, move |this, ix, _, cx| {
+                if let Some(show) = SectionShow::ALL.get(ix) {
+                    this.set_section_show(root, *show, cx);
+                }
+            }),
+        )
+        .into_any_element(),
     )
 }
 

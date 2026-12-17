@@ -1633,3 +1633,40 @@ fn hide_patterns_drop_matching_rows_with_their_subtree() {
     assert!(tree.set_hide_patterns(&[]));
     assert_eq!(names(&tree), ["__pycache__", "src", "a.pyc", "a.py"]);
 }
+
+/// A drag moves the edge between two open sections to the pointer and keeps their shared height.
+/// The other sections keep their weights. The record survives the interface blob.
+#[test]
+fn a_section_edge_moves_with_the_pointer_and_is_remembered() {
+    use kubiq::state::explorer::sections::{ExplorerSections, HEADING, MIN_BODY};
+    use kubiq::state::node::RootKind;
+    use kubiq::state::prefs::{self, InterfacePrefs};
+
+    let shown = [RootKind::Files, RootKind::Data, RootKind::Queries];
+    let mut sections = ExplorerSections::default();
+    // Three headings and 300 px of free height: each open section starts at 100 px.
+    let height = 300.0 + 3.0 * HEADING;
+    // The Files body starts under its heading. Its edge goes to 150 px.
+    sections.drag_edge(&shown, RootKind::Files, 0.0, 0.0, height, HEADING + 150.0);
+    assert!((sections.weight(RootKind::Files) - 1.5).abs() < 1e-4);
+    assert!((sections.weight(RootKind::Data) - 0.5).abs() < 1e-4);
+    assert_eq!(sections.weight(RootKind::Queries), 1.0);
+
+    // A drag past the next section leaves it its minimum height.
+    sections.drag_edge(&shown, RootKind::Files, 0.0, 0.0, height, height);
+    assert!((sections.weight(RootKind::Data) * 100.0 - MIN_BODY).abs() < 1e-3);
+
+    // A folded section between two open ones is skipped: the edge moves against the next open one.
+    sections.toggle_fold(RootKind::Data);
+    assert_eq!(
+        sections.open_below(&shown, RootKind::Files),
+        Some(RootKind::Queries)
+    );
+
+    let blob = prefs::encode(&InterfacePrefs {
+        explorer_sections: sections.clone(),
+        ..Default::default()
+    });
+    let back: InterfacePrefs = prefs::decode(&blob).expect("decodes");
+    assert_eq!(back.explorer_sections, sections);
+}

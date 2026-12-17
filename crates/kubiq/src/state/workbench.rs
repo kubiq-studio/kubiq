@@ -1024,9 +1024,9 @@ pub struct WorkbenchState {
     /// The list a strip's hidden-unsaved mark opened: the hidden tabs with unsaved changes, and
     /// where the press went down (`inbox-unified-explorer` §5.2).
     pub hidden_tabs: Option<(Vec<PanelKind>, (f32, f32))>,
-    /// The explorer's sections the user folded. A folded section draws its heading only. Memory
-    /// only, like the rest of the window's explorer state.
-    pub folded_roots: std::collections::HashSet<crate::state::node::RootKind>,
+    /// The explorer's sections: which the user folded and how the open ones share the height.
+    /// Global, and written to the interface's preferences (`InterfacePrefs::explorer_sections`).
+    pub explorer_sections: crate::state::explorer::sections::ExplorerSections,
     /// The workspace sections of the Explorer lens the user folded, by root id (§11). Memory only.
     pub folded_workspaces: std::collections::HashSet<kubiq_proto::ids::ProjectId>,
     /// The right-click menu of a row in the section of a workspace that is not on screen: the
@@ -1286,7 +1286,7 @@ impl Default for WorkbenchState {
             quick_cursor: 0,
             tab_menu: None,
             hidden_tabs: None,
-            folded_roots: std::collections::HashSet::new(),
+            explorer_sections: Default::default(),
             folded_workspaces: std::collections::HashSet::new(),
             workspace_row_menu: None,
             file_dialog: None,

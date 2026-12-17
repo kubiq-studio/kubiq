@@ -4,7 +4,7 @@
 //! schema and versions it**. A blob that fails to parse, or that carries a schema this build does
 //! not know, is discarded and the window opens on defaults.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use kubiq_proto::acp::AcpCapabilitiesRecord;
 use kubiq_proto::assist::{
@@ -424,6 +424,11 @@ pub struct UiSettings {
     /// Hidden is read from the name here — the wire carries no flag for it.
     #[serde(default)]
     pub explorer_hidden: bool,
+    /// Whether the explorer shows each section: `Auto` (the mode that owns it decides), `Show`
+    /// or `Hide`. A section with no entry is `Auto`. Empty by default.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub explorer_sections:
+        BTreeMap<crate::state::node::RootKind, crate::state::explorer::sections::SectionShow>,
     /// The window-capture control in the titlebar, and its keystroke. Off removes both;
     /// the editor stays reachable by opening a PNG and by pasting one.
     #[serde(default = "default_true")]
@@ -570,6 +575,7 @@ impl Default for UiSettings {
             browser_persist: true,
             explorer_preview: true,
             explorer_hidden: false,
+            explorer_sections: BTreeMap::new(),
             capture_enabled: true,
             rail_projects: true,
             hidden_modes: Vec::new(),
