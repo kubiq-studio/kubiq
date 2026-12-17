@@ -530,6 +530,9 @@ pub enum MenuId {
     BrowserMore,
     /// The search-engine dropdown on the Browser settings page.
     BrowserEngine,
+    /// A searchable choice in a settings or connection form (`ui::choice_dropdown`): an SSH host,
+    /// a sign-in method, a database or storage kind. The key is the picker's own id.
+    Choice(&'static str),
 }
 
 /// The editor top row's `⋯`, while it is down.

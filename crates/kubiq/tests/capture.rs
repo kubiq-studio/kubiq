@@ -26,8 +26,8 @@ use kubiq::theme::ThemeId;
 use kubiq_proto::bus::{self, To};
 use kubiq_proto::files::{DirEntry, DirListing, EntryKind};
 use kubiq_proto::git::{
-    GitCommit, GitCounts, GitEntry, GitHead, GitNested, GitPathChange, GitRef, GitRefKind, GitWho,
-    RepoOverview,
+    GitCommit, GitCounts, GitDecoration, GitDecorationKind, GitEntry, GitHead, GitNested,
+    GitPathChange, GitRef, GitRefKind, GitWho, RepoOverview,
 };
 use kubiq_proto::ids::TaskId;
 use kubiq_proto::ids::{ProjectId, SessionId};
@@ -165,7 +165,14 @@ fn who(time: i64) -> GitWho {
     }
 }
 
-fn commit(short: &str, summary: &str, parent: Option<&str>, refs: Vec<String>) -> GitCommit {
+fn dec(name: &str, kind: GitDecorationKind) -> GitDecoration {
+    GitDecoration {
+        name: name.to_string(),
+        kind,
+    }
+}
+
+fn commit(short: &str, summary: &str, parent: Option<&str>, refs: Vec<GitDecoration>) -> GitCommit {
     GitCommit {
         id: format!("{short}000000000"),
         short_id: short.to_string(),
@@ -379,7 +386,12 @@ fn seed(fx: &mut Fx) {
                 "9f3a10c",
                 "Refit the terminal on resize",
                 Some("4c8b221"),
-                vec!["main".into()],
+                vec![
+                    dec("HEAD", GitDecorationKind::Head),
+                    dec("main", GitDecorationKind::Current),
+                    dec("origin/HEAD", GitDecorationKind::RemoteHead),
+                    dec("origin/main", GitDecorationKind::Remote),
+                ],
             ),
             commit(
                 "4c8b221",
@@ -387,7 +399,12 @@ fn seed(fx: &mut Fx) {
                 Some("1aa5c62"),
                 Vec::new(),
             ),
-            commit("1aa5c62", "Cut 0.3.0", None, vec!["v0.3.0".into()]),
+            commit(
+                "1aa5c62",
+                "Cut 0.3.0",
+                None,
+                vec![dec("v0.3.0", GitDecorationKind::Tag)],
+            ),
         ],
         next_cursor: None,
     });

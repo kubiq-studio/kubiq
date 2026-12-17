@@ -742,7 +742,12 @@ same `field(...)` shape `project_menu.rs`'s hand-rolled search uses. A list long
 the picker then filters by label itself. Given the caller's search, the picker never filters: the
 caller narrows `items` and keeps a parallel values list in lockstep before building the picker, so
 `on_pick(index)` stays correct by construction, and an empty result after filtering draws one muted
-"No matches" row rather than a panel with nothing in it. `.disabled(indices)` marks rows drawn but
+"No matches" row rather than a panel with nothing in it. `.searchable()` draws that field whatever the length. **A choice from a list that can grow, or
+that has more than a few entries, is a searchable dropdown, never a row of buttons.** SSH hosts,
+sign-in methods, database kinds and storage kinds are such lists. A settings or connection form
+draws them with `ui::choice_dropdown` (a `Picker` with `.searchable()` and `MenuId::Choice(key)`).
+`choice_group` stays for a fixed set of two to five values, such as a read-only toggle or an access level.
+`.disabled(indices)` marks rows drawn but
 not pickable — a conversation attached to another chat tab, say — in the same faint,
 click-less style the context menu's own disabled label uses; a disabled row is never dropped from
 `items`, because a row that vanishes reads as gone rather than taken, and a picker's own selected

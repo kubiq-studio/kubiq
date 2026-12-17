@@ -39,7 +39,9 @@ use crate::app::AppState;
 use crate::state::db::form::{
     DbConnForm, DbFormInputs, databricks_auth_mismatch, databricks_auths,
 };
+use crate::state::workbench::MenuId;
 use crate::theme::{self, Family, Role};
+use crate::ui::choice_dropdown;
 use crate::ui::kit::{
     Status, Width, check_box, check_box_if, check_label, choice_group, delete_control,
     detail_footer, detail_page, elided, form_group, ghost_button, hint_row, inline_confirm,
@@ -70,6 +72,7 @@ pub fn page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
         db.keystore.as_ref(),
         &app.workbench.settings.host.ssh_profiles,
         &app.workbench.settings.host.connections,
+        app.workbench.open_menu,
         window,
         cx,
     )];
@@ -202,6 +205,7 @@ fn connection_group(
     keystore: Option<&DbKeystore>,
     profiles: &[SshProfile],
     connections: &[Connection],
+    menu: Option<MenuId>,
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
@@ -240,11 +244,12 @@ fn connection_group(
                 "PostgreSQL, MySQL and MariaDB, SQLite, SQL Server, a Databricks SQL warehouse, MongoDB \
                  or Azure Cosmos DB for NoSQL.",
             ))
-            .child(choice_group(
+            .child(choice_dropdown(
+                &cx.entity(),
+                menu,
                 "db-form-kind",
                 &names,
                 selected,
-                true,
                 move |ix, window, cx| {
                     let Some(kind) = DbKind::ALL.get(ix).copied() else {
                         return;
@@ -351,12 +356,21 @@ fn connection_group(
             inputs,
             keystore,
             connections,
+            menu,
             window,
             cx,
         ));
     } else if kind == DbKind::Cosmos {
         // 4c ─ an Azure Cosmos DB account.
-        rows.extend(cosmos_rows(form, inputs, keystore, connections, window, cx));
+        rows.extend(cosmos_rows(
+            form,
+            inputs,
+            keystore,
+            connections,
+            menu,
+            window,
+            cx,
+        ));
     } else {
         // 4d ─ a server.
         rows.push(field_row(
@@ -471,7 +485,7 @@ fn connection_group(
                 .into_any_element(),
         ));
         if form.can_tunnel() {
-            rows.push(tunnel_row(form, profiles, cx));
+            rows.push(tunnel_row(form, profiles, menu, cx));
         }
     }
 
@@ -484,6 +498,7 @@ fn databricks_rows(
     inputs: &DbFormInputs,
     keystore: Option<&DbKeystore>,
     connections: &[Connection],
+    menu: Option<MenuId>,
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> Vec<AnyElement> {
@@ -532,11 +547,12 @@ fn databricks_rows(
         .flex_none()
         .gap_1()
         .w(px(CONTROL_WIDTH))
-        .child(choice_group(
+        .child(choice_dropdown(
+            &cx.entity(),
+            menu,
             "db-form-dbx-auth",
             &options,
             selected,
-            true,
             move |ix, _, cx| {
                 let Some(auth) = choices.get(ix).copied() else {
                     return;
@@ -613,6 +629,7 @@ fn cosmos_rows(
     inputs: &DbFormInputs,
     keystore: Option<&DbKeystore>,
     connections: &[Connection],
+    menu: Option<MenuId>,
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> Vec<AnyElement> {
@@ -698,11 +715,12 @@ fn cosmos_rows(
         div()
             .flex_none()
             .w(px(CONTROL_WIDTH))
-            .child(choice_group(
+            .child(choice_dropdown(
+                &cx.entity(),
+                menu,
                 "db-form-cosmos-auth",
                 &options,
                 selected,
-                true,
                 move |ix, _, cx| {
                     let Some(auth) = CosmosAuth::ALL.get(ix).copied() else {
                         return;
@@ -887,6 +905,7 @@ fn entra_row(
 fn tunnel_row(
     form: &DbConnForm,
     profiles: &[SshProfile],
+    menu: Option<MenuId>,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let mut options: Vec<(&str, Option<&str>)> = vec![("None", None)];
@@ -902,11 +921,12 @@ fn tunnel_row(
         .flex_none()
         .gap_1()
         .w(px(CONTROL_WIDTH))
-        .child(choice_group(
+        .child(choice_dropdown(
+            &cx.entity(),
+            menu,
             "db-form-ssh",
             &options,
             selected,
-            true,
             move |ix, _, cx| {
                 let Some(ssh) = ids.get(ix).copied() else {
                     return;

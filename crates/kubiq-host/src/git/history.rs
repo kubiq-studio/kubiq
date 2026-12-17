@@ -6,7 +6,8 @@ use std::path::Path;
 
 use git2::{BranchType, Delta, DiffFindOptions, DiffOptions, Oid, Sort};
 use kubiq_proto::git::{
-    GitChangedPath, GitCommit, GitError, GitPathChange, GitRef, GitRefKind, GitWho,
+    GitChangedPath, GitCommit, GitDecoration, GitDecorationKind, GitError, GitPathChange, GitRef,
+    GitRefKind, GitWho,
 };
 
 use super::graph::{self, Lanes};
@@ -284,25 +285,53 @@ fn touches_path(
     Ok(diff.deltas().len() > 0)
 }
 
-/// Ref names by the commit they point at, built once per page. `HEAD` and the stash are not
-/// decorations any screen draws.
-fn decorations_of(repo: &git2::Repository) -> Result<HashMap<Oid, Vec<String>>, GitError> {
-    let mut map: HashMap<Oid, Vec<String>> = HashMap::new();
+/// Decorations by the commit they point at, built once per page, each list in
+/// [`GitDecorationKind`] order. `HEAD` is one of them. The stash and any namespace other than
+/// branches and tags are not.
+fn decorations_of(repo: &git2::Repository) -> Result<HashMap<Oid, Vec<GitDecoration>>, GitError> {
+    let mut map: HashMap<Oid, Vec<GitDecoration>> = HashMap::new();
+    let head = repo.head().ok();
+    let current = head
+        .as_ref()
+        .filter(|head| head.is_branch())
+        .and_then(|head| head.name().ok().map(str::to_string));
+    if let Some(commit) = head.as_ref().and_then(|head| head.peel_to_commit().ok()) {
+        map.entry(commit.id()).or_default().push(GitDecoration {
+            name: "HEAD".to_string(),
+            kind: GitDecorationKind::Head,
+        });
+    }
     for found in repo.references().map_err(map_error)? {
         let r = found.map_err(map_error)?;
-        let name = r.name().ok();
-        if name == Some("HEAD") || name.is_some_and(|n| n.starts_with("refs/stash")) {
+        let Some(name) = r.name().ok() else {
             continue;
-        }
+        };
+        let kind = if current.as_deref() == Some(name) {
+            GitDecorationKind::Current
+        } else if name.starts_with("refs/heads/") {
+            GitDecorationKind::Local
+        } else if name.starts_with("refs/remotes/") && name.ends_with("/HEAD") {
+            GitDecorationKind::RemoteHead
+        } else if name.starts_with("refs/remotes/") {
+            GitDecorationKind::Remote
+        } else if name.starts_with("refs/tags/") {
+            GitDecorationKind::Tag
+        } else {
+            continue;
+        };
         let Ok(commit) = r.peel_to_commit() else {
             continue;
         };
         let Some(shorthand) = r.shorthand().ok() else {
             continue;
         };
-        map.entry(commit.id())
-            .or_default()
-            .push(shorthand.to_string());
+        map.entry(commit.id()).or_default().push(GitDecoration {
+            name: shorthand.to_string(),
+            kind,
+        });
+    }
+    for list in map.values_mut() {
+        list.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.name.cmp(&b.name)));
     }
     Ok(map)
 }
@@ -310,7 +339,7 @@ fn decorations_of(repo: &git2::Repository) -> Result<HashMap<Oid, Vec<String>>, 
 fn to_git_commit(
     repo: &git2::Repository,
     commit: &git2::Commit<'_>,
-    decorations: &HashMap<Oid, Vec<String>>,
+    decorations: &HashMap<Oid, Vec<GitDecoration>>,
 ) -> GitCommit {
     let mine = repo
         .signature()

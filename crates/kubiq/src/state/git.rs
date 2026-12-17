@@ -35,8 +35,8 @@ use std::collections::HashSet;
 use chrono::{DateTime, Utc};
 use kubiq_proto::files::{DiffBase, FileDiff};
 use kubiq_proto::git::{
-    GitChangedPath, GitCommit, GitCounts, GitEntry, GitHead, GitNested, GitPathChange, GitRef,
-    GitRefKind, GitResetMode, GitSubmodule, RepoOverview,
+    GitChangedPath, GitCommit, GitCounts, GitDecoration, GitDecorationKind, GitEntry, GitHead,
+    GitNested, GitPathChange, GitRef, GitRefKind, GitResetMode, GitSubmodule, RepoOverview,
 };
 
 use crate::state::when;
@@ -423,6 +423,13 @@ pub fn submodule_rows(submodules: &[GitSubmodule]) -> Vec<RefRow> {
         .collect()
 }
 
+/// Where a jump in the history lands: a sidebar ref (an index into `GitView::refs`) or `HEAD`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitJump {
+    Ref(usize),
+    Head,
+}
+
 /// One commit in the history.
 ///
 /// `lane` is which column of the graph the commit's dot sits in, and `merges` are the lanes that
@@ -443,8 +450,9 @@ pub struct CommitRow {
     /// match a child to its parent's lane with. `graph_cells` uses them to tell where a lane
     /// begins and ends.
     pub parents: Vec<String>,
-    /// Branch and tag names pointing at this commit, for the decorations.
-    pub refs: Vec<String>,
+    /// What points at this commit — `HEAD`, branches, tags — each with its kind, for the
+    /// decorations.
+    pub refs: Vec<GitDecoration>,
     /// Whether the signed-in user is its author, which is what the history's one filter asks.
     pub mine: bool,
 }
@@ -1085,10 +1093,10 @@ pub struct GitView {
     pub log_cursor: Option<String>,
     /// Whether the last page had no `next_cursor`: the history has nothing more to page in.
     pub log_done: bool,
-    /// The ref (an index into `refs`) a branch click wants scrolled to and selected once its
-    /// commit is on screen — set when the filters were cleared or older pages must be paged in
-    /// first. Settled by `AppState::settle_git_jump` after each log page.
-    pub jump_ref: Option<usize>,
+    /// The commit a branch click or the HEAD button wants scrolled to and selected once it is on
+    /// screen — set when the filters were cleared or older pages must be paged in first. Settled
+    /// by `AppState::settle_git_jump` after each log page.
+    pub jump: Option<GitJump>,
     /// The cursor of the `ProjectGitLog` request currently in flight, i.e. the one whose
     /// `GitLogPage` reply the view is waiting on. `None` means no reply is outstanding.
     ///
@@ -1166,7 +1174,7 @@ impl GitView {
             lane_count: 0,
             log_cursor: None,
             log_done: false,
-            jump_ref: None,
+            jump: None,
             log_inflight: None,
             range_from: None,
             range_to: None,
@@ -1343,8 +1351,26 @@ impl GitView {
         self.commits.iter().position(|commit| {
             (!row.target.is_empty()
                 && (commit.short_id == row.target || commit.id.starts_with(&row.target)))
-                || commit.refs.iter().any(|name| name == &row.name)
+                || commit.refs.iter().any(|dec| dec.name == row.name)
         })
+    }
+
+    /// The commit in the loaded history `HEAD` points at, if that page has landed.
+    pub fn head_commit_index(&self) -> Option<usize> {
+        self.commits.iter().position(|commit| {
+            commit
+                .refs
+                .iter()
+                .any(|dec| dec.kind == GitDecorationKind::Head)
+        })
+    }
+
+    /// The commit in the loaded history a jump lands on, if that page has landed.
+    pub fn commit_index_for_jump(&self, jump: GitJump) -> Option<usize> {
+        match jump {
+            GitJump::Ref(index) => self.commit_index_for_ref(index),
+            GitJump::Head => self.head_commit_index(),
+        }
     }
 
     /// The rows in one section the sidebar is drawing, with the index each is selected by —
@@ -1465,7 +1491,7 @@ impl GitView {
         self.set_commits(Vec::new());
         self.log_cursor = None;
         self.log_done = false;
-        self.jump_ref = None;
+        self.jump = None;
         self.log_inflight = None;
         self.branch_filter = None;
         self.selected_commit = None;

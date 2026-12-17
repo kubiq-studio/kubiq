@@ -40,7 +40,7 @@ use crate::state::file_picker::{
     Commit, FilePickerState, PickKind, PickerCount, PickerKey, PickerOwner, PickerView, Pressed,
 };
 use crate::state::git::{
-    ChangeSection, GitAction, GitConfirm, GitMenuKind, GitPending, GitView, RefSection,
+    ChangeSection, GitAction, GitConfirm, GitJump, GitMenuKind, GitPending, GitView, RefSection,
     Side as GitSide, can_stage, can_unstage, checkout_conflict, commit_rows, ref_rows,
     submodule_rows,
 };

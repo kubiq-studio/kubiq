@@ -174,7 +174,7 @@ are the design decisions of `_docs/wip/settings-ux.md` §8.
 | D4 | `record_list` → drill-in. No inline editor, no modal. Delete in the footer. Every destructive verb confirms in place. A row has at most one quick verb (`row_verb`) and its Edit. A count shows once: on the bar for one list, on the sub-headings for two or more groups. |
 | D5 | Icon-only buttons have a tooltip. Disabled buttons stay visible and say why. |
 | D6 | `status_line` under the row, scoped `banner`, `toast`, `kit::loading`. Nothing else. |
-| D7-D9 | Peer groups are tabs. `choice_group` for 2-5 options, `Picker` above about 7, no cycle buttons. `check_box` for booleans. |
+| D7-D9 | Peer groups are tabs. `choice_group` for 2-5 fixed options. A list that can grow (SSH hosts, sign-in methods, database and storage kinds) is a searchable `Picker` (`ui::choice_dropdown`), never buttons. No cycle buttons. `check_box` for booleans. |
 | D10 | Errors say what failed and on what. No ids. Pointers are buttons with the nav label. Status lines are sentences. Adds read "Add <noun>". Secondary actions are in the bar. |
 | D11b | Type tags are `type_tag`, states are `state_chip`. Drill-in fields have one width rule. Field values are in the body size. Every `form_group` has the same spacing and rule. |
 | D11, D12 | Long text is elided or wraps. The verbs column is `flex_none`. Pills wrap. At 1024×640 nothing passes the edge and the footer stays pinned. |

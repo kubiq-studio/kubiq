@@ -340,9 +340,14 @@ fn commit_details(commit: &crate::state::git::CommitRow) -> impl IntoElement {
             format!("{} \u{b7} {}", commit.author, commit.when),
             theme::text_muted(),
         ))
-        .children(
-            (!commit.refs.is_empty()).then(|| mono(commit.refs.join(" \u{b7} "), theme::accent())),
-        )
+        .children((!commit.refs.is_empty()).then(|| {
+            div().flex().flex_wrap().gap_1().children(
+                commit
+                    .refs
+                    .iter()
+                    .map(crate::ui::git::history::decoration_chip),
+            )
+        }))
 }
 
 /// One list's heading. Staged carries a right-justified `-` (unstage all), Unstaged a `+`

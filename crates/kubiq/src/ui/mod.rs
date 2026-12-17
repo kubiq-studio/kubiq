@@ -95,6 +95,8 @@ pub mod workspace;
 use gpui::{App, ClickEvent, Context, ElementId, Entity, SharedString, Window};
 
 use crate::app::AppState;
+use crate::state::workbench::MenuId;
+use crate::ui::kit::{Picker, PickerStyle};
 
 /// Adapt a method on the root view into the plain handler the kit expects.
 ///
@@ -133,6 +135,47 @@ pub fn dismiss(
             f(this, window, cx);
         });
     }
+}
+
+/// A one-of-many choice in a form, as a searchable dropdown: the shape for SSH hosts, sign-in
+/// methods and database or storage kinds. `options` are `(label, tooltip)`, `selected` indexes
+/// them and may be out of range (a stale value, drawn as "Choose..."). `key` names the picker and
+/// its [`MenuId::Choice`]; `open` is `workbench.open_menu`. The pick closes the menu first.
+pub fn choice_dropdown(
+    view: &Entity<AppState>,
+    open: Option<MenuId>,
+    key: &'static str,
+    options: &[(&str, Option<&str>)],
+    selected: usize,
+    on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Picker {
+    let label = options
+        .get(selected)
+        .map(|(label, _)| (*label).to_string())
+        .unwrap_or_else(|| "Choose...".to_string());
+    let mut picker = Picker::new(key, label)
+        .style(PickerStyle::Field)
+        .items(options.iter().map(|(label, _)| *label))
+        .row_tooltips(
+            options
+                .iter()
+                .filter_map(|(label, tip)| tip.map(|tip| (label.to_string(), tip.to_string()))),
+        )
+        .searchable()
+        .open(open == Some(MenuId::Choice(key)));
+    if selected < options.len() {
+        picker = picker.selected(selected);
+    }
+    let close = view.clone();
+    picker
+        .on_toggle(handler(view, move |this, _, cx| {
+            this.open_menu(MenuId::Choice(key), cx)
+        }))
+        .on_dismiss(handler(view, |this, _, cx| this.close_menu(cx)))
+        .on_pick(move |index, window, cx| {
+            close.update(cx, |this, cx| this.close_menu(cx));
+            on_pick(index, window, cx);
+        })
 }
 
 /// The same, for the kit's index-carrying callbacks: tab strips and menu rows.

@@ -422,7 +422,17 @@ impl AppState {
     /// loaded pages the jump waits for them — see [`Self::settle_git_jump`].
     pub fn jump_to_git_ref(&mut self, index: usize, cx: &mut Context<Self>) {
         self.select_git_ref(index, cx);
-        if self.scroll_to_git_ref(index, cx) {
+        self.jump_git(GitJump::Ref(index), cx);
+    }
+
+    /// Bring the history to the commit `HEAD` points at, the same way [`Self::jump_to_git_ref`]
+    /// brings it to a ref's.
+    pub fn jump_to_git_head(&mut self, cx: &mut Context<Self>) {
+        self.jump_git(GitJump::Head, cx);
+    }
+
+    fn jump_git(&mut self, jump: GitJump, cx: &mut Context<Self>) {
+        if self.scroll_to_git_jump(jump, cx) {
             return;
         }
         let Some(git) = self.git_view_mut(cx) else {
@@ -430,19 +440,19 @@ impl AppState {
         };
         let reload = git.branch_filter.is_some();
         git.clear_filters();
-        git.jump_ref = Some(index);
+        git.jump = Some(jump);
         if reload {
             self.send_git_log(None, cx);
             cx.notify();
-        } else if !self.scroll_to_git_ref(index, cx) {
+        } else if !self.scroll_to_git_jump(jump, cx) {
             self.load_more_git_log(cx);
         }
     }
 
-    /// Select the ref's commit and scroll to its row if that row is drawn. Returns whether it was.
-    fn scroll_to_git_ref(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+    /// Select the jump's commit and scroll to its row if that row is drawn. Returns whether it was.
+    fn scroll_to_git_jump(&mut self, jump: GitJump, cx: &mut Context<Self>) -> bool {
         let Some((commit, slot)) = self.git_view(cx).and_then(|git| {
-            let commit = git.commit_index_for_ref(index)?;
+            let commit = git.commit_index_for_jump(jump)?;
             let slot = git
                 .visible_commits()
                 .iter()
@@ -453,7 +463,7 @@ impl AppState {
         };
         self.select_git_commit(Some(commit), cx);
         if let Some(git) = self.git_view_mut(cx) {
-            git.jump_ref = None;
+            git.jump = None;
         }
         self.git_scroll
             .scroll_to_item(slot, gpui::ScrollStrategy::Top);
@@ -461,18 +471,18 @@ impl AppState {
         true
     }
 
-    /// Finish a pending [`Self::jump_to_git_ref`] after a log page landed: scroll if the commit is
-    /// there now, ask for the next page if not, give up when the history has no more.
+    /// Finish a pending jump after a log page landed: scroll if the commit is there now, ask for
+    /// the next page if not, give up when the history has no more.
     pub fn settle_git_jump(&mut self, cx: &mut Context<Self>) {
-        let Some(index) = self.git_view(cx).and_then(|git| git.jump_ref) else {
+        let Some(jump) = self.git_view(cx).and_then(|git| git.jump) else {
             return;
         };
-        if self.scroll_to_git_ref(index, cx) {
+        if self.scroll_to_git_jump(jump, cx) {
             return;
         }
         if self.git_view(cx).is_some_and(|git| git.log_done) {
             if let Some(git) = self.git_view_mut(cx) {
-                git.jump_ref = None;
+                git.jump = None;
             }
         } else {
             self.load_more_git_log(cx);

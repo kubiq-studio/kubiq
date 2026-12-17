@@ -39,6 +39,7 @@ use crate::state::settings::{
 use crate::state::settings::{ConnectorTab, FIELD_AGENT_HOME, FIELD_GRANT_PATH, HarnessTab};
 use crate::theme;
 use crate::theme::{Family, Role};
+use crate::ui::choice_dropdown;
 use crate::ui::kit::{
     DialogSpec, KubiqIcon, NavGroup, RowAction, Tab, check_box, check_label, choice_pill, column,
     delete_control, detail_banners, detail_footer, detail_page, elided, field, form_group,
@@ -3921,19 +3922,28 @@ pub fn ssh_detail(
         input.read(cx).focus_handle(cx).is_focused(window)
     };
 
-    let methods: Vec<AnyElement> = SshMethod::ALL
+    let method_options: Vec<(&str, Option<&str>)> = SshMethod::ALL
         .iter()
-        .map(|method| {
-            let method = *method;
-            choice_pill(
-                ElementId::Name(format!("app-settings-ssh-method-{}", method.code()).into()),
-                method.label(),
-                form.method == method,
-                cx.listener(move |this, _, _, cx| this.pick_ssh_method(method, cx)),
-            )
-            .into_any_element()
-        })
+        .map(|method| (method.label(), None))
         .collect();
+    let methods = choice_dropdown(
+        &view,
+        app.workbench.open_menu,
+        "app-settings-ssh-method",
+        &method_options,
+        SshMethod::ALL
+            .iter()
+            .position(|method| *method == form.method)
+            .unwrap_or(0),
+        {
+            let view = view.clone();
+            move |ix, _, cx| {
+                if let Some(method) = SshMethod::ALL.get(ix).copied() {
+                    view.update(cx, |this, cx| this.pick_ssh_method(method, cx));
+                }
+            }
+        },
+    );
 
     let mut connection = vec![
         form_field(
@@ -3985,7 +3995,7 @@ pub fn ssh_detail(
                  target Kubiq should not try to re-describe. A passphrase or a password is filed \
                  in this machine\u{2019}s credential store and never read back.",
             ))
-            .child(div().flex().flex_wrap().gap_2().children(methods))
+            .child(div().w(px(theme::SETTINGS_CONTROL_WIDTH)).child(methods))
             .into_any_element(),
     ];
     if form.method == SshMethod::KeyFile {
