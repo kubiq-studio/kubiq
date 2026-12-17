@@ -417,13 +417,13 @@ pub fn render_query(
         .db(cx)
         .and_then(|db| db.query_tab(&address).map(|tab| (db, tab)))
     else {
-        return crate::ui::kit::loading("db-query-loading", Some("Loading query")).into_any_element();
+        return crate::ui::kit::loading("db-query-loading", Some("Loading query"))
+            .into_any_element();
     };
     let session = tab.session;
     let body = render(app, &tab.key(), cx);
     let picker = db.queries.picker.filter(|picker| {
-        picker.session == session
-            && app.workbench.open_menu == Some(crate::state::MenuId::DbSql)
+        picker.session == session && app.workbench.open_menu == Some(crate::state::MenuId::DbSql)
     });
     let Some(picker) = picker else {
         return body;
@@ -466,11 +466,7 @@ pub fn render_query(
 }
 
 /// A query store file's tab: the file's name, and the SQL tab's marks.
-pub fn query_tab_info(
-    app: &AppState,
-    item: &crate::state::item::ItemKey,
-    cx: &App,
-) -> TabInfo {
+pub fn query_tab_info(app: &AppState, item: &crate::state::item::ItemKey, cx: &App) -> TabInfo {
     let name = item
         .store_query()
         .map(|path| path.rsplit('/').next().unwrap_or(path).to_string())

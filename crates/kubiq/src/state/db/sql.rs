@@ -134,7 +134,7 @@ pub enum ResultBody {
         grid: Option<Entity<TableState<GridDelegate>>>,
     },
     /// A plan.
-    Plan(PlanState),
+    Plan(Box<PlanState>),
     /// Nothing to draw beyond the note: an affected count, "Done", or an error.
     Note,
 }
@@ -227,7 +227,7 @@ pub fn result_of(
                         .get(index)
                         .map(|job| job.sql.clone())
                         .unwrap_or_default();
-                    (false, note, ResultBody::Plan(state))
+                    (false, note, ResultBody::Plan(Box::new(state)))
                 }
             }
         },

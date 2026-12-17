@@ -101,7 +101,7 @@ since: "2026.09"                         # the Kubiq version the page describes
 ---
 ```
 
-`id` is the field that earns the block. Help links are written `[the Changes panel](git-changes)` —
+`id` is the field that earns the block. Help links are written `[the Changes panel]( git-changes)` —
 an id, not a path — so moving a page between folders breaks nothing, and `redirects` keeps any
 `kubiq://` link a user has already pasted working. The packer resolves ids to paths at build time and
 ships the map, so `View::Help { page }` accepts either and the id wins.
@@ -196,7 +196,7 @@ describing the move. "Open the git mode" becomes a link that opens the git mode.
 Two additions to `state/nav`:
 
 - **`View::Help { page }`** — a destination inside the manual, where `page` is an id (§2.2) or a
-  path, id first. `[panes](panes)` and `[panes](../concepts/panes.md)` both land, and
+  path, id first. `[panes]( panes)` and `[panes]( ../concepts/panes.md)` both land, and
   `kubiq://./help/git-changes#staging` is a deep link anyone can paste. Prose should use the id
   form; the path form exists so a page copied in from elsewhere is not broken on arrival.
 - **a project-less form** — help content ships before it knows any project ULID, so it cannot write
@@ -235,7 +235,7 @@ Resolution is most-specific-first, and stops at the first hit:
    drift from a renamed enum variant without the lint (§6) noticing
 3. `view.<View>` of the current destination
 4. `rail.<RailMode>`
-5. `index.md`
+5. the `index` page
 
 The "explicit page" rung is how a specific place gets a specific page: a modal, a dialog or a
 settings section declares `fn help_page() -> Option<&'static str>` and F1 there lands on it. Nothing
@@ -315,7 +315,7 @@ The resolver takes a **list** of bundle roots, not one, and each root declares a
 manifest. Kubiq ships `kubiq`; Studio adds `studio` and its own bundle beside the first.
 
 Merge rules, stated now so the second bundle is not a rewrite: page paths are namespaced
-(`kubiq/git/overview.md`), nav trees concatenate in root order, and a later root **may add** context
+(the `kubiq/git/overview` page), nav trees concatenate in root order, and a later root **may add** context
 keys and **may override** one it declares deliberately — but the override is in the later manifest,
 never a patch of the earlier one. One bundle, one file, no cross-references that assume the other is
 present.
@@ -339,7 +339,7 @@ far better served than today.
 
 ## 11. What this owes the library when it lands
 
-- A feature document, `features/help.md` — deleting help from Kubiq would delete it, so it is a
+- A feature document, the help feature document — deleting help from Kubiq would delete it, so it is a
   feature by the placement rule, and it becomes the owner of every fact here.
 - A fact-ownership row in `INDEX.md` §3, which has no row for help or for the KB today.
 - Decision rows, next free number **D146** (D97–D100 are reserved unwritten by

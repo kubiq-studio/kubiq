@@ -470,7 +470,7 @@ impl Projects {
     /// This is the one point every creation path goes through, unlike the interface's helper, which
     /// only the "Add project" dialog calls.
     fn next_colour(&self) -> usize {
-        let mut used = vec![0usize; PROJECT_COLOUR_COUNT];
+        let mut used = [0usize; PROJECT_COLOUR_COUNT];
         for record in &self.records {
             used[record.colour % PROJECT_COLOUR_COUNT] += 1;
         }

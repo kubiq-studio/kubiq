@@ -111,10 +111,10 @@ pub(crate) fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             .flex()
             .gap_6()
             .items_start()
-            .child(div().flex_1().min_w(px(0.)).child(chart(&usage, cx)))
-            .child(div().w(px(SIDE_WIDTH)).flex_none().child(models(&usage))),
+            .child(div().flex_1().min_w(px(0.)).child(chart(usage, cx)))
+            .child(div().w(px(SIDE_WIDTH)).flex_none().child(models(usage))),
     )
-    .child(top_table(&usage, cx))
+    .child(top_table(usage, cx))
     .into_any_element()
 }
 

@@ -97,7 +97,10 @@ fn prune(builder: &mut ignore::WalkBuilder, all: Arc<HashSet<PathBuf>>, own: Opt
 /// Discovery results, per project root and exclude set. A walk of the whole tree is too much to pay
 /// on every search and every index build, so it is kept until [`invalidate`] — the watcher calls it
 /// when repository plumbing moves, and a project's open does.
-static CACHE: Mutex<Vec<((PathBuf, Vec<String>), Vec<PathBuf>)>> = Mutex::new(Vec::new());
+static CACHE: Mutex<Vec<CacheEntry>> = Mutex::new(Vec::new());
+
+/// One cached discovery: the (root, excludes) key and the repositories found.
+type CacheEntry = ((PathBuf, Vec<String>), Vec<PathBuf>);
 
 /// Forget what is known about `root`'s nested repositories.
 pub fn invalidate(root: &Path) {
@@ -220,7 +223,7 @@ mod tests {
     }
 
     fn walked_all(walks: Vec<ignore::WalkBuilder>) -> Vec<String> {
-        let mut seen: Vec<String> = walks.into_iter().flat_map(|b| walked(b)).collect();
+        let mut seen: Vec<String> = walks.into_iter().flat_map(walked).collect();
         seen.sort();
         seen
     }

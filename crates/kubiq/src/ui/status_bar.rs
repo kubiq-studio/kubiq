@@ -465,11 +465,9 @@ fn caret_item(app: &AppState, cx: &App) -> Option<impl IntoElement> {
         let buffer = match app.workbench.active_panel.as_ref()? {
             PanelKind::Item(item) if item.is_doc() => open.kb.doc(&item.tab)?.buffer()?.clone(),
             PanelKind::DbSql(key) => open.db.sql_tab(key)?.editor.clone()?,
-            PanelKind::Item(item) if item.is_store_query() => open
-                .db
-                .query_tab(&item.query_address()?)?
-                .editor
-                .clone()?,
+            PanelKind::Item(item) if item.is_store_query() => {
+                open.db.query_tab(&item.query_address()?)?.editor.clone()?
+            }
             _ => return None,
         };
         let position = buffer.read(cx).cursor_position();

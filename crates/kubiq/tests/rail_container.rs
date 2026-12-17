@@ -79,8 +79,8 @@ fn every_slug_is_the_one_a_help_page_already_claims() {
     assert_eq!(
         slugs,
         [
-            "control", "teamsall", "sink", "ext-demo", "explorer", "ide", "git", "db",
-            "storage", "agents", "teams", "kb", "tasks",
+            "control", "teamsall", "sink", "ext-demo", "explorer", "ide", "git", "db", "storage",
+            "agents", "teams", "kb", "tasks",
         ]
     );
 }
@@ -219,8 +219,10 @@ fn an_unregistered_mode_keeps_its_saved_layout_across_a_round_trip() {
         "the premise: nothing is registered under it"
     );
 
-    let mut view = ViewPrefs::default();
-    view.rail_mode = RailMode::AGENTS;
+    let mut view = ViewPrefs {
+        rail_mode: RailMode::AGENTS,
+        ..ViewPrefs::default()
+    };
     view.modes.insert(
         contributed,
         ModeLayout {

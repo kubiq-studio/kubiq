@@ -250,7 +250,11 @@ fn each_statement_with_a_plan_is_one_plan() {
     // each one cut out is a showplan with the same plan
     for (i, a) in all.iter().enumerate() {
         let cut = one_statement(STATEMENTS, i).unwrap();
-        assert_eq!(analyze_as(&cut, None).unwrap(), [a.clone()], "{cut}");
+        assert_eq!(
+            analyze_as(&cut, None).unwrap(),
+            std::slice::from_ref(a),
+            "{cut}"
+        );
     }
     assert_eq!(one_statement(STATEMENTS, 3), None);
 }

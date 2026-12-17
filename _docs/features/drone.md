@@ -184,14 +184,14 @@ a **contributed carrier**: an edition registers one through the origin-carrier c
 (`ext::origin`) with its kind, its list of targets, which saved remote it claims as its own drone,
 and a launch hook. The base registers none. Saving an origin writes the record and stops; nothing
 dials until the project is opened. Opening it launches or adopts the drone from the interface's side
-of the bus. **Any host already attached to the origin's machine is adopted, whatever it was
+of the bus. **Any host attached to the origin's machine is adopted, whatever it was
 launched with** — a saved host on the same SSH profile, or one the origin's contributed carrier
 claims as that target — and asked to serve the folder. Only with none is a drone launched: a dial
 for a profile, the launch hook for a contributed carrier. An origin naming a carrier this build
 lacks puts a sentence on the row.
 
 **A drone serves what it is asked to.** `ServeProject { project_id, path }` is a drone's one
-catalogue write: serve the far folder under the id the local catalogue already holds. The window
+catalogue write: serve the far folder under the id the local catalogue holds. The window
 sends it for one project as it is opened against an attached host, and for every project pinned to
 a machine as a host on it attaches — reconnects included, since a restarted drone remembers
 nothing. The drone answers every client with its whole `ProjectList`, which moves the project's
@@ -200,7 +200,7 @@ serving to it and re-asks the open tree; a folder that is not a directory there 
 it — its catalogue is written through `AddProject`. Until a drone serves it, a pinned project's
 folder and pane requests are dropped rather than sent to the local host, which would read the same
 path on the wrong machine. The window sends it once per attach and per (re-)pin, and skips it when
-the project is already served there. A refusal of it lands on the project's row, not the banner.
+the project is served there. A refusal of it lands on the project's row, not the banner.
 
 **An upload is keyed by drone version and message schema** (`~/.cache/kubiq/drone/<version>-schema<n>/`),
 and a saved drone path under that cache with another key is ignored, so a binary this build would
@@ -294,7 +294,7 @@ whatever its own *Run against remote* says. The host runs it in
 `<config>/projects/<id>/local/remote/<label>/` — the project has no folder here — with
 `kubiq-remote` injected and the remote instructions appended; a start in such a project with no
 `remote` is refused. A revive is bound the same way (`ReviveConversation.remote`), and a mission's
-launch too; a restore that finds the drone not yet attached holds its revives until the drone's
+launch too; a restore that finds the drone unattached holds its revives until the drone's
 `ProjectList` serves the project (`revive_deferred`). The conversation's follow-ups route to the
 host that runs it, not the Hosts dropdown, and the project's tasks, boards and missions to the row's
 owner. The host's own MCP servers that read a project folder (plans, archify, the knowledge base,
@@ -302,7 +302,7 @@ owner. The host's own MCP servers that read a project folder (plans, archify, th
 carries no binding), a serving remote that does not advertise `tools`, and a project whose row is a
 remote's own. A `PaneError` from any drone spawn is shown on the same banner.
 
-A project already open when a drone starts serving it (the drone's `ProjectList` moves its host)
+A project open when a drone starts serving it (the drone's `ProjectList` moves its host)
 has its root listing asked again from the drone: the tree requested at open went to the previous
 host. Until a drone serves a project whose row says `runs_on`, the bus drops that project's folder
 and pane requests (`Bus::send`) instead of letting them fall to the local host, which would read the
@@ -328,7 +328,7 @@ An edition's kind is offered only where it can run: an edition's kind can be lim
   list, a folder, and a lifetime preset. A Check control sits under the profile picker.
 - **The settings' Remote section** (one section, tabs Remotes / Host mode / Settings —
   [`workbench.md`](./workbench.md)) holds every surface below. Its **Settings** tab carries the
-  *Drone list URL* (`HostSettings::drone_list_url`), stored and not yet fetched (`G474`).
+  *Drone list URL* (`HostSettings::drone_list_url`), stored and never fetched (`G474`).
 - **The SSH profiles block** (Remotes tab) is a row list and a drill-in editor page that holds no
   typed values of its own, with Delete confirmed in its footer. Each row carries three feature
   checkboxes (`SshProfile::terminal_enabled` and `SshFeatures`): *Terminal* offers the profile as
@@ -447,7 +447,7 @@ find the pinned id. Reconnect dispatches on carrier: a socket host dials with it
 SSH carrier re-runs the dial with the saved profile, root and preset — cheap and non-destructive,
 because the launch line adopts. Only the **Attached** preset has nothing to reattach to.
 
-**A drone already listening on this machine is a third carrier.** `RemoteCarrier::Unix { path,
+**A drone listening on this machine is a third carrier.** `RemoteCarrier::Unix { path,
 preset }` names a Unix socket — `kubiq-drone --listen`'s, say — and
 `crates/kubiq/src/app/unix_connect.rs` connects it, runs the same `kubiq_proto::carrier::welcome`
 handshake under a ten-second read deadline, and hands the two halves to `start_drone_session()` in

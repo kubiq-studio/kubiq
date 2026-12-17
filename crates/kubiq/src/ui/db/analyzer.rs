@@ -20,9 +20,9 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, ExternalPaths, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Rgba,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point, px,
+    AnyElement, Context, ExternalPaths, Focusable as _, FontWeight, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Rgba, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, point, px,
 };
 use gpui_component::IconName;
 use gpui_component::input::{Textarea, TextareaState};
@@ -251,7 +251,11 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
             (Some(e), None) => ms(e),
             _ if showplan::is(a) => format!(
                 "{} · cost {}",
-                if p.summary.analyzed { "actual" } else { "estimated" },
+                if p.summary.analyzed {
+                    "actual"
+                } else {
+                    "estimated"
+                },
                 p.engine.cost(p.root.total_cost.unwrap_or(0.0))
             ),
             _ => format!(
@@ -425,7 +429,8 @@ fn gated_toggles(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> Vec<
             .into_any_element(),
         );
     }
-    let rows: [(bool, &str, &str, bool, fn(&mut DbPlanTab)); 3] = [
+    type PillRow<'a> = (bool, &'a str, &'a str, bool, fn(&mut DbPlanTab));
+    let rows: [PillRow; 3] = [
         (gates.memory, "db-plan-memory", "Memory", tab.memory, |t| {
             t.memory = !t.memory
         }),
@@ -1057,12 +1062,7 @@ fn table(tab: &DbPlanTab, a: &Analysis, key: &str, cx: &mut Context<AppState>) -
                     .child(n.label()),
             )
             .child(cell(id.to_string(), 36.0, true, theme::text_faint()))
-            .child(cell(
-                own,
-                92.0,
-                true,
-                tint.unwrap_or_else(theme::text),
-            ))
+            .child(cell(own, 92.0, true, tint.unwrap_or_else(theme::text)))
             .child(cell(pct, 52.0, true, theme::text_muted()))
             .child(cell(opt(n.calc.rows), 84.0, true, theme::text()))
             .child(cell(opt(n.calc.plan_rows), 84.0, true, theme::text_muted()))
@@ -1276,7 +1276,12 @@ fn compare_view(tab: &DbPlanTab) -> AnyElement {
             .py_0p5()
             .text_size(theme::font(Family::Content, Role::Dense))
             .child(cell(t.label, 180.0, false, theme::text()))
-            .child(cell(total_text(t, t.before), 120.0, true, theme::text_muted()))
+            .child(cell(
+                total_text(t, t.before),
+                120.0,
+                true,
+                theme::text_muted(),
+            ))
             .child(cell(total_text(t, t.after), 120.0, true, theme::text()))
             .child(change_cell(t.before, t.after, 80.0))
     });
@@ -1288,8 +1293,7 @@ fn compare_view(tab: &DbPlanTab) -> AnyElement {
     let side = |s: &Option<kubiq_db::pg::plan::compare::Side>| match s {
         Some(s) => (
             s.label.clone(),
-            s.exclusive_ms
-                .map_or_else(|| cost_of(s.exclusive_cost), ms),
+            s.exclusive_ms.map_or_else(|| cost_of(s.exclusive_cost), ms),
             figure(s.rows),
             s.depth,
         ),

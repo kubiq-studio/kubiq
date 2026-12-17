@@ -8,7 +8,7 @@ read_when: you are changing agent or subagent status vocabulary, status indicato
 updated: 2026-09-23
 verified: 2026-09-23
 code_anchors: [crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/state/teams.rs, crates/kubiq/src/ui/teams/graph.rs, crates/kubiq/src/ui/agents/column.rs, crates/kubiq-host/src/conversation.rs, crates/agent-manager/src/io/jsonl.rs]
-depends_on: [feat-chat, tech-transport-contract, tech-ui-and-design]
+depends_on: [feat-chat, tech-transport, tech-ui]
 review_cycle: monthly
 ---
 

@@ -237,7 +237,7 @@ Sizes: S ≈ half a day, M ≈ 1–2 days, L ≈ 3+ days. One area per task.
 | 5.1 | Interaction parity | Park approval requests as `PermissionRequest`; `AnswerPermission` → `decision` (`accept`/`acceptForSession`/`decline`/`cancel`); `item/tool/requestUserInput` → ask; honour `unattended_mode`; close `G92` for Codex | `io/codex.rs` | L |
 | 5.2 | | Resume via `thread/resume { threadId }` from `spec.resume`; `thread/fork` for fork | `io/codex.rs`, `harness/codex.rs` | M |
 | 5.3 | | `turn/steer` for mid-turn input; `SetConfigOption` model/effort as `turn/start` overrides | `io/codex.rs` | M |
-| 6.1 | Docs | Rewrite `_docs/harness/codex.md` protocol sections from the schema; update `tech/agent-manager.md`, `features/stats.md`, backlog rows; file `Dnn` for "Codex windows by duration, probe not bridge" | docs | S |
+| 6.1 | Docs | Rewrite `crates/agent-manager/_docs/harness/codex.md` protocol sections from the schema; update `tech/agent-manager.md`, `features/stats.md`, backlog rows; file `Dnn` for "Codex windows by duration, probe not bridge" | docs | S |
 
 Phase 0 is a prerequisite for everything; 1, 2 and 3 are independent of each other after it; 5 is
 independent of 1–4.

@@ -121,10 +121,10 @@ fn remote_tips(repo: &git2::Repository) -> Result<Vec<Oid>, GitError> {
     let mut tips = Vec::new();
     for branch in repo.branches(Some(BranchType::Remote)).map_err(map_error)? {
         let (branch, _) = branch.map_err(map_error)?;
-        if let Ok(commit) = branch.get().peel_to_commit() {
-            if !tips.contains(&commit.id()) {
-                tips.push(commit.id());
-            }
+        if let Ok(commit) = branch.get().peel_to_commit()
+            && !tips.contains(&commit.id())
+        {
+            tips.push(commit.id());
         }
     }
     Ok(tips)

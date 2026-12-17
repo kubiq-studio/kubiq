@@ -151,9 +151,13 @@ struct Fixture {
     // (`hq` → `wing`, for Tree) and a row wide enough to force a shelf to wrap (`barracks`, for
     // Packed). Nothing above reads any of it, so the original fixture's shape is unchanged.
     camp: SessionId,
+    #[allow(dead_code)] // Named for the reader; only some arrangement tests read these ids.
     hq: TaskId,
+    #[allow(dead_code)]
     wing: TaskId,
+    #[allow(dead_code)]
     barracks: TaskId,
+    #[allow(dead_code)]
     depot: TaskId,
 }
 

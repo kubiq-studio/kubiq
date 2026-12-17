@@ -1400,7 +1400,7 @@ fn open_bound(
 ) -> DocumentHandle {
     let task = fixture.seed_task(Some(Level::Mission), cx);
     fixture.said();
-    open_plan_tab(&fixture, task, cx);
+    open_plan_tab(fixture, task, cx);
     let doc = doc_of(fixture.project, task);
     fixture.deliver(
         Message::PlanAnnotations {

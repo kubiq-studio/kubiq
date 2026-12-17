@@ -29,7 +29,7 @@ problem, and the rest is shaped around it.
 
 ## 1. Where it stands
 
-**Two jumps exist, and each is a function that knows both ends.** `show_task_in_graph()` and
+**Two jumps exist, and each is a function that knows both ends.** show_task_in_graph() and
 `open_task_chat()` in `crates/kubiq/src/app/board.rs` are what the board's task panel calls; between them
 they set the graph's selection, the inspector's tab and the rail mode. They are correct and they do
 not compose: a third jump is a third function, and neither can be recorded or written down.

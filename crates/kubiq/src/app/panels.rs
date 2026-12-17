@@ -796,7 +796,13 @@ impl AppState {
         let listings: Vec<String> = self
             .projects
             .get(&project)
-            .map(|open| open.store.listings.iter().map(|tab| tab.key.clone()).collect())
+            .map(|open| {
+                open.store
+                    .listings
+                    .iter()
+                    .map(|tab| tab.key.clone())
+                    .collect()
+            })
             .unwrap_or_default();
         for key in listings {
             let kind = PanelKind::StoreListing(key);

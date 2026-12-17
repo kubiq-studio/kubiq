@@ -24,7 +24,7 @@ takes the plain branch (`cmd.arg0(&self.args[0])`, no leading `-`). So the spawn
 **non-login** shell: `.zshrc` runs (hence the visible errors), but `.zprofile`/`.zlogin` — where
 Homebrew's `eval "$(brew shellenv)"` and most `pyenv`/`starship`/`jump` PATH setup normally lives —
 never runs, so those tools aren't on `PATH` yet when `.zshrc` calls their init hooks.
-Compounding factor: `CommandBuilder::new`'s base env (`get_base_env()`, `cmdbuilder.rs:75`) is
+Compounding factor: `CommandBuilder::new`'s base env (get_base_env(), `cmdbuilder.rs:75`) is
 `std::env::vars_os()` captured from Kubiq's own process at spawn time — i.e. whatever `PATH` Kubiq
 itself was launched with (thin, if launched via Finder/LaunchServices rather than a shell), not a
 freshly computed one.

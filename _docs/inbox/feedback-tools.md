@@ -1,32 +1,30 @@
-```
-AskUserQuestion({
-  questions: Array<{
-    question: string           // The complete question (ends with ?)
-    header: string             // Short label (max 12 chars) displayed as chip
-    options: Array<{
-      label: string            // Display text (1-5 words)
-      description: string      // Explanation of what this option means
-      preview?: string         // Optional preview content (code snippets, mockups, etc.)
-    }>                         // Must have 2-4 options
-    multiSelect: boolean       // true = multiple selections, false = single choice
-  }>,
+---
+id: inbox-feedback-tools
+title: The AskUserQuestion tool schema
+kind: proposal
+status: proposal
+summary: A raw capture of the AskUserQuestion tool input schema and its constraints, kept as reference material for the feedback tools.
+read_when: you are designing a question or feedback tool for a harness
+updated: 2026-12-17
+---
+The `AskUserQuestion` tool takes a `questions` array and two optional fields.
 
-  // Optional:
-  annotations?: Record<string, {
-    notes?: string             // Free-text notes user added to selection
-    preview?: string           // Preview content of selected option
-  }>,
-
-  metadata?: {
-    source?: string            // Optional identifier for tracking (e.g., "remember")
-  }
-})
+| Field | Type | Meaning |
+|---|---|---|
+| `questions[].question` | string | The complete question. It ends with `?`. |
+| `questions[].header` | string | A short label, 12 characters at most, shown as a chip. |
+| `questions[].options[].label` | string | The display text, 1 to 5 words. |
+| `questions[].options[].description` | string | What the option means. |
+| `questions[].options[].preview` | string, optional | Preview content such as a code snippet or a mockup. |
+| `questions[].multiSelect` | boolean | `true` allows many selections. `false` allows one. |
+| `annotations` | record, optional | For each question, the free-text `notes` the user added and the `preview` of the selected option. |
+| `metadata.source` | string, optional | An identifier for tracking, for example `remember`. |
 
 Constraints:
-- 1-4 questions per call
-- Each question must have 2-4 options
-- Header max 12 characters
-- Labels should be 1-5 words
-- Previews are only supported for single-select questions (not multiSelect)
-- Users can always select "Other" to provide custom text input
-```
+
+- A call holds 1 to 4 questions.
+- Each question holds 2 to 4 options.
+- A header holds 12 characters at most.
+- A label holds 1 to 5 words.
+- Only single-select questions support previews.
+- The user can always select "Other" and type free text.

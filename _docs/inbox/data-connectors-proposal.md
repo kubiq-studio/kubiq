@@ -83,19 +83,14 @@ Non-goals:
 
 ## 3. The layers
 
-```
- ┌──────────────────────────── usage (inbox-data-explorers) ───────────────────────────┐
- │  interface panels        MCP servers for agents        (later) web interface          │
- └───────────────▲──────────────────────▲──────────────────────────────────────────────┘
-                 │ data messages        │ in-process call
- ┌───────────────┴──────────────────────┴──────────────────────────────────────────────┐
- │ 4  wire        kubiq-proto  — Data* family: driver id + params, generic operations    │
- │ 3  service     kubiq-host::data — sessions, jobs, read-only gate, the driver registry │
- │ 2  credentials kubiq-host::data::cred — CredentialRef → Credential (keychain, SSH,     │
- │                connectors::token_for)                                                  │
- │ 1  engines     kubiq-db (relational + document)   kubiq-store (object)   — leaf crates │
- └────────────────────────────────────────────────────────────────────────────────────────┘
-```
+Four layers sit under the usage layer (`inbox-data-explorers`: interface panels, MCP servers for agents and the web interface). The usage layer reaches them through data messages or an in-process call.
+
+| Layer | Name | Holds |
+|---|---|---|
+| 4 | wire | `kubiq-proto`, the `Data*` family: driver id and params, generic operations |
+| 3 | service | `kubiq-host::data`: sessions, jobs, the read-only gate, the driver registry |
+| 2 | credentials | `kubiq-host::data::cred`: `CredentialRef` to `Credential` (keychain, SSH, `connectors::token_for`) |
+| 1 | engines | `kubiq-db` (relational and document) and `kubiq-store` (object), both leaf crates |
 
 Each layer names only the layer under it. Layer 1 names no Kubiq crate. Layer 2 is the only code
 that reads a secret. Layer 3 is the only code that applies the read-only rule. Layer 4 carries no
@@ -125,13 +120,17 @@ pub enum FieldKind { Text, Port, Path, Bool, Choice(Vec<String>), Url }
 
 A connection is a driver id, a map of field values and a credential reference:
 
-```rust
-pub struct DataConnection {
-    pub id: DataConnId, pub name: String, pub driver: DriverId,
-    pub params: BTreeMap<String, String>, pub cred: CredentialRef,
-    pub read_only: bool, pub tunnel: Option<SshProfileId>,
-}
-```
+`DataConnection` holds these fields:
+
+| Field | Type |
+|---|---|
+| `id` | `DataConnId` |
+| `name` | `String` |
+| `driver` | `DriverId` |
+| `params` | `BTreeMap<String, String>` |
+| `cred` | `CredentialRef` |
+| `read_only` | `bool` |
+| `tunnel` | `Option<SshProfileId>` |
 
 `DbKind` and `ConnectionConfig` stay inside `kubiq-db` as the four SQL drivers' own parsing of
 `params`. They leave the contract. A `db.toml` written today loads through a one-way migration:
@@ -164,7 +163,7 @@ pub trait DocConnection: Send {
 
 A document is `serde_json::Value` with extended-JSON for types JSON lacks (ObjectId, dates,
 decimals, binary). `sample_schema` gives the grid a column set, so the existing table view can
-draw a collection. The document view in [`inbox-data-explorers`](./data-explorers-proposal.md)
+draw a collection. The document view in `inbox-data-explorers`
 draws the rest.
 
 The base driver is **MongoDB**, through the official `mongodb` crate, behind the feature
@@ -249,9 +248,7 @@ A new connector provider, `ProviderId::Entra`, labelled **Microsoft (Entra ID)**
 
 A new host function serves every consumer:
 
-```rust
-pub fn token_for(settings, store, conn: &Connection, resource: &str) -> Result<AccessToken>
-```
+`pub fn token_for(settings, store, conn: &Connection, resource: &str) -> Result<AccessToken>`
 
 For Entra, `token_for` redeems the stored refresh token at the v2 token endpoint with
 `scope = <resource>/.default`. Entra issues refresh tokens that redeem for any resource the user
@@ -282,17 +279,16 @@ The same profile also serves `tunnel` on any network driver, as it does for DB m
 (which replaces `db` in `full`). It keeps today's shape: one worker thread per open tab, one meta
 session per window and connection, a job queue per session.
 
-```
-data/
-  registry.rs   DriverRegistry: DriverId → (DriverSpec, factory)
-  cred.rs       CredentialRef → Credential, the only code that reads a secret
-  store.rs      data.toml + local/data-secrets.toml (today's db.toml, migrated)
-  session.rs    one worker per tab, a model-specific job enum
-  guard.rs      the read-only gate, per data model
-  jobs/         relational.rs (today's jobs.rs), document.rs, object.rs
-  transfer.rs   object read/write between a bucket and a project path, with progress
-  tunnel.rs     unchanged
-```
+| File | Holds |
+|---|---|
+| `registry.rs` | `DriverRegistry`: `DriverId` to (`DriverSpec`, factory) |
+| `cred.rs` | `CredentialRef` to `Credential`, the only code that reads a secret |
+| `store.rs` | `data.toml` and `local/data-secrets.toml` (today's `db.toml`, migrated) |
+| `session.rs` | one worker per tab, a model-specific job enum |
+| `guard.rs` | the read-only gate, per data model |
+| `jobs/` | `relational.rs` (today's `jobs.rs`), `document.rs`, `object.rs` |
+| `transfer.rs` | object read and write between a bucket and a project path, with progress |
+| `tunnel.rs` | unchanged |
 
 **The read-only gate** stays in the host and fails closed, per model:
 

@@ -2043,7 +2043,7 @@ mod tests {
             name: "i".into(),
             concurrently: true,
         };
-        assert!(batch_is_transactional(&[plain.clone()]));
+        assert!(batch_is_transactional(std::slice::from_ref(&plain)));
         assert!(!batch_is_transactional(&[plain.clone(), conc]));
         assert!(!batch_is_transactional(&[plain, drop]));
     }

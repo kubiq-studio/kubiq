@@ -477,7 +477,7 @@ impl Connection for Sqlite {
 
     fn structure(&mut self, database: &str, scope: &StructureScope) -> Result<Structure> {
         let db = database_or_current(Some(self.current.clone()), database)?;
-        if !self.database_names()?.iter().any(|d| *d == db) {
+        if !self.database_names()?.contains(&db) {
             return Err(DbError::NotFound(format!("database {db}")));
         }
         structure::introspect(DbKind::Sqlite, &db, scope, |sql| {

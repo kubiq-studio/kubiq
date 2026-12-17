@@ -1,3 +1,14 @@
+---
+id: wip-codeorg-ui
+title: Code organisation audit — `crates/kubiq` (GPUI interface)
+kind: wip
+status: current
+summary: A counted snapshot of the interface crate (module tree, sizes, state, rendering, tests) and a ranked list of pain points. Read-only analysis.
+read_when: you are deciding what to refactor in the interface crate
+updated: 2026-10-05
+depends_on: [tech-architecture, tech-ui]
+---
+
 # Code organisation audit — `crates/kubiq` (GPUI interface)
 
 Read-only survey, 2026-10-05. Paths are relative to `crates/kubiq/` unless noted. Counts are from
@@ -317,7 +328,7 @@ No i18n layer (no fluent/gettext/`t!`). User-facing strings are inline literals 
 `app/*` (placeholders, notices), `state/*` (labels via `fn label()`/`fn note()` on enums, e.g.
 `MissionMenuRow::label()`, `RailModeSpec.label`/`.note`), ~70 `.child("literal")` and ~1,200
 capitalised multi-word literals in ui/app. Partial centralisation: `RailModeSpec` fields, `MenuEntry`
-data, `state/help.rs` + `ui/help` (`unavailable.md`) for in-place help keyed by `UiId`, `ui/kit/settings.rs`
+data, `state/help.rs` + `ui/help` (the `unavailable` page) for in-place help keyed by `UiId`, `ui/kit/settings.rs`
 row labels. Everything is English; `locale` is not read.
 
 ---------------------------------------------------------------------------------------------------

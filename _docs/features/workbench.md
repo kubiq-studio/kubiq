@@ -298,7 +298,7 @@ rail selects between, in rail order:
 | `Sink` | The application's own test bench — twelve pages of fixtures with nothing behind them | [Sink mode](./workbench-sink.md) |
 | `IDE` | The project's files: the explorer, one editor tab per open file, and a viewer per kind | [IDE mode](./workbench-ide.md) |
 | `Git` | What version control knows, whole — refs, history, change lists and a diff | [Git mode](./workbench-git.md) |
-| `DB` | The project's databases: a connection explorer, table and SQL tabs | [DB mode](./workbench-db.md) |
+| `DB` | The project's databases: a connection explorer, table and SQL tabs | DB mode |
 | `Agents` | A row of columns, each a transcript and a composer over one live conversation | [Agents mode](./workbench-agents.md) |
 | `Teams` | The graph, scoped by a window span, drawing its cards' conversations in the dock | [The Teams graph modes](./workbench-teams.md) |
 | `KB` | A knowledge-base document, over the sources explorer described above | [`../wip/kb.md`](../wip/kb.md) |
@@ -2546,7 +2546,7 @@ the titlebar's New agent shortcut: the `+` menu's first row with both the menu's
 its `aim_start()` left out, so `Message::ConversationStarted` takes its unaimed arm and
 `reveal_agent_for_mode()` places the answer. `open_teams_add_agent()` is
 the Teams toolbar's, and the one that can aim somewhere other than the active project:
-`pick_teams_add_agent()` answers its `MenuId::TeamsAddAgent` menu by index into
+`pick_teams_create_menu()` answers its `MenuId::TeamsCreate` menu, at the `TeamsCreateStage::AgentProject` stage, by index into
 `window_projects()`, and `start_teams_agent()` writes the chosen project into
 `AppState::new_agent_project` *after* `aim_start()` has run, because `aim_start()` begins by
 clearing the aim and the project is part of it. `take_startable_new_agent()` reads that override in

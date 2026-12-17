@@ -1,3 +1,12 @@
+---
+id: inbox-windows-pwh-variables
+title: Claude Code session environment on Windows
+kind: proposal
+status: proposal
+summary: Environment variables and folders seen in the PowerShell process that Claude Code starts on one Windows machine, and why dotnet commands do not finish there. Raw capture, in Italian.
+read_when: you are debugging a harness process that hangs under PowerShell on Windows
+updated: 2026-10-01
+---
 # Ambiente della sessione Claude Code: variabili e cartelle
 
 Rilevato il 2026-10-01 dal processo PowerShell avviato da Claude Code su questa macchina

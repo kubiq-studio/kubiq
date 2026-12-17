@@ -143,7 +143,7 @@ install HypoPG), `BEGIN READ ONLY`, `hypopg_create_index('<CREATE INDEX …>')`,
 happened. HypoPG keeps a hypothetical index in the backend's memory only, so the read-only
 transaction allows it, also on a read-only connection. A rollback does not drop it, so the drop
 does. The drop removes only the Try's own index: the user's own hypothetical indexes on the session
-stay. `hypopg_reset()` is the fallback when the drop fails. When both fail, the plan is an error
+stay. `reset()` in `crates/kubiq-db/src/pg/plan/hypo.rs` is the fallback when the drop fails. When both fail, the plan is an error
 that says the session can still hold the index. A statement with a `$n` parameter (the prepare
 counts them) gets `GENERIC_PLAN`. An older server answers with a hint. The index text is checked first
 (`hypo::check_index`: exactly one `CREATE INDEX`, which parses) and goes as one quoted literal.

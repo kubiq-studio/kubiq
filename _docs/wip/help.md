@@ -107,10 +107,10 @@ Three forms, all handled by `ui::on_link(root, Some(base))` with `base` set to t
 
 | Written | Goes to |
 |---|---|
-| `[the Changes panel](git-changes)` | another help page, by id — **the form to use** |
-| `[the Changes panel](../git/changes.md)` | the same page, by path; works, but breaks if the file moves |
-| `[git mode](kubiq://./git)` | somewhere in the running interface |
-| `[staging](git-changes#staging-a-hunk)` | a heading in another page |
+| `[the Changes panel]( git-changes)` | another help page, by id — **the form to use** |
+| `[the Changes panel]( ../git/changes.md)` | the same page, by path; works, but breaks if the file moves |
+| `[git mode]( kubiq://./git)` | somewhere in the running interface |
+| `[staging]( git-changes#staging-a-hunk)` | a heading in another page |
 | `[the ACP spec](https://…)` | the system browser, through `cx.open_url` |
 
 `kubiq://./<view>` is the project-less form: *this view, in the current project*. Help content ships

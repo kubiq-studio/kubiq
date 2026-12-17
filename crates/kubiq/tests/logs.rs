@@ -171,6 +171,7 @@ fn a_query_change_bumps_the_generation_the_list_is_reset_by() {
 }
 
 #[test]
+#[allow(clippy::single_range_in_vec_init)] // A one-element list of ranges is the expected value.
 fn matches_are_marked_on_the_texts_own_boundaries() {
     assert_eq!(match_ranges("Opened, then opened", "OPEN"), [0..4, 13..17]);
     assert!(match_ranges("anything", "").is_empty());

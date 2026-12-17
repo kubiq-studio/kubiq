@@ -24,7 +24,7 @@ textareas (the chat composer, the agent input, the task description), intercepts
 translates vim commands into the component's existing API. It does not modify `gpui-component`.
 
 The same `InputBaseState<M>` engine powers `EditorState`, `TextareaState`, and `InputState`. The
-movement, selection, and editing methods (`left()`, `insert()`, `selected_text()`, etc.) are defined
+movement, selection, and editing methods (`left()`, `insert()`, selected_text(), etc.) are defined
 on the shared base, not on the sealed `InputModeKind` trait — so vim commands work identically on
 editors and textareas. The only difference is what Enter means: in the chat composer, bare Enter
 submits the message; in the editor, it inserts a newline.
@@ -33,12 +33,12 @@ submits the message; in the editor, it inserts a newline.
 
 **The editor engine.** `InputBaseState<EditorMode>` (`gpui-component::input::base::state.rs`) is a
 5300-line shared engine with: `left()`, `right()`, `up()`, `down()`, `home()`, `end()`,
-`page_up()`, `page_down()`, `move_to_previous_word()`, `move_to_next_word()`, `move_to_start()`,
-`move_to_end()`, `start_of_line()`, `end_of_line()`, `select_left()`, `select_right()`,
-`select_word()`, `select_line()`, `select_all()`, `insert()`, `replace()`, `backspace()`,
-`delete()`, `delete_to_beginning_of_line()`, `delete_to_end_of_line()`,
-`delete_previous_word()`, `delete_next_word()`, `indent()`, `outdent()`, `undo()`, `redo()`,
-`set_value()`, `replace_all()`, `selected_text()`, `cursor_position()`,
+page_up(), page_down(), move_to_previous_word(), move_to_next_word(), move_to_start(),
+move_to_end(), `start_of_line()`, `end_of_line()`, select_left(), select_right(),
+select_word(), select_line(), `select_all()`, `insert()`, `replace()`, `backspace()`,
+`delete()`, delete_to_beginning_of_line(), delete_to_end_of_line(),
+delete_previous_word(), delete_next_word(), `indent()`, outdent(), `undo()`, `redo()`,
+`set_value()`, `replace_all()`, selected_text(), `cursor_position()`,
 `set_cursor_position()`. These are the operations a vim mode needs to drive.
 
 **No mode switching.** `InputModeKind` is `sealed` (`kind.rs:46-52`) — only `InputMode`,
@@ -58,7 +58,7 @@ or intercept input before the engine sees it.
 
 **The textarea landscape.** The chat composer (`ui/chat/composer.rs`) uses `TextareaState` with
 `submit_on_enter(true)` — bare Enter emits `PressEnter { shift: false }`, which triggers
-`send_chat()`; Shift+Enter inserts a newline. The agent inspector's input
+send_chat(); Shift+Enter inserts a newline. The agent inspector's input
 (`ui/agents/inspector.rs`) follows the same pattern with `send_to_agent()`. The task description
 (`ui/board/form.rs`) and project about (`ui/sink/project.rs`) use `TextareaState` without
 `submit_on_enter`, so bare Enter inserts a newline. All of these would benefit from vim-style
@@ -237,7 +237,7 @@ unaffected because their bare Enter already inserts a newline.
 
 **Different shapes signal the mode.** The editor's cursor is rendered by the `TextElement` in
 `element.rs`. Its shape is a property of the editor's presentation style, set via
-`set_editor_style()`. The vim module changes the cursor style when the mode changes:
+set_editor_style(). The vim module changes the cursor style when the mode changes:
 
 | Mode | Cursor shape | Colour |
 |------|-------------|--------|
@@ -247,7 +247,7 @@ unaffected because their bare Enter already inserts a newline.
 | Visual | Block (full cell), inverted | Selection colour |
 | Command | Line (thin vertical bar) | Default cursor colour |
 
-The `InputEditorStyle` struct carries the cursor style. Changing it via `set_editor_style()`
+The `InputEditorStyle` struct carries the cursor style. Changing it via set_editor_style()
 triggers a re-render with the new shape.
 
 ## 8. The status indicator
@@ -301,20 +301,20 @@ editor's bounds.
 
 | Component | Change |
 |-----------|--------|
-| `crates/kubiq/src/ui/vim/mod.rs` | New module: `VimState`, `VimMode`, `VimInput<T>`, `Operator`, mode transitions |
-| `crates/kubiq/src/ui/vim/normal.rs` | Normal mode: keystroke dispatch, operator-pending, motions |
-| `crates/kubiq/src/ui/vim/insert.rs` | Insert mode: intercepts `Escape`, `Ctrl-O`, and Enter-in-textarea |
-| `crates/kubiq/src/ui/vim/visual.rs` | Visual/VisualLine/VisualBlock: selection extension, operators on selection |
-| `crates/kubiq/src/ui/vim/motion.rs` | Motion computation: from keystroke sequence to byte range |
-| `crates/kubiq/src/ui/vim/text_objects.rs` | Text object computation: `iw`, `aw`, `i"`, `a(`, etc. |
-| `crates/kubiq/src/ui/vim/search.rs` | `/`, `?`, `n`, `N`, `*`, `#` — drives the component's search session |
-| `crates/kubiq/src/ui/vim/replace.rs` | Replace mode: like insert but overwrites instead of inserting |
-| `crates/kubiq/src/ui/vim/status.rs` | The status indicator overlay |
+| crates/kubiq/src/ui/vim/mod.rs | New module: `VimState`, `VimMode`, `VimInput<T>`, `Operator`, mode transitions |
+| crates/kubiq/src/ui/vim/normal.rs | Normal mode: keystroke dispatch, operator-pending, motions |
+| crates/kubiq/src/ui/vim/insert.rs | Insert mode: intercepts `Escape`, `Ctrl-O`, and Enter-in-textarea |
+| crates/kubiq/src/ui/vim/visual.rs | Visual/VisualLine/VisualBlock: selection extension, operators on selection |
+| crates/kubiq/src/ui/vim/motion.rs | Motion computation: from keystroke sequence to byte range |
+| crates/kubiq/src/ui/vim/text_objects.rs | Text object computation: `iw`, `aw`, `i"`, `a(`, etc. |
+| crates/kubiq/src/ui/vim/search.rs | `/`, `?`, `n`, `N`, `*`, `#` — drives the component's search session |
+| crates/kubiq/src/ui/vim/replace.rs | Replace mode: like insert but overwrites instead of inserting |
+| crates/kubiq/src/ui/vim/status.rs | The status indicator overlay |
 | `crates/kubiq/src/state/editor.rs` | `OpenFile` gains an `Option<VimInput<EditorState>>` field |
 | `crates/kubiq/src/app/mod.rs` | Keystroke observer registration for editors and textareas; `chat_input` and `agent_input` wrapped in `VimInput<TextareaState>` when vim is enabled |
 | `crates/kubiq/src/ui/viewer/mod.rs` | `buffer()` function uses `VimInput<EditorState>` when vim is enabled |
-| `crates/kubiq/src/ui/chat/composer.rs` | Composer renders `VimInput<TextareaState>` when vim is enabled; toolbar shows vim mode indicator |
-| `crates/kubiq/src/ui/agents/inspector.rs` | Agent input wrapped in `VimInput<TextareaState>` when vim is enabled |
+| crates/kubiq/src/ui/chat/composer.rs | Composer renders `VimInput<TextareaState>` when vim is enabled; toolbar shows vim mode indicator |
+| crates/kubiq/src/ui/agents/inspector.rs | Agent input wrapped in `VimInput<TextareaState>` when vim is enabled |
 
 **No new crates. No changes to gpui-component. No new bus messages.** Vim mode is local to the
 UI process.
@@ -366,7 +366,7 @@ Phases 3–5 are refinements.
   `EditorState` and `TextareaState` with the same mode logic.
 - In textareas with `submit_on_enter`, bare Enter in Insert mode submits (preserving existing
   behaviour); in Normal mode, Enter is always a movement. Shift+Enter always inserts a newline.
-- The cursor shape is changed via `set_editor_style()`, which the component already supports.
+- The cursor shape is changed via set_editor_style(), which the component already supports.
 - The status indicator is a Kubiq-rendered overlay, not a component feature.
 - Phase 1 ships with Normal, Insert and basic commands on editors and textareas. The operator
   stack and text objects arrive in Phase 2.

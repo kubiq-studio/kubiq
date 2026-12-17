@@ -873,7 +873,7 @@ impl MarkRegistry {
 /// Nothing here assumes a mark's ancestors were also marked, and nothing assumes a child's
 /// rectangle sits inside its parent's: an anchored menu is a child of its trigger by name and
 /// nowhere near it on screen, and it still hit-tests correctly.
-pub fn deepest_hit<'a>(marks: &'a [UiMark], x: f32, y: f32) -> Option<&'a UiMark> {
+pub fn deepest_hit(marks: &[UiMark], x: f32, y: f32) -> Option<&UiMark> {
     let mut best: Option<&UiMark> = None;
     for mark in marks {
         if !mark.rect.contains(x, y) {

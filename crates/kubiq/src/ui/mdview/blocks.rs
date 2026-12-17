@@ -467,10 +467,13 @@ pub fn row(
         .into_any_element()
 }
 
+/// A click handler for the front matter's header.
+pub type ClickHandler = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>;
+
 /// The front matter's disclosure: open or not, and the header's click.
 pub struct FrontToggle {
     pub open: bool,
-    pub on_click: Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>,
+    pub on_click: ClickHandler,
 }
 
 /// A block's own element. `capped` is set for a root block, which owns the page's width rules; a

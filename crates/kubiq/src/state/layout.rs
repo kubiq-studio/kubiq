@@ -615,6 +615,7 @@ impl Layout {
     /// One session: the agents nobody gave work to along the top, then the containers underneath,
     /// packed the way `algo` asks for. Lay it out starting at `top`, and answer the `y` the next
     /// session starts at.
+    #[allow(clippy::too_many_arguments)] // The arguments are independent inputs of one draw.
     fn arrange(
         &mut self,
         session: SessionId,
@@ -1357,8 +1358,8 @@ mod tests {
         let down = TaskId::generate();
         let lead = agent(session, Some(up), None);
         let worker = agent(session, Some(down), Some(lead.id));
-        let agents = vec![lead.clone(), worker.clone()];
-        let tasks = vec![task(up, session), task(down, session)];
+        let agents = [lead.clone(), worker.clone()];
+        let tasks = [task(up, session), task(down, session)];
 
         let parents = task_forest(&tasks.iter().collect::<Vec<_>>(), &agents);
         assert_eq!(parents, vec![None, Some(0)]);

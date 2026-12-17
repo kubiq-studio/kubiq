@@ -1,3 +1,14 @@
+---
+id: wip-codeorg-workspace
+title: Code organisation review — workspace level
+kind: wip
+status: current
+summary: A counted snapshot of the base workspace and the Studio wrapper (members, dependencies, build inputs) and a ranked list of pain points. Read-only analysis.
+read_when: you are deciding how to organise the Cargo workspace or the Studio wrapper
+updated: 2026-10-05
+depends_on: [tech-architecture, tech-structure]
+---
+
 # Code organisation review: workspace level
 
 Scope: base `kubiq/` (Cargo workspace, 9 members) and Studio wrapper at the parent (3 crates + 4 spike members).
@@ -101,7 +112,7 @@ Places that change to add a harness (observed):
 5. quota/usage module if the harness reports quota; docs (`_docs/tech/agent-manager.md`, harness notes)
 
 Most literal-id sites are test fixtures; production dispatch is spread over ~9 `match`/`==` sites on harness ids in `kubiq-host`/`kubiq`.
-A harness listed in the docs (Gemini CLI, `kubiq/AGENTS.md`) has **no** harness impl; "gemini" appears only in `copilot.rs`,
+A harness listed in the docs (Gemini CLI, the base `AGENTS.md`) has **no** harness impl; "gemini" appears only in `copilot.rs`,
 `quota.rs`, `mcp_parse.rs`, assist providers and an icon.
 
 Hardcoded config paths: 54 non-comment sites naming `.claude`, `.codex`, `.copilot`, `.grok`, `.config/opencode`, mostly inside
@@ -262,7 +273,7 @@ Eight skills under `kubiq/.claude/skills/` are the working references.
 | 4 | High | **Credential material on argv** and unredacted password in a `Debug`+`Serialize` DB config. | `credentials/os.rs:295-306,383-395` (`-w <secret>`; comment concedes it); `kubiq-db/src/conn.rs:126-150` derives Debug, `password: Option<String>` | Feed `security` via stdin/`-w` prompt alternative or use the `keyring` engine on macOS; wrap password in a `Secret<String>` type with redacting Debug/skip-serialize |
 | 5 | Medium | **No workspace lint policy, MSRV or toolchain pin**; clippy is whatever `stable` is today, 66 `too_many_arguments` allows suppress a design smell instead of fixing it. | no `[workspace.lints]`, `clippy.toml`, `rust-toolchain.toml`, `rust-version`; `grep allow(` = 66 `too_many_arguments` | Add `[workspace.lints]` (inherit in every crate), `rust-toolchain.toml`, `rust-version`; group argument lists into structs where >7 |
 | 6 | Medium | **Giant files** concentrate change and merge risk: 23 files >2,000 LOC, with `coordinator.rs` 8,587, `settings.rs` 6,052, `acp_client.rs` 4,944. | `wc -l` across `crates/` | Split along existing seams (coordinator per message family, settings per section; the `ext` container already gives section seams) |
-| 7 | Medium | **Unstable build inputs**: `gpui` git deps without `rev` in manifests; Studio pins base rev `509b469` while the checkout is `0bb6e16`; lock seeded by copying; `build-pinned` can silently build a stale base. | `kubiq/crates/kubiq/Cargo.toml:51-52`, `kubiq-app/Cargo.toml:95-96`, `crates/kubiq-studio/Cargo.toml` revs; `Cargo.lock` seeding rule in `AGENTS.md` | Add `rev` to zed deps; add a CI check that Studio's rev is an ancestor of base `main`; keep `lock-agrees` in CI |
+| 7 | Medium | **Unstable build inputs**: `gpui` git deps without `rev` in manifests; Studio pins base rev `509b469` while the checkout is `0bb6e16`; lock seeded by copying; `build-pinned` can silently build a stale base. | `kubiq/crates/kubiq/Cargo.toml:51-52`, `kubiq-app/Cargo.toml:95-96`, the Studio `Cargo.toml` revs; `Cargo.lock` seeding rule in `AGENTS.md` | Add `rev` to zed deps; add a CI check that Studio's rev is an ancestor of base `main`; keep `lock-agrees` in CI |
 | 8 | Medium | **Seams are non-uniform**: 6 containers but two registry types (`ext::Registry<T>` vs `tasksrc::Registry` and `runners::Registry`), process-wide `OnceLock` installs that panic on second install, and none for document kinds/panels/dialogs/MCP/message families; spikes cannot plug in without touching the base. | `kubiq-app/src/lib.rs:175-221`; `ext/rail.rs:195-215`; `inbox-editions` | Make host registries share the generic container (or document why not); thread registries through `Boot` instead of globals; add a seam only on its first base user as the doctrine says |
 | 9 | Medium | **Feature matrix lies**: `harness` and `listener` are declared independent but do not compile alone; only 6 configs build, none checked beyond `check` defaults + `kubiq-app --no-default-features`. | `kubiq-host/Cargo.toml` comment (T-235); Justfile `check`, `relay` | Merge into one feature or fix the cross-module imports; add `cargo hack`-style matrix over the 6 supported configs to CI |
 | 10 | Medium | **agent-manager error type is opaque**: library returns `anyhow::Result` everywhere (124 `bail!`), the unused `thiserror` dependency, so the host cannot branch on failure kind and ends up with 222 `Result<_, String>` sites across host. | `agent-manager/src/lib.rs` alias; Cargo.toml `thiserror = "2"` with 0 uses | Introduce a small `Error` enum for the boundary calls the host branches on (not found, unavailable, confinement, auth); keep anyhow inside |
@@ -272,7 +283,7 @@ Eight skills under `kubiq/.claude/skills/` are the working references.
 | 14 | Low-Med | **Docs/tooling drift**: `_tools/README.md` lists `excalidraw.py` (not in tree, so `just diagram` fails) and omits four scripts. | `ls _tools`, Justfile `diagram` recipe line 193 | Fix the README table; remove or restore `diagram`; make `docs-lint` check `_tools/README` vs the dir |
 | 15 | Low-Med | **Unsupported account fields silently ignored**: `base_url` for Codex/opencode is a TODO, so an account configured with a gateway runs against the default endpoint. | `harness/codex.rs:133`, `opencode.rs:313,323` | Fail loudly (warn event) when an account sets a field the harness cannot honour, or implement mapping |
 | 16 | Low | **Panic-on-misuse containers**: duplicate `SlotId`, late `install`, relabel of unknown id all `panic!`; acceptable at boot but they crash the window rather than show an error when an edition misregisters. | `ext/registry.rs` asserts, `ext/rail.rs:210` | Return `Result` from `register` and let `Boot` report once, cleanly |
-| 17 | Low | **Vendored `gpui-terminal`** (7k LOC) carries 13 prod unwraps and 3 `allow`s outside the project's rules, unreviewed against upstream. | `vendor/gpui-terminal` counts | Record the upstream commit in a `VENDOR.md`/Cargo metadata and an update procedure |
+| 17 | Low | **Vendored `gpui-terminal`** (7k LOC) carries 13 prod unwraps and 3 `allow`s outside the project's rules, unreviewed against upstream. | `vendor/gpui-terminal` counts | Record the upstream commit in a vendor note or Cargo metadata and an update procedure |
 | 18 | Low | **Hardcoded provider/endpoint tables** for assist (OpenAI/Anthropic/Gemini base URLs) and issue feedback URL in code rather than config. | `kubiq-host/assist/api.rs:221-223`, `feedback/issues.rs:47` | Fine as defaults; ensure each is overridable by settings (assist) and documented |
 
 ## Quality summary

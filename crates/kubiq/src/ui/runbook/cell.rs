@@ -217,14 +217,14 @@ pub(super) fn cell_row(
         if !step.needs.is_empty() {
             title = title.child(required_label(key, &id, step, cx));
         }
-    } else if check.is_some() {
-        if let Some(of) = &cell.check_of {
-            title = title.child(
-                div()
-                    .text_color(theme::text_muted())
-                    .child(format!("checks {of}")),
-            );
-        }
+    } else if check.is_some()
+        && let Some(of) = &cell.check_of
+    {
+        title = title.child(
+            div()
+                .text_color(theme::text_muted())
+                .child(format!("checks {of}")),
+        );
     }
     if !preludes.is_empty() {
         title = title.child(after_label(key, &id, preludes.len(), cx));

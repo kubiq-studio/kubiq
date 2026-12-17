@@ -216,7 +216,11 @@ crates/kubiq-host/src/
 │   ├── code_nav.rs
 │   ├── ext.rs
 │   ├── discovery.rs
-│   └── testing.rs
+│   ├── testing.rs
+│   └── store/
+│       ├── confirm.rs
+│       ├── mod.rs
+│       └── tests.rs
 ├── web_assets/
 │   ├── manifest.rs
 │   ├── mod.rs
@@ -334,7 +338,8 @@ crates/kubiq-host/src/
     ├── secrets.rs
     ├── session.rs
     ├── store.rs
-    └── tests.rs
+    ├── tests.rs
+    └── agent.rs
 
 crates/kubiq/src/
 ├── state/
@@ -367,7 +372,8 @@ crates/kubiq/src/
 │   │   ├── mod.rs     `ExplorerState`, `FileNode`, `Row`, `GitStatus`
 │   │   ├── rows.rs    flattening the tree into drawable rows
 │   │   ├── tree.rs    listing, `merge`, expansion
-│   │   └── templates.rs
+│   │   ├── templates.rs
+│   │   └── sections.rs
 │   ├── vim/
 │   │   ├── mod.rs
 │   │   ├── motion.rs
@@ -478,9 +484,10 @@ crates/kubiq/src/
 │   ├── discovery.rs
 │   ├── exec.rs
 │   ├── tests.rs
-│   └── store/
-│       ├── form.rs
-│       └── mod.rs
+│   ├── store/
+│   │   ├── form.rs
+│   │   └── mod.rs
+│   └── transcript_find.rs
 ├── ui/
 │   ├── mod.rs
 │   ├── chat/
@@ -502,7 +509,8 @@ crates/kubiq/src/
 │   │   ├── colour.rs
 │   │   ├── slider.rs
 │   │   ├── quota.rs
-│   │   └── tree.rs
+│   │   ├── tree.rs
+│   │   └── strip.rs
 │   ├── editor.rs
 │   ├── empty.rs
 │   ├── explorer.rs
@@ -560,7 +568,8 @@ crates/kubiq/src/
 │   ├── new_pane_menu.rs
 │   ├── conversation/
 │   │   ├── mod.rs
-│   │   └── info.rs
+│   │   ├── info.rs
+│   │   └── find.rs
 │   ├── languages/
 │   │   ├── csharp/
 │   │   │   └── highlights.scm
@@ -739,7 +748,8 @@ crates/kubiq/src/
 │       ├── explorer.rs
 │       ├── listing.rs
 │       ├── mod.rs
-│       └── settings.rs
+│       ├── settings.rs
+│       └── preview.rs
 ├── lib.rs
 ├── theme.rs
 ├── web_export/
@@ -964,6 +974,7 @@ the documents in its row.
 | `crates/kubiq-db/src/driver/mod.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq-db/src/driver/mongo.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq-db/src/driver/mssql.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
+| `crates/kubiq-db/src/driver/mssql/activity.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-db/src/driver/mssql/principals.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-db/src/driver/mssql/props.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-db/src/driver/postgres.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
@@ -1035,6 +1046,7 @@ the documents in its row.
 | `crates/kubiq-host/src/conversation.rs` | [`features/sessions-and-workspaces.md`](../features/sessions-and-workspaces.md), [`inbox/subagent-status-dictionaries-and-hexagon.md`](../inbox/subagent-status-dictionaries-and-hexagon.md), [`agent-manager.md`](./agent-manager.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/conversation_record.rs` | [`features/sessions-and-workspaces.md`](../features/sessions-and-workspaces.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/coordinator.rs` | [`features/panes-and-terminals.md`](../features/panes-and-terminals.md), [`features/sessions-and-workspaces.md`](../features/sessions-and-workspaces.md), [`features/stats.md`](../features/stats.md), [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`agent-manager.md`](./agent-manager.md), [`architecture.md`](./architecture.md), [`transport-contract.md`](./transport-contract.md), [`wip/agent-setup.md`](../wip/agent-setup.md), [`wip/agent-vocabulary.md`](../wip/agent-vocabulary.md), [`wip/claude-auth-problem.md`](../wip/claude-auth-problem.md), [`wip/indexing.md`](../wip/indexing.md), [`wip/web-panel-phase3.md`](../wip/web-panel-phase3.md) |
+| `crates/kubiq-host/src/data/agent.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq-host/src/db/agent.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq-host/src/db/copy.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-host/src/db/docs.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
@@ -1109,6 +1121,8 @@ the documents in its row.
 | `crates/kubiq-host/src/mcp/sql/plan_tools.rs` | [`features/workbench-db-plan.md`](../features/workbench-db-plan.md) |
 | `crates/kubiq-host/src/mcp/sql/plans.rs` | [`features/workbench-db-plan.md`](../features/workbench-db-plan.md) |
 | `crates/kubiq-host/src/mcp/sql/utility.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
+| `crates/kubiq-host/src/mcp/store/confirm.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
+| `crates/kubiq-host/src/mcp/store/mod.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq-host/src/mcp/tasks.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`architecture.md`](./architecture.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/testing.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/tools.rs` | [`wip/drone.md`](../wip/drone.md) |
@@ -1246,12 +1260,12 @@ the documents in its row.
 | `crates/kubiq-tunnel/src/registry.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-tunnel/src/tls.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq/Cargo.toml` | [`project-structure.md`](./project-structure.md), [`wip/web-panel-phase6.md`](../wip/web-panel-phase6.md) |
-| `crates/kubiq/assets/web/bridge.js` | [`wip/eb-panel-phase6.md`](../wip/eb-panel-phase6.md), [`wip/web-panel-phase2.md`](../wip/web-panel-phase2.md) |
+| `crates/kubiq/assets/web/bridge.js` | [`wip/web-panel-phase2.md`](../wip/web-panel-phase2.md) |
 | `crates/kubiq/assets/web/drawio/app.js` | [`wip/web-panel-phase45.md`](../wip/web-panel-phase45.md) |
 | `crates/kubiq/assets/web/drawio/index.html` | [`wip/web-panel-phase45.md`](../wip/web-panel-phase45.md) |
 | `crates/kubiq/assets/web/excalidraw/app.js` | [`wip/web-panel-phase45.md`](../wip/web-panel-phase45.md) |
 | `crates/kubiq/assets/web/excalidraw/index.html` | [`wip/web-panel-phase45.md`](../wip/web-panel-phase45.md) |
-| `crates/kubiq/build.rs` | [`wip/eb-panel-phase6.md`](../wip/eb-panel-phase6.md), [`wip/web-panel-phase2.md`](../wip/web-panel-phase2.md) |
+| `crates/kubiq/build.rs` | [`wip/web-panel-phase2.md`](../wip/web-panel-phase2.md) |
 | `crates/kubiq/src/app/about.rs` | [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/app/agent_setup.rs` | [`features/onboarding.md`](../features/onboarding.md) |
 | `crates/kubiq/src/app/agents.rs` | [`features/chat.md`](../features/chat.md), [`features/workbench-agents.md`](../features/workbench-agents.md), [`wip/agent-vocabulary.md`](../wip/agent-vocabulary.md) |
@@ -1400,6 +1414,7 @@ the documents in its row.
 | `crates/kubiq/src/state/explorer/menu.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md), [`wip/web-panel-phase6.md`](../wip/web-panel-phase6.md) |
 | `crates/kubiq/src/state/explorer/mod.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md), [`wip/web-panel-phase6.md`](../wip/web-panel-phase6.md) |
 | `crates/kubiq/src/state/explorer/rows.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
+| `crates/kubiq/src/state/explorer/sections.rs` | [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/state/explorer/templates.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
 | `crates/kubiq/src/state/explorer/tree.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq/src/state/feedback.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
@@ -1442,6 +1457,7 @@ the documents in its row.
 | `crates/kubiq/src/state/teams.rs` | [`features/workbench-teams.md`](../features/workbench-teams.md), [`inbox/subagent-status-dictionaries-and-hexagon.md`](../inbox/subagent-status-dictionaries-and-hexagon.md), [`wip/teams-cross-project.md`](../wip/teams-cross-project.md) |
 | `crates/kubiq/src/state/teamsim.rs` | [`features/workbench-sink.md`](../features/workbench-sink.md), [`features/workbench-teams.md`](../features/workbench-teams.md), [`wip/teams-layout-spike.md`](../wip/teams-layout-spike.md) |
 | `crates/kubiq/src/state/token_usage.rs` | [`features/stats.md`](../features/stats.md) |
+| `crates/kubiq/src/state/transcript_find.rs` | [`features/chat.md`](../features/chat.md) |
 | `crates/kubiq/src/state/tree.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq/src/state/ui_id.rs` | [`help/coverage.md`](../help/coverage.md), [`wip/in-place-help.md`](../wip/in-place-help.md) |
 | `crates/kubiq/src/state/updates.rs` | [`features/workbench.md`](../features/workbench.md) |
@@ -1482,6 +1498,7 @@ the documents in its row.
 | `crates/kubiq/src/ui/chat/mod.rs` | [`features/chat.md`](../features/chat.md) |
 | `crates/kubiq/src/ui/chat/sidebar.rs` | [`features/chat.md`](../features/chat.md), [`wip/agent-vocabulary.md`](../wip/agent-vocabulary.md) |
 | `crates/kubiq/src/ui/clone.rs` | [`features/workbench.md`](../features/workbench.md), [`wip/clone-a-project.md`](../wip/clone-a-project.md) |
+| `crates/kubiq/src/ui/conversation/find.rs` | [`features/chat.md`](../features/chat.md) |
 | `crates/kubiq/src/ui/conversation/info.rs` | [`features/chat.md`](../features/chat.md) |
 | `crates/kubiq/src/ui/conversation/mod.rs` | [`features/chat.md`](../features/chat.md), [`features/workbench-agents.md`](../features/workbench-agents.md), [`inbox/subagent-status-dictionaries-and-hexagon.md`](../inbox/subagent-status-dictionaries-and-hexagon.md), [`components.md`](./components.md), [`ui-and-design.md`](./ui-and-design.md), [`wip/agent-setup.md`](../wip/agent-setup.md), [`wip/agent-vocabulary.md`](../wip/agent-vocabulary.md) |
 | `crates/kubiq/src/ui/db/admin.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
@@ -1520,7 +1537,7 @@ the documents in its row.
 | `crates/kubiq/src/ui/git/changes.rs` | [`features/workbench-git.md`](../features/workbench-git.md) |
 | `crates/kubiq/src/ui/git/diff.rs` | [`features/workbench-git.md`](../features/workbench-git.md), [`components.md`](./components.md) |
 | `crates/kubiq/src/ui/git/history.rs` | [`features/workbench-git.md`](../features/workbench-git.md) |
-| `crates/kubiq/src/ui/git/mod.rs` | [`features/workbench-git.md`](../features/workbench-git.md) |
+| `crates/kubiq/src/ui/git/mod.rs` | [`features/workbench-git.md`](../features/workbench-git.md), [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/git/refs.rs` | [`features/workbench-git.md`](../features/workbench-git.md) |
 | `crates/kubiq/src/ui/help/mod.rs` | [`wip/help.md`](../wip/help.md) |
 | `crates/kubiq/src/ui/help_target.rs` | [`wip/in-place-help.md`](../wip/in-place-help.md) |
@@ -1541,6 +1558,7 @@ the documents in its row.
 | `crates/kubiq/src/ui/kit/popover.rs` | [`components.md`](./components.md), [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/kit/ribbon.rs` | [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/kit/settings.rs` | [`features/workbench.md`](../features/workbench.md), [`ui-and-design.md`](./ui-and-design.md), [`wip/settings-ux.md`](../wip/settings-ux.md) |
+| `crates/kubiq/src/ui/kit/strip.rs` | [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/kit/tree.rs` | [`components.md`](./components.md) |
 | `crates/kubiq/src/ui/logs.rs` | [`features/logs.md`](../features/logs.md), [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/ui/mark.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md), [`ui-and-design.md`](./ui-and-design.md) |
@@ -1561,7 +1579,7 @@ the documents in its row.
 | `crates/kubiq/src/ui/mission/note.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
 | `crates/kubiq/src/ui/mission/panel.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
 | `crates/kubiq/src/ui/mission/settings.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
-| `crates/kubiq/src/ui/mission/wbs.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
+| `crates/kubiq/src/ui/mission/wbs.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/mod.rs` | [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/navigator.rs` | [`features/workbench.md`](../features/workbench.md), [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/new_agent.rs` | [`features/workbench-agents.md`](../features/workbench-agents.md) |
@@ -1615,13 +1633,15 @@ the documents in its row.
 | `crates/kubiq/src/ui/stats/tokens.rs` | [`features/stats.md`](../features/stats.md) |
 | `crates/kubiq/src/ui/status_bar.rs` | [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/ui/store/mod.rs` | [`features/workbench.md`](../features/workbench.md) |
+| `crates/kubiq/src/ui/store/preview.rs` | [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/ui/tab_menu.rs` | [`features/panes-and-terminals.md`](../features/panes-and-terminals.md), [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/ui/tasksrc.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`inbox/task-sources-proposal.md`](../inbox/task-sources-proposal.md), [`wip/settings-ux.md`](../wip/settings-ux.md) |
 | `crates/kubiq/src/ui/teams/graph.rs` | [`features/workbench-teams.md`](../features/workbench-teams.md), [`inbox/subagent-status-dictionaries-and-hexagon.md`](../inbox/subagent-status-dictionaries-and-hexagon.md), [`components.md`](./components.md), [`wip/teams-cross-project.md`](../wip/teams-cross-project.md), [`wip/teams-layout-spike.md`](../wip/teams-layout-spike.md) |
-| `crates/kubiq/src/ui/teams/mod.rs` | [`features/workbench-teams.md`](../features/workbench-teams.md), [`wip/teams-cross-project.md`](../wip/teams-cross-project.md) |
+| `crates/kubiq/src/ui/teams/mod.rs` | [`features/workbench-teams.md`](../features/workbench-teams.md), [`ui-and-design.md`](./ui-and-design.md), [`wip/teams-cross-project.md`](../wip/teams-cross-project.md) |
 | `crates/kubiq/src/ui/teams/status.rs` | [`features/workbench-agents.md`](../features/workbench-agents.md), [`features/workbench-teams.md`](../features/workbench-teams.md), [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/teams/tasks.rs` | [`features/workbench-teams.md`](../features/workbench-teams.md) |
 | `crates/kubiq/src/ui/terminal.rs` | [`features/panes-and-terminals.md`](../features/panes-and-terminals.md), [`features/workbench.md`](../features/workbench.md), [`ui-and-design.md`](./ui-and-design.md) |
+| `crates/kubiq/src/ui/tests.rs` | [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/titlebar.rs` | [`features/notifications.md`](../features/notifications.md), [`features/workbench.md`](../features/workbench.md), [`ui-and-design.md`](./ui-and-design.md), [`wip/in-place-help.md`](../wip/in-place-help.md) |
 | `crates/kubiq/src/ui/tools.rs` | [`features/panes-and-terminals.md`](../features/panes-and-terminals.md), [`components.md`](./components.md), [`wip/settings-ux.md`](../wip/settings-ux.md) |
 | `crates/kubiq/src/ui/trust.rs` | [`features/workbench.md`](../features/workbench.md) |
@@ -1640,17 +1660,18 @@ the documents in its row.
 | `crates/kubiq/src/ui/work.rs` | [`features/workbench-agents.md`](../features/workbench-agents.md), [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/workspace.rs` | [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/version.rs` | [`architecture.md`](./architecture.md) |
-| `crates/kubiq/src/web_export/archive.rs` | [`wip/eb-panel-phase6.md`](../wip/eb-panel-phase6.md), [`wip/web-panel-phase2.md`](../wip/web-panel-phase2.md), [`wip/web-panel-phase45.md`](../wip/web-panel-phase45.md) |
-| `crates/kubiq/src/web_export/assets.rs` | [`wip/eb-panel-phase6.md`](../wip/eb-panel-phase6.md), [`wip/web-panel-phase2.md`](../wip/web-panel-phase2.md), [`wip/web-panel-phase45.md`](../wip/web-panel-phase45.md) |
-| `crates/kubiq/src/web_export/bridge.rs` | [`wip/eb-panel-phase6.md`](../wip/eb-panel-phase6.md), [`wip/web-panel-phase2.md`](../wip/web-panel-phase2.md), [`wip/web-panel-phase6.md`](../wip/web-panel-phase6.md) |
+| `crates/kubiq/src/web_export/archive.rs` | [`wip/web-panel-phase2.md`](../wip/web-panel-phase2.md), [`wip/web-panel-phase45.md`](../wip/web-panel-phase45.md) |
+| `crates/kubiq/src/web_export/assets.rs` | [`wip/web-panel-phase2.md`](../wip/web-panel-phase2.md), [`wip/web-panel-phase45.md`](../wip/web-panel-phase45.md) |
+| `crates/kubiq/src/web_export/bridge.rs` | [`wip/web-panel-phase2.md`](../wip/web-panel-phase2.md), [`wip/web-panel-phase6.md`](../wip/web-panel-phase6.md) |
 | `crates/kubiq/src/web_export/mod.rs` | [`architecture.md`](./architecture.md) |
-| `crates/kubiq/src/web_export/routes.rs` | [`wip/eb-panel-phase6.md`](../wip/eb-panel-phase6.md), [`wip/web-panel-phase2.md`](../wip/web-panel-phase2.md), [`wip/web-panel-phase45.md`](../wip/web-panel-phase45.md) |
-| `crates/kubiq/src/web_export/server.rs` | [`wip/eb-panel-phase6.md`](../wip/eb-panel-phase6.md), [`wip/web-panel-phase2.md`](../wip/web-panel-phase2.md) |
+| `crates/kubiq/src/web_export/routes.rs` | [`wip/web-panel-phase2.md`](../wip/web-panel-phase2.md), [`wip/web-panel-phase45.md`](../wip/web-panel-phase45.md) |
+| `crates/kubiq/src/web_export/server.rs` | [`wip/web-panel-phase2.md`](../wip/web-panel-phase2.md) |
 | `crates/kubiq/tests/a2ui.rs` | [`features/workbench-sink.md`](../features/workbench-sink.md) |
 | `crates/kubiq/tests/agent_setup.rs` | [`features/onboarding.md`](../features/onboarding.md) |
 | `crates/kubiq/tests/agents.rs` | [`features/workbench-agents.md`](../features/workbench-agents.md) |
 | `crates/kubiq/tests/board.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
 | `crates/kubiq/tests/bookmarks.rs` | [`features/workbench.md`](../features/workbench.md) |
+| `crates/kubiq/tests/capture.rs` | [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/tests/catalog.rs` | [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/tests/control_overview.rs` | [`features/stats.md`](../features/stats.md) |
 | `crates/kubiq/tests/conversation.rs` | [`features/workbench-agents.md`](../features/workbench-agents.md) |
@@ -1688,6 +1709,7 @@ the documents in its row.
 | `crates/kubiq/tests/teams.rs` | [`features/workbench-teams.md`](../features/workbench-teams.md), [`wip/teams-cross-project.md`](../wip/teams-cross-project.md) |
 | `crates/kubiq/tests/teams_view.rs` | [`features/workbench-teams.md`](../features/workbench-teams.md) |
 | `crates/kubiq/tests/token_usage.rs` | [`features/stats.md`](../features/stats.md) |
+| `crates/kubiq/tests/tool_strip.rs` | [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/tests/ui_id.rs` | [`wip/in-place-help.md`](../wip/in-place-help.md) |
 | `crates/kubiq/tests/viewer_container.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq/tests/viewer_kind.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
@@ -1750,6 +1772,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/mcp/sql/blobs.rs` |
 | `crates/kubiq-host/src/mcp/sql/encode.rs` |
 | `crates/kubiq-host/src/mcp/sql/mod.rs` |
+| `crates/kubiq-host/src/mcp/store/tests.rs` |
 | `crates/kubiq-host/src/nav/files.rs` |
 | `crates/kubiq-host/src/notebook/zmtp.rs` |
 | `crates/kubiq-host/src/plan/lineage.rs` |
@@ -1864,7 +1887,6 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/ui/store/explorer.rs` |
 | `crates/kubiq/src/ui/store/listing.rs` |
 | `crates/kubiq/src/ui/store/settings.rs` |
-| `crates/kubiq/src/ui/tests.rs` |
 | `crates/kubiq/src/ui/themes.rs` |
 | `crates/kubiq/src/ui/viewer/zoom_modal.rs` |
 

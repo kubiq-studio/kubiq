@@ -212,6 +212,7 @@ fn toolbar(
 
 /// The layered graph on the Teams canvas: a fence per level, a block per task, a curve per
 /// prerequisite.
+#[allow(clippy::too_many_arguments)] // The arguments are independent inputs of one draw.
 fn graph(
     work: &WorkProjection,
     tasks: &[&TaskRecord],
@@ -327,6 +328,7 @@ fn graph(
 }
 
 /// One task as a block: the key, the title, its work state and what it is still waiting on.
+#[allow(clippy::too_many_arguments)] // The arguments are independent inputs of one draw.
 fn node(
     work: &WorkProjection,
     task: &TaskRecord,

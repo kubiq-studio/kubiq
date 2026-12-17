@@ -1267,10 +1267,10 @@ impl AppState {
         // send path folds them into the first thing the user actually says — a transcript that
         // opens on a directive the user never wrote reads as the conversation beginning with
         // someone else's words. See `state::new_agent::fold_preamble`.
-        if system_prompt.is_none() {
-            if let Some(preamble) = form.preamble() {
-                self.workbench.agent_preambles.insert(agent_id, preamble);
-            }
+        if system_prompt.is_none()
+            && let Some(preamble) = form.preamble()
+        {
+            self.workbench.agent_preambles.insert(agent_id, preamble);
         }
         // An initial prompt *is* the user's first turn. Parked until the conversation exists —
         // the `ConversationStarted` arm sends it through `send_prompt`, so the preamble is folded
@@ -1931,13 +1931,12 @@ impl AppState {
         match menu.stage {
             // *New agent*, which asks the project question at the stage below when the canvas
             // spans more than one.
-            TeamsCreateStage::Kind => match index {
-                0 => {
+            TeamsCreateStage::Kind => {
+                if index == 0 {
                     self.close_menu(cx);
                     self.open_teams_add_agent(menu.at, window, cx);
                 }
-                _ => {}
-            },
+            }
             TeamsCreateStage::AgentProject => {
                 let picked = self.window_projects(cx).get(index).copied();
                 self.close_menu(cx);

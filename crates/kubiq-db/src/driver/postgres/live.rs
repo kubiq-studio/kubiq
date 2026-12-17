@@ -882,7 +882,7 @@ fn role_changes_apply_and_read_back() {
         let mut want = vec![me.clone(), "kubiq_live_granter".to_string()];
         want.sort();
         assert_eq!(m.grantors, want);
-        assert_eq!(m.admin_grantors, [me.clone()]);
+        assert_eq!(m.admin_grantors, std::slice::from_ref(&me));
     } else {
         assert!(m.grantors.is_empty());
     }

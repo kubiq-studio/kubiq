@@ -950,7 +950,7 @@ fn ordered_dirs(dirs: &BTreeMap<String, String>) -> Vec<PathBuf> {
         .filter(|(_, dir)| Path::new(dir.trim()).is_absolute())
         .map(|(major, dir)| (major.trim().parse().unwrap_or(0), PathBuf::from(dir.trim())))
         .collect();
-    list.sort_by(|a, b| b.0.cmp(&a.0));
+    list.sort_by_key(|b| std::cmp::Reverse(b.0));
     list.into_iter().map(|(_, dir)| dir).collect()
 }
 
@@ -1075,7 +1075,7 @@ fn standard_dirs() -> Vec<PathBuf> {
                 Some((n, entry.path().join("bin")))
             })
             .collect();
-        found.sort_by(|a, b| b.0.cmp(&a.0));
+        found.sort_by_key(|b| std::cmp::Reverse(b.0));
         found.into_iter().map(|(_, path)| path).collect()
     };
     let mut dirs = Vec::new();

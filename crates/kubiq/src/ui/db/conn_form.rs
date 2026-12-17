@@ -199,6 +199,7 @@ pub fn page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
 }
 
 /// The name, the engine, the connection string and everything that says where it points.
+#[allow(clippy::too_many_arguments)] // The arguments are independent inputs of one draw.
 fn connection_group(
     form: &DbConnForm,
     inputs: &DbFormInputs,

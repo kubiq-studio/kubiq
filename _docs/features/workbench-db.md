@@ -431,7 +431,7 @@ the engine's guard); the write server sees `rw` connections only and adds `execu
 | `query` | one read-only statement |
 | `explain` (PostgreSQL) | the plan id and digest of one statement: totals, the five slowest nodes and the findings with their ids; `analyze?`, `buffers?`. Without `analyze` it runs under `BEGIN READ ONLY` with no confirm (planning can still run a function, see [the analyzer](./workbench-db-plan.md)). With `analyze` it is confirmed on both servers: it answers a request id, and the plan or the refusal is the next prompt. A statement that may write needs `rw` access too |
 | `analyze_plan` | the same of a plan the agent gives, in any format, `query?`; needs no connection |
-| `read_plan`, `compare_plans`, `save_plan` | a kept plan's node, subtree or raw text; the delta of two plans; a new `*.pgplan.md` file. A plan is an id, a `kubiq://…/db/plan/<id>#node=<n>` link or a `*.pgplan.md` path ([the analyzer](./workbench-db-plan.md)) |
+| `read_plan`, `compare_plans`, `save_plan` | a kept plan's node, subtree or raw text; the delta of two plans; a new `*.pgplan.md` file. A plan is an id, a `kubiq://…/db/plan/<id>#node=<n>` link or a `*.pgplan.md` path (the analyzer) |
 | `show_plan`, `annotate_plan`, `propose` | show the plan's tab on a node, put a note on a node, add a proposal card. None runs anything, and none takes focus |
 | `try_index` (HypoPG) | a kept plan's statement planned again, read-only, as if `index` (one `CREATE INDEX`) existed: the delta, `index_used` and the what-if plan's id. Nothing is built |
 | `execute` (write only, confirmed) | up to 20 statements, each autocommitted, stopping at the first failure |

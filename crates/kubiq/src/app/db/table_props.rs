@@ -88,9 +88,7 @@ impl AppState {
         }
         let Some((name, comment)) = self.db_tab_mut(key, cx).and_then(|tab| {
             tab.props_refill = false;
-            let Some(props) = tab.pg_props() else {
-                return None;
-            };
+            let props = tab.pg_props()?;
             let g = &props.general;
             let name = tab.batch.pg().renamed_to().unwrap_or(&g.name).to_string();
             let comment = match tab

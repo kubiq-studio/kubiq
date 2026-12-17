@@ -719,6 +719,7 @@ impl AppState {
 }
 
 #[cfg(test)]
+#[allow(clippy::module_inception)] // The file is `tests.rs`; the inner module keeps the test paths stable.
 mod tests {
     use super::frame_target;
 

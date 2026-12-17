@@ -1336,9 +1336,7 @@ impl AppState {
     /// Whether a file tab holds a plan or a mission document, and if so whether it can be exported
     /// — a plan can. `None` for every other tab.
     pub fn tab_held_document(&self, kind: &PanelKind, cx: &App) -> Option<bool> {
-        let Some(key) = kind.tab_key() else {
-            return None;
-        };
+        let key = kind.tab_key()?;
         let doc = self.file(key, cx)?.doc.as_ref()?;
         Some(matches!(
             doc,

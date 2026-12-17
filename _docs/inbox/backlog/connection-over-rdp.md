@@ -87,15 +87,12 @@ Recommended process model:
 
 ## Protocol layering
 
-```
-application / router
-        ↑
-mux (yamux or existing stream mux)
-        ↑
-DVC byte stream (reassembled)
-        ↑
-RDP (DRDYNVC over the session)
-```
+From the top layer to the bottom layer:
+
+1. The application and the router.
+2. The mux (yamux or the existing stream mux).
+3. The DVC byte stream, reassembled.
+4. RDP (DRDYNVC over the session).
 
 Keep a `ByteTransport` (read / write / close) so the router can use TCP in development and DVC in production.
 
@@ -103,13 +100,13 @@ Do not adopt rdp2tcp’s controller language (`t LHOST LPORT …`, SOCKS CLI). O
 
 ## Workspace layout (suggested)
 
-```
-protocol/           shared framing
-router/             platform-agnostic
-transport-dvc/      IronRDP DvcProcessor (client) + WTS DVC (Windows)
-client/             headless IronRDP session loop
-server-windows/     session worker, cfg(windows)
-```
+| Folder | Holds |
+|---|---|
+| `protocol/` | shared framing |
+| `router/` | platform-agnostic code |
+| `transport-dvc/` | IronRDP DvcProcessor (client) and WTS DVC (Windows) |
+| `client/` | the headless IronRDP session loop |
+| `server-windows/` | the session worker, `cfg(windows)` |
 
 ## Operational constraints
 

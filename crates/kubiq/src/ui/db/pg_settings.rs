@@ -186,7 +186,7 @@ fn header(
                 .text_color(theme::text())
                 .child(category.to_string()),
         )
-        .child(muted(&format!("({count})")))
+        .child(muted(format!("({count})")))
         .into_any_element()
 }
 

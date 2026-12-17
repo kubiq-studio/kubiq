@@ -282,6 +282,12 @@ pub fn start_with(
         .expect("the coordinator thread");
 }
 
+/// The channel pair the settling threads report confirmed database writes through.
+type SettledWrites = (
+    flume::Sender<(AgentId, String)>,
+    flume::Receiver<(AgentId, String)>,
+);
+
 struct Coordinator {
     host: HostEnd,
     /// What this process serves to remote clients besides its windows (`D232`), kept matching
@@ -531,10 +537,7 @@ struct Coordinator {
     /// The outcome reports of confirmed database writes (`D262`), by agent: the settling thread
     /// sends each one here and wakes the run loop. [`Self::collect_settled_writes`] delivers it as
     /// an ask answer is delivered ([`Self::answer_as_turn`]), so a turn in flight holds it.
-    settled_writes: (
-        flume::Sender<(AgentId, String)>,
-        flume::Receiver<(AgentId, String)>,
-    ),
+    settled_writes: SettledWrites,
     /// Every question an agent has put to the user and not yet had an answer to. `Arc` because
     /// the MCP listener parks its tool calls on the same table this thread answers into — the two
     /// halves of an ask never meet anywhere else (`D138`, [`crate::ask`]).
@@ -5133,7 +5136,9 @@ impl Coordinator {
                 let folder = match self.projects.record(project_id) {
                     Some(record) if record.runs_on.is_none() => PathBuf::from(&record.path),
                     Some(_) => {
-                        refuse("project discovery runs on this machine only, and this project is served by a drone");
+                        refuse(
+                            "project discovery runs on this machine only, and this project is served by a drone",
+                        );
                         return;
                     }
                     None => {
@@ -5207,7 +5212,8 @@ impl Coordinator {
                     asker.send(Message::DiscoveryEvent {
                         project_id,
                         event: Box::new(kubiq_proto::discovery::DiscoveryEvent::Refused {
-                            reason: "The discovery's agent did not start. The draft is kept.".to_string(),
+                            reason: "The discovery's agent did not start. The draft is kept."
+                                .to_string(),
                         }),
                     });
                 }
@@ -13898,7 +13904,10 @@ mod tests {
     #[test]
     fn switching_away_schedules_a_git_release_and_returning_cancels_it() {
         let (mut coordinator, client) = test_coordinator();
-        let (a, b) = (plain_project(&mut coordinator), plain_project(&mut coordinator));
+        let (a, b) = (
+            plain_project(&mut coordinator),
+            plain_project(&mut coordinator),
+        );
         coordinator.watch_project(client.id(), a);
         assert!(!coordinator.git_releases.pending(a));
         coordinator.watch_project(client.id(), b);
@@ -13913,7 +13922,10 @@ mod tests {
     fn a_project_another_window_watches_is_not_released() {
         let (mut coordinator, client) = test_coordinator();
         let other = kubiq_proto::bus::HOST_VOICE;
-        let (a, b) = (plain_project(&mut coordinator), plain_project(&mut coordinator));
+        let (a, b) = (
+            plain_project(&mut coordinator),
+            plain_project(&mut coordinator),
+        );
         coordinator.watch_project(client.id(), a);
         coordinator.watch_project(other, a);
         coordinator.watch_project(client.id(), b);
@@ -13931,7 +13943,10 @@ mod tests {
         coordinator.git_releases.cancel(a);
         coordinator.watch_project(client.id(), a);
         coordinator.git_job(client.id(), a, String::new(), git::Request::Overview);
-        assert!(!coordinator.git_releases.pending(a), "a watched project is left alone");
+        assert!(
+            !coordinator.git_releases.pending(a),
+            "a watched project is left alone"
+        );
     }
 
     #[test]

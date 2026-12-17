@@ -76,8 +76,8 @@ pub enum EditOp {
         index: usize,
     },
     Replace {
-        before: Element,
-        after: Element,
+        before: Box<Element>,
+        after: Box<Element>,
         index: usize,
     },
     Crop {
@@ -305,8 +305,8 @@ impl ImageEdit {
         prev.x = before.0;
         prev.y = before.1;
         self.undo.push(EditOp::Replace {
-            before: prev,
-            after: self.scene.elements[index].clone(),
+            before: Box::new(prev),
+            after: Box::new(self.scene.elements[index].clone()),
             index,
         });
         self.redo.clear();
@@ -329,8 +329,8 @@ impl ImageEdit {
             return false;
         }
         self.undo.push(EditOp::Replace {
-            before,
-            after,
+            before: Box::new(before),
+            after: Box::new(after),
             index,
         });
         self.redo.clear();
@@ -482,7 +482,7 @@ impl ImageEdit {
                     .get(index)
                     .is_some_and(|el| el.id == before.id)
                 {
-                    self.scene.elements[index] = before;
+                    self.scene.elements[index] = *before;
                 }
             }
             EditOp::Crop { from, .. } => {
@@ -517,9 +517,9 @@ impl ImageEdit {
                     .get(index)
                     .is_some_and(|el| el.id == after.id)
                 {
-                    self.scene.elements[index] = after;
+                    self.scene.elements[index] = *after;
                 } else if let Some(at) = self.index_of(&after.id) {
-                    self.scene.elements[at] = after;
+                    self.scene.elements[at] = *after;
                 }
             }
             EditOp::Crop { to, .. } => {

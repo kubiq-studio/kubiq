@@ -113,6 +113,8 @@ pub struct PgObjectProps {
 
 /// The object's own facts, by kind.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+// One value per open editor, so boxing the function would only touch every consumer.
+#[allow(clippy::large_enum_variant)]
 pub enum PgObject {
     Database(PgDatabase),
     Schema(PgSchema),
@@ -2884,7 +2886,7 @@ mod tests {
             name: "a".into(),
             comment: None,
         };
-        assert!(validate_batch(&[create.clone()]).is_ok());
+        assert!(validate_batch(std::slice::from_ref(&create)).is_ok());
         assert!(render_batch(&[create, comment.clone()], Render::Run).is_err());
         let moved = SetDatabaseTablespace {
             name: "a".into(),

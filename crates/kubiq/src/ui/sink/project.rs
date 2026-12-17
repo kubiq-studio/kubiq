@@ -563,9 +563,7 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                 ],
                 // The rail's own Storage mark.
                 || Icon::new(KubiqIcon::ModeStorage),
-                |ctx, window, cx| {
-                    crate::ui::store::settings::render(ctx.app, ctx.form, window, cx)
-                },
+                |ctx, window, cx| crate::ui::store::settings::render(ctx.app, ctx.form, window, cx),
             )
         },
     );

@@ -18,7 +18,12 @@ pub struct Socket {
 
 impl Socket {
     /// Connect and handshake as `socket_type` (`DEALER`, `SUB`, `REQ`), until `deadline`.
-    pub fn connect(port: u16, socket_type: &str, identity: Option<&[u8]>, deadline: Instant) -> io::Result<Socket> {
+    pub fn connect(
+        port: u16,
+        socket_type: &str,
+        identity: Option<&[u8]>,
+        deadline: Instant,
+    ) -> io::Result<Socket> {
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let stream = loop {
             match TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
@@ -28,7 +33,11 @@ impl Socket {
             }
         };
         stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(100))))?;
+        stream.set_read_timeout(Some(
+            deadline
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(100)),
+        ))?;
         let mut socket = Socket {
             stream,
             buf: Vec::new(),
@@ -37,7 +46,9 @@ impl Socket {
         let mut theirs = [0u8; 64];
         socket.stream.read_exact(&mut theirs)?;
         wire::check_greeting(&theirs).map_err(io::Error::other)?;
-        socket.stream.write_all(&wire::ready(socket_type, identity))?;
+        socket
+            .stream
+            .write_all(&wire::ready(socket_type, identity))?;
         // Their READY.
         loop {
             let frame = socket.frame()?;
@@ -72,7 +83,10 @@ impl Socket {
             let mut chunk = [0u8; 64 * 1024];
             let n = self.stream.read(&mut chunk)?;
             if n == 0 {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the kernel closed the socket"));
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "the kernel closed the socket",
+                ));
             }
             self.buf.extend_from_slice(&chunk[..n]);
         }

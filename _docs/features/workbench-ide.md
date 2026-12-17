@@ -504,7 +504,7 @@ that changed underneath it is refused, and the editor stays open with what was t
 chip off commits an open editor first. A link clicked in the prose follows the same policy as a
 link in any other rendered document: a place in the project, or an absolute path (`:line[:col]`
 naming a line), is opened in the editor; the web asks which browser; mail goes to the operating
-system ([`workbench.md`](./workbench.md)).
+system (`workbench.md`).
 
 **A Markdown preview reads at a measured width, and the user picks how wide and how dense.** The
 text column is capped at a width preset — Readable (~75 characters, the default), Wide (~95) or
