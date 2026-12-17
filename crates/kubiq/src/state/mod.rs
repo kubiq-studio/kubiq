@@ -72,6 +72,7 @@ pub mod store;
 pub mod tasksrc;
 pub mod teams;
 pub mod tests;
+pub mod transcript_find;
 pub mod teamsim;
 pub mod token_usage;
 pub mod tree;

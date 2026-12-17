@@ -16,6 +16,7 @@
 //! harness echoes it back — an interface that draws its own half of a conversation is inventing
 //! the other half too.
 
+pub mod find;
 pub mod info;
 
 use std::collections::HashMap;
@@ -49,6 +50,7 @@ use crate::state::conversation::{
 };
 use crate::state::file_picker::{SizeReading, size_label, size_reading};
 use crate::state::settings::snapshot_from_rate_limit;
+use crate::state::transcript_find::user_markdown;
 use crate::state::work::format_tokens;
 use crate::state::{AttachmentPreview, MenuId};
 use crate::theme;
@@ -99,11 +101,28 @@ pub fn render(
     // that only listened on the handle would lose the pointer on the first row. A move arriving
     // with no button down is a release that happened somewhere else, and ends the drag rather than
     // leaving one live for the next pointer that crosses the view.
+    let slot = view.slot;
     let mut root = div()
+        .key_context(find::KEY_CONTEXT)
         .flex()
         .flex_col()
         .flex_1()
         .min_h(px(0.))
+        .on_action(
+            cx.listener(move |this, _: &find::ChatFindOpen, window, cx| {
+                find::open(this, slot, window, cx)
+            }),
+        )
+        .on_action(cx.listener(
+            move |this, _: &crate::ui::mdview::search::MdFindNext, _, cx| {
+                find::step(this, slot, true, cx)
+            },
+        ))
+        .on_action(cx.listener(
+            move |this, _: &crate::ui::mdview::search::MdFindPrev, _, cx| {
+                find::step(this, slot, false, cx)
+            },
+        ))
         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
             if this.composer_drag.is_none() {
                 return;
@@ -1260,7 +1279,11 @@ fn one_block(
             // cache can tell a measurement taken before the body's parse landed (see
             // `TranscriptScroll::body_settling`).
             let markdown = match body_cache {
-                Some((scroll, key)) => TextView::new(&scroll.body(key, &text, cx)),
+                Some((scroll, key)) => {
+                    let state = scroll.body(key, &text, cx);
+                    mark_hits(scroll, key, ix, cx);
+                    TextView::new(&state)
+                }
                 None => TextView::markdown(view.eid(&format!("md-{ix}")), text),
             };
             copyable(
@@ -1304,6 +1327,19 @@ fn one_block(
         }
         ConvBlock::Compacted => compacted(),
     }
+}
+
+/// Paint the find bar's hits in block `ix` on the body of row `key` — or clear them, when the bar
+/// is shut.
+fn mark_hits(scroll: &TranscriptScroll, key: u64, ix: usize, cx: &mut Context<AppState>) {
+    let marks = scroll.find.borrow().marks(ix);
+    let markdown = theme::markdown();
+    scroll.mark_body(
+        key,
+        &marks,
+        (markdown.search_match, markdown.search_match_current),
+        cx,
+    );
 }
 
 /// Where the harness compacted its context. A hairline and a word, no card: what is above it was
@@ -1435,11 +1471,15 @@ fn transcript(
     // Where the reader is put before anything is drawn: a transcript switched to is restored to
     // where it was left, and one whose tail moved is followed only for a reader already on it.
     if let Some(scroll) = scroll {
+        let tail = tail_signature(conversation, &visible);
         scroll.sync(
             (id, conversation.viewing_subagent().map(str::to_string)),
-            tail_signature(conversation, &visible),
+            tail,
         );
         scroll.begin_frame();
+        // Before the rows are planned: a fresh query asks to be scrolled to its hit, and the
+        // request is answered below in this same frame.
+        find::refresh(scroll, conversation, &visible, tail, cx);
     }
 
     // Which transcript these rows belong to, and at what width and type size. The first keeps a
@@ -1617,6 +1657,9 @@ fn transcript(
         .flex_1()
         .min_h(px(0.))
         .relative()
+        // The find bar is a strip over the list, not an overlay: it hides no line of the
+        // transcript.
+        .children(find::bar(app, view, cx))
         .child(div().flex().flex_col().flex_1().min_h(px(0.)).child(list));
     if scroll.is_some_and(TranscriptScroll::away) {
         framed = framed.child(to_tail_button(view, cx));
@@ -1951,7 +1994,11 @@ fn user_turn(
     // break stays a line break (see [`user_markdown`]).
     let source = SharedString::from(user_markdown(text));
     let markdown = match body_cache {
-        Some((scroll, key)) => TextView::new(&scroll.body(key, &source, cx)),
+        Some((scroll, key)) => {
+            let state = scroll.body(key, &source, cx);
+            mark_hits(scroll, key, ix, cx);
+            TextView::new(&state)
+        }
         None => TextView::markdown(view.eid(&format!("md-{ix}")), source),
     };
     let mut said = div()
@@ -1979,50 +2026,6 @@ fn on_agent_link(
     move |target, _, _, cx| {
         root.update(cx, |app, cx| app.follow_agent_link(agent, target, cx));
     }
-}
-
-/// A sent turn's text as markdown that keeps the author's line breaks: every single newline outside
-/// a code fence becomes a hard break (two trailing spaces), where markdown would fold it into a
-/// space. Fences are left byte for byte, so pasted code gets the agent's code-block treatment.
-fn user_markdown(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 16);
-    let mut fence: Option<(char, usize)> = None;
-    let lines: Vec<&str> = text.split('\n').collect();
-    for (at, line) in lines.iter().enumerate() {
-        let line = line.trim_end_matches('\r');
-        let trimmed = line.trim_start();
-        let run = trimmed
-            .chars()
-            .take_while(|c| matches!(c, '`' | '~'))
-            .count();
-        // A backtick fence's info string cannot hold a backtick: ```` ```code``` ```` is inline code.
-        let mark = trimmed.chars().next().filter(|c| {
-            run >= 3 && !(fence.is_none() && *c == '`' && trimmed[run..].contains('`'))
-        });
-        match (fence, mark) {
-            (None, Some(c)) => fence = Some((c, run)),
-            (Some((open, len)), Some(c))
-                if c == open && run >= len && trimmed[run..].trim().is_empty() =>
-            {
-                fence = None
-            }
-            _ => {}
-        }
-        out.push_str(line);
-        if at + 1 < lines.len() {
-            let next_blank = lines[at + 1].trim().is_empty();
-            if fence.is_none()
-                && mark.is_none()
-                && !line.trim().is_empty()
-                && !next_blank
-                && !line.ends_with("  ")
-            {
-                out.push_str("  ");
-            }
-            out.push('\n');
-        }
-    }
-    out
 }
 
 /// The files one sent turn carried, one tag each, wrapping onto as many lines as they need.

@@ -1952,6 +1952,8 @@ pub fn install_key_bindings(cx: &mut App) {
     cx.bind_keys(crate::ui::kb::password::key_bindings());
     cx.bind_keys(crate::ui::mdview::outline::key_bindings());
     cx.bind_keys(crate::ui::mdview::search::key_bindings());
+    // After the Markdown find's: ⌘F inside the composer opens the chat's bar.
+    cx.bind_keys(crate::ui::conversation::find::key_bindings());
     cx.bind_keys(crate::ui::mdview::blockedit::key_bindings());
     cx.bind_keys(crate::ui::archify::paint::key_bindings());
     cx.bind_keys(crate::ui::cells::keys::key_bindings());

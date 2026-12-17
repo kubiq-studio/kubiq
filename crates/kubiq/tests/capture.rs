@@ -2074,3 +2074,105 @@ fn db_activity_capture() {
         }
     }
 }
+
+/// Find in a chat transcript (⌘F): a chat tab with a seeded transcript and the bar open on a
+/// query with several hits, the current one marked. `KUBIQ_SHOTS` names the folder.
+#[test]
+#[ignore]
+fn chat_find_capture() {
+    use kubiq_proto::conversation::{ConvContent, ConvUpdate};
+    let mut fx = open_sized(1200., 760.);
+    let p = fx.project;
+    let session = WorkSession {
+        id: SessionId::generate(),
+        name: "kubiq".to_string(),
+        branch: "main".to_string(),
+        worktree: false,
+    };
+    let a = agent(
+        "planner",
+        session.id,
+        "main",
+        Activity::Writing,
+        "Claude Code",
+    );
+    let id = a.id;
+    fx.send(Message::ConversationStarted {
+        project_id: p,
+        agent: Box::new(a.clone()),
+        session: session.clone(),
+        accepts_input: true,
+    });
+    fx.send(Message::WorkList {
+        project_id: p,
+        sessions: vec![session],
+        agents: vec![a],
+        tasks: Vec::new(),
+    });
+    let said: [(bool, &str); 4] = [
+        (true, "Why does the parser drop the last line?"),
+        (
+            false,
+            "The **parser** stops at the final newline. In `parser.rs` the loop exits before it \
+             reads the tail.\n\n- Read the tail after the loop.\n- Add a test for the parser.",
+        ),
+        (true, "Fix the parser and run the tests."),
+        (
+            false,
+            "Done. The parser now reads the last line, and the new test passes.",
+        ),
+    ];
+    for (seq, (user, text)) in said.iter().enumerate() {
+        let content = ConvContent::Text(text.to_string());
+        let update = if *user {
+            ConvUpdate::UserChunk {
+                content,
+                message_id: Some(format!("u{seq}")),
+                at: None,
+            }
+        } else {
+            ConvUpdate::AgentChunk {
+                content,
+                message_id: Some(format!("m{seq}")),
+                subagent: None,
+                at: None,
+            }
+        };
+        fx.send(Message::ConversationUpdate {
+            agent_id: id,
+            seq: seq as u64 + 1,
+            update: Box::new(update),
+            raw: None,
+        });
+    }
+
+    fx.mode(RailMode::IDE);
+    let mut slot = 0;
+    update(&mut fx, |s, _, cx| {
+        if let Some(tab) = s.open_chat_tab_now(cx) {
+            s.attach_chat(tab, Some(id), cx);
+            slot = s
+                .open_project(cx)
+                .and_then(|o| o.chats.iter().find(|t| t.id == tab).map(|t| t.slot))
+                .unwrap_or(0);
+        }
+    });
+    fx.shot("chat-find-closed");
+    update(&mut fx, |s, window, cx| {
+        kubiq::ui::conversation::find::open(s, slot, window, cx);
+        let input = s.transcript_scrolls[slot]
+            .find
+            .borrow()
+            .input
+            .clone()
+            .unwrap();
+        input.update(cx, |i, cx| i.set_value("parser", window, cx));
+        s.transcript_scrolls[slot].find.borrow_mut().fresh = true;
+        cx.notify();
+    });
+    fx.shot("chat-find-open");
+    update(&mut fx, |s, _, cx| {
+        kubiq::ui::conversation::find::step(s, slot, false, cx)
+    });
+    fx.shot("chat-find-prev");
+}
