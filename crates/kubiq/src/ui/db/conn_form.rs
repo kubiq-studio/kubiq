@@ -615,6 +615,7 @@ fn databricks_rows(
             form,
             connections,
             "The Microsoft Entra connection whose sign-in reaches the workspace.",
+            menu,
             cx,
         )),
         DatabricksAuth::AzureCli => {}
@@ -760,6 +761,7 @@ fn cosmos_rows(
             form,
             connections,
             "The Microsoft Entra connection whose sign-in reaches the account.",
+            menu,
             cx,
         )),
         CosmosAuth::ServicePrincipal => {
@@ -844,6 +846,7 @@ fn entra_row(
     form: &DbConnForm,
     connections: &[Connection],
     hint: &str,
+    menu: Option<MenuId>,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let entra: Vec<&Connection> = connections
@@ -867,11 +870,12 @@ fn entra_row(
         .flex_none()
         .gap_1()
         .w(px(CONTROL_WIDTH))
-        .child(choice_group(
+        .child(choice_dropdown(
+            &cx.entity(),
+            menu,
             "db-form-dbx-connection",
             &options,
             selected,
-            true,
             move |ix, _, cx| {
                 let Some(id) = ids.get(ix).copied() else {
                     return;

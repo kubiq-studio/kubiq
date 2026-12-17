@@ -744,7 +744,7 @@ caller narrows `items` and keeps a parallel values list in lockstep before build
 `on_pick(index)` stays correct by construction, and an empty result after filtering draws one muted
 "No matches" row rather than a panel with nothing in it. `.searchable()` draws that field whatever the length. **A choice from a list that can grow, or
 that has more than a few entries, is a searchable dropdown, never a row of buttons.** SSH hosts,
-sign-in methods, database kinds and storage kinds are such lists. A settings or connection form
+sign-in methods, Kubiq connections, database kinds and storage kinds are such lists. A settings or connection form
 draws them with `ui::choice_dropdown` (a `Picker` with `.searchable()` and `MenuId::Choice(key)`).
 `choice_group` stays for a fixed set of two to five values, such as a read-only toggle or an access level.
 `.disabled(indices)` marks rows drawn but

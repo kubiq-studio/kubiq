@@ -462,6 +462,7 @@ fn credential_rows(
             form,
             &app.workbench.settings.host.connections,
             provider,
+            app.workbench.open_menu,
             cx,
         )),
     }
@@ -583,6 +584,7 @@ fn connection_row(
     form: &StoreConnForm,
     connections: &[Connection],
     provider: &str,
+    menu: Option<MenuId>,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let held: Vec<&Connection> = connections
@@ -605,11 +607,12 @@ fn connection_row(
         .flex_none()
         .gap_1()
         .w(px(CONTROL_WIDTH))
-        .child(choice_group(
+        .child(choice_dropdown(
+            &cx.entity(),
+            menu,
             "store-form-connection",
             &options,
             selected,
-            true,
             move |ix, _, cx| {
                 let Some(id) = ids.get(ix).copied() else {
                     return;
