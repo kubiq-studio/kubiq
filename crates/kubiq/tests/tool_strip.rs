@@ -121,3 +121,12 @@ fn a_strip_with_rows_of_its_own_always_shows_the_more_button() {
         }
     );
 }
+
+#[test]
+fn a_strip_too_narrow_for_its_pins_moves_them_too() {
+    let slots = [B, PIN, PIN];
+    // Room for one pin and the More button: the last pin goes first.
+    let got = fit(&slots, 60., 0., 30., false);
+    assert_eq!(got.shown, vec![1]);
+    assert_eq!(got.hidden, vec![0, 2]);
+}

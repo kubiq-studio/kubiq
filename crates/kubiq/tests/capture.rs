@@ -294,6 +294,10 @@ fn crop(img: &image::RgbaImage, name: &str, x: u32, y: u32, w: u32, h: u32) {
 }
 
 fn open() -> Fx {
+    open_sized(W, H)
+}
+
+fn open_sized(w: f32, h: f32) -> Fx {
     let text = Arc::new(gpui_wgpu::CosmicTextSystem::new("Inter"));
     let mut cx = HeadlessAppContext::with_platform(text, Arc::new(Assets), || {
         gpui_wgpu::WgpuHeadlessRenderer::new()
@@ -312,7 +316,7 @@ fn open() -> Fx {
     let held: std::rc::Rc<std::cell::RefCell<Option<Entity<AppState>>>> = Default::default();
     let taken = held.clone();
     let window = cx
-        .open_window(size(px(W), px(H)), move |window, cx| {
+        .open_window(size(px(w), px(h)), move |window, cx| {
             let state = cx.new(|cx| AppState::for_project(Some(project), 'A', window, cx));
             *taken.borrow_mut() = Some(state.clone());
             cx.new(|cx| Root::new(state, window, cx))
@@ -1420,13 +1424,19 @@ fn seed_linked_root(fx: &mut Fx, ws: ProjectId) {
                 "77ab012",
                 "Check the token on every request",
                 Some("9f3a10c"),
-                vec!["feat/auth".into()],
+                vec![kubiq_proto::git::GitDecoration {
+                    name: "feat/auth".into(),
+                    kind: kubiq_proto::git::GitDecorationKind::Local,
+                }],
             ),
             commit(
                 "9f3a10c",
                 "Refit the terminal on resize",
                 None,
-                vec!["main".into()],
+                vec![kubiq_proto::git::GitDecoration {
+                    name: "main".into(),
+                    kind: kubiq_proto::git::GitDecorationKind::Current,
+                }],
             ),
         ],
         next_cursor: None,
@@ -1761,4 +1771,167 @@ fn runbook_capture() {
     });
     fx.cx.run_until_parked();
     fx.shot("runbook-collapsed");
+}
+
+/// Crop in logical pixels from a window `w` logical pixels wide.
+fn crop_w(img: &image::RgbaImage, w: f32, name: &str, x: u32, y: u32, cw: u32, ch: u32) {
+    let s = img.width() / w as u32;
+    let (x, y) = (x * s, y * s);
+    let cw = (cw * s).min(img.width() - x);
+    let ch = (ch * s).min(img.height() - y);
+    let sub = image::imageops::crop_imm(img, x, y, cw, ch).to_image();
+    let path = out_dir().join(format!("{name}.png"));
+    sub.save(&path).unwrap();
+    println!("wrote {}", path.display());
+}
+
+impl Fx {
+    /// Open a strip-owned More panel, as a click on its button does.
+    fn open_more(&mut self, id: &str) -> bool {
+        let id = id.to_string();
+        let opened = self
+            .cx
+            .update_window(self.window, |_, window, _| {
+                kubiq::ui::kit::strip::open_more(window, &id)
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+        opened
+    }
+
+    /// A left click at a logical point.
+    fn click(&mut self, x: f32, y: f32) {
+        use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point};
+        let position = point(px(x), px(y));
+        for event in [
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }),
+        ] {
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_event(event, cx);
+                })
+                .unwrap();
+            self.cx.run_until_parked();
+        }
+    }
+}
+
+/// The tool strips (`kit::ToolStrip`) at a wide and a narrow window: the titlebar, the explorer
+/// header, the Git, Teams and Tasks toolbars, and the More panels. `KUBIQ_SHOTS` names the folder.
+#[test]
+#[ignore]
+fn strips_capture() {
+    for (w, tag) in [(1440., "wide"), (900., "mid"), (640., "narrow")] {
+        let mut fx = open_sized(w, 700.);
+        seed(&mut fx);
+        let wl = w as u32;
+
+        fx.mode(RailMode::IDE);
+        let img = fx.shot(&format!("strip-{tag}-ide"));
+        crop_w(&img, w, &format!("strip-{tag}-titlebar"), 0, 0, wl, 48);
+        crop_w(
+            &img,
+            w,
+            &format!("strip-{tag}-explorer"),
+            0,
+            0,
+            420.min(wl),
+            120,
+        );
+        if fx.open_more("explorer-actions") {
+            let img = fx.shot(&format!("strip-{tag}-explorer-more"));
+            crop_w(
+                &img,
+                w,
+                &format!("strip-{tag}-explorer-more-crop"),
+                0,
+                0,
+                520.min(wl),
+                320,
+            );
+        }
+
+        // The titlebar's own More panel, opened where its chevron is.
+        let state = fx.state.clone();
+        state.update(&mut fx.cx, |s, cx| s.open_overflow_menu((w - 4., 34.), cx));
+        fx.cx.run_until_parked();
+        fx.shot(&format!("strip-{tag}-titlebar-more"));
+        if tag == "narrow" {
+            // The first row is New terminal, a split button: its chevron at the row's right end
+            // opens the new-pane list beside the row, and the panel closes.
+            fx.click(624., 52.);
+            fx.shot(&format!("strip-{tag}-titlebar-split-list"));
+            // Escape peels the list.
+            let window = fx.window;
+            fx.cx
+                .update_window(window, |_, w, cx| {
+                    state.update(cx, |s, cx| {
+                        s.cancel_dialog(&kubiq::app::DialogCancel, w, cx)
+                    })
+                })
+                .unwrap();
+            fx.cx.run_until_parked();
+        }
+        state.update(&mut fx.cx, |s, cx| s.close_menu(cx));
+        fx.cx.run_until_parked();
+
+        fx.mode(RailMode::GIT);
+        let img = fx.shot(&format!("strip-{tag}-git"));
+        crop_w(&img, w, &format!("strip-{tag}-git-toolbar"), 0, 0, wl, 110);
+
+        fx.mode(RailMode::TEAMS);
+        let img = fx.shot(&format!("strip-{tag}-teams"));
+        crop_w(
+            &img,
+            w,
+            &format!("strip-{tag}-teams-toolbar"),
+            0,
+            0,
+            wl,
+            110,
+        );
+        if fx.open_more("teams-actions") {
+            fx.shot(&format!("strip-{tag}-teams-more"));
+            // Escape closes a strip's own More panel too.
+            let (state, window) = (fx.state.clone(), fx.window);
+            let closed = fx
+                .cx
+                .update_window(window, |_, w, cx| {
+                    state.update(cx, |s, cx| {
+                        s.cancel_dialog(&kubiq::app::DialogCancel, w, cx)
+                    });
+                    !kubiq::ui::kit::strip::dismiss_open(w)
+                })
+                .unwrap();
+            assert!(closed, "Escape left the Teams' More panel open");
+            fx.cx.run_until_parked();
+        }
+
+        fx.mode(RailMode::TASKS);
+        let img = fx.shot(&format!("strip-{tag}-tasks"));
+        crop_w(
+            &img,
+            w,
+            &format!("strip-{tag}-tasks-toolbar"),
+            0,
+            0,
+            wl,
+            130,
+        );
+        if fx.open_more("board-actions") {
+            fx.shot(&format!("strip-{tag}-tasks-more"));
+        }
+    }
 }

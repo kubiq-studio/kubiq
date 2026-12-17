@@ -3,7 +3,8 @@
 //! **What fits stays. What does not fit moves into a More panel at the strip's end.** The strip
 //! measures the width it got on the previous frame and the width of each control it drew, and
 //! [`fit`] splits the controls into the shown run and the hidden run. Controls drop from the end
-//! of the strip, so the order of what stays never changes. A pinned control never drops.
+//! of the strip, so the order of what stays never changes. A pinned control drops last, only when
+//! the strip has no room even for the pinned controls.
 //!
 //! Each control says what it becomes in the panel:
 //!
@@ -82,7 +83,8 @@ pub struct Fit {
 ///
 /// Every control shows when everything fits. Otherwise the pinned controls show, and the other
 /// controls show from the start of the strip until the next one does not fit. That control and
-/// every unpinned control after it are hidden. A separator shows only between two shown controls,
+/// every unpinned control after it are hidden. When the pinned controls and the More button alone
+/// do not fit, the pinned controls are hidden too, from the end. A separator shows only between two shown controls,
 /// and one separator at most stands between them. The hidden list keeps the group separators that
 /// fall between two hidden controls, one at most between them, and none at its ends.
 pub fn fit(slots: &[Slot], budget: f32, gap: f32, more_width: f32, always_more: bool) -> Fit {
@@ -110,6 +112,16 @@ pub fn fit(slots: &[Slot], budget: f32, gap: f32, more_width: f32, always_more: 
         if width(slots, &kept, gap, Some(more_width)) > budget + EPSILON {
             kept[ix] = false;
             break;
+        }
+    }
+    // A strip too narrow even for its pinned controls drops them too, from the end: a pinned
+    // control in the panel is reachable, one clipped at the strip's edge is not.
+    for ix in (0..slots.len()).rev() {
+        if width(slots, &kept, gap, Some(more_width)) <= budget + EPSILON {
+            break;
+        }
+        if matches!(slots[ix], Slot::Item { pinned: true, .. }) {
+            kept[ix] = false;
         }
     }
 
@@ -386,7 +398,7 @@ impl StripItem {
         self
     }
 
-    /// Never move this control into the panel.
+    /// Keep this control on the strip while the strip has room for the pinned controls at all.
     pub fn pin(mut self) -> Self {
         self.pinned = true;
         self
@@ -491,6 +503,10 @@ struct StripState {
     more: Option<Bounds<Pixels>>,
     /// Where the panel is open, when the strip owns that state.
     open: Option<(f32, f32)>,
+    /// Whether the strip owns that state. A strip whose caller owns it is never closed here.
+    owned: bool,
+    /// Whether the strip is aligned to its bar's right edge, so its panel opens leftward.
+    end: bool,
 }
 
 type Shared = Rc<RefCell<StripState>>;
@@ -499,6 +515,54 @@ thread_local! {
     /// Per window and per strip id, so two windows never share a measurement.
     static STRIPS: RefCell<HashMap<(gpui::WindowId, SharedString), Shared>> =
         RefCell::new(HashMap::new());
+}
+
+/// Close the More panel of every strip in `window` that owns its own open state. Answers whether
+/// one was open. Escape calls it (`AppState::cancel_dialog`), after the menus and before the
+/// dialogs, because a More panel is a menu the window's state does not know about.
+pub fn dismiss_open(window: &mut Window) -> bool {
+    let id = window.window_handle().window_id();
+    let closed = STRIPS.with(|strips| {
+        let mut closed = false;
+        for ((win, _), state) in strips.borrow().iter() {
+            let mut state = state.borrow_mut();
+            if *win == id && state.owned && state.open.take().is_some() {
+                closed = true;
+            }
+        }
+        closed
+    });
+    if closed {
+        window.refresh();
+    }
+    closed
+}
+
+/// Open the More panel of the strip `id` in `window`, under its More button, as a click on the
+/// button does. Answers `false` when the strip has no More button drawn or does not own its open
+/// state. For the headless capture, which has no pointer.
+pub fn open_more(window: &mut Window, id: &str) -> bool {
+    let key = (
+        window.window_handle().window_id(),
+        SharedString::from(id.to_string()),
+    );
+    let opened = STRIPS.with(|strips| {
+        let strips = strips.borrow();
+        let Some(state) = strips.get(&key) else {
+            return false;
+        };
+        let mut state = state.borrow_mut();
+        let Some(b) = state.more.filter(|_| state.owned) else {
+            return false;
+        };
+        let x = if state.end { b.right() } else { b.left() };
+        state.open = Some((f32::from(x), f32::from(b.bottom())));
+        true
+    });
+    if opened {
+        window.refresh();
+    }
+    opened
 }
 
 fn state_for(window: &Window, id: &SharedString) -> Shared {
@@ -650,6 +714,11 @@ impl ToolStrip {
 impl RenderOnce for ToolStrip {
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let state = state_for(window, &self.id);
+        {
+            let mut state = state.borrow_mut();
+            state.owned = self.owner.is_none();
+            state.end = self.end;
+        }
         let more_width = if self.chevron {
             theme::split_chevron_width()
         } else {
@@ -672,6 +741,10 @@ impl RenderOnce for ToolStrip {
             .collect();
         let natural = width(&slots, &all, self.gap, always_more.then_some(more_width));
 
+        // A strip with nothing hidden draws no More button, so it has no place to open from.
+        if !split.more {
+            state.borrow_mut().more = None;
+        }
         // Where the panel is open, and how to open and close it.
         let open_at = match &self.owner {
             Some(owner) => owner.at,
@@ -841,7 +914,9 @@ impl RenderOnce for ToolStrip {
             .h_full()
             .flex()
             .items_center()
-            .min_w(px(0.))
+            // Never narrower than its More button: a strip squeezed below that would clip the one
+            // way to what it hides.
+            .min_w(px(if slots.is_empty() { 0. } else { more_width }))
             .overflow_hidden()
             .flex_basis(px(natural))
             .flex_shrink(self.shrink)

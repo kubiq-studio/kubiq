@@ -493,7 +493,7 @@ fn toolbar(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> impl 
         .flex()
         .flex_none()
         .items_center()
-        .gap_3()
+        .gap_2()
         .bg(theme::pane_bg())
         .border_b_1()
         .border_color(theme::border())
@@ -509,7 +509,7 @@ fn filter_field(app: &AppState, window: &Window, cx: &App) -> impl IntoElement {
     let focused = app.task_filter.read(cx).focus_handle(cx).is_focused(window);
     field(theme::border(), focused)
         .w(px(260.))
-        .min_w(px(120.))
+        .min_w(px(48.))
         .flex_shrink(1.)
         .h(px(28.))
         .px_2()

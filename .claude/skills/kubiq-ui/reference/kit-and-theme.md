@@ -278,7 +278,8 @@ split button, `.label`, `.enabled`, `.pin`, `.decorate`), `StripItem::element(ke
 Strip options: `.end()`, `.flush()`, `.gap(px)`, `.more_as_chevron()`, `.tail(rows)`,
 `.open_state(at, on_open, on_dismiss)`, `.decorate(..)`, `.decorate_more(..)`. The split is the
 pure `strip::fit(slots, budget, gap, more_width, always_more)`, tested in `tests/tool_strip.rs`.
-Also `split_chevron`, `split_pair`, `rule`. Specimen: a wide and a narrow strip on the style
+Also `split_chevron`, `split_pair`, `rule`. `strip::dismiss_open(window)` closes a strip-owned
+panel (Escape, from `cancel_dialog`); `strip::open_more(window, id)` opens one (the headless capture). Specimen: a wide and a narrow strip on the style
 reference. Rules: `_docs/tech/ui-and-design.md`, "A button strip gives way gracefully".
 
 ### `files.rs` — chrome the picker and the explorer share

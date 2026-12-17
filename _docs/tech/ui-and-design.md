@@ -7,7 +7,7 @@ summary: The GPUI rendering model, the complete theme token set and the rule tha
 read_when: you are building or restyling a screen, adding a colour or a size, switching or extending a palette, raising a modal or the file picker, looking at a primitive on the style reference, or looking for the wireframe a layout came from
 updated: 2026-12-17
 verified: 2026-12-17
-code_anchors: [crates/kubiq/src/theme.rs, crates/kubiq/src/ui/onboarding/mod.rs, assets/icons/icons.yaml, _tools/icons.py, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/mod.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/board/mod.rs, crates/kubiq/src/state/board.rs, crates/kubiq/src/ui/kit/mod.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/ui/kit/colour.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/ui/kit/canvas.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/kit/overlay.rs, crates/kubiq/src/state/overlay.rs, crates/kubiq/src/ui/kit/ribbon.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/src/ui/kit/popover.rs, crates/kubiq/src/ui/kit/strip.rs, crates/kubiq/tests/tool_strip.rs, crates/kubiq/src/ui/teams/mod.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/ui/sink/style.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/tests/dismiss.rs, crates/kubiq/src/ui/remote_hosts.rs]
+code_anchors: [crates/kubiq/src/theme.rs, crates/kubiq/src/ui/onboarding/mod.rs, assets/icons/icons.yaml, _tools/icons.py, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/mod.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/board/mod.rs, crates/kubiq/src/state/board.rs, crates/kubiq/src/ui/kit/mod.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/ui/kit/colour.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/ui/kit/canvas.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/kit/overlay.rs, crates/kubiq/src/state/overlay.rs, crates/kubiq/src/ui/kit/ribbon.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/src/ui/kit/popover.rs, crates/kubiq/src/ui/kit/strip.rs, crates/kubiq/tests/tool_strip.rs, crates/kubiq/tests/capture.rs, crates/kubiq/src/ui/git/mod.rs, crates/kubiq/src/ui/mission/wbs.rs, crates/kubiq/src/ui/tests.rs, crates/kubiq/src/ui/teams/mod.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/ui/sink/style.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/tests/dismiss.rs, crates/kubiq/src/ui/remote_hosts.rs]
 depends_on: [tech-architecture]
 review_cycle: quarterly
 ---
@@ -471,7 +471,8 @@ and answer neither pointer nor click, which is why they have their own helper in
 and a 1px rule rather than a gap between them and the `⌘K` field. A strip whose icon buttons need
 naming uses `kit::icon_button_if`: an `icon_button` that, disabled, draws in the disabled colour,
 answers neither hover nor click and keeps the tooltip so the reader still learns what it is. The tip
-is a required argument of `icon_button` itself, so no icon button lacks one. The Git strip's actions are all that (`ui/git/mod.rs`, `toolbar()`).
+is a required argument of `icon_button` itself, so no icon button lacks one. On a `kit::ToolStrip` the same button is `StripItem::button(..).enabled(..)`, as the Git strip's
+actions are (`ui/git/mod.rs`, `toolbar()`).
 
 **A split button is the one control allowed not to be square.** Where an action has a second, narrower
 way in, the chevron is `SPLIT_CHEVRON_WIDTH`, half an icon button, set flush against the action with
@@ -493,7 +494,8 @@ flush against a pinned last control (`more_as_chevron`). The strip measures the 
 the width of each control on the previous frame, and `kit::strip::fit` makes the split:
 
 - **Controls drop from the end of the strip.** The order of what stays never changes. A pinned
-  control (`pin`) never drops: the titlebar's Settings, the board's New task.
+  control (`pin`) drops last, only when the strip has no room even for the pinned controls: the
+  titlebar's Settings, the board's New task.
 - **A button becomes a row** in the panel: its icon, its label (the tooltip, or `label` where the
   tooltip is a sentence), its action. An active button draws its icon in the accent.
 - **A split button stays one unit.** On the strip the pair drops together. In the panel it is one
@@ -513,12 +515,18 @@ the width of each control on the previous frame, and `kit::strip::fit` makes the
   right strip puts the overflow menu's rows there, and a fixed row that repeats a hidden control is
   drawn once.
 
-The open state is the strip's own by default, keyed by window and strip id, and an outside click
-closes the panel. `open_state` hands it to the caller, as the titlebar does with
-`WorkbenchState::overflow_menu`, so Escape closes it too. Converted strips: the titlebar's two
-(`ui/titlebar.rs`), the explorer header (`ui/explorer.rs`), the Teams toolbar
-(`ui/teams/mod.rs`) and the board toolbar (`ui/board/mod.rs`). The style reference draws one wide
-and one narrow.
+- **A strip never shrinks below its More button**, so the way to what it hides is never clipped.
+  A strip too narrow even for its pinned controls moves them into the panel too, from the end.
+
+The open state is the strip's own by default, keyed by window and strip id. An outside click closes
+the panel, and so does Escape: `AppState::cancel_dialog` calls `kit::strip::dismiss_open` after the
+window's menus and before its dialogs. `open_state` hands the state to the caller, as the titlebar
+does with `WorkbenchState::overflow_menu`. Converted strips: the titlebar's two
+(`ui/titlebar.rs`), the explorer header (`ui/explorer.rs`), the Git toolbar (`ui/git/mod.rs`), the
+Teams toolbar (`ui/teams/mod.rs`), the board toolbar (`ui/board/mod.rs`), the WBS toolbar
+(`ui/mission/wbs.rs`) and the test explorer's toolbar (`ui/tests.rs`). The style reference draws one
+wide and one narrow. `strips_capture` in `crates/kubiq/tests/capture.rs` photographs them at three
+window widths, with the More panels open.
 
 Circles survive in exactly one place: state dots, which are dots.
 

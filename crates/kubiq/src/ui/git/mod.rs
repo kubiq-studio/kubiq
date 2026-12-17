@@ -41,7 +41,7 @@ use crate::state::MenuId;
 use crate::state::git::RefSection;
 use crate::theme;
 use crate::ui::kit::menu::MENU_LAYER;
-use crate::ui::kit::{KubiqIcon, icon_button_if, mono, pill, primary_button};
+use crate::ui::kit::{KubiqIcon, StripItem, ToolStrip, icon_button_if, mono, pill, primary_button};
 use crate::ui::status_bar::{capped, operation_label};
 
 /// The strip over the Git panels: which repository this is, what HEAD is doing, the write
@@ -73,56 +73,85 @@ pub fn toolbar(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
         .border_color(theme::border())
         .children(overview.map(head_pill))
         .child(div().w(px(12.)).flex_none())
-        .child(icon_button_if(
-            "git-checkout",
-            KubiqIcon::GitBranch,
-            "Checkout the selected ref",
-            checkoutable,
-            cx.listener(|this, _, _, cx| this.checkout_selected_git_ref(cx)),
-        ))
-        .child(icon_button_if(
-            "git-fetch-all",
-            KubiqIcon::GitFetch,
-            "Fetch all",
-            live,
-            cx.listener(|this, _, _, cx| this.fetch_all_git(cx)),
-        ))
-        .child(icon_button_if(
-            "git-pull",
-            IconName::ArrowDown,
-            "Pull",
-            live,
-            cx.listener(|this, _, _, cx| this.pull_git(cx)),
-        ))
-        .child(icon_button_if(
-            "git-push",
-            IconName::ArrowUp,
-            "Push",
-            live,
-            cx.listener(|this, _, _, cx| this.push_git(cx)),
-        ))
-        .child(branch_button(app, live, cx))
-        .child(icon_button_if(
-            "git-stash",
-            KubiqIcon::GitStash,
-            "Stash changes",
-            live,
-            cx.listener(|this, _, _, cx| this.stash_git(cx)),
-        ))
-        .child(icon_button_if(
-            "git-undo",
-            IconName::Undo,
-            "Undo last commit",
-            live,
-            cx.listener(|this, _, _, cx| this.undo_git_commit(cx)),
-        ))
-        .child(icon_button_if(
-            "git-refresh",
-            IconName::RotateCw,
-            "Refresh",
-            true,
-            cx.listener(|this, _, _, cx| this.refresh_git(cx)),
-        ))
+        // The write actions are a `kit::ToolStrip`: on a narrow window what does not fit moves
+        // into its More panel, and the pill and the operation label keep their room.
+        .child(
+            ToolStrip::new("git-actions")
+                .gap(8.)
+                .item(
+                    StripItem::button(
+                        "git-checkout",
+                        KubiqIcon::GitBranch,
+                        "Checkout the selected ref",
+                        false,
+                        cx.listener(|this, _, _, cx| this.checkout_selected_git_ref(cx)),
+                    )
+                    .enabled(checkoutable),
+                )
+                .item(
+                    StripItem::button(
+                        "git-fetch-all",
+                        KubiqIcon::GitFetch,
+                        "Fetch all",
+                        false,
+                        cx.listener(|this, _, _, cx| this.fetch_all_git(cx)),
+                    )
+                    .enabled(live),
+                )
+                .item(
+                    StripItem::button(
+                        "git-pull",
+                        IconName::ArrowDown,
+                        "Pull",
+                        false,
+                        cx.listener(|this, _, _, cx| this.pull_git(cx)),
+                    )
+                    .enabled(live),
+                )
+                .item(
+                    StripItem::button(
+                        "git-push",
+                        IconName::ArrowUp,
+                        "Push",
+                        false,
+                        cx.listener(|this, _, _, cx| this.push_git(cx)),
+                    )
+                    .enabled(live),
+                )
+                // The button and its name popover move together: in the panel the popover still
+                // hangs under the button.
+                .item(
+                    StripItem::element("git-branch-new", 30., branch_button(app, live, cx))
+                        .inline("New branch"),
+                )
+                .item(
+                    StripItem::button(
+                        "git-stash",
+                        KubiqIcon::GitStash,
+                        "Stash changes",
+                        false,
+                        cx.listener(|this, _, _, cx| this.stash_git(cx)),
+                    )
+                    .enabled(live),
+                )
+                .item(
+                    StripItem::button(
+                        "git-undo",
+                        IconName::Undo,
+                        "Undo last commit",
+                        false,
+                        cx.listener(|this, _, _, cx| this.undo_git_commit(cx)),
+                    )
+                    .enabled(live),
+                )
+                .item(StripItem::button(
+                    "git-refresh",
+                    IconName::RotateCw,
+                    "Refresh",
+                    false,
+                    cx.listener(|this, _, _, cx| this.refresh_git(cx)),
+                )),
+        )
         .child(div().flex_1().min_w(px(0.)))
         .children(
             app.git_view(cx)
