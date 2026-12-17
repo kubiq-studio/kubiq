@@ -838,7 +838,7 @@ fn agent_card(
                     .items_center()
                     .gap(px(3.0 * zoom))
                     .child(
-                        Icon::new(crate::ui::kit::KubiqIcon::GitBranch)
+                        Icon::new(crate::ui::kit::KubiqIcon::Workspace)
                             .with_size(theme::icon_sm() * zoom)
                             .flex_none()
                             .text_color(theme::accent()),

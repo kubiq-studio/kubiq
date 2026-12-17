@@ -245,6 +245,9 @@ categories:
   # Collisions the inventory turned up: one variant carrying two unrelated meanings, where the
   # cheaper fix is a second icon rather than two tooltips.
   workbench:
+    workspace:
+      goal: a workspace — a working copy of the repository, shown as a box holding the branch mark
+      keywords: [worktree, working copy, linked, checkout, branch]
     host-remote:
       goal: a host on another machine, told apart from a branch and from a connector
       keywords: [remote, machine, ssh, connect]

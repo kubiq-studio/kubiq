@@ -457,8 +457,10 @@ a force checkbox shows when the branch is not merged. An adopted worktree is not
 changes the button reads "Discard changes and remove". Live agents are a refusal shown inline. On
 `WorkspaceRemoved` the window goes back to main and drops the root.
 
-**A linked workspace wears a branch mark.** The rail badge of a project showing a linked workspace
-carries a branch mark centred under the project's initials, in the badge's own foreground — the
+**A linked workspace wears a workspace mark.** The mark is the `workspace` icon: a box that holds
+the branch mark. Every workspace trigger and row draws it (`ui::workspace::branch_mark`). A control
+that means a git branch keeps `git-branch`. The rail badge of a project showing a linked workspace
+carries the mark centred under the project's initials, in the badge's own foreground — the
 project's tint on the rail, the on-accent ink on a filled badge. Its tooltip reads `project · branch`.
 The status bar branch item carries the same mark. A link may name a workspace, and an item tab may
 read from a workspace that is not on screen: "The workspace is a third axis" below says how.
