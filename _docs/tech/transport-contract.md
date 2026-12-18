@@ -185,7 +185,7 @@ already holds the state it adopted, so there is nothing for an answer to carry.
 **A `Stats` goes only to the window that asked, and `ListStats` is the one thing the interface
 polls for.** Everything else in Kubiq is pushed because something happened; the host's memory and its
 uptime change when nothing happens, so there is no event behind them to push. The window asks every
-two seconds while the Control screen is the rail mode and stops as soon as it is not, which makes
+two seconds while the Dashboard is the rail mode and stops as soon as it is not, which makes
 two windows watching that screen two independent samplers rather than one broadcast —
 [`../features/stats.md`](../features/stats.md) owns what the reading contains and what the screen
 does with it.

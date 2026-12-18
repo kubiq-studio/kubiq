@@ -44,6 +44,66 @@ pub(super) fn projects_section(
     side_panel("Open projects", list.into_any_element())
 }
 
+/// One ring per `(harness, account)` the listed agents use, from the shared quota store.
+/// Empty when no such login has a reading, and then nothing is drawn.
+pub(super) fn limits_section(app: &AppState, rows: &[ControlAgent]) -> Option<AnyElement> {
+    let mut pairs: Vec<(&str, &str)> = Vec::new();
+    for row in rows {
+        let pair = (row.harness.as_str(), row.account.as_str());
+        if !pairs.contains(&pair) {
+            pairs.push(pair);
+        }
+    }
+    let now = now_ms();
+    let mut list = div().flex().flex_col();
+    let mut any = false;
+    for (index, (harness, account)) in pairs.into_iter().enumerate() {
+        let reports = app
+            .workbench
+            .agent_type(harness)
+            .is_some_and(|info| info.quota.reports());
+        let ring = app
+            .workbench
+            .settings
+            .quota(harness, account)
+            .filter(|_| reports)
+            .and_then(|snapshot| {
+                crate::ui::kit::quota_ring(("limits-ring", index), snapshot, 20., now)
+            });
+        let Some(ring) = ring else { continue };
+        any = true;
+        let label = app
+            .workbench
+            .agent_type(harness)
+            .map(|info| info.label.clone())
+            .unwrap_or_else(|| harness.to_string());
+        let identity = if account.is_empty() {
+            "Default"
+        } else {
+            account
+        };
+        list = list.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1p5()
+                .child(ring)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_size(theme::font(Family::Chrome, Role::Meta))
+                        .text_color(theme::text_muted())
+                        .child(format!("{label} / {identity}")),
+                ),
+        );
+    }
+    any.then(|| side_panel("Limits", list.into_any_element()))
+}
+
 fn project_block(
     app: &AppState,
     rows: &[ControlAgent],

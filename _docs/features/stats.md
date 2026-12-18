@@ -3,8 +3,8 @@ id: feat-stats
 title: Stats
 kind: feature
 status: draft
-summary: The Control screen — the window's dashboard across its open projects. Overview shows the live agents, what needs the user, the projects and an activity feed. Token usage charts what the agents spent.
-read_when: you are changing the Control dashboard, the usage meter's schema or its buckets, or the one thing the interface polls the host for
+summary: The Dashboard — the window's dashboard across its open projects. Overview shows the live agents, what needs the user, the projects and an activity feed. Token usage charts what the agents spent.
+read_when: you are changing the Dashboard, the usage meter's schema or its buckets, or the one thing the interface polls the host for
 updated: 2026-12-12
 verified: 2026-12-15
 code_anchors: [crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-host/src/store/usage.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/state/stats.rs, crates/kubiq/src/state/token_usage.rs, crates/kubiq/src/ui/stats/mod.rs, crates/kubiq/src/ui/stats/overview.rs, crates/kubiq/src/ui/stats/overview_side.rs, crates/kubiq/src/ui/stats/tokens.rs, crates/kubiq/src/app/stats.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/tests/stats.rs, crates/kubiq/tests/control_overview.rs, crates/kubiq/tests/token_usage.rs, crates/kubiq-host/tests/usage.rs]
@@ -18,16 +18,16 @@ review_cycle: monthly
 
 Kubiq runs many agents across many projects, and the user needs one place that answers three
 questions. What runs now, and does anything need me? How do I start work? What does it cost? The
-Control screen is that place. It is the window's dashboard across every project the window holds
+Dashboard is that place. It is the window's dashboard across every project the window holds
 open. The design is [`../inbox/new-dashboard.md`](../inbox/new-dashboard.md).
 
 ## Behaviour
 
-**Control renders the screen directly.** The rail's `Control` mode fills the centre with this
+**The Dashboard renders the screen directly.** The rail's Dashboard mode fills the centre with this
 screen. A header sits above a tab strip with two pages: **Overview** and **Token usage**. The page
 content scrolls in a centred column at most 1280 px wide.
 
-**It answers whether or not a project is open.** Control sits under the rail's `APP` group beside
+**It answers whether or not a project is open.** The Dashboard sits under the rail's `APP` group beside
 the kitchen sink. The host figures and the token history are facts about the application. A
 window with an empty catalogue opens it and still reads something true.
 
@@ -38,10 +38,10 @@ on the screen. **New Mission** is a secondary button. Each shows its shortcut as
 ⇧⌘N and ⇧⌘M (Ctrl on Linux and Windows). The shortcuts work from any mode and do nothing while
 a dialog, a menu or any other overlay is up.
 
-**Opened from Control, both dialogs ask for a project.** The New Agent and New Mission dialogs show
-a Project field first when the rail mode is Control, or when the window has no active project. From
+**Opened from the Dashboard, both dialogs ask for a project.** The New Agent and New Mission dialogs show
+a Project field first when the rail mode is the Dashboard, or when the window has no active project. From
 a project mode the field is hidden. A start into a project that is not the active one launches
-without a switch of project or rail mode, so the window stays on Control. The dialog documents own
+without a switch of project or rail mode, so the window stays on the Dashboard. The dialog documents own
 the detail: [`workbench-agents.md`](./workbench-agents.md) and
 [`workbench-tasks.md`](./workbench-tasks.md).
 
@@ -87,11 +87,13 @@ did one of these.
 If the last block of the transcript is a user prompt with no answer after it, the turn failed, and
 Retry sends that prompt again. Otherwise the error came from another request, and Retry clears it.
 
+**Quota rings show what each login has left.** The store holds one quota reading for each harness and identity pair, shared by every agent that runs as that identity. Four agents on one login are one entry and one `QueryQuota`. An agent row draws a small `kit::quota_ring` beside its harness icon. The right column starts with a *Limits* block of one ring and label ("harness / identity", "Default" for the default identity) for each pair that has a reading and whose harness reports a quota. It is absent when no pair has one. The poll asks the host once for each pair that has no reading, no error and no question in flight, and only for harnesses that can be probed. `ConversationStarted` asks the same way for named identities.
+
 **The right column shows the projects and the activity.** A project block has the colour dot, the
 name, "x need you" or "n agents", the branch, the changed-file count or "clean", and links to the
 IDE, Git and Agents modes for that project. The activity feed keeps twenty entries and shows the
 newest seven, each with a tone icon, a sentence and a relative time. Entries come from the
-conversation updates (started, permission requested, finished, failed), from the Control actions
+conversation updates (started, permission requested, finished, failed), from the Dashboard actions
 (allowed, denied, stopped, retry) and from a new mission. The feed lives in the window and is lost
 when the window closes.
 
@@ -156,7 +158,7 @@ migration crate and no schema table.
 
 **`ListStats` is the one thing the interface polls for.** Every other message in Kubiq is pushed
 because something happened; memory and uptime change when nothing happens, so there is no event to
-push. The window asks every two seconds while Control is the rail mode and stops the moment it is
+push. The window asks every two seconds while the Dashboard is the rail mode and stops the moment it is
 not, and one flag on the screen's state keeps a second timer from starting behind the first.
 Entering the mode starts the loop, and so does restoring a project that was left in it, which never
 goes through the mode switch.
@@ -242,7 +244,7 @@ patches, not the counts a turn's spend belongs to, and a guessed count is worse 
 - [`../tech/transport-contract.md`](../tech/transport-contract.md) — the two message variants and the polling rule
 - [`../tech/project-structure.md`](../tech/project-structure.md) — the config root the meter's file sits in
 - [`../tech/decisions.md`](../tech/decisions.md) — `D78`, SQLite for the meter and what it costs
-- [`../backlog.md`](../backlog.md) — the Control gaps, `G531`–`G544`
+- [`../backlog.md`](../backlog.md) — the Dashboard gaps, `G531`–`G544`
 
 ## Next steps
 

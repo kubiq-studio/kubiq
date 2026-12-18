@@ -555,6 +555,26 @@ impl AppState {
     /// the host a map lookup.
     pub(crate) fn on_show_harnesses(&mut self, _cx: &mut Context<Self>) {
         self.ask_quotas();
+        // Statuses stay empty until a check, so ask once for every sign-in nobody has checked.
+        let unchecked: Vec<(String, String)> = self
+            .workbench
+            .settings
+            .accounts
+            .iter()
+            .flat_map(|account| {
+                account
+                    .logged_in
+                    .iter()
+                    .map(|agent_type| (agent_type.clone(), account.id.clone()))
+            })
+            .filter(|key| !self.workbench.settings.statuses.contains_key(key))
+            .collect();
+        for (agent_type, account) in unchecked {
+            self.bus.send(Message::CheckHarnessLogin {
+                agent_type,
+                account,
+            });
+        }
         self.ask_acp_capabilities_all(true);
     }
 
@@ -4176,11 +4196,13 @@ impl AppState {
         self.close_identity(cx);
     }
 
-    /// Sign the page's identity out of one harness, after its in-place question.
-    pub fn sign_out_identity(&mut self, agent_type: String, cx: &mut Context<Self>) {
-        let Some(account) = self.workbench.settings.identity.clone() else {
-            return;
-        };
+    /// Sign an identity out of one harness, after its in-place question.
+    pub fn sign_out_identity(
+        &mut self,
+        agent_type: String,
+        account: String,
+        cx: &mut Context<Self>,
+    ) {
         self.sign_out(agent_type, account, cx);
         self.keep_row(cx);
     }

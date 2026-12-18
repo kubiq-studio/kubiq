@@ -1,7 +1,7 @@
 ---
 id: workbench-modes
 title: Rail modes
-summary: What each destination on the rail fills the window with, from IDE and Git to Agents, Tasks and Control.
+summary: What each destination on the rail fills the window with, from IDE and Git to Agents, Tasks and Dashboard.
 keywords: [rail, mode, explorer, lens, ide, control, tasks, stats, destination]
 context: [rail.ide, rail.explorer]
 targets: [ui.rail.mode.explorer, ui.rail.mode.ide, ui.rail.mode.tasks, ui.rail.mode.control]
@@ -26,7 +26,7 @@ back to a mode finds it as you left it.
 | **Teams** | How the project's agents are arranged, and which task each serves; see [Teams](teams-overview) |
 | **KB** | The project's [documents](kb-overview), read from wherever they live |
 | **Tasks** | A board of cards, one column per status; see [Tasks](tasks-overview) |
-| **Control** | What Kubiq is doing and what your agents have spent, across every project; see [The Control screen](workbench-control) |
+| **Dashboard** | What Kubiq is doing and what your agents have spent, across every project; see [The Dashboard](workbench-control) |
 | **All Teams** | Every open project's agents on one canvas, with the same screen as **Teams** |
 
 **Explorer** is the mode a new project opens in. **Explorer**, **IDE**, **KB** and **DB** share one
@@ -41,7 +41,7 @@ its kind, and the project's git state.
 **Tasks** opens its right region on the selected task, so a card's report or form sits beside the
 board. Its status bar counts cards per column, finished sub-tasks and blocked cards.
 
-**Control** and **All Teams** work with no project open. The others need one, and show a page saying
+**Dashboard** and **All Teams** work with no project open. The others need one, and show a page saying
 so until you open a folder.
 
 ## What you can do here

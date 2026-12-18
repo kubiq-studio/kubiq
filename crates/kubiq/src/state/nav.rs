@@ -81,7 +81,7 @@ impl Destination {
     /// a file is read by its path, not by the arm that holds it.
     pub fn label(&self) -> String {
         match &self.view {
-            View::Control => "Control".into(),
+            View::Control => "Dashboard".into(),
             View::Kb => "Knowledge".into(),
             View::Git => "Git".into(),
             View::Db => "Databases".into(),

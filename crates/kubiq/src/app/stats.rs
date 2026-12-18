@@ -28,12 +28,13 @@ impl AppState {
             loop {
                 // Three ways out, and all of them are here rather than in the body: the window has
                 // gone, the screen has gone, or the mode changed while the timer was running.
-                let asked = this.update(cx, |this, _| {
+                let asked = this.update(cx, |this, cx| {
                     if this.workbench.rail_mode != RailMode::CONTROL {
                         this.stats.polling = false;
                         return false;
                     }
                     this.bus.send(Message::ListStats);
+                    this.ask_control_quotas(cx);
                     true
                 });
                 if !matches!(asked, Ok(true)) {
@@ -47,6 +48,48 @@ impl AppState {
 }
 
 impl AppState {
+    /// Ask what each login the listed agents use has left, once per login.
+    ///
+    /// The store is one entry per `(harness, account)`, so four agents on one login are one
+    /// question. A pair is skipped when it has a reading or an error, when its harness cannot be
+    /// probed or when the question is already out.
+    pub(crate) fn ask_control_quotas(&mut self, cx: &App) {
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        for row in self.control_agents(cx) {
+            let pair = (row.harness, row.account);
+            if !pairs.contains(&pair) {
+                pairs.push(pair);
+            }
+        }
+        for (harness, account) in pairs {
+            self.ask_quota_once(&harness, &account);
+        }
+    }
+
+    /// Send one cached `QueryQuota` for `(harness, account)` unless the answer is held, failed,
+    /// impossible or already asked for.
+    pub(crate) fn ask_quota_once(&mut self, harness: &str, account: &str) {
+        let probeable = self
+            .workbench
+            .agent_type(harness)
+            .is_some_and(|info| info.quota.probeable());
+        let settings = &mut self.workbench.settings;
+        if !probeable
+            || settings.quota(harness, account).is_some()
+            || settings.quota_error(harness, account).is_some()
+            || !settings
+                .quota_asked
+                .insert((harness.to_string(), account.to_string()))
+        {
+            return;
+        }
+        self.bus.send(Message::QueryQuota {
+            account: account.to_string(),
+            harness: harness.to_string(),
+            fresh: false,
+        });
+    }
+
     /// Pick the running agents filter.
     pub fn set_control_filter(&mut self, filter: AgentFilter, cx: &mut Context<Self>) {
         self.stats.filter = filter;
@@ -85,6 +128,8 @@ pub(crate) struct ControlAgent {
     pub state: crate::state::stats::AgentState,
     pub name: String,
     pub harness: String,
+    /// The identity the agent runs as. Empty is the default one.
+    pub account: String,
     pub model: Option<String>,
     pub task: Option<String>,
     pub started_at: Option<i64>,
@@ -129,6 +174,7 @@ impl AppState {
                     state,
                     name: agent_name(open, *agent),
                     harness: conversation.harness.clone(),
+                    account: conversation.account.clone(),
                     model: conversation.model.as_ref().map(|model| {
                         crate::state::conversation::short_model_label(&conversation.harness, model)
                     }),

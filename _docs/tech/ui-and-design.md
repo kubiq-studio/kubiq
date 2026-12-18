@@ -578,7 +578,7 @@ through `ui::dismiss(&view, rung, …)` instead of `ui::handler`, which yields w
 One gesture peels one layer, exactly as Escape does. **Adding an overlay is a rung there and an arm
 in `top_layer`, and nothing else** — every layer below it is protected without being edited, which
 is what the hand-written guard per pair could never give (`D141`). `crates/kubiq/tests/dismiss.rs`
-asserts it. `Layer::StopAgent` is the Control screen's Stop confirm, mounted at the window root in `ui/shell.rs`. Escape closes it, just above the conversation's Close confirm.
+asserts it. `Layer::StopAgent` is the Dashboard's Stop confirm, mounted at the window root in `ui/shell.rs`. Escape closes it, just above the conversation's Close confirm.
 
 **Escape is the window's, not the modal's.** A `kit::overlay` modal is a function returning an
 element: it holds no focus, so a key never arrives at it, and a `key_context` per modal would be one

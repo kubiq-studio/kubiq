@@ -192,7 +192,7 @@ fn header(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                         .text_size(theme::font(theme::Family::Chrome, theme::Role::Title) * 1.5)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
-                        .child("Control"),
+                        .child("Dashboard"),
                 )
                 .child(pulse),
         )

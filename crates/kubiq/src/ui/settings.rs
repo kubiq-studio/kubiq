@@ -5389,21 +5389,30 @@ fn installed_row(
         .into_any_element(),
     );
 
-    // A harness row runs as nobody: the plan it shows is its first signed-in identity's.
-    let account = app
+    // One sign-in row per identity, the same ones the identity page draws. Each carries its own
+    // plan, so the harness-level block only speaks when nobody is signed in.
+    let accounts: Vec<String> = app
         .workbench
         .settings
         .accounts_for(&info.id)
-        .first()
-        .map(|it| it.id.clone());
-    let quota = Some(harness_quota(
-        app,
-        account.as_deref(),
-        &info.id,
-        now_ms,
-        QuotaScope::Harness,
-        cx,
-    ));
+        .iter()
+        .map(|it| it.id.clone())
+        .collect();
+    let quota = if accounts.is_empty() {
+        harness_quota(app, None, &info.id, now_ms, QuotaScope::Harness, cx)
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .children(
+                accounts
+                    .iter()
+                    .map(|account| login_row(app, account, &info.id, now_ms, cx)),
+            )
+            .into_any_element()
+    };
+    let quota = Some(quota);
     list_row_with(
         ElementId::Name(format!("app-settings-harness-{}", info.id).into()),
         &info.label,
@@ -5825,19 +5834,21 @@ fn login_row(
         .settings
         .statuses
         .get(&(agent_type.to_string(), account.to_string()));
-    let key = format!("app-settings-identity-signout-{agent_type}");
+    let key = format!("app-settings-identity-signout-{account}-{agent_type}");
     let element = |verb: &str| {
         ElementId::Name(format!("app-settings-account-{account}-{agent_type}-{verb}").into())
     };
     let actions = if app.workbench.settings.row_confirm.as_deref() == Some(key.as_str()) {
-        let agent_type = agent_type.to_string();
+        let (agent_type, account) = (agent_type.to_string(), account.to_string());
         vec![inline_confirm(
             &key,
             &format!("Sign out of {label}?"),
             "Sign out",
             "Keep",
             true,
-            cx.listener(move |this, _, _, cx| this.sign_out_identity(agent_type.clone(), cx)),
+            cx.listener(move |this, _, _, cx| {
+                this.sign_out_identity(agent_type.clone(), account.clone(), cx)
+            }),
             cx.listener(|this, _, _, cx| this.keep_row(cx)),
         )]
     } else {

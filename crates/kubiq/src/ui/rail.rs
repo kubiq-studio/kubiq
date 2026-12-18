@@ -77,7 +77,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
         RailModeSpec {
             id: ids::RAIL_CONTROL,
             group: ids::RAIL_APP,
-            label: "Control",
+            label: "Dashboard",
             note: "What this Kubiq is doing, and what its agents have spent.",
             slug: "control",
             icon: || Icon::new(KubiqIcon::ModeControl),

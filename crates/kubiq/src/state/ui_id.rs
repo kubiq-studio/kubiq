@@ -412,7 +412,7 @@ const DESCRIPTIONS: &[(UiId, TargetInfo)] = &[
     (
         RAIL_MODE_CONTROL,
         TargetInfo {
-            label: "Control",
+            label: "Dashboard",
             blurb: "The window's dashboard: what is running, what needs attention, and the way \
                     back into any of it.",
         },

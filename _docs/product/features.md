@@ -187,7 +187,7 @@ Owned by [Notifications](../features/notifications.md), [Logs](../features/logs.
 - **Notification bell.** A history of notices with a level, an origin and a link, an unread badge, and a click that goes to where it points.
 - **Mute rules.** Mute by scope, level and duration, which also decides what the desktop shows.
 - **Log console.** Read every subsystem's diagnostics in one panel, filtered by subsystem and level; set a log file to keep them.
-- **Control screen.** See the host's memory, uptime, open projects, live agents and agents run since launch.
+- **Dashboard.** See the host's memory, uptime, open projects, live agents and agents run since launch.
 
 ## Help
 

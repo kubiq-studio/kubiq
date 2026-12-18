@@ -2632,21 +2632,9 @@ impl AppState {
                 // A New agent form waiting on a new workspace for this start goes now (D252).
                 self.new_agent_conversation_started(agent.id);
                 self.workbench.work_error = None;
-                // The default account (no id) has no accounts-page row to ask for its plan, so the
-                // first conversation on it does — from the host's cache unless nothing is held.
-                if agent.account.is_empty()
-                    && self
-                        .workbench
-                        .agent_type(&agent.harness)
-                        .is_some_and(|info| info.quota.probeable())
-                    && self.workbench.settings.quota(&agent.harness, "").is_none()
-                {
-                    self.bus.send(Message::QueryQuota {
-                        account: String::new(),
-                        harness: agent.harness.clone(),
-                        fresh: false,
-                    });
-                }
+                // An identity may have no accounts-page row to ask for its plan, so the first
+                // conversation on it does — from the host's cache unless nothing is held.
+                self.ask_quota_once(&agent.harness, &agent.account);
                 // The host names the root the agent runs in. It lands in the root this window
                 // shows for that project, with the agents screen, and the sidebar draws it under
                 // its workspace's heading (D250).
@@ -3398,6 +3386,7 @@ impl AppState {
                 error,
             } => {
                 let key = (harness, account);
+                self.workbench.settings.quota_asked.remove(&key);
                 match snapshot {
                     Some(snapshot) => {
                         self.workbench.settings.quotas.insert(key.clone(), snapshot);

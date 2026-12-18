@@ -439,7 +439,7 @@ pub(crate) fn subsequence(needle: &str, hay: &str) -> bool {
 /// What a place is called as a kind, for the second half of a row that already reads as a name.
 fn kind_of(view: &View) -> &'static str {
     match view {
-        View::Control => "Control",
+        View::Control => "Dashboard",
         View::Kb => "Knowledge",
         View::Git => "Git",
         View::Db => "Databases",
