@@ -761,7 +761,7 @@ what answers `has_subagent()` from a set rather than a walk. `markdown()` holds 
 streaming tail is rendered once rather than copied per frame. `activity()`, `context_pct()`,
 `tokens()`, `cost_usd()` and `rate_limit_five_hour_pct()` are what the badge, the ring and the
 footer's pills are drawn from; `is_next()` is the gap check. `Conversation::started_at` is the Unix
-milliseconds, on the interface clock, of the latest `ConvUpdate::Started`. The Control screen reads it as the agent's elapsed time. `AppState` holds them per project as `conversations`, kept after the harness ends, and
+milliseconds, on the interface clock, of the latest `ConvUpdate::Started`. The Dashboard reads it as the agent's elapsed time. `AppState` holds them per project as `conversations`, kept after the harness ends, and
 `refresh_agent_record()` writes the badge, the ring, the token count and the model onto the
 `WorkAgent` record, so the sidebar, the graph and a column's header keep one source. **It writes
 no name.** `WorkAgent.title`, `summary` and the handle `name` are the host's, carried whole by every

@@ -541,6 +541,7 @@ fn config_field(
                 ElementId::Name(format!("tasksrc-multi-{key}").into()),
                 "Any",
             )
+            .above_modal()
             .items(values.iter().map(|v| v.label.clone()))
             .selected(selected)
             .style(PickerStyle::Field)
@@ -1425,6 +1426,7 @@ fn picker(
         .unwrap_or_else(|| SharedString::from(UNSET));
     let open_menu = menu.clone();
     let mut control = Picker::new(id, label)
+        .above_modal()
         .items(items)
         .style(PickerStyle::Field)
         .open(open)

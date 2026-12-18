@@ -20,7 +20,7 @@ use agent_manager::Validity;
 use agent_manager::account::{Account, AccountStore, FsAccountStore};
 use agent_manager::config::{McpServer, McpTransport};
 use agent_manager::harness::{self, Launch, ModelInfo};
-use agent_manager::home::{HomeStore, login_validity};
+use agent_manager::home::{HomeStore, login_validity, native_login_validity};
 use agent_manager::io::IoBridge;
 use agent_manager::isolate::{self, Confined, IsolateOptions};
 use agent_manager::profile::{
@@ -854,12 +854,32 @@ impl Agents {
     /// outranks the empty reading, and `Unknown` is the honest word for it: signed in, with an
     /// expiry this cannot see.
     ///
+    /// **An empty `account` is the native login**, the one in the user's own config
+    /// (`ConfigStrategy::Native`, `D194`). It reads the harness's default homes. A native config
+    /// that exists but shows no readable login is `Unknown`, for the same Keychain reason. Only a
+    /// harness with no native config at all is `Missing`.
+    ///
     /// The read is in place, in the home the harness owns: nothing is copied out and nothing is
     /// written (`G380`'s sibling, `G382`).
     pub fn check_login(&self, agent_type: &str, account: &str, now_ms: i64) -> LoginStatus {
         let Some(harness) = harness::resolve(agent_type) else {
             return LoginStatus::Missing;
         };
+        if account.is_empty() {
+            let native_config_exists = harness.default_homes().iter().any(|dir| dir.exists());
+            return match native_login_validity(harness.as_ref(), now_ms) {
+                Validity::Valid {
+                    expires_at_ms: Some(expires_at_ms),
+                } => LoginStatus::Valid { expires_at_ms },
+                Validity::Valid {
+                    expires_at_ms: None,
+                }
+                | Validity::Unknown => LoginStatus::Unknown,
+                Validity::Expired { expires_at_ms } => LoginStatus::Expired { expires_at_ms },
+                Validity::Empty if native_config_exists => LoginStatus::Unknown,
+                Validity::Empty => LoginStatus::Missing,
+            };
+        }
         let homes = self.home_store();
         let Some(home) = homes.home(account, &harness.id()) else {
             return LoginStatus::Missing;

@@ -16,7 +16,7 @@ account runs under your own home configuration. [Account questions](faq-accounts
 questions.
 
 Accounts live in **Settings**, then **Harnesses**, under **Identities**. **Installed**, above it, lists the
-harnesses this machine has.
+harnesses this machine has. Under each harness, one row per identity shows whether its sign-in works. You can check it, sign in again or sign out there, the same as on the identity page. Each harness also has a **Default (your own sign-in)** row. It shows whether the harness's own login works. You can check it there. Kubiq never signs you in or out of it.
 
 ## The parts
 

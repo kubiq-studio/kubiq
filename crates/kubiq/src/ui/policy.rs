@@ -712,6 +712,7 @@ fn requires_block(app: &AppState, editor: &PolicyEditor, cx: &mut Context<AppSta
         .collect();
     let view = cx.entity();
     let picker = MultiPicker::new("policy-requires", "None")
+        .above_modal()
         .style(PickerStyle::Field)
         .items(names.iter())
         .selected(selected)

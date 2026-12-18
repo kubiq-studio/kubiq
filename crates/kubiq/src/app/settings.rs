@@ -441,6 +441,21 @@ impl AppState {
         cx.notify();
     }
 
+    /// Give the keyboard to the workbench root on the frame a settings dialog comes up.
+    ///
+    /// The dialog has no focus of its own, so the keyboard stays where it was. A terminal pane
+    /// sends a bare Escape to its harness, and the explorer, a database panel and a document bind
+    /// Escape at their own depth: each of them took the key before `cancel_dialog` saw it, and
+    /// Escape did not close the dialog. The root holds the `Workbench` context that binds Escape.
+    /// A field clicked in the dialog takes the keyboard after this, and binds Escape too.
+    pub(super) fn settle_settings_focus(&mut self, window: &mut Window, cx: &mut App) {
+        let up = self.workbench.settings.open || self.workbench.project_settings.is_some();
+        if up && !self.settings_up {
+            self.workbench_focus.focus(window, cx);
+        }
+        self.settings_up = up;
+    }
+
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.workbench.settings.open = false;
         self.workbench.settings.row_confirm = None;
@@ -540,6 +555,34 @@ impl AppState {
     /// the host a map lookup.
     pub(crate) fn on_show_harnesses(&mut self, _cx: &mut Context<Self>) {
         self.ask_quotas();
+        // Statuses stay empty until a check, so ask once for every sign-in nobody has checked.
+        let unchecked: Vec<(String, String)> = self
+            .workbench
+            .settings
+            .accounts
+            .iter()
+            .flat_map(|account| {
+                account
+                    .logged_in
+                    .iter()
+                    .map(|agent_type| (agent_type.clone(), account.id.clone()))
+            })
+            .chain(
+                // The native login, account "", of every installed harness.
+                self.workbench
+                    .agent_types
+                    .iter()
+                    .filter(|info| info.available)
+                    .map(|info| (info.id.clone(), String::new())),
+            )
+            .filter(|key| !self.workbench.settings.statuses.contains_key(key))
+            .collect();
+        for (agent_type, account) in unchecked {
+            self.bus.send(Message::CheckHarnessLogin {
+                agent_type,
+                account,
+            });
+        }
         self.ask_acp_capabilities_all(true);
     }
 
@@ -4161,11 +4204,13 @@ impl AppState {
         self.close_identity(cx);
     }
 
-    /// Sign the page's identity out of one harness, after its in-place question.
-    pub fn sign_out_identity(&mut self, agent_type: String, cx: &mut Context<Self>) {
-        let Some(account) = self.workbench.settings.identity.clone() else {
-            return;
-        };
+    /// Sign an identity out of one harness, after its in-place question.
+    pub fn sign_out_identity(
+        &mut self,
+        agent_type: String,
+        account: String,
+        cx: &mut Context<Self>,
+    ) {
         self.sign_out(agent_type, account, cx);
         self.keep_row(cx);
     }

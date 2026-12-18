@@ -85,6 +85,7 @@ pub(crate) fn render(
                         .flex()
                         .flex_col()
                         .gap_6()
+                        .children(super::overview_side::limits_section(app, &rows))
                         .child(super::overview_side::projects_section(
                             app, &rows, &projects, cx,
                         ))
@@ -610,7 +611,7 @@ fn agents_section(
                     .child(mono(group.len().to_string(), theme::text_faint())),
             );
             for row in group {
-                list = list.child(agent_row(row, index, cx));
+                list = list.child(agent_row(app, row, index, cx));
                 index += 1;
             }
         }
@@ -650,8 +651,20 @@ fn empty(title: &'static str, action: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
-fn agent_row(row: &ControlAgent, index: usize, cx: &mut Context<AppState>) -> AnyElement {
+fn agent_row(
+    app: &AppState,
+    row: &ControlAgent,
+    index: usize,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let view = cx.entity();
+    let ring = app
+        .workbench
+        .settings
+        .quota(&row.harness, &row.account)
+        .and_then(|snapshot| {
+            crate::ui::kit::quota_ring(("control-quota", index), snapshot, 14., now_ms())
+        });
     let (project, agent, state) = (row.project, row.agent, row.state);
     let now = now_ms();
 
@@ -687,6 +700,7 @@ fn agent_row(row: &ControlAgent, index: usize, cx: &mut Context<AppState>) -> An
                             .text_color(theme::text())
                             .child(row.name.clone()),
                     )
+                    .children(ring)
                     .children(row.model.clone().map(|model| {
                         div()
                             .min_w(px(0.))

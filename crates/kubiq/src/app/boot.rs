@@ -2025,6 +2025,7 @@ impl AppState {
             terminals: HashMap::new(),
             geometry,
             pending_focus: None,
+            settings_up: false,
             pending_editor_focus: None,
             pending_goto: None,
             code_nav: None,

@@ -107,6 +107,7 @@ fn app_page(ctx: &SectionCtx<'_>, _: &Window, cx: &mut Context<AppState>) -> Any
                 "Search engine",
                 "Where the address field sends a search.",
                 Picker::new("app-settings-browser-engine", engine.label())
+                    .above_modal()
                     .icon(IconName::Search)
                     .items(SearchEngine::ALL.map(|e| e.label()))
                     .selected(

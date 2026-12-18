@@ -149,13 +149,13 @@ dialog waits for nothing) and asks this window to start the planner, which is to
 plan rather than write one. The button is labelled with the project's own word for a mission, the
 same reading the board's level chip already gives it.
 
-**A Project dropdown is the dialog's first field when the dialog opens on the Control screen or with no active project.**
+**A Project dropdown is the dialog's first field when the dialog opens on the Dashboard or with no active project.**
 It lists the window's projects in rail order with colour dots. It opens on the active project, else the first one. Picking another
 project (`AppState::pick_new_mission_project`, `NewMissionForm::retarget`) clears the tasks, the task search, the attachments, the *File…*
 plan source and the role picks, and recomputes the workspace option. The title and the requirements stay. The dialog hides
 the attachments and *File…* while the chosen project is not the active one. `CreateMission` carries the chosen project. In any other case the row
 is hidden. ⌘Enter (`SubmitSearch`) starts the mission, and a successful start logs a `MissionCreated`
-entry in the Control activity feed.
+entry in the Dashboard activity feed.
 
 **The dialog asks where the mission's agents run** (`D252`). The **Workspace** row,
 under the driver, offers `Main` (the project folder), `Mission` (one linked workspace

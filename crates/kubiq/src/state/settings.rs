@@ -1152,6 +1152,10 @@ pub struct SettingsState {
     /// "none has yet" into a record — and a set that persisted for the life of the process would
     /// leave that page stale until a restart. Once per visit, never once per frame.
     pub acp_asked: HashSet<String>,
+    /// The `(harness, account)` pairs a quota read has been sent for and not yet answered, so a
+    /// screen that polls (Control) or a start that repeats (four agents on one login) sends one
+    /// `QueryQuota` for the pair, not one each. Removed when the answer or the error arrives.
+    pub quota_asked: HashSet<(String, String)>,
     /// The feedback destination as the host last said it resolves: the effective URL, whether a
     /// key is set and its prefix — never the key. Absent until the Feedback section asks.
     pub feedback: Option<FeedbackSettings>,

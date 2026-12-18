@@ -235,6 +235,7 @@ fn channels(app: &AppState, snapshot: &ExecSnapshot, cx: &mut Context<AppState>)
             .collect();
         let picks = names.clone();
         let picker = Picker::new(id(format!("exec-channel-{index}")), bound.instance.clone())
+            .above_modal()
             .style(PickerStyle::Field)
             .items(names.iter())
             .selected(

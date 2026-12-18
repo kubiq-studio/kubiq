@@ -32,7 +32,7 @@ fn the_rail_draws_the_same_ten_modes_in_the_same_order() {
         rows,
         [
             // APP
-            "Control",
+            "Dashboard",
             "All Teams",
             "Sink",
             "Extensions demo",
@@ -57,7 +57,7 @@ fn the_two_groups_hold_what_they_always_held() {
     assert_eq!(names, ["APP", "PROJECT"], "the headings and their order");
 
     let app: Vec<&str> = groups[0].1.iter().map(|m| m.label()).collect();
-    assert_eq!(app, ["Control", "All Teams", "Sink", "Extensions demo"]);
+    assert_eq!(app, ["Dashboard", "All Teams", "Sink", "Extensions demo"]);
 
     // `ctrl-1` counts these, so the order is a keyboard contract and not only a drawing one.
     let project: Vec<&str> = groups[1].1.iter().map(|m| m.label()).collect();
@@ -120,7 +120,7 @@ fn a_first_visit_opens_the_same_regions() {
     );
 }
 
-/// Control and Sink are the two *base* modes that report on the application rather than on a
+/// Dashboard and Sink are the two *base* modes that report on the application rather than on a
 /// project's folder, so a pane started from either has nowhere to be seen and the window moves to
 /// the IDE first. The kitchen sink's own demo mode (M4) answers the same way, for the same reason
 /// — it is about the extension mechanism, not about a project's folder either.
@@ -131,7 +131,7 @@ fn only_the_application_modes_have_no_pane_region() {
         .filter(|spec| !spec.has_pane_region)
         .map(|spec| spec.label)
         .collect();
-    assert_eq!(without, ["Control", "Sink", "Extensions demo"]);
+    assert_eq!(without, ["Dashboard", "Sink", "Extensions demo"]);
 }
 
 /// The sink is the base's one mode that is not a place: there is no project behind it to address.

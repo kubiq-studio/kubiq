@@ -18,7 +18,7 @@ are looking at. Exactly one mode is active at a time, drawn in the accent colour
 | Part | What it does |
 |---|---|
 | The mark | The Kubiq logo above the rail, in the open project's colour; it tells you which project the window is on |
-| **APP** modes | **Control** and **All Teams**; they answer for the whole window and work with no project open |
+| **APP** modes | **Dashboard** and **All Teams**; they answer for the whole window and work with no project open |
 | **PROJECT** modes | **IDE**, **DB**, **Git**, **Agents**, **Teams**, **KB** and **Tasks**; each needs a project, and says so until one is open |
 | Project badges | One badge per project in this window, at the foot of the rail; click one to switch to that project |
 
@@ -31,7 +31,7 @@ Project badges show a project's initial, or the letters its settings give it, in
 current project is the filled square, the others are rings, and a badge's tooltip is the project's
 name. Badges appear only when the window holds more than one project, newest last, and only as many
 as fit under the modes. **⌘1** to **⌘9** jump to the nth badge; **⌃1** / **Ctrl+1** to **⌃9** / **Ctrl+9** jump to the nth
-project mode that is switched on, counting from **IDE**. **Control** and **All Teams** have no digit.
+project mode that is switched on, counting from **IDE**. **Dashboard** and **All Teams** have no digit.
 
 ## What you can do here
 

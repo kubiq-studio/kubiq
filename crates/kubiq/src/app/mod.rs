@@ -761,6 +761,9 @@ pub struct AppState {
     geometry: flume::Sender<(PaneId, u16, u16)>,
     /// Whoever the keyboard is owed to, once there is a window to give it with.
     pending_focus: Option<PaneId>,
+    /// Whether a settings dialog, the application's or a project's, was up last frame. See
+    /// [`Self::settle_settings_focus`].
+    settings_up: bool,
     /// The tab key of the file editor the keyboard is owed to, once it has a window and a buffer.
     ///
     /// A file panel becoming the displayed tab is where this is asked for — `activate_file` — but

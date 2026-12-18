@@ -555,6 +555,12 @@ dropdown, `menu_panel`, `context_panel`, `popover`, the navigators, the picker d
 and the gaps between rows hit nothing, and without a blocking hitbox the click, hover and scroll
 reach the panel underneath.
 
+**A dropdown inside a modal calls `above_modal`.** A `Picker` or `MultiPicker` paints at
+`MENU_LAYER` (1) by default. Every modal paints at 2, and that includes the application's settings
+page and a project's settings dialog. A picker without `above_modal` opens under the panel that
+holds it, and it reads as a control that does nothing. `ui::choice_dropdown` always raises its list,
+because every form that draws one is in a modal.
+
 **A layer painted above a modal is outside it**, so an outside click belongs to the topmost layer
 and to nothing under it. `on_mouse_down_out` is a capture-phase handler over the panel's own
 bounds, and a layer painted above — a dropdown opened with `Picker::above_modal`, a question raised
@@ -572,7 +578,7 @@ through `ui::dismiss(&view, rung, …)` instead of `ui::handler`, which yields w
 One gesture peels one layer, exactly as Escape does. **Adding an overlay is a rung there and an arm
 in `top_layer`, and nothing else** — every layer below it is protected without being edited, which
 is what the hand-written guard per pair could never give (`D141`). `crates/kubiq/tests/dismiss.rs`
-asserts it. `Layer::StopAgent` is the Control screen's Stop confirm, mounted at the window root in `ui/shell.rs`. Escape closes it, just above the conversation's Close confirm.
+asserts it. `Layer::StopAgent` is the Dashboard's Stop confirm, mounted at the window root in `ui/shell.rs`. Escape closes it, just above the conversation's Close confirm.
 
 **Escape is the window's, not the modal's.** A `kit::overlay` modal is a function returning an
 element: it holds no focus, so a key never arrives at it, and a `key_context` per modal would be one
@@ -583,6 +589,9 @@ a modal closes and the modal stays, because dropping a half-filled form because 
 everything typed into it. With nothing up it calls `cx.propagate()`, so a bare Escape is still the
 explorer's, the terminal's and the search panel's; a surface that binds Escape at its own depth — the
 file picker, the navigator, the explorer's filter — still wins, because a deeper binding fires first.
+For that reason a settings dialog, the application's or a project's, takes the keyboard to the
+workbench root on the frame it comes up (`AppState::settle_settings_focus`). Without that, a focused
+terminal sends the Escape to its harness and the dialog stays.
 A modal raised in `ui::shell` without a rung in that list is a modal Escape walks past, which is what
 `crates/kubiq/tests/dismiss.rs` asserts.
 

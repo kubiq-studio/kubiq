@@ -230,6 +230,28 @@ pub fn login_validity(harness: &dyn Harness, home: &Path, now_ms: i64) -> Validi
     credential_validity(&blobs, now_ms)
 }
 
+/// The validity of `harness`'s **native** login: the one in the user's own config, not in an
+/// account's home.
+///
+/// Reads [`Harness::default_homes`] — the library owns those paths, the caller names none — and
+/// asks [`login_validity`] of each one that is a directory. Returns the first reading that is
+/// not [`Validity::Empty`], else `Empty`.
+///
+/// It is the same in-place read [`login_validity`] documents, and the same `D194` exception:
+/// nothing is copied, captured or written.
+pub fn native_login_validity(harness: &dyn Harness, now_ms: i64) -> Validity {
+    for dir in harness.default_homes() {
+        if !dir.is_dir() {
+            continue;
+        }
+        match login_validity(harness, &dir, now_ms) {
+            Validity::Empty => {}
+            reading => return reading,
+        }
+    }
+    Validity::Empty
+}
+
 /// The default homes root: `~/.config/agent-manager/harness-homes`, beside `accounts/` and
 /// `profiles/` ([`crate::settings::default_config_dir`]). Overridable by `AM_HOMES` (see
 /// [`resolve_homes_root`]).

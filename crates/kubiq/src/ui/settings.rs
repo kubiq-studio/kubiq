@@ -822,6 +822,7 @@ fn appearance(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
             "Teams arrangement",
             "How a new Teams graph lays itself out. A canvas already open is not changed.",
             Picker::new("app-settings-teams-algo", algo.label())
+                .above_modal()
                 .icon(IconName::LayoutDashboard)
                 .items(
                     crate::state::layout::Algo::ALL
@@ -2329,6 +2330,7 @@ impl QuotaScope {
     /// The identity the figures belong to, where the section around them has not already said it.
     fn whose(self, account: &str) -> String {
         match self {
+            Self::Harness if account.is_empty() => String::new(),
             Self::Harness => format!("{account} \u{b7} "),
             Self::Account => String::new(),
         }
@@ -2944,6 +2946,7 @@ fn hosts_section(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                 "app-settings-host-picker",
                 items.get(selected).cloned().unwrap_or_default(),
             )
+            .above_modal()
             .items(items)
             .selected(selected)
             .open(open)
@@ -4631,6 +4634,7 @@ fn assist_provider_picker(
         .unwrap_or(0);
     let label = items.get(selected).cloned().unwrap_or_default();
     let mut picker = Picker::new("app-settings-assist-provider", label)
+        .above_modal()
         .items(items)
         .selected(selected)
         .open(app.workbench.settings.assist_picker_open)
@@ -5386,21 +5390,36 @@ fn installed_row(
         .into_any_element(),
     );
 
-    // A harness row runs as nobody: the plan it shows is its first signed-in identity's.
-    let account = app
+    // One sign-in row per identity, the same ones the identity page draws. Each carries its own
+    // plan, so the harness-level block only speaks when nobody is signed in.
+    let accounts: Vec<String> = app
         .workbench
         .settings
         .accounts_for(&info.id)
-        .first()
-        .map(|it| it.id.clone());
-    let quota = Some(harness_quota(
-        app,
-        account.as_deref(),
-        &info.id,
-        now_ms,
-        QuotaScope::Harness,
-        cx,
-    ));
+        .iter()
+        .map(|it| it.id.clone())
+        .collect();
+    // The native row comes first for every installed harness: the default login, with Check only.
+    // It carries the harness-level plan, so the "nobody is signed in" sentence is never drawn.
+    let native = info
+        .available
+        .then(|| login_row(app, "", &info.id, true, now_ms, cx));
+    let quota = if native.is_none() && accounts.is_empty() {
+        harness_quota(app, None, &info.id, now_ms, QuotaScope::Harness, cx)
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .children(native)
+            .children(
+                accounts
+                    .iter()
+                    .map(|account| login_row(app, account, &info.id, false, now_ms, cx)),
+            )
+            .into_any_element()
+    };
+    let quota = Some(quota);
     list_row_with(
         ElementId::Name(format!("app-settings-harness-{}", info.id).into()),
         &info.label,
@@ -5768,7 +5787,7 @@ fn identity_detail(
         account
             .logged_in
             .iter()
-            .map(|agent_type| login_row(app, &account.id, agent_type, now_ms, cx))
+            .map(|agent_type| login_row(app, &account.id, agent_type, false, now_ms, cx))
             .collect()
     };
     let body = vec![
@@ -5809,32 +5828,56 @@ fn identity_detail(
 
 /// One harness under one identity: its last-checked status and its plan under it, with Check,
 /// Sign in again and Sign out (which asks in place).
+///
+/// `native` draws the default login instead: the harness running from the user's own config,
+/// account `""` (`D194`). It has Check only. Kubiq never signs out of it or signs in to it,
+/// because both would touch the user's own config.
 fn login_row(
     app: &AppState,
     account: &str,
     agent_type: &str,
+    native: bool,
     now_ms: i64,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let label = harness_label(app, agent_type).to_string();
+    let label = if native {
+        "Default (your own sign-in)".to_string()
+    } else {
+        harness_label(app, agent_type).to_string()
+    };
     let status = app
         .workbench
         .settings
         .statuses
         .get(&(agent_type.to_string(), account.to_string()));
-    let key = format!("app-settings-identity-signout-{agent_type}");
+    let key = format!("app-settings-identity-signout-{account}-{agent_type}");
     let element = |verb: &str| {
         ElementId::Name(format!("app-settings-account-{account}-{agent_type}-{verb}").into())
     };
-    let actions = if app.workbench.settings.row_confirm.as_deref() == Some(key.as_str()) {
-        let agent_type = agent_type.to_string();
+    let actions = if native {
+        let check = (agent_type.to_string(), account.to_string());
+        vec![
+            row_action(
+                element("check"),
+                RowAction::Check,
+                cx.listener(move |this, _, _, cx| {
+                    this.check_harness_login(check.0.clone(), check.1.clone(), cx)
+                }),
+            )
+            .tip("Check sign-in")
+            .into_any_element(),
+        ]
+    } else if app.workbench.settings.row_confirm.as_deref() == Some(key.as_str()) {
+        let (agent_type, account) = (agent_type.to_string(), account.to_string());
         vec![inline_confirm(
             &key,
             &format!("Sign out of {label}?"),
             "Sign out",
             "Keep",
             true,
-            cx.listener(move |this, _, _, cx| this.sign_out_identity(agent_type.clone(), cx)),
+            cx.listener(move |this, _, _, cx| {
+                this.sign_out_identity(agent_type.clone(), account.clone(), cx)
+            }),
             cx.listener(|this, _, _, cx| this.keep_row(cx)),
         )]
     } else {
@@ -5884,7 +5927,11 @@ fn login_row(
                 Some(account),
                 agent_type,
                 now_ms,
-                QuotaScope::Account,
+                if native {
+                    QuotaScope::Harness
+                } else {
+                    QuotaScope::Account
+                },
                 cx,
             ))
             .into_any_element();
@@ -6743,6 +6790,7 @@ fn app_form_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) 
         .position(|provider| *provider == form.provider)
         .unwrap_or(0);
     let picker = Picker::new("app-settings-app-form-provider", form.provider.label())
+        .above_modal()
         .items(providers)
         .selected(picked)
         .open(form.open)

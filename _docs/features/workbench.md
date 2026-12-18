@@ -1645,6 +1645,7 @@ binary is not on this machine, how much of its plan is left, a **Command** butto
 can do. Under `Identities`, **Add harness** and one block per account. The split is the section's
 whole claim: a harness is a tool, an account is who it runs as, and a login belongs to the second
 (`D194`).
+Under each `Installed` row, one sign-in row per identity signed in to that harness. It is the same row the identity page draws: status line, plan, **Check**, **Sign in again** and **Sign out**. Above them, every installed harness has a **Default (your own sign-in)** row for its native login (`D194`, account ""). It has the status line, the plan and **Check** only. Kubiq never signs in to it or out of it, because that would touch your own config. The host answers its check from the harness's default homes. A native config with no readable login reads `unknown`, not `missing`, since the login may be in the macOS keychain. Entering the section checks every sign-in that has no status yet, native ones included.
 
 **A harness row's Command button is drawn on every row** (`T-276`). The
 harness this machine found is not always the one the user wants run, so a built-in row and a
@@ -1799,7 +1800,7 @@ written for.
 no limit says so. A failure is drawn as the sentence the host sent, since it is written to be read —
 "Claude Code did not answer /usage within 60s" is not the same news as "this harness does not report
 usage limits". A reading with no denominator anybody stated — a count against no ceiling, a credit
-balance — draws the figure and **no meter**, on the rule the Control screen already keeps: a meter
+balance — draws the figure and **no meter**, on the rule the Dashboard already keeps: a meter
 needs a denominator, and a fraction of an invented total is drawn with more confidence than the
 number behind it deserves. Meters take their colour from the same `theme::usage_tone` thresholds
 the conversation footer's ring does, so the two surfaces cannot disagree about where "nearly out"
@@ -2263,7 +2264,7 @@ saying no file is open, because the files are panels of their own:
 | About modal | `ui/about.rs` | A modal over the whole window, above the feedback modal, under its own `Layer::About` dismissal rung | `ABOUT_WIDTH` by `ABOUT_HEIGHT`, fixed; the Open source list is a `uniform_list` of `PACKAGE_ROW` rows | `WorkbenchState::about`, one `AboutState` (`state/about.rs`; `app/about.rs` mutates it), over `WorkbenchState::updates` |
 | Tools dialog | `ui/devtools.rs` | A page overlay over the whole window, above About, under its own `Layer::Devtools` dismissal rung | `SETTINGS_WIDTH` by `SETTINGS_HEIGHT`, fixed; nav and body scroll (`kit::settings_split`) | `WorkbenchState::devtools`, one `DevtoolsState` (`state/devtools.rs`; `app/devtools.rs` mutates it) holding its own fields and their subscriptions; `UiSettings::devtools_clipboard` |
 | File picker | `ui/file_picker.rs` | Over the whole window, wherever it was raised | `DEFAULT_WIDTH` by `DEFAULT_HEIGHT`, resized from its corner grip and floored at `MIN_WIDTH`/`MIN_HEIGHT` | `AppState::file_picker`, and the window's `picker_filter` |
-| Stats screen | `ui/stats/mod.rs` | The centre panel in Control mode, project or no project | Fills it; its page strip takes the tab strip's own height, and its tables scroll both ways | `StatsState`, on the window rather than on a project |
+| Stats screen | `ui/stats/mod.rs` | The centre panel in Dashboard mode, project or no project | Fills it; its page strip takes the tab strip's own height, and its tables scroll both ways | `StatsState`, on the window rather than on a project |
 | KB document | `ui/kb/` | The centre panel in `KB` mode | A flush header naming the document, then the body fills the rest and scrolls | `KbState::doc`, the one document the explorer selected |
 | Empty page | `ui/empty.rs` | The centre panel with no project open, and every rail mode with no screen | Fills it | `RailMode`, or nothing at all |
 
@@ -3156,7 +3157,7 @@ field's, instead of landing in the middle of the centred row and covering the te
 - [`panes-and-terminals.md`](./panes-and-terminals.md) — what a terminal panel actually is
 - [`chat.md`](./chat.md) — the chat tabs, which survive every mode switch
 - [`onboarding.md`](./onboarding.md) — the first-run walk over the shell, and its restart in the overflow menu
-- [`stats.md`](./stats.md) — the Control screen the rail fills the centre with, and the usage meter
+- [`stats.md`](./stats.md) — the Dashboard the rail fills the centre with, and the usage meter
 - [`../tech/ui-and-design.md`](../tech/ui-and-design.md) — the tokens and the component conventions
 - [`../tech/architecture.md`](../tech/architecture.md) — who owns which state, and why the interface holds no truth
 - [`../tech/decisions.md`](../tech/decisions.md) — `D47`, why the agents and the work are two screens

@@ -1,7 +1,7 @@
 ---
 id: workbench-control
-title: The Control screen
-summary: Control mode — what Kubiq is holding right now and what your agents have spent in tokens, across every project.
+title: The Dashboard
+summary: Dashboard mode — what Kubiq is holding right now and what your agents have spent in tokens, across every project.
 keywords: [control, stats, usage, tokens, spend, memory, uptime, cost, how much]
 context: [rail.control]
 order: 90
@@ -9,7 +9,7 @@ status: current
 related: [workbench-modes, workbench-rail, agents-conversation, settings-harnesses]
 ---
 
-**Control** ![Control](../img/ui/mode-control.png) is the first mode in the **APP** group of the
+**Dashboard** ![Dashboard](../img/ui/mode-control.png) is the first mode in the **APP** group of the
 [rail](workbench-rail). It answers for the whole application rather than one project, so it works
 with no project open. It has two pages, **General** and **AI**, in a strip along the top, and a line
 beside the strip saying what the page reports.
@@ -31,6 +31,10 @@ The **AI** table has the columns **Hour**, **Harness**, **Model**, **Subagent**,
 went in, what the harness wrote, its reasoning, and anything else; **Total** adds them. A row for a
 harness's own work reads `itself` under **Subagent**, and a model the harness did not name reads
 `unknown`.
+
+Each agent row, and the **Limits** panel beside the list, shows a ring for how much of its plan
+limit the agent's login has used. Agents that share one login share one reading. A harness that
+reports no limit shows no ring.
 
 A reading nobody has reported yet is drawn as an em dash, not as zero. The page refreshes each time
 you enter the mode.
