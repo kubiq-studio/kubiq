@@ -41,6 +41,7 @@ pub fn theme_picker(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let selected = ids.iter().position(|id| *id == current);
 
     let mut picker = Picker::new("app-settings-theme", current.name())
+        .above_modal()
         .icon(IconName::Palette)
         .style(PickerStyle::Field)
         .items(names)

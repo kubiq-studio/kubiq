@@ -153,7 +153,9 @@ pub fn choice_dropdown(
         .get(selected)
         .map(|(label, _)| (*label).to_string())
         .unwrap_or_else(|| "Choose...".to_string());
+    // Every form that draws one sits in a modal: the settings page, a project's settings.
     let mut picker = Picker::new(key, label)
+        .above_modal()
         .style(PickerStyle::Field)
         .items(options.iter().map(|(label, _)| *label))
         .row_tooltips(

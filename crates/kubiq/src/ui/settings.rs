@@ -822,6 +822,7 @@ fn appearance(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
             "Teams arrangement",
             "How a new Teams graph lays itself out. A canvas already open is not changed.",
             Picker::new("app-settings-teams-algo", algo.label())
+                .above_modal()
                 .icon(IconName::LayoutDashboard)
                 .items(
                     crate::state::layout::Algo::ALL
@@ -2944,6 +2945,7 @@ fn hosts_section(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                 "app-settings-host-picker",
                 items.get(selected).cloned().unwrap_or_default(),
             )
+            .above_modal()
             .items(items)
             .selected(selected)
             .open(open)
@@ -4631,6 +4633,7 @@ fn assist_provider_picker(
         .unwrap_or(0);
     let label = items.get(selected).cloned().unwrap_or_default();
     let mut picker = Picker::new("app-settings-assist-provider", label)
+        .above_modal()
         .items(items)
         .selected(selected)
         .open(app.workbench.settings.assist_picker_open)
@@ -6743,6 +6746,7 @@ fn app_form_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) 
         .position(|provider| *provider == form.provider)
         .unwrap_or(0);
     let picker = Picker::new("app-settings-app-form-provider", form.provider.label())
+        .above_modal()
         .items(providers)
         .selected(picked)
         .open(form.open)

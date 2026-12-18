@@ -2075,6 +2075,9 @@ impl Render for AppState {
         // may have just delivered in this same frame — so the editor is focused after it, not
         // before.
         self.take_editor_focus(window, cx);
+        // After both: a pane or a file that asked for the keyboard does not keep it under a
+        // settings dialog that has just come up.
+        self.settle_settings_focus(window, cx);
         self.fill_task_form(window, cx);
         self.fill_columns(window, cx);
         // Whatever way the window left the all-projects Teams screen, the tabs it borrowed go back.

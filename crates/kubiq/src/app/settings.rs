@@ -441,6 +441,21 @@ impl AppState {
         cx.notify();
     }
 
+    /// Give the keyboard to the workbench root on the frame a settings dialog comes up.
+    ///
+    /// The dialog has no focus of its own, so the keyboard stays where it was. A terminal pane
+    /// sends a bare Escape to its harness, and the explorer, a database panel and a document bind
+    /// Escape at their own depth: each of them took the key before `cancel_dialog` saw it, and
+    /// Escape did not close the dialog. The root holds the `Workbench` context that binds Escape.
+    /// A field clicked in the dialog takes the keyboard after this, and binds Escape too.
+    pub(super) fn settle_settings_focus(&mut self, window: &mut Window, cx: &mut App) {
+        let up = self.workbench.settings.open || self.workbench.project_settings.is_some();
+        if up && !self.settings_up {
+            self.workbench_focus.focus(window, cx);
+        }
+        self.settings_up = up;
+    }
+
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.workbench.settings.open = false;
         self.workbench.settings.row_confirm = None;
