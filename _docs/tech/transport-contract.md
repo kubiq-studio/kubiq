@@ -1539,15 +1539,16 @@ for a plan tab's "Ask agent" (`D267`).
 | `DbEditorChanged` | host → UI | `project_id`, `editor` (`DbEditor`), `reveal` | — |
 | `QueryFiles` | UI → host | `project_id` — the query store and its connection cache, asked once the connection list arrives | `QueryFilesListed` |
 | `ReadQueryFile` | UI → host | `project_id`, `path` (relative to the store, `/` between folders) | `QueryFileText`, `QueryFileEdited` with no `to` when the file is gone (its tab closes as for a delete), or `QueryFileFailed` |
-| `CreateQueryFile` | UI → host | `project_id`, `request` (the asker's token), `stem`, `text`, `conn?`, `database?` — the host chooses a free name, `<stem>.sql` then `<stem> 2.sql`, in any letter case, and writes the cache entry | `QueryFileCreated` to the asker, then `QueryFilesListed` to everyone |
+| `CreateQueryFile` | UI → host | `project_id`, `request` (the asker's token), `stem`, `text`, `conn?`, `database?`, `folder` (empty for the top level, made when missing) — the host chooses a free name in the folder, `<stem>.sql` then `<stem> 2.sql`, in any letter case, and writes the cache entry | `QueryFileCreated` to the asker, then `QueryFilesListed` to everyone |
+| `CreateQueryFolder` | UI → host | `project_id`, `path` — a new store folder. A path that exists is refused | `QueryFilesListed` to everyone, or `QueryFileFailed` to the asker |
 | `WriteQueryFile` | UI → host | `project_id`, `path`, `text` — a save of a file that exists. A file that is gone is refused, so a save never creates a file | `QueryFileText` to everyone, or `QueryFileFailed` to the asker |
-| `EditQueryFile` | UI → host | `project_id`, `path`, `to?` — a rename to `to`, carrying the cache entry, or a delete with `None`, dropping it | `QueryFileEdited` and `QueryFilesListed` to everyone, or `QueryFileFailed` to the asker |
+| `EditQueryFile` | UI → host | `project_id`, `path`, `to?` — a rename or move of a file or folder to `to`, carrying the cache entries at or under `path`, or a delete of a file with `None`, dropping its entry. A folder never moves into itself | `QueryFileEdited` and `QueryFilesListed` to everyone, or `QueryFileFailed` to the asker |
 | `SetQueryConnection` | UI → host | `project_id`, `address` (`queries/<path>` or `files/<path>`), `conn?`, `database?` — set or forget a cache entry | nothing |
 | `RekeyQueryConnections` | UI → host | `project_id`, `from`, `to` (addresses) — every cache entry at `from` or under it moves to `to`, after a project path moved inside Kubiq | nothing |
-| `QueryFilesListed` | host → UI | `project_id`, `files[]` (store paths, sorted), `connections` (address → `DbConnId`), `databases` (address → database) | — |
+| `QueryFilesListed` | host → UI | `project_id`, `files[]` (store paths, sorted), `folders[]` (every store folder, empty ones included, sorted), `connections` (address → `DbConnId`), `databases` (address → database) | — |
 | `QueryFileCreated` | host → UI | `project_id`, `request`, `result` (`Result<String, String>`: the store path, or why not) | — |
 | `QueryFileText` | host → UI | `project_id`, `path`, `text` — a read's answer, and every save's new text, to everyone | — |
-| `QueryFileEdited` | host → UI | `project_id`, `path`, `to?` — a store file was renamed, or deleted with `None` | — |
+| `QueryFileEdited` | host → UI | `project_id`, `path`, `to?` — a store file or folder was renamed, or a file deleted with `None` | — |
 | `QueryFileFailed` | host → UI | `project_id`, `path`, `message` (`<what failed>: <cause>`) — a path that leaves the store, an existing destination, an I/O failure | — |
 | `DbPlanPublish` | UI → host | `project_id`, `plan` (`DbPlanShared`) — a plan tab's "Ask agent"; a plan the host holds keeps its notes, proposals and agent | — |
 | `DbPlanProposalDone` | UI → host | `project_id`, `plan` (`DbPlanId`), `proposal` (`u32`), `applied` (the SQL went to a SQL tab, nothing ran yet) — the host drops the card and prompts the agent that proposed it once | `DbPlanAgent`, to everyone |

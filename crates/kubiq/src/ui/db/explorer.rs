@@ -30,8 +30,9 @@ use crate::state::overlay::Layer;
 use crate::theme::{self, Family, Role};
 use crate::ui::empty;
 use crate::ui::kit::{
-    ContextItem, Disclosure, KubiqIcon, badge, check_box, context_menu, elided_with, filter_bar,
-    icon_button_if, modal, panel, panel_header, primary_button, tree_body, tree_line,
+    ContextItem, Disclosure, KubiqIcon, RootStatus, badge, check_box, context_menu, elided_with,
+    filter_bar, icon_button_if, modal, panel, panel_header, primary_button, root_status,
+    section_loading, tree_body, tree_line,
 };
 
 /// The key context the panel is answered in, and the one the component library gives the field
@@ -134,7 +135,10 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     // Waiting for the list is not the same as an empty one: drawing the entry point over a list
     // that has not arrived would offer to add what may already be there.
     if !db.loaded {
-        return body.child(header).into_any_element();
+        return body
+            .child(header)
+            .child(section_loading("db-loading", "Loading\u{2026}"))
+            .into_any_element();
     }
     if db.connections.is_empty() {
         return body.child(header).child(add_page(cx)).into_any_element();
@@ -279,21 +283,6 @@ fn mark(node: &Node, state: &DbConnState) -> (Icon, Rgba) {
     }
 }
 
-/// What a connection says beside its name, in the colour its state earns. Connected and idle say
-/// nothing: the mark's colour already does, and a word on every row would be noise.
-fn state_word(state: &DbConnState) -> Option<(&'static str, Rgba, String)> {
-    match state {
-        DbConnState::Connecting => Some(("connecting", theme::warning(), "connecting".into())),
-        DbConnState::NeedsPassword => Some((
-            "password needed",
-            theme::warning(),
-            "the connection needs a password".into(),
-        )),
-        DbConnState::Failed(failure) => Some(("failed", theme::danger(), failure.message.clone())),
-        DbConnState::Connected { .. } | DbConnState::Idle => None,
-    }
-}
-
 /// One row of the flattened tree.
 fn line(
     ix: usize,
@@ -388,15 +377,20 @@ fn line(
     );
 
     let meta = theme::font(Family::Content, Role::Meta);
-    if node.load == Load::Loading {
-        line = line.child(
-            div()
-                .flex_none()
-                .text_size(meta)
-                .text_color(theme::text_faint())
-                .child("\u{2026}"),
-        );
-    }
+    let status = match (&node.kind, &state, &node.load) {
+        (NodeKind::Connection, DbConnState::Connecting, _) => RootStatus::Loading,
+        (NodeKind::Connection, DbConnState::NeedsPassword, _) => {
+            RootStatus::Locked("The connection needs a password".into())
+        }
+        (NodeKind::Connection, DbConnState::Failed(failure), _) => {
+            RootStatus::Error(failure.message.clone().into())
+        }
+        (_, _, Load::Loading) => RootStatus::Loading,
+        (_, _, Load::Failed(message)) => RootStatus::Error(message.clone().into()),
+        (NodeKind::Connection, DbConnState::Connected { .. }, _) => RootStatus::Connected,
+        _ => RootStatus::Idle,
+    };
+    let status_slot = root_status(("db-status", ix), status);
     if alias {
         let target = node.detail.clone();
         line = line.child(elided_with(
@@ -417,18 +411,6 @@ fn line(
     }
 
     if matches!(node.kind, NodeKind::Connection) {
-        if let Some((word, colour, why)) = state_word(&state) {
-            line = line.child(
-                elided_with(
-                    ("db-state", ix),
-                    word,
-                    why,
-                    colour,
-                    theme::font(Family::Chrome, Role::Meta),
-                )
-                .flex_none(),
-            );
-        }
         if db.is_read_only(conn) {
             line = line.child(
                 div()
@@ -473,7 +455,7 @@ fn line(
         );
     }
 
-    line.into_any_element()
+    line.children(status_slot).into_any_element()
 }
 
 /// The question a connection raised by answering `NeedsPassword`: the password, and whether to

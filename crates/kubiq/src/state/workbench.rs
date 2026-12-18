@@ -427,6 +427,8 @@ pub enum MenuId {
     /// A SQL tab's connection or database picker. Which tab and which picker is on its
     /// `DbSqlTab`, on `AgentBench`'s precedent.
     DbSql,
+    /// The Queries section's right-click menu. Which file is on `QueryStore::menu`.
+    DbQuery,
     /// The status bar's size popover: the presets, the two axis sliders, and Save/Reset. An
     /// anchored panel rather than a modal — it is a menu, peeled by the same Escape and the same
     /// outside click every other menu is, and it carries no number anywhere.
@@ -746,6 +748,10 @@ pub enum FileDialog {
     /// Renaming the *source* — Kubiq's own label for it, committed through the whole-list
     /// `SetKbSources` write. Nothing on disk moves, which is why it is not `KbRename`.
     KbRenameSource { source: KbSourceId },
+    /// Renaming a query store file, seeded with its leaf name. `path` is its store path.
+    QueryRename { path: String },
+    /// Naming a new query store folder inside `parent`, empty for the top level.
+    QueryNewFolder { parent: String },
     /// Deleting one entry inside a source. There is no Trash arm: the KB family has one delete,
     /// so the confirmation says what goes rather than which of two promises is being made.
     KbRemove {

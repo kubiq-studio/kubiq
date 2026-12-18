@@ -2631,14 +2631,16 @@ it draws the Storage mode. `Show` shows the section while its mode is off too. `
 it. The setting does not add a section to a lens that does not name it. One section draws
 alone, as its panel did before: `ui::explorer::render`, `ui::kb::render` or
 `ui::db::explorer::render`. Several draw one above the other, each under a heading that folds it
-(`ExplorerSections::folded`, `AppState::toggle_root_fold`). **The open sections share the panel's
-height by a weight each** (`ExplorerSections::weights`, `1.0` when not set). A weight is a ratio,
-not a pixel height, so a window resize keeps the proportions. A 4-pixel edge at the bottom of an
-open section moves it against the next open section (`ui::explorer::section_edge`,
+(`ExplorerSections::is_folded`, `AppState::toggle_root_fold`). **The open sections share the panel's
+height by a weight each** (`ExplorerSections::weight`, `1.0` when not set). A weight is a ratio,
+not a pixel height, so a window resize keeps the proportions. A 6-pixel edge at the bottom of an
+open section, with a border line always drawn and an accent line under the pointer, moves it against the next open section (`ui::explorer::section_edge`,
 `ExplorerSections::drag_edge`). The drag keeps the pair's total height, and each section keeps at
 least 48 pixels. The folds and the weights are one global record in the interface preferences
-(`InterfacePrefs::explorer_sections`). So every mode and every project draws the same sections
-the same size, and a restart keeps them. A fold is written at once. A drag is written when it
+(`InterfacePrefs::explorer_sections`), kept per lens (`sections::lens_key`, the rail mode's id).
+A section folded in the Explorer lens can be open in the DB lens. A lens with no entry reads the
+flat record older builds wrote. Every project draws the same sections the same size, and a
+restart keeps them. A fold is written at once. A drag is written when it
 drops on the explorer. The workspace sections of the Explorer lens fold but do not resize. The
 tab is titled for what it shows
 (`ui::explorer::title`). The Explorer lens asks for the knowledge base's sources and the databases'

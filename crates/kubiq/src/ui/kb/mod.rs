@@ -18,7 +18,7 @@
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, point, px,
+    ParentElement, StatefulInteractiveElement, Styled, Window, div, point, px,
 };
 use gpui_component::IconName;
 
@@ -30,8 +30,9 @@ use crate::state::MenuId;
 use crate::state::kb::{KbRow, KbRowKind};
 use crate::theme;
 use crate::ui::kit::{
-    ContextItem, Disclosure, KubiqIcon, context_menu, elided, elided_with, icon_button, kind_icon,
-    panel, panel_header, primary_button, row_font, tree_body, tree_line,
+    ContextItem, Disclosure, KubiqIcon, RootStatus, context_menu, elided_with, icon_button,
+    kind_icon, panel, panel_header, primary_button, root_status, row_font, section_loading,
+    tree_body, tree_line,
 };
 use crate::ui::mark;
 use crate::ui::{eid2, empty};
@@ -60,7 +61,10 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     // Not configured yet is not the same as configured-and-empty: the first is a panel waiting for
     // an answer, and drawing the entry point over it would offer to add what may already be there.
     if !kb.loaded {
-        return body.child(header).into_any_element();
+        return body
+            .child(header)
+            .child(section_loading("kb-loading", "Loading\u{2026}"))
+            .into_any_element();
     }
 
     if kb.sources.is_empty() {
@@ -203,7 +207,6 @@ fn line(row: &KbRow, font_size: f32, cx: &mut Context<AppState>) -> AnyElement {
     match &row.kind {
         KbRowKind::Root { state, error, .. } => {
             line = line
-                .children(state_word(source, state, font_size))
                 // What the last gesture was refused for. On the source's row because a create,
                 // a rename or a delete that failed has no document on screen to fail in.
                 .children(error.as_ref().map(|error| {
@@ -217,17 +220,20 @@ fn line(row: &KbRow, font_size: f32, cx: &mut Context<AppState>) -> AnyElement {
                     .flex_none()
                     .into_any_element()
                 }))
-                .children(retry(source, state, cx));
+                .children(retry(source, state, cx))
+                .children(root_status(
+                    eid2("kb-status", source, "status"),
+                    source_status(state),
+                ));
         }
         KbRowKind::Dir { loading, .. } => {
-            line = line.children(loading.then(|| {
-                elided(
-                    eid2("kb-loading", source, &row.path),
-                    "\u{2026}",
-                    theme::text_faint(),
-                    px(font_size),
-                )
-            }));
+            line = line.children(root_status(
+                eid2("kb-loading", source, &row.path),
+                match loading {
+                    true => RootStatus::Loading,
+                    false => RootStatus::Idle,
+                },
+            ));
         }
         KbRowKind::File => {}
     }
@@ -235,41 +241,22 @@ fn line(row: &KbRow, font_size: f32, cx: &mut Context<AppState>) -> AnyElement {
     line.into_any_element()
 }
 
-/// What a source says beside its name, in the colour its state earns. `Ready` says nothing: a
-/// source that works is the ordinary case, and a word for it would be noise on every row.
-fn state_word(source: KbSourceId, state: &KbSourceState, font_size: f32) -> Option<AnyElement> {
-    let (word, colour, tooltip) = match state {
-        KbSourceState::Ready => return None,
-        KbSourceState::Pending => ("pending".to_string(), theme::text_faint(), None),
-        KbSourceState::Syncing { detail } => (detail.clone(), theme::warning(), None),
-        KbSourceState::Failed { error } => {
-            ("failed".to_string(), theme::danger(), Some(error.clone()))
-        }
+/// The decorator a source's row ends with.
+fn source_status(state: &KbSourceState) -> RootStatus {
+    match state {
+        KbSourceState::Ready => RootStatus::Connected,
+        KbSourceState::Pending => RootStatus::Idle,
+        KbSourceState::Syncing { .. } => RootStatus::Loading,
+        KbSourceState::Failed { error } => RootStatus::Error(error.clone().into()),
         // A protected wiki without its key (`D206`): a press on the row asks for the password.
-        KbSourceState::Locked { first_use } => (
-            "locked".to_string(),
-            theme::warning(),
-            Some(match first_use {
-                true => "Locked \u{2014} click to set its password".to_string(),
-                false => "Locked \u{2014} click to unlock".to_string(),
-            }),
+        KbSourceState::Locked { first_use } => RootStatus::Locked(
+            match first_use {
+                true => "Locked \u{2014} click to set its password",
+                false => "Locked \u{2014} click to unlock",
+            }
+            .into(),
         ),
-    };
-    let tooltip: SharedString = match tooltip {
-        Some(text) => text.into(),
-        None => word.clone().into(),
-    };
-    Some(
-        elided_with(
-            eid2("kb-state", source, "state"),
-            word,
-            tooltip,
-            colour,
-            px(font_size),
-        )
-        .flex_none()
-        .into_any_element(),
-    )
+    }
 }
 
 /// The one control a source that cannot be read offers. A press on the row does the same thing,

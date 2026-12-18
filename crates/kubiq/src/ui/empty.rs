@@ -5,7 +5,10 @@
 //! caller's, so a mode that is not built and a window with no project can share the layout without
 //! sharing a claim about why they are empty.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div, px};
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, px,
+};
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 
 use crate::app::AppState;
@@ -18,37 +21,49 @@ pub fn empty_page(
     icon: impl Into<Icon>,
     footer: Option<AnyElement>,
 ) -> impl IntoElement {
+    // The outer box scrolls when the section is short. The inner box centres, and grows past the
+    // outer one rather than clipping its top.
     div()
+        .id("empty-page")
         .flex()
         .flex_col()
         .flex_1()
         .min_w(px(0.))
         .min_h(px(0.))
-        .items_center()
-        .justify_center()
-        .gap_3()
-        .px_4()
+        .overflow_y_scroll()
         .bg(theme::app_bg())
         .child(
-            Icon::new(icon)
-                .with_size(Size::Large)
-                .text_color(theme::text_faint()),
-        )
-        .child(
             div()
-                .text_size(theme::font(theme::Family::Chrome, theme::Role::Title))
-                .text_color(theme::text())
-                .child(SharedString::from(title.to_string())),
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.))
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .p_4()
+                .child(
+                    Icon::new(icon)
+                        .with_size(Size::Large)
+                        .text_color(theme::text_faint()),
+                )
+                .child(
+                    div()
+                        .text_size(theme::font(theme::Family::Chrome, theme::Role::Title))
+                        .text_color(theme::text())
+                        .text_center()
+                        .child(SharedString::from(title.to_string())),
+                )
+                .child(
+                    div()
+                        .max_w(px(320.))
+                        .text_center()
+                        .text_size(theme::font(theme::Family::Chrome, theme::Role::Body))
+                        .text_color(theme::text_muted())
+                        .child(SharedString::from(note.to_string())),
+                )
+                .children(footer),
         )
-        .child(
-            div()
-                .max_w(px(320.))
-                .text_center()
-                .text_size(theme::font(theme::Family::Chrome, theme::Role::Body))
-                .text_color(theme::text_muted())
-                .child(SharedString::from(note.to_string())),
-        )
-        .children(footer)
 }
 
 /// The footer a rail mode with no screen behind it carries.

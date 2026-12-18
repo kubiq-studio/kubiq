@@ -19,6 +19,7 @@ use kubiq_proto::files::Unwatched;
 
 use crate::app::{AppState, MIN_QUERY};
 use crate::state::RailMode;
+use crate::state::explorer::sections::lens_key;
 use crate::state::node::RootKind;
 use crate::state::{ExplorerKey, ExplorerView, Follow, GitStatus, MenuId, Row};
 use crate::theme;
@@ -160,9 +161,10 @@ pub fn render_sections(app: &AppState, window: &Window, cx: &mut Context<AppStat
     }
     let single = roots.len() == 1;
     let sections = &app.workbench.explorer_sections;
+    let lens = lens_key(app.workbench.rail_mode);
     for root in roots.iter().copied() {
         // One section under the field draws alone, with no heading to fold it.
-        let folded = !single && sections.is_folded(root);
+        let folded = !single && sections.is_folded(lens, root);
         if !single {
             column = column.child(section_heading(root, folded, cx));
         }
@@ -175,10 +177,14 @@ pub fn render_sections(app: &AppState, window: &Window, cx: &mut Context<AppStat
                 .flex()
                 .flex_col()
                 .child(section(root, app, window, cx));
-            body.style().flex_grow = Some(if single { 1.0 } else { sections.weight(root) });
+            body.style().flex_grow = Some(if single {
+                1.0
+            } else {
+                sections.weight(lens, root)
+            });
             body.style().flex_shrink = Some(1.0);
             // The edge under an open section moves it against the next open one.
-            if !single && sections.open_below(&roots, root).is_some() {
+            if !single && sections.open_below(lens, &roots, root).is_some() {
                 body = body.child(section_edge(root));
             }
             column = column.child(body);
@@ -191,7 +197,9 @@ pub fn render_sections(app: &AppState, window: &Window, cx: &mut Context<AppStat
                 cx.listener(move |this, event: &DragMoveEvent<SectionEdge>, _, cx| {
                     let SectionEdge(above) = *event.drag(cx);
                     let shown = self::roots(this, cx);
+                    let lens = lens_key(this.workbench.rail_mode);
                     this.workbench.explorer_sections.drag_edge(
+                        lens,
                         &shown,
                         above,
                         lead,
@@ -228,6 +236,10 @@ impl Render for NoGhost {
 }
 
 /// The handle at the bottom of an open section's body. A drag moves the edge.
+///
+/// It is the last child of the body, so it paints above the section's content and takes the
+/// pointer first. A line in the border colour always shows. The line turns to the accent under
+/// the pointer.
 fn section_edge(root: RootKind) -> impl IntoElement {
     div()
         .id(SharedString::from(format!(
@@ -238,9 +250,12 @@ fn section_edge(root: RootKind) -> impl IntoElement {
         .left_0()
         .right_0()
         .bottom_0()
-        .h(px(4.))
+        .h(px(6.))
+        .border_b_1()
+        .border_color(theme::border())
+        .occlude()
         .cursor(gpui::CursorStyle::ResizeUpDown)
-        .hover(|this| this.bg(theme::accent_soft()))
+        .hover(|this| this.bg(theme::accent_soft()).border_color(theme::accent()))
         .on_drag(SectionEdge(root), |_, _, _, cx: &mut App| {
             cx.new(|_| NoGhost)
         })
@@ -454,7 +469,10 @@ fn workspace_sections(
         );
     }
     for root in shared {
-        let folded = app.workbench.explorer_sections.is_folded(root);
+        let folded = app
+            .workbench
+            .explorer_sections
+            .is_folded(lens_key(app.workbench.rail_mode), root);
         column = column.child(section_heading(root, folded, cx));
         if !folded {
             column = column.child(

@@ -79,10 +79,21 @@ impl Fixture {
     }
 
     fn store(&self, files: &[&str], connections: &[(&str, DbConnId)], cx: &mut TestAppContext) {
+        self.store_with(files, &[], connections, cx);
+    }
+
+    fn store_with(
+        &self,
+        files: &[&str],
+        folders: &[&str],
+        connections: &[(&str, DbConnId)],
+        cx: &mut TestAppContext,
+    ) {
         self.deliver(
             Message::QueryFilesListed {
                 project_id: self.project,
                 files: files.iter().map(|f| f.to_string()).collect(),
+                folders: folders.iter().map(|f| f.to_string()).collect(),
                 connections: connections
                     .iter()
                     .map(|(k, v)| (k.to_string(), *v))
@@ -492,6 +503,172 @@ fn a_rename_applies_on_the_hosts_answer(cx: &mut TestAppContext) {
     assert_eq!((text.as_str(), tab_conn), ("select 1;", conn));
     assert_eq!(fixture.leaves("queries://new.sql", cx), 1);
     assert_eq!(fixture.leaves("queries://old.sql", cx), 0);
+}
+
+/// The rename question keeps the old extension when the typed name has none, and keeps the file
+/// in its folder of the store. A name with a slash, or the same name, sends nothing.
+#[gpui::test]
+fn the_rename_question_keeps_extension_and_folder(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.store(&["old.sql", "dir/a.sql"], &[], cx);
+    fixture.said();
+
+    let renamed = |from: &str, typed: &str, cx: &mut TestAppContext| {
+        fixture.update(cx, |state, cx| state.confirm_query_rename(from, typed, cx));
+        fixture.said().into_iter().find_map(|m| match m {
+            Message::EditQueryFile { to: Some(to), .. } => Some(to),
+            _ => None,
+        })
+    };
+    assert_eq!(renamed("old.sql", "new", cx).as_deref(), Some("new.sql"));
+    assert_eq!(
+        renamed("old.sql", "new.txt", cx).as_deref(),
+        Some("new.txt")
+    );
+    assert_eq!(renamed("dir/a.sql", "b", cx).as_deref(), Some("dir/b.sql"));
+    assert_eq!(renamed("old.sql", "old.sql", cx), None);
+    assert_eq!(renamed("old.sql", "x/y", cx), None);
+    assert_eq!(
+        renamed("old.sql", ".draft", cx),
+        None,
+        "the listing hides it"
+    );
+    assert_eq!(
+        renamed("old.sql", "x.tmp", cx),
+        None,
+        "the listing hides it"
+    );
+}
+
+/// The listing's folders draw as a tree, empty ones included, and a folder opens on a press.
+#[gpui::test]
+fn the_store_draws_as_a_tree_of_folders(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.store_with(
+        &["top.sql", "reports/a.sql"],
+        &["empty", "reports"],
+        &[],
+        cx,
+    );
+    let rows = |cx: &mut TestAppContext| {
+        fixture.state.read_with(cx, |state, cx| {
+            state
+                .db(cx)
+                .map(|db| {
+                    db.queries
+                        .rows()
+                        .into_iter()
+                        .map(|row| (row.path, row.depth, row.dir))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+    };
+    assert_eq!(
+        rows(cx),
+        [
+            ("empty".to_string(), 0, true),
+            ("reports".to_string(), 0, true),
+            ("top.sql".to_string(), 0, false),
+        ]
+    );
+    fixture.update(cx, |state, cx| state.toggle_query_folder("reports", cx));
+    assert_eq!(rows(cx)[2], ("reports/a.sql".to_string(), 1, false));
+
+    // A new folder goes to the host, which answers with the listing.
+    fixture.said();
+    fixture.update(cx, |state, cx| {
+        state.confirm_query_folder("reports", "daily", cx)
+    });
+    assert!(fixture.said().iter().any(|m| matches!(
+        m,
+        Message::CreateQueryFolder { path, .. } if path == "reports/daily"
+    )));
+    fixture.update(cx, |state, cx| state.confirm_query_folder("", "empty", cx));
+    assert!(
+        fixture.said().is_empty(),
+        "a folder that exists sends nothing"
+    );
+}
+
+/// A dropped row moves into the folder under it. A drop where it is, or into itself, does nothing.
+#[gpui::test]
+fn a_drop_moves_a_query_row(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.store_with(&["top.sql", "a/x.sql"], &["a", "a/b"], &[], cx);
+    fixture.said();
+    let moved = |path: &str, into: &str, cx: &mut TestAppContext| {
+        fixture.update(cx, |state, cx| state.drop_query_on(path, into, cx));
+        fixture.said().into_iter().find_map(|m| match m {
+            Message::EditQueryFile {
+                path, to: Some(to), ..
+            } => Some((path, to)),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        moved("top.sql", "a/b", cx),
+        Some(("top.sql".into(), "a/b/top.sql".into()))
+    );
+    assert_eq!(
+        moved("a/x.sql", "", cx),
+        Some(("a/x.sql".into(), "x.sql".into()))
+    );
+    assert_eq!(moved("a/x.sql", "a", cx), None, "already there");
+    assert_eq!(moved("a", "a/b", cx), None, "into itself");
+}
+
+/// A folder rename moves every tab under it on the host's answer, and the cache follows.
+#[gpui::test]
+fn a_folder_rename_moves_the_tabs_under_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let conn = DbConnId::generate();
+    fixture.list(vec![pg(conn, "main")], cx);
+    fixture.store_with(
+        &["old/a.sql", "old/deep/b.sql", "older.sql"],
+        &["old", "old/deep"],
+        &[("queries/old/a.sql", conn)],
+        cx,
+    );
+    fixture.update(cx, |state, cx| {
+        state.open_query_file("old/a.sql", cx);
+        state.open_query_file("old/deep/b.sql", cx);
+        state.open_query_file("older.sql", cx);
+    });
+    fixture.text("old/a.sql", "select 1;", cx);
+    fixture.text("old/deep/b.sql", "select 2;", cx);
+    fixture.text("older.sql", "select 3;", cx);
+    fixture.said();
+
+    // Rename keeps a folder's dots: no extension is added.
+    fixture.update(cx, |state, cx| state.confirm_query_rename("old", "new", cx));
+    assert!(fixture.said().iter().any(|m| matches!(
+        m,
+        Message::EditQueryFile { path, to: Some(to), .. } if path == "old" && to == "new"
+    )));
+    fixture.deliver(
+        Message::QueryFileEdited {
+            project_id: fixture.project,
+            path: "old".into(),
+            to: Some("new".into()),
+        },
+        cx,
+    );
+    assert!(fixture.tab("queries/old/a.sql", cx).is_none());
+    let (_, text, tab_conn, _) = fixture.tab("queries/new/a.sql", cx).expect("a followed");
+    assert_eq!((text.as_str(), tab_conn), ("select 1;", conn));
+    assert!(
+        fixture.tab("queries/new/deep/b.sql", cx).is_some(),
+        "b followed"
+    );
+    assert!(
+        fixture.tab("queries/older.sql", cx).is_some(),
+        "a sibling stays"
+    );
+    assert_eq!(fixture.leaves("queries://new/a.sql", cx), 1);
+    assert_eq!(fixture.leaves("queries://new/deep/b.sql", cx), 1);
+    assert_eq!(fixture.leaves("queries://old/", cx), 0);
+    assert_eq!(fixture.leaves("queries://older.sql", cx), 1);
 }
 
 /// Hide closes a store file's tab and keeps its SQL tab. Close drops it.

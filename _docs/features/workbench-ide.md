@@ -26,7 +26,7 @@ else. The chrome around it â€” the rail, the dock, the tabs and the status bar â
 
 **The project files are one section of the one explorer.** In a lens with several sections, the
 user folds each section and drags the edge between two open sections. The folds and the sizes are
-global and survive a restart, and a setting shows or hides each section.
+kept per lens, are the same in every project, and survive a restart, and a setting shows or hides each section.
 The workbench document owns that behaviour.
 
 **The explorer draws the project's folder, one directory at a time, in the same two arrangements

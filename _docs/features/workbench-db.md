@@ -152,7 +152,7 @@ a copied config root — is never an error: the explorer prompts for it, and ans
 **The explorer is a lazy tree.** `connection → database → [schema] → object group → object →
 column`, one request per first expansion, and a filter bar over it that narrows what is *loaded* by
 name, case-insensitive, keeping each match's ancestors, and never fetches. A connection row says
-where it stands — `connecting`, `failed` with a retry, a lock and `read-only` — and a table row
+where it stands with `kit::root_status`, a small decorator at the row's right end: a spinner while it connects or loads, a green dot when connected, a red triangle on failure (with a retry) and a struck eye when it needs a password, each with a tooltip. A `read-only` tag shows too. Every explorer section (databases, storage, knowledge base) uses the same decorator, and the same `kit::section_loading` row while its list loads. The empty pages scroll when the section is short. A and a table row
 carries its approximate row count, right-aligned (`~12.3k`); a synonym's own name is never truncated — its `-> target` label shrinks instead, with the full `db.schema.object` in its tooltip. Double-click on a table or view opens
 its tab. The right-click menu is per row: a connection offers Connect or Disconnect (with New SQL
 editor and Refresh when connected), Edit connection…, **Enable advanced mode** or **Disable advanced mode** (connected or idle, only on a PostgreSQL or SQL Server connection that is not read-only) and Remove; a database or schema, New SQL
@@ -225,7 +225,18 @@ and the results. A query file lives in one of two places. A project file whose n
 shows in the DB lens through the leaf filter, and its tab has the Content facet and the Query
 facet. The Query facet edits the file's own buffer, so the file saves the way every file saves.
 The **query store** is a private folder in the project's data directory. It is the explorer's
-**Queries** section in the DB lens and in All, one row per file, with a `+` that makes a new query.
+**Queries** section in the DB lens and in All. It is a tree: folders first, then files, each
+sorted. The host lists every folder, so an empty folder stays. A press on a folder opens or closes
+it, and the open folders are window state. The bar has a `+` that makes a new query and a folder
+button that makes a new folder at the top level. A right-click on a file offers **Open** and
+**Rename…**. A right-click on a folder offers **New query**, **New folder…** and **Rename…**, and a
+right-click on the empty area offers the first two at the top level. Rename asks for a new name and
+keeps the file or folder in its folder of the store. A typed name without an extension keeps a
+file's old one. A folder rename carries every file under it, and their open tabs follow on the
+host's answer. **A drag moves a row**: a file or folder dropped on a folder row moves into it, and
+one dropped on the empty area moves to the top level. A drop on a file row goes to that file's
+folder. A drop where the row already is, or of a folder into itself, does nothing. A drag of a
+query row is its own payload, so it never crosses with a project file drag.
 A store file has the Query facet only, and its text is written to the store 1.5 s after typing
 stops. Its editor is read-only until its text arrives, and it stays read-only with an error when
 the read fails, so no typing is lost. A save never creates a file: a file that is gone refuses it.
@@ -392,11 +403,14 @@ Queries section), `conn_form.rs`, `settings.rs`, and `keys.rs` for the actions a
 bindings in the `DbTable` and `DbSql` key contexts. Widgets that need a `Window` are queued and built
 in `render`. A query file's SQL tab is a `DbSqlTab` whose `file` is its address. `app/db/queries.rs`
 makes one for each query item tab (`ensure_query_tabs`), writes a store file (`save_query_file`),
-opens a new file's tab on the host's answer (`created_query_file`), follows a confirmed rename or
-delete (`edited_query_file`), takes another window's save (`query_file_text`),
+opens a new file's tab on the host's answer (`created_query_file`), answers the row menu
+(`pick_query_action`), the rename question (`confirm_query_rename`) and the new-folder question
+(`confirm_query_folder`), moves a dropped row (`drop_query_on`), follows a confirmed rename of a file
+or folder, or a delete (`edited_query_file`), takes another window's save (`query_file_text`),
 answers the picker (`pick_query_connection`), carries a project move (`moved_project_query_path`)
 and migrates the old drafts (`migrate_db_sql_drafts`). `state/db/queries.rs` holds the window's copy
-of the store and the cache (`QueryStore`). On the host, `db/queries.rs` is the store and the cache,
+of the store and the cache (`QueryStore`), draws its tree (`QueryStore::rows`) and says where a drop
+moves a row (`move_target`). On the host, `db/queries.rs` is the store and the cache,
 run on the `Db` service's ordered admin thread. A table or SQL tab mints a `DbSessionId` when it opens and every request carries it, so
 a reply for a closed tab is discarded by id; a run mints a `DbQueryId`, which is also what
 Stop cancels by. The mode is registered in `ui/rail.rs`'s `modes()` straight after Git, with

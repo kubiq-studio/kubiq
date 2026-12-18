@@ -1434,11 +1434,10 @@ fn a_file_opens_in_the_first_lens_that_shows_it(cx: &mut TestAppContext) {
 
     // Reveal in Explorer moves to that lens and unfolds the project files section.
     fixture.state.update(cx, |state, cx| {
-        state
-            .workbench
-            .explorer_sections
-            .folded
-            .insert(kubiq::state::node::RootKind::Files);
+        state.workbench.explorer_sections.toggle_fold(
+            kubiq::state::explorer::sections::lens_key(RailMode::IDE),
+            kubiq::state::node::RootKind::Files,
+        );
         let dest = kubiq::state::nav::Destination::new(
             fixture.project,
             kubiq::state::nav::View::Explorer {
@@ -1450,12 +1449,10 @@ fn a_file_opens_in_the_first_lens_that_shows_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(fixture.mode(cx), RailMode::IDE);
     fixture.state.read_with(cx, |state, _| {
-        assert!(
-            !state
-                .workbench
-                .explorer_sections
-                .is_folded(kubiq::state::node::RootKind::Files)
-        );
+        assert!(!state.workbench.explorer_sections.is_folded(
+            kubiq::state::explorer::sections::lens_key(RailMode::IDE),
+            kubiq::state::node::RootKind::Files
+        ));
     });
 }
 

@@ -773,9 +773,10 @@ impl Db {
                 text,
                 conn,
                 database,
+                folder,
             } => self.on_admin(move |db| {
                 let data = db.dirs.data(project_id);
-                let result = queries::create(&data, &stem, &text, conn, database);
+                let result = queries::create(&data, &folder, &stem, &text, conn, database);
                 let made = result.is_ok();
                 ctx.asker.send(Message::QueryFileCreated {
                     project_id,
@@ -784,6 +785,21 @@ impl Db {
                 });
                 if made {
                     ctx.everyone.send(queries_listed(db, project_id));
+                }
+            }),
+            Message::CreateQueryFolder { project_id, path } => self.on_admin(move |db| {
+                let data = db.dirs.data(project_id);
+                match queries::create_folder(&data, &path) {
+                    Ok(()) => {
+                        ctx.everyone.send(queries_listed(db, project_id));
+                    }
+                    Err(message) => {
+                        ctx.asker.send(Message::QueryFileFailed {
+                            project_id,
+                            path,
+                            message,
+                        });
+                    }
                 }
             }),
             // Every window that shows the file takes the new text (`QueryFileText`).
@@ -1046,9 +1062,11 @@ fn one_off_for(client: ClientId, name: &'static str, work: impl FnOnce() + Send 
 fn queries_listed(db: &Inner, project_id: ProjectId) -> Message {
     let data = db.dirs.data(project_id);
     let cache = queries::cache(&data);
+    let (files, folders) = queries::listing(&data);
     Message::QueryFilesListed {
         project_id,
-        files: queries::list(&data),
+        files,
+        folders,
         connections: cache.connections,
         databases: cache.databases,
     }

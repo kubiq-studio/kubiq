@@ -12,8 +12,11 @@
 //! creates a file. Every window of the project gets the listings, the renames and the saved text.
 
 use super::*;
+use crate::state::FileDialog;
 use crate::state::db::DbSqlTab;
-use crate::state::db::queries::{Creating, QueryPicker};
+use crate::state::db::queries::{
+    Creating, QueryAction, QueryMenu, QueryPicker, listed_name, move_target, moved_path,
+};
 use crate::state::item::{ItemKey, query_tab_key};
 
 impl AppState {
@@ -42,10 +45,10 @@ impl AppState {
     pub fn reveal_query_file(&mut self, path: &str, cx: &mut Context<Self>) {
         let kind = PanelKind::item(query_tab_key(path));
         self.land_for(crate::state::node::RootKind::Queries, &kind, cx);
+        let lens = crate::state::explorer::sections::lens_key(self.workbench.rail_mode);
         self.workbench
             .explorer_sections
-            .folded
-            .remove(&crate::state::node::RootKind::Queries);
+            .unfold(lens, crate::state::node::RootKind::Queries);
         self.pending_panels
             .push(PanelEdit::Reveal(PanelKind::Explorer));
         cx.notify();
@@ -56,6 +59,18 @@ impl AppState {
     /// tab will have.
     pub fn new_query_file(
         &mut self,
+        conn: Option<DbConnId>,
+        database: Option<String>,
+        text: String,
+        cx: &mut Context<Self>,
+    ) -> Option<DbSessionId> {
+        self.new_query_file_in(String::new(), conn, database, text, cx)
+    }
+
+    /// [`Self::new_query_file`] in the store folder `folder`, empty for the top level.
+    pub fn new_query_file_in(
+        &mut self,
+        folder: String,
         conn: Option<DbConnId>,
         database: Option<String>,
         text: String,
@@ -85,6 +100,7 @@ impl AppState {
             text,
             conn,
             database,
+            folder,
         });
         Some(session)
     }
@@ -116,6 +132,12 @@ impl AppState {
         if !open.db.queries.files.contains(&path) {
             open.db.queries.files.push(path.clone());
             open.db.queries.files.sort();
+        }
+        // The folders above the new file open, so the file shows.
+        let mut at = 0;
+        while let Some(slash) = path[at..].find('/') {
+            open.db.queries.open.insert(path[..at + slash].to_string());
+            at += slash + 1;
         }
         match creating {
             Creating::Tab {
@@ -278,7 +300,7 @@ impl AppState {
         let Some(path) = tab.store_path().map(str::to_string) else {
             return;
         };
-        if !tab.loaded || tab.text == tab.saved_text || editing.contains(&path) {
+        if !tab.loaded || tab.text == tab.saved_text || editing_under(editing, &path) {
             return;
         }
         tab.saved_text = tab.text.clone();
@@ -385,11 +407,194 @@ impl AppState {
 
     // ── Rename, delete, hide, close ─────────────────────────────────
 
-    /// Rename a store file. The window changes nothing until the host confirms it
-    /// ([`Message::QueryFileEdited`]). What the tab holds is written first, and the tab does not
-    /// save again until the answer.
+    /// Rename or move a store file or folder. The window changes nothing until the host confirms
+    /// it ([`Message::QueryFileEdited`]). What the tabs at or under it hold is written first, and
+    /// they do not save again until the answer.
     pub fn rename_query_file(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
         self.edit_query_file(from, Some(to.to_string()), cx);
+    }
+
+    /// Ask for a store file's or folder's new name, seeded with its leaf name.
+    pub fn ask_rename_query_file(
+        &mut self,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let leaf = path.rsplit('/').next().unwrap_or(&path).to_string();
+        self.open_file_dialog(FileDialog::QueryRename { path }, &leaf, window, cx);
+    }
+
+    /// Answer the rename question with what was typed. The new name stays in the same folder of
+    /// the store. A file keeps the old extension when the typed name has none. A move to another
+    /// folder is a drag, so a name with a `/` is refused.
+    pub fn confirm_query_rename(&mut self, path: &str, typed: &str, cx: &mut Context<Self>) {
+        let (dir, leaf) = match path.rsplit_once('/') {
+            Some((dir, leaf)) => (Some(dir), leaf),
+            None => (None, path),
+        };
+        if typed == leaf || !listed_name(typed) {
+            return;
+        }
+        let folder = self.db(cx).is_some_and(|db| db.queries.is_folder(path));
+        let name = match leaf.rsplit_once('.') {
+            Some((_, ext)) if !folder && !typed.contains('.') => format!("{typed}.{ext}"),
+            _ => typed.to_string(),
+        };
+        let to = match dir {
+            Some(dir) => format!("{dir}/{name}"),
+            None => name,
+        };
+        self.rename_query_file(path, &to, cx);
+    }
+
+    /// Ask for the name of a new store folder inside `parent`, empty for the top level.
+    pub fn ask_new_query_folder(
+        &mut self,
+        parent: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_file_dialog(FileDialog::QueryNewFolder { parent }, "", window, cx);
+    }
+
+    /// Answer the new-folder question: the host makes the folder, and the parent opens so it
+    /// shows. A name with a `/`, or one taken, sends nothing.
+    pub fn confirm_query_folder(&mut self, parent: &str, typed: &str, cx: &mut Context<Self>) {
+        let typed = typed.trim();
+        if !listed_name(typed) {
+            return;
+        }
+        let path = match parent {
+            "" => typed.to_string(),
+            parent => format!("{parent}/{typed}"),
+        };
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let Some(open) = self.projects.get_mut(&project) else {
+            return;
+        };
+        let queries = &mut open.db.queries;
+        if queries.is_folder(&path) || queries.files.contains(&path) {
+            return;
+        }
+        if !parent.is_empty() {
+            queries.open.insert(parent.to_string());
+        }
+        self.bus.send(Message::CreateQueryFolder {
+            project_id: project,
+            path,
+        });
+        cx.notify();
+    }
+
+    /// Show or hide what the store folder at `path` holds.
+    pub fn toggle_query_folder(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(db) = self.db_mut(cx) else {
+            return;
+        };
+        if !db.queries.open.remove(path) {
+            db.queries.open.insert(path.to_string());
+        }
+        cx.notify();
+    }
+
+    /// A dragged query row is over the folder `into` (empty for the top level), or over nothing.
+    pub fn drag_query_over(&mut self, into: Option<String>, cx: &mut Context<Self>) {
+        if let Some(db) = self.db_mut(cx)
+            && db.queries.drop_onto != into
+        {
+            db.queries.drop_onto = into;
+            cx.notify();
+        }
+    }
+
+    /// A query row was dropped on the folder `into` (empty for the top level): it moves there. A
+    /// drop where it is, or of a folder into itself, does nothing.
+    pub fn drop_query_on(&mut self, path: &str, into: &str, cx: &mut Context<Self>) {
+        self.drag_query_over(None, cx);
+        if let Some(to) = move_target(path, into) {
+            if let Some(db) = self.db_mut(cx)
+                && !into.is_empty()
+            {
+                db.queries.open.insert(into.to_string());
+            }
+            self.rename_query_file(path, &to, cx);
+        }
+        cx.notify();
+    }
+
+    /// Open the Queries section's right-click menu on the store path `path`: a file, a folder
+    /// (`dir`), or the top level (empty, `dir`).
+    pub fn open_query_menu(
+        &mut self,
+        path: String,
+        dir: bool,
+        at: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(db) = self.db_mut(cx) else {
+            return;
+        };
+        let queries = &mut db.queries;
+        queries.menu_epoch = queries.menu_epoch.wrapping_add(1);
+        queries.menu = Some(QueryMenu {
+            epoch: queries.menu_epoch,
+            x: at.0,
+            y: at.1,
+            path,
+            dir,
+        });
+        self.workbench.open_menu = Some(crate::state::MenuId::DbQuery);
+        cx.notify();
+    }
+
+    /// Take the menu down with the window's own `close_menu`.
+    pub(crate) fn drop_query_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(db) = self.db_mut(cx) {
+            db.queries.menu = None;
+        }
+    }
+
+    /// The menu's own outside click. A dismiss for a menu already replaced does nothing.
+    pub fn dismiss_query_menu(&mut self, epoch: u64, cx: &mut Context<Self>) {
+        let gone = match self.db_mut(cx) {
+            Some(db) => {
+                if db
+                    .queries
+                    .menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.epoch == epoch)
+                {
+                    db.queries.menu = None;
+                }
+                db.queries.menu.is_none()
+            }
+            None => false,
+        };
+        if gone && self.workbench.open_menu == Some(crate::state::MenuId::DbQuery) {
+            self.workbench.open_menu = None;
+        }
+        cx.notify();
+    }
+
+    /// Act on the entry the menu drew at `index`, an index into [`QueryMenu::entries`].
+    pub fn pick_query_action(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.db_mut(cx).and_then(|db| db.queries.menu.take()) else {
+            return;
+        };
+        self.workbench.open_menu = None;
+        match menu.entries().get(index) {
+            Some(QueryAction::Open) => self.open_query_file(&menu.path, cx),
+            Some(QueryAction::NewQuery) => {
+                self.new_query_file_in(menu.path, None, None, String::new(), cx);
+            }
+            Some(QueryAction::NewFolder) => self.ask_new_query_folder(menu.path, window, cx),
+            Some(QueryAction::Rename) => self.ask_rename_query_file(menu.path, window, cx),
+            None => {}
+        }
+        cx.notify();
     }
 
     /// Delete a store file. Its tab closes when the host confirms it.
@@ -401,8 +606,23 @@ impl AppState {
         let Some(project) = self.project(cx) else {
             return;
         };
+        // Every tab at or under the path writes what it holds first: a folder carries its files.
         let address = crate::state::db::queries_address(path);
-        self.flush_query_file(project, &address, cx);
+        let addresses: Vec<String> = self
+            .projects
+            .get(&project)
+            .map(|open| {
+                open.db
+                    .sqls
+                    .iter()
+                    .filter_map(|tab| tab.file.clone())
+                    .filter(|file| moved_path(file, &address, "").is_some())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for address in addresses {
+            self.flush_query_file(project, &address, cx);
+        }
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
@@ -414,8 +634,8 @@ impl AppState {
         });
     }
 
-    /// The host renamed or deleted a store file: an open tab follows the rename or closes, and the
-    /// cache follows. Every window of the project hears it.
+    /// The host renamed a store file or folder, or deleted a file: every open tab at or under it
+    /// follows the rename or closes, and the cache follows. Every window of the project hears it.
     fn edited_query_file(
         &mut self,
         project: ProjectId,
@@ -433,24 +653,40 @@ impl AppState {
             Some(to) => {
                 let new = crate::state::db::queries_address(&to);
                 open.db.queries.rekey(&old, &new);
-                if let Some(at) = open.db.queries.files.iter().position(|f| *f == path) {
-                    open.db.queries.files[at] = to.clone();
-                    open.db.queries.files.sort();
+                open.db.queries.moved(&path, &to);
+                let mut moved = Vec::new();
+                for tab in &mut open.db.sqls {
+                    if let Some(file) = tab.file.as_deref()
+                        && let Some(file) = moved_path(file, &old, &new)
+                    {
+                        tab.file = Some(file.clone());
+                        moved.push(file);
+                    }
                 }
-                if let Some(tab) = open.db.query_tab_mut(&old) {
-                    tab.file = Some(new.clone());
-                }
-                if self.panels.contains_key(&was) {
-                    self.pending_panels.push(PanelEdit::Close(was));
+                let panels: Vec<(String, String)> = self
+                    .panels
+                    .keys()
+                    .filter_map(PanelKind::item_key)
+                    .filter_map(|item| item.store_query())
+                    .filter_map(|from| {
+                        moved_path(from, &path, &to).map(|into| (from.to_string(), into))
+                    })
+                    .collect();
+                for (from, into) in panels {
                     self.pending_panels
-                        .push(PanelEdit::Open(PanelKind::item(query_tab_key(&to))));
+                        .push(PanelEdit::Close(PanelKind::item(query_tab_key(&from))));
+                    self.pending_panels
+                        .push(PanelEdit::Open(PanelKind::item(query_tab_key(&into))));
                 }
                 // Typing during the round trip goes to the new name.
-                self.flush_query_file(project, &new, cx);
+                for new in moved {
+                    self.flush_query_file(project, &new, cx);
+                }
             }
             None => {
                 open.db.queries.remember(&old, None, None);
                 open.db.queries.files.retain(|file| *file != path);
+                open.db.queries.folders.retain(|folder| *folder != path);
                 let session = open
                     .db
                     .sqls
@@ -603,6 +839,7 @@ impl AppState {
                 text: draft.text,
                 conn,
                 database,
+                folder: String::new(),
             });
         }
         for create in creates {
@@ -622,12 +859,14 @@ impl AppState {
             Message::QueryFilesListed {
                 project_id,
                 files,
+                folders,
                 connections,
                 databases,
             } => {
                 let open = self.projects.get_mut(&project_id)?;
                 open.db.queries.accept(
                     files,
+                    folders,
                     connections.into_iter().collect(),
                     databases.into_iter().collect(),
                 );
@@ -666,9 +905,19 @@ impl AppState {
                         text: format!("{message}. The editor is read-only.").into(),
                     });
                 }
-                // A rename or a delete that failed: the tab saves again, under its old name.
+                // A rename or a delete that failed: every tab at or under it saves again, under its
+                // old name. A folder holds back the tabs of all its files.
                 if open.db.queries.editing.remove(&path) {
-                    self.flush_query_file(project_id, &address, cx);
+                    let held: Vec<String> = open
+                        .db
+                        .sqls
+                        .iter()
+                        .filter_map(|tab| tab.file.clone())
+                        .filter(|file| moved_path(file, &address, "").is_some())
+                        .collect();
+                    for file in held {
+                        self.flush_query_file(project_id, &file, cx);
+                    }
                 }
                 self.toast(crate::state::settings::Status::Error, &message, cx);
             }
@@ -719,4 +968,10 @@ impl AppState {
         }
         cx.notify();
     }
+}
+
+/// Whether the store file at `path` waits on a rename or a delete: its own, or one of a folder
+/// above it.
+fn editing_under(editing: &std::collections::HashSet<String>, path: &str) -> bool {
+    editing.iter().any(|at| moved_path(path, at, "").is_some())
 }

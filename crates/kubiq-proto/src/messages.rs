@@ -2762,7 +2762,8 @@ pub enum Message {
     /// Create a store file under a free name that the host chooses: `<stem>.sql`, else
     /// `<stem> 2.sql`, and on. `conn` and `database` become the file's cache entry. `request` is
     /// the asker's own token. The asker gets [`Message::QueryFileCreated`], then every window gets
-    /// [`Message::QueryFilesListed`].
+    /// [`Message::QueryFilesListed`]. `folder` is the store folder the file goes in, empty for the
+    /// top level.
     CreateQueryFile {
         project_id: ProjectId,
         request: String,
@@ -2770,7 +2771,12 @@ pub enum Message {
         text: String,
         conn: Option<DbConnId>,
         database: Option<String>,
+        #[serde(default)]
+        folder: String,
     },
+    /// Create a folder of the store at `path`. Every window gets [`Message::QueryFilesListed`]. A
+    /// failure is [`Message::QueryFileFailed`], to the asker.
+    CreateQueryFolder { project_id: ProjectId, path: String },
     /// Save one store file that exists, whole. A file that is gone is refused, so a save never
     /// creates a file. Every window gets [`Message::QueryFileText`] with the new text. A failure is
     /// [`Message::QueryFileFailed`], to the asker.
@@ -2779,9 +2785,10 @@ pub enum Message {
         path: String,
         text: String,
     },
-    /// Rename a store file to `to`, or delete it when `to` is `None`. A rename carries the file's
-    /// cache entry, a delete drops it. Every window gets [`Message::QueryFileEdited`] and
-    /// [`Message::QueryFilesListed`]. A failure is [`Message::QueryFileFailed`], to the asker.
+    /// Rename a store file or folder to `to`, or delete a file when `to` is `None`. A rename
+    /// carries the cache entries at or under `path`, a delete drops the file's entry. Every window
+    /// gets [`Message::QueryFileEdited`] and [`Message::QueryFilesListed`]. A failure is
+    /// [`Message::QueryFileFailed`], to the asker.
     EditQueryFile {
         project_id: ProjectId,
         path: String,
@@ -3247,11 +3254,14 @@ pub enum Message {
         message: String,
     },
     /// The query store's whole listing, and the connection cache. `files` are store paths in
-    /// sorted order. `connections` maps a query file's address to the connection it last ran on,
-    /// `databases` to the database it selects first.
+    /// sorted order. `folders` are the store's folders, empty ones included, in sorted order.
+    /// `connections` maps a query file's address to the connection it last ran on, `databases` to
+    /// the database it selects first.
     QueryFilesListed {
         project_id: ProjectId,
         files: Vec<String>,
+        #[serde(default)]
+        folders: Vec<String>,
         connections: std::collections::BTreeMap<String, DbConnId>,
         databases: std::collections::BTreeMap<String, String>,
     },
@@ -3269,7 +3279,8 @@ pub enum Message {
         path: String,
         text: String,
     },
-    /// A store file was renamed to `to`, or deleted when `to` is `None`. Sent to every window.
+    /// A store file or folder was renamed to `to`, or a file was deleted when `to` is `None`.
+    /// Sent to every window.
     QueryFileEdited {
         project_id: ProjectId,
         path: String,
@@ -5248,6 +5259,7 @@ impl Message {
             | Message::QueryFilesListed { project_id, .. }
             | Message::QueryFileText { project_id, .. }
             | Message::CreateQueryFile { project_id, .. }
+            | Message::CreateQueryFolder { project_id, .. }
             | Message::QueryFileCreated { project_id, .. }
             | Message::QueryFileEdited { project_id, .. }
             | Message::QueryFileFailed { project_id, .. }
@@ -5531,6 +5543,7 @@ impl Message {
             | Message::QueryFilesListed { project_id, .. }
             | Message::QueryFileText { project_id, .. }
             | Message::CreateQueryFile { project_id, .. }
+            | Message::CreateQueryFolder { project_id, .. }
             | Message::QueryFileCreated { project_id, .. }
             | Message::QueryFileEdited { project_id, .. }
             | Message::QueryFileFailed { project_id, .. }

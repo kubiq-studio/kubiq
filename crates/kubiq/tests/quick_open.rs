@@ -301,7 +301,10 @@ fn a_file_crumb_reveals_its_folder(cx: &mut TestAppContext) {
         state.reveal_crumb(CrumbTarget::File("src".into()), None, cx)
     });
     fixture.state.read_with(cx, |state, cx| {
-        assert!(!state.workbench.explorer_sections.is_folded(RootKind::Files));
+        assert!(!state.workbench.explorer_sections.is_folded(
+            kubiq::state::explorer::sections::lens_key(state.workbench.rail_mode),
+            RootKind::Files,
+        ));
         assert_eq!(
             state.explorer(cx).and_then(|e| e.selected.clone()),
             Some("src".to_string())
@@ -344,7 +347,10 @@ fn a_query_crumb_reveals_the_store(cx: &mut TestAppContext) {
     });
     assert!(fixture.shows(RootKind::Queries, cx));
     fixture.state.read_with(cx, |state, _| {
-        assert!(!state.workbench.explorer_sections.is_folded(RootKind::Queries));
+        assert!(!state.workbench.explorer_sections.is_folded(
+            kubiq::state::explorer::sections::lens_key(state.workbench.rail_mode),
+            RootKind::Queries,
+        ));
     });
 }
 
@@ -386,7 +392,9 @@ fn the_all_lens_filters_the_tree_without_a_prefix(cx: &mut TestAppContext) {
     let source = fixture.kb_source(cx);
     let doc = Target::Doc(KbDocKey::new(source, "guide/orders.md"));
 
-    fixture.with(cx, |state, _, cx| state.set_rail_mode(RailMode::EXPLORER, cx));
+    fixture.with(cx, |state, _, cx| {
+        state.set_rail_mode(RailMode::EXPLORER, cx)
+    });
     assert!(fixture.shows(RootKind::Kb, cx));
     fixture.type_filter("orders", cx);
     assert_eq!(

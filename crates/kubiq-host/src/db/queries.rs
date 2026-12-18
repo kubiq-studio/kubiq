@@ -66,13 +66,20 @@ pub fn checked(data: &ProjectData, path: &str) -> Result<PathBuf, String> {
 /// Every file in the store, as store paths, sorted. A missing store is empty. Hidden names and
 /// the leftovers of an interrupted write are skipped.
 pub fn list(data: &ProjectData) -> Vec<String> {
-    let mut files = Vec::new();
-    walk(&data.queries(), "", &mut files);
-    files.sort();
-    files
+    listing(data).0
 }
 
-fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+/// Every file and every folder in the store, as store paths, each list sorted. An empty folder is
+/// listed too, so a folder made for later queries stays on screen.
+pub fn listing(data: &ProjectData) -> (Vec<String>, Vec<String>) {
+    let (mut files, mut folders) = (Vec::new(), Vec::new());
+    walk(&data.queries(), "", &mut files, &mut folders);
+    files.sort();
+    folders.sort();
+    (files, folders)
+}
+
+fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>, folders: &mut Vec<String>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -87,7 +94,10 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
             format!("{prefix}/{name}")
         };
         match entry.file_type() {
-            Ok(kind) if kind.is_dir() => walk(&entry.path(), &rel, out),
+            Ok(kind) if kind.is_dir() => {
+                walk(&entry.path(), &rel, out, folders);
+                folders.push(rel);
+            }
             Ok(kind) if kind.is_file() => out.push(rel),
             _ => {}
         }
@@ -131,17 +141,33 @@ pub fn free_name(taken: &[String], stem: &str) -> String {
     name
 }
 
-/// Create a new store file under a free name after `stem`, and give it its cache entry. Returns
-/// the store path it chose.
+/// Create a new store file under a free name after `stem`, in `folder` (empty for the top
+/// level), and give it its cache entry. A missing folder is made. Returns the store path it chose.
 pub fn create(
     data: &ProjectData,
+    folder: &str,
     stem: &str,
     text: &str,
     conn: Option<DbConnId>,
     database: Option<String>,
 ) -> Result<String, String> {
-    let path = free_name(&list(data), stem);
+    let (files, folders) = listing(data);
+    let prefix = match folder {
+        "" => String::new(),
+        folder => format!("{folder}/"),
+    };
+    let taken: Vec<String> = files
+        .iter()
+        .chain(&folders)
+        .filter_map(|path| path.strip_prefix(&prefix))
+        .filter(|leaf| !leaf.contains('/'))
+        .map(str::to_string)
+        .collect();
+    let path = format!("{prefix}{}", free_name(&taken, stem));
     let file = checked(data, &path)?;
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Query file not created: {e}"))?;
+    }
     if file.exists() {
         return Err(format!("Query file not created: {path} already exists"));
     }
@@ -162,10 +188,23 @@ pub fn write(data: &ProjectData, path: &str, text: &str) -> Result<(), String> {
     write_atomic(&file, text.as_bytes()).map_err(|e| format!("Query file not saved: {e}"))
 }
 
-/// Rename a store file. The destination must not exist. The file's cache entry moves with it.
+/// Create a store folder. A folder or file that exists at `path` is refused.
+pub fn create_folder(data: &ProjectData, path: &str) -> Result<(), String> {
+    let dir = checked(data, path)?;
+    if dir.exists() {
+        return Err(format!("Query folder not created: {path} already exists"));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Query folder not created: {e}"))
+}
+
+/// Rename or move a store file or folder. The destination must not exist, and a folder cannot
+/// move into itself. The cache entries at or under `from` move with it.
 pub fn rename(data: &ProjectData, from: &str, to: &str) -> Result<(), String> {
     let source = checked(data, from)?;
     let target = checked(data, to)?;
+    if to.starts_with(&format!("{from}/")) {
+        return Err(format!("Query folder not moved: {to} is inside {from}"));
+    }
     if target.exists() {
         return Err(format!("Query file not renamed: {to} already exists"));
     }
@@ -284,7 +323,7 @@ mod tests {
         let (_dir, data) = data();
         assert!(list(&data).is_empty());
         assert_eq!(
-            create(&data, "top", "select 1;", None, None).as_deref(),
+            create(&data, "", "top", "select 1;", None, None).as_deref(),
             Ok("top.sql")
         );
         assert_eq!(list(&data), vec!["top.sql"]);
@@ -304,10 +343,61 @@ mod tests {
 
         rename(&data, "top.sql", "reports/best.sql").expect("renamed");
         assert_eq!(list(&data), vec!["reports/best.sql"]);
-        create(&data, "top", "", None, None).expect("created");
+        create(&data, "", "top", "", None, None).expect("created");
         assert!(rename(&data, "top.sql", "reports/best.sql").is_err());
         delete(&data, "reports/best.sql").expect("deleted");
         assert_eq!(list(&data), vec!["top.sql"]);
+    }
+
+    #[test]
+    fn folders_are_listed_made_and_moved() {
+        let (_dir, data) = data();
+        let conn = DbConnId::generate();
+        create_folder(&data, "reports").expect("made");
+        create_folder(&data, "reports/empty").expect("made");
+        assert!(
+            create_folder(&data, "reports").is_err(),
+            "a folder that exists"
+        );
+        assert!(
+            create_folder(&data, "../out").is_err(),
+            "a path that leaves"
+        );
+        assert_eq!(
+            listing(&data),
+            (vec![], vec!["reports".into(), "reports/empty".into()]),
+            "an empty folder is listed"
+        );
+        assert_eq!(
+            create(&data, "reports", "top", "", Some(conn), None).as_deref(),
+            Ok("reports/top.sql")
+        );
+        assert_eq!(
+            create(&data, "reports", "top", "", None, None).as_deref(),
+            Ok("reports/top 2.sql"),
+            "a name is free within its folder"
+        );
+        assert_eq!(
+            create(&data, "new", "x", "", None, None).as_deref(),
+            Ok("new/x.sql"),
+            "a missing folder is made"
+        );
+        assert!(
+            rename(&data, "reports", "reports/empty/r").is_err(),
+            "a folder never moves into itself"
+        );
+        rename(&data, "reports", "new/reports").expect("moved");
+        let (files, folders) = listing(&data);
+        assert_eq!(
+            files,
+            vec!["new/reports/top 2.sql", "new/reports/top.sql", "new/x.sql"]
+        );
+        assert_eq!(folders, vec!["new", "new/reports", "new/reports/empty"]);
+        assert_eq!(
+            connections(&data).get("queries/new/reports/top.sql"),
+            Some(&conn),
+            "the cache follows the folder"
+        );
     }
 
     #[test]
@@ -315,11 +405,11 @@ mod tests {
         let (_dir, data) = data();
         let conn = DbConnId::generate();
         assert_eq!(
-            create(&data, "main", "a", Some(conn), Some("shop".into())).as_deref(),
+            create(&data, "", "main", "a", Some(conn), Some("shop".into())).as_deref(),
             Ok("main.sql")
         );
         assert_eq!(
-            create(&data, "MAIN", "b", None, None).as_deref(),
+            create(&data, "", "MAIN", "b", None, None).as_deref(),
             Ok("MAIN 2.sql"),
             "a name taken in another letter case is taken"
         );
@@ -372,7 +462,7 @@ mod tests {
     fn the_cache_remembers_moves_and_forgets() {
         let (_dir, data) = data();
         let (a, b) = (DbConnId::generate(), DbConnId::generate());
-        create(&data, "top", "", None, None).expect("created");
+        create(&data, "", "top", "", None, None).expect("created");
         set_connection(&data, "queries/top.sql", Some(a), Some("shop".into()));
         set_connection(&data, "files/sql/one.sql", Some(b), None);
         set_connection(&data, "files/sql/deep/two.sql", Some(a), None);

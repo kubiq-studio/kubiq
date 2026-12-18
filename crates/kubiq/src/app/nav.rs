@@ -297,10 +297,10 @@ impl AppState {
         // The explorer comes out if it was put away, and its project files section unfolds.
         self.pending_panels
             .push(PanelEdit::Reveal(PanelKind::Explorer));
+        let lens = crate::state::explorer::sections::lens_key(self.workbench.rail_mode);
         self.workbench
             .explorer_sections
-            .folded
-            .remove(&crate::state::node::RootKind::Files);
+            .unfold(lens, crate::state::node::RootKind::Files);
         if let Some(open) = self.open_project_mut(cx) {
             open.explorer.selected = Some(path);
         }
