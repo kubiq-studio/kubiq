@@ -2330,6 +2330,7 @@ impl QuotaScope {
     /// The identity the figures belong to, where the section around them has not already said it.
     fn whose(self, account: &str) -> String {
         match self {
+            Self::Harness if account.is_empty() => String::new(),
             Self::Harness => format!("{account} \u{b7} "),
             Self::Account => String::new(),
         }
@@ -5398,17 +5399,23 @@ fn installed_row(
         .iter()
         .map(|it| it.id.clone())
         .collect();
-    let quota = if accounts.is_empty() {
+    // The native row comes first for every installed harness: the default login, with Check only.
+    // It carries the harness-level plan, so the "nobody is signed in" sentence is never drawn.
+    let native = info
+        .available
+        .then(|| login_row(app, "", &info.id, true, now_ms, cx));
+    let quota = if native.is_none() && accounts.is_empty() {
         harness_quota(app, None, &info.id, now_ms, QuotaScope::Harness, cx)
     } else {
         div()
             .flex()
             .flex_col()
             .gap_1()
+            .children(native)
             .children(
                 accounts
                     .iter()
-                    .map(|account| login_row(app, account, &info.id, now_ms, cx)),
+                    .map(|account| login_row(app, account, &info.id, false, now_ms, cx)),
             )
             .into_any_element()
     };
@@ -5780,7 +5787,7 @@ fn identity_detail(
         account
             .logged_in
             .iter()
-            .map(|agent_type| login_row(app, &account.id, agent_type, now_ms, cx))
+            .map(|agent_type| login_row(app, &account.id, agent_type, false, now_ms, cx))
             .collect()
     };
     let body = vec![
@@ -5821,14 +5828,23 @@ fn identity_detail(
 
 /// One harness under one identity: its last-checked status and its plan under it, with Check,
 /// Sign in again and Sign out (which asks in place).
+///
+/// `native` draws the default login instead: the harness running from the user's own config,
+/// account `""` (`D194`). It has Check only. Kubiq never signs out of it or signs in to it,
+/// because both would touch the user's own config.
 fn login_row(
     app: &AppState,
     account: &str,
     agent_type: &str,
+    native: bool,
     now_ms: i64,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let label = harness_label(app, agent_type).to_string();
+    let label = if native {
+        "Default (your own sign-in)".to_string()
+    } else {
+        harness_label(app, agent_type).to_string()
+    };
     let status = app
         .workbench
         .settings
@@ -5838,7 +5854,20 @@ fn login_row(
     let element = |verb: &str| {
         ElementId::Name(format!("app-settings-account-{account}-{agent_type}-{verb}").into())
     };
-    let actions = if app.workbench.settings.row_confirm.as_deref() == Some(key.as_str()) {
+    let actions = if native {
+        let check = (agent_type.to_string(), account.to_string());
+        vec![
+            row_action(
+                element("check"),
+                RowAction::Check,
+                cx.listener(move |this, _, _, cx| {
+                    this.check_harness_login(check.0.clone(), check.1.clone(), cx)
+                }),
+            )
+            .tip("Check sign-in")
+            .into_any_element(),
+        ]
+    } else if app.workbench.settings.row_confirm.as_deref() == Some(key.as_str()) {
         let (agent_type, account) = (agent_type.to_string(), account.to_string());
         vec![inline_confirm(
             &key,
@@ -5898,7 +5927,11 @@ fn login_row(
                 Some(account),
                 agent_type,
                 now_ms,
-                QuotaScope::Account,
+                if native {
+                    QuotaScope::Harness
+                } else {
+                    QuotaScope::Account
+                },
                 cx,
             ))
             .into_any_element();

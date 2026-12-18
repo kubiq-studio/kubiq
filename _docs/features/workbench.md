@@ -1645,7 +1645,7 @@ binary is not on this machine, how much of its plan is left, a **Command** butto
 can do. Under `Identities`, **Add harness** and one block per account. The split is the section's
 whole claim: a harness is a tool, an account is who it runs as, and a login belongs to the second
 (`D194`).
-Under each `Installed` row, one sign-in row per identity signed in to that harness. It is the same row the identity page draws: status line, plan, **Check**, **Sign in again** and **Sign out**. Entering the section checks every sign-in that has no status yet.
+Under each `Installed` row, one sign-in row per identity signed in to that harness. It is the same row the identity page draws: status line, plan, **Check**, **Sign in again** and **Sign out**. Above them, every installed harness has a **Default (your own sign-in)** row for its native login (`D194`, account ""). It has the status line, the plan and **Check** only. Kubiq never signs in to it or out of it, because that would touch your own config. The host answers its check from the harness's default homes. A native config with no readable login reads `unknown`, not `missing`, since the login may be in the macOS keychain. Entering the section checks every sign-in that has no status yet, native ones included.
 
 **A harness row's Command button is drawn on every row** (`T-276`). The
 harness this machine found is not always the one the user wants run, so a built-in row and a

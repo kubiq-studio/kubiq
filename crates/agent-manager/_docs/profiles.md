@@ -210,6 +210,11 @@ token read `D194` keeps knowingly, temporary, to be dropped when a
 usage/validity source exists that does not read the login. An empty reading is
 not proof of no login: on macOS a harness may keep it in the OS keychain.
 
+`home::native_login_validity(harness, now_ms)` is the same read for the native
+login, the one in the user's own config. It reads each `Harness::default_homes`
+directory and returns the first reading that is not empty. It is the same `D194`
+exception: nothing is copied or written.
+
 `provision::prepare_home(harness, home, templates)` makes a home ready for
 either: it creates it and applies the §14.1 templates **once in its life**,
 tracked by a `.am-home` marker written after them under a lock on

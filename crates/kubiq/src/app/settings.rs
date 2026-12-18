@@ -567,6 +567,14 @@ impl AppState {
                     .iter()
                     .map(|agent_type| (agent_type.clone(), account.id.clone()))
             })
+            .chain(
+                // The native login, account "", of every installed harness.
+                self.workbench
+                    .agent_types
+                    .iter()
+                    .filter(|info| info.available)
+                    .map(|info| (info.id.clone(), String::new())),
+            )
             .filter(|key| !self.workbench.settings.statuses.contains_key(key))
             .collect();
         for (agent_type, account) in unchecked {
