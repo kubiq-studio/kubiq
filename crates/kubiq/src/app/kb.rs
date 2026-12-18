@@ -158,10 +158,10 @@ impl AppState {
         if !shown {
             self.set_rail_mode(RailMode::KB, cx);
         }
+        let lens = crate::state::explorer::sections::lens_key(self.workbench.rail_mode);
         self.workbench
             .explorer_sections
-            .folded
-            .remove(&crate::state::node::RootKind::Kb);
+            .unfold(lens, crate::state::node::RootKind::Kb);
         self.pending_panels
             .push(PanelEdit::Reveal(PanelKind::Explorer));
         if let Some(open) = self.projects.get_mut(&project) {

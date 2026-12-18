@@ -5607,6 +5607,7 @@ impl Coordinator {
             | Message::QueryFiles { .. }
             | Message::ReadQueryFile { .. }
             | Message::CreateQueryFile { .. }
+            | Message::CreateQueryFolder { .. }
             | Message::WriteQueryFile { .. }
             | Message::EditQueryFile { .. }
             | Message::SetQueryConnection { .. }

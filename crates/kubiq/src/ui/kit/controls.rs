@@ -108,6 +108,87 @@ pub fn loading(id: impl Into<ElementId>, label: Option<&str>) -> Div {
         })
 }
 
+/// The loader of a whole section: [`loading`] with the inset a tree row has. Use it for a section
+/// that waits for its list, so every section loads the same way.
+pub fn section_loading(id: impl Into<ElementId>, label: &str) -> Div {
+    div().px_3().py_2().child(loading(id, Some(label)))
+}
+
+/// What a root row (a connection, a bucket, a source) says about itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RootStatus {
+    /// Connecting, opening or loading its children.
+    Loading,
+    /// Connected and ready.
+    Connected,
+    /// Failed. The text is the reason.
+    Error(SharedString),
+    /// Locked until the user gives a password.
+    Locked(SharedString),
+    /// Nothing to say: not connected yet.
+    Idle,
+}
+
+/// The decorator at the right end of a root row: a small spinner while loading, a green dot when
+/// connected, a red triangle on error and a struck eye when locked. Each carries a tooltip. `Idle`
+/// draws nothing.
+pub fn root_status(id: impl Into<ElementId>, status: RootStatus) -> Option<AnyElement> {
+    let id = id.into();
+    let (mark, tip): (AnyElement, SharedString) = match status {
+        RootStatus::Idle => return None,
+        RootStatus::Loading => (
+            Icon::new(IconName::LoaderCircle)
+                .with_size(Size::XSmall)
+                .text_color(theme::accent())
+                .with_animation(
+                    id.clone(),
+                    Animation::new(Duration::from_millis(900)).repeat(),
+                    |icon, delta| {
+                        icon.transform(gpui::Transformation::rotate(gpui::percentage(delta)))
+                    },
+                )
+                .into_any_element(),
+            "Connecting\u{2026}".into(),
+        ),
+        RootStatus::Connected => (
+            div()
+                .size(px(7.))
+                .rounded_full()
+                .bg(theme::success())
+                .into_any_element(),
+            "Connected".into(),
+        ),
+        RootStatus::Error(message) => (
+            Icon::new(IconName::TriangleAlert)
+                .with_size(Size::XSmall)
+                .text_color(theme::danger())
+                .into_any_element(),
+            message,
+        ),
+        RootStatus::Locked(message) => (
+            Icon::new(IconName::EyeOff)
+                .with_size(Size::XSmall)
+                .text_color(theme::warning())
+                .into_any_element(),
+            message,
+        ),
+    };
+    Some(
+        div()
+            .id(id)
+            .size(px(16.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .child(mark)
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+            })
+            .into_any_element(),
+    )
+}
+
 /// A 7px state dot with the soft ring that makes it readable against any surface.
 ///
 /// A `Div` rather than `impl IntoElement`, because a caller that animates it — the lifecycle dot

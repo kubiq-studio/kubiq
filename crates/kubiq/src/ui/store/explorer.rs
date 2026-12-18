@@ -16,8 +16,8 @@ use crate::state::store::{StoreState, TreeNode, TreeRow};
 use crate::theme::{self, Family, Role};
 use crate::ui::empty;
 use crate::ui::kit::{
-    ContextItem, Disclosure, KubiqIcon, context_menu, elided_with, icon_button_if, panel,
-    panel_header, primary_button, tree_line, type_tag,
+    ContextItem, Disclosure, KubiqIcon, RootStatus, context_menu, elided_with, icon_button_if,
+    panel, panel_header, primary_button, root_status, section_loading, tree_line, type_tag,
 };
 
 /// The Storage section. Called by `ui::explorer::render_sections`.
@@ -53,10 +53,7 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     if !store.loaded {
         return body
             .child(header)
-            .child(crate::ui::kit::loading(
-                "store-loading",
-                Some("Loading\u{2026}"),
-            ))
+            .child(section_loading("store-loading", "Loading\u{2026}"))
             .into_any_element();
     }
     if store.conns.is_empty() {
@@ -190,15 +187,6 @@ fn line(
         }),
     );
     let meta = theme::font(Family::Content, Role::Meta);
-    if row.loading {
-        line = line.child(
-            div()
-                .flex_none()
-                .text_size(meta)
-                .text_color(theme::text_faint())
-                .child("\u{2026}"),
-        );
-    }
     if row.more {
         line = line.child(
             div()
@@ -230,18 +218,21 @@ fn line(
         if info.conn.read_only {
             line = line.child(div().flex_none().child(type_tag("Read-only")));
         }
-        if let Some(problem) = &info.problem {
-            line = line.child(
-                elided_with(
-                    ("store-problem", ix),
-                    "problem",
-                    problem.clone(),
-                    theme::warning(),
-                    theme::font(Family::Chrome, Role::Meta),
-                )
-                .flex_none(),
-            );
-        }
     }
-    line.into_any_element()
+    let is_conn = matches!(row.node, TreeNode::Conn(_));
+    let problem = match &row.node {
+        TreeNode::Conn(conn) => store
+            .connection(*conn)
+            .and_then(|info| info.problem.clone()),
+        _ => None,
+    };
+    let status = match (&row.failed, row.loading, problem) {
+        (Some(message), _, _) => RootStatus::Error(message.clone().into()),
+        (None, _, Some(problem)) => RootStatus::Error(problem.into()),
+        (None, true, None) => RootStatus::Loading,
+        (None, false, None) if is_conn && row.open => RootStatus::Connected,
+        _ => RootStatus::Idle,
+    };
+    line.children(root_status(("store-status", ix), status))
+        .into_any_element()
 }

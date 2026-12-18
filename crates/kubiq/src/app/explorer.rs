@@ -6,9 +6,11 @@ impl AppState {
     /// Which folders are open is persisted state, so a toggle is written down as well as drawn —
     /// except while a filter is typed, where what a twisty flips is the per-filter override and
     /// the answer on screen is a background walk that has to run again.
-    /// Fold or unfold one of the explorer's sections. The fold is global and written down.
+    /// Fold or unfold one of the explorer's sections. The fold belongs to the lens on screen and is
+    /// written down.
     pub fn toggle_root_fold(&mut self, root: crate::state::node::RootKind, cx: &mut Context<Self>) {
-        self.workbench.explorer_sections.toggle_fold(root);
+        let lens = crate::state::explorer::sections::lens_key(self.workbench.rail_mode);
+        self.workbench.explorer_sections.toggle_fold(lens, root);
         self.remember_interface();
         cx.notify();
     }
@@ -1475,6 +1477,9 @@ impl AppState {
             }
             FileDialog::QueryRename { path } => {
                 self.confirm_query_rename(&path, &typed, cx);
+            }
+            FileDialog::QueryNewFolder { parent } => {
+                self.confirm_query_folder(&parent, &typed, cx);
             }
             // Answered above, before the project was looked up.
             FileDialog::DiscardChanges { .. }

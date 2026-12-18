@@ -1642,24 +1642,33 @@ fn a_section_edge_moves_with_the_pointer_and_is_remembered() {
     use kubiq::state::node::RootKind;
     use kubiq::state::prefs::{self, InterfacePrefs};
 
+    const LENS: &str = "explorer";
     let shown = [RootKind::Files, RootKind::Data, RootKind::Queries];
     let mut sections = ExplorerSections::default();
     // Three headings and 300 px of free height: each open section starts at 100 px.
     let height = 300.0 + 3.0 * HEADING;
     // The Files body starts under its heading. Its edge goes to 150 px.
-    sections.drag_edge(&shown, RootKind::Files, 0.0, 0.0, height, HEADING + 150.0);
-    assert!((sections.weight(RootKind::Files) - 1.5).abs() < 1e-4);
-    assert!((sections.weight(RootKind::Data) - 0.5).abs() < 1e-4);
-    assert_eq!(sections.weight(RootKind::Queries), 1.0);
+    sections.drag_edge(
+        LENS,
+        &shown,
+        RootKind::Files,
+        0.0,
+        0.0,
+        height,
+        HEADING + 150.0,
+    );
+    assert!((sections.weight(LENS, RootKind::Files) - 1.5).abs() < 1e-4);
+    assert!((sections.weight(LENS, RootKind::Data) - 0.5).abs() < 1e-4);
+    assert_eq!(sections.weight(LENS, RootKind::Queries), 1.0);
 
     // A drag past the next section leaves it its minimum height.
-    sections.drag_edge(&shown, RootKind::Files, 0.0, 0.0, height, height);
-    assert!((sections.weight(RootKind::Data) * 100.0 - MIN_BODY).abs() < 1e-3);
+    sections.drag_edge(LENS, &shown, RootKind::Files, 0.0, 0.0, height, height);
+    assert!((sections.weight(LENS, RootKind::Data) * 100.0 - MIN_BODY).abs() < 1e-3);
 
     // A folded section between two open ones is skipped: the edge moves against the next open one.
-    sections.toggle_fold(RootKind::Data);
+    sections.toggle_fold(LENS, RootKind::Data);
     assert_eq!(
-        sections.open_below(&shown, RootKind::Files),
+        sections.open_below(LENS, &shown, RootKind::Files),
         Some(RootKind::Queries)
     );
 

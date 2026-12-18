@@ -750,6 +750,8 @@ pub enum FileDialog {
     KbRenameSource { source: KbSourceId },
     /// Renaming a query store file, seeded with its leaf name. `path` is its store path.
     QueryRename { path: String },
+    /// Naming a new query store folder inside `parent`, empty for the top level.
+    QueryNewFolder { parent: String },
     /// Deleting one entry inside a source. There is no Trash arm: the KB family has one delete,
     /// so the confirmation says what goes rather than which of two promises is being made.
     KbRemove {
