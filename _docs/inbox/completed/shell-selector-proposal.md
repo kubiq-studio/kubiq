@@ -73,7 +73,7 @@ there. This step alone already fixes the errors in
 **3. A small chevron (`v`) sits beside the "+", opening a menu of what else can be spawned here.**
 Reuse the one dropdown mechanism the window already has —
 [`crates/kubiq/src/ui/kit/menu.rs`](../../../crates/kubiq/src/ui/kit/menu.rs), the same trigger-plus-
-`deferred`-list `Picker`/`Action` pattern `file_tab_menu` uses off `open_file_tab_menu()`
+`deferred`-list `Picker`/`Action` pattern `file_tab_menu` uses off open_file_tab_menu()
 (`crates/kubiq/src/app/editor.rs`) — rather than introducing a second menu mechanism. The rows:
 
 - One row per shell **actually present** on the machine, OS-aware:
@@ -90,7 +90,7 @@ Reuse the one dropdown mechanism the window already has —
 **4. (Under discussion — see Motivation) Stop installing the console panel in `default_layout()`.**
 If this proceeds, `crates/kubiq/src/ui/dock/mod.rs:485` and its `install()` call for
 `Region::Bottom` drop out of the startup path, the menu's `Logs` row becomes the panel's only way to
-appear on a fresh arrangement, and `feat-logs.md`'s Behaviour section is edited to match. A window
+appear on a fresh arrangement, and feat-logs.md's Behaviour section is edited to match. A window
 restoring a *saved* arrangement that already has the console open is unaffected either way — this
 only changes what a brand-new window starts with.
 
@@ -125,7 +125,7 @@ were not built to be extended with a list.
 ## Next steps
 
 - Decide whether item 4 (console panel's default visibility) proceeds, and if so, land it as its own
-  change against `feat-logs.md`'s Behaviour section, separate from the selector.
+  change against feat-logs.md's Behaviour section, separate from the selector.
 - Decide `HostInfo` extension vs. a new request/response pair for the shell list.
 - Land the login-shell fix (item 1) first — it stands alone and already fixes a real defect users hit
   today, independent of whether the menu ships.

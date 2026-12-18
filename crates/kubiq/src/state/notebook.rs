@@ -23,6 +23,9 @@ pub enum Mode {
     Edit,
 }
 
+/// An agent run waiting for a yes: run id, agent, and the (cell, source) pairs it wants to run.
+pub type AgentQuestion = (NotebookRunId, String, Vec<(String, String)>);
+
 /// One notebook as this window shows it.
 pub struct Tab {
     /// `Open` has been sent.
@@ -54,7 +57,7 @@ pub struct Tab {
     /// The prompt's field, built at the first draw with a `Window`.
     pub prompt_field: Option<Entity<InputState>>,
     /// Agent runs waiting for a yes: run id, agent, (cell, source).
-    pub questions: Vec<(NotebookRunId, String, Vec<(String, String)>)>,
+    pub questions: Vec<AgentQuestion>,
     /// The last error or install log, shown in the header's banner.
     pub notice: Option<String>,
     pub conflict: bool,

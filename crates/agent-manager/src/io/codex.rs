@@ -425,14 +425,14 @@ impl CodexBridge {
                     .pointer("/rateLimitsByLimitId/codex")
                     .filter(|s| !s.is_null())
                     .or_else(|| read.get("rateLimits"));
-                if let (Some(snapshot), Ok(mut limits)) = (snapshot, self.limits.lock()) {
-                    if matches!(
+                if let (Some(snapshot), Ok(mut limits)) = (snapshot, self.limits.lock())
+                    && matches!(
                         snapshot.get("limitId").and_then(Value::as_str),
                         None | Some("codex")
-                    ) {
-                        for event in rate_limit_event(&mut limits, snapshot) {
-                            self.wire.emit(event);
-                        }
+                    )
+                {
+                    for event in rate_limit_event(&mut limits, snapshot) {
+                        self.wire.emit(event);
                     }
                 }
             }
@@ -2171,7 +2171,7 @@ fn path_name(path: &str) -> Option<String> {
 fn duration_words(ms: u64) -> String {
     match ms {
         0..=999 => format!("{ms}ms"),
-        1_000..=59_999 if ms % 1_000 == 0 => format!("{}s", ms / 1_000),
+        1_000..=59_999 if ms.is_multiple_of(1_000) => format!("{}s", ms / 1_000),
         1_000..=59_999 => format!("{:.1}s", ms as f64 / 1_000.0),
         _ => match (ms / 60_000, (ms % 60_000) / 1_000) {
             (m, 0) => format!("{m}m"),
@@ -2243,10 +2243,9 @@ fn unwrap_shell(command: &str) -> &str {
         if let Some(inner) = script
             .strip_prefix(quote)
             .and_then(|s| s.strip_suffix(quote))
+            && !inner.contains(quote)
         {
-            if !inner.contains(quote) {
-                return inner;
-            }
+            return inner;
         }
     }
     script
@@ -3289,9 +3288,7 @@ mod tests {
     /// short window keeps the week the seed read.
     #[test]
     fn a_seeded_reading_survives_a_sparse_push() {
-        let window = |pct: f64, mins: u64, at: i64| {
-            json!({"usedPercent": pct, "windowDurationMins": mins, "resetsAt": at})
-        };
+        let window = |pct: f64, mins: u64, at: i64| json!({"usedPercent": pct, "windowDurationMins": mins, "resetsAt": at});
         let mut limits = Limits::default();
         let seed = json!({"limitId": "codex", "primary": window(10.0, 300, 100),
             "secondary": window(20.0, 10_080, 200)});

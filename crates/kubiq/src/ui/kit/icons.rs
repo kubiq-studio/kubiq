@@ -200,6 +200,8 @@ pub enum KubiqIcon {
     ViewTree,
     /// long lines wrap onto further lines instead of being cut off — a line turning back under itself
     ViewWrap,
+    /// a workspace — a working copy of the repository, shown as a box holding the branch mark
+    Workspace,
 }
 
 impl IconNamed for KubiqIcon {
@@ -298,6 +300,7 @@ impl IconNamed for KubiqIcon {
             Self::ViewList => "icons/view-list.svg",
             Self::ViewTree => "icons/view-tree.svg",
             Self::ViewWrap => "icons/view-wrap.svg",
+            Self::Workspace => "icons/workspace.svg",
         })
     }
 }
@@ -397,6 +400,7 @@ pub const ALL: &[KubiqIcon] = &[
     KubiqIcon::ViewList,
     KubiqIcon::ViewTree,
     KubiqIcon::ViewWrap,
+    KubiqIcon::Workspace,
 ];
 
 /// One row's file, embedded. A macro because the arm is otherwise the same long path fifty times
@@ -506,6 +510,7 @@ pub fn bytes(path: &str) -> Option<&'static [u8]> {
         "icons/view-list.svg" => ours!("view-list"),
         "icons/view-tree.svg" => ours!("view-tree"),
         "icons/view-wrap.svg" => ours!("view-wrap"),
+        "icons/workspace.svg" => ours!("workspace"),
         _ => return None,
     })
 }

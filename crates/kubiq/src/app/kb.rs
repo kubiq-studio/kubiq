@@ -159,7 +159,8 @@ impl AppState {
             self.set_rail_mode(RailMode::KB, cx);
         }
         self.workbench
-            .folded_roots
+            .explorer_sections
+            .folded
             .remove(&crate::state::node::RootKind::Kb);
         self.pending_panels
             .push(PanelEdit::Reveal(PanelKind::Explorer));

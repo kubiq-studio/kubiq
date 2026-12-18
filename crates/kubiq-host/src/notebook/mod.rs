@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use kubiq_cells::DocEvent;
 use kubiq_notebook::doc::Change;
 use kubiq_notebook::env::Candidate;
 use kubiq_notebook::json::Json;
@@ -38,13 +39,13 @@ use kubiq_notebook::output;
 use kubiq_notebook::wire::JupyterMessage;
 use kubiq_notebook::{CellKind, CellOp, Notebook, Origin};
 use kubiq_proto::bus::{ClientId, Mailbox, Voice};
-use kubiq_proto::work::AgentId;
-use kubiq_cells::DocEvent;
 use kubiq_proto::ids::{NotebookRunId, ProjectId};
 use kubiq_proto::messages::Message;
 use kubiq_proto::notebook::{
-    EnvAction, KernelChoice, KernelSpec, KernelState, NotebookEvent, NotebookRequest, RunPolicy, RunStatus,
+    EnvAction, KernelChoice, KernelSpec, KernelState, NotebookEvent, NotebookRequest, RunPolicy,
+    RunStatus,
 };
+use kubiq_proto::work::AgentId;
 use serde_json::{Value, json};
 
 use crate::env_resolver::{self, MachineProbe};
@@ -65,12 +66,28 @@ type Key = (ProjectId, String);
 /// What an agent's tool asks. Answered on `reply` with the tool's JSON result or an error sentence.
 pub enum AgentCall {
     List,
-    Read { path: String, full: bool, cells: Option<Vec<String>> },
-    Edit { path: String, ops: Vec<CellOp> },
-    Run { path: String, cells: Vec<String> },
+    Read {
+        path: String,
+        full: bool,
+        cells: Option<Vec<String>>,
+    },
+    Edit {
+        path: String,
+        ops: Vec<CellOp>,
+    },
+    Run {
+        path: String,
+        cells: Vec<String>,
+    },
     /// Whether these runs have all ended; their cells' views when they have.
-    Runs { path: String, runs: Vec<NotebookRunId> },
-    Kernel { path: String, action: String },
+    Runs {
+        path: String,
+        runs: Vec<NotebookRunId>,
+    },
+    Kernel {
+        path: String,
+        action: String,
+    },
 }
 
 /// One thing the worker is asked to do.
@@ -108,6 +125,8 @@ pub const GATE_SESSION: &str = "Allow for this session";
 pub const GATE_DENY: &str = "Deny";
 
 /// What the worker's own threads report.
+// One message in flight per kernel start, so the size gap costs nothing.
+#[allow(clippy::large_enum_variant)]
 enum Internal {
     Started {
         key: Key,
@@ -287,6 +306,8 @@ struct Worker {
     touched: HashMap<Key, HashSet<String>>,
 }
 
+// Same reason as `Internal`: a wake is built and matched at once, never stored.
+#[allow(clippy::large_enum_variant)]
 enum Wake {
     Job(Result<Job, flume::RecvError>),
     Event(Tagged),
@@ -381,7 +402,10 @@ impl Worker {
     }
 
     fn touch(&mut self, key: &Key, cell: &str) {
-        self.touched.entry(key.clone()).or_default().insert(cell.to_string());
+        self.touched
+            .entry(key.clone())
+            .or_default()
+            .insert(cell.to_string());
     }
 
     /// Send what kernel output changed since the last flush.
@@ -408,8 +432,10 @@ impl Worker {
         }
         let nb = match std::fs::read(&abs) {
             Ok(bytes) => {
-                let text = String::from_utf8(bytes).map_err(|_| format!("Notebook not read: {rel}: not UTF-8"))?;
-                Notebook::parse(&text, seed()).map_err(|e| format!("Notebook not read: {rel}: {e}"))?
+                let text = String::from_utf8(bytes)
+                    .map_err(|_| format!("Notebook not read: {rel}: not UTF-8"))?;
+                Notebook::parse(&text, seed())
+                    .map_err(|e| format!("Notebook not read: {rel}: {e}"))?
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Notebook::new_empty(seed()),
             Err(e) => return Err(format!("Notebook not read: {rel}: {e}")),
@@ -444,7 +470,11 @@ impl Worker {
     }
 
     fn policy(&mut self, key: &Key) -> RunPolicy {
-        let fallback = self.docs.get(key).map(|d| d.default_policy).unwrap_or_default();
+        let fallback = self
+            .docs
+            .get(key)
+            .map(|d| d.default_policy)
+            .unwrap_or_default();
         let dirs = &self.dirs;
         self.policies
             .entry(key.0)
@@ -516,7 +546,9 @@ impl Worker {
                     let change = doc.nb.reload(fresh.file);
                     events.push((key.clone(), changed(doc, &change, Origin::Disk)));
                 }
-                Err(error) => tracing::debug!("a notebook changed on disk and does not parse: {error}"),
+                Err(error) => {
+                    tracing::debug!("a notebook changed on disk and does not parse: {error}")
+                }
             }
         }
         for (key, event) in events {
@@ -539,7 +571,10 @@ impl Worker {
                 let key = match self.open(project_id, &root, &path) {
                     Ok(key) => key,
                     Err(error) => {
-                        asker.send(Self::message(&(project_id, path), NotebookEvent::Failed { error }));
+                        asker.send(Self::message(
+                            &(project_id, path),
+                            NotebookEvent::Failed { error },
+                        ));
                         return;
                     }
                 };
@@ -556,7 +591,14 @@ impl Worker {
             } => {
                 let _ = reply.send(self.agent(project_id, &root, &agent, call));
             }
-            Job::Decide { project_id, root, path, run, allow, session } => {
+            Job::Decide {
+                project_id,
+                root,
+                path,
+                run,
+                allow,
+                session,
+            } => {
                 if let Ok(key) = self.open(project_id, &root, &path) {
                     self.decide(&key, run, allow, session);
                 }
@@ -571,7 +613,9 @@ impl Worker {
     }
 
     fn leave(&mut self, client: ClientId, key: &Key) {
-        let Some(doc) = self.docs.get_mut(key) else { return };
+        let Some(doc) = self.docs.get_mut(key) else {
+            return;
+        };
         if !doc.views.remove(&client) || !doc.views.is_empty() {
             return;
         }
@@ -632,18 +676,39 @@ impl Worker {
                     self.consent.insert(key.0);
                 }
                 let run_project = self.consent.contains(&key.0);
-                let Some(doc) = self.docs.get(key) else { return Ok(()) };
-                let (probe, tx, key, asker) =
-                    (self.probe.clone(), self.internal_tx.clone(), key.clone(), asker.clone());
-                let (dir, root) = (doc.abs.parent().unwrap_or(&doc.root).to_path_buf(), doc.root.clone());
+                let Some(doc) = self.docs.get(key) else {
+                    return Ok(());
+                };
+                let (probe, tx, key, asker) = (
+                    self.probe.clone(),
+                    self.internal_tx.clone(),
+                    key.clone(),
+                    asker.clone(),
+                );
+                let (dir, root) = (
+                    doc.abs.parent().unwrap_or(&doc.root).to_path_buf(),
+                    doc.root.clone(),
+                );
                 std::thread::spawn(move || {
                     let candidates = env_resolver::resolve(&probe, &dir, &root, run_project);
-                    let _ = tx.send(Internal::Resolved { key, candidates, asker });
+                    let _ = tx.send(Internal::Resolved {
+                        key,
+                        candidates,
+                        asker,
+                    });
                 });
             }
             NotebookRequest::StartKernel { choice } => self.start_kernel(key, Some(choice)),
             NotebookRequest::Execute { run, cell } => {
-                self.enqueue(key, vec![Run { run, cell, origin: Origin::Human, expected: None }]);
+                self.enqueue(
+                    key,
+                    vec![Run {
+                        run,
+                        cell,
+                        origin: Origin::Human,
+                        expected: None,
+                    }],
+                );
             }
             NotebookRequest::Interrupt => {
                 if let Some(kernel) = doc.kernel.as_mut() {
@@ -655,8 +720,16 @@ impl Worker {
                 abort_all(doc);
                 stop_kernel(doc);
                 let finished = std::mem::take(&mut doc.finished);
-                self.tell(key, NotebookEvent::Kernel { state: KernelState::Off, label: None });
-                self.docs.get_mut(key).map(|d| d.finished = finished);
+                self.tell(
+                    key,
+                    NotebookEvent::Kernel {
+                        state: KernelState::Off,
+                        label: None,
+                    },
+                );
+                if let Some(d) = self.docs.get_mut(key) {
+                    d.finished = finished;
+                }
             }
             NotebookRequest::InputReply { run, value } => {
                 let parent = doc
@@ -669,7 +742,11 @@ impl Worker {
                 }
             }
             NotebookRequest::SetPolicy { policy } => self.set_policy(key, policy),
-            NotebookRequest::DecideRun { run, allow, session } => self.decide(key, run, allow, session),
+            NotebookRequest::DecideRun {
+                run,
+                allow,
+                session,
+            } => self.decide(key, run, allow, session),
             NotebookRequest::Env { action } => self.env_action(key, asker.clone(), action),
             NotebookRequest::Bind { agent } => {
                 doc.bound = agent;
@@ -679,9 +756,16 @@ impl Worker {
                 if doc.bound.is_none() {
                     return Err("Not sent: no agent is bound to this notebook".into());
                 }
-                let source = doc.nb.cell(&cell).map(|c| c.source.clone()).unwrap_or_default();
+                let source = doc
+                    .nb
+                    .cell(&cell)
+                    .map(|c| c.source.clone())
+                    .unwrap_or_default();
                 let excerpt: String = source.lines().take(3).collect::<Vec<_>>().join(" ⏎ ");
-                self.tell_agent(key, format!("the user asks about cell {cell} (`{excerpt}`): {text}"));
+                self.tell_agent(
+                    key,
+                    format!("the user asks about cell {cell} (`{excerpt}`): {text}"),
+                );
             }
         }
         Ok(())
@@ -691,7 +775,9 @@ impl Worker {
     /// from the agent's armed dialog (`Job::Decide`). The first answer wins; a later one finds
     /// nothing pending.
     fn decide(&mut self, key: &Key, run: NotebookRunId, allow: bool, session: bool) {
-        let Some(doc) = self.docs.get_mut(key) else { return };
+        let Some(doc) = self.docs.get_mut(key) else {
+            return;
+        };
         let Some(at) = doc.pending.iter().position(|p| p.run == run) else {
             return;
         };
@@ -704,8 +790,16 @@ impl Worker {
                 changed.join(", ")
             );
             doc.pending.insert(at, pending);
-            self.tell(key, NotebookEvent::Failed { error: note.clone() });
-            self.tell_agent(key, format!("{note}. Ask again with run_cells for the new source."));
+            self.tell(
+                key,
+                NotebookEvent::Failed {
+                    error: note.clone(),
+                },
+            );
+            self.tell_agent(
+                key,
+                format!("{note}. Ask again with run_cells for the new source."),
+            );
             return;
         }
         if session && allow {
@@ -713,7 +807,13 @@ impl Worker {
         }
         self.tell(key, NotebookEvent::RunDecided { run });
         let verdict = if allow { "approved" } else { "declined" };
-        self.tell_agent(key, format!("the user {verdict} your run of cells {}", pending.cells.join(", ")));
+        self.tell_agent(
+            key,
+            format!(
+                "the user {verdict} your run of cells {}",
+                pending.cells.join(", ")
+            ),
+        );
         if allow {
             let runs = pending
                 .shown
@@ -721,7 +821,11 @@ impl Worker {
                 .enumerate()
                 .map(|(n, (cell, source))| Run {
                     // The first keeps the id the agent was given, so it can ask after it.
-                    run: if n == 0 { pending.run } else { NotebookRunId::generate() },
+                    run: if n == 0 {
+                        pending.run
+                    } else {
+                        NotebookRunId::generate()
+                    },
                     cell,
                     origin: Origin::Agent(pending.agent.clone()),
                     expected: Some(source),
@@ -734,7 +838,9 @@ impl Worker {
     }
 
     fn env_action(&mut self, key: &Key, asker: Mailbox, action: EnvAction) {
-        let Some(doc) = self.docs.get_mut(key) else { return };
+        let Some(doc) = self.docs.get_mut(key) else {
+            return;
+        };
         doc.candidates.clear();
         let root = doc.root.clone();
         let tx = self.internal_tx.clone();
@@ -742,7 +848,8 @@ impl Worker {
         let key = key.clone();
         std::thread::spawn(move || {
             let uv = env_resolver::which("uv");
-            let uv_project = root.join("pyproject.toml").is_file() && root.join("uv.lock").is_file();
+            let uv_project =
+                root.join("pyproject.toml").is_file() && root.join("uv.lock").is_file();
             let mut steps: Vec<Vec<String>> = Vec::new();
             let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
             match (&action, &uv) {
@@ -757,9 +864,12 @@ impl Worker {
                 (EnvAction::InstallIpykernel { .. }, Some(uv)) if uv_project => {
                     steps.push(s(&[uv, "add", "--dev", "ipykernel"]));
                 }
-                (EnvAction::InstallIpykernel { python: Some(python) }, _)
-                    if Path::new(python).starts_with(&root) =>
-                {
+                (
+                    EnvAction::InstallIpykernel {
+                        python: Some(python),
+                    },
+                    _,
+                ) if Path::new(python).starts_with(&root) => {
                     steps.push(s(&[python, "-m", "pip", "install", "ipykernel"]));
                 }
                 _ => {}
@@ -805,7 +915,12 @@ impl Worker {
             } {
                 probe.forget(&python);
             }
-            let _ = tx.send(Internal::EnvDone { key, asker, ok, log });
+            let _ = tx.send(Internal::EnvDone {
+                key,
+                asker,
+                ok,
+                log,
+            });
         });
     }
 
@@ -819,14 +934,19 @@ impl Worker {
         let want_default = choice.is_none();
         let generation = self.next_gen;
         self.next_gen += 1;
-        let Some(doc) = self.docs.get_mut(key) else { return };
+        let Some(doc) = self.docs.get_mut(key) else {
+            return;
+        };
         stop_kernel(doc);
         doc.generation = generation;
         doc.state = KernelState::Starting;
         self.gens.insert(generation, key.clone());
         let last = doc.spec.clone().filter(|_| choice.is_none());
         let candidates = doc.candidates.clone();
-        let (cwd, root) = (doc.abs.parent().unwrap_or(&doc.root).to_path_buf(), doc.root.clone());
+        let (cwd, root) = (
+            doc.abs.parent().unwrap_or(&doc.root).to_path_buf(),
+            doc.root.clone(),
+        );
         let (probe, tx, events, runtime, key2) = (
             self.probe.clone(),
             self.internal_tx.clone(),
@@ -835,7 +955,13 @@ impl Worker {
             key.clone(),
         );
         let label = doc.label.clone();
-        self.tell(key, NotebookEvent::Kernel { state: KernelState::Starting, label });
+        self.tell(
+            key,
+            NotebookEvent::Kernel {
+                state: KernelState::Starting,
+                label,
+            },
+        );
         std::thread::spawn(move || {
             let mut candidates = candidates;
             let picked: Result<(KernelSpec, String), String> = match (last, choice) {
@@ -845,7 +971,8 @@ impl Worker {
                     Ok((c.spec, c.label))
                 }
                 (None, None) if !run_project => Err(
-                    "No kernel: pick one, or Detect kernels to let Kubiq run the project's Python".to_string(),
+                    "No kernel: pick one, or Detect kernels to let Kubiq run the project's Python"
+                        .to_string(),
                 ),
                 (None, choice) => {
                     if candidates.is_empty() || (want_default && run_project) {
@@ -860,26 +987,49 @@ impl Worker {
                         None => candidates
                             .iter()
                             .find(|c| c.ipykernel == Some(true))
-                            .or_else(|| candidates.iter().find(|c| c.spec.language == "python" && c.python.is_none())),
+                            .or_else(|| {
+                                candidates
+                                    .iter()
+                                    .find(|c| c.spec.language == "python" && c.python.is_none())
+                            }),
                     };
                     found
                         .map(|c| (c.spec.clone(), c.label.clone()))
-                        .ok_or_else(|| "No kernel: no interpreter with ipykernel found; pick one".to_string())
+                        .ok_or_else(|| {
+                            "No kernel: no interpreter with ipykernel found; pick one".to_string()
+                        })
                 }
             };
             let (result, label) = match picked {
                 Ok((spec, label)) => (
-                    kernel::start(Launch { spec: spec.clone(), cwd, runtime_dir: runtime }, generation, events).map(|k| (k, spec)),
+                    kernel::start(
+                        Launch {
+                            spec: spec.clone(),
+                            cwd,
+                            runtime_dir: runtime,
+                        },
+                        generation,
+                        events,
+                    )
+                    .map(|k| (k, spec)),
                     label,
                 ),
                 Err(e) => (Err(e), String::new()),
             };
-            let _ = tx.send(Internal::Started { key: key2, generation, label, candidates, result });
+            let _ = tx.send(Internal::Started {
+                key: key2,
+                generation,
+                label,
+                candidates,
+                result,
+            });
         });
     }
 
     fn restart(&mut self, key: &Key, run_all: bool) {
-        let Some(doc) = self.docs.get_mut(key) else { return };
+        let Some(doc) = self.docs.get_mut(key) else {
+            return;
+        };
         abort_all(doc);
         doc.allow_session.clear();
         let cells: Vec<String> = doc
@@ -894,14 +1044,21 @@ impl Worker {
         if run_all {
             let runs = cells
                 .into_iter()
-                .map(|cell| Run { run: NotebookRunId::generate(), cell, origin: Origin::Human, expected: None })
+                .map(|cell| Run {
+                    run: NotebookRunId::generate(),
+                    cell,
+                    origin: Origin::Human,
+                    expected: None,
+                })
                 .collect();
             self.enqueue(key, runs);
         }
     }
 
     fn enqueue(&mut self, key: &Key, runs: Vec<Run>) {
-        let Some(doc) = self.docs.get_mut(key) else { return };
+        let Some(doc) = self.docs.get_mut(key) else {
+            return;
+        };
         let mut events = Vec::new();
         for run in runs {
             events.push(NotebookEvent::Running {
@@ -925,26 +1082,51 @@ impl Worker {
     /// Start the next queued run when the kernel is free.
     fn pump(&mut self, key: &Key) {
         loop {
-            let Some(doc) = self.docs.get_mut(key) else { return };
+            let Some(doc) = self.docs.get_mut(key) else {
+                return;
+            };
             if doc.current.is_some() || doc.kernel.is_none() {
                 return;
             }
-            let Some(next) = doc.queue.pop_front() else { return };
+            let Some(next) = doc.queue.pop_front() else {
+                return;
+            };
             // An approved agent run whose cell was edited since runs nothing.
             if let Some(expected) = &next.expected
-                && doc.nb.cell(&next.cell).is_none_or(|c| &c.source != expected)
+                && doc
+                    .nb
+                    .cell(&next.cell)
+                    .is_none_or(|c| &c.source != expected)
             {
                 doc.finished.insert(next.run, RunStatus::Aborted);
                 let cell = next.cell.clone();
-                self.tell(key, NotebookEvent::Done { run: next.run, cell: next.cell, count: None, status: RunStatus::Aborted });
-                self.tell_agent(key, format!("cell {cell} was not run: it changed since it was approved"));
+                self.tell(
+                    key,
+                    NotebookEvent::Done {
+                        run: next.run,
+                        cell: next.cell,
+                        count: None,
+                        status: RunStatus::Aborted,
+                    },
+                );
+                self.tell_agent(
+                    key,
+                    format!("cell {cell} was not run: it changed since it was approved"),
+                );
                 continue;
             }
             let source = match doc.nb.cell(&next.cell) {
-                Some(c) if c.kind == CellKind::Code && !c.source.trim().is_empty() => c.source.clone(),
+                Some(c) if c.kind == CellKind::Code && !c.source.trim().is_empty() => {
+                    c.source.clone()
+                }
                 _ => {
                     doc.finished.insert(next.run, RunStatus::Ok);
-                    let event = NotebookEvent::Done { run: next.run, cell: next.cell, count: None, status: RunStatus::Ok };
+                    let event = NotebookEvent::Done {
+                        run: next.run,
+                        cell: next.cell,
+                        count: None,
+                        status: RunStatus::Ok,
+                    };
                     self.tell(key, event);
                     continue;
                 }
@@ -966,13 +1148,21 @@ impl Worker {
                         input_parent: None,
                     });
                     // Every cell's stale mark may have moved.
-                    let change = Change { cells: vec![next.cell], order: false };
+                    let change = Change {
+                        cells: vec![next.cell],
+                        order: false,
+                    };
                     let event = changed(doc, &change, next.origin);
                     self.tell(key, event);
                 }
                 _ => {
                     doc.finished.insert(next.run, RunStatus::Aborted);
-                    let event = NotebookEvent::Done { run: next.run, cell: next.cell, count: None, status: RunStatus::Aborted };
+                    let event = NotebookEvent::Done {
+                        run: next.run,
+                        cell: next.cell,
+                        count: None,
+                        status: RunStatus::Aborted,
+                    };
                     self.tell(key, event);
                 }
             }
@@ -982,7 +1172,13 @@ impl Worker {
 
     fn internal(&mut self, internal: Internal) {
         match internal {
-            Internal::Started { key, generation, label, candidates, result } => {
+            Internal::Started {
+                key,
+                generation,
+                label,
+                candidates,
+                result,
+            } => {
                 let Some(doc) = self.docs.get_mut(&key) else {
                     if let Ok((kernel, _)) = result {
                         std::thread::spawn(move || kernel.shutdown());
@@ -1004,31 +1200,62 @@ impl Worker {
                         doc.state = KernelState::Idle;
                         doc.label = Some(label.clone());
                         doc.spec = Some((spec, label.clone()));
-                        self.tell(&key, NotebookEvent::Kernel { state: KernelState::Idle, label: Some(label) });
+                        self.tell(
+                            &key,
+                            NotebookEvent::Kernel {
+                                state: KernelState::Idle,
+                                label: Some(label),
+                            },
+                        );
                         self.pump(&key);
                     }
                     Err(error) => {
-                        doc.state = KernelState::Dead { code: None, tail: error.clone() };
+                        doc.state = KernelState::Dead {
+                            code: None,
+                            tail: error.clone(),
+                        };
                         abort_all(doc);
-                        self.tell(&key, NotebookEvent::Kernel { state: KernelState::Dead { code: None, tail: error }, label: None });
+                        self.tell(
+                            &key,
+                            NotebookEvent::Kernel {
+                                state: KernelState::Dead {
+                                    code: None,
+                                    tail: error,
+                                },
+                                label: None,
+                            },
+                        );
                     }
                 }
             }
-            Internal::Resolved { key, candidates, asker } => {
+            Internal::Resolved {
+                key,
+                candidates,
+                asker,
+            } => {
                 if let Some(doc) = self.docs.get_mut(&key) {
                     doc.candidates = candidates.clone();
                 }
                 asker.send(Self::message(&key, NotebookEvent::Kernels { candidates }));
             }
-            Internal::EnvDone { key, asker, ok, log } => {
+            Internal::EnvDone {
+                key,
+                asker,
+                ok,
+                log,
+            } => {
                 asker.send(Self::message(&key, NotebookEvent::EnvDone { ok, log }));
             }
         }
     }
 
     fn kernel_event(&mut self, (generation, event): Tagged) {
-        let Some(key) = self.gens.get(&generation).cloned() else { return };
-        let Some(doc) = self.docs.get_mut(&key) else { return };
+        let Some(key) = self.gens.get(&generation).cloned() else {
+            return;
+        };
+        let Some(doc) = self.docs.get_mut(&key) else {
+            return;
+        };
         if doc.generation != generation {
             return;
         }
@@ -1037,29 +1264,54 @@ impl Worker {
                 doc.kernel = None;
                 doc.allow_session.clear();
                 abort_all(doc);
-                doc.state = KernelState::Dead { code, tail: tail.clone() };
+                doc.state = KernelState::Dead {
+                    code,
+                    tail: tail.clone(),
+                };
                 self.gens.remove(&generation);
                 let label = doc.label.clone();
-                self.tell(&key, NotebookEvent::Kernel { state: KernelState::Dead { code, tail }, label });
+                self.tell(
+                    &key,
+                    NotebookEvent::Kernel {
+                        state: KernelState::Dead { code, tail },
+                        label,
+                    },
+                );
             }
             KernelEvent::Message(channel, msg) => self.kernel_message(&key, channel, msg),
         }
     }
 
     fn kernel_message(&mut self, key: &Key, channel: Channel, msg: JupyterMessage) {
-        let Some(doc) = self.docs.get_mut(key) else { return };
-        let mine = doc.current.as_ref().is_some_and(|c| c.msg_id == msg.parent_id());
+        let Some(doc) = self.docs.get_mut(key) else {
+            return;
+        };
+        let mine = doc
+            .current
+            .as_ref()
+            .is_some_and(|c| c.msg_id == msg.parent_id());
         let mut events: Vec<NotebookEvent> = Vec::new();
         let mut touched: Vec<String> = Vec::new();
         match (channel, msg.msg_type()) {
             (Channel::Iopub, "status") => {
-                let busy = msg.content.get("execution_state").and_then(Json::as_str) == Some("busy");
-                let state = if busy { KernelState::Busy } else { KernelState::Idle };
+                let busy =
+                    msg.content.get("execution_state").and_then(Json::as_str) == Some("busy");
+                let state = if busy {
+                    KernelState::Busy
+                } else {
+                    KernelState::Idle
+                };
                 if doc.state != state && !matches!(doc.state, KernelState::Dead { .. }) {
                     doc.state = state.clone();
-                    events.push(NotebookEvent::Kernel { state, label: doc.label.clone() });
+                    events.push(NotebookEvent::Kernel {
+                        state,
+                        label: doc.label.clone(),
+                    });
                 }
-                if mine && !busy && let Some(current) = doc.current.as_mut() {
+                if mine
+                    && !busy
+                    && let Some(current) = doc.current.as_mut()
+                {
                     current.idle = true;
                 }
             }
@@ -1087,8 +1339,13 @@ impl Worker {
                     touched.extend(doc.nb.update_display(&id, out));
                 }
             }
-            (Channel::Iopub, kind @ ("stream" | "display_data" | "execute_result" | "error")) if mine => {
-                if let (Some(out), Some(current)) = (output_from_message(kind, &msg.content), doc.current.as_mut()) {
+            (Channel::Iopub, kind @ ("stream" | "display_data" | "execute_result" | "error"))
+                if mine =>
+            {
+                if let (Some(out), Some(current)) = (
+                    output_from_message(kind, &msg.content),
+                    doc.current.as_mut(),
+                ) {
                     let cell = current.cell.clone();
                     if current.clear_wait {
                         current.clear_wait = false;
@@ -1098,7 +1355,11 @@ impl Worker {
                         current.status = RunStatus::Error;
                     }
                     if kind == "execute_result" {
-                        current.count = msg.content.get("execution_count").and_then(Json::as_i64).or(current.count);
+                        current.count = msg
+                            .content
+                            .get("execution_count")
+                            .and_then(Json::as_i64)
+                            .or(current.count);
                     }
                     doc.nb.push_output(&cell, out);
                     touched.push(cell);
@@ -1107,7 +1368,11 @@ impl Worker {
             (Channel::Shell, "execute_reply") if mine => {
                 if let Some(current) = doc.current.as_mut() {
                     current.replied = true;
-                    current.count = msg.content.get("execution_count").and_then(Json::as_i64).or(current.count);
+                    current.count = msg
+                        .content
+                        .get("execution_count")
+                        .and_then(Json::as_i64)
+                        .or(current.count);
                     match msg.content.get("status").and_then(Json::as_str) {
                         Some("error") => current.status = RunStatus::Error,
                         Some("aborted") => current.status = RunStatus::Aborted,
@@ -1121,7 +1386,12 @@ impl Worker {
                     events.push(NotebookEvent::InputRequest {
                         run: current.run,
                         cell: current.cell.clone(),
-                        prompt: msg.content.get("prompt").and_then(Json::as_str).unwrap_or("").to_string(),
+                        prompt: msg
+                            .content
+                            .get("prompt")
+                            .and_then(Json::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                         password: msg.content.get("password") == Some(&Json::Bool(true)),
                     });
                 }
@@ -1144,10 +1414,23 @@ impl Worker {
                 // The kernel aborts what was queued behind an error (`stop_on_error`); say so.
                 for run in doc.queue.drain(..) {
                     doc.finished.insert(run.run, RunStatus::Aborted);
-                    events.push(NotebookEvent::Done { run: run.run, cell: run.cell, count: None, status: RunStatus::Aborted });
+                    events.push(NotebookEvent::Done {
+                        run: run.run,
+                        cell: run.cell,
+                        count: None,
+                        status: RunStatus::Aborted,
+                    });
                 }
             }
-            events.insert(0, NotebookEvent::Done { run: current.run, cell: current.cell, count: current.count, status: current.status });
+            events.insert(
+                0,
+                NotebookEvent::Done {
+                    run: current.run,
+                    cell: current.cell,
+                    count: current.count,
+                    status: current.status,
+                },
+            );
         }
         for cell in touched {
             self.touch(key, &cell);
@@ -1168,7 +1451,13 @@ impl Worker {
 
     // ── agents ──────────────────────────────────────────────────────────────────────────────
 
-    fn agent(&mut self, project_id: ProjectId, root: &Path, agent: &str, call: AgentCall) -> Result<Value, String> {
+    fn agent(
+        &mut self,
+        project_id: ProjectId,
+        root: &Path,
+        agent: &str,
+        call: AgentCall,
+    ) -> Result<Value, String> {
         let path = match &call {
             AgentCall::List => return Ok(self.list(project_id, root)),
             AgentCall::Read { path, .. }
@@ -1191,10 +1480,13 @@ impl Worker {
             AgentCall::Edit { ops, .. } => {
                 let doc = self.docs.get_mut(&key).ok_or("Notebook not open")?;
                 // A cell waiting for a person's yes keeps the source the question shows.
-                let waiting: Vec<&String> = doc.pending.iter().flat_map(|p| p.cells.iter()).collect();
+                let waiting: Vec<&String> =
+                    doc.pending.iter().flat_map(|p| p.cells.iter()).collect();
                 for op in &ops {
                     let target = match op {
-                        CellOp::Source { id, .. } | CellOp::Kind { id, .. } | CellOp::Delete { id } => Some(id),
+                        CellOp::Source { id, .. }
+                        | CellOp::Kind { id, .. }
+                        | CellOp::Delete { id } => Some(id),
                         _ => None,
                     };
                     if let Some(id) = target
@@ -1209,7 +1501,9 @@ impl Worker {
                 let order = doc.nb.order();
                 let event = changed(doc, &change, origin);
                 self.tell(&key, event);
-                Ok(json!({"ok": true, "cells": order, "note": "Edited the live notebook; the user saves it."}))
+                Ok(
+                    json!({"ok": true, "cells": order, "note": "Edited the live notebook; the user saves it."}),
+                )
             }
             AgentCall::Run { cells, .. } => {
                 let policy = self.policy(&key);
@@ -1221,11 +1515,18 @@ impl Worker {
                 }
                 let allowed = policy == RunPolicy::Allow || doc.allow_session.contains(agent);
                 match policy {
-                    RunPolicy::Deny => Err("Run refused: this notebook's agent policy is deny".into()),
+                    RunPolicy::Deny => {
+                        Err("Run refused: this notebook's agent policy is deny".into())
+                    }
                     _ if allowed => {
                         let runs: Vec<Run> = cells
                             .into_iter()
-                            .map(|cell| Run { run: NotebookRunId::generate(), cell, origin: origin.clone(), expected: None })
+                            .map(|cell| Run {
+                                run: NotebookRunId::generate(),
+                                cell,
+                                origin: origin.clone(),
+                                expected: None,
+                            })
                             .collect();
                         let ids: Vec<String> = runs.iter().map(|r| r.run.to_string()).collect();
                         self.enqueue(&key, runs);
@@ -1235,9 +1536,22 @@ impl Worker {
                         let run = NotebookRunId::generate();
                         let shown = cells
                             .iter()
-                            .map(|id| (id.clone(), doc.nb.cell(id).map(|c| c.source.clone()).unwrap_or_default()))
+                            .map(|id| {
+                                (
+                                    id.clone(),
+                                    doc.nb
+                                        .cell(id)
+                                        .map(|c| c.source.clone())
+                                        .unwrap_or_default(),
+                                )
+                            })
                             .collect();
-                        let pending = Pending { run, agent: agent.to_string(), cells, shown };
+                        let pending = Pending {
+                            run,
+                            agent: agent.to_string(),
+                            cells,
+                            shown,
+                        };
                         let question = run_question(&pending);
                         let gate = gate_question(&pending);
                         doc.pending.push(pending);
@@ -1360,7 +1674,11 @@ fn changed(doc: &Doc, change: &Change, origin: Origin) -> NotebookEvent {
     NotebookEvent::Changed {
         rev: doc.nb.rev,
         order: doc.nb.order(),
-        cells: change.cells.iter().filter_map(|id| doc.nb.view(id)).collect(),
+        cells: change
+            .cells
+            .iter()
+            .filter_map(|id| doc.nb.view(id))
+            .collect(),
         stale: doc
             .nb
             .file
@@ -1381,7 +1699,12 @@ fn gate_question(p: &Pending) -> kubiq_proto::ask::AskQuestion {
     use kubiq_proto::ask::{AskOption, AskQuestion};
     let mut listed = String::new();
     for id in &p.cells {
-        let source = p.shown.iter().find(|(c, _)| c == id).map(|(_, s)| s.clone()).unwrap_or_default();
+        let source = p
+            .shown
+            .iter()
+            .find(|(c, _)| c == id)
+            .map(|(_, s)| s.clone())
+            .unwrap_or_default();
         listed.push_str(&format!("\n\ncell {id}:\n{}", output::trim(&source, 20, 5)));
     }
     let option = |label: &str, description: &str| AskOption {
@@ -1390,11 +1713,17 @@ fn gate_question(p: &Pending) -> kubiq_proto::ask::AskQuestion {
         preview: None,
     };
     AskQuestion {
-        question: format!("Run {} notebook cell(s) for the agent?{listed}", p.cells.len()),
+        question: format!(
+            "Run {} notebook cell(s) for the agent?{listed}",
+            p.cells.len()
+        ),
         header: "Run cells".into(),
         options: vec![
             option(GATE_ALLOW, "Run these cells now, on the notebook's kernel."),
-            option(GATE_SESSION, "Run these and let this agent run cells here until the kernel restarts."),
+            option(
+                GATE_SESSION,
+                "Run these and let this agent run cells here until the kernel restarts.",
+            ),
             option(GATE_DENY, "Do not run them."),
         ],
         multi_select: false,
@@ -1408,7 +1737,16 @@ fn run_question(p: &Pending) -> NotebookEvent {
         cells: p
             .cells
             .iter()
-            .map(|id| (id.clone(), p.shown.iter().find(|(c, _)| c == id).map(|(_, s)| s.clone()).unwrap_or_default()))
+            .map(|id| {
+                (
+                    id.clone(),
+                    p.shown
+                        .iter()
+                        .find(|(c, _)| c == id)
+                        .map(|(_, s)| s.clone())
+                        .unwrap_or_default(),
+                )
+            })
             .collect(),
     }
 }
@@ -1428,7 +1766,11 @@ fn read(doc: &Doc, full: bool, only: Option<&[String]>) -> Value {
             view.id,
             view.kind_label(),
             if view.stale { " · stale" } else { "" },
-            if view.kind == CellKind::Code { "python" } else { "" },
+            if view.kind == CellKind::Code {
+                "python"
+            } else {
+                ""
+            },
             view.source
         ));
         for out in &view.outputs {

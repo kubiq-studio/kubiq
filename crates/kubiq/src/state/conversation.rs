@@ -1772,6 +1772,8 @@ pub struct TranscriptScroll {
     /// messages are finished. A move is a message completing, and re-measures that transcript's
     /// rows once. Per transcript, so a slot switching between two chats is not a completion.
     completed: RefCell<HashMap<TranscriptKey, u64>>,
+    /// The slot's find bar (⌘F): its field, its hits and the current one.
+    pub find: RefCell<super::transcript_find::TranscriptFind>,
 }
 
 /// One agent body's markdown state, and the text last handed to it.
@@ -1782,6 +1784,8 @@ struct Body {
     used: u64,
     /// Redraws the window when a parse commits, so the frame that re-measures the row comes.
     _redraw: Subscription,
+    /// What the find highlights were last set from — see [`TranscriptScroll::mark_body`].
+    marked: Option<u64>,
 }
 
 /// What a provisional measurement's signature is stored under: a row measured while its body's
@@ -1812,6 +1816,7 @@ impl Default for TranscriptScroll {
             bodies: RefCell::default(),
             frame: Cell::default(),
             completed: RefCell::default(),
+            find: RefCell::default(),
         }
     }
 }
@@ -2040,9 +2045,55 @@ impl TranscriptScroll {
                 text: text.clone(),
                 used: frame,
                 _redraw: redraw,
+                marked: None,
             },
         );
         state
+    }
+
+    /// Paint the find bar's hits on the body of row `key`: `marks` are source ranges, each with
+    /// whether it is the current hit. Set only when the marks or the body's parse moved, because a
+    /// highlight change redraws the window and the redraw calls this again.
+    pub fn mark_body<T: 'static>(
+        &self,
+        key: u64,
+        marks: &[(std::ops::Range<usize>, bool)],
+        (fill, current_fill): (gpui::Rgba, gpui::Rgba),
+        cx: &mut Context<T>,
+    ) {
+        let mut bodies = self.bodies.borrow_mut();
+        let Some(body) = bodies.get_mut(&key) else {
+            return;
+        };
+        let rendered = body.state.read(cx).rendered_text();
+        let stamp = {
+            use std::hash::{Hash as _, Hasher as _};
+            let mut hasher = std::hash::DefaultHasher::new();
+            marks.hash(&mut hasher);
+            rendered.source().len().hash(&mut hasher);
+            hasher.finish()
+        };
+        if body.marked == Some(stamp) {
+            return;
+        }
+        body.marked = Some(stamp);
+        if marks.is_empty() {
+            body.state
+                .update(cx, |state, cx| state.clear_range_highlights(cx));
+            return;
+        }
+        let highlights: Vec<gpui_component::text::RangeHighlight> = marks
+            .iter()
+            .filter_map(|(range, current)| {
+                let range = rendered.range_for_source(range.clone())?;
+                let fill = if *current { current_fill } else { fill };
+                Some(gpui_component::text::RangeHighlight::new(range, fill))
+            })
+            .collect();
+        body.state.update(cx, |state, cx| {
+            // A range the parse has not reached yet is rejected, and the next parse sets it again.
+            let _ = state.set_range_highlights(highlights, cx);
+        });
     }
 
     /// Whether the row's body has text its markdown has not finished parsing — so a height

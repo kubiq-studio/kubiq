@@ -199,9 +199,11 @@ impl AppState {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(BRANCH_DEBOUNCE).await;
                 let _ = this.update(cx, |this, cx| {
-                    let current = this.workbench.clone_project.as_ref().is_some_and(|clone| {
-                        clone.url == url && clone.mode == CloneMode::Url
-                    });
+                    let current = this
+                        .workbench
+                        .clone_project
+                        .as_ref()
+                        .is_some_and(|clone| clone.url == url && clone.mode == CloneMode::Url);
                     if current {
                         this.ask_clone_branches(cx);
                     }

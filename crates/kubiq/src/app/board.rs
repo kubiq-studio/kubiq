@@ -11,10 +11,10 @@ use kubiq_proto::work::{Attachment, Complexity, Kind, Label, Level};
 impl AppState {
     /// Put the tasks view on another board (`T-360`).
     pub fn select_board(&mut self, board: kubiq_proto::work::BoardId, cx: &mut Context<Self>) {
-        if let Some(state) = self.board_mut(cx) {
-            if state.boards.active != board {
-                state.switch_board(board);
-            }
+        if let Some(state) = self.board_mut(cx)
+            && state.boards.active != board
+        {
+            state.switch_board(board);
         }
         self.form_filled = None;
         cx.notify();

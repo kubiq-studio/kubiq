@@ -159,8 +159,9 @@ mod tests {
             labels(DbKind::Postgres),
             ["Activity", "Roles", "Tablespaces", "Settings"]
         );
-        assert_eq!(labels(DbKind::MsSql), ["Logins and users"]);
-        assert_eq!(pages(DbKind::MsSql)[0].1, AdminPage::Roles);
+        assert_eq!(labels(DbKind::MsSql), ["Activity", "Logins and users"]);
+        assert_eq!(pages(DbKind::MsSql)[0].1, AdminPage::Activity);
+        assert_eq!(pages(DbKind::MsSql)[1].1, AdminPage::Roles);
         assert!(pages(DbKind::Sqlite).is_empty());
     }
 }

@@ -38,7 +38,8 @@ use crate::theme::{self, Family, Role};
 use crate::ui::kit::blocks::{self, Board, Fence, Look, Word};
 use crate::ui::kit::canvas::Link;
 use crate::ui::kit::{
-    choice_pill, elided, ghost_button, mono, primary_button, state_chip, stepper, toggle_pill,
+    StripItem, ToolStrip, choice_pill, elided, ghost_button, mono, primary_button, state_chip,
+    stepper, toggle_pill,
 };
 use crate::ui::mission::panel::nothing;
 use crate::ui::work::work_state_colour;
@@ -115,21 +116,82 @@ fn toolbar(
     view: &MissionView,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let filters: Vec<AnyElement> = work
+    let filters: Vec<StripItem> = work
         .work_state_counts(task_id)
         .into_iter()
         .filter(|(_, n)| *n > 0)
         .map(|(state, n)| {
             let on = view.state_filter == Some(state);
-            choice_pill(
-                eid2("wbs-filter", task_id, state.label()),
-                format!("{n} {}", state.label()),
-                on,
-                cx.listener(move |this, _, _, cx| this.toggle_mission_state_filter(state, cx)),
+            StripItem::element(
+                format!("wbs-filter-{}", state.label()),
+                80.,
+                choice_pill(
+                    eid2("wbs-filter", task_id, state.label()),
+                    format!("{n} {}", state.label()),
+                    on,
+                    cx.listener(move |this, _, _, cx| this.toggle_mission_state_filter(state, cx)),
+                ),
             )
-            .into_any_element()
         })
         .collect();
+
+    // Two `kit::ToolStrip`s: the view controls at the left, the state filters and the zoom at
+    // the right. A narrow panel moves what does not fit into each strip's More panel.
+    let shape = ToolStrip::new("wbs-shape")
+        .gap(6.)
+        .item(StripItem::element(
+            "wbs-shape-graph",
+            60.,
+            choice_pill(
+                "wbs-shape-graph",
+                "Graph",
+                !view.wbs_table,
+                cx.listener(|this, _, _, cx| this.toggle_mission_wbs_table(false, cx)),
+            ),
+        ))
+        .item(StripItem::element(
+            "wbs-shape-table",
+            60.,
+            choice_pill(
+                "wbs-shape-table",
+                "Table",
+                view.wbs_table,
+                cx.listener(|this, _, _, cx| this.toggle_mission_wbs_table(true, cx)),
+            ),
+        ))
+        // The chain that decides how many rounds the mission takes. Off by default: it is a
+        // reading of the graph, not a property of it.
+        .item(StripItem::element(
+            "wbs-critical",
+            130.,
+            toggle_pill(
+                "wbs-critical",
+                format!("critical path \u{00b7} {}", arranged.critical.len()),
+                theme::accent(),
+                view.wbs_critical,
+                cx.listener(|this, _, _, cx| this.toggle_mission_critical_path(cx)),
+            ),
+        ));
+    let mut right = ToolStrip::new("wbs-filters").end().gap(6.).items(filters);
+    if !view.wbs_table {
+        right = right.item(
+            StripItem::element(
+                "wbs-zoom",
+                122.,
+                stepper(
+                    "wbs-zoom",
+                    format!("{}%", (view.zoom * 100.0).round() as i32),
+                    cx.listener(|this, _, _, cx| {
+                        this.zoom_mission_wbs(-crate::state::teams::ZOOM_STEP, cx)
+                    }),
+                    cx.listener(|this, _, _, cx| {
+                        this.zoom_mission_wbs(crate::state::teams::ZOOM_STEP, cx)
+                    }),
+                ),
+            )
+            .inline("Zoom"),
+        );
+    }
 
     div()
         .h(px(34.))
@@ -140,41 +202,9 @@ fn toolbar(
         .gap_1p5()
         .border_b_1()
         .border_color(theme::border())
-        .child(choice_pill(
-            "wbs-shape-graph",
-            "Graph",
-            !view.wbs_table,
-            cx.listener(|this, _, _, cx| this.toggle_mission_wbs_table(false, cx)),
-        ))
-        .child(choice_pill(
-            "wbs-shape-table",
-            "Table",
-            view.wbs_table,
-            cx.listener(|this, _, _, cx| this.toggle_mission_wbs_table(true, cx)),
-        ))
-        // The chain that decides how many rounds the mission takes. Off by default: it is a
-        // reading of the graph, not a property of it.
-        .child(toggle_pill(
-            "wbs-critical",
-            format!("critical path \u{00b7} {}", arranged.critical.len()),
-            theme::accent(),
-            view.wbs_critical,
-            cx.listener(|this, _, _, cx| this.toggle_mission_critical_path(cx)),
-        ))
+        .child(shape)
         .child(div().flex_1().min_w(px(0.)))
-        .children(filters)
-        .when(!view.wbs_table, |row| {
-            row.child(stepper(
-                "wbs-zoom",
-                format!("{}%", (view.zoom * 100.0).round() as i32),
-                cx.listener(|this, _, _, cx| {
-                    this.zoom_mission_wbs(-crate::state::teams::ZOOM_STEP, cx)
-                }),
-                cx.listener(|this, _, _, cx| {
-                    this.zoom_mission_wbs(crate::state::teams::ZOOM_STEP, cx)
-                }),
-            ))
-        })
+        .child(right)
         .into_any_element()
 }
 
@@ -182,6 +212,7 @@ fn toolbar(
 
 /// The layered graph on the Teams canvas: a fence per level, a block per task, a curve per
 /// prerequisite.
+#[allow(clippy::too_many_arguments)] // The arguments are independent inputs of one draw.
 fn graph(
     work: &WorkProjection,
     tasks: &[&TaskRecord],
@@ -297,6 +328,7 @@ fn graph(
 }
 
 /// One task as a block: the key, the title, its work state and what it is still waiting on.
+#[allow(clippy::too_many_arguments)] // The arguments are independent inputs of one draw.
 fn node(
     work: &WorkProjection,
     task: &TaskRecord,

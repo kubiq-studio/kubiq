@@ -61,15 +61,15 @@ SIGINT.
 ## 2. Mouse text selection
 
 **The infrastructure exists but is not wired.** `vendor/gpui-terminal/src/mouse.rs` provides:
-- `pixel_to_cell()` — converts pixel coordinates to grid cell coordinates
+- pixel_to_cell() — converts pixel coordinates to grid cell coordinates
 - `Selection` / `SelectionType` — Simple, Word (double-click), Line (triple-click) selection types
-- `selection_type_from_clicks()` — maps click count to selection type
-- `mouse_button_report()` — SGR (1006) mouse reporting for harnesses that request it
-- `scroll_report()` — scroll wheel in mouse mode, arrow-key translation in alternate screen
+- selection_type_from_clicks() — maps click count to selection type
+- mouse_button_report() — SGR (1006) mouse reporting for harnesses that request it
+- scroll_report() — scroll wheel in mouse mode, arrow-key translation in alternate screen
 
 The view's mouse handlers (`view.rs:734-778`) are placeholders with `// TODO` comments. Alacritty's
-`Term` holds an `Option<Selection>` and exposes `selection_to_string()`, `selection_new()`,
-`selection_update()`, and `selection_clear()`.
+`Term` holds an `Option<Selection>` and exposes selection_to_string(), selection_new(),
+selection_update(), and selection_clear().
 
 ### What mouse selection enables
 
@@ -90,7 +90,7 @@ events must go to the harness, not create a text selection. The resolution:
 - **When mouse reporting is OFF** (normal mode): mouse events create/update text selection.
   `on_mouse_down` starts or extends a selection. `on_mouse_move` updates the endpoint. `on_mouse_up`
   finalises the selection and copies it to the clipboard.
-- **When mouse reporting is ON**: mouse events go to the harness via `mouse_button_report()`. No
+- **When mouse reporting is ON**: mouse events go to the harness via mouse_button_report(). No
   selection is created. The harness owns the mouse.
 - **Scroll wheel**: in alternate screen (vim, less, etc.), sends scroll to harness. In normal screen,
   scrolls the pane's scrollback buffer. This matches every terminal emulator's behaviour.
@@ -331,7 +331,7 @@ bitmap alacritty already maintains).
 **Layer 2: Hit-testing on hover and click.** The mouse handlers in `view.rs` — which are currently
 placeholders — need to:
 
-1. On `on_mouse_move`: convert pixel position to cell coordinates via `pixel_to_cell()`, look up
+1. On `on_mouse_move`: convert pixel position to cell coordinates via pixel_to_cell(), look up
    the hit-test map, and change the cursor to a pointer when over a link. GPUI supports
    `window.set_cursor_style(CursorStyle::PointingHand)`.
 2. On `on_mouse_down` (left click): look up the cell in the hit-test map. If it carries a URI,
@@ -344,7 +344,7 @@ mapping a row/column range to a URI.
 **Layer 3: OSC 52 integration (optional, later).** Some terminals let the user copy a link's URL
 to the clipboard on Cmd+C when hovering over it. This is a natural extension of the clipboard
 proposal's copy logic — the key handler checks whether the cursor is over a link before falling
-through to `selection_to_string()`.
+through to selection_to_string().
 
 ### The regex pattern
 

@@ -25,8 +25,8 @@ use crate::theme::{self, Family, Role};
 use crate::ui::eid;
 use crate::ui::empty::empty_panel;
 use crate::ui::kit::{
-    KubiqIcon, banner, check_box, filter_bar, ghost_button, icon_button, icon_button_if, mono,
-    panel, primary_button, row_height, row_indent, twisty,
+    KubiqIcon, StripItem, ToolStrip, banner, check_box, filter_bar, ghost_button, icon_button,
+    mono, panel, primary_button, row_height, row_indent, twisty,
 };
 
 /// A mark's icon and colour.
@@ -295,62 +295,85 @@ fn toolbar(tests: &ProjectTests, cx: &mut Context<AppState>) -> AnyElement {
         .gap_0p5()
         .border_b_1()
         .border_color(theme::border())
-        .child(icon_button_if(
-            "tests-run-all",
-            IconName::Play,
-            "Run all tests",
-            has_suites,
-            cx.listener(|this, _, _, cx| {
-                this.tests_run(None, RunTarget::Selector(Selector::All), cx)
-            }),
-        ))
-        .child(icon_button_if(
-            "tests-rerun-failed",
-            IconName::RotateCw,
-            "Rerun failed tests",
-            failed,
-            cx.listener(|this, _, _, cx| this.tests_run(None, RunTarget::Failed, cx)),
-        ))
-        .child(icon_button_if(
-            "tests-run-ticked",
-            IconName::Check,
-            "Run the ticked tests",
-            ticked,
-            cx.listener(|this, _, _, cx| this.tests_run_checked(cx)),
-        ))
-        .child(icon_button_if(
-            "tests-cancel",
-            KubiqIcon::ActionStop,
-            "Cancel the runs",
-            active,
-            cx.listener(|this, _, _, cx| this.tests_cancel(cx)),
-        ))
-        .child(div().flex_1())
-        .child(icon_button(
-            "tests-refresh",
-            IconName::RefreshCw,
-            "Discover the tests again",
-            false,
-            cx.listener(|this, _, _, cx| {
-                if let Some(project) = this.project(cx) {
-                    this.tests_send(
-                        project,
-                        kubiq_proto::tests::TestsRequest::List {
-                            suite: None,
-                            node: None,
-                            discover: true,
-                        },
-                    );
-                }
-            }),
-        ))
-        .child(icon_button(
-            "tests-discovery",
-            IconName::Bot,
-            "Discover with an agent",
-            false,
-            cx.listener(|this, _, _, cx| this.open_discovery_form(None, cx)),
-        ))
+        // Two `kit::ToolStrip`s: the run controls at the left, discovery at the right. A narrow
+        // side panel moves what does not fit into each strip's More panel.
+        .child(
+            ToolStrip::new("tests-run")
+                .gap(2.)
+                .item(
+                    StripItem::button(
+                        "tests-run-all",
+                        IconName::Play,
+                        "Run all tests",
+                        false,
+                        cx.listener(|this, _, _, cx| {
+                            this.tests_run(None, RunTarget::Selector(Selector::All), cx)
+                        }),
+                    )
+                    .enabled(has_suites),
+                )
+                .item(
+                    StripItem::button(
+                        "tests-rerun-failed",
+                        IconName::RotateCw,
+                        "Rerun failed tests",
+                        false,
+                        cx.listener(|this, _, _, cx| this.tests_run(None, RunTarget::Failed, cx)),
+                    )
+                    .enabled(failed),
+                )
+                .item(
+                    StripItem::button(
+                        "tests-run-ticked",
+                        IconName::Check,
+                        "Run the ticked tests",
+                        false,
+                        cx.listener(|this, _, _, cx| this.tests_run_checked(cx)),
+                    )
+                    .enabled(ticked),
+                )
+                .item(
+                    StripItem::button(
+                        "tests-cancel",
+                        KubiqIcon::ActionStop,
+                        "Cancel the runs",
+                        false,
+                        cx.listener(|this, _, _, cx| this.tests_cancel(cx)),
+                    )
+                    .enabled(active),
+                ),
+        )
+        .child(div().flex_1().min_w(px(0.)))
+        .child(
+            ToolStrip::new("tests-discover")
+                .end()
+                .gap(2.)
+                .item(StripItem::button(
+                    "tests-refresh",
+                    IconName::RefreshCw,
+                    "Discover the tests again",
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(project) = this.project(cx) {
+                            this.tests_send(
+                                project,
+                                kubiq_proto::tests::TestsRequest::List {
+                                    suite: None,
+                                    node: None,
+                                    discover: true,
+                                },
+                            );
+                        }
+                    }),
+                ))
+                .item(StripItem::button(
+                    "tests-discovery",
+                    IconName::Bot,
+                    "Discover with an agent",
+                    false,
+                    cx.listener(|this, _, _, cx| this.open_discovery_form(None, cx)),
+                )),
+        )
         .into_any_element()
 }
 
@@ -696,6 +719,7 @@ impl AppState {
 }
 
 #[cfg(test)]
+#[allow(clippy::module_inception)] // The file is `tests.rs`; the inner module keeps the test paths stable.
 mod tests {
     use super::frame_target;
 

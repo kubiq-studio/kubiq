@@ -20,6 +20,9 @@ use super::{Registry, SlotId, Slotted};
 use crate::app::AppState;
 pub use crate::state::settings::RemoteTab;
 
+/// A block's drill-in editor: `Some` while one is open.
+pub type DetailFn = fn(&SectionCtx<'_>, &Window, &mut Context<AppState>) -> Option<AnyElement>;
+
 /// One block of the Remote section.
 pub struct RemoteBlockSpec {
     pub id: SlotId,
@@ -33,7 +36,7 @@ pub struct RemoteBlockSpec {
     pub render: fn(&SectionCtx<'_>, &Window, &mut Context<AppState>) -> AnyElement,
     /// The block's drill-in editor, while one is open (`ui::kit::detail_page`): `Some` replaces
     /// the whole tab — the strip, the other blocks — with it. `None` for a block with no editor.
-    pub detail: Option<fn(&SectionCtx<'_>, &Window, &mut Context<AppState>) -> Option<AnyElement>>,
+    pub detail: Option<DetailFn>,
 }
 
 impl Slotted for RemoteBlockSpec {

@@ -13,13 +13,15 @@ use gpui_component::{Icon, IconName, Sizable as _, Size};
 use kubiq_proto::notifications::{KubiqLink, Level};
 
 use crate::app::{AppState, NavBack, NavForward};
+use crate::ext::ids;
 use crate::state::MenuId;
 use crate::state::ui_id::{self, UiId};
 use crate::theme;
 use crate::ui::ident::Identified as _;
-use crate::ui::kit::{KubiqIcon, badge, field, icon_button, mono, pulse_animation};
-use crate::ui::navigator;
-use crate::ui::project_menu;
+use crate::ui::kit::{
+    KubiqIcon, StripItem, StripRow, ToolStrip, badge, field, icon_button, mono, pulse_animation,
+};
+use crate::ui::{menus, navigator, project_menu};
 
 /// The instant-help button's tooltip: what the mode is, how to use it and how to leave it.
 pub const INSTANT_HELP_TIP: &str = "Click for instant help — then point at any control to see \
@@ -84,18 +86,6 @@ pub fn live_dot(id: &'static str) -> impl IntoElement {
 }
 
 pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> impl IntoElement {
-    // The three switches report the dock's own regions rather than a flag beside it: a region the
-    // user collapsed by dragging its last panel out has to read as closed here too.
-    let (left, bottom, right) = app.regions_open(cx);
-    // A pane runs in a project's folder, so with none open there is nothing a new one could be
-    // started in and the action is not offered.
-    let has_project = app.project(cx).is_some();
-    // A temporary project (dropped in from outside the catalogue) offers "keep" rather than
-    // settings — there is nothing to rename or recolour yet, only a decision to make it real.
-    let temporary = app
-        .project_snapshot(cx)
-        .is_some_and(|snapshot| snapshot.record.temporary);
-
     div()
         .h(px(theme::titlebar_height()))
         .pr_1()
@@ -121,417 +111,455 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                 .children(project_menu::window_badge(app, cx))
                 .child(project_menu::render(app, window, cx)),
         )
-        .when(has_project, |this| {
-            let (icon, label) = if temporary {
-                (IconName::Plus, "Keep this project")
-            } else {
-                (IconName::EllipsisVertical, "Project settings")
-            };
-            this.child(icon_button(
-                "project-settings",
-                icon,
-                label,
-                app.workbench.project_settings.is_some(),
-                cx.listener(|this, _, _, cx| this.open_edit_project(cx)),
-            ))
-        })
-        .children(repo_link(app, cx))
-        // The project's runnable tools, beside its settings and its web link because that is
-        // what they are: a property of the project rather than of a terminal. The triangle runs
-        // the first tool the project offers; the chevron says what else there is. Both need a
-        // folder to run in, the same reason the new-pane control does.
-        .when(has_project, |this| {
-            let first = app
-                .workbench
-                .run_tool_rows()
-                .first()
-                .map(|&at| app.workbench.tools[at].tool.name.clone());
-            let tip: gpui::SharedString = match &first {
-                Some(name) => format!("Run {name}").into(),
-                None => "No tools for this project".into(),
-            };
-            this.child(
-                split_pair()
-                    .child(icon_button(
-                        "run-tool",
-                        IconName::Play,
-                        tip.clone(),
-                        false,
-                        cx.listener(|this, _, _, cx| this.run_first_tool(cx)),
-                    ))
-                    .child(split_chevron(
-                        "run-tool-menu",
-                        None,
-                        app.workbench.open_menu == Some(MenuId::RunTool),
-                        "Run a tool",
-                        cx.listener(|this, event: &ClickEvent, window, cx| {
-                            let at = (f32::from(event.position().x), f32::from(event.position().y));
-                            this.open_run_tool_menu(at, window, cx);
-                        }),
-                    )),
-            )
-        })
-        .child(rule())
-        // Add a project and its chevron, one split button: the chevron offers the same three ways
-        // in the project picker's foot does — add, clone, remote — reached without opening the
-        // picker first.
-        .child(
-            split_pair()
-                .child(
-                    icon_button(
-                        "new-project",
-                        IconName::Plus,
-                        "Add a project",
-                        false,
-                        cx.listener(|this, _, _, cx| this.choose_folder(None, cx)),
-                    )
-                    .h_full()
-                    .ui_id(ui_id::TITLEBAR_NEW_PROJECT),
-                )
-                .child(split_chevron(
-                    "new-project-menu",
-                    Some(ui_id::TITLEBAR_NEW_PROJECT_MENU),
-                    app.workbench.open_menu == Some(MenuId::NewProject),
-                    "Open a project",
-                    cx.listener(|this, event: &ClickEvent, _, cx| {
-                        let at = (f32::from(event.position().x), f32::from(event.position().y));
-                        this.open_new_project_menu(at, cx);
-                    }),
-                )),
-        )
-        // Remote hosts: connect, and the chevron for the host manager and a second edition's
-        // remote targets. Experimental, like every way in to a remote.
-        .children(app.drone_modes_reachable().then(|| {
-            div()
-                .h_full()
-                .flex()
-                .flex_none()
-                .items_center()
-                .child(rule())
-                .child(
-                    split_pair()
-                        .child(
-                            div()
-                                .relative()
-                                .h_full()
-                                .flex_none()
-                                .child(
-                                    icon_button(
-                                        "remote-connect",
-                                        KubiqIcon::HostRemote,
-                                        "Connect to a remote host",
-                                        false,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.open_remote_connect(window, cx)
-                                        }),
-                                    )
-                                    .h_full(),
-                                )
-                                // A drone mode is serving: a slow green pulse, a hint at the
-                                // edge of vision rather than an alert.
-                                .when(app.workbench.drone_modes.any_serving(), |this| {
-                                    this.child(live_dot("drone-serving-pulse"))
-                                }),
-                        )
-                        .child(split_chevron(
-                            "remote-menu",
-                            None,
-                            app.workbench.open_menu == Some(MenuId::Remote),
-                            "Remote hosts",
-                            cx.listener(|this, event: &ClickEvent, _, cx| {
-                                let at =
-                                    (f32::from(event.position().x), f32::from(event.position().y));
-                                this.open_remote_menu(at, cx);
-                            }),
-                        )),
-                )
-        }))
-        // What an edition contributes (`ext::titlebar`), each behind its own rule.
-        .children(crate::ext::titlebar::items().iter().filter_map(|item| {
-            (item.render)(app, window, cx).map(|element| {
-                div()
-                    .h_full()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .child(rule())
-                    .child(element)
-            })
-        }))
-        // Back and forward belong to the project they walk, so they sit beside it rather than
-        // beside the field: settings, web, tools, a rule, add project, a rule, remote, a rule, then
-        // the two arrows.
-        .child(rule())
-        .child(nav_control(
-            "nav-back",
-            IconName::ChevronLeft,
-            nav_label(app, true, cx),
-            ui_id::TITLEBAR_NAV_BACK,
-            cx.listener(|this, _, window, cx| this.back(&NavBack, window, cx)),
-        ))
-        .child(nav_control(
-            "nav-forward",
-            IconName::ChevronRight,
-            nav_label(app, false, cx),
-            ui_id::TITLEBAR_NAV_FORWARD,
-            cx.listener(|this, _, window, cx| this.forward(&NavForward, window, cx)),
-        ))
+        // The two strips and the field between them all give way when the window is narrow. What
+        // a strip has no room for moves into its More panel (`kit::ToolStrip`), so the two strips
+        // never run into the field or each other.
+        .child(project_strip(app, window, cx))
         .child(div().flex_1().min_w(px(0.)))
         .child(command_field(app, window, cx))
         .child(div().flex_1().min_w(px(0.)))
-        .child(
-            div()
-                .h_full()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(1.))
-                .ui_id(ui_id::TITLEBAR_ACTIONS)
-                // All three switches, in every mode. Every mode now has side panels of its own —
-                // the IDE's explorer and chat, Git's refs and changes, KB's documents, the board's
-                // task, the agents list, Teams' chat — and a mode that happens to have nothing in a
-                // region still opens it onto that region's own furniture.
-                .child(
-                    icon_button(
-                        "toggle-left",
-                        KubiqIcon::TitlebarPanelLeft,
-                        "Toggle left panel",
-                        left,
-                        cx.listener(|this, _, window, cx| {
-                            this.toggle_region(crate::state::Region::Left, window, cx)
-                        }),
-                    )
-                    .h_full()
-                    .ui_id(ui_id::TITLEBAR_REGION_LEFT),
-                )
-                .child(
-                    icon_button(
-                        "toggle-bottom",
-                        KubiqIcon::TitlebarPanelBottom,
-                        "Toggle bottom panel",
-                        bottom,
-                        cx.listener(|this, _, window, cx| {
-                            this.toggle_region(crate::state::Region::Bottom, window, cx)
-                        }),
-                    )
-                    .h_full()
-                    .ui_id(ui_id::TITLEBAR_REGION_BOTTOM),
-                )
-                .child(
-                    icon_button(
-                        "toggle-right",
-                        KubiqIcon::TitlebarPanelRight,
-                        "Toggle right panel",
-                        right,
-                        cx.listener(|this, _, window, cx| {
-                            this.toggle_region(crate::state::Region::Right, window, cx)
-                        }),
-                    )
-                    .h_full()
-                    .ui_id(ui_id::TITLEBAR_REGION_RIGHT),
-                )
-                .child(
-                    div()
-                        .w(px(1.))
-                        .h(px(18.))
-                        .mx_1()
-                        .flex_none()
-                        .bg(theme::border()),
-                )
-                // The two shortcuts a project offers: a fresh conversation and a fresh shell. Both
-                // need a folder to run in, the same reason the new-pane control does.
-                .when(has_project, |this| {
-                    // New agent and its chevron are one split button: no gap between them, and
-                    // the chevron is half the width of a control so the pair reads as one thing
-                    // with a second, smaller way in rather than as two buttons (`T-266`). Every
-                    // other chevron on the strip is drawn the same way, for the same reason.
-                    this.child(
-                        split_pair()
-                            .child(
-                                icon_button(
-                                    "new-agent",
-                                    IconName::Bot,
-                                    "New agent",
-                                    false,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.open_new_agent_direct(window, cx)
-                                    }),
-                                )
-                                .h_full()
-                                .ui_id(ui_id::TITLEBAR_NEW_AGENT),
-                            )
-                            .child(split_chevron(
-                                "hidden-agents-menu",
-                                Some(ui_id::TITLEBAR_HIDDEN_AGENTS),
-                                app.workbench.open_menu == Some(MenuId::HiddenAgents),
-                                "Agents not on screen",
-                                cx.listener(|this, event: &ClickEvent, _, cx| {
-                                    let at = (
-                                        f32::from(event.position().x),
-                                        f32::from(event.position().y),
-                                    );
-                                    this.open_hidden_agents_menu(at, cx);
-                                }),
-                            )),
-                    )
-                    // The terminal and its own chevron, the same pair: the button runs the
-                    // default shell, the chevron says what else this machine can run here.
-                    .child(
-                        split_pair()
-                            .child(
-                                icon_button(
-                                    "new-terminal",
-                                    IconName::SquareTerminal,
-                                    "New terminal",
-                                    false,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.new_terminal(window, cx)
-                                    }),
-                                )
-                                .h_full()
-                                .ui_id(ui_id::TITLEBAR_NEW_TERMINAL),
-                            )
-                            .child(split_chevron(
-                                "new-terminal-menu",
-                                Some(ui_id::TITLEBAR_NEW_TERMINAL_MENU),
-                                app.workbench.open_menu == Some(MenuId::NewPane),
-                                "Run in a new pane",
-                                cx.listener(|this, event: &ClickEvent, _, cx| {
-                                    let at = (
-                                        f32::from(event.position().x),
-                                        f32::from(event.position().y),
-                                    );
-                                    this.open_new_pane_menu(at, cx);
-                                }),
-                            )),
-                    )
-                })
-                .child(
-                    icon_button(
-                        "search",
-                        KubiqIcon::TitlebarSearch,
-                        "Search",
-                        false,
-                        cx.listener(|this, _, window, cx| this.reveal_search(window, cx)),
-                    )
-                    .h_full()
-                    .ui_id(ui_id::TITLEBAR_SEARCH),
-                )
-                .child(bell(app, cx))
-                // The balloon: say something about Kubiq itself. Beside the bell because both are
-                // about the application rather than about the project — and always offered, even
-                // in a build with no destination, where the modal is what says so.
-                .child(
-                    icon_button(
-                        "feedback",
-                        KubiqIcon::BoardComment,
-                        "Send feedback",
-                        app.workbench.feedback.is_some(),
-                        cx.listener(|this, _, window, cx| this.open_feedback(window, cx)),
-                    )
-                    .h_full()
-                    .ui_id(ui_id::TITLEBAR_FEEDBACK),
-                )
-                // Help: the same panel F1 and the overflow row open, on the page for whatever the
-                // window is showing. **Never disabled and never hidden** — a build with no
-                // content still opens it, on the page that says how to build some.
-                .child(
-                    icon_button(
-                        "help",
-                        KubiqIcon::TitlebarHelp,
-                        "Help",
-                        false,
-                        cx.listener(|this, _, window, cx| this.reveal_help(window, cx)),
-                    )
-                    .h_full()
-                    .ui_id(ui_id::TITLEBAR_HELP),
-                )
-                // Click for instant help: the same question Help asks the other way round — Help
-                // opens the page for where you are standing, this waits for you to point. Beside
-                // it for that reason, and always offered, like Help itself. A toggle: while the
-                // mode is up its overlay takes the click on this button and turns it off
-                // (`ui::help_target`), so this listener only ever sees the mode down.
-                .child(
-                    icon_button(
-                        "point-at",
-                        KubiqIcon::TitlebarPointAt,
-                        INSTANT_HELP_TIP,
-                        app.workbench.help_target.is_some(),
-                        cx.listener(|this, _, _, cx| this.toggle_help_target(cx)),
-                    )
-                    .h_full()
-                    .ui_id(ui_id::TITLEBAR_POINT_AT),
-                )
-                // Tools: encoders, decoders, converters and a diff, in a dialog laid out like
-                // settings. Beside settings because both open a page over the window.
-                .child(
-                    icon_button(
-                        "devtools",
-                        KubiqIcon::TitlebarTools,
-                        "Tools",
-                        app.workbench.devtools.is_some(),
-                        cx.listener(|this, _, window, cx| this.toggle_devtools(window, cx)),
-                    )
-                    .h_full()
-                    .ui_id(ui_id::TITLEBAR_TOOLS),
-                )
-                // Settings and the overflow chevron, one split button: settings is the thing in
-                // there that is reached often enough to stand on the strip, and the chevron holds
-                // the rest — web export, window capture, help. See
-                // `ui::overflow_menu`.
-                .child(
-                    split_pair()
-                        .child(
-                            icon_button(
-                                "settings",
-                                KubiqIcon::TitlebarSettings,
-                                "Settings",
-                                app.workbench.settings.open,
-                                cx.listener(|this, _, _, cx| this.toggle_settings(cx)),
-                            )
-                            .h_full()
-                            .ui_id(ui_id::TITLEBAR_SETTINGS),
-                        )
-                        .child(split_chevron(
-                            "overflow-menu",
-                            Some(ui_id::TITLEBAR_OVERFLOW),
-                            app.workbench.overflow_menu.is_some(),
-                            "More",
-                            cx.listener(|this, event: &ClickEvent, _window, cx| {
-                                let at = event.position();
-                                this.open_overflow_menu((at.x.into(), at.y.into()), cx);
-                            }),
-                        )),
-                )
-                .child(
-                    icon_button(
-                        "theme",
-                        if app.workbench.theme_id.mode() == crate::theme::Mode::Dark {
-                            KubiqIcon::TitlebarThemeLight
-                        } else {
-                            KubiqIcon::TitlebarThemeDark
-                        },
-                        "Switch theme",
-                        false,
-                        cx.listener(|this, _, _, cx| this.toggle_theme(cx)),
-                    )
-                    .h_full()
-                    .ui_id(ui_id::TITLEBAR_THEME),
-                )
-                // About: the mark, the version and the updater in one modal, with every release
-                // channel and the open-source packages this build is made of.
-                .child(
-                    icon_button(
-                        "about",
-                        KubiqIcon::TitlebarAbout,
-                        "About Kubiq",
-                        app.workbench.about.is_some(),
-                        cx.listener(|this, _, _, cx| this.open_about(cx)),
-                    )
-                    .h_full()
-                    .ui_id(ui_id::TITLEBAR_ABOUT),
-                ),
+        .child(app_strip(app, cx))
+}
+
+/// The left strip: what belongs to the project on screen. Settings, its web link, its tools, a
+/// rule, add a project, a rule, remote hosts, an edition's items, a rule, then back and forward.
+fn project_strip(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> ToolStrip {
+    // A pane runs in a project's folder, so with none open there is nothing a new one could be
+    // started in and the action is not offered.
+    let has_project = app.project(cx).is_some();
+    // A temporary project (dropped in from outside the catalogue) offers "keep" rather than
+    // settings — there is nothing to rename or recolour yet, only a decision to make it real.
+    let temporary = app
+        .project_snapshot(cx)
+        .is_some_and(|snapshot| snapshot.record.temporary);
+    let mut items = Vec::new();
+
+    if has_project {
+        let (icon, label) = if temporary {
+            (IconName::Plus, "Keep this project")
+        } else {
+            (IconName::EllipsisVertical, "Project settings")
+        };
+        items.push(StripItem::button(
+            "project-settings",
+            icon,
+            label,
+            app.workbench.project_settings.is_some(),
+            cx.listener(|this, _, _, cx| this.open_edit_project(cx)),
+        ));
+    }
+    items.extend(repo_link(app, cx));
+    // The project's runnable tools, beside its settings and its web link because that is what
+    // they are: a property of the project rather than of a terminal. The triangle runs the first
+    // tool the project offers; the chevron says what else there is. Both need a folder to run
+    // in, the same reason the new-pane control does.
+    if has_project {
+        let first = app
+            .workbench
+            .run_tool_rows()
+            .first()
+            .map(|&at| app.workbench.tools[at].tool.name.clone());
+        let tip: gpui::SharedString = match &first {
+            Some(name) => format!("Run {name}").into(),
+            None => "No tools for this project".into(),
+        };
+        items.push(
+            StripItem::button(
+                "run-tool",
+                IconName::Play,
+                tip,
+                false,
+                cx.listener(|this, _, _, cx| this.run_first_tool(cx)),
+            )
+            .menu(
+                "run-tool-menu",
+                "Run a tool",
+                app.workbench.open_menu == Some(MenuId::RunTool),
+                cx.listener(|this, event: &ClickEvent, window, cx| {
+                    let at = (f32::from(event.position().x), f32::from(event.position().y));
+                    this.open_run_tool_menu(at, window, cx);
+                }),
+            ),
+        );
+    }
+    items.push(StripItem::rule());
+    // Add a project and its chevron, one split button: the chevron offers the same three ways in
+    // the project picker's foot does — add, clone, remote — reached without opening the picker
+    // first.
+    items.push(
+        StripItem::button(
+            "new-project",
+            IconName::Plus,
+            "Add a project",
+            false,
+            cx.listener(|this, _, _, cx| this.choose_folder(None, cx)),
         )
+        .decorate(|button| button.ui_id(ui_id::TITLEBAR_NEW_PROJECT))
+        .menu(
+            "new-project-menu",
+            "Open a project",
+            app.workbench.open_menu == Some(MenuId::NewProject),
+            cx.listener(|this, event: &ClickEvent, _, cx| {
+                let at = (f32::from(event.position().x), f32::from(event.position().y));
+                this.open_new_project_menu(at, cx);
+            }),
+        )
+        .decorate_menu(|chevron| chevron.ui_id(ui_id::TITLEBAR_NEW_PROJECT_MENU)),
+    );
+    // Remote hosts: connect, and the chevron for the host manager and a second edition's remote
+    // targets. Experimental, like every way in to a remote.
+    if app.drone_modes_reachable() {
+        let serving = app.workbench.drone_modes.any_serving();
+        items.push(StripItem::rule());
+        items.push(
+            StripItem::button(
+                "remote-connect",
+                KubiqIcon::HostRemote,
+                "Connect to a remote host",
+                false,
+                cx.listener(|this, _, window, cx| this.open_remote_connect(window, cx)),
+            )
+            // A drone mode is serving: a slow green pulse, a hint at the edge of vision rather
+            // than an alert.
+            .decorate(move |button| {
+                button
+                    .relative()
+                    .when(serving, |this| this.child(live_dot("drone-serving-pulse")))
+            })
+            .menu(
+                "remote-menu",
+                "Remote hosts",
+                app.workbench.open_menu == Some(MenuId::Remote),
+                cx.listener(|this, event: &ClickEvent, _, cx| {
+                    let at = (f32::from(event.position().x), f32::from(event.position().y));
+                    this.open_remote_menu(at, cx);
+                }),
+            ),
+        );
+    }
+    // What an edition contributes (`ext::titlebar`), each behind its own rule. In the More panel
+    // each moves whole, because the base cannot name what it is.
+    for (ix, item) in crate::ext::titlebar::items().iter().enumerate() {
+        if let Some(element) = (item.render)(app, window, cx) {
+            items.push(StripItem::rule());
+            items.push(StripItem::element(format!("ext-{ix}"), 30., element));
+        }
+    }
+    // Back and forward belong to the project they walk, so they sit beside it rather than beside
+    // the field.
+    items.push(StripItem::rule());
+    let back = nav_label(app, true, cx);
+    let forward = nav_label(app, false, cx);
+    items.push(
+        StripItem::element(
+            "nav-back",
+            30.,
+            nav_control(
+                "nav-back",
+                IconName::ChevronLeft,
+                back.clone(),
+                ui_id::TITLEBAR_NAV_BACK,
+                cx.listener(|this, _, window, cx| this.back(&NavBack, window, cx)),
+            ),
+        )
+        .rows(vec![
+            StripRow::new("Back")
+                .icon(IconName::ChevronLeft)
+                .enabled(back.is_some())
+                .on_click(cx.listener(|this, _, window, cx| this.back(&NavBack, window, cx))),
+        ]),
+    );
+    items.push(
+        StripItem::element(
+            "nav-forward",
+            30.,
+            nav_control(
+                "nav-forward",
+                IconName::ChevronRight,
+                forward.clone(),
+                ui_id::TITLEBAR_NAV_FORWARD,
+                cx.listener(|this, _, window, cx| this.forward(&NavForward, window, cx)),
+            ),
+        )
+        .rows(vec![
+            StripRow::new("Forward")
+                .icon(IconName::ChevronRight)
+                .enabled(forward.is_some())
+                .on_click(cx.listener(|this, _, window, cx| this.forward(&NavForward, window, cx))),
+        ]),
+    );
+
+    ToolStrip::new("titlebar-project")
+        .flush()
+        .gap(0.)
+        .items(items)
+}
+
+/// The right strip: the application's controls. Settings stands last, pinned, with the More
+/// chevron flush against it. The chevron holds the commands reached occasionally
+/// (`ui::menus::overflow`) and, when the window is narrow, every control the strip has no room
+/// for.
+fn app_strip(app: &AppState, cx: &mut Context<AppState>) -> ToolStrip {
+    // The three switches report the dock's own regions rather than a flag beside it: a region the
+    // user collapsed by dragging its last panel out has to read as closed here too.
+    let (left, bottom, right) = app.regions_open(cx);
+    let has_project = app.project(cx).is_some();
+    let view = cx.entity();
+    let mut items = Vec::new();
+
+    // All three switches, in every mode. Every mode now has side panels of its own — the IDE's
+    // explorer and chat, Git's refs and changes, KB's documents, the board's task, the agents
+    // list, Teams' chat — and a mode that happens to have nothing in a region still opens it onto
+    // that region's own furniture.
+    for (id, icon, tip, open, region, mark) in [
+        (
+            "toggle-left",
+            KubiqIcon::TitlebarPanelLeft,
+            "Toggle left panel",
+            left,
+            crate::state::Region::Left,
+            ui_id::TITLEBAR_REGION_LEFT,
+        ),
+        (
+            "toggle-bottom",
+            KubiqIcon::TitlebarPanelBottom,
+            "Toggle bottom panel",
+            bottom,
+            crate::state::Region::Bottom,
+            ui_id::TITLEBAR_REGION_BOTTOM,
+        ),
+        (
+            "toggle-right",
+            KubiqIcon::TitlebarPanelRight,
+            "Toggle right panel",
+            right,
+            crate::state::Region::Right,
+            ui_id::TITLEBAR_REGION_RIGHT,
+        ),
+    ] {
+        items.push(
+            StripItem::button(
+                id,
+                icon,
+                tip,
+                open,
+                cx.listener(move |this, _, window, cx| this.toggle_region(region, window, cx)),
+            )
+            .decorate(move |button| button.ui_id(mark)),
+        );
+    }
+    items.push(StripItem::rule());
+    // The two shortcuts a project offers: a fresh conversation and a fresh shell. Both need a
+    // folder to run in, the same reason the new-pane control does.
+    if has_project {
+        // New agent and its chevron are one split button: no gap between them, and the chevron is
+        // half the width of a control so the pair reads as one thing with a second, smaller way
+        // in rather than as two buttons (`T-266`).
+        items.push(
+            StripItem::button(
+                "new-agent",
+                IconName::Bot,
+                "New agent",
+                false,
+                cx.listener(|this, _, window, cx| this.open_new_agent_direct(window, cx)),
+            )
+            .decorate(|button| button.ui_id(ui_id::TITLEBAR_NEW_AGENT))
+            .menu(
+                "hidden-agents-menu",
+                "Agents not on screen",
+                app.workbench.open_menu == Some(MenuId::HiddenAgents),
+                cx.listener(|this, event: &ClickEvent, _, cx| {
+                    let at = (f32::from(event.position().x), f32::from(event.position().y));
+                    this.open_hidden_agents_menu(at, cx);
+                }),
+            )
+            .decorate_menu(|chevron| chevron.ui_id(ui_id::TITLEBAR_HIDDEN_AGENTS)),
+        );
+        // The terminal and its own chevron, the same pair: the button runs the default shell, the
+        // chevron says what else this machine can run here.
+        items.push(
+            StripItem::button(
+                "new-terminal",
+                IconName::SquareTerminal,
+                "New terminal",
+                false,
+                cx.listener(|this, _, window, cx| this.new_terminal(window, cx)),
+            )
+            .decorate(|button| button.ui_id(ui_id::TITLEBAR_NEW_TERMINAL))
+            .menu(
+                "new-terminal-menu",
+                "Run in a new pane",
+                app.workbench.open_menu == Some(MenuId::NewPane),
+                cx.listener(|this, event: &ClickEvent, _, cx| {
+                    let at = (f32::from(event.position().x), f32::from(event.position().y));
+                    this.open_new_pane_menu(at, cx);
+                }),
+            )
+            .decorate_menu(|chevron| chevron.ui_id(ui_id::TITLEBAR_NEW_TERMINAL_MENU)),
+        );
+    }
+    items.push(
+        StripItem::button(
+            "search",
+            KubiqIcon::TitlebarSearch,
+            "Search",
+            false,
+            cx.listener(|this, _, window, cx| this.reveal_search(window, cx)),
+        )
+        .decorate(|button| button.ui_id(ui_id::TITLEBAR_SEARCH)),
+    );
+    let unread = app.notifications.wire.unread();
+    items.push(StripItem::element("bell", 30., bell(app, cx)).rows(vec![
+            StripRow::new(if unread > 0 {
+                format!("Notifications ({unread})")
+            } else {
+                "Notifications".to_string()
+            })
+            .icon(KubiqIcon::TitlebarNotifications)
+            .active(app.notifications.open)
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_notifications(window, cx))),
+        ]));
+    // The balloon: say something about Kubiq itself. Beside the bell because both are about the
+    // application rather than about the project — and always offered, even in a build with no
+    // destination, where the modal is what says so.
+    items.push(
+        StripItem::button(
+            "feedback",
+            KubiqIcon::BoardComment,
+            "Send feedback",
+            app.workbench.feedback.is_some(),
+            cx.listener(|this, _, window, cx| this.open_feedback(window, cx)),
+        )
+        .decorate(|button| button.ui_id(ui_id::TITLEBAR_FEEDBACK)),
+    );
+    // Help: the same panel F1 and the More panel's row open, on the page for whatever the window
+    // is showing. **Never disabled and never hidden** — a build with no content still opens it,
+    // on the page that says how to build some. In the More panel it is the overflow menu's own
+    // row, drawn once.
+    items.push(
+        StripItem::button(
+            "help",
+            KubiqIcon::TitlebarHelp,
+            "Help",
+            false,
+            cx.listener(|this, _, window, cx| this.reveal_help(window, cx)),
+        )
+        .decorate(|button| button.ui_id(ui_id::TITLEBAR_HELP)),
+    );
+    // Click for instant help: the same question Help asks the other way round — Help opens the
+    // page for where you are standing, this waits for you to point. Beside it for that reason,
+    // and always offered, like Help itself. A toggle: while the mode is up its overlay takes the
+    // click on this button and turns it off (`ui::help_target`), so this listener only ever sees
+    // the mode down.
+    items.push(
+        StripItem::button(
+            "point-at",
+            KubiqIcon::TitlebarPointAt,
+            INSTANT_HELP_TIP,
+            app.workbench.help_target.is_some(),
+            cx.listener(|this, _, _, cx| this.toggle_help_target(cx)),
+        )
+        .label("Click for instant help")
+        .decorate(|button| button.ui_id(ui_id::TITLEBAR_POINT_AT)),
+    );
+    // Tools: encoders, decoders, converters and a diff, in a dialog laid out like settings.
+    items.push(
+        StripItem::button(
+            "devtools",
+            KubiqIcon::TitlebarTools,
+            "Tools",
+            app.workbench.devtools.is_some(),
+            cx.listener(|this, _, window, cx| this.toggle_devtools(window, cx)),
+        )
+        .decorate(|button| button.ui_id(ui_id::TITLEBAR_TOOLS)),
+    );
+    items.push(
+        StripItem::button(
+            "theme",
+            if app.workbench.theme_id.mode() == crate::theme::Mode::Dark {
+                KubiqIcon::TitlebarThemeLight
+            } else {
+                KubiqIcon::TitlebarThemeDark
+            },
+            "Switch theme",
+            false,
+            cx.listener(|this, _, _, cx| this.toggle_theme(cx)),
+        )
+        .decorate(|button| button.ui_id(ui_id::TITLEBAR_THEME)),
+    );
+    // About: the mark, the version and the updater in one modal, with every release channel and
+    // the open-source packages this build is made of.
+    items.push(
+        StripItem::button(
+            "about",
+            KubiqIcon::TitlebarAbout,
+            "About Kubiq",
+            app.workbench.about.is_some(),
+            cx.listener(|this, _, _, cx| this.open_about(cx)),
+        )
+        .decorate(|button| button.ui_id(ui_id::TITLEBAR_ABOUT)),
+    );
+    // Settings and the More chevron, one split button: settings is reached often enough to stand
+    // on the strip whatever its width, and the chevron holds the rest.
+    items.push(
+        StripItem::button(
+            "settings",
+            KubiqIcon::TitlebarSettings,
+            "Settings",
+            app.workbench.settings.open,
+            cx.listener(|this, _, _, cx| this.toggle_settings(cx)),
+        )
+        .decorate(|button| button.ui_id(ui_id::TITLEBAR_SETTINGS))
+        .pin(),
+    );
+
+    // The overflow menu's rows (`ui::menus::overflow`, through the `ext::menu` container), as the
+    // panel's tail: always there, after whatever the strip had no room for.
+    let tail = menus::entries(ids::MENU_OVERFLOW, app, cx)
+        .into_iter()
+        .map(|entry| strip_row(&view, entry))
+        .collect();
+    let open = (app.workbench.open_menu == Some(MenuId::Overflow))
+        .then_some(app.workbench.overflow_menu)
+        .flatten();
+
+    ToolStrip::new("titlebar-app")
+        .end()
+        .flush()
+        .gap(1.)
+        .more_as_chevron()
+        .items(items)
+        .tail(tail)
+        .open_state(
+            open,
+            {
+                let view = view.clone();
+                move |at, _: &mut Window, cx: &mut App| {
+                    view.update(cx, |this, cx| this.open_overflow_menu(at, cx));
+                }
+            },
+            crate::ui::handler(&view, |this, _, cx| this.dismiss_overflow_menu(cx)),
+        )
+        .decorate(|strip| strip.ui_id(ui_id::TITLEBAR_ACTIONS))
+        .decorate_more(|chevron| chevron.ui_id(ui_id::TITLEBAR_OVERFLOW))
+}
+
+/// One bar-menu entry as a row of a strip's More panel. The row's action is the entry's own.
+fn strip_row(view: &gpui::Entity<AppState>, entry: menus::MenuEntry) -> StripRow {
+    if entry.separator {
+        return StripRow::separator();
+    }
+    let mut row = StripRow::new(entry.label.clone()).enabled(entry.enabled);
+    if let Some(icon) = entry.icon.clone() {
+        row = row.icon(icon);
+    }
+    if let Some(action) = entry.action.clone() {
+        let view = view.clone();
+        row = row.on_click(move |_, window, cx| {
+            view.update(cx, |this, cx| action(this, window, cx));
+        });
+    }
+    row
 }
 
 /// The middle of the titlebar: one field for finding a file and for running a command.
@@ -543,9 +571,10 @@ fn command_field(app: &AppState, window: &Window, cx: &mut Context<AppState>) ->
         .is_focused(window);
     let bar = field(theme::border(), focused)
         .w(px(420.))
+        .min_w(px(160.))
+        .flex_shrink(1.)
         .h_full()
         .px_2()
-        .flex_none()
         .gap_2()
         .child(
             Icon::new(KubiqIcon::TitlebarSearch)
@@ -567,63 +596,6 @@ fn command_field(app: &AppState, window: &Window, cx: &mut Context<AppState>) ->
     // The navigator hangs off the field it is typed into: its key context and its handlers go on
     // this div, because the keyboard is in the input inside it.
     navigator::attach(bar, app, cx)
-}
-
-/// The 1px rule between groups of controls on the strip.
-fn rule() -> gpui::Div {
-    div()
-        .w(px(1.))
-        .h(px(18.))
-        .mx_1()
-        .flex_none()
-        .bg(theme::border())
-}
-
-/// The container of a split button: the control and its chevron, flush, as one thing.
-fn split_pair() -> gpui::Div {
-    div().h_full().flex().flex_none().items_center()
-}
-
-/// The narrow chevron half of a split button — the way in that is smaller than the control it
-/// hangs off, so the pair reads as one action with a second, quieter door beside it (`T-266`).
-///
-/// Its own helper rather than [`icon_button`] for the reason [`nav_control`] is one: the kit's
-/// button is square by rule, and this one is deliberately not. Every chevron on the strip is drawn
-/// through here, so they are one shape rather than a mixture of split halves and square buttons.
-fn split_chevron(
-    id: &'static str,
-    mark: Option<UiId>,
-    open: bool,
-    tip: &'static str,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let mut root = div()
-        .id(id)
-        .w(px(theme::split_chevron_width()))
-        .h_full()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .cursor_pointer();
-    if let Some(mark) = mark {
-        root = root.ui_id(mark);
-    }
-    if open {
-        root = root.bg(theme::accent_soft());
-    }
-    root.hover(|this| this.bg(theme::hover()))
-        .child(
-            Icon::new(IconName::ChevronDown)
-                .with_size(Size::Size(theme::icon_sm()))
-                .text_color(if open {
-                    theme::accent()
-                } else {
-                    theme::text_muted()
-                }),
-        )
-        .on_click(on_click)
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
 }
 
 /// What the press in one direction would land on, named the way the user reads places: a path
@@ -775,16 +747,19 @@ fn link_label(link: &KubiqLink) -> &'static str {
 ///
 /// Nothing is drawn for a project that is not a repository, has no remote, or has a remote no
 /// browser could open — a local path, or a host this does not know the page shape of.
-fn repo_link(app: &AppState, cx: &App) -> Option<impl IntoElement> {
+fn repo_link(app: &AppState, cx: &App) -> Option<StripItem> {
     let overview = app.open_project(cx)?.git.as_ref()?;
     let remote = overview.remotes.iter().find(|remote| remote.is_default)?;
     let url = kubiq_proto::git::web_url(&remote.url)?;
     let label: gpui::SharedString = format!("Open {url}").into();
-    Some(icon_button(
-        "repo-link",
-        KubiqIcon::TitlebarBrowser,
-        label.clone(),
-        false,
-        move |_, _, cx| cx.open_url(&url),
-    ))
+    Some(
+        StripItem::button(
+            "repo-link",
+            KubiqIcon::TitlebarBrowser,
+            label,
+            false,
+            move |_, _, cx| cx.open_url(&url),
+        )
+        .label("Open the repository page"),
+    )
 }

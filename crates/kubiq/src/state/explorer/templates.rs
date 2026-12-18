@@ -24,7 +24,7 @@ pub const FLAT_LIMIT: usize = 4;
 
 fn notebook() -> Vec<u8> {
     // nbformat 4.5, one empty code cell, no kernelspec: the resolver picks the kernel.
-    kubiq_notebook::Notebook::new_empty(0x6b75_6269_71)
+    kubiq_notebook::Notebook::new_empty(0x006b_7562_6971)
         .serialize()
         .into_bytes()
 }

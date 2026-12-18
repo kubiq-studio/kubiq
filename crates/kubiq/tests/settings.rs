@@ -38,6 +38,11 @@ fn a_blob_survives_the_round_trip() {
         browser_persist: true,
         explorer_preview: false,
         explorer_hidden: true,
+        explorer_sections: [(
+            kubiq::state::node::RootKind::Data,
+            kubiq::state::explorer::sections::SectionShow::Show,
+        )]
+        .into(),
         capture_enabled: false,
         rail_projects: false,
         hidden_modes: vec![kubiq::state::workbench::RailMode::GIT],

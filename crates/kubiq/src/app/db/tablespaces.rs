@@ -479,10 +479,11 @@ impl AppState {
             Some("A tablespace needs a name and a location.".to_string())
         } else if let Some(error) = tab.new_name_error(&name) {
             Some(error)
-        } else if let Some(bad) = options.iter().find(|o| !o.contains('=')) {
-            Some(format!("Option {bad}: not key=value."))
         } else {
-            None
+            options
+                .iter()
+                .find(|o| !o.contains('='))
+                .map(|bad| format!("Option {bad}: not key=value."))
         };
         if let Some(error) = error {
             if let Some(dialog) = self

@@ -897,11 +897,68 @@ fn controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         }),
     ]);
 
+    // The tool strip twice: with room, and in a box too narrow for it. The narrow one moves the
+    // controls that do not fit into its More panel; the split button and the rule show how a pair
+    // and a group boundary behave there.
+    let strip = |id: &'static str| {
+        crate::ui::kit::ToolStrip::new(id)
+            .items(
+                [
+                    ("strip-a", IconName::Search, "Search"),
+                    ("strip-b", IconName::Copy, "Copy"),
+                    ("strip-c", IconName::Eye, "Show"),
+                    ("strip-d", IconName::Inbox, "Archive"),
+                ]
+                .into_iter()
+                .map(|(id, icon, tip)| {
+                    crate::ui::kit::StripItem::button(id, icon, tip, false, |_, _, _| {})
+                }),
+            )
+            .item(crate::ui::kit::StripItem::rule())
+            .item(
+                crate::ui::kit::StripItem::button(
+                    "strip-new",
+                    IconName::Plus,
+                    "New",
+                    false,
+                    |_, _, _| {},
+                )
+                .menu(
+                    "strip-new-menu",
+                    "More ways to make one",
+                    false,
+                    |_, _, _| {},
+                ),
+            )
+    };
+    let strips = row(vec![
+        labelled(
+            "ToolStrip",
+            div()
+                .h(px(30.))
+                .w(px(260.))
+                .flex()
+                .child(strip("sink-strip-wide"))
+                .into_any_element(),
+        ),
+        labelled(
+            "ToolStrip (narrow)",
+            div()
+                .h(px(30.))
+                .w(px(110.))
+                .flex()
+                .border_1()
+                .border_color(theme::border())
+                .child(strip("sink-strip-narrow"))
+                .into_any_element(),
+        ),
+    ]);
+
     group(
         "Controls",
         "A toggle is an independent facet; a choice is one value of a set. Off keeps its outline \
          so turning it back on does not move the row.",
-        vec![buttons, hinted, pills, tags, reports, level],
+        vec![buttons, hinted, pills, tags, reports, level, strips],
     )
 }
 

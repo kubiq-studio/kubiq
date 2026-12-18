@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: Editor-like chat tabs — many, movable to any dockable region, each a view onto a host-owned conversation or onto none, drawn by the composer, transcript and tool blocks the whole window shares.
 read_when: you are changing a chat tab, the control that starts or attaches a conversation, or which conversation a tab shows
-updated: 2026-12-16
+updated: 2026-12-17
 verified: 2026-12-15
-code_anchors: [crates/kubiq/src/ui/chat/mod.rs, crates/kubiq/src/ui/chat/sidebar.rs, crates/kubiq/src/state/chat.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/app/chat.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/boot.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/conversation/info.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/ask.rs, crates/kubiq/src/app/ask.rs, crates/kubiq/src/ui/ask.rs, crates/kubiq-proto/src/ask.rs]
+code_anchors: [crates/kubiq/src/ui/chat/mod.rs, crates/kubiq/src/ui/chat/sidebar.rs, crates/kubiq/src/state/chat.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/app/chat.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/boot.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/conversation/info.rs, crates/kubiq/src/ui/conversation/find.rs, crates/kubiq/src/state/transcript_find.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/ask.rs, crates/kubiq/src/app/ask.rs, crates/kubiq/src/ui/ask.rs, crates/kubiq-proto/src/ask.rs]
 depends_on: [feat-workbench]
 review_cycle: monthly
 ---
@@ -194,6 +194,24 @@ made.
 **`Go to last message`** is an overlay at the transcript's lower right (nothing moves when it appears),
 drawn only while something is below the viewport. It scrolls and marks nothing read; the next message
 resumes the follow.
+
+**The transcript has a find bar** (`ui/conversation/find.rs`, `state/transcript_find.rs`). Cmd+F (Ctrl+F
+off macOS) opens it while the keyboard is in the conversation view, the composer included. The key is
+bound under the view's own `Conversation` context, and again under `Conversation > Input`, so it wins
+over the composer field's own search. The bar is a strip at the top of the transcript: the field,
+`n of m`, Match case, Whole word, previous, next and close. It uses the Markdown find's keys: Enter and
+Shift+Enter step from inside the field, Cmd+G and Cmd+Shift+G step from the view, and Esc closes the bar
+and gives the keyboard back to the composer. **It searches user turns and agent messages only.** Thinking
+boxes and tool cards fold away, so a hit in them could be hidden, and the bar does not search them. The
+scan is `kubiq_md`'s find over each message's rendered text (`**bold**` is found by `bold`, `*` finds
+nothing). A hit is a range of the message's markdown source. The row converts it to its rendered text and
+paints it with `TextViewState::set_range_highlights` (`TranscriptScroll::mark_body`), in
+`search_match`, and the current hit in `search_match_current`. Typing searches again and lands on the
+newest hit, the one nearest the tail. A step scrolls the hit's row into view through the same
+`TranscriptScroll::request` the "needs you" strip uses. It scrolls to the row, not to the line inside a
+tall message. The hits follow the transcript while the bar is open. A new message adds its hits at the
+end and the current hit keeps its place. Only a block whose text changed is scanned again. The state is
+the slot's (`TranscriptScroll::find`), so a chat tab and its focus mode share one bar.
 
 **A running turn is drawn at the tail** by `ui::conversation::writing_mark`: while the run is `Working` and
 no ask is waiting, three dots pulsing a third of a cycle apart, in `Activity`'s colour with its word beside

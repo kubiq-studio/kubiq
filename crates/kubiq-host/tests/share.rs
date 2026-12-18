@@ -350,6 +350,10 @@ fn an_unreadable_folder_below_is_skipped() {
     let summary = pack::summarize(&tree, "tree", MAX_BYTES);
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
     let summary = summary.unwrap();
+    // The root user reads a folder whatever its mode, so nothing is unreadable to it.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
     // The folder counts; what is in it could not be read and does not.
     assert_eq!((summary.files, summary.folders), (3, 3));
 }

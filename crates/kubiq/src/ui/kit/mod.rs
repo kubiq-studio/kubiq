@@ -50,6 +50,7 @@ pub mod quota;
 mod ribbon;
 pub mod settings;
 pub mod slider;
+pub mod strip;
 pub mod tree;
 
 pub use colour::{HsvAction, colour_picker};
@@ -68,7 +69,6 @@ pub use files::{
     file_row, filter_bar, kind_icon, row_font, row_height, row_indent, twisty, view_switch,
 };
 pub use icons::KubiqIcon;
-pub use tree::{Disclosure, tree_body, tree_line};
 pub use menu::{
     ContextItem, MultiPicker, Picker, PickerStyle, context_menu, context_panel, multi_label,
     multi_order,
@@ -92,3 +92,5 @@ pub use settings::{
     status_line,
 };
 pub use slider::{Slider, slider_state};
+pub use strip::{StripItem, StripRow, ToolStrip, split_chevron, split_pair};
+pub use tree::{Disclosure, tree_body, tree_line};

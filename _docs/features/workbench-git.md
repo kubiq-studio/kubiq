@@ -181,7 +181,7 @@ folder of its own is pinned this way, so `main` inside a folder stays where its 
 single click on a local or a remote-tracking branch row jumps the history to that branch's tip
 without filtering it: the tip's row is selected and scrolled to, under whatever filter is set, and
 only when that row is not drawn (hidden by the search or Mine, or older than the loaded pages) are
-the filters cleared and the log paged until it is, the way `GitView::jump_ref` waits for it —
+the filters cleared and the log paged until it is, the way `GitView::jump` waits for it —
 revealing the commit list if it was put away; a double-click checks it out (the toolbar's own
 confirm rule applies). A tag, stash or submodule row keeps its own click, which scrolls the list to
 the commit it points at. A search field above the sidebar's sections narrows every one of
@@ -195,7 +195,14 @@ reach the edge. The foot of the list carries a `Load more commits` row as a fall
 line: it sends the same request by hand for the rare frame nothing has scrolled near the end yet,
 and reads `Loading more…` while a page — scrolled or clicked for — is in flight. The history's search
 matches a commit's message and SHA, a searchable picker walks one branch instead of HEAD, and
-`my commits` keeps only what the signed-in user wrote; every filter clears together. A commit's
+`my commits` keeps only what the signed-in user wrote; every filter clears together. The
+`Go to HEAD` button beside the picker jumps the history to the commit `HEAD` points at, the same
+way a branch click jumps to its tip. A commit row carries a chip for each name that points at it,
+and the host gives each one its kind (`GitDecorationKind`): `HEAD` first, then the current
+branch, local branches, a remote's own `HEAD`, remote branches and tags. Green is local and blue is
+remote. `HEAD` (accent) and the current branch (green) are filled, `origin/HEAD` is outlined, the
+other branches carry only a coloured edge, and tags are yellow. The commit details show the same
+chips. A commit's
 lane is real: the host allocates it from actual parent ids, and the interface derives from the
 same `lane`/`merges`/`parents` the bus already carries which lanes are live above and below each
 row and which converge at it — the joins that turn into elbows and the births that open a new
@@ -314,7 +321,8 @@ is closed by `collapse_empty_regions()` instead, and the titlebar's side-panel s
 click. `select_git_ref()` reveals that panel if it was
 hidden; `jump_to_git_ref()` selects the commit the ref points at and scrolls the list to it, clearing the
 filters only when the row is not visible under them (`settle_git_jump()` finishes it after the log
-page that brings the commit in).
+page that brings the commit in). `jump_to_git_head()` does the same for `HEAD`: both go through
+`jump_git()` with a `GitJump`.
 `select_git_path()` reveals the diff panel. The IDE's right region stays shut on a first visit,
 whatever `settle_persistent_chat()` attaches behind it. `git_view()`, `git_view_mut()` and
 `git_entries()` are the accessors; `select_git_path()` is the one mutator that sends anything, and

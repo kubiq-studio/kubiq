@@ -468,8 +468,11 @@ struct DocState {
     /// The agent that last called a runbook tool on the document, and when ([`Service::touch`]).
     touched: Option<(Actor, Instant)>,
     /// The last `edited` change: when, its seq, and the cells before its burst began.
-    burst: Option<(Instant, u64, Vec<(String, String)>)>,
+    burst: Option<Burst>,
 }
+
+/// An `edited` burst: when it last grew, its change seq, and the cells before it began.
+type Burst = (Instant, u64, Vec<(String, String)>);
 
 const MAX_CHANGES: usize = 500;
 
@@ -3425,7 +3428,7 @@ mod tests {
         assert_eq!(f.state("set"), StepState::Checking);
         f.run(&["set-ok"]);
         f.wait();
-        assert_eq!(f.attempt("set-ok").finished.unwrap().passed, true);
+        assert!(f.attempt("set-ok").finished.unwrap().passed);
         assert_eq!(f.state("set"), StepState::Checking);
         f.service
             .verdict(&f.doc, "look", true, "all good".into())
@@ -3545,7 +3548,11 @@ mod tests {
         let added = added.replace(&format!("{{#{id}}}"), &format!("{{#{id} prelude}}"));
         std::fs::write(f.doc.abs(), &added).unwrap();
         let after = f.service.open(&f.doc).unwrap();
-        assert_eq!(after.commands["b"].prelude, [id.clone()], "{added}");
+        assert_eq!(
+            after.commands["b"].prelude,
+            std::slice::from_ref(&id),
+            "{added}"
+        );
         assert_ne!(after.commands["b"].hash, before.commands["b"].hash);
         assert!(after.commands["b"].display.starts_with("set -e\n"));
     }

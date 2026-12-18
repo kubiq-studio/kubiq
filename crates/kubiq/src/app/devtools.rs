@@ -92,18 +92,19 @@ impl AppState {
             }),
         };
 
-        let mut subscriptions = Vec::new();
-        subscriptions.push(watch(&inputs.smart, Field::Smart, window, cx));
-        subscriptions.push(watch(&inputs.base64, Field::Base64, window, cx));
-        subscriptions.push(watch(&inputs.jwt, Field::Jwt, window, cx));
-        subscriptions.push(watch(&inputs.time, Field::Time, window, cx));
-        subscriptions.push(watch(&inputs.url, Field::Url, window, cx));
-        subscriptions.push(watch(&inputs.hash, Field::Hash, window, cx));
-        subscriptions.push(watch(&inputs.hash_expect, Field::HashExpect, window, cx));
-        subscriptions.push(watch(&inputs.uuid_name, Field::UuidName, window, cx));
-        subscriptions.push(watch(&inputs.uuid_inspect, Field::UuidInspect, window, cx));
-        subscriptions.push(watch(&inputs.diff_left, Field::Diff, window, cx));
-        subscriptions.push(watch(&inputs.diff_right, Field::Diff, window, cx));
+        let subscriptions = vec![
+            watch(&inputs.smart, Field::Smart, window, cx),
+            watch(&inputs.base64, Field::Base64, window, cx),
+            watch(&inputs.jwt, Field::Jwt, window, cx),
+            watch(&inputs.time, Field::Time, window, cx),
+            watch(&inputs.url, Field::Url, window, cx),
+            watch(&inputs.hash, Field::Hash, window, cx),
+            watch(&inputs.hash_expect, Field::HashExpect, window, cx),
+            watch(&inputs.uuid_name, Field::UuidName, window, cx),
+            watch(&inputs.uuid_inspect, Field::UuidInspect, window, cx),
+            watch(&inputs.diff_left, Field::Diff, window, cx),
+            watch(&inputs.diff_right, Field::Diff, window, cx),
+        ];
 
         let focus = inputs.smart.clone();
         let mut state = DevtoolsState::new(inputs);

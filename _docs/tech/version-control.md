@@ -280,7 +280,8 @@ repository's own paths out of the map, which is the price of one map (`D99`).
 and the next cursor is the commit after the last one the page carried — absent at the end. An offset
 would re-walk from `HEAD` for every page and be wrong the moment the tree moved underneath. A page
 carries commit ids, the summary line, author and committer with their own clocks, the real parent
-ids, ref decorations built once per page by `decorations_of()`, and whether the commit's author is
+ids, ref decorations built once per page by `decorations_of()` — `HEAD` included, each with its
+`GitDecorationKind` so the interface never guesses local from remote — and whether the commit's author is
 the repository's configured identity. `rel_path` narrows a page to one path's history, which
 `touches_path()` answers per commit by diffing against the first parent — git2's revwalk has no
 pathspec — bounded by `PATH_SCAN_CEILING` so a path with no history cannot walk to the root. An

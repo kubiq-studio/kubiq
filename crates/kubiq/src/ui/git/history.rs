@@ -20,6 +20,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, canvas, div, point, px, uniform_list,
 };
 use gpui_component::input::Input;
+use kubiq_proto::git::{GitDecoration, GitDecorationKind};
 
 use crate::app::AppState;
 use crate::state::MenuId;
@@ -32,7 +33,7 @@ use crate::theme::{Family, Role};
 use crate::ui::eid;
 use crate::ui::kit::{
     ContextItem, Picker, PickerStyle, context_menu, elided, filter_bar, ghost_button, mono, panel,
-    pill, toggle_pill,
+    toggle_pill,
 };
 use crate::ui::{handler, indexed};
 
@@ -125,6 +126,12 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                     focused,
                 )))
                 .child(branch_picker(app, window, cx))
+                .child(ghost_button(
+                    "git-goto-head",
+                    None,
+                    "Go to HEAD",
+                    cx.listener(|this, _, _, cx| this.jump_to_git_head(cx)),
+                ))
                 .child(
                     div()
                         .pr_3()
@@ -299,12 +306,7 @@ fn commit_row(
                 .items_center()
                 .gap_1()
                 .overflow_hidden()
-                .children(commit.refs.iter().map(|name| {
-                    pill(theme::accent()).h(px(16.)).px_1().flex_none().child(
-                        mono(name.clone(), theme::text())
-                            .text_size(theme::font(Family::Chrome, Role::Micro)),
-                    )
-                }))
+                .children(commit.refs.iter().map(decoration_chip))
                 .child(elided(
                     eid("git-commit-summary", index),
                     commit.summary.clone(),
@@ -558,6 +560,54 @@ fn header_label(text: &'static str) -> gpui::Div {
 /// the uncommitted row's own placeholder gutters line up with the commit rows below them.
 fn gutter_width(lanes: usize) -> f32 {
     LANE_GUTTER.max(lanes as f32 * LANE_PITCH)
+}
+
+/// One name on a commit row, coloured by its kind so `HEAD`, the current branch, local branches,
+/// remote branches and tags read apart at a glance. Green is local and blue is remote. `HEAD`
+/// and the current branch are filled, a remote's own `HEAD` is outlined, and the rest only carry
+/// a coloured edge. Tags are yellow.
+pub(super) fn decoration_chip(decoration: &GitDecoration) -> AnyElement {
+    let (fill, edge, ink, outline) = match decoration.kind {
+        GitDecorationKind::Head => (theme::accent(), theme::accent(), theme::on_accent(), false),
+        GitDecorationKind::Current => (
+            theme::success(),
+            theme::success(),
+            theme::on_accent(),
+            false,
+        ),
+        GitDecorationKind::Local => (
+            theme::success_soft(),
+            theme::success(),
+            theme::text(),
+            false,
+        ),
+        GitDecorationKind::RemoteHead => (theme::info_soft(), theme::info(), theme::text(), true),
+        GitDecorationKind::Remote => (theme::info_soft(), theme::info(), theme::text(), false),
+        GitDecorationKind::Tag => (
+            theme::warning_soft(),
+            theme::warning(),
+            theme::text(),
+            false,
+        ),
+    };
+    let chip = div()
+        .h(px(16.))
+        .px_1()
+        .flex()
+        .flex_none()
+        .items_center()
+        .rounded_sm()
+        .bg(fill)
+        .border_color(edge);
+    let chip = if outline {
+        chip.border_1()
+    } else {
+        chip.border_l(px(theme::accent_edge()))
+    };
+    chip.child(
+        mono(decoration.name.clone(), ink).text_size(theme::font(Family::Chrome, Role::Micro)),
+    )
+    .into_any_element()
 }
 
 /// The colour a lane draws in. Four tokens, cycled — a lane is not a state, so it borrows the

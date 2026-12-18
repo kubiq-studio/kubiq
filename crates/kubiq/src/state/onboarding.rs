@@ -224,7 +224,7 @@ impl OnboardingRun {
 
     /// Open `sub` over this run, which it keeps as its parent.
     pub fn enter_sub(&mut self, mut sub: OnboardingRun) {
-        let parent = std::mem::replace(self, OnboardingRun::default());
+        let parent = std::mem::take(self);
         sub.parent = Some(Box::new(parent));
         *self = sub;
     }

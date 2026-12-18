@@ -40,7 +40,7 @@ use crate::state::file_picker::{
     Commit, FilePickerState, PickKind, PickerCount, PickerKey, PickerOwner, PickerView, Pressed,
 };
 use crate::state::git::{
-    ChangeSection, GitAction, GitConfirm, GitMenuKind, GitPending, GitView, RefSection,
+    ChangeSection, GitAction, GitConfirm, GitJump, GitMenuKind, GitPending, GitView, RefSection,
     Side as GitSide, can_stage, can_unstage, checkout_conflict, commit_rows, ref_rows,
     submodule_rows,
 };
@@ -1651,6 +1651,7 @@ mod kb;
 mod mark;
 mod mission;
 pub use mission::OpenMissionRow;
+mod exec;
 mod nav;
 mod new_agent;
 mod new_mission;
@@ -1662,7 +1663,6 @@ mod picker;
 mod place;
 mod plan;
 mod policy;
-mod exec;
 mod present;
 mod projects;
 pub mod publish;
@@ -1677,8 +1677,8 @@ mod shell;
 mod sink;
 mod size;
 pub mod ssh_connect;
-mod store;
 pub(crate) mod stats;
+mod store;
 mod tasksrc;
 mod tests;
 mod themes;
@@ -1952,6 +1952,8 @@ pub fn install_key_bindings(cx: &mut App) {
     cx.bind_keys(crate::ui::kb::password::key_bindings());
     cx.bind_keys(crate::ui::mdview::outline::key_bindings());
     cx.bind_keys(crate::ui::mdview::search::key_bindings());
+    // After the Markdown find's: ⌘F inside the composer opens the chat's bar.
+    cx.bind_keys(crate::ui::conversation::find::key_bindings());
     cx.bind_keys(crate::ui::mdview::blockedit::key_bindings());
     cx.bind_keys(crate::ui::archify::paint::key_bindings());
     cx.bind_keys(crate::ui::cells::keys::key_bindings());

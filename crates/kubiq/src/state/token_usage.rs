@@ -242,7 +242,7 @@ pub fn show_x_label(index: usize, count: usize) -> bool {
         8..=14 => 2,
         _ => 5,
     };
-    count > index && (count - 1 - index) % every == 0
+    count > index && (count - 1 - index).is_multiple_of(every)
 }
 
 /// The x label of a day: `Today` for the last one, else `Dec 5`.

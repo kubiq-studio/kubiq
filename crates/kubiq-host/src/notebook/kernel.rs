@@ -47,7 +47,10 @@ pub enum Channel {
 pub enum KernelEvent {
     Message(Channel, JupyterMessage),
     /// The process ended (or could not be read any longer).
-    Exited { code: Option<i32>, tail: String },
+    Exited {
+        code: Option<i32>,
+        tail: String,
+    },
 }
 
 /// A tagged event: `tag` is the generation [`start`] was given.
@@ -193,7 +196,9 @@ impl Kernel {
             Channel::Stdin => &mut self.stdin,
             _ => &mut self.shell,
         };
-        socket.send(&frames).map_err(|e| format!("kernel socket: {e}"))
+        socket
+            .send(&frames)
+            .map_err(|e| format!("kernel socket: {e}"))
     }
 
     /// Send `execute_request`; returns its `msg_id`, which every output names as its parent.
@@ -215,7 +220,10 @@ impl Kernel {
 
     /// Answer an `input_request` whose header was `parent`.
     pub fn input_reply(&mut self, parent: Json, value: &str) -> Result<(), String> {
-        let mut msg = self.message("input_reply", Json::sorted(vec![("value".into(), Json::str(value))]));
+        let mut msg = self.message(
+            "input_reply",
+            Json::sorted(vec![("value".into(), Json::str(value))]),
+        );
         msg.parent_header = parent;
         self.send(Channel::Stdin, &msg)
     }
@@ -255,21 +263,34 @@ impl Kernel {
             let _ = child.kill();
             let _ = child.wait();
         }
-        for socket in self.readers.iter().chain([&self.shell, &self.control, &self.stdin]) {
+        for socket in self
+            .readers
+            .iter()
+            .chain([&self.shell, &self.control, &self.stdin])
+        {
             socket.shutdown();
         }
         let _ = std::fs::remove_file(&self.connection_file);
     }
 }
 
-fn reader(mut socket: Socket, channel: Channel, key: Vec<u8>, tag: u64, events: flume::Sender<Tagged>) {
+fn reader(
+    mut socket: Socket,
+    channel: Channel,
+    key: Vec<u8>,
+    tag: u64,
+    events: flume::Sender<Tagged>,
+) {
     let _ = std::thread::Builder::new()
         .name("kubiq-kernel-read".into())
         .spawn(move || {
             while let Ok(frames) = socket.recv() {
                 match JupyterMessage::decode(&frames, &key) {
                     Ok(msg) => {
-                        if events.send((tag, KernelEvent::Message(channel, msg))).is_err() {
+                        if events
+                            .send((tag, KernelEvent::Message(channel, msg)))
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -282,8 +303,13 @@ fn reader(mut socket: Socket, channel: Channel, key: Vec<u8>, tag: u64, events: 
 /// Launch a kernel and wait until it answers. Blocks for up to [`READY_TIMEOUT`].
 pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<Kernel, String> {
     let ports = free_ports().map_err(|e| format!("No free port: {e}"))?;
-    let key_text: String = random_bytes(32).iter().map(|b| format!("{b:02x}")).collect();
-    let id = kubiq_proto::ids::NotebookRunId::generate().to_string().to_lowercase();
+    let key_text: String = random_bytes(32)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let id = kubiq_proto::ids::NotebookRunId::generate()
+        .to_string()
+        .to_lowercase();
     let connection_file = launch.runtime_dir.join(format!("kernel-{id}.json"));
     write_private(
         &connection_file,
@@ -321,21 +347,22 @@ pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<
     let child = Arc::new(Mutex::new(child));
     // A failed start takes the whole tree down: under `uv run` the leader is uv, and the kernel is
     // its child.
-    let fail = |what: String, child: &Arc<Mutex<Child>>, group: Option<&kubiq_cells::process::Group>| {
-        if let Some(group) = group {
-            let _ = group.kill_tree();
-        }
-        let mut c = child.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = c.kill();
-        let _ = c.wait();
-        let _ = std::fs::remove_file(&connection_file);
-        let tail = tail.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if tail.trim().is_empty() {
-            what
-        } else {
-            format!("{what}\n{}", tail.trim_end())
-        }
-    };
+    let fail =
+        |what: String, child: &Arc<Mutex<Child>>, group: Option<&kubiq_cells::process::Group>| {
+            if let Some(group) = group {
+                let _ = group.kill_tree();
+            }
+            let mut c = child.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = c.kill();
+            let _ = c.wait();
+            let _ = std::fs::remove_file(&connection_file);
+            let tail = tail.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if tail.trim().is_empty() {
+                what
+            } else {
+                format!("{what}\n{}", tail.trim_end())
+            }
+        };
     let deadline = Instant::now() + READY_TIMEOUT;
     let session = format!("kubiq-{id}");
     let identity = session.as_bytes().to_vec();
@@ -343,12 +370,25 @@ pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<
     // The shell socket proves the kernel is listening; poll its exit meanwhile.
     let shell = loop {
         if let Some(code) = exited(&child) {
-            return Err(fail(format!("Kernel exited during start: status {code:?}"), &child, Some(&group)));
+            return Err(fail(
+                format!("Kernel exited during start: status {code:?}"),
+                &child,
+                Some(&group),
+            ));
         }
         if Instant::now() >= deadline {
-            return Err(fail("Kernel did not start: timed out".into(), &child, Some(&group)));
+            return Err(fail(
+                "Kernel did not start: timed out".into(),
+                &child,
+                Some(&group),
+            ));
         }
-        match Socket::connect(ports.shell, "DEALER", Some(&identity), Instant::now() + Duration::from_secs(1)) {
+        match Socket::connect(
+            ports.shell,
+            "DEALER",
+            Some(&identity),
+            Instant::now() + Duration::from_secs(1),
+        ) {
             Ok(socket) => break socket,
             Err(_) => std::thread::sleep(Duration::from_millis(200)),
         }
@@ -360,9 +400,12 @@ pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<
         let stdin = connect(ports.stdin, "DEALER", Some(&identity))?;
         let control = connect(ports.control, "DEALER", None)?;
         let mut iopub = connect(ports.iopub, "SUB", None)?;
-        iopub.send(&[vec![1u8]]).map_err(|e| format!("Kernel socket: {e}"))?;
+        iopub
+            .send(&[vec![1u8]])
+            .map_err(|e| format!("Kernel socket: {e}"))?;
         let mut hb = connect(ports.hb, "REQ", None)?;
-        hb.send(&[Vec::new(), b"ping".to_vec()]).map_err(|e| format!("Heartbeat: {e}"))?;
+        hb.send(&[Vec::new(), b"ping".to_vec()])
+            .map_err(|e| format!("Heartbeat: {e}"))?;
         hb.set_read_timeout(Some(Duration::from_secs(10))).ok();
         hb.recv().map_err(|e| format!("Heartbeat: {e}"))?;
         hb.shutdown();
@@ -391,18 +434,31 @@ pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<
 
     // kernel_info until it answers and iopub has said anything (proof the subscription is live).
     let mut ready = false;
-    kernel.shell.set_read_timeout(Some(Duration::from_secs(2))).ok();
-    iopub.set_read_timeout(Some(Duration::from_millis(500))).ok();
+    kernel
+        .shell
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .ok();
+    iopub
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .ok();
     while !ready && Instant::now() < deadline {
         if let Some(code) = exited(&child) {
-            return Err(fail(format!("Kernel exited during start: status {code:?}"), &child, Some(&kernel.group)));
+            return Err(fail(
+                format!("Kernel exited during start: status {code:?}"),
+                &child,
+                Some(&kernel.group),
+            ));
         }
         let info = kernel.message("kernel_info_request", Json::Obj(Vec::new()));
         if kernel.send(Channel::Shell, &info).is_err() {
             break;
         }
-        let Ok(frames) = kernel.shell.recv() else { continue };
-        let Ok(reply) = JupyterMessage::decode(&frames, &key) else { continue };
+        let Ok(frames) = kernel.shell.recv() else {
+            continue;
+        };
+        let Ok(reply) = JupyterMessage::decode(&frames, &key) else {
+            continue;
+        };
         kernel.language = reply
             .content
             .get("language_info")
@@ -418,13 +474,23 @@ pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<
     }
     if !ready {
         kernel.shutdown();
-        return Err(fail("Kernel did not answer: timed out".into(), &child, None));
+        return Err(fail(
+            "Kernel did not answer: timed out".into(),
+            &child,
+            None,
+        ));
     }
     kernel.shell.set_read_timeout(None).ok();
     iopub.set_read_timeout(None).ok();
     // Anything else the start's own requests caused is stale; the readers start clean.
     let read = |s: &Socket| s.try_clone().map_err(|e| format!("Kernel socket: {e}"));
-    let halves = (|| Ok::<_, String>((read(&kernel.shell)?, read(&kernel.stdin)?, read(&kernel.control)?)))();
+    let halves = (|| {
+        Ok::<_, String>((
+            read(&kernel.shell)?,
+            read(&kernel.stdin)?,
+            read(&kernel.control)?,
+        ))
+    })();
     let (shell_r, stdin_r, control_r) = match halves {
         Ok(h) => h,
         Err(e) => {
@@ -438,19 +504,27 @@ pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<
         .collect();
     reader(shell_r, Channel::Shell, key.clone(), tag, events.clone());
     reader(stdin_r, Channel::Stdin, key.clone(), tag, events.clone());
-    reader(control_r, Channel::Control, key.clone(), tag, events.clone());
+    reader(
+        control_r,
+        Channel::Control,
+        key.clone(),
+        tag,
+        events.clone(),
+    );
     reader(iopub, Channel::Iopub, key, tag, events.clone());
 
     let watched = Arc::clone(&child);
     let _ = std::thread::Builder::new()
         .name("kubiq-kernel-exit".into())
-        .spawn(move || loop {
-            if let Some(code) = exited(&watched) {
-                let tail = tail.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                let _ = events.send((tag, KernelEvent::Exited { code, tail }));
-                break;
+        .spawn(move || {
+            loop {
+                if let Some(code) = exited(&watched) {
+                    let tail = tail.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let _ = events.send((tag, KernelEvent::Exited { code, tail }));
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(250));
             }
-            std::thread::sleep(Duration::from_millis(250));
         });
     Ok(kernel)
 }

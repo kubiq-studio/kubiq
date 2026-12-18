@@ -3,11 +3,11 @@ id: feat-workbench-db-advanced
 title: DB advanced mode — PostgreSQL administration
 kind: feature
 status: draft
-summary: DB mode's advanced mode, PostgreSQL in full and SQL Server's table properties, principals and apply — the engine-neutral wire and the `AdminFeature` gate, the object tab with its Data, Structure and DDL subtabs and the pending batch of its property views, the Admin group and the admin tab with its Activity, Roles, Tablespaces and Settings pages, the object panels, maintenance and the Jobs panel, backup and restore, import and export, and the host's property read, `PgChange` rendering and job runners behind them.
+summary: DB mode's advanced mode, PostgreSQL in full and SQL Server's table properties, principals, apply and Activity page — the engine-neutral wire and the `AdminFeature` gate, the object tab with its Data, Structure and DDL subtabs and the pending batch of its property views, the Admin group and the admin tab with its Activity, Roles, Tablespaces and Settings pages, the object panels, maintenance and the Jobs panel, backup and restore, import and export, and the host's property read, `PgChange` rendering and job runners behind them.
 read_when: you are changing an advanced PostgreSQL connection — the object tab, a property view, the Pending strip, the admin tab or one of its pages, an object panel, a maintenance, backup, restore, import or export job, a `PgChange`, or an advanced SQL MCP tool
-updated: 2026-12-15
+updated: 2026-12-17
 verified: 2026-12-15
-code_anchors: [crates/kubiq/src/state/db/item.rs, crates/kubiq/src/app/db/item.rs, crates/kubiq/src/ui/db/item.rs, crates/kubiq/tests/db_object_tab.rs, crates/kubiq/src/ext/db_admin.rs, crates/kubiq/src/state/db/admin.rs, crates/kubiq/src/app/db/admin.rs, crates/kubiq/src/ui/db/admin.rs, crates/kubiq/tests/db_admin.rs, crates/kubiq-host/src/db/reach.rs, crates/kubiq-db/src/admin.rs, crates/kubiq-db/src/mssql/mod.rs, crates/kubiq-db/src/mssql/version.rs, crates/kubiq-db/src/mssql/change.rs, crates/kubiq-db/src/mssql/ddl.rs, crates/kubiq-db/src/driver/mssql.rs, crates/kubiq-db/src/driver/mssql/props.rs, crates/kubiq-db/src/driver/mssql/principals.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/ms_changes.rs, crates/kubiq/src/state/db/ms_principals.rs, crates/kubiq/src/app/db/ms_props.rs, crates/kubiq/src/app/db/ms_roles.rs, crates/kubiq/src/ui/db/ms_props.rs, crates/kubiq/src/ui/db/ms_roles.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs, crates/kubiq-db/src/pg/dump.rs, crates/kubiq-host/src/db/utility.rs, crates/kubiq-cells/src/process.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-db/src/driver/postgres.rs, crates/kubiq-host/src/mcp/sql/utility.rs, crates/kubiq/src/state/db/utility.rs, crates/kubiq/src/app/db/utility.rs, crates/kubiq/src/ui/db/utility.rs, crates/kubiq-db/src/pg/copy.rs, crates/kubiq-db/src/driver/postgres/copy.rs, crates/kubiq-host/src/db/copy.rs, crates/kubiq-host/src/mcp/sql/copy.rs, crates/kubiq/src/state/db/copy.rs, crates/kubiq/src/app/db/copy.rs, crates/kubiq/src/ui/db/copy.rs, crates/kubiq-db/src/pg/objects.rs, crates/kubiq-db/src/driver/postgres/objects.rs, crates/kubiq/src/state/db/object.rs, crates/kubiq/src/app/db/object.rs, crates/kubiq/src/ui/db/object.rs]
+code_anchors: [crates/kubiq/src/state/db/item.rs, crates/kubiq/src/app/db/item.rs, crates/kubiq/src/ui/db/item.rs, crates/kubiq/tests/db_object_tab.rs, crates/kubiq/src/ext/db_admin.rs, crates/kubiq/src/state/db/admin.rs, crates/kubiq/src/app/db/admin.rs, crates/kubiq/src/ui/db/admin.rs, crates/kubiq/tests/db_admin.rs, crates/kubiq-host/src/db/reach.rs, crates/kubiq-db/src/admin.rs, crates/kubiq-db/src/mssql/mod.rs, crates/kubiq-db/src/mssql/version.rs, crates/kubiq-db/src/mssql/change.rs, crates/kubiq-db/src/mssql/ddl.rs, crates/kubiq-db/src/driver/mssql.rs, crates/kubiq-db/src/driver/mssql/props.rs, crates/kubiq-db/src/driver/mssql/principals.rs, crates/kubiq-db/src/driver/mssql/activity.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/ms_changes.rs, crates/kubiq/src/state/db/ms_principals.rs, crates/kubiq/src/app/db/ms_props.rs, crates/kubiq/src/app/db/ms_roles.rs, crates/kubiq/src/ui/db/ms_props.rs, crates/kubiq/src/ui/db/ms_roles.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs, crates/kubiq-db/src/pg/dump.rs, crates/kubiq-host/src/db/utility.rs, crates/kubiq-cells/src/process.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-db/src/driver/postgres.rs, crates/kubiq-host/src/mcp/sql/utility.rs, crates/kubiq/src/state/db/utility.rs, crates/kubiq/src/app/db/utility.rs, crates/kubiq/src/ui/db/utility.rs, crates/kubiq-db/src/pg/copy.rs, crates/kubiq-db/src/driver/postgres/copy.rs, crates/kubiq-host/src/db/copy.rs, crates/kubiq-host/src/mcp/sql/copy.rs, crates/kubiq/src/state/db/copy.rs, crates/kubiq/src/app/db/copy.rs, crates/kubiq/src/ui/db/copy.rs, crates/kubiq-db/src/pg/objects.rs, crates/kubiq-db/src/driver/postgres/objects.rs, crates/kubiq/src/state/db/object.rs, crates/kubiq/src/app/db/object.rs, crates/kubiq/src/ui/db/object.rs]
 depends_on: [feat-workbench-db, tech-transport, tech-ui, tech-decisions]
 review_cycle: monthly
 ---
@@ -109,8 +109,8 @@ the first page the connection serves.
 Its rows are the container's group entries in registration order: the base seeds Activity, Roles,
 Tablespaces and Settings, and an edition's rows follow them. A row is drawn for the engines that
 serve its feature (`DbAdminPlace::GroupWhen`, a test on `DbKind`). The plain `Group` and `Menu`
-places mean PostgreSQL. On SQL Server the group shows one row, **Logins and users**
-(`DB_ADMIN_LOGINS`, `AdminPanel::Logins`). A press runs the entry's `open` with a
+places mean PostgreSQL. On SQL Server the group shows two rows, **Activity** and **Logins and
+users** (`DB_ADMIN_LOGINS`, `AdminPanel::Logins`). A press runs the entry's `open` with a
 `DbAdminTarget` (project, connection, label, database, table). The project is `None` when the
 window shows none: the base's rows still open the admin tab. The container's menu group is empty
 in the base. An edition's menu entries follow the base's own on every advanced row below the
@@ -205,10 +205,14 @@ Success opens the new object's panel. A failure stays in the question.
 
 **Activity** is the first Admin row. It opens the admin tab on its **Activity page** (keyed
 `dbactivity:<conn>`, `state/db/activity.rs`). The page polls `DbActivity` every 1, 2, 5, 10 or 30 s,
-only while it is drawn, with one request in flight. Pause stops the poll. It has a database picker,
-**Hide idle**, a filter, four stat tiles with sparklines (sessions, TPS, blocks hit, temp, the
+only while it is drawn, with one request in flight. Pause stops the poll. Its toolbar is a filter
+field and two `kit::ToolStrip`s. The filter field shrinks first. Then the database picker and
+**Hide idle** (left strip) and the interval picker, Pause and Refresh (right strip) move into their
+More panels. It has four stat tiles with sparklines (sessions, TPS, blocks hit, temp, the
 `db_chart_1..4` tokens, `kit::spark`) and the views Sessions, Locks and Prepared. TPS comes from two
-samples of the same database. A blocked row names its blocker (`prepared` for a prepared
+samples of the same database. A tile shows its figure over its caption, each on one line, cut with
+an ellipsis when narrow. The sparkline stands at its right. A tile is at least 200 px wide: the
+tile row wraps to two by two, then to one tile in each row, before a tile gets narrower. A blocked row names its blocker (`prepared` for a prepared
 transaction), and a row open for 60 s is marked. A request with no reply is given up after three
 intervals (at least 30 s), or when the connection goes down. The Sessions, Locks and Prepared lists
 are virtualised (`gpui::uniform_list`). The panel draws only the rows in view, so it shows every
@@ -219,6 +223,21 @@ session is closed after 60 s with no signal. It refuses the tree's session (`Key
 reads the panel. It carries the session's `backend_start`. Before it sends, the panel checks that
 the latest round still lists that pid with that start. Kubiq's own session has no actions. **Ask
 agent** opens a new agent with the read SQL server and the session's facts.
+
+The detail strip's expand button shows the session's whole query read-only in the zoom dialog
+(`ui::cells::zoom`): SQL highlighting, selection with Cmd+C, Copy all in the header. Esc, the ×
+and an outside click close it.
+
+**SQL Server has the same page** (`DbActivityTab::engine`). Its tiles read sessions, batch
+requests per second, buffer cache hit and tempdb in use. It has no Prepared view and no Cancel:
+its one signal is Terminate, which runs `KILL <pid>` behind the same confirm. In place of Prepared
+it has **Top queries**: the 50 heaviest cached statements, ordered by total CPU, total duration,
+total reads or executions (the *Order by* choice, default total CPU). A row shows the statement,
+its database, the runs, the total and average CPU, duration and logical reads, and the last run.
+The filter matches the statement and the database. A row's expand button, or a double click on
+the row, shows the whole statement in the same zoom dialog, with the runs and the averages on its
+facts line. The poll reads the list only while it is on screen (`DbActivity::top`), and a new
+order drops the round in flight and reads again at once.
 
 ## The property read
 
@@ -344,12 +363,32 @@ come, and `locks_more` counts the rest. A lock of a prepared transaction has pid
 The match is on the virtual transaction of the prepared transaction's own `transactionid` lock.
 After a batch that `carries_secret`, the session runs `SELECT 1`, so the password is not last.
 
+**SQL Server fills the same `PgActivity`** from its DMVs (`driver/mssql/activity.rs`), in three
+queries. The sessions are `sys.dm_exec_sessions` with `is_user_process = 1`, joined to
+`dm_exec_requests`, `dm_exec_connections` and the text of `dm_exec_sql_text`. A session with a
+request is `active`, one with an open transaction is `idle in transaction`, and any other one is
+`idle`. The wait is the request's `wait_type`, and `blocked_by` is its `blocking_session_id`.
+`backend_start` is the `login_time`. The locks are `sys.dm_tran_locks` of other sessions, less the
+shared database lock that every session holds, with the schema and name of an `OBJECT` lock. The
+counters come from `sys.dm_os_performance_counters` and are server-wide: `transactions` is the
+cumulative `Batch Requests/sec`, the hit share is `Buffer cache hit ratio` over its base, and
+`temp_bytes` is the tempdb space allocated now. A database name narrows the sessions and the
+locks only. The Prepared list stays empty. When the request carries `top` (a `TopSort`), a
+fourth query (`top_sql`) reads `sys.dm_exec_query_stats` with the text of `dm_exec_sql_text`,
+cut to the statement by `statement_start_offset` and `statement_end_offset`, and the database
+from the plan's `dbid` attribute. It returns the `TOP 50` by the chosen total into
+`PgActivity::top`, each text cut at 16 000 characters and redacted. The database name narrows it
+too. PostgreSQL ignores `top`. The queries need `VIEW SERVER STATE`.
+
 `DbSignalBackend` runs `guarded_signal_sql`: one statement that signals the pid only if it is a
 client backend, not the session that runs it, not the `reader` pid when given, and started at
 `backend_start` when given. The window's signal runs on `Key::Signal`, so its `reader` is the pid
 of the window's `Key::Meta` session, which records it when an Activity round reads its own row
 (`Origin::activity_pid`). An agent reads and signals on the same session, so it gives no `reader`.
-`signal_outcome` turns any other target into a failure that names why. The reader and the session
+`signal_outcome` turns any other target into a failure that names why. On SQL Server
+`kill_sql` is one batch with the same checks (a user session, `login_time`, the database), then
+`KILL <pid>`, and `kill_outcome` reads it. A cancel is refused: SQL Server cannot stop the query
+of another session and keep the session. The reader and the session
 that runs the statement get the same "this session" failure. The answer is `DbBackendSignaled`
 with the server's boolean (`false`: no such pid). Both have the `DbRoles` gate, and the signal
 also refuses a read-only connection. Agents reach them through `AgentDb::activity` and
@@ -373,7 +412,7 @@ switch, that test and not read-only.
 feature of the mode: `TableProps`, `Principals`, `Apply`, `ObjectProps`, `Activity`, `Settings`,
 `Tablespaces`, `Maintenance`, `Copy`, `Backup` and `Extensions`. `served_by(kind)` answers for an
 engine, and `DbConnection::serves` answers for a connection. PostgreSQL serves all. SQL Server
-serves `TableProps`, `Principals` and `Apply`. The other engines serve none. The host calls
+serves `TableProps`, `Principals`, `Apply` and `Activity`. The other engines serve none. The host calls
 `jobs::require_advanced(o, conn, feature)` before a job, and the maintenance, copy and utility
 jobs call it too. A refusal names the engine and the feature. The interface asks the same gate:
 the Admin group, the explorer menu (`DbMenuRow::PropsTable` offers a SQL Server table only

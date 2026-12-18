@@ -236,7 +236,8 @@ mod tests {
     }
 
     /// Each engine lists the rows it serves: PostgreSQL every PostgreSQL panel, SQL Server its
-    /// principals panel only, under its own name. An edition's plain rows are PostgreSQL's.
+    /// Activity and principals panels, the latter under its own name. An edition's plain rows are
+    /// PostgreSQL's.
     #[test]
     fn the_admin_group_lists_what_the_engine_serves() {
         let labels = |kind| group_entries(kind).map(|s| s.label).collect::<Vec<_>>();
@@ -244,7 +245,7 @@ mod tests {
             labels(DbKind::Postgres),
             ["Activity", "Roles", "Tablespaces", "Settings"]
         );
-        assert_eq!(labels(DbKind::MsSql), ["Logins and users"]);
+        assert_eq!(labels(DbKind::MsSql), ["Activity", "Logins and users"]);
         assert!(labels(DbKind::Sqlite).is_empty());
         assert!(DbAdminPlace::Group.serves(DbKind::Postgres));
         assert!(!DbAdminPlace::Group.serves(DbKind::MsSql));

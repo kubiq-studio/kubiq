@@ -522,7 +522,7 @@ fn runs_and_stars_are_written_to_the_projects_preferences(cx: &mut TestAppContex
             Message::SetPreferences { value, .. } => prefs::decode::<ViewPrefs>(&value),
             _ => None,
         })
-        .last()
+        .next_back()
         .expect("the preferences were written");
     assert_eq!(last.tool_recents, vec![watch]);
     assert_eq!(last.tool_favorites, vec![build]);

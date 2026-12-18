@@ -173,7 +173,7 @@ impl Rig {
     }
 
     /// The agent says it is done: what `use-task`'s `change_state` does.
-    fn to_review(&mut self, task: TaskId) {
+    fn move_to_review(&mut self, task: TaskId) {
         self.work
             .lock()
             .move_task(self.project, task, Status::InReview, None);
@@ -343,7 +343,7 @@ fn planning_to_review_end_to_end() {
     assert_eq!(rig.task(work_task).worker, Some(worker));
 
     // The worker moves its task to review and the runner wakes: the mission is in review.
-    rig.to_review(work_task);
+    rig.move_to_review(work_task);
     let effects = rig.run(mission);
     assert_eq!(rig.status(mission), Status::InReview);
     let snapshot = effects
@@ -485,7 +485,7 @@ fn an_approved_task_waits_for_confirm_and_a_reject_while_alive_is_its_next_turn(
 
     let effects = rig.run(mission);
     let (worker, _) = rig.launch_answered(mission, &effects);
-    rig.to_review(id);
+    rig.move_to_review(id);
     rig.run(mission);
     // Approval on: the mission does not move to review over a task waiting for the user.
     assert_eq!(rig.status(mission), Status::InProgress);
@@ -515,7 +515,7 @@ fn an_approved_task_waits_for_confirm_and_a_reject_while_alive_is_its_next_turn(
     assert!(rig.events(id).contains(&RunEvent::Rejected));
 
     // It comes back and the user confirms: done, and the mission follows.
-    rig.to_review(id);
+    rig.move_to_review(id);
     rig.act(id, MissionTaskAction::Confirm);
     assert_eq!(rig.status(id), Status::Done);
     assert_eq!(rig.status(mission), Status::InReview);
@@ -644,7 +644,7 @@ fn two_failed_agent_reviews_hit_the_cap_and_confirm_anyway_closes_both() {
     assert_eq!(rig.status(check_id), Status::Ready);
 
     // The worker fixes it and goes back to review: the reviewer runs again and fails it again.
-    rig.to_review(work_id);
+    rig.move_to_review(work_id);
     let effects = rig.run(mission);
     let (_, asked_for, _) = launch_of(&effects);
     assert_eq!(asked_for, check_id);
@@ -778,7 +778,7 @@ fn a_coordinator_hears_every_finish_and_a_stopped_one_is_revived_with_all_it_mis
     assert_eq!(launch_of(&effects).1, first_id);
     rig.launch_answered(mission, &effects);
     assert!(rig.inbox(mission).is_empty(), "a start is not news");
-    rig.to_review(first_id);
+    rig.move_to_review(first_id);
     rig.run(mission);
     let inbox = rig.inbox(mission);
     assert_eq!(inbox.len(), 1);
@@ -795,7 +795,7 @@ fn a_coordinator_hears_every_finish_and_a_stopped_one_is_revived_with_all_it_mis
     // Sent back for rework and finished again: told both times — no once-per-spawn dedupe.
     rig.move_to(first_id, Status::InProgress);
     rig.run(mission);
-    rig.to_review(first_id);
+    rig.move_to_review(first_id);
     rig.run(mission);
     let inbox = rig.inbox(mission);
     assert!(inbox.iter().any(|u| u.contains("back in progress")));
@@ -827,7 +827,7 @@ fn a_coordinator_hears_every_finish_and_a_stopped_one_is_revived_with_all_it_mis
     let agent = AgentId::generate();
     rig.live.insert(agent);
     rig.answer(mission, id, LaunchOutcome::Launched(agent));
-    rig.to_review(second_id);
+    rig.move_to_review(second_id);
     rig.run(mission);
     assert!(
         rig.inbox(mission)
@@ -870,7 +870,7 @@ fn a_failed_review_is_told_and_the_review_is_ready_again_once_the_work_is_back()
     assert!(update.contains(&work_id.to_string()) && update.contains("back in progress"));
     assert!(update.contains(&check_id.to_string()) && update.contains("ready again"));
 
-    rig.to_review(work_id);
+    rig.move_to_review(work_id);
     rig.run(mission);
     let update = rig.inbox(mission).last().cloned().unwrap();
     assert!(update.contains("is finished"));

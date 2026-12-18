@@ -24,6 +24,7 @@ fn the_overlay_draws_the_same_rows_in_the_same_order() {
         "File explorer",
         "Editor",
         "Search",
+        "Databases",
         "Browser",
         "Harnesses",
         "Agent definitions",
@@ -47,6 +48,7 @@ fn the_overlay_draws_the_same_rows_in_the_same_order() {
     expected.push("Extensions demo");
     expected.push("Diagrams");
     expected.push("Cells");
+    expected.push("Execution");
     assert_eq!(rows, expected);
 }
 
@@ -161,11 +163,11 @@ fn the_live_dialog_offers_general_always_and_the_record_backed_only_with_a_recor
     }
 }
 
-/// The sections that ask the host something on arrival, and only those — eleven, and twelve on
+/// The sections that ask the host something on arrival, and only those — twelve, and thirteen on
 /// Windows, where Shell integration asks the same way Command line does. The chain of
 /// `if nav == …` this replaced is what a contributed section could not have joined.
 #[test]
-fn eleven_overlay_sections_ask_something_on_arrival() {
+fn twelve_overlay_sections_ask_something_on_arrival() {
     let asking: Vec<&str> = app_sections()
         .iter()
         .filter(|spec| spec.on_show.is_some())
@@ -187,6 +189,7 @@ fn eleven_overlay_sections_ask_something_on_arrival() {
     if cfg!(windows) {
         expected.push(ids::SHELL_INTEGRATION.0);
     }
+    expected.push(ids::EXECUTION.0);
     assert_eq!(asking, expected);
 }
 

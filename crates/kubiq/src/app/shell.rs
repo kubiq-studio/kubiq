@@ -1280,6 +1280,12 @@ impl AppState {
             self.close_menu(cx);
             return;
         }
+        // A tool strip's More panel is a menu too, but the strip keeps its open state itself
+        // (`kit::ToolStrip`). Peeled after `open_menu`, because a picker inside the panel is
+        // drawn over it.
+        if crate::ui::kit::strip::dismiss_open(window) {
+            return;
+        }
         // A picker whose list is down over a form is the same case, and `open_menu` does not know
         // about it: a picker inside a modal keeps its open state on the form, because the modal is
         // redrawn from state on every frame. Peeled here, or Escape would take the half-filled

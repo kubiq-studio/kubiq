@@ -666,8 +666,8 @@ impl Agents {
                     steers: harness.io_support().multi_turn && harness.io_support().steer,
                     device_login: harness.shares_home() && harness.device_login(),
                     system_prompt: {
-                        let support =
-                            harness.system_prompt_support(&agent_manager::spec::IoModes::Structured);
+                        let support = harness
+                            .system_prompt_support(&agent_manager::spec::IoModes::Structured);
                         kubiq_proto::messages::SystemPromptSupportInfo {
                             replace: support.replace,
                             append: support.append,
@@ -921,7 +921,7 @@ impl Agents {
     /// definitions per harness row, and one that names none belongs to no row.
     pub fn definitions(&self) -> Result<Vec<AgentDefinition>> {
         let store = self.definition_store();
-        Ok(Self::infos(&store, None, None).context("reading the definitions Kubiq knows")?)
+        Self::infos(&store, None, None).context("reading the definitions Kubiq knows")
     }
 
     /// One project's own definitions, each carrying the project it is scoped to. Empty for a
@@ -1348,15 +1348,14 @@ impl Agents {
             return Ok(false);
         }
         let types = self.types();
-        let (harness, model) = match default
-            .filter(|it| types.iter().any(|t| t.available && t.id == it.agent_type))
-        {
-            Some(it) => (it.agent_type.clone(), it.model.clone()),
-            None => match types.into_iter().find(|it| it.available) {
-                Some(it) => (it.id, None),
-                None => return Ok(false),
-            },
-        };
+        let (harness, model) =
+            match default.filter(|it| types.iter().any(|t| t.available && t.id == it.agent_type)) {
+                Some(it) => (it.agent_type.clone(), it.model.clone()),
+                None => match types.into_iter().find(|it| it.available) {
+                    Some(it) => (it.id, None),
+                    None => return Ok(false),
+                },
+            };
         for (id, description, tags, mcps) in [
             (
                 "Coordinator",
@@ -1905,7 +1904,9 @@ impl Agents {
                 }
             }
             // Left out entirely: not replaced by an application entry of the same id either.
-            global_catalog.mcps.retain(|entry| !hidden.contains(&entry.id));
+            global_catalog
+                .mcps
+                .retain(|entry| !hidden.contains(&entry.id));
             if let Some(layer) = &mut project_catalog {
                 layer.mcps.retain(|entry| !hidden.contains(&entry.id));
             }
@@ -1918,16 +1919,17 @@ impl Agents {
             .definition
             .as_deref()
             .and_then(|definition| flattened(&definitions, definition));
-        let instructions_text = match profile_name
-            .as_deref()
-            .and_then(|name| flattened(&definitions, name))
-            .and_then(|record| record.defaults.instructions)
-        {
-            Some(path) => Some(instructions_of(&path).ok_or_else(|| {
-                anyhow!("reading profile instructions file {}", path.display())
-            })?),
-            None => None,
-        };
+        let instructions_text =
+            match profile_name
+                .as_deref()
+                .and_then(|name| flattened(&definitions, name))
+                .and_then(|record| record.defaults.instructions)
+            {
+                Some(path) => Some(instructions_of(&path).ok_or_else(|| {
+                    anyhow!("reading profile instructions file {}", path.display())
+                })?),
+                None => None,
+            };
 
         // The folders this run may write beyond the host-wide grants: the definition's own, read
         // through the run's scope, then this launch's. Only a confined run has a policy to add to.
@@ -2102,7 +2104,7 @@ impl Agents {
         if let Some(extra) = extra_instructions {
             let initial = spec
                 .initial
-                .get_or_insert_with(|| agent_manager::spec::Instructions {
+                .get_or_insert(agent_manager::spec::Instructions {
                     instructions: None,
                     prompt: None,
                 });
@@ -2169,8 +2171,7 @@ impl Agents {
                 &self.mcp_agents,
                 |server| {
                     server.oauth.is_some()
-                        || crate::mcp::auth::remote_url(server)
-                            .is_some_and(|url| grants.known(url))
+                        || crate::mcp::auth::remote_url(server).is_some_and(|url| grants.known(url))
                 },
             );
         }
@@ -3037,12 +3038,22 @@ mod tests {
         pstore.save(&own).unwrap();
         assert!(!agents.retarget_global_rename(project, "new", "taken2"));
         assert_eq!(
-            pstore.profile("taken2").unwrap().unwrap().extends.as_deref(),
+            pstore
+                .profile("taken2")
+                .unwrap()
+                .unwrap()
+                .extends
+                .as_deref(),
             Some("new")
         );
         assert!(agents.retarget_global_rename(project, "new", "other"));
         assert_eq!(
-            pstore.profile("taken2").unwrap().unwrap().extends.as_deref(),
+            pstore
+                .profile("taken2")
+                .unwrap()
+                .unwrap()
+                .extends
+                .as_deref(),
             Some("other")
         );
 
@@ -3732,7 +3743,13 @@ mod tests {
         agents.save_definition(a_definition("plain")).unwrap();
 
         let saved = agents.definitions().unwrap();
-        let of = |id: &str| saved.iter().find(|d| d.id == id).unwrap().may_create_workspace;
+        let of = |id: &str| {
+            saved
+                .iter()
+                .find(|d| d.id == id)
+                .unwrap()
+                .may_create_workspace
+        };
         assert!(of("builder"));
         assert!(!of("plain"));
         assert!(agents.definition_may_create_workspace("builder", None));
@@ -3926,7 +3943,11 @@ mod tests {
             assert_eq!(by_id(id).agent_type, "codex", "{id}");
             assert_eq!(by_id(id).model.as_deref(), Some("gpt-5-codex"), "{id}");
         }
-        assert_eq!(by_id("Worker").mode, None, "the old harness's mode is dropped");
+        assert_eq!(
+            by_id("Worker").mode,
+            None,
+            "the old harness's mode is dropped"
+        );
         assert_eq!(
             by_id("mine").agent_type,
             "claude-code",
@@ -4061,7 +4082,11 @@ mod tests {
         let saved = store.profile("mine").unwrap().unwrap();
         assert_eq!(saved.harness.as_deref(), Some("codex"));
         assert_eq!(saved.defaults.prompt.as_deref(), Some("be brief"));
-        assert_eq!(saved.extends.as_deref(), Some("base"), "kept: not a form field");
+        assert_eq!(
+            saved.extends.as_deref(),
+            Some("base"),
+            "kept: not a form field"
+        );
         assert!(agents.definitions().unwrap().is_empty());
     }
 

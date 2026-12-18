@@ -310,7 +310,7 @@ Named by the request that seeded this proposal, and kept out on purpose rather t
 
 - **An MCP/tool connector giving a local, `agent-manager`-composed harness a `remote-file` and a
   `remote-shell` tool.** This is a *consumer* of what P1–P3 build, not a drone feature — it is the
-  in-process MCP surface `crates/kubiq-host/src/mcp_server.rs` already carries the shape for
+  in-process MCP surface `crates/kubiq-host/src/mcp/server.rs` already carries the shape for
   (`agent-manager.md`'s `inproc-mcp`), pointed at a project's drone instead of its local files. The
   harness itself never leaves the local pane; only the two tools reach across. Worth its own proposal
   once P2 has shipped.

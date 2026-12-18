@@ -301,7 +301,7 @@ fn a_file_crumb_reveals_its_folder(cx: &mut TestAppContext) {
         state.reveal_crumb(CrumbTarget::File("src".into()), None, cx)
     });
     fixture.state.read_with(cx, |state, cx| {
-        assert!(!state.workbench.folded_roots.contains(&RootKind::Files));
+        assert!(!state.workbench.explorer_sections.is_folded(RootKind::Files));
         assert_eq!(
             state.explorer(cx).and_then(|e| e.selected.clone()),
             Some("src".to_string())
@@ -344,7 +344,7 @@ fn a_query_crumb_reveals_the_store(cx: &mut TestAppContext) {
     });
     assert!(fixture.shows(RootKind::Queries, cx));
     fixture.state.read_with(cx, |state, _| {
-        assert!(!state.workbench.folded_roots.contains(&RootKind::Queries));
+        assert!(!state.workbench.explorer_sections.is_folded(RootKind::Queries));
     });
 }
 

@@ -353,13 +353,18 @@ impl Db {
                 conn,
                 request,
                 database,
+                top,
             } => self.inner.submit(
                 &ctx,
                 Key::Meta(ctx.client, conn),
                 project_id,
                 conn,
                 None,
-                Job::Activity { request, database },
+                Job::Activity {
+                    request,
+                    database,
+                    top,
+                },
             ),
             Message::DbSignalBackend {
                 project_id,
@@ -741,10 +746,16 @@ impl Db {
             Message::ReadQueryFile { project_id, path } => self.on_admin(move |db| {
                 let data = db.dirs.data(project_id);
                 ctx.asker.send(match queries::read(&data, &path) {
-                    Ok(text) => Message::QueryFileText {
+                    Ok(Some(text)) => Message::QueryFileText {
                         project_id,
                         path,
                         text,
+                    },
+                    // A file that is gone answers as a delete, so its tab closes with no error.
+                    Ok(None) => Message::QueryFileEdited {
+                        project_id,
+                        path,
+                        to: None,
                     },
                     Err(message) => Message::QueryFileFailed {
                         project_id,

@@ -310,15 +310,16 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         if !plain && !o.single_transaction {
             rows.push(jobs_row(&view, "db-restore-jobs", o.jobs, false));
         }
-        if !plain && o.create {
-            if let Some(input) = dialog.create_name.as_ref() {
-                rows.push(setting_row(
-                    "Database to create",
-                    "The database the archive makes. It must be the name in the archive. List \
+        if !plain
+            && o.create
+            && let Some(input) = dialog.create_name.as_ref()
+        {
+            rows.push(setting_row(
+                "Database to create",
+                "The database the archive makes. It must be the name in the archive. List \
                      contents fills it in.",
-                    text_field(input, 240.0, window, cx),
-                ));
-            }
+                text_field(input, 240.0, window, cx),
+            ));
         }
     }
     if !plain && dialog.has_statistics() {

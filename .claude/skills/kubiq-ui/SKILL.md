@@ -62,6 +62,11 @@ message in `crates/kubiq-proto/src/messages.rs`. `just ui` enforces it.
 - **An icon-only or otherwise unlabelled action always carries a tooltip.** No control's meaning
   may live in its icon alone. `kit::icon_button` takes the `tip` as a required argument, so the
   compiler enforces it. `icon_button_if` adds `enabled`. Known gap: `G444` (`_docs/backlog.md`).
+- **A button strip is a `kit::ToolStrip`** (`ui/kit/strip.rs`), never a bare row of buttons. What
+  does not fit moves into its More panel: a button becomes a row, a split button one row with a
+  cascading chevron, a picker or stepper moves whole (`inline`), a group rule becomes a menu rule.
+  Two strips in one bar share the shortfall and never overlap. Rules: "A button strip gives way
+  gracefully" in `_docs/tech/ui-and-design.md`.
 - **A side panel defaults to the dock (`PanelKind`, `state/dock.rs`).** Only a panel meaningful in
   exactly one rail mode stays out of it — brought inline by that mode's own render function instead
   of given a `PanelKind`, so it can never be dragged loose or left on screen after the mode
@@ -174,7 +179,7 @@ are the design decisions of `_docs/wip/settings-ux.md` §8.
 | D4 | `record_list` → drill-in. No inline editor, no modal. Delete in the footer. Every destructive verb confirms in place. A row has at most one quick verb (`row_verb`) and its Edit. A count shows once: on the bar for one list, on the sub-headings for two or more groups. |
 | D5 | Icon-only buttons have a tooltip. Disabled buttons stay visible and say why. |
 | D6 | `status_line` under the row, scoped `banner`, `toast`, `kit::loading`. Nothing else. |
-| D7-D9 | Peer groups are tabs. `choice_group` for 2-5 options, `Picker` above about 7, no cycle buttons. `check_box` for booleans. |
+| D7-D9 | Peer groups are tabs. `choice_group` for 2-5 fixed options. A list that can grow (SSH hosts, sign-in methods, Kubiq connections, database and storage kinds) is a searchable `Picker` (`ui::choice_dropdown`), never buttons. No cycle buttons. `check_box` for booleans. |
 | D10 | Errors say what failed and on what. No ids. Pointers are buttons with the nav label. Status lines are sentences. Adds read "Add <noun>". Secondary actions are in the bar. |
 | D11b | Type tags are `type_tag`, states are `state_chip`. Drill-in fields have one width rule. Field values are in the body size. Every `form_group` has the same spacing and rule. |
 | D11, D12 | Long text is elided or wraps. The verbs column is `flex_none`. Pills wrap. At 1024×640 nothing passes the edge and the footer stays pinned. |

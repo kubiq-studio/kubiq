@@ -26,8 +26,8 @@ use kubiq::theme::ThemeId;
 use kubiq_proto::bus::{self, To};
 use kubiq_proto::files::{DirEntry, DirListing, EntryKind};
 use kubiq_proto::git::{
-    GitCommit, GitCounts, GitEntry, GitHead, GitNested, GitPathChange, GitRef, GitRefKind, GitWho,
-    RepoOverview,
+    GitCommit, GitCounts, GitDecoration, GitDecorationKind, GitEntry, GitHead, GitNested,
+    GitPathChange, GitRef, GitRefKind, GitWho, RepoOverview,
 };
 use kubiq_proto::ids::TaskId;
 use kubiq_proto::ids::{ProjectId, SessionId};
@@ -165,7 +165,14 @@ fn who(time: i64) -> GitWho {
     }
 }
 
-fn commit(short: &str, summary: &str, parent: Option<&str>, refs: Vec<String>) -> GitCommit {
+fn dec(name: &str, kind: GitDecorationKind) -> GitDecoration {
+    GitDecoration {
+        name: name.to_string(),
+        kind,
+    }
+}
+
+fn commit(short: &str, summary: &str, parent: Option<&str>, refs: Vec<GitDecoration>) -> GitCommit {
     GitCommit {
         id: format!("{short}000000000"),
         short_id: short.to_string(),
@@ -287,6 +294,10 @@ fn crop(img: &image::RgbaImage, name: &str, x: u32, y: u32, w: u32, h: u32) {
 }
 
 fn open() -> Fx {
+    open_sized(W, H)
+}
+
+fn open_sized(w: f32, h: f32) -> Fx {
     let text = Arc::new(gpui_wgpu::CosmicTextSystem::new("Inter"));
     let mut cx = HeadlessAppContext::with_platform(text, Arc::new(Assets), || {
         gpui_wgpu::WgpuHeadlessRenderer::new()
@@ -305,7 +316,7 @@ fn open() -> Fx {
     let held: std::rc::Rc<std::cell::RefCell<Option<Entity<AppState>>>> = Default::default();
     let taken = held.clone();
     let window = cx
-        .open_window(size(px(W), px(H)), move |window, cx| {
+        .open_window(size(px(w), px(h)), move |window, cx| {
             let state = cx.new(|cx| AppState::for_project(Some(project), 'A', window, cx));
             *taken.borrow_mut() = Some(state.clone());
             cx.new(|cx| Root::new(state, window, cx))
@@ -379,7 +390,12 @@ fn seed(fx: &mut Fx) {
                 "9f3a10c",
                 "Refit the terminal on resize",
                 Some("4c8b221"),
-                vec!["main".into()],
+                vec![
+                    dec("HEAD", GitDecorationKind::Head),
+                    dec("main", GitDecorationKind::Current),
+                    dec("origin/HEAD", GitDecorationKind::RemoteHead),
+                    dec("origin/main", GitDecorationKind::Remote),
+                ],
             ),
             commit(
                 "4c8b221",
@@ -387,7 +403,12 @@ fn seed(fx: &mut Fx) {
                 Some("1aa5c62"),
                 Vec::new(),
             ),
-            commit("1aa5c62", "Cut 0.3.0", None, vec!["v0.3.0".into()]),
+            commit(
+                "1aa5c62",
+                "Cut 0.3.0",
+                None,
+                vec![dec("v0.3.0", GitDecorationKind::Tag)],
+            ),
         ],
         next_cursor: None,
     });
@@ -1403,13 +1424,19 @@ fn seed_linked_root(fx: &mut Fx, ws: ProjectId) {
                 "77ab012",
                 "Check the token on every request",
                 Some("9f3a10c"),
-                vec!["feat/auth".into()],
+                vec![kubiq_proto::git::GitDecoration {
+                    name: "feat/auth".into(),
+                    kind: kubiq_proto::git::GitDecorationKind::Local,
+                }],
             ),
             commit(
                 "9f3a10c",
                 "Refit the terminal on resize",
                 None,
-                vec!["main".into()],
+                vec![kubiq_proto::git::GitDecoration {
+                    name: "main".into(),
+                    kind: kubiq_proto::git::GitDecorationKind::Current,
+                }],
             ),
         ],
         next_cursor: None,
@@ -1744,4 +1771,408 @@ fn runbook_capture() {
     });
     fx.cx.run_until_parked();
     fx.shot("runbook-collapsed");
+}
+
+/// Crop in logical pixels from a window `w` logical pixels wide.
+fn crop_w(img: &image::RgbaImage, w: f32, name: &str, x: u32, y: u32, cw: u32, ch: u32) {
+    let s = img.width() / w as u32;
+    let (x, y) = (x * s, y * s);
+    let cw = (cw * s).min(img.width() - x);
+    let ch = (ch * s).min(img.height() - y);
+    let sub = image::imageops::crop_imm(img, x, y, cw, ch).to_image();
+    let path = out_dir().join(format!("{name}.png"));
+    sub.save(&path).unwrap();
+    println!("wrote {}", path.display());
+}
+
+impl Fx {
+    /// Open a strip-owned More panel, as a click on its button does.
+    fn open_more(&mut self, id: &str) -> bool {
+        let id = id.to_string();
+        let opened = self
+            .cx
+            .update_window(self.window, |_, window, _| {
+                kubiq::ui::kit::strip::open_more(window, &id)
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+        opened
+    }
+
+    /// A left click at a logical point.
+    fn click(&mut self, x: f32, y: f32) {
+        use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point};
+        let position = point(px(x), px(y));
+        for event in [
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }),
+        ] {
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_event(event, cx);
+                })
+                .unwrap();
+            self.cx.run_until_parked();
+        }
+    }
+}
+
+/// The tool strips (`kit::ToolStrip`) at a wide and a narrow window: the titlebar, the explorer
+/// header, the Git, Teams and Tasks toolbars, and the More panels. `KUBIQ_SHOTS` names the folder.
+#[test]
+#[ignore]
+fn strips_capture() {
+    for (w, tag) in [(1440., "wide"), (900., "mid"), (640., "narrow")] {
+        let mut fx = open_sized(w, 700.);
+        seed(&mut fx);
+        let wl = w as u32;
+
+        fx.mode(RailMode::IDE);
+        let img = fx.shot(&format!("strip-{tag}-ide"));
+        crop_w(&img, w, &format!("strip-{tag}-titlebar"), 0, 0, wl, 48);
+        crop_w(
+            &img,
+            w,
+            &format!("strip-{tag}-explorer"),
+            0,
+            0,
+            420.min(wl),
+            120,
+        );
+        if fx.open_more("explorer-actions") {
+            let img = fx.shot(&format!("strip-{tag}-explorer-more"));
+            crop_w(
+                &img,
+                w,
+                &format!("strip-{tag}-explorer-more-crop"),
+                0,
+                0,
+                520.min(wl),
+                320,
+            );
+        }
+
+        // The titlebar's own More panel, opened where its chevron is.
+        let state = fx.state.clone();
+        state.update(&mut fx.cx, |s, cx| s.open_overflow_menu((w - 4., 34.), cx));
+        fx.cx.run_until_parked();
+        fx.shot(&format!("strip-{tag}-titlebar-more"));
+        if tag == "narrow" {
+            // The first row is New terminal, a split button: its chevron at the row's right end
+            // opens the new-pane list beside the row, and the panel closes.
+            fx.click(624., 52.);
+            fx.shot(&format!("strip-{tag}-titlebar-split-list"));
+            // Escape peels the list.
+            let window = fx.window;
+            fx.cx
+                .update_window(window, |_, w, cx| {
+                    state.update(cx, |s, cx| {
+                        s.cancel_dialog(&kubiq::app::DialogCancel, w, cx)
+                    })
+                })
+                .unwrap();
+            fx.cx.run_until_parked();
+        }
+        state.update(&mut fx.cx, |s, cx| s.close_menu(cx));
+        fx.cx.run_until_parked();
+
+        fx.mode(RailMode::GIT);
+        let img = fx.shot(&format!("strip-{tag}-git"));
+        crop_w(&img, w, &format!("strip-{tag}-git-toolbar"), 0, 0, wl, 110);
+
+        fx.mode(RailMode::TEAMS);
+        let img = fx.shot(&format!("strip-{tag}-teams"));
+        crop_w(
+            &img,
+            w,
+            &format!("strip-{tag}-teams-toolbar"),
+            0,
+            0,
+            wl,
+            110,
+        );
+        if fx.open_more("teams-actions") {
+            fx.shot(&format!("strip-{tag}-teams-more"));
+            // Escape closes a strip's own More panel too.
+            let (state, window) = (fx.state.clone(), fx.window);
+            let closed = fx
+                .cx
+                .update_window(window, |_, w, cx| {
+                    state.update(cx, |s, cx| {
+                        s.cancel_dialog(&kubiq::app::DialogCancel, w, cx)
+                    });
+                    !kubiq::ui::kit::strip::dismiss_open(w)
+                })
+                .unwrap();
+            assert!(closed, "Escape left the Teams' More panel open");
+            fx.cx.run_until_parked();
+        }
+
+        fx.mode(RailMode::TASKS);
+        let img = fx.shot(&format!("strip-{tag}-tasks"));
+        crop_w(
+            &img,
+            w,
+            &format!("strip-{tag}-tasks-toolbar"),
+            0,
+            0,
+            wl,
+            130,
+        );
+        if fx.open_more("board-actions") {
+            fx.shot(&format!("strip-{tag}-tasks-more"));
+        }
+    }
+}
+
+/// One Activity round for the capture: `n` sessions, one blocked, and counters at `at`.
+fn activity_round(n: i32, at: f64) -> Box<kubiq_db::pg::activity::PgActivity> {
+    use kubiq_db::pg::activity::{PgActivity, PgActivityStats, PgLock, PgSession};
+    let sessions = (0..n)
+        .map(|i| PgSession {
+            pid: 4100 + i,
+            user: Some(if i % 2 == 0 { "app" } else { "report" }.into()),
+            application: "swingo-api".into(),
+            database: Some("swingo".into()),
+            state: Some(if i % 3 == 0 { "active" } else { "idle" }.into()),
+            query: "SELECT o.id, o.total FROM orders o WHERE o.customer_id = $1".into(),
+            query_secs: Some(2.5 + f64::from(i)),
+            state_secs: Some(40.0 + f64::from(i)),
+            blocked_by: if i == 3 { vec![4100] } else { Vec::new() },
+            own: i == 1,
+            ..PgSession::default()
+        })
+        .collect();
+    Box::new(PgActivity {
+        sessions,
+        locks: vec![PgLock {
+            pid: 4103,
+            database: Some("swingo".into()),
+            relation: Some("orders".into()),
+            lock_type: "relation".into(),
+            mode: "RowExclusiveLock".into(),
+            granted: false,
+            ..PgLock::default()
+        }],
+        stats: PgActivityStats {
+            transactions: (at * 37.0 + (at * 1.3).sin() * 40.0) as i64,
+            blocks_hit: 9_900 + (at as i64 % 7) * 10,
+            blocks_read: 100,
+            temp_files: 2,
+            temp_bytes: 4_096 * (at as i64 % 5 + 1),
+            sampled_at: at,
+        },
+        databases: vec!["postgres".into(), "swingo".into()],
+        top: (0..8)
+            .map(|i| kubiq_db::pg::activity::TopQuery {
+                query: format!(
+                    "SELECT o.id, o.total, c.name FROM dbo.orders o JOIN dbo.customers c \
+                     ON c.id = o.customer_id WHERE o.created_at >= @p{i} ORDER BY o.total DESC"
+                ),
+                database: Some("swingo".into()),
+                executions: 1_200 / (i + 1),
+                cpu_us: 9_000_000 / (i + 1),
+                duration_us: 14_000_000 / (i + 1),
+                reads: 480_000 / (i + 1),
+                last_run: Some("2026-12-17T10:42:07.513".into()),
+                ..Default::default()
+            })
+            .collect(),
+        ..PgActivity::default()
+    })
+}
+
+/// The Activity page of an advanced connection's admin tab, seeded with rounds, at a wide, a mid
+/// and a narrow window, for PostgreSQL and SQL Server. `KUBIQ_SHOTS` names the folder.
+#[test]
+#[ignore]
+fn db_activity_capture() {
+    use kubiq_proto::db::{ConnectionConfig, DbConnection, DbKeystore, DbKind, PasswordState};
+    use kubiq_proto::ids::{DbConnId, DbQueryId};
+    for (kind, engine) in [(DbKind::Postgres, "pg"), (DbKind::MsSql, "ms")] {
+        for (w, tag) in [(1440., "wide"), (900., "mid"), (640., "narrow")] {
+            let mut fx = open_sized(w, 700.);
+            let conn = DbConnId::generate();
+            let mut config = ConnectionConfig::new(kind);
+            config.name = "main".to_string();
+            fx.send(Message::DbConnectionsListed {
+                project_id: fx.project,
+                connections: vec![DbConnection {
+                    id: conn,
+                    config,
+                    password: PasswordState::default(),
+                    agent: Default::default(),
+                    ssh: None,
+                    advanced: true,
+                }],
+                keystore: DbKeystore::Ready,
+            });
+            fx.mode(RailMode::DB);
+            let state = fx.state.clone();
+            state.update(&mut fx.cx, |s, cx| s.open_db_activity(conn, cx));
+            fx.cx.run_until_parked();
+            fx.shot(&format!("db-activity-{engine}-{tag}-open"));
+            let key = kubiq::state::db::db_activity_key(conn);
+            for round in 0..12 {
+                state.update(&mut fx.cx, |s, cx| {
+                    let tab = s
+                        .db_mut(cx)
+                        .and_then(|db| db.activity_tab_mut(&key))
+                        .expect("the Activity page");
+                    let request = DbQueryId::generate();
+                    tab.asked(request, std::time::Instant::now());
+                    tab.accept(
+                        request,
+                        Ok(activity_round(6, 1_000.0 + f64::from(round) * 2.0)),
+                    );
+                    tab.paused = true;
+                    cx.notify();
+                });
+            }
+            fx.cx.run_until_parked();
+            fx.shot(&format!("db-activity-{engine}-{tag}"));
+            if kind == DbKind::MsSql && tag != "mid" {
+                state.update(&mut fx.cx, |s, cx| {
+                    let tab = s
+                        .db_mut(cx)
+                        .and_then(|db| db.activity_tab_mut(&key))
+                        .expect("the Activity page");
+                    tab.view = kubiq::state::db::activity::ActivityView::Top;
+                    cx.notify();
+                });
+                fx.cx.run_until_parked();
+                fx.shot(&format!("db-activity-{engine}-{tag}-top"));
+                let round = activity_round(6, 1.0);
+                let q = round.top[0].clone();
+                fx.cx.update(|cx| {
+                    kubiq::ui::cells::zoom::open_text(
+                        cx,
+                        "Statement 1".into(),
+                        format!("{} runs \u{b7} avg CPU 7.50 ms", q.executions),
+                        q.query
+                            .replace(" ON ", "\n  ON ")
+                            .replace(" WHERE", "\nWHERE"),
+                        Some("sql"),
+                    )
+                });
+                fx.cx.run_until_parked();
+                fx.shot(&format!("db-activity-{engine}-{tag}-query"));
+                fx.cx.update(kubiq::ui::cells::zoom::close);
+                fx.cx.run_until_parked();
+            }
+        }
+    }
+}
+
+/// Find in a chat transcript (⌘F): a chat tab with a seeded transcript and the bar open on a
+/// query with several hits, the current one marked. `KUBIQ_SHOTS` names the folder.
+#[test]
+#[ignore]
+fn chat_find_capture() {
+    use kubiq_proto::conversation::{ConvContent, ConvUpdate};
+    let mut fx = open_sized(1200., 760.);
+    let p = fx.project;
+    let session = WorkSession {
+        id: SessionId::generate(),
+        name: "kubiq".to_string(),
+        branch: "main".to_string(),
+        worktree: false,
+    };
+    let a = agent(
+        "planner",
+        session.id,
+        "main",
+        Activity::Writing,
+        "Claude Code",
+    );
+    let id = a.id;
+    fx.send(Message::ConversationStarted {
+        project_id: p,
+        agent: Box::new(a.clone()),
+        session: session.clone(),
+        accepts_input: true,
+    });
+    fx.send(Message::WorkList {
+        project_id: p,
+        sessions: vec![session],
+        agents: vec![a],
+        tasks: Vec::new(),
+    });
+    let said: [(bool, &str); 4] = [
+        (true, "Why does the parser drop the last line?"),
+        (
+            false,
+            "The **parser** stops at the final newline. In `parser.rs` the loop exits before it \
+             reads the tail.\n\n- Read the tail after the loop.\n- Add a test for the parser.",
+        ),
+        (true, "Fix the parser and run the tests."),
+        (
+            false,
+            "Done. The parser now reads the last line, and the new test passes.",
+        ),
+    ];
+    for (seq, (user, text)) in said.iter().enumerate() {
+        let content = ConvContent::Text(text.to_string());
+        let update = if *user {
+            ConvUpdate::UserChunk {
+                content,
+                message_id: Some(format!("u{seq}")),
+                at: None,
+            }
+        } else {
+            ConvUpdate::AgentChunk {
+                content,
+                message_id: Some(format!("m{seq}")),
+                subagent: None,
+                at: None,
+            }
+        };
+        fx.send(Message::ConversationUpdate {
+            agent_id: id,
+            seq: seq as u64 + 1,
+            update: Box::new(update),
+            raw: None,
+        });
+    }
+
+    fx.mode(RailMode::IDE);
+    let mut slot = 0;
+    update(&mut fx, |s, _, cx| {
+        if let Some(tab) = s.open_chat_tab_now(cx) {
+            s.attach_chat(tab, Some(id), cx);
+            slot = s
+                .open_project(cx)
+                .and_then(|o| o.chats.iter().find(|t| t.id == tab).map(|t| t.slot))
+                .unwrap_or(0);
+        }
+    });
+    fx.shot("chat-find-closed");
+    update(&mut fx, |s, window, cx| {
+        kubiq::ui::conversation::find::open(s, slot, window, cx);
+        let input = s.transcript_scrolls[slot]
+            .find
+            .borrow()
+            .input
+            .clone()
+            .unwrap();
+        input.update(cx, |i, cx| i.set_value("parser", window, cx));
+        s.transcript_scrolls[slot].find.borrow_mut().fresh = true;
+        cx.notify();
+    });
+    fx.shot("chat-find-open");
+    update(&mut fx, |s, _, cx| {
+        kubiq::ui::conversation::find::step(s, slot, false, cx)
+    });
+    fx.shot("chat-find-prev");
 }

@@ -298,7 +298,8 @@ impl AppState {
         self.pending_panels
             .push(PanelEdit::Reveal(PanelKind::Explorer));
         self.workbench
-            .folded_roots
+            .explorer_sections
+            .folded
             .remove(&crate::state::node::RootKind::Files);
         if let Some(open) = self.open_project_mut(cx) {
             open.explorer.selected = Some(path);

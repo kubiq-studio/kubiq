@@ -19,38 +19,35 @@ review_cycle: quarterly
 One Cargo workspace, seven crates of Kubiq's own, the harness-management library they embed, one
 vendored third-party crate, and everything else is documentation or tooling.
 
-```
-kubiq/
-├── AGENTS.md            the always-loaded preamble — read first
-├── CLAUDE.md            one line: it includes AGENTS.md
-├── README.md            the public face of the project
-├── Cargo.toml           workspace manifest and the release agent definition
-├── Justfile             every command anyone runs — see operations.md
-├── crates/
-│   ├── kubiq-proto/      the contract, the bus, the log sink
-│   ├── kubiq-host/       the headless host: processes, pseudo-terminals, projects, the work
-│   ├── kubiq-db/         the database engine: model, SQL analysis, edit rendering, drivers behind a feature
-│   ├── kubiq-store/      the object-store engine: the driver spec and model, and behind a feature the S3, Azure Blob and SFTP drivers, a leaf
-│   ├── kubiq-md/         the markdown engine: a source-ranged block table, a leaf with no GPUI
-│   ├── kubiq-code/       the code engine: tree-sitter symbols from text, nested, a leaf with no GPUI
-│   ├── kubiq-test/       the test engine: the test model, one adapter for each tool, the report parsers, a leaf
-│   ├── kubiq-draw/       the drawing engine: one diagram model, Excalidraw and draw.io onto it, a leaf
-│   ├── kubiq-tunnel/     forwarded ports over the tunnel channel: the mux, the window's listeners, the drone's dialer
-│   ├── kubiq/            the desktop interface (GPUI)
-│   ├── kubiq-app/        the binary, the only thing that names both halves
-│   ├── kubiq-drone/      the windowless binary that serves one machine over a byte stream
-│   └── agent-manager/   the harness-management library and its `am` CLI
-├── vendor/
-│   ├── gpui-terminal/   the terminal emulator component, vendored
-│   └── gpui-pre*/       the pinned GPUI crates, patched (`vendor/README.md`)
-├── assets/              the logos the application icon is built from
-├── _docs/               this library
-├── _tools/              dev-only scripts, run through `just`
-├── refs/                read-only checkouts of other projects, for reference
-└── target/              build output
-```
+| Path | Holds |
+|---|---|
+| `AGENTS.md` | the always-loaded preamble — read first |
+| `CLAUDE.md` | one line: it includes AGENTS.md |
+| `README.md` | the public face of the project |
+| `Cargo.toml` | workspace manifest and the release agent definition |
+| `Justfile` | every command anyone runs — see operations.md |
+| `crates/kubiq-proto/` | the contract, the bus, the log sink |
+| `crates/kubiq-host/` | the headless host: processes, pseudo-terminals, projects, the work |
+| `crates/kubiq-db/` | the database engine: model, SQL analysis, edit rendering, drivers behind a feature |
+| `crates/kubiq-store/` | the object-store engine: the driver spec and model, and behind a feature the S3, Azure Blob and SFTP drivers, a leaf |
+| `crates/kubiq-md/` | the markdown engine: a source-ranged block table, a leaf with no GPUI |
+| `crates/kubiq-code/` | the code engine: tree-sitter symbols from text, nested, a leaf with no GPUI |
+| `crates/kubiq-test/` | the test engine: the test model, one adapter for each tool, the report parsers, a leaf |
+| `crates/kubiq-draw/` | the drawing engine: one diagram model, Excalidraw and draw.io onto it, a leaf |
+| `crates/kubiq-tunnel/` | forwarded ports over the tunnel channel: the mux, the window's listeners, the drone's dialer |
+| `crates/kubiq/` | the desktop interface (GPUI) |
+| `crates/kubiq-app/` | the binary, the only thing that names both halves |
+| `crates/kubiq-drone/` | the windowless binary that serves one machine over a byte stream |
+| `crates/agent-manager/` | the harness-management library and its `am` CLI |
+| `vendor/gpui-terminal/` | the terminal emulator component, vendored |
+| `vendor/gpui-pre*/` | the pinned GPUI crates, patched (`vendor/README.md`) |
+| `assets/` | the logos the application icon is built from |
+| `_docs/` | this library |
+| `_tools/` | dev-only scripts, run through `just` |
+| `refs/` | read-only checkouts of other projects, for reference |
+| `target/` | build output |
 
-Two conventions in that tree are worth stating outright. A leading underscore means **not shipped**:
+Two conventions in that table are worth stating outright. A leading underscore means **not shipped**:
 `_docs/` and `_tools/` exist for the people and agents working on Kubiq and are absent from any
 build. And `refs/` is **read-only** — it holds other projects checked out for comparison, and
 nothing in it is ever edited, imported, or treated as a claim about this tree.
@@ -79,6 +76,11 @@ project's own folder — `D30` — with one exception the person creating a proj
 ├── cache/
 │   └── harness-models.toml  each harness's model + reasoning-level answers, keyed on its own
 │                            version string — a cache, not a catalogue: safe to delete
+```
+
+The tree goes on with the catalogue, the homes and the projects:
+
+```
 ├── catalog/                 the harness catalogue the library resolves against
 ├── harness-templates/       template workspaces a run is provisioned from
 ├── accounts/                one identity per record: credential references, never material
@@ -88,6 +90,11 @@ project's own folder — `D30` — with one exception the person creating a proj
 ├── sessions/                what a finished run left behind: its meta, and the harness's transcript
 ├── isol8/                   the sandbox's own state, managed homes among it
 └── projects/
+```
+
+One project's data directory holds the shared half:
+
+```
     └── <project ulid>/            a project's data directory
         ├── tasks/
         │   ├── tasks.toml         that project's tasks, the user's data
@@ -101,6 +108,11 @@ project's own folder — `D30` — with one exception the person creating a proj
         ├── missions/<task ulid>/  one mission's documents: docs/, guidance included
         ├── wiki/                  knowledge-base pages the user wrote here
         ├── agent-definitions/     that project's own agent definitions (D174)
+```
+
+And the derived half, under `local/`:
+
+```
         └── local/                 everything one machine derives — never committed
             ├── view.toml          that project's view blob, opaque to the host
             ├── ui/                the interface's workarea — the host makes it and never looks in
@@ -200,7 +212,7 @@ is made and never rewritten, so a user's own edit to it stands. Every store that
 shared half resolves its directory through the pointer below, so all of it follows a
 project-managed project into `.kubiq/`. A project an older build moved in part — the pointer
 written, `kb.toml`, `wiki/`, `plans/` and the rest still under the config root — is finished on the
-next load by `project_dir::migrate_project`, which moves each such entry unless `.kubiq/` already
+next load by `project_dir::migrate_project`, which moves each such entry unless `.kubiq/` exists
 holds a non-empty one of that name, in which case both stay and the clash is logged. An agent
 definition's captured login (the library's `<id>/base/<harness>/` overlay) is credential state and
 never goes into `.kubiq/`: it lives in `<config root>/projects/<ulid>/local/definition-logins/`,

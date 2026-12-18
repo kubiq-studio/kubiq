@@ -359,7 +359,7 @@ pub fn pass(world: &World) -> Vec<Step> {
 
             let settings = world.settings();
             if settings.driver == Driver::Auto {
-                let mut running = world
+                let running = world
                     .children()
                     .filter(|t| {
                         t.status == Status::InProgress && t.worker.is_some_and(|a| (world.live)(a))
@@ -369,13 +369,10 @@ pub fn pass(world: &World) -> Vec<Step> {
                         .children()
                         .filter(|t| world.in_flight.contains(&t.id))
                         .count();
-                for task in ready(world) {
-                    if running >= settings.parallelism() {
-                        break;
-                    }
+                let free = settings.parallelism().saturating_sub(running);
+                for task in ready(world).into_iter().take(free) {
                     let role = world.task(task).map_or(LaunchRole::Worker, role_for);
                     steps.push(Step::Launch { task, role });
-                    running += 1;
                 }
             }
 
@@ -383,13 +380,12 @@ pub fn pass(world: &World) -> Vec<Step> {
                 steps.push(Step::ParentTo(Status::InReview));
             }
         }
-        Status::InReview => {
+        Status::InReview
             if world
                 .children()
-                .any(|t| matches!(t.status, Status::Ready | Status::InProgress))
-            {
-                steps.push(Step::ParentTo(Status::InProgress));
-            }
+                .any(|t| matches!(t.status, Status::Ready | Status::InProgress)) =>
+        {
+            steps.push(Step::ParentTo(Status::InProgress));
         }
         _ => {}
     }

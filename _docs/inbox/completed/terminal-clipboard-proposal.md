@@ -25,7 +25,7 @@ selection to clipboard.
 
 ## 1. Where it stands
 
-**The input pipeline.** `keystroke_to_bytes()` (`vendor/gpui-terminal/src/input.rs:116-258`) converts
+**The input pipeline.** keystroke_to_bytes() (`vendor/gpui-terminal/src/input.rs:116-258`) converts
 every GPUI keystroke to terminal bytes. `Ctrl+A`–`Ctrl+Z` map to ASCII control characters 0x01–0x1A.
 There is no check for `Cmd` modifier at all — GPUI's `Keystroke::modifiers` carries `command`,
 `control`, `alt` and `shift`, but `keystroke_to_bytes` only reads `control`, `alt` and `shift`.
@@ -46,8 +46,8 @@ in the application layer.
 `ESC ] 52 ; <sel> ; ? BEL` to request a clipboard read. The handler in `view.rs:821-823` is a
 `TODO` stub — the event is received and dropped.
 
-**Mouse selection.** `mouse.rs` defines `Selection`, `SelectionType`, `pixel_to_cell()`, and
-`selection_type_from_clicks()`. `view.rs:736-777` has `on_mouse_down`, `on_mouse_up`, `on_mouse_move`
+**Mouse selection.** `mouse.rs` defines `Selection`, `SelectionType`, pixel_to_cell(), and
+selection_type_from_clicks(). `view.rs:736-777` has `on_mouse_down`, `on_mouse_up`, `on_mouse_move`
 as placeholders with `// TODO: Implement mouse selection` comments.
 
 **Alacritty's selection API.** `Term::selection_to_string()` returns `Option<String>` — the text
@@ -94,7 +94,7 @@ every TUI application.
 ## 4. Copy — selected text to clipboard
 
 **The key handler intercepts Cmd+C (Mac) or Ctrl+Shift+C (Win/Linux).** It calls
-`Term::selection_to_string()` through the `TerminalState`'s `with_term()` accessor, and on
+`Term::selection_to_string()` through the `TerminalState`'s with_term() accessor, and on
 `Some(text)`, writes it to the system `Clipboard`. The keystroke is consumed — it never reaches
 `keystroke_to_bytes`.
 
@@ -109,7 +109,7 @@ Cmd+C pressed
   → None → return false  (nothing selected, pass through)
 ```
 
-**`selection_to_string()` is the right API.** It handles all four selection types (Simple, Block,
+**selection_to_string() is the right API.** It handles all four selection types (Simple, Block,
 Semantic, Lines), line wrapping, wide characters, and tab stops. It returns `None` when nothing is
 selected, which is the signal to fall through to the harness — `Cmd+C` with no selection in vim
 should still reach the application.
@@ -162,22 +162,22 @@ The cleanest approach is a new `ClipboardLoadCallback` type on `TerminalView`, m
 ## 7. Mouse selection
 
 **Phase 1: click to start selection, drag to extend, release to end.** `on_mouse_down` records the
-start cell via `pixel_to_cell()`. `on_mouse_move` updates the selection end. `on_mouse_up` finalises
+start cell via pixel_to_cell(). `on_mouse_move` updates the selection end. `on_mouse_up` finalises
 the selection and copies it to the clipboard (if the user was not holding a modifier — standard
 terminal behaviour copies-on-mouse-up only when not in mouse-reporting mode).
 
 **Phase 2: click semantics.** Single click = character selection. Double click = word selection.
-Triple click = line selection. `selection_type_from_clicks()` already maps click counts to
+Triple click = line selection. selection_type_from_clicks() already maps click counts to
 `SelectionType`.
 
-**The selection lives on the `Term`.** `Term` holds `Option<Selection>`, and `selection_to_string()`
-reads it. To set it programmatically, `Term` exposes `selection_update()` which is called by mouse
+**The selection lives on the `Term`.** `Term` holds `Option<Selection>`, and selection_to_string()
+reads it. To set it programmatically, `Term` exposes selection_update() which is called by mouse
 event handlers. The mouse handlers in `view.rs` need to:
 
-1. Convert pixel coordinates to cell coordinates via `pixel_to_cell()`.
+1. Convert pixel coordinates to cell coordinates via pixel_to_cell().
 2. Call `Term::selection_new()` (Simple, Block, Semantic or Lines) on click.
 3. Call `Term::selection_update()` on mouse move.
-4. Read the selection on mouse up via `selection_to_string()`.
+4. Read the selection on mouse up via selection_to_string().
 
 This is the most complex piece — it requires holding the `Term` mutex across mouse events and
 coordinating with the renderer to show the selection highlight. The renderer (`render.rs`) would
@@ -221,10 +221,10 @@ terminal level, and the clipboard shortcut is a different key.
 
 | Component | Change |
 |-----------|--------|
-| `vendor/gpui-terminal/src/view.rs` | Add `clipboard_load_callback` field and `with_clipboard_load_callback()` builder; implement `ClipboardLoad` dispatch in `process_events`; add `Clipboard` import |
+| `vendor/gpui-terminal/src/view.rs` | Add `clipboard_load_callback` field and with_clipboard_load_callback() builder; implement `ClipboardLoad` dispatch in `process_events`; add `Clipboard` import |
 | `vendor/gpui-terminal/src/view.rs` | `on_mouse_down/up/move` call through to `TerminalState` selection methods |
 | `vendor/gpui-terminal/src/event.rs` | `TerminalEvent::ClipboardLoad` carries the base64 clipboard type from alacritty's `Event::ClipboardLoad` |
-| `vendor/gpui-terminal/src/terminal.rs` | Expose selection methods: `selection_to_string()`, `selection_new()`, `selection_update()`, `selection_clear()` — thin wrappers over `Term`'s own methods |
+| `vendor/gpui-terminal/src/terminal.rs` | Expose selection methods: selection_to_string(), selection_new(), selection_update(), selection_clear() — thin wrappers over `Term`'s own methods |
 | `crates/kubiq/src/app/wire.rs` | Wire the key handler, clipboard store callback, and clipboard load callback at terminal creation |
 | `crates/kubiq/src/app/wire.rs` | Instantiate `Clipboard` in the key handler closure |
 
@@ -235,18 +235,18 @@ terminal level, and the clipboard shortcut is a different key.
 
 | When | What happens |
 |------|--------------|
-| Nothing is selected and the user presses Cmd+C | `selection_to_string()` returns `None`; key handler returns `false`; keystroke falls through to harness (harmless) |
+| Nothing is selected and the user presses Cmd+C | selection_to_string() returns `None`; key handler returns `false`; keystroke falls through to harness (harmless) |
 | Clipboard is empty and the user presses Cmd+V | `Clipboard::paste()` returns `Err`; key handler returns `false`; no bytes written to PTY |
 | Harness does not support bracketed paste | The `\x1b[200~` sequences are ignored; text arrives as literal bytes |
 | Harness does not support OSC 52 | The escape sequence is ignored |
 | Clipboard system is unavailable (headless CI) | `Clipboard::new()` returns `Err`; copy/paste silently fail; key handler returns `false` |
 | Mouse selection in a harness with mouse reporting | The harness receives both the selection and mouse events; the selection is for the application to use, not Kubiq to interpret |
-| User drags to select in a harness with SGR mouse reporting | Mouse events go to the harness via `mouse_button_report()`; selection is visual only and copied on release if reporting is off |
+| User drags to select in a harness with SGR mouse reporting | Mouse events go to the harness via mouse_button_report(); selection is visual only and copied on release if reporting is off |
 
 ## 11. Phases
 
 1. **Keyboard copy and paste.** The key handler in `app.rs` intercepts `Cmd+C`/`Cmd+V` (Mac) and
-   `Ctrl+Shift+C`/`Ctrl+Shift+V` (Win/Linux). Copy calls `selection_to_string()` via
+   `Ctrl+Shift+C`/`Ctrl+Shift+V` (Win/Linux). Copy calls selection_to_string() via
    `TerminalState::with_term()`. Paste reads `Clipboard::paste()` and writes bracketed paste to the
    PTY. `Clipboard` is instantiated per-operation. No mouse changes, no OSC 52 changes.
 2. **OSC 52 store and load.** Wire `with_clipboard_store_callback` at terminal creation. Add

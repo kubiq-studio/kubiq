@@ -150,12 +150,15 @@ pub enum Job {
     Settings {
         request: DbQueryId,
     },
-    /// One round of the Activity panel, for a window. PostgreSQL advanced mode only; catalog reads.
+    /// One round of the Activity panel, for a window. PostgreSQL and SQL Server advanced mode;
+    /// catalog reads. `top` reads SQL Server's heaviest statements too.
     Activity {
         request: DbQueryId,
         database: Option<String>,
+        top: Option<kubiq_proto::db::TopSort>,
     },
-    /// Cancel a backend's query or end its session, for a window. PostgreSQL advanced mode only.
+    /// Cancel a backend's query or end its session, for a window. PostgreSQL and SQL Server
+    /// advanced mode.
     Signal {
         request: DbQueryId,
         pid: i32,
@@ -658,8 +661,12 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             });
             keep
         }
-        Job::Activity { request, database } => {
-            let result = activity(o, conn, database.as_deref());
+        Job::Activity {
+            request,
+            database,
+            top,
+        } => {
+            let result = activity(o, conn, database.as_deref(), top);
             let own = result
                 .as_ref()
                 .ok()
@@ -698,7 +705,7 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             keep
         }
         Job::AgentActivity { database, reply } => {
-            let result = activity(o, conn, database.as_deref());
+            let result = activity(o, conn, database.as_deref(), None);
             let keep = keeps(&result);
             let _ = reply.send(result);
             keep
@@ -1073,9 +1080,10 @@ fn activity(
     o: &Origin,
     conn: &mut Box<dyn Connection>,
     database: Option<&str>,
+    top: Option<kubiq_proto::db::TopSort>,
 ) -> Result<Box<PgActivity>, DbFailure> {
     require_advanced(o, &**conn, AdminFeature::Activity)?;
-    match conn.activity(database.filter(|d| !d.is_empty())) {
+    match conn.activity(database.filter(|d| !d.is_empty()), top) {
         Ok(Some(activity)) => Ok(Box::new(activity)),
         Ok(None) => Err(DbFailure::new(
             DbFailureKind::Unsupported,

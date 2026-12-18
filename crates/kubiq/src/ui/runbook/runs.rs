@@ -148,6 +148,7 @@ pub(super) fn set_run_open(
 /// The format's own `collapsed` flag marks an earlier run the host wrote as one summary line.
 /// A run is drawn inside its cell; `standalone` is a run outside its cell's section, which takes
 /// the cell's inset itself. `picked` is the result the keys stand on.
+#[allow(clippy::too_many_arguments)] // The arguments are independent inputs of one draw.
 pub(super) fn output_block(
     key: &Key,
     i: usize,

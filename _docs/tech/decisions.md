@@ -3021,7 +3021,7 @@ timeout spans the whole search rather than the gap between messages — a per-me
 kill a slow but healthy walk of a large tree. Because an unbounded collection is a response no model
 can read, the tool takes a `limit`, states its default in the description so a model can narrow its
 pattern rather than discover truncation afterwards, and on reaching it sends `CancelSearch` instead
-of letting the drone finish walking a tree whose results are already being thrown away.
+of letting the drone finish walking a tree whose results the host throws away.
 
 **Cost:** this is the one path through the MCP server where a slow or wedged drone stalls a tool call
 rather than answering instantly, bounded by the timeout and nothing else — a drone that hangs
@@ -3715,7 +3715,7 @@ format is a wart; renaming the deployed one would be a migration for no gain.)
 history is meant to see a colleague's notes on it the same way they see the spec itself. That is
 the whole reason this is `D30`'s first exception rather than a quiet workaround of it: a
 gitignored sidecar would still be invisible to everyone but the machine that wrote it, exactly the
-failure the paragraph above already rejects.
+failure the paragraph above rejects.
 
 **Cost:** a repository acquires a file to commit, which is exactly what `D30`
 existed to avoid; and the two sidecar spellings have to be remembered. In plan mode annotations
@@ -4079,7 +4079,7 @@ surface without an ABI, dynamic loading, or a plugin runtime: a `Registry<T>` �
 group-ordered, resolved once to a cached draw order and never walked in a draw path — plus a spec
 struct per container. A container declares its own group order; two items in one group order by
 registration, which is boot order. The registry supports exactly four operations on a contribution
-— insert, relabel, reorder, remove — and never a rebind: a second `insert` under an id already
+— insert, relabel, reorder, remove — and never a rebind: a second `insert` under an id that exists
 registered panics, so replacing behaviour in an existing item's place means removing it and
 inserting a new one under a different id, and the registry is always literally true about what a
 given id does. A declared removal that never resolves against a registered id panics on
@@ -4099,13 +4099,13 @@ owner-prefixed by convention: a container's id is a base-owned path (`settings/a
 item's id carries whoever registered it (`kubiq.settings.editor`, a second edition's own prefix for
 its own items). Every id the base declares is a `const` in `crates/kubiq/src/ext/ids.rs`, the one
 module `just slots-check` allows to construct one from a string literal — the same treatment
-`just icons-check` already gives the icon registry. A second edition has no equivalent module: it
+`just icons-check` gives the icon registry. A second edition has no equivalent module: it
 registers by string literal and gets `D177`'s boot assertion in place of the compile error a base
 rename produces here.
 
 **Cost:** `ext/ids.rs` gains one entry per id the base ever declares in a container, and it never
 shrinks on its own — an id a later refactor stops using is dead weight until someone notices, the
-same tax `D10`'s theme tokens and the icon registry already carry.
+same tax `D10`'s theme tokens and the icon registry carry.
 
 ### D179 — A parsed store round-trips a field it does not itself know, and refuses a file above its own version
 
@@ -4846,7 +4846,7 @@ harness out removes that one home; renaming an account moves its homes; deleting
 **Why.** The per-profile key made the login a property of the recipe rather than of the identity,
 and the ordinary case — a coordinator and a worker as the same person — became two independent OAuth
 grants and two interactive logins to keep alive, for one account. "As whom" is the account's
-question: quota is already keyed by account, and a definition names an account precisely so that
+question: quota is keyed by account, and a definition names an account precisely so that
 runs of it are that person. The per-profile key also removed the only way the interface had of
 making an account at all, which left a fresh installation with no route from the Settings panel to a
 signed-in harness.
@@ -4857,7 +4857,7 @@ harness's own, which is the one thing the harness does correctly.
 
 **Cost.** Two definitions on one account cannot differ in anything the home owns — Codex's skills,
 `AGENTS.md` and hooks, grok's skills, everything but MCP for `claude-code-acp` (`G378`, `G379`) —
-already true per profile and now true at a coarser grain, where the colliding writers are two
+true per profile and true at a coarser grain, where the colliding writers are two
 definitions of one identity rather than two runs of one definition (`G383`). The home's `projects/` grows with every
 run of the account rather than of the definition. On macOS the Keychain item is keyed by a hash of
 the home's path, so renaming an account moves the home and orphans that item, and the harness signs
@@ -5260,10 +5260,10 @@ agent's `write_doc`/`write_plan` (base = what that agent last read, or last *sen
 theirs = the agent's body) — read under the plans lock, merged with it released, committed under it
 only if the disk is still what was read, else merged again. Every Kubiq write to an annotated file
 holds that lock: an agent's, a `SavePlan`, and a tab's `WriteProjectFile` of a markdown file with a
-sidecar, which the coordinator now writes itself and stamps as the user's provenance. The window runs
+sidecar, which the coordinator writes itself and stamps as the user's provenance. The window runs
 the merge when a followed markdown tab's file moves (base = the tab's baseline, ours = the buffer,
 theirs = the disk), never while its own save is in flight. Either way the user's text wins a contested
-region and the losing passage becomes a thread on its block (once — a thread already saying it is not
+region and the losing passage becomes a thread on its block (once — a thread that says it is not
 repeated): the agent's when the host merged it, and for a window's claim (`DocMergeConflicts`, checked
 against the disk) whoever the provenance stamps say wrote those lines, or an "edited outside Kubiq"
 label when they cannot say. A write whose saved body differs from what the agent sent answers
@@ -5327,9 +5327,9 @@ threads. Approvals by mode keeps the one place a person decides how much an agen
 they picked. Windows by duration survives a provider that reorders or adds a window.
 
 **Cost:** the protocol is marked experimental and moves per release (`just codex-schema-diff`
-watches it). A non-unattended Codex column now blocks on a person where it used to run unasked. The
+watches it). A non-unattended Codex column blocks on a person and does not run unasked. The
 token-field overlap (cached and cache-written inside input, reasoning inside output) is read from
-Codex's source, not yet from an authenticated capture. A free-text `requestUserInput` cannot be put
+Codex's source, not from an authenticated capture. A free-text `requestUserInput` cannot be put
 to a person through a permission prompt and is answered empty.
 
 ### D210 — `kubiq-ask` has one tool, `ask_user_question`, and it arms and fires
@@ -5375,7 +5375,7 @@ hand. The message family is in [`transport-contract.md`](./transport-contract.md
 CI (`vars.KUBIQ_FEEDBACK_URL`, `secrets.KUBIQ_FEEDBACK_API_KEY`), and Settings → Feedback overrides
 either half: the URL in `host-settings.toml` as `HostSettings::feedback_url`, host-mutated so a
 `SetSettings` blob never moves it, and the key in the OS keychain through the `keyring` crate the
-interface already links (`dev.kubiq.feedback` / `intake-key`). An override wins per field; clearing
+interface links (`dev.kubiq.feedback` / `intake-key`). An override wins per field; clearing
 one returns that field to the default. The key never crosses to the interface — it gets a source and
 a twelve-character prefix — and every change re-broadcasts `FeedbackOffered`.
 
@@ -5453,7 +5453,7 @@ that is gone. Human tasks and reviewer tasks are subtasks assigned to a person o
 and the planner exits at **Start mission**. The mission record, journal, roster, agent kinds, spawn
 policy and relay, scheduler, `use-mission` server and Teams fence are removed.
 
-**Why:** an LLM coordinator spent tokens deciding what a table of prerequisites already says, could
+**Why:** an LLM coordinator spent tokens deciding what a table of prerequisites says, could
 stall or drift, and needed a second state store, a relay and a policy to be steered. A runner is
 testable as inputs and expected steps, its state is the board and the documents, and nothing is lost
 when the app closes.
@@ -5737,7 +5737,7 @@ failing the read.
 
 ### D231 — A saved drone's idle timeout is a field on its carrier, not a fourth preset
 
-Keeping a drone's panes alive across a dropped link is already the `Session` and `Managed` presets
+Keeping a drone's panes alive across a dropped link is the job of the `Session` and `Managed` presets
 (`D131`): the drone detaches, its own linger timer runs, and a reconnect's start-or-adopt line finds
 the same socket and replays each pane. What was missing was choosing *how long* per connection —
 `Session` was a fixed ten minutes unless a project origin overrode it. So `RemoteCarrier::Ssh`
@@ -5834,7 +5834,7 @@ copy sits in beyond the harness it implies.
 ### D234 — A prompt mid-turn steers where the run says it can; otherwise it waits, or interrupts after the step
 
 A prompt sent while a turn is running had three fates depending on the path: queued in the window,
-written mid-turn by a queue row's send-now, or refused by the ACP bridge's one-turn slot and lost.
+written mid-turn by a queue row's Send action, or refused by the ACP bridge's one-turn slot and lost.
 The decision makes it one rule, keyed on whether **this run** steers:
 
 - **Steering is the bridge's runtime answer, `IoBridge::steers`.** Native Claude Code (`io/jsonl.rs`,
@@ -5938,7 +5938,7 @@ because `linux/system-runtime` grants it read-only and a harness's shell could n
 confined run (`Agents::rw_folder_ready`), and drops with a warning any it cannot create.
 
 **Why:** isol8 has no way to apply its Linux policy to the calling process. Its rule building and
-`restrict_self` are private, and the only entry points fork. A child of a process that is already on
+`restrict_self` are private, and the only entry points fork. A child of a process that is on
 the pane's pty needs no seam. Sharing the Windows payload and entry point keeps one confine path.
 The trampoline catches the terminal signals rather than ignoring them because an ignored signal
 stays ignored across `exec`.
@@ -6055,7 +6055,7 @@ chosen for the far OS; `drone:<id>` on a cell is refused in favour of opening th
 drone. No new exec message was needed.
 
 **Why:** execution must happen where the target is, never assumed local to the window, and the
-window's routing already sends a drone-served project's messages to its drone (`D132`).
+window's routing sends a drone-served project's messages to its drone (`D132`).
 
 **Cost:** a drone keeps its evidence under its scratch root (a restarted drone forgets it), runs no
 edition provider (no templating or history for a drone's runbooks) and queues no bound-agent
@@ -6569,10 +6569,10 @@ window never waits for an answer that cannot come.
 evolve apart (the extension proposal). The payload is opaque for the reason terminal bytes are.
 `PanelKind` is the key of dock persistence, so one variant with a key serves every edition panel.
 The base consumes the Admin container first, so the container is proved by real use. A second dial
-path for an edition would ask for a password the base already holds.
+path for an edition would ask for a password the base holds.
 
 **Cost:** a drift between an edition's two halves is a decode error at run time, not a build error.
-The bus now carries traffic the base cannot describe. An extension panel names one home region
+The bus carries traffic the base cannot describe. An extension panel names one home region
 (`ExtPanelSpec::home`): a centre panel is a centre tab, any other is a free panel. A panel whose spec the build lacks is dropped from a restored layout. A refusal names no edition
 request, so an edition matches it to its open requests by itself.
 
@@ -6637,7 +6637,7 @@ edition's servers, and no base tool writes a file behind a confirm today (`save_
 new file, with no confirm).
 
 **Why:** an edition's agents need tools the base does not name, and a closed catalogue would need a
-base commit for each one. The service shape already serves four built-in servers, so the edition
+base commit for each one. The service shape serves four built-in servers, so the edition
 gets the same threads and the same identity. Handing over the SQL servers' resolve and confirm
 keeps one access rule and one write gate for every agent.
 
@@ -6799,7 +6799,7 @@ messages, `D282`), so DB mode serves both shapes of database.
 
 The drivers sign and send the requests themselves: SigV4 for S3, SharedKey, SAS or a bearer token for
 Azure. They parse the XML listings with `quick-xml`. The HTTP client is `ureq` 3 with rustls, the
-build `agent-manager` already uses. No async runtime enters the host.
+build `agent-manager` uses. No async runtime enters the host.
 
 **Why:** `object_store` cannot list buckets or containers, has no cursor paging for a delimiter
 listing and brings an async stack with it. A driver is small, and its calls are a handful.
@@ -6843,7 +6843,7 @@ resource, and the connection row shows the signed-in account. `AuthKind::Probe` 
 connection and cannot create one, so the Azure CLI is a connector flow and not a probe. `token_for(connection, resource)` is the one call that redeems a token, for
 the refresh token or the CLI, and it caches the answer in memory.
 
-**Why:** a person who already runs `az login` signs in to nothing a second time, and a company that
+**Why:** a person who runs `az login` signs in to nothing a second time, and a company that
 blocks the Kubiq application registration can still use the CLI.
 
 **Cost:** the CLI must be installed and signed in. Kubiq cannot refresh it, and a consent a resource
@@ -6959,7 +6959,7 @@ Azure DevOps connection stores no token. `refresh::access_token` asks the Entra 
 `via` names for a token for the Azure DevOps resource. The legacy `vso.*` browser flow and the
 token flow stay on offer for Azure DevOps Services beside the new one.
 
-**Why:** every Azure DevOps consumer (task sync, repository listing, clone) already takes a
+**Why:** every Azure DevOps consumer (task sync, repository listing, clone) takes a
 connection id and calls `access_token`. A connection of its own keeps them unchanged. Removing the
 legacy flow would strand the connections made through it before Microsoft retires it.
 

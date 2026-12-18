@@ -80,6 +80,8 @@ pub struct Picker {
     /// A filter field drawn at the top of the panel: the buffer, and whether it holds focus.
     /// `None` is every picker that has not opted in — see [`Self::search`].
     search: Option<(Entity<InputState>, bool)>,
+    /// Draw the picker's own search field whatever the list's length — see [`Self::searchable`].
+    always_search: bool,
     /// What the trigger says on hover. The one way a picker drawn with no label says what its
     /// list is about — see [`Self::tooltip`].
     tooltip: Option<SharedString>,
@@ -107,6 +109,7 @@ impl Picker {
             on_pick: None,
             on_dismiss: None,
             search: None,
+            always_search: false,
             tooltip: None,
             layer: MENU_LAYER,
         }
@@ -233,6 +236,14 @@ impl Picker {
         self
     }
 
+    /// Always draw a search field, however short the list. The picker keeps the query and does
+    /// the filtering itself, so the caller passes the whole list. The choice of a list that can
+    /// grow (hosts, kinds, sign-in methods) is a searchable picker, not a row of buttons.
+    pub fn searchable(mut self) -> Self {
+        self.always_search = true;
+        self
+    }
+
     /// Raise the list over a modal.
     ///
     /// A dropdown is painted at [`MENU_LAYER`], which is above the shell and **below** the layer
@@ -265,6 +276,7 @@ impl RenderOnce for Picker {
             on_pick,
             on_dismiss,
             search,
+            always_search,
             tooltip,
             layer,
         } = self;
@@ -274,7 +286,7 @@ impl RenderOnce for Picker {
         // A long list with no search of the caller's gets one of the picker's own, which then
         // also does the filtering: the caller has filtered nothing.
         let own_search = if open && search.is_none() {
-            auto_search(&id, items.len(), window, cx)
+            auto_search(&id, items.len(), always_search, window, cx)
         } else {
             None
         };
@@ -813,10 +825,11 @@ pub const AUTO_SEARCH_ABOVE: usize = 8;
 fn auto_search(
     id: &ElementId,
     len: usize,
+    always: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<(Entity<InputState>, bool)> {
-    if len <= AUTO_SEARCH_ABOVE {
+    if !always && len <= AUTO_SEARCH_ABOVE {
         return None;
     }
     let state = window.use_keyed_state(
@@ -870,7 +883,7 @@ impl RenderOnce for MultiPicker {
         let panel_id = ElementId::Name(format!("{id:?}-menu").into());
         let label_id = ElementId::Name(format!("{id:?}-label").into());
         let own_search = if open && search.is_none() {
-            auto_search(&id, items.len(), window, cx)
+            auto_search(&id, items.len(), false, window, cx)
         } else {
             None
         };

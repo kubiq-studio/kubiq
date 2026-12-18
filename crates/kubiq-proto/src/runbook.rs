@@ -100,14 +100,13 @@ pub enum RunbookRequest {
     /// File a secret's value in the platform keychain, or forget it (`None`). The value never
     /// comes back over the bus. The host then sends [`RunbookEvent::Settings`] to every window and
     /// re-reads the document.
-    SetSecret {
-        name: String,
-        value: Option<Secret>,
-    },
+    SetSecret { name: String, value: Option<Secret> },
 }
 
 /// What the host says about one runbook.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+// `State` carries a whole snapshot by design. Boxing it would touch every bus consumer.
+#[allow(clippy::large_enum_variant)]
 pub enum RunbookEvent {
     /// Its whole state, and the agent bound to it. To every window: a window not showing it
     /// ignores it.

@@ -6,11 +6,26 @@ impl AppState {
     /// Which folders are open is persisted state, so a toggle is written down as well as drawn —
     /// except while a filter is typed, where what a twisty flips is the per-filter override and
     /// the answer on screen is a background walk that has to run again.
-    /// Fold or unfold one of the explorer's sections.
+    /// Fold or unfold one of the explorer's sections. The fold is global and written down.
     pub fn toggle_root_fold(&mut self, root: crate::state::node::RootKind, cx: &mut Context<Self>) {
-        if !self.workbench.folded_roots.remove(&root) {
-            self.workbench.folded_roots.insert(root);
-        }
+        self.workbench.explorer_sections.toggle_fold(root);
+        self.remember_interface();
+        cx.notify();
+    }
+
+    /// Show, hide or let the mode decide one explorer section (`UiSettings::explorer_sections`).
+    pub fn set_section_show(
+        &mut self,
+        root: crate::state::node::RootKind,
+        show: crate::state::explorer::sections::SectionShow,
+        cx: &mut Context<Self>,
+    ) {
+        let map = &mut self.workbench.settings.ui.explorer_sections;
+        match show {
+            crate::state::explorer::sections::SectionShow::Auto => map.remove(&root),
+            _ => map.insert(root, show),
+        };
+        self.remember_settings();
         cx.notify();
     }
 

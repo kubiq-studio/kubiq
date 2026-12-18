@@ -108,7 +108,6 @@ const GLOW_ALPHA: f64 = 0.22;
 /// half-faded plate reads as an empty rectangle over the chart.
 const PLATE_CUTOFF: f64 = 0.4;
 
-/// A tab's scene and the hash of the text it came from.
 // --------------------------------------------------------------------------------------------- //
 // The element
 // --------------------------------------------------------------------------------------------- //

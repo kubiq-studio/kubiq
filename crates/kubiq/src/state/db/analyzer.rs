@@ -174,6 +174,9 @@ impl PlanJob {
     }
 }
 
+/// A cached detection: text length, text hash, forced format, detected line.
+pub type DetectedLine = (usize, u64, Option<Format>, String);
+
 /// The "Analyze a plan" dialog (`inbox-postgres-advanced.md` §11.6): the plan, its format, the
 /// statement, and the connection a Re-explain runs on. Only the plan is needed.
 pub struct AnalyzeDialog {
@@ -185,7 +188,7 @@ pub struct AnalyzeDialog {
     pub conn: Option<DbConnId>,
     /// The last [`detected`] line, by the text's length and hash and the forced format. The
     /// dialog draws every frame, and the detection reads the whole text.
-    pub line: std::cell::RefCell<Option<(usize, u64, Option<Format>, String)>>,
+    pub line: std::cell::RefCell<Option<DetectedLine>>,
 }
 
 impl AnalyzeDialog {

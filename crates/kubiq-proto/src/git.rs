@@ -282,12 +282,35 @@ pub struct GitCommit {
     /// single-parent commit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merges: Vec<usize>,
-    /// Branch and tag names pointing at this commit, for the decorations.
+    /// What points at this commit, for the decorations: `HEAD`, branches and tags, each with its
+    /// kind, in [`GitDecorationKind`] order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub refs: Vec<String>,
+    pub refs: Vec<GitDecoration>,
     /// The author is the repository's configured identity. The host answers it because it is the
     /// host that can read `user.email`; the interface reads no config.
     pub mine: bool,
+}
+
+/// One name on a history row. The host gives the kind, because only the host can tell a local
+/// branch `origin/x` from the remote branch of the same short name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitDecoration {
+    pub name: String,
+    pub kind: GitDecorationKind,
+}
+
+/// What a decoration names. The order is the order a row draws them in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum GitDecorationKind {
+    /// `HEAD` itself, attached or detached.
+    Head,
+    /// The local branch `HEAD` is attached to.
+    Current,
+    Local,
+    /// A remote's own `HEAD`, such as `origin/HEAD`.
+    RemoteHead,
+    Remote,
+    Tag,
 }
 
 /// Which sidebar section a ref belongs in.
@@ -575,7 +598,7 @@ mod web_url_tests {
     fn known_remotes_become_pages() {
         for (remote, page) in [
             (
-                "git@github.com:mdnmdn/kubiq.git",
+                "git@github.com:kubiq-studio/kubiq.git",
                 "https://github.com/kubiq-studio/kubiq",
             ),
             (

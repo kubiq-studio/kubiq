@@ -448,6 +448,7 @@ impl<'a> Walk<'a> {
 }
 
 #[cfg(test)]
+#[allow(clippy::module_inception)] // The file is `tests.rs`; the inner module keeps the test paths stable.
 mod tests {
     use super::*;
 
@@ -463,12 +464,14 @@ mod tests {
 
     fn fixture() -> ProjectTests {
         let mut p = ProjectTests::default();
-        let mut tree = SuiteTree::default();
-        tree.items = vec![
-            item("a.rs", None, ItemKind::File),
-            item("a.rs::one", Some("a.rs"), ItemKind::Test),
-            item("a.rs::two", Some("a.rs"), ItemKind::Test),
-        ];
+        let mut tree = SuiteTree {
+            items: vec![
+                item("a.rs", None, ItemKind::File),
+                item("a.rs::one", Some("a.rs"), ItemKind::Test),
+                item("a.rs::two", Some("a.rs"), ItemKind::Test),
+            ],
+            ..SuiteTree::default()
+        };
         tree.status.insert("a.rs::one".into(), Status::Passed);
         tree.status.insert("a.rs::two".into(), Status::Failed);
         p.trees.insert("unit".into(), tree);

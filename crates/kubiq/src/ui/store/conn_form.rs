@@ -17,7 +17,9 @@ use kubiq_proto::store::{AuthKind, DriverSpec, FieldKind, SecretState, StoreAgen
 
 use crate::app::AppState;
 use crate::state::store::form::{StoreConnForm, StoreFormInputs, provider_is};
+use crate::state::workbench::MenuId;
 use crate::theme::{self, Family, Role};
+use crate::ui::choice_dropdown;
 use crate::ui::kit::{
     Status, Width, check_box, choice_group, delete_control, detail_footer, detail_page, form_group,
     ghost_button, hint_row, inline_confirm, status_line, text_field, text_field_with, toggle_pill,
@@ -57,7 +59,12 @@ pub fn page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
         .into_any_element(),
     )];
     if form.is_new {
-        where_rows.push(driver_row(&store.drivers, form, cx));
+        where_rows.push(driver_row(
+            &store.drivers,
+            form,
+            app.workbench.open_menu,
+            cx,
+        ));
     }
     let mut body = Vec::new();
     match driver {
@@ -235,6 +242,7 @@ fn agents_row(form: &StoreConnForm, cx: &mut Context<AppState>) -> AnyElement {
 fn driver_row(
     drivers: &[DriverSpec],
     form: &StoreConnForm,
+    menu: Option<MenuId>,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let options: Vec<(&str, Option<&str>)> =
@@ -249,11 +257,12 @@ fn driver_row(
         div()
             .flex_none()
             .w(px(CONTROL_WIDTH))
-            .child(choice_group(
+            .child(choice_dropdown(
+                &cx.entity(),
+                menu,
                 "store-form-driver",
                 &options,
                 selected,
-                true,
                 move |ix, window, cx| {
                     let Some(id) = ids.get(ix).cloned() else {
                         return;
@@ -386,11 +395,12 @@ fn credential_rows(
             div()
                 .flex_none()
                 .w(px(CONTROL_WIDTH))
-                .child(choice_group(
+                .child(choice_dropdown(
+                    &cx.entity(),
+                    app.workbench.open_menu,
                     "store-form-auth",
                     &options,
                     selected,
-                    true,
                     move |ix, _, cx| {
                         let Some(auth) = ids.get(ix).cloned() else {
                             return;
@@ -442,13 +452,17 @@ fn credential_rows(
             }
             rows.push(secret_line(form, cx));
         }
-        Some(AuthKind::SshProfile) => {
-            rows.push(ssh_row(form, &app.workbench.settings.host.ssh_profiles, cx))
-        }
+        Some(AuthKind::SshProfile) => rows.push(ssh_row(
+            form,
+            &app.workbench.settings.host.ssh_profiles,
+            app.workbench.open_menu,
+            cx,
+        )),
         Some(AuthKind::Connection { provider, .. }) => rows.push(connection_row(
             form,
             &app.workbench.settings.host.connections,
             provider,
+            app.workbench.open_menu,
             cx,
         )),
     }
@@ -509,6 +523,7 @@ fn secret_line(form: &StoreConnForm, cx: &mut Context<AppState>) -> AnyElement {
 fn ssh_row(
     form: &StoreConnForm,
     profiles: &[SshProfile],
+    menu: Option<MenuId>,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let options: Vec<(&str, Option<&str>)> = profiles
@@ -527,11 +542,12 @@ fn ssh_row(
         .flex_none()
         .gap_1()
         .w(px(CONTROL_WIDTH))
-        .child(choice_group(
+        .child(choice_dropdown(
+            &cx.entity(),
+            menu,
             "store-form-ssh",
             &options,
             selected,
-            true,
             move |ix, _, cx| {
                 let Some(id) = ids.get(ix).copied() else {
                     return;
@@ -568,6 +584,7 @@ fn connection_row(
     form: &StoreConnForm,
     connections: &[Connection],
     provider: &str,
+    menu: Option<MenuId>,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let held: Vec<&Connection> = connections
@@ -590,11 +607,12 @@ fn connection_row(
         .flex_none()
         .gap_1()
         .w(px(CONTROL_WIDTH))
-        .child(choice_group(
+        .child(choice_dropdown(
+            &cx.entity(),
+            menu,
             "store-form-connection",
             &options,
             selected,
-            true,
             move |ix, _, cx| {
                 let Some(id) = ids.get(ix).copied() else {
                     return;

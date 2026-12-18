@@ -13,16 +13,17 @@ const LOG: &str = include_str!("fixtures/auto_explain.log");
 const LITERAL: &str = include_str!("fixtures/literal_subplan.txt");
 const INCREMENTAL: &str = include_str!("fixtures/incremental_sort.txt");
 
-/// What every format of one plan must agree on, node by node.
-fn shape(
-    a: &Analysis,
-) -> Vec<(
+/// One node's figures: label, three numbers and a detail.
+type Shape = (
     String,
     Option<f64>,
     Option<f64>,
     Option<f64>,
     Option<String>,
-)> {
+);
+
+/// What every format of one plan must agree on, node by node.
+fn shape(a: &Analysis) -> Vec<Shape> {
     a.plan
         .nodes()
         .into_iter()

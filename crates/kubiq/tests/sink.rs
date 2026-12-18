@@ -635,7 +635,7 @@ fn running_the_script_page_leaves_an_outcome_behind(cx: &mut gpui::TestAppContex
 
     let js_index = SCRIPT_EXAMPLES
         .iter()
-        .position(|e| e.dialect == Dialect::Js && !e.source.is_empty())
+        .position(|e| e.dialect == Dialect::Js && e.name.contains("caught by Validate"))
         .expect("the broken JS example exists");
     handle
         .update(cx, |_, window, cx| {

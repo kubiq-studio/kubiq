@@ -11,11 +11,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 use chrono::Utc;
-use serde::{Deserialize, Serialize};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::projects::{ProjectRecord, Scope};
 use kubiq_proto::settings::{HOST_SETTINGS_SCHEMA, HostSettings, SettingsLayer};
 use kubiq_proto::work::{BoardId, TaskRecord};
+use serde::{Deserialize, Serialize};
 
 use super::project_dir::ProjectDirs;
 use super::{BoardRecord, PreferenceStore, ProjectStore, SettingsStore, StoreError, TaskStore};
@@ -525,7 +525,7 @@ impl TaskStore for FileTaskStore {
         }
         let pages = self.archive_pages(project);
         let mut remaining = tasks;
-        let mut next_number = pages.last().map_or(1, |(number, _)| number + 1);
+        let next_number = pages.last().map_or(1, |(number, _)| number + 1);
 
         // Top up the last page before opening a new one, so a page short of `ARCHIVE_PAGE_SIZE`
         // is filled rather than left short forever.
@@ -548,7 +548,7 @@ impl TaskStore for FileTaskStore {
             }
         }
 
-        for chunk in remaining.chunks(ARCHIVE_PAGE_SIZE) {
+        for (next_number, chunk) in (next_number..).zip(remaining.chunks(ARCHIVE_PAGE_SIZE)) {
             let path = self
                 .archive_dir(project)
                 .join(format!("{next_number:04}.toml"));
@@ -559,7 +559,6 @@ impl TaskStore for FileTaskStore {
                     tasks: chunk.to_vec(),
                 },
             )?;
-            next_number += 1;
         }
         Ok(())
     }

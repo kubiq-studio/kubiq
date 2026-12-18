@@ -118,7 +118,7 @@ rewrites the file in place. Only the `credential: true` entry is ever written ba
 `harness::sync_login()` (`harness/mod.rs:392-450`) is the reconciler:
 
 1. read the origin's blob and every live run dir's copy (with mtime);
-2. rank them in `newest_login()` (`mod.rs:479-523`) — by claimed `expiresAt` when anything claims
+2. rank them in `newest_login` (`mod.rs:479-523`) — by claimed `expiresAt` when anything claims
    one, else by mtime — filtering out **blanked** blobs via `credentials::login_is_usable()`;
 3. write the winner back to the origin (`write_credential` for a directory origin,
    `adopt_login` for a Keychain origin);
@@ -521,7 +521,7 @@ Read out of `isolate.rs` against the working tree:
   extends `cfg.default_profiles` with `DEV_LAYERS` regardless of `cmd[0]` (`isolate.rs:569-570`),
   and `DEV_LAYERS` (`isolate.rs:297`) leads with `integrations/keychain`, marked *not optional*;
   that profile grants `~/Library/Keychains` read-write plus mach-lookup on `securityd`/`secd`/
-  `trustd`. `auto_profiles` is not even what pulls it in. The contrast `login_confined()`
+  `trustd`. `auto_profiles` is not even what pulls it in. The contrast `login_confined`
   (`isolate.rs:606`) sets `auto_profiles = false` and **omits** that layer on purpose — the §3.5
   doc comment describes the capture policy, and does not apply to a normal run;
 - **outbound network is open** — `builtin_defaults()` includes `macos/system-runtime`, which is
@@ -732,7 +732,7 @@ by construction.** That is the bug, stated exactly.
 
 **Option A — deny the keychain, stay on disk.** Not viable as stated. §3.5 already records that
 Claude Code 2.1.218+ treats an unreachable keychain as an **error rather than falling back to a
-file**, which is precisely why `login_confined()` exists for captures. And §16 shows the current
+file**, which is precisely why `login_confined` exists for captures. And §16 shows the current
 binary *migrates the file into the keychain and deletes it*, so the file path is not merely
 unpreferred, it is actively abandoned. Pursuing this means fighting the harness every version.
 
@@ -797,7 +797,7 @@ in both installs.
 
 ### The fix: Option A, restored and now evidence-backed
 
-**Deny a Claude run the keychain, exactly as `login_confined()` already denies it for a capture**
+**Deny a Claude run the keychain, exactly as `login_confined` already denies it for a capture**
 (`isolate.rs:606`, `auto_profiles = false`, `integrations/keychain` omitted). The run then takes the
 file backend, refreshes into `$CLAUDE_CONFIG_DIR/.credentials.json`, and **every existing mechanism
 works unchanged** — `harvest_login`, `sync_login`, `newest_login` and the 30 s reconciler are all
@@ -827,8 +827,8 @@ backend and `.credentials.json` becomes the credential of record again — the t
 ### What it does
 
 - **`KEYCHAIN_DENIED`** (`isolate.rs`) lists the harnesses: `claude-code`, `claude-code-acp`.
-  `keychain_denied()` gates on it **and on macOS**, since elsewhere there is nothing to withhold.
-- **`write_keychain_override()`** generates `<state_dir>/profiles-no-keychain/integrations/keychain.toml`
+  `keychain_denied` gates on it **and on macOS**, since elsewhere there is nothing to withhold.
+- **`write_keychain_override`** generates `<state_dir>/profiles-no-keychain/integrations/keychain.toml`
   and `plan()` appends that directory to `isol8::Config::profile_paths` for a denied harness.
 - The generated layer is a **replacement** for the built-in `integrations/keychain`, not an
   omission. It keeps `securityd`/`trustd` mach-lookups, `/Library/Keychains/System.keychain` and
@@ -843,7 +843,7 @@ This is the part that cost the most and is worth not rediscovering. Removing
 `integrations/keychain` from `DEV_LAYERS` **does not remove it from the policy**: `agents/claude-code`
 lists it in its own `requires`, isol8 auto-matches that layer on `cmd[0] == claude`, and
 **auto-matched layers resolve after named ones** (`select_layer_names`, isol8
-`crates/isol8-core/src/profile.rs`). A deny layer named alongside `DEV_LAYERS` therefore sits
+isol8-core `profile.rs`). A deny layer named alongside `DEV_LAYERS` therefore sits
 *below* the grant it is meant to beat, and paths merge highest-layer-wins. The first attempt did
 exactly this and the test caught it.
 

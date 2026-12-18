@@ -205,6 +205,8 @@ impl Discoveries {
     /// Start a discovery: seed the draft and bind the agent. Answers the agent's first turn, the
     /// discovery prompt. `running` says whether an agent still runs. A refusal carries the draft
     /// when there is one.
+    // The refusal carries the whole draft by design, and a refusal is rare.
+    #[allow(clippy::result_large_err)]
     pub fn start(
         &self,
         project: ProjectId,

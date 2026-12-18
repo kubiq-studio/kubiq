@@ -1,7 +1,16 @@
+---
+id: inbox-new-dashboard
+title: Control dashboard implementation spec
+kind: proposal
+status: proposal
+summary: The implementation spec for the Control screen, the first screen of the App rail group, with the questions it answers, its layout and its data.
+read_when: you are building or changing the Control dashboard
+updated: 2026-12-17
+---
 # Control dashboard — implementation spec
 
 **Status:** design approved for implementation
-**Reference prototype:** `screens/control.html` (markup + page styles) · `demo.js` → `controlScreen()` (behaviour, sample data)
+**Reference prototype:** `screens/control.html` (markup + page styles) · `demo.js` → `controlScreen` (behaviour, sample data)
 **Design system:** `kubiq.css` tokens and `kubiq.js` components. Do not add literal colours or sizes outside the token block.
 
 ---
@@ -279,11 +288,19 @@ interface LiveAgent {
   startedAt: number;          // epoch ms
   tokens: { input: number; output: number; cacheRead: number }; // this run
 }
+```
 
+Projects and host statistics:
+
+```ts
 interface OpenProject { id: string; name: string; color: string; branch: string; dirtyFiles: number; }
 
 interface HostStats { memoryBytes: number; startedAt: number; spawnedThisRun: number; }
+```
 
+Activity and token history:
+
+```ts
 interface ActivityEvent {
   at: number;
   kind: 'started' | 'ready' | 'permission' | 'finished' | 'commit' | 'failed'
@@ -318,7 +335,7 @@ interface TokenAgentRow {
 | `agents`, `OPEN`, `feed` arrays | Store fed by the events in §11 |
 | `setInterval` simulation (3s) | Event subscriptions; keep a 1s clock for relative times only |
 | `days` seeded history, `MODELS`, `TOP` | `tokens_usage` query results |
-| `syncToday()` adds live run tokens to today | Backend already includes them, so remove this |
+| `syncToday` adds live run tokens to today | Backend already includes them, so remove this |
 | `ref` → `agents.html?agent=…` deep link | Mode switch to Agents with the agent focused (`ctl.focus(id)`) |
 | Toasts saying "isn't wired in this demo" | Real navigation / actions |
 

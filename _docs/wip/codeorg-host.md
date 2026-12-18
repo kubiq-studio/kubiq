@@ -3,7 +3,7 @@ id: wip-codeorg-host
 title: Code organisation of the headless side — snapshot and pain points
 kind: wip
 status: current
-summary: A counted snapshot of kubiq-host, kubiq-proto, kubiq-app and kubiq-drone (module tree, message set, concurrency, stores, security surface, placeholders, errors, tests, the drone) and a severity-ranked list of pain points with a one-line remedy each. Read-only analysis; nothing was changed.
+summary: A counted snapshot of kubiq-host, kubiq-proto, kubiq-app and kubiq-drone (module tree, message set, concurrency, stores, security surface, placeholders, errors, tests, the drone) and a severity-ranked list of pain points with a one-line remedy each. Read-only analysis; nothing changes.
 read_when: you are deciding what to refactor or harden in the host, the protocol or the drone
 updated: 2026-10-05
 depends_on: [tech-architecture, tech-transport, feat-drone, wip-drone]
@@ -182,7 +182,7 @@ files large).
   thread) and the spawn path's folder probe (G38).
 * **Shutdown**: no explicit host shutdown. `Pty` has no `Drop`; panes die when the master fds close
   at process exit (SIGHUP) or via `client_gone` (explicit teardown, five ordered steps, documented
-  in `reference/runtime.md`). Workers end when their sender is dropped. Remote carrier: writer polls
+  in the agent-manager runtime reference). Workers end when their sender is dropped. Remote carrier: writer polls
   `STOP_POLL` 200 ms; heartbeat 20 s ping, 3 misses = gone.
 * **Remote sessions**: `remote.rs` is thread-per-connection (`accept_loop`, line 240) with an 8 KiB
   header cap and 10 s handshake deadline, no connection cap; then `carrier::pump` = 2 threads per
@@ -193,7 +193,7 @@ files large).
 Config root resolved flag > `KUBIQ_CONFIG_DIR` > nearest `kubiq.toml` > `~/.config/kubiq`
 (`config.rs`). On disk (observed in `_data/config` and via grep): `projects.toml`, `preferences.toml`,
 `settings`/`host-settings.toml`/`ui-settings.toml`, per-project dir (`project.toml`, `tasks.toml`,
-`view.toml`, `kb.toml`, `db.toml`, `tasksrc.toml`, `mission.toml`, plan sidecars, `notes.md`...),
+`view.toml`, `kb.toml`, `db.toml`, `tasksrc.toml`, `mission.toml`, plan sidecars, the notes file...),
 `accounts/`, `profiles/`, `environment.toml`, `harness-models.toml`, `ai-models.json`, `catalog.json`,
 `usage.db` (SQLite), per-conversation `conversation.json`, conversation `store.jsonl`, `keychain/`
 (secret index), search index dirs, `ui/` shared workarea.

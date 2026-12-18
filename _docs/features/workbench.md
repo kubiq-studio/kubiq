@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: The window's shell — the activity rail and the twelve modes it selects between, the dock of movable panels the user arranges around the centre, the titlebar and its navigator, the projects a window holds and the empty state one with none shows, the picker that adds, clones and opens them, project and application settings, the Tools dialog, the file picker any screen raises, and the status bar that reports on all of it. Each mode's own screen has a document of its own.
 read_when: you are changing the window layout, the rail, the dock, where a panel may sit or when it is drawn, the titlebar, the navigator, the project picker, cloning a project, project or application settings, the Tools dialog, remote hosts, the file picker, vim mode, or the status bar
-updated: 2026-12-16
-verified: 2026-12-16
-code_anchors: [crates/kubiq/src/ext/panel.rs, crates/kubiq/src/app/extension.rs, crates/kubiq/src/state/workspace.rs, crates/kubiq/src/app/workspace.rs, crates/kubiq/src/ui/workspace.rs, crates/kubiq/tests/workspaces.rs, crates/kubiq/src/ui/trust.rs, crates/kubiq/src/app/browser.rs, crates/kubiq/src/state/browser.rs, crates/kubiq/src/ui/browser.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/ui/search.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/place.rs, crates/kubiq/src/app/present.rs, crates/kubiq/src/state/mod.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/windows.rs, crates/kubiq/src/state/when.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/tests/prefs.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/ui/overflow_menu.rs, crates/kubiq/src/ui/new_project_menu.rs, crates/kubiq/src/ui/run_tool_menu.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/tests/new_project.rs, crates/kubiq/tests/dock.rs, crates/kubiq/tests/mode_restore.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/rail.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/tests/rail_container.rs, crates/kubiq/src/ui/project_face.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/project_menu.rs, crates/kubiq/src/ui/all_projects.rs, crates/kubiq/src/ui/empty.rs, crates/kubiq/src/ui/status_bar.rs, crates/kubiq/src/state/updates.rs, crates/kubiq/src/app/updates.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/tests/settings.rs, crates/kubiq/tests/settings_container.rs, crates/kubiq/src/state/catalog.rs, crates/kubiq/src/app/catalog.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/tests/catalog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-host/src/cli_shortcut.rs, crates/kubiq-host/src/shell_integration.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/tests/file_picker.rs, crates/kubiq/src/state/vim/mod.rs, crates/kubiq/src/state/vim/step.rs, crates/kubiq/src/state/vim/motion.rs, crates/kubiq/src/state/vim/object.rs, crates/kubiq/src/state/vim/search.rs, crates/kubiq/src/app/vim.rs, crates/kubiq/tests/vim.rs, crates/kubiq/src/state/nav.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/src/state/navigator.rs, crates/kubiq/src/app/nav.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/tests/nav.rs, crates/kubiq/tests/nav_text.rs, crates/kubiq/tests/bookmarks.rs, crates/kubiq/tests/navigator.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/clone.rs, crates/kubiq/src/app/clone.rs, crates/kubiq/src/ui/clone.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/list.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/state/run_picker.rs, crates/kubiq/src/state/about.rs, crates/kubiq/src/app/about.rs, crates/kubiq/src/ui/about.rs, crates/kubiq/src/state/devtools.rs, crates/kubiq/src/app/devtools.rs, crates/kubiq/src/ui/devtools.rs, crates/kubiq/src/devtools/mod.rs, crates/kubiq/src/devtools/codec.rs, crates/kubiq/src/devtools/detect.rs, crates/kubiq/src/devtools/diff.rs, crates/kubiq/src/devtools/hash.rs, crates/kubiq/src/devtools/jwt.rs, crates/kubiq/src/devtools/lorem.rs, crates/kubiq/src/devtools/time.rs, crates/kubiq/src/devtools/uuids.rs, crates/kubiq/src/app/policy.rs, crates/kubiq/src/state/policy.rs, crates/kubiq/src/ui/policy.rs, crates/kubiq/src/state/quick_open.rs, crates/kubiq/src/app/quick_open.rs, crates/kubiq/tests/quick_open.rs, crates/kubiq/src/app/store.rs, crates/kubiq/src/state/store/mod.rs, crates/kubiq/src/ui/store/mod.rs, crates/kubiq/src/ui/store/preview.rs]
+updated: 2026-12-17
+verified: 2026-12-17
+code_anchors: [crates/kubiq/src/ext/panel.rs, crates/kubiq/src/state/explorer/sections.rs, crates/kubiq/src/app/extension.rs, crates/kubiq/src/state/workspace.rs, crates/kubiq/src/app/workspace.rs, crates/kubiq/src/ui/workspace.rs, crates/kubiq/tests/workspaces.rs, crates/kubiq/src/ui/trust.rs, crates/kubiq/src/app/browser.rs, crates/kubiq/src/state/browser.rs, crates/kubiq/src/ui/browser.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/ui/search.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/place.rs, crates/kubiq/src/app/present.rs, crates/kubiq/src/state/mod.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/windows.rs, crates/kubiq/src/state/when.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/tests/prefs.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/ui/overflow_menu.rs, crates/kubiq/src/ui/new_project_menu.rs, crates/kubiq/src/ui/run_tool_menu.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/tests/new_project.rs, crates/kubiq/tests/dock.rs, crates/kubiq/tests/mode_restore.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/rail.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/tests/rail_container.rs, crates/kubiq/src/ui/project_face.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/project_menu.rs, crates/kubiq/src/ui/all_projects.rs, crates/kubiq/src/ui/empty.rs, crates/kubiq/src/ui/status_bar.rs, crates/kubiq/src/state/updates.rs, crates/kubiq/src/app/updates.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/tests/settings.rs, crates/kubiq/tests/settings_container.rs, crates/kubiq/src/state/catalog.rs, crates/kubiq/src/app/catalog.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/tests/catalog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-host/src/cli_shortcut.rs, crates/kubiq-host/src/shell_integration.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/tests/file_picker.rs, crates/kubiq/src/state/vim/mod.rs, crates/kubiq/src/state/vim/step.rs, crates/kubiq/src/state/vim/motion.rs, crates/kubiq/src/state/vim/object.rs, crates/kubiq/src/state/vim/search.rs, crates/kubiq/src/app/vim.rs, crates/kubiq/tests/vim.rs, crates/kubiq/src/state/nav.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/src/state/navigator.rs, crates/kubiq/src/app/nav.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/tests/nav.rs, crates/kubiq/tests/nav_text.rs, crates/kubiq/tests/bookmarks.rs, crates/kubiq/tests/navigator.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/clone.rs, crates/kubiq/src/app/clone.rs, crates/kubiq/src/ui/clone.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/list.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/state/run_picker.rs, crates/kubiq/src/state/about.rs, crates/kubiq/src/app/about.rs, crates/kubiq/src/ui/about.rs, crates/kubiq/src/state/devtools.rs, crates/kubiq/src/app/devtools.rs, crates/kubiq/src/ui/devtools.rs, crates/kubiq/src/devtools/mod.rs, crates/kubiq/src/devtools/codec.rs, crates/kubiq/src/devtools/detect.rs, crates/kubiq/src/devtools/diff.rs, crates/kubiq/src/devtools/hash.rs, crates/kubiq/src/devtools/jwt.rs, crates/kubiq/src/devtools/lorem.rs, crates/kubiq/src/devtools/time.rs, crates/kubiq/src/devtools/uuids.rs, crates/kubiq/src/app/policy.rs, crates/kubiq/src/state/policy.rs, crates/kubiq/src/ui/policy.rs, crates/kubiq/src/state/quick_open.rs, crates/kubiq/src/app/quick_open.rs, crates/kubiq/tests/quick_open.rs, crates/kubiq/src/app/store.rs, crates/kubiq/src/state/store/mod.rs, crates/kubiq/src/ui/store/mod.rs, crates/kubiq/src/ui/store/preview.rs]
 depends_on: [tech-ui]
 review_cycle: monthly
 ---
@@ -298,7 +298,7 @@ rail selects between, in rail order:
 | `Sink` | The application's own test bench — twelve pages of fixtures with nothing behind them | [Sink mode](./workbench-sink.md) |
 | `IDE` | The project's files: the explorer, one editor tab per open file, and a viewer per kind | [IDE mode](./workbench-ide.md) |
 | `Git` | What version control knows, whole — refs, history, change lists and a diff | [Git mode](./workbench-git.md) |
-| `DB` | The project's databases: a connection explorer, table and SQL tabs | [DB mode](./workbench-db.md) |
+| `DB` | The project's databases: a connection explorer, table and SQL tabs | DB mode |
 | `Agents` | A row of columns, each a transcript and a composer over one live conversation | [Agents mode](./workbench-agents.md) |
 | `Teams` | The graph, scoped by a window span, drawing its cards' conversations in the dock | [The Teams graph modes](./workbench-teams.md) |
 | `KB` | A knowledge-base document, over the sources explorer described above | [`../wip/kb.md`](../wip/kb.md) |
@@ -457,8 +457,10 @@ a force checkbox shows when the branch is not merged. An adopted worktree is not
 changes the button reads "Discard changes and remove". Live agents are a refusal shown inline. On
 `WorkspaceRemoved` the window goes back to main and drops the root.
 
-**A linked workspace wears a branch mark.** The rail badge of a project showing a linked workspace
-carries a branch mark centred under the project's initials, in the badge's own foreground — the
+**A linked workspace wears a workspace mark.** The mark is the `workspace` icon: a box that holds
+the branch mark. Every workspace trigger and row draws it (`ui::workspace::branch_mark`). A control
+that means a git branch keeps `git-branch`. The rail badge of a project showing a linked workspace
+carries the mark centred under the project's initials, in the badge's own foreground — the
 project's tint on the rail, the on-accent ink on a filled badge. Its tooltip reads `project · branch`.
 The status bar branch item carries the same mark. A link may name a workspace, and an item tab may
 read from a workspace that is not on screen: "The workspace is a third axis" below says how.
@@ -1100,11 +1102,15 @@ click turns the mode off, its tooltip `ui::titlebar::INSTANT_HELP_TIP` says so) 
 the screen you are standing on, this one waits for you to point at a part of it, so they are
 neighbours. `ui::titlebar::control_icon` maps each button's `UiId` to the icon it draws, for the
 onboarding that shows them.
-Then **Settings**, and the overflow chevron flush against it as the fifth split button in the row:
-settings is the one thing in that menu reached often enough to stand on the strip, and the chevron
-keeps the rest — Explore the project in browser (needing
-a project), Capture this window (needing a project and the capture switch on), and Help
-— each row left off whole rather than drawn disabled when its condition fails, in that order.
+Then the theme switch and **About** (`KubiqIcon::TitlebarAbout`, the Kubiq mark). **Settings** is the
+strip's right-most control, pinned, with the overflow chevron flush against it as the fifth split
+button in the row. The chevron is the More button of the right strip (`kit::ToolStrip`,
+`ui/titlebar.rs`'s `app_strip`): its panel lists the controls the strip has no room for, a rule,
+then the fixed rows of `ui::menus::overflow` — Explore the project in browser (needing a project),
+Capture this window (needing a project and the capture switch on), Help, Click for instant help and
+Show onboarding — each row left off whole rather than drawn disabled when its condition fails, in
+that order. A fixed row that repeats a hidden control (Help) is drawn once. The open state is
+`WorkbenchState::overflow_menu`, so Escape and `close_menu` close it.
 **Remote hosts** has its own pair between add-a-project and the back/forward arrows, a rule on each
 side (`Tier::Experimental`, so absent otherwise): a **Connect to a remote host** button
 (`KubiqIcon::HostRemote`) and a chevron whose menu (`ext::ids::MENU_REMOTE`) holds *Remote hosts*, the
@@ -1121,7 +1127,9 @@ key paths and the tunnel allow-list, and warns that the token is the only protec
 is not loopback and there is no TLS. Every change is a `SetSettings` on the host layer. While any
 mode is serving, the Connect button carries a green dot (`theme::success`) pulsing on a two-second
 period.
-Then the theme switch, and last of all **About** (`KubiqIcon::TitlebarAbout`, the Kubiq mark), the strip's right-most control. The overflow chevron lights while its own menu is open, the rule
+Both titlebar strips give way on a narrow window: the left strip (`project_strip`) moves what does
+not fit into its own More panel, the `⌘K` field shrinks to 160px, and the two strips never overlap.
+The overflow chevron lights while its own menu is open, the rule
 every menu-raising control in this strip follows; the bell lights while its list is up, carries a
 badge of what has not been read, and flashes when something arrives —
 [`notifications.md`](./notifications.md) owns all of it. The overflow menu's **Show onboarding** restarts
@@ -2538,7 +2546,7 @@ the titlebar's New agent shortcut: the `+` menu's first row with both the menu's
 its `aim_start()` left out, so `Message::ConversationStarted` takes its unaimed arm and
 `reveal_agent_for_mode()` places the answer. `open_teams_add_agent()` is
 the Teams toolbar's, and the one that can aim somewhere other than the active project:
-`pick_teams_add_agent()` answers its `MenuId::TeamsAddAgent` menu by index into
+`pick_teams_create_menu()` answers its `MenuId::TeamsCreate` menu, at the `TeamsCreateStage::AgentProject` stage, by index into
 `window_projects()`, and `start_teams_agent()` writes the chosen project into
 `AppState::new_agent_project` *after* `aim_start()` has run, because `aim_start()` begins by
 clearing the aim and the project is part of it. `take_startable_new_agent()` reads that override in
@@ -2614,10 +2622,24 @@ them by path. A pick calls `open_in_home_lens()`: `home_lens()` chooses the enab
 
 **One explorer draws every root a lens shows** (§6.1). `LensSpec::roots` names the root kinds
 (`state/node.rs`'s `RootKind`: `Files`, `Kb`, `Data`, `Queries`, `Storage`). `ui::explorer::render_sections` draws one
-section per kind, the databases' only while the project draws the DB mode. One section draws
+section per kind. A setting per section decides whether it shows (`UiSettings::explorer_sections`,
+`state/explorer/sections.rs`'s `SectionShow`). The settings page lists one row per section under
+File explorer, each with `Auto`, `Show` and `Hide`. `Auto` is the default: the Databases and
+Queries sections show only while the project draws the DB mode, and the Storage section only while
+it draws the Storage mode. `Show` shows the section while its mode is off too. `Hide` never shows
+it. The setting does not add a section to a lens that does not name it. One section draws
 alone, as its panel did before: `ui::explorer::render`, `ui::kb::render` or
 `ui::db::explorer::render`. Several draw one above the other, each under a heading that folds it
-(`WorkbenchState::folded_roots`, `AppState::toggle_root_fold`). The tab is titled for what it shows
+(`ExplorerSections::folded`, `AppState::toggle_root_fold`). **The open sections share the panel's
+height by a weight each** (`ExplorerSections::weights`, `1.0` when not set). A weight is a ratio,
+not a pixel height, so a window resize keeps the proportions. A 4-pixel edge at the bottom of an
+open section moves it against the next open section (`ui::explorer::section_edge`,
+`ExplorerSections::drag_edge`). The drag keeps the pair's total height, and each section keeps at
+least 48 pixels. The folds and the weights are one global record in the interface preferences
+(`InterfacePrefs::explorer_sections`). So every mode and every project draws the same sections
+the same size, and a restart keeps them. A fold is written at once. A drag is written when it
+drops on the explorer. The workspace sections of the Explorer lens fold but do not resize. The
+tab is titled for what it shows
 (`ui::explorer::title`). The Explorer lens asks for the knowledge base's sources and the databases'
 connections on arrival, as their own lenses do. The IDE asks for the connections too, because it
 admits the database tabs and a restored one waits for them. Entering a project runs its mode's
@@ -2770,10 +2792,12 @@ chevron shares the device (`WorkbenchState::run_tool_menu`, `MenuId::RunTool`) b
 four: its overlay is the run picker above, a filter field and not a flat list. Every
 `pick_*_menu` is one call to `AppState::pick_menu_row`, which resolves the index against
 `menus::entries` — the very list the overlay drew — and runs what it finds; a heading, a hairline
-or an index past the end does nothing. The overlays (`ui::overflow_menu`,
+or an index past the end does nothing. The overlays (`ui::overflow_menu::remote_overlay`,
 `ui::new_pane_menu`, `ui::new_project_menu`, `ui::hidden_agents_menu`) are a `let Some(at)` and one
 call each, painted from the window root beside the tab menu, for the same reason: the titlebar
-draws the chevron but does not own what the menu offers.
+draws the chevron but does not own what the menu offers. The overflow menu is the exception. The
+titlebar's right strip draws it as its More panel, because the panel also holds the controls the
+strip has no room for. Its rows still come from `menus::entries`.
 
 **A bar menu is an extension container** (`D177`, `D178`), the third after the settings nav and the
 rail. `ext::menu` holds a `MenuBlockSpec` — an id, the menu it belongs to, and an

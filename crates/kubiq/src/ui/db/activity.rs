@@ -1,5 +1,10 @@
-//! The Activity page of an advanced PostgreSQL connection — a page of its admin tab
-//! (`super::admin`), opened from the explorer's Admin group.
+//! The Activity page of an advanced PostgreSQL or SQL Server connection — a page of its admin
+//! tab (`super::admin`), opened from the explorer's Admin group. Both engines draw here: SQL
+//! Server names its counters in its own words, has no Prepared list and no Cancel (`KILL` ends
+//! the session).
+//!
+//! The stat tiles share their row and wrap to two by two, then one by one, before a tile gets
+//! narrower than its least width.
 //!
 //! Top to bottom: the toolbar (database, *Hide idle*, the filter, the poll interval, Pause and
 //! Refresh), four stat tiles with sparklines (sessions, transactions per second, blocks hit, temp
@@ -29,16 +34,20 @@ use crate::theme::{self, Family, Role};
 use crate::ui::indexed;
 use crate::ui::kit::panel::{Tab, tab_strip};
 use crate::ui::kit::{
-    Picker, RowAction, badge, check_label, confirm_modal, elided, field, ghost_button,
-    icon_button_if, loading, row_action, spark,
+    Picker, RowAction, StripItem, StripRow, ToolStrip, badge, check_label, confirm_modal, elided,
+    field, ghost_button, icon_button, loading, row_action, spark,
 };
 use crate::ui::viewer::note;
+use kubiq_db::pg::activity::{TopQuery, TopSort};
+use kubiq_proto::db::DbKind;
 
 use super::table::{bar, click, eid, muted, strip};
 
 /// A stat tile's sparkline, at `ui_scale = 1.0`.
 const SPARK_WIDTH: f32 = 72.0;
 const SPARK_HEIGHT: f32 = 22.0;
+/// A stat tile's least width, at `ui_scale = 1.0`: the sparkline and about twelve characters.
+const TILE_MIN: f32 = 200.0;
 /// A list row's height at `ui_scale = 1.0`.
 const ROW_HEIGHT: f32 = 26.0;
 /// The query of the selected session, at its tallest before it scrolls.
@@ -60,7 +69,7 @@ impl ActivityWidgets {
 pub fn render(
     app: &AppState,
     key: &str,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let Some(db) = app.db(cx) else {
@@ -102,7 +111,9 @@ pub fn render(
             .child(tiles(tab))
             .child(views(tab, key, cx))
             .child(list(tab, key, cx))
-            .children(detail(tab, key, cx))
+            .when(tab.view != ActivityView::Top, |this| {
+                this.children(detail(tab, key, cx))
+            })
             .into_any_element()
     };
     div()
@@ -117,6 +128,7 @@ pub fn render(
         .child(toolbar(tab, widgets, key, cx))
         .child(body)
         .children(confirm(tab, key, window, cx))
+        .children(crate::ui::cells::zoom::overlay(window, cx))
         .into_any_element()
 }
 
@@ -185,60 +197,118 @@ fn toolbar(
         this.db_activity_close_menu(&close, cx)
     }));
 
+    // The search field gives way first, down to its minimum. Then the two strips move what does
+    // not fit into their own More panels: the pickers and the check box as whole controls.
+    let filters = ToolStrip::new(format!("db-activity-filters-{key}"))
+        .gap(8.)
+        .item(StripItem::element("database", 130., database).inline("Database"))
+        .item(
+            StripItem::element(
+                "hide-idle",
+                84.,
+                check_label(
+                    eid("db-activity-idle", key),
+                    "Hide idle",
+                    tab.hide_idle,
+                    true,
+                    click(cx, key, |this, key, _, cx| {
+                        this.db_activity_toggle_idle(key, cx)
+                    }),
+                ),
+            )
+            .rows(vec![
+                StripRow::new("Hide idle")
+                    .icon(IconName::Check)
+                    .active(tab.hide_idle)
+                    .on_click(click(cx, key, |this, key, _, cx| {
+                        this.db_activity_toggle_idle(key, cx)
+                    })),
+            ]),
+        );
+    let pause_label = if tab.paused { "Resume" } else { "Pause" };
+    let actions = ToolStrip::new(format!("db-activity-actions-{key}"))
+        .end()
+        .gap(4.)
+        .item(
+            StripItem::element(
+                "interval",
+                110.,
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .child(muted("Refresh"))
+                    .child(interval),
+            )
+            .inline("Refresh every"),
+        )
+        .item(
+            StripItem::element(
+                "pause",
+                60.,
+                ghost_button(
+                    eid("db-activity-pause", key),
+                    None,
+                    pause_label,
+                    click(cx, key, |this, key, _, cx| {
+                        this.db_activity_toggle_pause(key, cx)
+                    }),
+                ),
+            )
+            .rows(vec![StripRow::new(pause_label).on_click(click(
+                cx,
+                key,
+                |this, key, _, cx| this.db_activity_toggle_pause(key, cx),
+            ))]),
+        )
+        .item(
+            StripItem::button(
+                "db-activity-refresh",
+                IconName::RotateCw,
+                "Read the activity now",
+                false,
+                click(cx, key, |this, key, _, cx| {
+                    this.db_activity_refresh(key, cx)
+                }),
+            )
+            .enabled(tab.request.is_none())
+            .pin(),
+        );
+
     bar()
         .pr_1()
-        .child(database)
-        .child(check_label(
-            eid("db-activity-idle", key),
-            "Hide idle",
-            tab.hide_idle,
-            true,
-            click(cx, key, |this, key, _, cx| {
-                this.db_activity_toggle_idle(key, cx)
-            }),
-        ))
         .child(
             field(theme::border(), false)
                 .flex_1()
+                .min_w(px(theme::scaled(48.)))
                 .max_w(px(theme::scaled(360.)))
                 .h_full()
-                .min_w(px(0.))
                 .px_2()
                 .child(Input::new(&widgets.filter).appearance(false)),
         )
-        .child(div().flex_1())
-        .child(muted("Refresh"))
-        .child(interval)
-        .child(ghost_button(
-            eid("db-activity-pause", key),
-            None,
-            if tab.paused { "Resume" } else { "Pause" },
-            click(cx, key, |this, key, _, cx| {
-                this.db_activity_toggle_pause(key, cx)
-            }),
-        ))
-        .child(icon_button_if(
-            eid("db-activity-refresh", key),
-            IconName::RotateCw,
-            "Read the activity now",
-            tab.request.is_none(),
-            click(cx, key, |this, key, _, cx| {
-                this.db_activity_refresh(key, cx)
-            }),
-        ))
+        .child(filters)
+        .child(div().flex_1().min_w(px(0.)))
+        .child(actions)
         .into_any_element()
 }
 
 // ── The stat tiles ──────────────────────────────────────────────────
 
+/// One stat tile: the figure over its caption, and the sparkline at the right. The text column
+/// takes the room the sparkline leaves, and each line keeps one line: a narrow tile cuts it with
+/// an ellipsis, never wraps it a character at a time. A tile is never narrower than [`TILE_MIN`]:
+/// the row wraps first (four tiles, then two by two, then one by one).
 fn tile(value: String, caption: String, series: usize, values: Vec<f64>) -> Div {
+    let line = || div().w_full().min_w(px(0.)).truncate();
     div()
         .flex()
         .flex_row()
         .items_center()
         .gap_3()
-        .flex_1()
-        .min_w(px(0.))
+        .flex_grow(1.)
+        .flex_basis(px(theme::scaled(TILE_MIN)))
+        .min_w(px(theme::scaled(TILE_MIN)))
         .px_3()
         .py_2()
         .border_l(px(theme::accent_edge()))
@@ -248,22 +318,22 @@ fn tile(value: String, caption: String, series: usize, values: Vec<f64>) -> Div 
             div()
                 .flex()
                 .flex_col()
+                .flex_1()
                 .min_w(px(0.))
                 .child(
-                    div()
+                    line()
                         .text_size(theme::font(Family::Chrome, Role::Title))
                         .text_color(theme::text())
                         .font_family(theme::MONO_FONT)
                         .child(value),
                 )
                 .child(
-                    div()
+                    line()
                         .text_size(theme::font(Family::Chrome, Role::Meta))
                         .text_color(theme::text_muted())
                         .child(caption),
                 ),
         )
-        .child(div().flex_1())
         .child(spark(
             values,
             theme::db_chart(series),
@@ -277,9 +347,12 @@ fn tiles(tab: &DbActivityTab) -> AnyElement {
     let hist = |f: &dyn Fn(&act::Sample) -> Option<f64>| -> Vec<f64> {
         tab.history.iter().filter_map(f).collect()
     };
+    // SQL Server's counters are server-wide, and its temp tile reads the tempdb space in use.
+    let ms = tab.engine == DbKind::MsSql;
     div()
         .flex()
         .flex_row()
+        .flex_wrap()
         .flex_none()
         .gap_px()
         .bg(theme::border())
@@ -295,7 +368,12 @@ fn tiles(tab: &DbActivityTab) -> AnyElement {
             tab.last_tps()
                 .map(act::rate)
                 .unwrap_or_else(|| "\u{2014}".into()),
-            "Transactions / s".into(),
+            if ms {
+                "Batch requests / s"
+            } else {
+                "Transactions / s"
+            }
+            .into(),
             2,
             hist(&|s| s.tps),
         ))
@@ -303,41 +381,40 @@ fn tiles(tab: &DbActivityTab) -> AnyElement {
             last.hit
                 .map(|h| format!("{h:.1} %"))
                 .unwrap_or_else(|| "\u{2014}".into()),
-            "Blocks hit".into(),
+            if ms { "Buffer cache hit" } else { "Blocks hit" }.into(),
             3,
             hist(&|s| s.hit),
         ))
         .child(tile(
             act::bytes(last.temp_bytes),
-            "Temp files".into(),
+            if ms { "tempdb in use" } else { "Temp files" }.into(),
             4,
             hist(&|s| Some(s.temp_bytes as f64)),
         ))
         .into_any_element()
 }
 
-// ── The three lists ─────────────────────────────────────────────────
+// ── The lists ───────────────────────────────────────────────────────
 
 fn views(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
-    let labels = [
-        format!("Sessions ({})", tab.visible_sessions().len()),
-        format!(
+    let shown = ActivityView::of(tab.engine);
+    let labels = shown.iter().map(|view| match view {
+        ActivityView::Sessions => format!("Sessions ({})", tab.visible_sessions().len()),
+        ActivityView::Locks => format!(
             "Locks ({})",
             tab.locks().len() + tab.activity.as_ref().map_or(0, |a| a.locks_more)
         ),
-        format!("Prepared ({})", tab.prepared().len()),
-    ];
-    let active = ActivityView::ALL
-        .iter()
-        .position(|v| *v == tab.view)
-        .unwrap_or(0);
+        ActivityView::Prepared => format!("Prepared ({})", tab.prepared().len()),
+        ActivityView::Top => format!("Top queries ({})", tab.visible_top().len()),
+    });
+    let active = shown.iter().position(|v| *v == tab.view).unwrap_or(0);
     let select = key.to_string();
     tab_strip(
         "db-activity-views",
-        labels.into_iter().map(Tab::new).collect(),
+        labels.map(Tab::new).collect(),
         active,
         indexed(&cx.entity(), move |this, index, _, cx| {
-            let view = ActivityView::ALL.get(index).copied().unwrap_or_default();
+            let view = shown.get(index).copied().unwrap_or_default();
             this.db_activity_set_view(&select, view, cx);
         }),
         None,
@@ -383,9 +460,12 @@ fn header(columns: &[(&'static str, Option<f32>)]) -> Div {
         .children(columns.iter().map(|(label, width)| cell(*width, *label)))
 }
 
+/// A list row. `w_full`: a `uniform_list` item has no width of its own, and without it the row
+/// grows to its text, so the flexible column pushes the fixed ones out of view.
 fn row_frame(id: ElementId, edge: Rgba, selected: bool) -> gpui::Stateful<Div> {
     div()
         .id(id)
+        .w_full()
         .flex()
         .flex_row()
         .flex_none()
@@ -454,6 +534,7 @@ fn list(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyElemen
         ActivityView::Sessions => sessions(tab, key, cx),
         ActivityView::Locks => locks(tab, key, cx),
         ActivityView::Prepared => prepared(tab, key, cx),
+        ActivityView::Top => top(tab, key, cx),
     }
 }
 
@@ -579,18 +660,23 @@ fn session_rows(
                 div()
                     .flex()
                     .flex_row()
-                    .child(
-                        row_action(
-                            id("cancel"),
-                            RowAction::Stop,
-                            window.listener_for(view, move |this, _: &gpui::ClickEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.db_activity_ask_signal(&cancel, pid, false, cx)
-                            }),
+                    .when(tab.can_cancel(), |this| {
+                        this.child(
+                            row_action(
+                                id("cancel"),
+                                RowAction::Stop,
+                                window.listener_for(
+                                    view,
+                                    move |this, _: &gpui::ClickEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.db_activity_ask_signal(&cancel, pid, false, cx)
+                                    },
+                                ),
+                            )
+                            .tip(format!("Cancel the query of pid {pid}"))
+                            .enabled(s.is_active() && tab.signal_request.is_none()),
                         )
-                        .tip(format!("Cancel the query of pid {pid}"))
-                        .enabled(s.is_active() && tab.signal_request.is_none()),
-                    )
+                    })
                     .child(
                         row_action(
                             id("terminate"),
@@ -600,7 +686,11 @@ fn session_rows(
                                 this.db_activity_ask_signal(&terminate, pid, true, cx)
                             }),
                         )
-                        .tip(format!("Terminate the session of pid {pid}"))
+                        .tip(if tab.can_cancel() {
+                            format!("Terminate the session of pid {pid}")
+                        } else {
+                            format!("Kill session {pid}")
+                        })
                         .enabled(tab.signal_request.is_none()),
                     )
                     .into_any_element()
@@ -828,6 +918,196 @@ fn prepared_rows(
         .collect()
 }
 
+const TOP_COLUMNS: [(&str, Option<f32>); 11] = [
+    ("query", None),
+    ("database", Some(100.)),
+    ("runs", Some(64.)),
+    ("CPU", Some(72.)),
+    ("avg CPU", Some(72.)),
+    ("duration", Some(72.)),
+    ("avg dur.", Some(72.)),
+    ("reads", Some(64.)),
+    ("avg reads", Some(72.)),
+    ("last run", Some(150.)),
+    ("", Some(36.)),
+];
+
+/// The Top queries list: the order choice over the columns, then one row for each statement.
+fn top(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
+    let entity = cx.entity();
+    let labels: Vec<&str> = TopSort::ALL.iter().map(|s| s.label()).collect();
+    let at = TopSort::ALL
+        .iter()
+        .position(|s| *s == tab.top_sort)
+        .unwrap_or(0);
+    let (open, close, pick) = (key.to_string(), key.to_string(), key.to_string());
+    let sort = Picker::new(eid("db-activity-sort", key), tab.top_sort.label())
+        .tooltip("Order by")
+        .items(labels.iter())
+        .selected(at)
+        .open(tab.menu == Some(ActivityMenu::Sort))
+        .on_toggle(crate::ui::handler(&entity, move |this, _, cx| {
+            this.db_activity_open_menu(&open, ActivityMenu::Sort, cx)
+        }))
+        .on_pick(indexed(&entity, move |this, index, _, cx| {
+            this.db_activity_pick_sort(&pick, index, cx)
+        }))
+        .on_dismiss(crate::ui::handler(&entity, move |this, _, cx| {
+            this.db_activity_close_menu(&close, cx)
+        }));
+    let head = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .child(
+            bar()
+                .child(
+                    ToolStrip::new(format!("db-activity-sort-{key}")).item(
+                        StripItem::element(
+                            "sort",
+                            180.,
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap_2()
+                                .child(muted("Order by"))
+                                .child(sort),
+                        )
+                        .inline("Order by"),
+                    ),
+                )
+                // The note shrinks first and ends in an ellipsis; its tooltip holds the whole text.
+                .child(div().flex_1().min_w(px(0.)).flex().pr_2().child(elided(
+                    eid("db-activity-top-note", key),
+                    "Cost since the plan was cached. Times in ms.",
+                    theme::text_muted(),
+                    theme::font(Family::Chrome, Role::Label),
+                ))),
+        )
+        .child(header(&TOP_COLUMNS));
+    scroller(
+        "db-activity-top",
+        key,
+        tab.visible_top().len(),
+        0,
+        head,
+        if tab.activity.as_ref().is_some_and(|a| a.top.is_empty()) {
+            "No cached statement yet, or the round is on its way."
+        } else {
+            "No statement matches. Clear the filter."
+        },
+        top_rows,
+        cx,
+    )
+}
+
+/// Microseconds as milliseconds: `0.42`, `18`, `12.3k`.
+fn ms(us: f64) -> String {
+    let ms = us / 1000.0;
+    if ms < 10.0 {
+        format!("{ms:.2}")
+    } else {
+        act::count(ms)
+    }
+}
+
+/// The modal's facts line for `q`: its key figures.
+fn top_facts(q: &TopQuery) -> String {
+    let avg = |total| q.per_run(total).unwrap_or(0.0);
+    format!(
+        "{} runs \u{b7} avg CPU {} ms \u{b7} avg duration {} ms \u{b7} avg reads {}{}",
+        act::count(q.executions as f64),
+        ms(avg(q.cpu_us)),
+        ms(avg(q.duration_us)),
+        act::count(avg(q.reads)),
+        if q.query_truncated {
+            " \u{b7} cut by the server"
+        } else {
+            ""
+        }
+    )
+}
+
+/// The statement rows `range` of the Top queries list. The row's end button, or a double click
+/// on the row, shows the whole statement.
+fn top_rows(
+    tab: &DbActivityTab,
+    key: &str,
+    range: Range<usize>,
+    view: &Entity<AppState>,
+    window: &mut Window,
+) -> Vec<AnyElement> {
+    let start = range.start;
+    let visible = tab.visible_top();
+    let Some(shown) = visible.get(range) else {
+        return Vec::new();
+    };
+    shown
+        .iter()
+        .enumerate()
+        .map(|(at, q)| {
+            let i = start + at;
+            let id = |tag: &str| ElementId::Name(format!("db-top-{tag}:{key}:{i}").into());
+            let avg = |total| q.per_run(total).unwrap_or(0.0);
+            let (title, facts, text) = (
+                format!("Statement {}", i + 1),
+                top_facts(q),
+                q.query.clone(),
+            );
+            let show = std::rc::Rc::new(move |this: &mut AppState, cx: &mut Context<AppState>| {
+                this.db_activity_show_query(title.clone(), facts.clone(), text.clone(), cx)
+            });
+            let on_row = show.clone();
+            let line = q.query.split_whitespace().collect::<Vec<_>>().join(" ");
+            let figure = |tag: &str, width: f32, text: String| {
+                text_cell(id(tag), Some(width), text, theme::text_muted())
+                    .font_family(theme::MONO_FONT)
+            };
+            row_frame(id("row"), theme::transparent(), false)
+                .on_click(window.listener_for(
+                    view,
+                    move |this, event: &gpui::ClickEvent, _, cx| {
+                        if event.click_count() >= 2 {
+                            on_row(this, cx);
+                        }
+                    },
+                ))
+                .child(
+                    text_cell(id("query"), None, line, theme::text()).font_family(theme::MONO_FONT),
+                )
+                .child(text_cell(
+                    id("db"),
+                    Some(100.),
+                    q.database.clone().unwrap_or_default(),
+                    theme::text_muted(),
+                ))
+                .child(figure("runs", 64., act::count(q.executions as f64)))
+                .child(figure("cpu", 72., ms(q.cpu_us as f64)))
+                .child(figure("acpu", 72., ms(avg(q.cpu_us))))
+                .child(figure("dur", 72., ms(q.duration_us as f64)))
+                .child(figure("adur", 72., ms(avg(q.duration_us))))
+                .child(figure("reads", 64., act::count(q.reads as f64)))
+                .child(figure("areads", 72., act::count(avg(q.reads))))
+                .child(figure("last", 150., q.last_run.clone().unwrap_or_default()))
+                .child(cell(
+                    Some(36.),
+                    icon_button(
+                        id("show"),
+                        IconName::Maximize,
+                        "Show the whole statement",
+                        false,
+                        window.listener_for(view, move |this, _: &gpui::ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            show(this, cx)
+                        }),
+                    ),
+                ))
+                .into_any_element()
+        })
+        .collect()
+}
+
 // ── The detail strip ────────────────────────────────────────────────
 
 fn detail(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> Option<AnyElement> {
@@ -870,6 +1150,33 @@ fn detail(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> Option<
                         },
                         theme::font(Family::Chrome, Role::Label),
                     )))
+                    .child({
+                        let (title, query) =
+                            (format!("Query of session {}", s.pid), s.query.clone());
+                        let facts = format!(
+                            "{}{}",
+                            tab.summary(s),
+                            if s.query_truncated {
+                                " \u{b7} cut by the server"
+                            } else {
+                                ""
+                            }
+                        );
+                        icon_button(
+                            eid("db-activity-show", key),
+                            IconName::Maximize,
+                            "Show the whole query",
+                            false,
+                            cx.listener(move |this, _, _, cx| {
+                                this.db_activity_show_query(
+                                    title.clone(),
+                                    facts.clone(),
+                                    query.clone(),
+                                    cx,
+                                )
+                            }),
+                        )
+                    })
                     .child(ghost_button(
                         eid("db-activity-ask", key),
                         None,
@@ -934,13 +1241,17 @@ fn confirm(
         (
             format!("Terminate pid {}", ask.pid),
             format!(
-                "This ends the session of {who}.{} Its client loses the connection.\n\nQuery: {query}\n\nRuns SELECT pg_terminate_backend({}).",
+                "This ends the session of {who}.{} Its client loses the connection.\n\nQuery: {query}\n\nRuns {}.",
                 if ask.in_transaction {
                     " Its open transaction rolls back."
                 } else {
                     ""
                 },
-                ask.pid
+                if tab.can_cancel() {
+                    format!("SELECT pg_terminate_backend({})", ask.pid)
+                } else {
+                    format!("KILL {}", ask.pid)
+                }
             ),
             "Terminate session",
         )

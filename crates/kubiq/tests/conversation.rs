@@ -2982,10 +2982,14 @@ impl Render for MarkdownColumn {
                     .debug_selector(|| "markdown-column".into())
                     .flex()
                     .flex_col()
-                    .child(gpui_component::text::TextView::markdown(
-                        "markdown-column-body",
-                        self.body,
-                    )),
+                    .child(
+                        gpui_component::text::TextView::markdown("markdown-column-body", self.body)
+                            // The transcript gives each code block a copy control, and that changes
+                            // the block's header. The column draws the same header.
+                            .code_block_actions(|_, _, _| {
+                                gpui::div().size(px(22.)).into_any_element()
+                            }),
+                    ),
             )
     }
 }

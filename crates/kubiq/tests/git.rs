@@ -21,15 +21,15 @@ use gpui_component::Root;
 use kubiq::app::{AppState, BusHub};
 use kubiq::state::WindowRegistry;
 use kubiq::state::git::{
-    CommitRow, GitAction, GitConfirm, GitMenu, GitMenuKind, GitView, GraphCell, RefRow, RefSection,
-    RefTreeKind, Side, commit_rows, conflicted, graph_cells, group_changes, ref_rows, staged,
-    unstaged,
+    CommitRow, GitAction, GitConfirm, GitJump, GitMenu, GitMenuKind, GitView, GraphCell, RefRow,
+    RefSection, RefTreeKind, Side, commit_rows, conflicted, graph_cells, group_changes, ref_rows,
+    staged, unstaged,
 };
 use kubiq_proto::bus::{self, FromClient, To};
 use kubiq_proto::files::DiffBase;
 use kubiq_proto::git::{
-    GitCommit, GitCounts, GitEntry, GitError, GitPathChange, GitRef, GitRefKind, GitResetMode,
-    GitSubmodule, GitSubmoduleState, GitWho, GitWriteOp,
+    GitCommit, GitCounts, GitDecoration, GitDecorationKind, GitEntry, GitError, GitPathChange,
+    GitRef, GitRefKind, GitResetMode, GitSubmodule, GitSubmoduleState, GitWho, GitWriteOp,
 };
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::messages::Message;
@@ -746,8 +746,26 @@ fn a_shut_folder_hides_its_children() {
 fn a_ref_finds_the_commit_it_points_at() {
     let mut git = view();
     git.refs[0].target = "9f3a10c".into();
-    git.commits[0].refs = vec!["main".into()];
+    git.commits[0].refs = vec![main_dec()];
     assert_eq!(git.commit_index_for_ref(0), Some(0));
+}
+
+fn main_dec() -> GitDecoration {
+    GitDecoration {
+        name: "main".to_string(),
+        kind: GitDecorationKind::Current,
+    }
+}
+
+#[test]
+fn the_head_jump_finds_the_commit_head_points_at() {
+    let mut git = view();
+    assert_eq!(git.commit_index_for_jump(GitJump::Head), None);
+    git.commits[1].refs = vec![GitDecoration {
+        name: "HEAD".to_string(),
+        kind: GitDecorationKind::Head,
+    }];
+    assert_eq!(git.commit_index_for_jump(GitJump::Head), Some(1));
 }
 
 fn who(time: i64) -> GitWho {
@@ -775,7 +793,7 @@ fn commit_rows_carries_the_hosts_lane_and_merges_through() {
             parents: vec!["parent0".to_string()],
             lane: 0,
             merges: Vec::new(),
-            refs: vec!["main".to_string()],
+            refs: vec![main_dec()],
             mine: true,
         },
         GitCommit {
@@ -808,7 +826,7 @@ fn commit_rows_carries_the_hosts_lane_and_merges_through() {
         vec![0, 1],
         "the host's merges are carried through unchanged, not synthesised from a parent count"
     );
-    assert_eq!(rows[0].refs, vec!["main".to_string()]);
+    assert_eq!(rows[0].refs, vec![main_dec()]);
     assert!(!rows[1].mine);
 }
 

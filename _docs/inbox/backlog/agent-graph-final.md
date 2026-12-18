@@ -313,7 +313,7 @@ this scoped this way" has an answer and that conversation is it.
 
 [`../backlog.md`](../../backlog.md) G7 says the MCP surface Kubiq exposes to hosted agents is a module
 header and what it offers is undecided. This is the answer, and it is the mechanism the whole idea
-runs on: `crates/kubiq-host/src/mcp_server.rs`, hosted through the library's `inproc-mcp` feature
+runs on: `crates/kubiq-host/src/mcp/server.rs`, hosted through the library's `inproc-mcp` feature
 and injected into every hosted run as an ordinary remote MCP server.
 
 **Identity is injected, not discovered.** Every hosted run is composed with an identity brief: the
@@ -627,7 +627,7 @@ transcript pane, not the graph.
 | 1 | **The rename, and identity on what already runs** | session → workspace, workspace → agent, across contract, code and docs; `name`, `role`, `parent_id`, `task_id`, `origin` on the agent record; `goal` and `git_ref` on the workspace |
 | 2 | **The graph** | Agents mode, `RequestGraph`/`GraphSnapshot`, node, inspector, delegation edges. Activity is process liveness, and already worth looking at |
 | 3 | **Activity from hooks** | Channel 2 through the harness library; the activity record with its source and `observed_at`; staleness as a rendering |
-| 4 | **The MCP surface** | `crates/kubiq-host/src/mcp_server.rs` on `inproc-mcp`: identity brief, `agents.list`, `status.set`, `agents.send`, `agents.inbox`. Closes G7 |
+| 4 | **The MCP surface** | `crates/kubiq-host/src/mcp/server.rs` on `inproc-mcp`: identity brief, `agents.list`, `status.set`, `agents.send`, `agents.inbox`. Closes G7 |
 | 5 | **Transcript panes** | The pane kind, the split and grid modes G6 leaves undrawn, several chats at once — G10 |
 | 6 | **The analyst and the brief** | The intake role, the four-part brief, the `Draft` gate, the skip path |
 | 7 | **Tasks** | The record, Tasks mode and the drawer, `Solo` and `Pipeline`, the stage sequencer, the artifact handoff, budgets |

@@ -13,8 +13,8 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
 use kubiq_proto::browser::{BrowserHistoryEntry, HISTORY_CAP};
+use serde::{Deserialize, Serialize};
 
 use super::project_dir::ProjectData;
 use crate::atomic::{preserve_aside, write_atomic};
@@ -62,7 +62,7 @@ pub fn load(path: &Path) -> Loaded {
     match serde_json::from_str::<HistoryFile>(&raw) {
         Ok(file) if file.version <= VERSION => {
             let mut entries = file.entries;
-            entries.sort_by(|a, b| b.last_visited.cmp(&a.last_visited));
+            entries.sort_by_key(|b| std::cmp::Reverse(b.last_visited));
             // One row per URL, the newest kept: a hand-edited or merged file may repeat one, and
             // `record` assumes it never does.
             let mut seen = std::collections::HashSet::new();

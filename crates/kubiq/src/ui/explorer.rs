@@ -25,14 +25,19 @@ use crate::theme;
 use crate::ui::eid;
 use crate::ui::empty::empty_panel;
 use crate::ui::kit::{
-    ContextItem, KubiqIcon, badge, context_menu, disclosure, elided, elided_with, file_row,
-    filter_bar, icon_button, kind_icon, mono, panel, panel_header, twisty, view_switch,
+    ContextItem, KubiqIcon, StripItem, StripRow, ToolStrip, badge, context_menu, disclosure,
+    elided, elided_with, file_row, filter_bar, kind_icon, mono, panel, panel_header, section_label,
+    twisty, view_switch,
 };
 use crate::ui::store::listing::DraggedObjects;
 
 /// The roots the explorer draws a section for: the lens on screen's, in `RootKind::ALL`'s order.
-/// The databases' section only while the project draws the DB mode, which is opt-in. A full mode
-/// draws no explorer, so this answers the files alone there.
+/// A full mode draws no explorer, so this answers the files alone there.
+///
+/// Each section follows its setting (`UiSettings::explorer_sections`). On `Auto`, the databases'
+/// and the queries' sections show only while the project draws the DB mode, which is opt-in, and
+/// the storage section only while it draws the Storage mode. `Show` drops that condition and
+/// `Hide` removes the section.
 ///
 /// The KB lens draws the project files only when the project holds a KB folder, because the leaf
 /// filter leaves nothing else under the project row.
@@ -40,14 +45,25 @@ pub fn roots(app: &AppState, cx: &App) -> Vec<RootKind> {
     let Some(lens) = lens_on_screen(app) else {
         return vec![RootKind::Files];
     };
+    let shows = |root: RootKind| {
+        let mode_on = match root {
+            RootKind::Data | RootKind::Queries => app.mode_enabled(RailMode::DB, cx),
+            RootKind::Storage => app.mode_enabled(RailMode::STORAGE, cx),
+            RootKind::Files | RootKind::Kb => true,
+        };
+        app.workbench
+            .settings
+            .ui
+            .explorer_sections
+            .get(&root)
+            .copied()
+            .unwrap_or_default()
+            .shows(mode_on)
+    };
     lens.roots
         .iter()
         .copied()
-        .filter(|root| {
-            !matches!(root, RootKind::Data | RootKind::Queries)
-                || app.mode_enabled(RailMode::DB, cx)
-        })
-        .filter(|root| *root != RootKind::Storage || app.mode_enabled(RailMode::STORAGE, cx))
+        .filter(|root| shows(*root))
         .filter(|root| {
             *root != RootKind::Files
                 || lens.roots != [RootKind::Files, RootKind::Kb]
@@ -143,24 +159,91 @@ pub fn render_sections(app: &AppState, window: &Window, cx: &mut Context<AppStat
             .child(filter_field(app, window, cx));
     }
     let single = roots.len() == 1;
-    for root in roots {
+    let sections = &app.workbench.explorer_sections;
+    for root in roots.iter().copied() {
         // One section under the field draws alone, with no heading to fold it.
-        let folded = !single && app.workbench.folded_roots.contains(&root);
+        let folded = !single && sections.is_folded(root);
         if !single {
             column = column.child(section_heading(root, folded, cx));
         }
         if !folded {
-            column = column.child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .flex()
-                    .flex_col()
-                    .child(section(root, app, window, cx)),
-            );
+            // The open sections share the free height by their weights.
+            let mut body = div()
+                .relative()
+                .flex_basis(px(0.))
+                .min_h(px(0.))
+                .flex()
+                .flex_col()
+                .child(section(root, app, window, cx));
+            body.style().flex_grow = Some(if single { 1.0 } else { sections.weight(root) });
+            body.style().flex_shrink = Some(1.0);
+            // The edge under an open section moves it against the next open one.
+            if !single && sections.open_below(&roots, root).is_some() {
+                body = body.child(section_edge(root));
+            }
+            column = column.child(body);
         }
     }
+    if !single {
+        let lead = if own_field { SECTION_FIELD } else { 0.0 };
+        column = column
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<SectionEdge>, _, cx| {
+                    let SectionEdge(above) = *event.drag(cx);
+                    let shown = self::roots(this, cx);
+                    this.workbench.explorer_sections.drag_edge(
+                        &shown,
+                        above,
+                        lead,
+                        f32::from(event.bounds.top()),
+                        f32::from(event.bounds.size.height),
+                        f32::from(event.event.position.y),
+                    );
+                    cx.notify();
+                }),
+            )
+            .on_drop(cx.listener(|this, _: &SectionEdge, _, cx| {
+                this.remember_interface();
+                cx.notify();
+            }));
+    }
     column.into_any_element()
+}
+
+/// The filter field's height above the sections (`state::explorer::sections::FIELD`).
+const SECTION_FIELD: f32 = crate::state::explorer::sections::FIELD;
+
+/// The edge under an open section, as a drag payload: its own type, so no other drop target
+/// answers it.
+#[derive(Clone, Copy)]
+struct SectionEdge(RootKind);
+
+/// What follows the pointer while an edge is dragged: nothing, the edge itself moves.
+struct NoGhost;
+
+impl Render for NoGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// The handle at the bottom of an open section's body. A drag moves the edge.
+fn section_edge(root: RootKind) -> impl IntoElement {
+    div()
+        .id(SharedString::from(format!(
+            "explorer-section-edge-{}",
+            root.label()
+        )))
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(px(4.))
+        .cursor(gpui::CursorStyle::ResizeUpDown)
+        .hover(|this| this.bg(theme::accent_soft()))
+        .on_drag(SectionEdge(root), |_, _, _, cx: &mut App| {
+            cx.new(|_| NoGhost)
+        })
 }
 
 /// One root's section body: the panel each root used to have.
@@ -371,7 +454,7 @@ fn workspace_sections(
         );
     }
     for root in shared {
-        let folded = app.workbench.folded_roots.contains(&root);
+        let folded = app.workbench.explorer_sections.is_folded(root);
         column = column.child(section_heading(root, folded, cx));
         if !folded {
             column = column.child(
@@ -522,7 +605,7 @@ fn fold_heading(id: SharedString, label: SharedString, folded: bool) -> gpui::St
     div()
         .id(id)
         .flex_none()
-        .h(px(24.))
+        .h(px(crate::state::explorer::sections::HEADING))
         .px_2()
         .flex()
         .items_center()
@@ -712,11 +795,10 @@ fn answer(
 }
 
 /// The panel header: `panel_header`'s shape, with the workspace dropdown in the label's slot when
-/// the folder is a git repository (D254). The buttons to its right do not move.
+/// the folder is a git repository (D254). The buttons to its right are a `kit::ToolStrip`: in a
+/// narrow panel what does not fit moves into its More panel, and the label keeps a minimum width.
 fn header(trigger: Option<AnyElement>, actions: impl IntoElement) -> AnyElement {
-    let Some(trigger) = trigger else {
-        return panel_header("Explorer", actions).into_any_element();
-    };
+    let trigger = trigger.unwrap_or_else(|| section_label("Explorer").into_any_element());
     div()
         .h(px(38.))
         .px_3()
@@ -728,19 +810,12 @@ fn header(trigger: Option<AnyElement>, actions: impl IntoElement) -> AnyElement 
         .child(
             div()
                 .flex_1()
-                .min_w(px(0.))
+                .min_w(px(64.))
                 .flex()
                 .items_center()
                 .child(trigger),
         )
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                .child(actions),
-        )
+        .child(actions)
         .into_any_element()
 }
 
@@ -870,18 +945,27 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                     .children(crate::ui::workspace::explorer_refresh(app, cx))
                     .into_any_element()
             }),
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(view_switch(
-                    "explorer-tree",
-                    "explorer-list",
-                    tree,
-                    cx.listener(|this, _, _, cx| this.set_explorer_view(ExplorerView::Tree, cx)),
-                    cx.listener(|this, _, _, cx| this.set_explorer_view(ExplorerView::List, cx)),
-                ))
-                .child(icon_button(
+            ToolStrip::new("explorer-actions")
+                .end()
+                .item(
+                    StripItem::element(
+                        "explorer-view",
+                        60.,
+                        view_switch(
+                            "explorer-tree",
+                            "explorer-list",
+                            tree,
+                            cx.listener(|this, _, _, cx| {
+                                this.set_explorer_view(ExplorerView::Tree, cx)
+                            }),
+                            cx.listener(|this, _, _, cx| {
+                                this.set_explorer_view(ExplorerView::List, cx)
+                            }),
+                        ),
+                    )
+                    .inline("View"),
+                )
+                .item(StripItem::button(
                     "explorer-new",
                     IconName::Plus,
                     "New file or folder",
@@ -893,15 +977,25 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                         this.open_explorer_menu(None, (f32::from(at.x), f32::from(at.y)), cx);
                     }),
                 ))
-                .child(follow_button(explorer.follow, cx))
-                .child(icon_button(
+                .item(
+                    StripItem::element("explorer-follow", 30., follow_button(explorer.follow, cx))
+                        .rows(vec![
+                            StripRow::new(explorer.follow.label())
+                                .icon(KubiqIcon::ExplorerFollow)
+                                .active(explorer.follow != Follow::Off)
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.cycle_explorer_follow(cx)),
+                                ),
+                        ]),
+                )
+                .item(StripItem::button(
                     "explorer-collapse",
                     IconName::ChevronsUpDown,
                     "Collapse all folders",
                     false,
                     cx.listener(|this, _, _, cx| this.collapse_explorer(cx)),
                 ))
-                .child(icon_button(
+                .item(StripItem::button(
                     "explorer-hidden",
                     IconName::Eye,
                     "Show hidden files",

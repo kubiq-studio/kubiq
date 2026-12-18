@@ -21,7 +21,7 @@ than voluntary.
 
 `crates/kubiq/src/state/windows.rs` holds `Project` — name, path, colour, terminals, and a `when`
 string — and `WindowRegistry`, a GPUI global owning both the catalogue and which window holds which
-project. The catalogue is seeded from `crates/kubiq/src/state/sample.rs` and dies with the process.
+project. The catalogue is seeded from crates/kubiq/src/state/sample.rs and dies with the process.
 
 Three things follow, and each is a reason to move. **The UI owns durable state**, so nothing
 survives a restart and nothing can without the UI half writing to disk. **A project is a `usize` into
@@ -275,7 +275,7 @@ reached around the bus, the shape rule 1 exists to forbid, and it does not solve
 `WindowRegistry` keeps its job — which window holds which project, the picker's three groups, the
 one-window-per-project rule — and loses the catalogue. Its `projects` vector becomes a projection
 keyed by `ProjectId`, `WindowSlot` holds ids instead of indices, and the project fixtures in
-`crates/kubiq/src/state/sample.rs` go. `terminals` reads from the snapshot; `when` is rendered from
+crates/kubiq/src/state/sample.rs go. `terminals` reads from the snapshot; `when` is rendered from
 `last_opened_at` at draw time, because how long ago something was is a fact about the moment it is
 drawn. The registry stays pure logic, so `crates/kubiq/tests/windows.rs` keeps testing it without a
 frame, and both stores get the same treatment over their memory implementations.

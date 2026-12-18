@@ -162,14 +162,40 @@ fn spawn_in(
                 return workspace.id;
             }
             Ok(Message::HostInfo { .. } | Message::ProjectChanged { .. }) => continue,
+            // A fast harness can write, or exit, before the answer is sent. Keep that for
+            // `wait_for_output`.
+            Ok(Message::TerminalOutput { bytes, .. }) => {
+                EARLY_OUTPUT.with(|early| early.borrow_mut().extend_from_slice(&bytes));
+            }
+            Ok(Message::PaneExited { code, .. }) => EARLY_EXIT.with(|early| early.set(Some(code))),
             other => panic!("expected the workspace, got {other:?}"),
         }
     }
 }
 
+thread_local! {
+    /// Output that arrived before the spawn answer, per test thread.
+    static EARLY_OUTPUT: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether `program` is an executable file in a `PATH` directory.
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
+thread_local! {
+    /// An exit code that arrived before its test waited for it (in `spawn_in` or
+    /// `wait_for_output`), per test thread.
+    static EARLY_EXIT: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
 /// Collect output until `needle` shows up, or until the pane ends.
 fn wait_for_output(ui: &Client, needle: &str) -> String {
-    let mut seen = String::new();
+    let mut seen = EARLY_OUTPUT.with(|early| String::from_utf8_lossy(&early.take()).into_owned());
+    if seen.contains(needle) {
+        return seen;
+    }
     while let Ok(message) = ui.from_host().recv_timeout(PATIENCE) {
         match message {
             Message::TerminalOutput { bytes, .. } => {
@@ -178,7 +204,19 @@ fn wait_for_output(ui: &Client, needle: &str) -> String {
                     return seen;
                 }
             }
-            Message::PaneExited { .. } => break,
+            // Under load the exit can overtake the last output, so the output gets a short grace.
+            Message::PaneExited { code, .. } => {
+                EARLY_EXIT.with(|early| early.set(Some(code)));
+                while let Ok(message) = ui.from_host().recv_timeout(Duration::from_millis(500)) {
+                    if let Message::TerminalOutput { bytes, .. } = message {
+                        seen.push_str(&String::from_utf8_lossy(&bytes));
+                        if seen.contains(needle) {
+                            return seen;
+                        }
+                    }
+                }
+                break;
+            }
             _ => {}
         }
     }
@@ -193,7 +231,11 @@ fn a_harness_reports_its_output_and_its_exit() {
     let seen = wait_for_output(&ui, "hello");
     assert!(seen.contains("hello"), "output was {seen:?}");
 
-    // The exit follows the output, on the same pane.
+    // The exit follows the output, on the same pane. Under load `wait_for_output` may have seen it.
+    if let Some(code) = EARLY_EXIT.with(|early| early.take()) {
+        assert_eq!(code, 0);
+        return;
+    }
     loop {
         match ui.from_host().recv_timeout(PATIENCE) {
             Ok(Message::PaneExited { pane_id: id, code }) => {
@@ -2000,8 +2042,11 @@ fn a_launch_that_fails_keeps_the_agent_closable_and_retryable() {
     let (_hub, ui) = coordinator();
     let (project_id, _path) = a_project(&ui);
 
-    // An account nothing in this fresh root knows about — resolution refuses the run before any
-    // process is spawned, which is true whatever harnesses this machine happens to have.
+    // An unknown account no longer refuses a run (`D194`: it degrades to no account), so the launch
+    // fails only where the harness binary is missing. A machine that has it cannot run this test.
+    if on_path("opencode") {
+        return;
+    }
     let agent_id = start_conversation(&ui, project_id, "opencode", Some("no-such-account"));
     expect_conversation_started(&ui, agent_id);
     expect_model_config_options(&ui, agent_id);
@@ -2011,7 +2056,7 @@ fn a_launch_that_fails_keeps_the_agent_closable_and_retryable() {
         text: "hello".to_string(),
     });
     let error = expect_conversation_error(&ui, agent_id);
-    assert!(error.contains("no-such-account"), "said {error:?}");
+    assert!(error.contains("not found"), "said {error:?}");
 
     ui.send(Message::ListWork { project_id });
     let (_, agents, _) = expect_work_list(&ui, project_id);
@@ -2026,7 +2071,7 @@ fn a_launch_that_fails_keeps_the_agent_closable_and_retryable() {
         text: "hello again".to_string(),
     });
     let error = expect_conversation_error(&ui, agent_id);
-    assert!(error.contains("no-such-account"), "said {error:?}");
+    assert!(error.contains("not found"), "said {error:?}");
 
     // And Close takes it, list and all.
     ui.send(Message::EndConversation { agent_id });
@@ -2046,20 +2091,24 @@ fn a_launch_that_fails_keeps_the_agent_closable_and_retryable() {
 /// Multi-turn harness, deliberately: `Coordinator::resume_conversation` is a documented no-op for
 /// a one-shot harness (opencode, copilot) — it has nothing to resume *into*, since its next
 /// prompt is what relaunches it — so this needs a harness resume actually reaches `launch` for.
-/// The account resolves (and fails) before anything checks the binary is on `PATH`, which is why
-/// this needs no harness actually installed, exactly as its `PromptAgent` sibling above does.
+/// An unknown account degrades (`D194`), so the launch fails on the missing binary, and the test
+/// returns early on a machine that has the harness installed.
 #[test]
 fn resume_conversation_launches_a_still_pending_agent_the_same_way_prompt_agent_does() {
     let (_hub, ui) = coordinator();
     let (project_id, _path) = a_project(&ui);
 
+    // As above: the launch fails only where the harness binary is missing.
+    if on_path("codex") {
+        return;
+    }
     let agent_id = start_conversation(&ui, project_id, "codex", Some("no-such-account"));
     expect_conversation_started(&ui, agent_id);
     expect_model_config_options(&ui, agent_id);
 
     ui.send(Message::ResumeConversation { agent_id });
     let error = expect_conversation_error(&ui, agent_id);
-    assert!(error.contains("no-such-account"), "said {error:?}");
+    assert!(error.contains("not found"), "said {error:?}");
 
     ui.send(Message::ListWork { project_id });
     let (_, agents, _) = expect_work_list(&ui, project_id);

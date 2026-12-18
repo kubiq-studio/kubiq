@@ -96,7 +96,11 @@ pub struct QuotaSnapshot {
     /// When this was read, so the interface can say how stale it is rather than implying "now".
     pub as_of: i64,
 }
+```
 
+Each gauge is one window:
+
+```rust
 pub struct QuotaGauge {
     /// The provider's own name for the window. "5 hours", "Week", "Premium requests".
     pub label: String,
@@ -106,7 +110,11 @@ pub struct QuotaGauge {
     /// One line under the gauge, verbatim from the provider where it gives one.
     pub detail: Option<String>,
 }
+```
 
+A reading is one of three shapes:
+
+```rust
 pub enum QuotaReading {
     /// A fraction of a window the provider itself computed. 0..=100.
     Window { used_pct: u8 },

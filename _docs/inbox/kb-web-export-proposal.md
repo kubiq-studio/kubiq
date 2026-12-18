@@ -209,7 +209,7 @@ symbol-index ceiling.
   serves from
 - [`omni-search-proposal.md`](completed/omni-search-proposal.md) — `Source::Kb`, which this is what finally
   gives content to search
-- `markdown-rendering-proposal.md` — the native viewer the centre
+- `markdown-improvement-proposal.md` — the native viewer the centre
   pane reuses
 - [`../features/workbench.md`](../features/workbench.md) — rail modes and panel ownership
 - [`../features/chat.md`](../features/chat.md) — the assistant panel's dependency

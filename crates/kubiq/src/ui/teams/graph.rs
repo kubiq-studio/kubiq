@@ -336,14 +336,14 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             || (spanning && loose.contains(&id))
     };
     for (id, at, delegates, spots) in &rings {
-        if !enclosed(*id) {
-            if let Some(rect) = fence(*at, spots) {
-                board.inner_fence(Fence::new(
-                    rect,
-                    theme::fade(theme::accent_muted(), 0.8),
-                    false,
-                ));
-            }
+        if !enclosed(*id)
+            && let Some(rect) = fence(*at, spots)
+        {
+            board.inner_fence(Fence::new(
+                rect,
+                theme::fade(theme::accent_muted(), 0.8),
+                false,
+            ));
         }
         // The parent's transcript, read again at the grain a delegate's own spend is banked at —
         // `Conversation::delegate_tokens`, keyed by the spawning call's id. The `rings` pass above
@@ -838,7 +838,7 @@ fn agent_card(
                     .items_center()
                     .gap(px(3.0 * zoom))
                     .child(
-                        Icon::new(crate::ui::kit::KubiqIcon::GitBranch)
+                        Icon::new(crate::ui::kit::KubiqIcon::Workspace)
                             .with_size(theme::icon_sm() * zoom)
                             .flex_none()
                             .text_color(theme::accent()),

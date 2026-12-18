@@ -351,7 +351,13 @@ impl DbState {
             return;
         }
         match page {
-            AdminPage::Activity => self.activity.push(DbActivityTab::new(conn)),
+            AdminPage::Activity => {
+                let mut tab = DbActivityTab::new(conn);
+                if let Some(c) = self.connection(conn) {
+                    tab.engine = c.config.kind;
+                }
+                self.activity.push(tab);
+            }
             AdminPage::Roles => self.roles.push(DbRolesTab::new(conn)),
             AdminPage::Tablespaces => self.tablespaces.push(DbTablespacesTab::new(conn)),
             AdminPage::Settings => self.settings.push(DbSettingsTab::new(conn)),

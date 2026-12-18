@@ -24,7 +24,7 @@ pub use kubiq_db::doc::{
 };
 pub use kubiq_db::edit::RowEdit;
 pub use kubiq_db::pg::PgRole;
-pub use kubiq_db::pg::activity::PgActivity;
+pub use kubiq_db::pg::activity::{PgActivity, TopSort};
 pub use kubiq_db::pg::change::PgChange;
 pub use kubiq_db::pg::copy::{
     CopyDirection, CopyFormat, CopyOptions, CopyOutcome, CopySource, CopySpec, ForceColumns,
@@ -140,14 +140,16 @@ pub enum AdminFeature {
 
 impl AdminFeature {
     /// Whether an advanced connection of `kind` has this feature. SQL Server has the table
-    /// properties, the principals and the change batch so far.
+    /// properties, the principals, the change batch and the Activity panel so far.
     pub fn served_by(self, kind: DbKind) -> bool {
         match kind {
             DbKind::Postgres => true,
             DbKind::MsSql => match self {
-                AdminFeature::TableProps | AdminFeature::Principals | AdminFeature::Apply => true,
+                AdminFeature::TableProps
+                | AdminFeature::Principals
+                | AdminFeature::Apply
+                | AdminFeature::Activity => true,
                 AdminFeature::ObjectProps
-                | AdminFeature::Activity
                 | AdminFeature::Settings
                 | AdminFeature::Tablespaces
                 | AdminFeature::Maintenance
@@ -828,6 +830,7 @@ mod tests {
                 conn,
                 request: query,
                 database: Some("app".into()),
+                top: Some(TopSort::Reads),
             },
             Message::DbActivityResult {
                 project_id,
@@ -1498,7 +1501,8 @@ mod tests {
         let ms = conn(DbKind::MsSql, false);
         assert!(ms.serves(AdminFeature::TableProps) && ms.serves(AdminFeature::Principals));
         assert!(ms.serves(AdminFeature::Apply));
-        assert!(!ms.serves(AdminFeature::Activity) && !ms.serves(AdminFeature::Extensions));
+        assert!(ms.serves(AdminFeature::Activity) && !ms.serves(AdminFeature::Extensions));
+        assert!(!ms.serves(AdminFeature::Settings) && !ms.serves(AdminFeature::Tablespaces));
         assert!(conn(DbKind::Postgres, false).serves(AdminFeature::Tablespaces));
         assert!(!conn(DbKind::Postgres, true).serves(AdminFeature::TableProps));
     }

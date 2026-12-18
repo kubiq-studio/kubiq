@@ -1538,7 +1538,7 @@ for a plan tab's "Ask agent" (`D267`).
 | `DbEditorsListed` | host → UI | `project_id`, `editors[]` (`DbEditor`) | — |
 | `DbEditorChanged` | host → UI | `project_id`, `editor` (`DbEditor`), `reveal` | — |
 | `QueryFiles` | UI → host | `project_id` — the query store and its connection cache, asked once the connection list arrives | `QueryFilesListed` |
-| `ReadQueryFile` | UI → host | `project_id`, `path` (relative to the store, `/` between folders) | `QueryFileText` or `QueryFileFailed` |
+| `ReadQueryFile` | UI → host | `project_id`, `path` (relative to the store, `/` between folders) | `QueryFileText`, `QueryFileEdited` with no `to` when the file is gone (its tab closes as for a delete), or `QueryFileFailed` |
 | `CreateQueryFile` | UI → host | `project_id`, `request` (the asker's token), `stem`, `text`, `conn?`, `database?` — the host chooses a free name, `<stem>.sql` then `<stem> 2.sql`, in any letter case, and writes the cache entry | `QueryFileCreated` to the asker, then `QueryFilesListed` to everyone |
 | `WriteQueryFile` | UI → host | `project_id`, `path`, `text` — a save of a file that exists. A file that is gone is refused, so a save never creates a file | `QueryFileText` to everyone, or `QueryFileFailed` to the asker |
 | `EditQueryFile` | UI → host | `project_id`, `path`, `to?` — a rename to `to`, carrying the cache entry, or a delete with `None`, dropping it | `QueryFileEdited` and `QueryFilesListed` to everyone, or `QueryFileFailed` to the asker |

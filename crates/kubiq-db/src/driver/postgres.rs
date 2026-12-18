@@ -1073,9 +1073,11 @@ impl Connection for Postgres {
         .map(Some)
     }
 
+    /// `top` is SQL Server's: PostgreSQL reads no heavy statements.
     fn activity(
         &mut self,
         database: Option<&str>,
+        _top: Option<crate::pg::activity::TopSort>,
     ) -> Result<Option<crate::pg::activity::PgActivity>> {
         activity::read(database, |sql| {
             Ok(self

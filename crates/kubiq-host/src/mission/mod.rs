@@ -122,7 +122,10 @@ pub fn mission_branch(parent: &TaskRecord) -> String {
         return branch;
     }
     let id = parent.id.to_string();
-    format!("{branch}-{}", id[id.len().saturating_sub(6)..].to_lowercase())
+    format!(
+        "{branch}-{}",
+        id[id.len().saturating_sub(6)..].to_lowercase()
+    )
 }
 
 /// The branch of a task's workspace: [`kubiq_proto::workspace::task_branch`], the name the
@@ -842,9 +845,9 @@ impl Missions {
                         Some(of) => tasks.iter().find(|t| t.id == of)?,
                         None => record,
                     },
-                    LaunchRole::Planner
-                    | LaunchRole::Coordinator
-                    | LaunchRole::MissionReviewer => return None,
+                    LaunchRole::Planner | LaunchRole::Coordinator | LaunchRole::MissionReviewer => {
+                        return None;
+                    }
                 };
                 Some((WorkspaceBinding::Task(worked.id), task_branch(worked)))
             }
@@ -2253,7 +2256,7 @@ impl Missions {
                 });
             }
         }
-        entries.sort_by(|a, b| b.at.cmp(&a.at));
+        entries.sort_by_key(|b| std::cmp::Reverse(b.at));
         vec![Reply::Asker(Message::MissionHistory {
             project_id: project,
             task_id: mission,

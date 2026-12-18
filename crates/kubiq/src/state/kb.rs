@@ -1373,7 +1373,10 @@ mod tests {
         assert_eq!(folder("/work/demo/docs/kb").origin_in(root), "docs/kb");
         assert_eq!(folder("/work/demo").origin_in(root), ".");
         assert_eq!(folder("/work/demo/").origin_in(root), ".");
-        assert_eq!(folder("/work/demo-other/x").origin_in(root), "/work/demo-other/x");
+        assert_eq!(
+            folder("/work/demo-other/x").origin_in(root),
+            "/work/demo-other/x"
+        );
         assert_eq!(folder("/elsewhere/kb").origin_in(root), "/elsewhere/kb");
         assert_eq!(folder("/work/demo/docs").origin_in(None), "/work/demo/docs");
         assert_eq!(folder("C:\\p\\notes").origin_in(Some("C:/p")), "notes");

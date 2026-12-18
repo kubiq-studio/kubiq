@@ -34,6 +34,7 @@ use super::{button, read_only_badge};
 use crate::theme::{self, Family, Role};
 
 /// Everything about JSON text that needs no window.
+#[allow(clippy::module_inception)] // The file is `json.rs`; callers already name `json::json`.
 pub mod json {
     use kubiq_proto::db::DataType;
     use serde::de::IgnoredAny;

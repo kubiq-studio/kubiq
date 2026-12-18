@@ -24,7 +24,10 @@ const SCHEME: &str = "kubiq://";
 
 /// A kind of root the explorer draws a section for. A lens names the kinds it shows
 /// (`LensSpec::roots`); the explorer draws one section per kind, in this order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum RootKind {
     /// The project's files.
     Files,

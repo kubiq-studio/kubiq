@@ -1038,3 +1038,70 @@ fn attaching_shows_the_agent_in_every_project_mode_even_with_the_slot_band_full(
         );
     }
 }
+
+/// Find in the transcript searches what a reader reads — user turns and agent messages, by their
+/// rendered text — and skips thinking and tool cards. A block appended later adds its hits at the
+/// end, so the current hit keeps its index.
+#[test]
+fn transcript_find_matches_prose_and_skips_folded_blocks() {
+    use kubiq::state::conversation::ConvBlock;
+    use kubiq::state::transcript_find::{Hit, find_hits, position_label};
+    use kubiq_md::FindOptions;
+
+    let mut blocks = vec![
+        ConvBlock::User {
+            text: "Fix the Parser\nplease".into(),
+            attached: Vec::new(),
+            at: None,
+        },
+        ConvBlock::Thought {
+            body: "the parser again".into(),
+            subagent: None,
+            open: true,
+        },
+        ConvBlock::Agent {
+            body: "The **parser** is fixed. See `parser.rs`.".into(),
+            subagent: None,
+            at: None,
+        },
+    ];
+    let all = |blocks: &[ConvBlock]| (0..blocks.len()).collect::<Vec<_>>();
+
+    let hits = find_hits(&blocks, &all(&blocks), "parser", FindOptions::default());
+    let where_: Vec<usize> = hits.iter().map(|hit| hit.block).collect();
+    assert_eq!(where_, vec![0, 2, 2], "the thought is not searched");
+    // The emphasis is syntax, not text: the hit is the word, as the source spells it.
+    let source = "The **parser** is fixed. See `parser.rs`.";
+    assert_eq!(&source[hits[1].range.clone()], "parser");
+
+    let cased = FindOptions {
+        case_sensitive: true,
+        ..FindOptions::default()
+    };
+    assert_eq!(
+        find_hits(&blocks, &all(&blocks), "Parser", cased),
+        vec![Hit {
+            block: 0,
+            range: 8..14
+        }]
+    );
+    assert!(find_hits(&blocks, &all(&blocks), "**", FindOptions::default()).is_empty());
+    // Only the blocks on screen: a subagent's blocks are not in `visible`.
+    assert_eq!(
+        find_hits(&blocks, &[2], "parser", FindOptions::default()).len(),
+        2
+    );
+
+    blocks.push(ConvBlock::Agent {
+        body: "One more parser note.".into(),
+        subagent: None,
+        at: None,
+    });
+    let more = find_hits(&blocks, &all(&blocks), "parser", FindOptions::default());
+    assert_eq!(more.len(), 4);
+    assert_eq!(more[..3], hits[..], "earlier hits keep their place");
+
+    assert_eq!(position_label("parser", 4, Some(3)), "4 of 4");
+    assert_eq!(position_label("zzz", 0, None), "no matches");
+    assert_eq!(position_label("  ", 0, None), "");
+}

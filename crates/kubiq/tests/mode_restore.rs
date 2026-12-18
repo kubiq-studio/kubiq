@@ -1436,7 +1436,8 @@ fn a_file_opens_in_the_first_lens_that_shows_it(cx: &mut TestAppContext) {
     fixture.state.update(cx, |state, cx| {
         state
             .workbench
-            .folded_roots
+            .explorer_sections
+            .folded
             .insert(kubiq::state::node::RootKind::Files);
         let dest = kubiq::state::nav::Destination::new(
             fixture.project,
@@ -1452,8 +1453,8 @@ fn a_file_opens_in_the_first_lens_that_shows_it(cx: &mut TestAppContext) {
         assert!(
             !state
                 .workbench
-                .folded_roots
-                .contains(&kubiq::state::node::RootKind::Files)
+                .explorer_sections
+                .is_folded(kubiq::state::node::RootKind::Files)
         );
     });
 }
@@ -1867,7 +1868,11 @@ fn a_presented_page_changes_no_arrangement(cx: &mut TestAppContext) {
     assert_eq!(fixture.dump(cx), layout);
     assert!(fixture.sees(&page, cx));
 
-    // The shortcut leaves as well as enters, and a window that was full screen stays so.
+    // The shortcut leaves as well as enters, and a window that was full screen stays so. Only a
+    // platform with a web view has the shortcut (`web_view::SUPPORTED`).
+    if !kubiq::ui::web_view::SUPPORTED {
+        return;
+    }
     fixture.settle_screen(cx);
     fixture.gesture(cx, |_, window, _| window.toggle_fullscreen());
     fixture.present(&key, cx);
@@ -1880,6 +1885,10 @@ fn a_presented_page_changes_no_arrangement(cx: &mut TestAppContext) {
 /// Holding the shortcut toggles once.
 #[gpui::test]
 fn a_held_shortcut_toggles_once(cx: &mut TestAppContext) {
+    // The shortcut exists only where a web view does (`web_view::SUPPORTED`).
+    if !kubiq::ui::web_view::SUPPORTED {
+        return;
+    }
     let fixture = Fixture::open(cx);
     fixture.switch_to(RailMode::IDE, cx);
     let page = fixture.open_page("http://one.test/", cx);

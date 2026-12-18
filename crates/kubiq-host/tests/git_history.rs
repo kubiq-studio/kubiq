@@ -7,10 +7,10 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use tempfile::TempDir;
 use kubiq_host::git::history::LogFrom;
 use kubiq_host::git::{graph, history, observe};
-use kubiq_proto::git::GitRefKind;
+use kubiq_proto::git::{GitDecorationKind, GitRefKind};
+use tempfile::TempDir;
 
 /// A fresh lane table, for a test that starts a new walk and does not care about continuity.
 fn lanes() -> graph::Lanes {
@@ -344,7 +344,11 @@ fn the_log_spans_every_remote_and_labels_their_branches() {
         git(dir.path(), &["commit", "-q", "-m", &format!("on {remote}")]);
         git(
             dir.path(),
-            &["update-ref", &format!("refs/remotes/{remote}/feature"), "tmp"],
+            &[
+                "update-ref",
+                &format!("refs/remotes/{remote}/feature"),
+                "tmp",
+            ],
         );
         git(dir.path(), &["checkout", "-q", "main"]);
         git(dir.path(), &["branch", "-q", "-D", "tmp"]);
@@ -372,9 +376,51 @@ fn the_log_spans_every_remote_and_labels_their_branches() {
     for want in ["first", "on origin", "on upstream"] {
         assert!(summaries.contains(&want), "{want} missing: {summaries:?}");
     }
-    let labels: Vec<&String> = seen.iter().flat_map(|c| &c.refs).collect();
-    assert!(labels.iter().any(|l| l.as_str() == "origin/feature"));
-    assert!(labels.iter().any(|l| l.as_str() == "upstream/feature"));
+    let labels: Vec<&str> = seen
+        .iter()
+        .flat_map(|c| &c.refs)
+        .map(|d| d.name.as_str())
+        .collect();
+    assert!(labels.contains(&"origin/feature"));
+    assert!(labels.contains(&"upstream/feature"));
+}
+
+#[test]
+fn the_log_labels_head_and_each_ref_with_its_kind() {
+    let dir = repository();
+    git(dir.path(), &["branch", "other"]);
+    git(dir.path(), &["tag", "v1"]);
+    git(
+        dir.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    git(
+        dir.path(),
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    let repo = open(dir.path());
+    let mut lanes = lanes();
+    let (page, _) = history::log(&repo, "", LogFrom::Head, 10, None, false, &mut lanes).unwrap();
+    let got: Vec<(&str, GitDecorationKind)> = page[0]
+        .refs
+        .iter()
+        .map(|d| (d.name.as_str(), d.kind))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("HEAD", GitDecorationKind::Head),
+            ("main", GitDecorationKind::Current),
+            ("other", GitDecorationKind::Local),
+            ("origin/HEAD", GitDecorationKind::RemoteHead),
+            ("origin/main", GitDecorationKind::Remote),
+            ("v1", GitDecorationKind::Tag),
+        ]
+    );
 }
 
 #[test]
@@ -391,7 +437,10 @@ fn a_remote_branch_forked_from_older_history_appears_once_across_pages() {
         git(dir.path(), &["add", "."]);
         git(dir.path(), &["commit", "-q", "-m", &format!("remote {i}")]);
     }
-    git(dir.path(), &["update-ref", "refs/remotes/upstream/work", "tmp"]);
+    git(
+        dir.path(),
+        &["update-ref", "refs/remotes/upstream/work", "tmp"],
+    );
     git(dir.path(), &["checkout", "-q", "main"]);
     git(dir.path(), &["branch", "-q", "-D", "tmp"]);
     let repo = open(dir.path());

@@ -249,12 +249,11 @@ pub fn columns_in(cond: &str, relation: &str, alias: Option<&str>) -> Vec<String
     let _ = visit_expressions(&expr, |e: &Expr| {
         use sqlparser::ast::BinaryOperator as Op;
         match e {
-            Expr::BinaryOp { left, op, right }
-                if matches!(
-                    op,
-                    Op::Eq | Op::NotEq | Op::Lt | Op::LtEq | Op::Gt | Op::GtEq | Op::PGLikeMatch
-                ) =>
-            {
+            Expr::BinaryOp {
+                left,
+                op: Op::Eq | Op::NotEq | Op::Lt | Op::LtEq | Op::Gt | Op::GtEq | Op::PGLikeMatch,
+                right,
+            } => {
                 col(left);
                 col(right);
             }

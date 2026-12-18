@@ -34,9 +34,9 @@ const MENU_WIDTH: f32 = 280.0;
 /// One menu row's height, the dropdown's own.
 const ROW_HEIGHT: f32 = 28.0;
 
-/// The branch mark every workspace control wears.
+/// The workspace mark every workspace control wears: a box holding the branch mark.
 pub fn branch_mark(colour: gpui::Rgba) -> Icon {
-    Icon::new(KubiqIcon::GitBranch)
+    Icon::new(KubiqIcon::Workspace)
         .with_size(Size::XSmall)
         .text_color(colour)
 }

@@ -18,6 +18,9 @@ use crate::app::AppState;
 use crate::theme::{self, Family, Role};
 use crate::ui::{eid, handler, kit};
 
+/// The chip's open-and-close handler.
+pub type OnToggle = Rc<dyn Fn(&mut AppState, &mut Window, &mut Context<AppState>)>;
+
 pub type OnPick = Rc<dyn Fn(&mut AppState, Option<AgentId>, &mut Context<AppState>)>;
 
 /// A *New agent…* from a document's control: the binding owed to the agent the dialog starts,
@@ -39,7 +42,7 @@ pub fn bound_agent(
     id: &str,
     bound: Option<AgentId>,
     expanded: bool,
-    on_toggle: Rc<dyn Fn(&mut AppState, &mut Window, &mut Context<AppState>)>,
+    on_toggle: OnToggle,
     on_pick: OnPick,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
