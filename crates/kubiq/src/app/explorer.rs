@@ -1473,6 +1473,9 @@ impl AppState {
             | FileDialog::KbRemove { .. }) => {
                 self.confirm_kb_dialog(dialog, project, typed, cx);
             }
+            FileDialog::QueryRename { path } => {
+                self.confirm_query_rename(&path, &typed, cx);
+            }
             // Answered above, before the project was looked up.
             FileDialog::DiscardChanges { .. }
             | FileDialog::ReloadChanges { .. }

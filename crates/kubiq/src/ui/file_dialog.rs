@@ -283,6 +283,25 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 cx,
             )
         }
+        // A query store file. The extension stays when the typed name has none.
+        Some(FileDialog::QueryRename { path }) => {
+            let leaf = leaf_of(&path).to_string();
+            prompt_modal(
+                "app-query-rename",
+                "Rename query",
+                Some("The file name in the query store. The extension stays if you type none."),
+                "Name",
+                &app.file_name,
+                "Rename",
+                !typed.is_empty() && typed != leaf && !typed.contains('/'),
+                crate::ui::handler(&view, |this, window, cx| {
+                    this.confirm_file_dialog(window, cx)
+                }),
+                crate::ui::handler(&view, |this, _, cx| this.close_file_dialog(cx)),
+                window,
+                cx,
+            )
+        }
         // Renaming the source says so, because nothing on disk moves: the name is Kubiq's own label
         // for where the documents come from, which is why a read-only source can be renamed too.
         Some(FileDialog::KbRenameSource { .. }) => prompt_modal(

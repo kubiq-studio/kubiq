@@ -18,6 +18,21 @@ pub struct QueryPicker {
     pub y: f32,
 }
 
+/// The Queries section's right-click menu: the store file, and the point the press was at.
+/// `epoch` lets a dismiss for a menu already replaced do nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QueryMenu {
+    pub epoch: u64,
+    pub x: f32,
+    pub y: f32,
+    pub path: String,
+}
+
+impl QueryMenu {
+    /// The menu's entries, in order. A pick is an index into this list.
+    pub const ENTRIES: [&'static str; 2] = ["Open", "Rename\u{2026}"];
+}
+
 /// A `CreateQueryFile` the host has not answered yet, by its request token.
 #[derive(Clone, Debug)]
 pub enum Creating {
@@ -52,6 +67,10 @@ pub struct QueryStore {
     pub databases: HashMap<String, String>,
     /// The picker on screen, while one is open.
     pub picker: Option<QueryPicker>,
+    /// The Queries section's right-click menu, while one is open.
+    pub menu: Option<QueryMenu>,
+    /// Counts the menus opened, so a stale dismiss is told apart.
+    pub menu_epoch: u64,
     /// Whether the `DbSql` drafts of the view blob have been sent to the store.
     pub migrated: bool,
     /// The creates the host has not answered, by request token.

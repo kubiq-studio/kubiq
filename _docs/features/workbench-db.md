@@ -226,6 +226,8 @@ shows in the DB lens through the leaf filter, and its tab has the Content facet 
 facet. The Query facet edits the file's own buffer, so the file saves the way every file saves.
 The **query store** is a private folder in the project's data directory. It is the explorer's
 **Queries** section in the DB lens and in All, one row per file, with a `+` that makes a new query.
+A right-click on a row offers **Open** and **Rename…**. Rename asks for a new name and keeps the
+file in its folder of the store. A typed name without an extension keeps the old one.
 A store file has the Query facet only, and its text is written to the store 1.5 s after typing
 stops. Its editor is read-only until its text arrives, and it stays read-only with an error when
 the read fails, so no typing is lost. A save never creates a file: a file that is gone refuses it.
@@ -392,7 +394,8 @@ Queries section), `conn_form.rs`, `settings.rs`, and `keys.rs` for the actions a
 bindings in the `DbTable` and `DbSql` key contexts. Widgets that need a `Window` are queued and built
 in `render`. A query file's SQL tab is a `DbSqlTab` whose `file` is its address. `app/db/queries.rs`
 makes one for each query item tab (`ensure_query_tabs`), writes a store file (`save_query_file`),
-opens a new file's tab on the host's answer (`created_query_file`), follows a confirmed rename or
+opens a new file's tab on the host's answer (`created_query_file`), answers the row menu
+(`pick_query_action`) and the rename question (`confirm_query_rename`), follows a confirmed rename or
 delete (`edited_query_file`), takes another window's save (`query_file_text`),
 answers the picker (`pick_query_connection`), carries a project move (`moved_project_query_path`)
 and migrates the old drafts (`migrate_db_sql_drafts`). `state/db/queries.rs` holds the window's copy

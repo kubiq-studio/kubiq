@@ -1,19 +1,21 @@
 //! The explorer's Queries section (`inbox-unified-explorer` §7.2): the project's query store, one
-//! row per file. A press opens the file as an item tab, on the query facet. The bar's `+` makes a
-//! new query in the store.
+//! row per file. A press opens the file as an item tab, on the query facet. A right-click offers
+//! Open and Rename. The bar's `+` makes a new query in the store.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
+    AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, StatefulInteractiveElement, Styled, div, point, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 
 use crate::app::AppState;
+use crate::state::MenuId;
+use crate::state::db::queries::QueryMenu;
 use crate::state::dock::PanelKind;
 use crate::state::item::query_tab_key;
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::tree::{Disclosure, tree_line};
-use crate::ui::kit::{elided_with, icon_button_if, loading};
+use crate::ui::kit::{ContextItem, context_menu, elided_with, icon_button_if, loading};
 
 /// The section's body.
 pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
@@ -74,6 +76,7 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     for (ix, path) in db.queries.files.iter().enumerate() {
         let name = path.rsplit('/').next().unwrap_or(path).to_string();
         let open = path.clone();
+        let menu_path = path.clone();
         let line = tree_line(
             ("db-query-row", ix),
             0,
@@ -93,8 +96,41 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         )
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.open_query_file(&open, cx);
-        }));
+        }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_query_menu(
+                    menu_path.clone(),
+                    (f32::from(event.position.x), f32::from(event.position.y)),
+                    cx,
+                );
+            }),
+        );
         column = column.child(line);
+    }
+    // The right-click menu, on the database explorer's pattern: an index into the entries, and a
+    // dismiss that carries the menu it was drawn for.
+    if app.workbench.open_menu == Some(MenuId::DbQuery)
+        && let Some(menu) = db.queries.menu.clone()
+    {
+        let epoch = menu.epoch;
+        let items = QueryMenu::ENTRIES
+            .iter()
+            .map(|label| ContextItem::new(*label))
+            .collect();
+        column = column.child(context_menu(
+            "db-query-menu",
+            point(px(menu.x), px(menu.y)),
+            items,
+            crate::ui::indexed(&cx.entity(), |this, index, window, cx| {
+                this.pick_query_action(index, window, cx);
+            }),
+            crate::ui::handler(&cx.entity(), move |this, _, cx| {
+                this.dismiss_query_menu(epoch, cx)
+            }),
+        ));
     }
     column.into_any_element()
 }

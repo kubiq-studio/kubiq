@@ -12,8 +12,9 @@
 //! creates a file. Every window of the project gets the listings, the renames and the saved text.
 
 use super::*;
+use crate::state::FileDialog;
 use crate::state::db::DbSqlTab;
-use crate::state::db::queries::{Creating, QueryPicker};
+use crate::state::db::queries::{Creating, QueryMenu, QueryPicker};
 use crate::state::item::{ItemKey, query_tab_key};
 
 impl AppState {
@@ -390,6 +391,98 @@ impl AppState {
     /// save again until the answer.
     pub fn rename_query_file(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
         self.edit_query_file(from, Some(to.to_string()), cx);
+    }
+
+    /// Ask for a store file's new name, seeded with its leaf name.
+    pub fn ask_rename_query_file(
+        &mut self,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let leaf = path.rsplit('/').next().unwrap_or(&path).to_string();
+        self.open_file_dialog(FileDialog::QueryRename { path }, &leaf, window, cx);
+    }
+
+    /// Answer the rename question with what was typed. The new name stays in the file's folder of
+    /// the store, and it keeps the old extension when the typed name has none.
+    pub fn confirm_query_rename(&mut self, path: &str, typed: &str, cx: &mut Context<Self>) {
+        let (dir, leaf) = match path.rsplit_once('/') {
+            Some((dir, leaf)) => (Some(dir), leaf),
+            None => (None, path),
+        };
+        if typed.is_empty() || typed == leaf || typed.contains('/') {
+            return;
+        }
+        let name = match leaf.rsplit_once('.') {
+            Some((_, ext)) if !typed.contains('.') => format!("{typed}.{ext}"),
+            _ => typed.to_string(),
+        };
+        let to = match dir {
+            Some(dir) => format!("{dir}/{name}"),
+            None => name,
+        };
+        self.rename_query_file(path, &to, cx);
+    }
+
+    /// Open the Queries section's right-click menu on the store file at `path`.
+    pub fn open_query_menu(&mut self, path: String, at: (f32, f32), cx: &mut Context<Self>) {
+        let Some(db) = self.db_mut(cx) else {
+            return;
+        };
+        let queries = &mut db.queries;
+        queries.menu_epoch = queries.menu_epoch.wrapping_add(1);
+        queries.menu = Some(QueryMenu {
+            epoch: queries.menu_epoch,
+            x: at.0,
+            y: at.1,
+            path,
+        });
+        self.workbench.open_menu = Some(crate::state::MenuId::DbQuery);
+        cx.notify();
+    }
+
+    /// Take the menu down with the window's own `close_menu`.
+    pub(crate) fn drop_query_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(db) = self.db_mut(cx) {
+            db.queries.menu = None;
+        }
+    }
+
+    /// The menu's own outside click. A dismiss for a menu already replaced does nothing.
+    pub fn dismiss_query_menu(&mut self, epoch: u64, cx: &mut Context<Self>) {
+        let gone = match self.db_mut(cx) {
+            Some(db) => {
+                if db
+                    .queries
+                    .menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.epoch == epoch)
+                {
+                    db.queries.menu = None;
+                }
+                db.queries.menu.is_none()
+            }
+            None => false,
+        };
+        if gone && self.workbench.open_menu == Some(crate::state::MenuId::DbQuery) {
+            self.workbench.open_menu = None;
+        }
+        cx.notify();
+    }
+
+    /// Act on the entry the menu drew at `index`, an index into [`QueryMenu::ENTRIES`].
+    pub fn pick_query_action(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.db_mut(cx).and_then(|db| db.queries.menu.take()) else {
+            return;
+        };
+        self.workbench.open_menu = None;
+        match index {
+            0 => self.open_query_file(&menu.path, cx),
+            1 => self.ask_rename_query_file(menu.path, window, cx),
+            _ => {}
+        }
+        cx.notify();
     }
 
     /// Delete a store file. Its tab closes when the host confirms it.

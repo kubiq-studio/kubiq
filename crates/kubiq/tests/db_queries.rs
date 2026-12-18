@@ -494,6 +494,31 @@ fn a_rename_applies_on_the_hosts_answer(cx: &mut TestAppContext) {
     assert_eq!(fixture.leaves("queries://old.sql", cx), 0);
 }
 
+/// The rename question keeps the old extension when the typed name has none, and keeps the file
+/// in its folder of the store. A name with a slash, or the same name, sends nothing.
+#[gpui::test]
+fn the_rename_question_keeps_extension_and_folder(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.store(&["old.sql", "dir/a.sql"], &[], cx);
+    fixture.said();
+
+    let renamed = |from: &str, typed: &str, cx: &mut TestAppContext| {
+        fixture.update(cx, |state, cx| state.confirm_query_rename(from, typed, cx));
+        fixture.said().into_iter().find_map(|m| match m {
+            Message::EditQueryFile { to: Some(to), .. } => Some(to),
+            _ => None,
+        })
+    };
+    assert_eq!(renamed("old.sql", "new", cx).as_deref(), Some("new.sql"));
+    assert_eq!(
+        renamed("old.sql", "new.txt", cx).as_deref(),
+        Some("new.txt")
+    );
+    assert_eq!(renamed("dir/a.sql", "b", cx).as_deref(), Some("dir/b.sql"));
+    assert_eq!(renamed("old.sql", "old.sql", cx), None);
+    assert_eq!(renamed("old.sql", "x/y", cx), None);
+}
+
 /// Hide closes a store file's tab and keeps its SQL tab. Close drops it.
 #[gpui::test]
 fn hide_keeps_the_sql_tab_and_close_drops_it(cx: &mut TestAppContext) {
