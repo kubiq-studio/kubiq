@@ -7,7 +7,7 @@ summary: Prerequisites, the complete command reference, what a first build costs
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
 updated: 2026-12-15
 verified: 2026-12-16
-code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
+code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, _devops/scripts/bundle-version.ps1, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
 review_cycle: monthly
 ---
@@ -231,7 +231,7 @@ bundled Kubiq has the real backend.
 |---|---|
 | `just icns` | Build `target/AppIcon.icns` from the logo in `assets/` — the ten representations an `.iconset` needs, assembled by `iconutil` |
 | `just bundle` | Assemble `target/Kubiq.app`: release build of the binary, `AppIcon.icns`, and `_tools/Info.plist`. macOS-only, unsigned, for a local `.app` |
-| `just bundle-win` | Assemble `target/kubiq-windows-x86_64/`: the release build's `kubiq.exe`, with `res/AppIcon.ico` embedded as its icon. Windows-only |
+| `just bundle-win` | Assemble `target/kubiq-windows-x86_64/`: the release build's `kubiq.exe`, with `res/AppIcon.ico` embedded as its icon, `help.bundle` and `WebView2Loader.dll`. Windows-only, PowerShell |
 | `just bundle-linux` | Assemble `target/kubiq-linux-x86_64/`: the release build's `kubiq`, `help.bundle` beside it, and `kubiq.png` from `assets/logo-white-on-blue.png`. Linux-only |
 
 `just bundle` requires macOS and Xcode's command line tools for `iconutil`. The bundle is unsigned
@@ -241,8 +241,13 @@ and carries no hardened-runtime entitlements, so it launches locally but is not 
 file: `crates/kubiq-app/build.rs` links `res/AppIcon.ico` into the executable through
 `res/kubiq-app.rc`, using `windres` on the GNU toolchain and `rc.exe` on MSVC, and the `cfg(windows)`
 gate keeps it out of macOS builds. `AppIcon.ico` is generated from `assets/logo-white-on-blue.png`
-at 16 through 256 pixels. Like every recipe in this file it expects a POSIX shell on the path (Git
-Bash, which a Windows runner carries).
+at 16 through 256 pixels. The recipe also copies `help.bundle` and `WebView2Loader.dll` beside the
+executable.
+
+On Windows the Justfile runs recipes and backticks in PowerShell (`set windows-shell`), so it needs
+no POSIX shell. A Windows recipe carries the `[windows]` attribute and PowerShell syntax. The
+version comes from `_devops/scripts/bundle-version.ps1`, the PowerShell port of
+`bundle-version.sh`.
 
 `.github/workflows/create-release.yml` is the one release entry point; the three platform workflows
 are `workflow_call` only. A run computes a channel, builds each selected platform, uploads workflow

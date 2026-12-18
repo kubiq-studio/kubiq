@@ -1,8 +1,12 @@
 # Kubiq — every command anyone runs. Reference: _docs/tech/operations.md
 
+# On Windows, recipes and backticks run in PowerShell, not sh. A Windows recipe carries the
+# `[windows]` attribute and PowerShell syntax.
+set windows-shell := ["powershell", "-NoLogo", "-NoProfile", "-Command"]
+
 # The bundle version baked into the footer — env override, else derived from git.
-# See _devops/scripts/bundle-version.sh.
-export KUBIQ_VERSION := `_devops/scripts/bundle-version.sh`
+# See _devops/scripts/bundle-version.sh and its PowerShell port bundle-version.ps1.
+export KUBIQ_VERSION := if os_family() == "windows" { `powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File _devops/scripts/bundle-version.ps1` } else { `_devops/scripts/bundle-version.sh` }
 
 # List the recipes
 default:
@@ -43,13 +47,19 @@ bundle: help-bundle licenses
     cp target/help/help.bundle target/Kubiq.app/Contents/Resources/help.bundle
     @echo "Done at $(date)"
 
-# Assemble the Windows release in target/kubiq-windows-x86_64/ — the .exe
+# Assemble the Windows release in target/kubiq-windows-x86_64/ — the .exe, help.bundle and
+# WebView2Loader.dll beside it. PowerShell recipe. The webview2-com-sys build script downloads the
+# DLL into its OUT_DIR, and Windows looks for it next to the executable at launch.
+# Remove-Item is guarded with Test-Path: `-Command` exits 1 after a silenced non-terminating error.
+# The DLL is found with -Recurse -Filter, because a wildcard path is unreliable under `-Command`.
+[windows]
 bundle-win: help-bundle licenses
     cargo build -p kubiq-app --release --features assist-apple
-    rm -rf target/kubiq-windows-x86_64
-    mkdir -p target/kubiq-windows-x86_64
-    cp target/release/kubiq.exe target/kubiq-windows-x86_64/kubiq.exe
-    cp target/help/help.bundle target/kubiq-windows-x86_64/help.bundle
+    if (Test-Path target/kubiq-windows-x86_64) { Remove-Item -Recurse -Force target/kubiq-windows-x86_64 }
+    New-Item -ItemType Directory -Force target/kubiq-windows-x86_64 | Out-Null
+    Copy-Item target/release/kubiq.exe target/kubiq-windows-x86_64/kubiq.exe
+    Copy-Item target/help/help.bundle target/kubiq-windows-x86_64/help.bundle
+    Get-ChildItem target/release/build -Recurse -Filter WebView2Loader.dll | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1 | Copy-Item -Destination target/kubiq-windows-x86_64/
 
 # Assemble the Linux release in target/kubiq-linux-x86_64/ — the binary, help.bundle beside it
 bundle-linux: help-bundle
