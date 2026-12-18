@@ -257,6 +257,12 @@ impl QueryStore {
     }
 }
 
+/// Whether `name` can name a store file or folder that the listing shows. The host skips a name
+/// that starts with `.` or ends with `.tmp`, so a rename to one would hide the file.
+pub fn listed_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains('/') && !name.starts_with('.') && !name.ends_with(".tmp")
+}
+
 /// `path` after a move of `from` to `to`, when `path` is `from` or under it.
 pub fn moved_path(path: &str, from: &str, to: &str) -> Option<String> {
     if path == from {

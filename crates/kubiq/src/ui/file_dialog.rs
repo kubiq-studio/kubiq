@@ -302,7 +302,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 "Name",
                 &app.file_name,
                 "Rename",
-                !typed.is_empty() && typed != leaf && !typed.contains('/'),
+                typed != leaf && crate::state::db::queries::listed_name(&typed),
                 crate::ui::handler(&view, |this, window, cx| {
                     this.confirm_file_dialog(window, cx)
                 }),
@@ -318,7 +318,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             "Name",
             &app.file_name,
             "Create",
-            !typed.is_empty() && !typed.contains('/'),
+            crate::state::db::queries::listed_name(&typed),
             crate::ui::handler(&view, |this, window, cx| {
                 this.confirm_file_dialog(window, cx)
             }),

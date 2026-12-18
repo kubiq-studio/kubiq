@@ -15,7 +15,7 @@ use super::*;
 use crate::state::FileDialog;
 use crate::state::db::DbSqlTab;
 use crate::state::db::queries::{
-    Creating, QueryAction, QueryMenu, QueryPicker, move_target, moved_path,
+    Creating, QueryAction, QueryMenu, QueryPicker, listed_name, move_target, moved_path,
 };
 use crate::state::item::{ItemKey, query_tab_key};
 
@@ -433,7 +433,7 @@ impl AppState {
             Some((dir, leaf)) => (Some(dir), leaf),
             None => (None, path),
         };
-        if typed.is_empty() || typed == leaf || typed.contains('/') {
+        if typed == leaf || !listed_name(typed) {
             return;
         }
         let folder = self.db(cx).is_some_and(|db| db.queries.is_folder(path));
@@ -462,7 +462,7 @@ impl AppState {
     /// shows. A name with a `/`, or one taken, sends nothing.
     pub fn confirm_query_folder(&mut self, parent: &str, typed: &str, cx: &mut Context<Self>) {
         let typed = typed.trim();
-        if typed.is_empty() || typed.contains('/') {
+        if !listed_name(typed) {
             return;
         }
         let path = match parent {
@@ -905,9 +905,19 @@ impl AppState {
                         text: format!("{message}. The editor is read-only.").into(),
                     });
                 }
-                // A rename or a delete that failed: the tab saves again, under its old name.
+                // A rename or a delete that failed: every tab at or under it saves again, under its
+                // old name. A folder holds back the tabs of all its files.
                 if open.db.queries.editing.remove(&path) {
-                    self.flush_query_file(project_id, &address, cx);
+                    let held: Vec<String> = open
+                        .db
+                        .sqls
+                        .iter()
+                        .filter_map(|tab| tab.file.clone())
+                        .filter(|file| moved_path(file, &address, "").is_some())
+                        .collect();
+                    for file in held {
+                        self.flush_query_file(project_id, &file, cx);
+                    }
                 }
                 self.toast(crate::state::settings::Status::Error, &message, cx);
             }

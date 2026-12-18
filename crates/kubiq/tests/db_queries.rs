@@ -528,6 +528,16 @@ fn the_rename_question_keeps_extension_and_folder(cx: &mut TestAppContext) {
     assert_eq!(renamed("dir/a.sql", "b", cx).as_deref(), Some("dir/b.sql"));
     assert_eq!(renamed("old.sql", "old.sql", cx), None);
     assert_eq!(renamed("old.sql", "x/y", cx), None);
+    assert_eq!(
+        renamed("old.sql", ".draft", cx),
+        None,
+        "the listing hides it"
+    );
+    assert_eq!(
+        renamed("old.sql", "x.tmp", cx),
+        None,
+        "the listing hides it"
+    );
 }
 
 /// The listing's folders draw as a tree, empty ones included, and a folder opens on a press.

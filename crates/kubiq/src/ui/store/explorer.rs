@@ -219,7 +219,14 @@ fn line(
             line = line.child(div().flex_none().child(type_tag("Read-only")));
         }
     }
-    let is_conn = matches!(row.node, TreeNode::Conn(_));
+    // A connection is connected once its roots have loaded, open or folded.
+    let connected = match &row.node {
+        TreeNode::Conn(conn) => matches!(
+            store.tree.roots.get(conn),
+            Some(crate::state::store::Load::Loaded(_))
+        ),
+        _ => false,
+    };
     let problem = match &row.node {
         TreeNode::Conn(conn) => store
             .connection(*conn)
@@ -230,7 +237,7 @@ fn line(
         (Some(message), _, _) => RootStatus::Error(message.clone().into()),
         (None, _, Some(problem)) => RootStatus::Error(problem.into()),
         (None, true, None) => RootStatus::Loading,
-        (None, false, None) if is_conn && row.open => RootStatus::Connected,
+        (None, false, None) if connected => RootStatus::Connected,
         _ => RootStatus::Idle,
     };
     line.children(root_status(("store-status", ix), status))
