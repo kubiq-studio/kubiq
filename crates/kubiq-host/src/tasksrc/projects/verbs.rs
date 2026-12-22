@@ -7,10 +7,11 @@
 use std::time::{Duration, Instant};
 
 use kubiq_proto::ids::{ProjectId, TaskId, TaskSrcQueryId};
+use kubiq_proto::messages::Message;
 use kubiq_proto::mission::{InitialPlan, MissionSettings, MissionWorkspace, NewMission};
 use kubiq_proto::providers::{
-    Action, Activity, FinishPlan, ItemRef, ItemWrite, NewPull, Note, PullRef, PullRow, PullState,
-    Refusal, Way, WorkPlan,
+    Action, Activity, Evidence, FinishPlan, ItemRef, ItemWrite, NewPull, Note, PullRef, PullRow,
+    PullState, Refusal, Way, WorkPlan,
 };
 use kubiq_proto::tasksrc::RemoteItem;
 use kubiq_proto::work::Status;
@@ -21,8 +22,10 @@ use kubiq_proto::workspace::{
 use super::copies::link_row;
 use super::local::{self, Local, plain};
 use super::pulls::Remote;
-use super::{Call, Side, asks, rights};
+use super::{Call, Side, asks};
 use crate::mcp::WorkspaceAsk;
+use crate::mission::prompts;
+use crate::tasksrc::rights;
 
 /// How long **Finish** waits for the agents of the mission to stop.
 const STOPPING: Duration = Duration::from_secs(10);
@@ -32,17 +35,28 @@ fn name(item: &RemoteItem) -> String {
     item.key.clone().unwrap_or_else(|| item.id.to_string())
 }
 
-/// The first draft of the plan, from the steps that the provider has. `None` without steps.
+/// The first draft of the plan, from the steps that the provider has. `None` without steps. The
+/// planner and each worker read the plan, so the titles stand in it as data.
 fn first_plan(item: &RemoteItem) -> InitialPlan {
     if item.facts.steps.is_empty() {
         return InitialPlan::None;
     }
-    let mut body = format!("# {}\n\n", item.title);
-    for step in &item.facts.steps {
-        let mark = if step.category.closed() { 'x' } else { ' ' };
-        body.push_str(&format!("- [{mark}] {}\n", step.title));
+    let steps: Vec<String> = item
+        .facts
+        .steps
+        .iter()
+        .map(|step| {
+            let mark = if step.category.closed() { 'x' } else { ' ' };
+            format!("- [{mark}] {}", step.title)
+        })
+        .collect();
+    InitialPlan::Paste {
+        body: format!(
+            "# The steps of {}\n\n{}\n",
+            name(item),
+            prompts::data(&steps.join("\n"))
+        ),
     }
-    InitialPlan::Paste { body }
 }
 
 impl Call {
@@ -53,7 +67,7 @@ impl Call {
         plan: WorkPlan,
     ) -> Result<(), Refusal> {
         let side = self.side_of(at.provider)?;
-        let mut item = side.open(&at.item)?;
+        let (mut item, confirmed) = side.open_to_write(&at.item)?;
         let mut notes = Vec::new();
         let (mut workspace, mut task) = (None, None);
         if plan.way == Way::Copy {
@@ -80,6 +94,11 @@ impl Call {
                 task = Some(mission);
                 self.bind(at, workspace, mission, &mut notes);
                 notes.push(Note::ok("The mission is there already."));
+            } else if plan.way == Way::LocalSteps && workspace.is_none() {
+                // Its agents would work in the main workspace, among the user's own changes.
+                notes.push(Note::failed(
+                    "No mission was made, because the item has no workspace.",
+                ));
             } else if plan.way == Way::LocalSteps {
                 match self.mission_for(&side, &item, workspace, plan.skip_plan) {
                     Ok(mission) => {
@@ -97,7 +116,7 @@ impl Call {
         if let Some(state) = plan.state.filter(|state| *state != item.lane.as_str()) {
             writes.push((ItemWrite::State(state), "Changed the state.".to_string()));
         }
-        self.write_all(&side, &mut item, writes, &mut notes);
+        self.write_all(&side, &mut item, writes, confirmed, &mut notes);
         self.changed(ask, &side, &self.local(&[]), &item);
         self.done(ask, notes, workspace, task, None);
         Ok(())
@@ -116,12 +135,13 @@ impl Call {
     }
 
     /// Send each write. The user ticked them in a dialog that names them, so an action that asks
-    /// was answered there.
+    /// was answered there. `confirmed` is false when the item is no longer the one of that dialog.
     fn write_all(
         &self,
         side: &Side,
         item: &mut RemoteItem,
         writes: Vec<(ItemWrite, String)>,
+        confirmed: bool,
         notes: &mut Vec<Note>,
     ) {
         if writes.is_empty() {
@@ -129,7 +149,7 @@ impl Call {
         }
         let local = self.local(&[]);
         for (write, done) in writes {
-            match side.write(&local, item, &write, true) {
+            match side.write(&local, item, &write, confirmed) {
                 Ok(after) => {
                     *item = after;
                     notes.push(Note::ok(done));
@@ -174,7 +194,17 @@ impl Call {
         };
         let known = local.branches.contains(&branch);
         if !known {
-            if let Some(full) = local::remote_branch(&local.main, &branch) {
+            if let Some(evidence) = activity.evidence {
+                // Somebody made this branch. A new one with its name would hide it.
+                let shared = local
+                    .shared_branch(&side.binding, item)
+                    .filter(|(name, _, _)| {
+                        *name == branch && matches!(evidence, Evidence::Linked | Evidence::Source)
+                    })
+                    .map(|(_, repo, _)| repo);
+                let full = self.fetched(local, &branch, shared.as_deref())?;
+                local::make_branch(&local.main, &branch, &full)?;
+            } else if let Some(full) = local::remote_branch(&local.main, &branch) {
                 local::make_branch(&local.main, &branch, &full)?;
             } else {
                 let record = self.ask_workspaces(|answer| WorkspaceAsk::Create {
@@ -204,6 +234,31 @@ impl Call {
                 format!("{branch} is open in a workspace already.")
             },
         ))
+    }
+
+    /// Fetch a branch from the remote that has it: the one of `repo`, or the first one of the
+    /// project. The answer is the full name of what was fetched.
+    fn fetched(&self, local: &Local, branch: &str, repo: Option<&str>) -> Result<String, String> {
+        let (remote, lent) = match repo {
+            Some(repo) => {
+                let (side, remote) = self.forge_here(repo).map_err(|why| why.to_string())?;
+                let lent = self.lend(&side, &remote.url);
+                (remote.name, lent)
+            }
+            None => self
+                .any_remote()
+                .ok_or_else(|| format!("There is no branch {branch}."))?,
+        };
+        let full = format!("refs/remotes/{remote}/{branch}");
+        let from = format!("refs/heads/{branch}");
+        match local::fetch(&local.main, &remote, &from, &full, &lent) {
+            Ok(()) if local::tip(&local.main, &full).is_some() => Ok(full),
+            // Without a repository the branch can be at any remote that was fetched before.
+            _ if repo.is_none() => local::remote_branch(&local.main, branch)
+                .ok_or_else(|| format!("There is no branch {branch} here or at {remote}.")),
+            Ok(()) => Err(format!("There is no branch {branch} at {remote}.")),
+            Err(why) => Err(format!("{branch} was not fetched from {remote}: {why}")),
+        }
     }
 
     fn bind_item(
@@ -278,6 +333,7 @@ impl Call {
                 } else {
                     MissionWorkspace::Main
                 },
+                from_item: true,
                 ..MissionSettings::default()
             },
         });
@@ -316,6 +372,7 @@ impl Call {
             .or_else(|| local.main_branch.clone())
             .ok_or_else(|| Refusal::Missing("The base branch is not known.".into()))?;
         let mut notes = Vec::new();
+        let mut rev = base.clone();
         if let Some((remote, lent)) = self.any_remote() {
             let (from, to) = (
                 format!("refs/heads/{base}"),
@@ -324,8 +381,12 @@ impl Call {
             if let Err(why) = local::fetch(&local.main, &remote, &from, &to, &lent) {
                 notes.push(Note::failed(format!("{base} was not fetched: {why}")));
             }
+            // The base of this remote and of no other. In a checkout of a fork, `origin` has an
+            // older one.
+            if local::tip(&local.main, &to).is_some() {
+                rev = to;
+            }
         }
-        let rev = local::remote_branch(&local.main, &base).unwrap_or_else(|| base.clone());
         let path = std::path::Path::new(&record.path);
         let (before, target) = (local::tip(path, "HEAD"), local::tip(path, &rev));
         if target.is_none() {
@@ -369,7 +430,7 @@ impl Call {
         plan: FinishPlan,
     ) -> Result<(), Refusal> {
         let side = self.side_of(at.provider)?;
-        let mut item = side.open(&at.item)?;
+        let (mut item, confirmed) = side.open_to_write(&at.item)?;
         let local = self.local(&[at.provider]);
         let activity = local.activity(&side.binding, &item);
         let mut notes = Vec::new();
@@ -377,6 +438,15 @@ impl Call {
             && let Some(task) = activity.task
         {
             self.close_task(task, activity.way, &mut notes);
+            // The steps close their children before they leave the board. The writes after this
+            // are for the item as it is then.
+            if activity.way == Some(Way::LocalSteps) {
+                self.steps(task);
+                self.archive_steps(task, &mut notes);
+                if let Ok(now) = side.open(&at.item) {
+                    item = now;
+                }
+            }
         }
         if plan.remove_workspace {
             self.remove_workspace(&local, &activity, &mut notes);
@@ -393,10 +463,59 @@ impl Call {
         if let Some(state) = plan.state.filter(|state| *state != item.lane.as_str()) {
             writes.push((ItemWrite::State(state), "Changed the state.".to_string()));
         }
-        self.write_all(&side, &mut item, writes, &mut notes);
+        self.write_all(&side, &mut item, writes, confirmed, &mut notes);
         self.changed(ask, &side, &self.local(&[]), &item);
         self.done(ask, notes, None, activity.task, None);
         Ok(())
+    }
+
+    /// Move the steps of a finished mission to the archive. A step that is a copy of an item of its
+    /// own stays. The mission stays on the board too, because its plan and its documents are found
+    /// through it.
+    fn archive_steps(&self, mission: TaskId, notes: &mut Vec<Note>) {
+        if !self
+            .task(mission)
+            .is_some_and(|task| matches!(task.status, Status::Done | Status::Abandoned))
+        {
+            return;
+        }
+        let copies: Vec<TaskId> = self
+            .file()
+            .links
+            .iter()
+            .filter(|row| row.way == Way::Copy)
+            .map(|row| row.task)
+            .collect();
+        let gone: Vec<TaskId> = self
+            .work(|work| work.archive_steps(self.project, mission, &copies))
+            .iter()
+            .filter_map(|message| match message {
+                Message::TaskDeleted { task_id, .. } => Some(*task_id),
+                _ => None,
+            })
+            .collect();
+        if !gone.is_empty() {
+            self.edit(|file| file.links.retain(|row| !gone.contains(&row.task)));
+            notes.push(Note::ok(format!("Archived {} steps.", gone.len())));
+        }
+    }
+
+    /// What a mission did, for the comment that **Finish** offers. `None` when no step is done.
+    pub fn summary(&self, mission: TaskId, pull: Option<&PullRow>) -> Option<String> {
+        let (_, tasks) = self.shared.work.lock().tasks(self.project);
+        let done: Vec<String> = tasks
+            .iter()
+            .filter(|task| task.parent == Some(mission) && task.status == Status::Done)
+            .map(|task| format!("- {}", task.title.trim()))
+            .collect();
+        if done.is_empty() {
+            return None;
+        }
+        let mut text = format!("Done:\n\n{}", done.join("\n"));
+        if let Some(pull) = pull {
+            text.push_str(&format!("\n\nPull request: {}", pull.url));
+        }
+        Some(text)
     }
 
     /// Stop the agents of a mission and mark it done. A copy is a task, so it moves to done.
@@ -408,7 +527,7 @@ impl Call {
             notes.push(Note::ok("The task is done already."));
             return;
         }
-        if way == Some(Way::Copy) {
+        if way != Some(Way::LocalSteps) {
             self.work(|work| work.move_task(self.project, task, Status::Done, None));
             notes.push(Note::ok("Marked the task done."));
             return;
@@ -558,7 +677,7 @@ impl Call {
         state: Option<String>,
     ) -> Result<(), Refusal> {
         let side = self.side_of(at.provider)?;
-        let mut item = side.open(&at.item)?;
+        let (mut item, confirmed) = side.open_to_write(&at.item)?;
         let local = self.local(&[at.provider]);
         rights::enforce(&local.open_pull, true)?;
         let activity = local.activity(&side.binding, &item);
@@ -623,7 +742,7 @@ impl Call {
             .map(|state| (ItemWrite::State(state), "Changed the state.".to_string()))
             .into_iter()
             .collect();
-        self.write_all(&side, &mut item, writes, &mut notes);
+        self.write_all(&side, &mut item, writes, confirmed, &mut notes);
         self.changed(ask, &side, &self.local(&[forge.binding.id]), &item);
         self.done(ask, notes, activity.workspace, activity.task, Some(pull));
         Ok(())

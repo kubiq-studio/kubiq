@@ -1603,6 +1603,7 @@ impl Coordinator {
         });
         // The same registry and the same gate, answering the §3.6 family M7 drew a page against
         // (`D188`, `G364`). Every arm that touches a network runs on a thread of its own.
+        let tasksrc_line = crate::tasksrc::line::Line::start();
         let tasksrc_service = crate::tasksrc::service::TaskSrc::new(
             tasksrc_registry.clone(),
             settings.clone(),
@@ -1610,6 +1611,7 @@ impl Coordinator {
             crate::store::project_dir::ProjectDirs::new(root.path.clone()),
             work.clone(),
             tasksrc_gate.clone(),
+            tasksrc_line.clone(),
         );
         let provider_asks = flume::unbounded();
         let project_providers = crate::tasksrc::projects::Projects::new(
@@ -1619,6 +1621,7 @@ impl Coordinator {
             crate::store::project_dir::ProjectDirs::new(root.path.clone()),
             work.clone(),
             tasksrc_gate,
+            tasksrc_line,
             provider_asks.0.clone(),
             workspace_asks.0.clone(),
             host.voice(),
@@ -8906,6 +8909,22 @@ impl Coordinator {
         };
         let effects = self.missions.lock().run(project_id, mission, &ctx);
         self.apply_effects(None, effects);
+        self.steps_changed(project_id, mission);
+    }
+
+    /// The steps of a mission can be child items at a project provider.
+    fn steps_changed(&self, project_id: ProjectId, mission: kubiq_proto::ids::TaskId) {
+        let voice = kubiq_proto::bus::HOST_VOICE;
+        let (asker, everyone) = self.sinks(voice);
+        self.project_providers.mission_changed(
+            project_id,
+            mission,
+            crate::tasksrc::projects::Sinks {
+                client: voice,
+                asker,
+                everyone,
+            },
+        );
     }
 
     /// The same, for a conversation that has just left the pump map: every mission the agent
@@ -8961,6 +8980,9 @@ impl Coordinator {
         };
         let effects = change(&mut self.missions.lock(), &ctx);
         self.apply_effects(Some(client), effects);
+        if let Some(mission) = mission {
+            self.steps_changed(project_id, mission);
+        }
     }
 
     /// A batch of armed dialogs is complete (`G362`): prompt the agent with what was said.
@@ -10723,14 +10745,17 @@ impl Coordinator {
                     let mut effects = self.missions.lock().create(project, *mission, None, &ctx);
                     if !plan {
                         // The complaint about the planner that nobody wanted.
-                        effects
-                            .replies
-                            .retain(|reply| !matches!(reply.message(), Message::MissionError { .. }));
+                        effects.replies.retain(|reply| {
+                            !matches!(reply.message(), Message::MissionError { .. })
+                        });
                     }
-                    let made = effects.replies.iter().find_map(|reply| match reply.message() {
-                        Message::TaskCreated { task, .. } => Some(task.id),
-                        _ => None,
-                    });
+                    let made = effects
+                        .replies
+                        .iter()
+                        .find_map(|reply| match reply.message() {
+                            Message::TaskCreated { task, .. } => Some(task.id),
+                            _ => None,
+                        });
                     // Before the launches go out: a launch that needs the mission's workspace
                     // finds this one and makes no other.
                     if let (Some(mission), Some(workspace)) = (made, workspace)
@@ -10808,9 +10833,7 @@ impl Coordinator {
             .record(owner)
             .and_then(|record| record.workspace(workspace))
             .cloned()
-            .ok_or_else(|| {
-                kubiq_proto::workspace::WorkspaceRefusal::NoSuchWorkspace.to_string()
-            })?;
+            .ok_or_else(|| kubiq_proto::workspace::WorkspaceRefusal::NoSuchWorkspace.to_string())?;
         let before = record.clone();
         change(&mut record);
         if record == before {

@@ -1,15 +1,16 @@
 //! The project providers of a project: the host's half of
 //! [`Message::Providers`](kubiq_proto::messages::Message::Providers).
 //!
-//! A question that a file answers is answered on the coordinator's thread. Everything that can
-//! reach a network runs on a thread of its own, and a list has one thread for each container, so a
+//! The settings are read and changed on the [`Line`], in the order of the user, because a pass can
+//! hold the file while a provider answers. Everything that can reach a network runs on a thread of
+//! its own, and a list has one thread for each container, so a
 //! slow provider holds nobody else.
 //!
 //! | Module | Holds |
 //! |---|---|
 //! | [`memory`] | what can be asked again: the last lists, who the user is, what was refused |
 //! | [`local`] | the branches, the workspaces and the links: what an activity is derived from |
-//! | [`rights`] | what this user can do to one thing |
+//! | [`steps`] | the steps of a mission as child items |
 //! | [`view`] | an item as the interface draws it, and a write to it |
 //! | [`verbs`] | **Work on this** and the other verbs |
 //! | [`copies`] | copies of an item, and the mark of a changed one |
@@ -27,7 +28,7 @@ pub mod drafts;
 pub mod local;
 pub mod memory;
 pub mod pulls;
-pub mod rights;
+pub mod steps;
 pub mod verbs;
 pub mod view;
 
@@ -48,9 +49,10 @@ use kubiq_proto::providers::{
 };
 use kubiq_proto::tasksrc::Binding;
 
+use super::line::{Line, Turn};
 use super::service::hold;
 use super::store::{self, TasksrcFile};
-use super::{Identity, ItemPage, Registry, TaskProvider, refusal};
+use super::{Identity, ItemPage, Registry, TaskProvider, refusal, rights};
 use crate::connectors::store::Store;
 use crate::mcp::WorkspaceAsk;
 use crate::settings::Settings;
@@ -67,9 +69,11 @@ pub struct Shared {
     pub dirs: ProjectDirs,
     pub work: crate::work::Handle,
     /// Held across every read-modify-write of a `tasksrc.toml`, with the sync worker and the older
-    /// family. Never across a network call.
+    /// family. A pass holds it while it pushes, so nothing on the coordinator's thread takes it.
     pub gate: Arc<Mutex<()>>,
-    /// The same, for the review drafts.
+    /// The changes of the settings, in the order of the user.
+    line: Line,
+    /// The same as `gate`, for the review drafts.
     reviews: Mutex<()>,
     memory: Memory,
     asks: flume::Sender<asks::Ask>,
@@ -98,6 +102,7 @@ impl Projects {
         dirs: ProjectDirs,
         work: crate::work::Handle,
         gate: Arc<Mutex<()>>,
+        line: Line,
         asks: flume::Sender<asks::Ask>,
         workspaces: flume::Sender<WorkspaceAsk>,
         wake: Voice,
@@ -109,6 +114,7 @@ impl Projects {
             dirs,
             work,
             gate,
+            line,
             reviews: Mutex::default(),
             memory: Memory::default(),
             asks,
@@ -122,6 +128,7 @@ impl Projects {
         Call {
             path: data.tasksrc(),
             reviews: data.local().join(drafts::REVIEWS_FILE),
+            turn: self.0.line.turn(),
             shared: self.0.clone(),
             project,
             sinks,
@@ -134,19 +141,20 @@ impl Projects {
         use ProvidersRequest as Ask;
         let call = self.call(project, sinks);
         match request {
-            Ask::Get => {
+            // On the line too, so it never answers with what a change before it replaces.
+            Ask::Get => self.0.line.push(move || {
                 call.tell(call.config());
                 for row in &call.file().links {
                     call.sinks.asker.send(call.link_message(row.clone()));
                 }
-            }
-            Ask::Save { provider } => call.save(*provider),
-            Ask::Remove { provider } => call.remove(provider),
-            Ask::SetWork { work } => {
+            }),
+            Ask::Save { provider } => self.0.line.push(move || call.save(*provider)),
+            Ask::Remove { provider } => self.0.line.push(move || call.remove(provider)),
+            Ask::SetWork { work } => self.0.line.push(move || {
                 if call.edit(|file| file.work = work).is_some() {
                     call.tell_all(call.config());
                 }
-            }
+            }),
             Ask::Containers {
                 ask,
                 provider,
@@ -181,7 +189,9 @@ impl Projects {
                 providers,
                 query,
                 after,
-            } => call.items(ask, &providers, *query, after),
+            } => spawn("providers-items", move || {
+                call.items(ask, &providers, *query, after)
+            }),
             Ask::Find { ask, text } => call.asked(ask, None, move |call| call.find(ask, &text)),
             Ask::Item { ask, item } => call.asked(ask, Some(item.provider), move |call| {
                 let side = call.side_of(item.provider)?;
@@ -217,10 +227,21 @@ impl Projects {
                 call.changed(ask, &side, &local, &after);
                 Ok(())
             }),
-            Ask::Create { ask, provider, new } => call.asked(ask, Some(provider), move |call| {
+            Ask::Create {
+                ask,
+                provider,
+                new,
+                confirmed,
+            } => call.asked(ask, Some(provider), move |call| {
                 let side = call.side_of(provider)?;
-                let made = side.make(*new)?;
-                call.changed(ask, &side, &call.local(&[]), &made);
+                let local = call.local(&[]);
+                let below = new.parent.is_some();
+                let made = side.make(&local, *new, confirmed)?;
+                call.changed(ask, &side, &local, &made);
+                if below && made.parent.is_none() {
+                    let note = "It is made, and it was not added to its parent.";
+                    call.done(ask, vec![Note::failed(note)], None, None, None);
+                }
                 Ok(())
             }),
             Ask::WorkOn { ask, item, plan } => {
@@ -265,7 +286,9 @@ impl Projects {
             } => call.asked(ask, Some(provider), move |call| {
                 call.publish_task(ask, task, provider)
             }),
-            Ask::Pulls { ask, providers } => call.pulls(ask, &providers),
+            Ask::Pulls { ask, providers } => {
+                spawn("providers-pulls", move || call.pulls(ask, &providers))
+            }
             Ask::Pull { ask, pull } => {
                 call.asked(ask, Some(pull.provider), move |call| call.pull(ask, &pull))
             }
@@ -273,9 +296,10 @@ impl Projects {
                 ask,
                 pull,
                 write,
+                head,
                 confirmed,
             } => call.asked(ask, Some(pull.provider), move |call| {
-                call.pull_write(ask, &pull, &write, confirmed)
+                call.pull_write(ask, &pull, &write, &head, confirmed)
             }),
             Ask::CheckOut { ask, pull } => call.asked(ask, Some(pull.provider), move |call| {
                 call.check_out(ask, &pull)
@@ -285,9 +309,11 @@ impl Projects {
                 call.tell(ProvidersEvent::Draft { pull, draft });
             }
             Ask::EditDraft { pull, edit } => call.edit_draft(&pull, edit),
-            Ask::PublishDraft { ask, pull } => call.asked(ask, Some(pull.provider), move |call| {
-                call.publish_draft(ask, &pull)
-            }),
+            Ask::PublishDraft { ask, pull, head } => {
+                call.asked(ask, Some(pull.provider), move |call| {
+                    call.publish_draft(ask, &pull, &head)
+                })
+            }
         }
     }
 
@@ -348,6 +374,8 @@ pub struct Call {
     path: PathBuf,
     reviews: PathBuf,
     sinks: Sinks,
+    /// The changes of the settings that came before this question.
+    turn: Turn,
     /// The project's own folder, asked of the coordinator once.
     main: OnceLock<PathBuf>,
 }
@@ -394,7 +422,7 @@ impl Call {
         self.tell(ProvidersEvent::Refused { ask, provider, why });
     }
 
-    /// Run one question on a thread. A refusal answers it.
+    /// Run one question on a thread, after the changes that came before it. A refusal answers it.
     fn asked(
         self,
         ask: TaskSrcQueryId,
@@ -402,6 +430,7 @@ impl Call {
         run: impl FnOnce(&Call) -> Result<(), Refusal> + Send + 'static,
     ) {
         spawn("providers-ask", move || {
+            self.turn.wait();
             if let Err(why) = run(&self) {
                 self.refuse(ask, provider, why);
             }
@@ -416,7 +445,7 @@ impl Call {
         run: impl FnOnce(&Call, ItemRef) -> Result<(), Refusal> + Send + 'static,
     ) {
         self.asked(ask, Some(item.provider), move |call| {
-            let _busy = call.busy(format!("item {} {}", item.provider, item.item));
+            let _busy = call.busy(item_name(&item));
             run(call, item)
         });
     }
@@ -545,7 +574,9 @@ impl Call {
                 Message::WorkError { error, .. } => {
                     tracing::warn!("a project provider changed a task: {error}");
                 }
-                Message::TaskCreated { .. } | Message::TaskChanged { .. } => {
+                Message::TaskCreated { .. }
+                | Message::TaskChanged { .. }
+                | Message::TaskDeleted { .. } => {
                     self.sinks.everyone.send(message.clone());
                     said.push(message);
                 }
@@ -703,6 +734,7 @@ impl Call {
         query: ItemQuery,
         after: BTreeMap<BindingId, String>,
     ) {
+        self.turn.wait();
         let bindings = self.file().bindings;
         for id in wanted {
             if !bindings.iter().any(|held| held.id == *id && held.tracks()) {
@@ -993,7 +1025,7 @@ impl Side<'_> {
             at.provider.page(&at.who, &at.binding, &asked, after)
         })?;
         for item in &mut page.items {
-            view::mark_me(item, &me);
+            rights::mark_me(item, &me);
         }
         Ok(page)
     }
@@ -1007,6 +1039,11 @@ impl Side<'_> {
         let forge = self.provider.forge().ok_or(Refusal::Absent)?;
         self.run(action, |at| ask(at, forge))
     }
+}
+
+/// What a verb on an item holds.
+fn item_name(item: &ItemRef) -> String {
+    format!("item {} {}", item.provider, item.item)
 }
 
 /// The tasks of a project, by id.

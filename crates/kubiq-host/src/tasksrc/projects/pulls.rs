@@ -8,9 +8,10 @@ use kubiq_proto::providers::{
 use kubiq_proto::workspace::{BranchSpec, NewWorkspace};
 
 use super::local::{self, plain};
-use super::{Call, Side, rights, spawn};
+use super::{Call, Side, spawn};
 use crate::mcp::WorkspaceAsk;
 use crate::repos::lend::Lent;
+use crate::tasksrc::rights;
 
 /// A repository of a provider, as a remote of this project.
 pub struct Remote {
@@ -22,6 +23,7 @@ pub struct Remote {
 impl Call {
     /// One thread for each provider, so a slow one holds nobody else.
     pub fn pulls(&self, ask: TaskSrcQueryId, wanted: &[BindingId]) {
+        self.turn.wait();
         let bindings = self.file().bindings;
         for id in wanted {
             if !bindings.iter().any(|held| held.id == *id && held.forges()) {
@@ -69,12 +71,24 @@ impl Call {
         ask: TaskSrcQueryId,
         at: &PullRef,
         write: &PullWrite,
+        head: &str,
         confirmed: bool,
     ) -> Result<(), Refusal> {
         let _busy = self.busy(busy_name(at));
         let side = self.side_of(at.provider)?;
-        let seen = side.seen_pull(at)?;
         let action = write.action();
+        // These are for the commits that the user looked at, and not for the ones that came since.
+        let bound = matches!(
+            write,
+            PullWrite::Vote(_) | PullWrite::Merge { .. } | PullWrite::AutoMerge { on: true, .. }
+        );
+        let seen = if bound {
+            let now = side.read_pull(at)?;
+            same_head(&now, head)?;
+            now
+        } else {
+            side.seen_pull(at)?
+        };
         let rights = rights::of_pull(&side.provider.traits(), &side.denied(), &seen);
         rights::enforce(rights.of(action), confirmed)?;
         possible(&side, &seen, write)?;
@@ -83,7 +97,7 @@ impl Call {
         let learns =
             (!matches!(action, Action::Merge | Action::AutoMerge | Action::Vote)).then_some(action);
         side.forge(learns, |held, forge| {
-            forge.write(&held.who, &held.binding, at, write)
+            forge.write(&held.who, &held.binding, at, head, write)
         })?;
         // The change is made. A read that fails after it is not a failure of the change.
         let after = side.read_pull(at).unwrap_or_else(|why| {
@@ -164,11 +178,14 @@ impl Call {
         .map_err(|error| Refusal::Other(format!("The branch was not fetched: {error}")))?;
         let head = local::tip(&main, &fetched)
             .ok_or_else(|| Refusal::Other("The fetched branch has no commit.".into()))?;
-        // The branch keeps its own name when nothing else of the user's has that name.
+        // The branch keeps its own name when nothing else of the user's has that name. The name of
+        // a branch of a fork says nothing here.
         let source = plain(&detail.row.source).to_string();
-        let branch = match local::place_branch(&main, &source, &head, false) {
-            Ok(()) => source,
-            Err(_) => {
+        let own =
+            !local::is_fork(&source) && local::place_branch(&main, &source, &head, false).is_ok();
+        let branch = match own {
+            true => source,
+            false => {
                 let own = format!("pull/{}", at.number);
                 local::place_branch(&main, &own, &head, true).map_err(Refusal::Other)?;
                 own
@@ -212,6 +229,17 @@ impl Call {
         })?;
         Ok((record.id, true))
     }
+}
+
+/// Refuse what is for the commit `head` when the pull request has another one now.
+pub fn same_head(detail: &PullDetail, head: &str) -> Result<(), Refusal> {
+    if head.is_empty() || detail.head != head {
+        return Err(Refusal::Conflict(
+            "The pull request has other commits than the ones you looked at. Read it again first."
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 pub fn busy_name(at: &PullRef) -> String {

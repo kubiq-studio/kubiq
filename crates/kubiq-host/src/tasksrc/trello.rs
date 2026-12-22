@@ -40,7 +40,7 @@ use kubiq_proto::tasksrc::{
 use serde_json::Value;
 
 use super::wire::{Call, Net, USER_AGENT, Wire, encode};
-use super::{Binding, Identity, ItemPage, TaskProvider, category_of_name, matches};
+use super::{Binding, Identity, ItemPage, TaskProvider, category_of_name, matches, unread};
 
 /// The provider's stable key, which is what a binding names.
 pub const ID: &str = "trello";
@@ -223,7 +223,7 @@ impl Trello {
             // Trello answers 401 for a board that this member can only read, too. To sign in
             // again does not help there.
             Refusal::Auth(note) if note.contains("permission requested") => Refusal::Denied(note),
-            Refusal::Denied(note) if note.starts_with("invalid id") => Refusal::Missing(note),
+            Refusal::Other(note) if note.starts_with("invalid id") => Refusal::Missing(note),
             refused => refused,
         })
     }
@@ -484,17 +484,23 @@ fn has_any_id(card: &Value, id_key: &str, wanted: &[String], object_key: &str) -
 /// A member id the facet does not name is dropped rather than carried: the id means nothing to a
 /// reader, and a task's `assigned_to` is what a person is called.
 pub fn name_assignees(item: &mut RemoteItem, card: &Value, members: &[FacetValue]) {
-    item.assignees = card
+    let held: Vec<&FacetValue> = card
         .get("idMembers")
         .and_then(Value::as_array)
-        .map(|ids| {
-            ids.iter()
-                .filter_map(Value::as_str)
-                .filter_map(|id| members.iter().find(|member| member.id == id))
-                .map(|member| member.label.clone())
-                .collect()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter_map(|id| members.iter().find(|member| member.id == id))
+        .collect();
+    item.assignees = held.iter().map(|member| member.label.clone()).collect();
+    item.facts.people = held
+        .iter()
+        .map(|member| Person {
+            id: member.id.clone(),
+            name: member.label.clone(),
+            me: false,
         })
-        .unwrap_or_default();
+        .collect();
 }
 
 /// A card's comments, out of `GET /1/cards/{id}/actions?filter=commentCard`.
@@ -764,9 +770,11 @@ impl TaskProvider for Trello {
         // the honest shape until a board with hundreds of links exists to measure.
         let mut items = Vec::with_capacity(ids.len());
         for id in ids {
-            let body = self.get(who, &card_path(id))?;
-            if let Some(item) = parse_card(&body) {
-                items.push(item);
+            match self.get(who, &card_path(id)) {
+                Ok(body) => items.extend(parse_card(&body)),
+                // A card that is gone is not in the answer, which is how a link learns it.
+                Err(Refusal::Missing(_)) => {}
+                Err(refused) => return Err(refused.into()),
             }
         }
         Ok(items)
@@ -1044,11 +1052,12 @@ impl TaskProvider for Trello {
             ItemWrite::Body(text) => put("desc", text)?,
             ItemWrite::Assign(people) => put("idMembers", &people.join(","))?,
             ItemWrite::AssignMe => {
+                self.unchanged(who, id, expect)?;
                 let me = self.whoami(who)?.id;
                 let path = format!("{}/idMembers", card_path(id));
                 match self.request(who, "POST", &path, &[("value", &me)]) {
                     // It was mine already.
-                    Err(Refusal::Denied(note)) if note.contains("already on the card") => {}
+                    Err(Refusal::Other(note)) if note.contains("already on the card") => {}
                     done => drop(done?),
                 }
             }
@@ -1058,7 +1067,7 @@ impl TaskProvider for Trello {
                 let known = |name: &&String| board.iter().any(|label| label.label == **name);
                 if let Some(name) = names.iter().find(|name| !known(name)) {
                     let note = format!("The board has no label {name}.");
-                    return Err(Refusal::Denied(note).into());
+                    return Err(Refusal::Other(note).into());
                 }
                 let mut ids = label_ids(names, &board);
                 // A label with no name is a colour. The item does not show it, so it stays.
@@ -1103,7 +1112,7 @@ impl TaskProvider for Trello {
                 return Err(Refusal::Absent.into());
             }
         }
-        self.open(who, binding, id)
+        self.open(who, binding, id).map_err(unread)
     }
 
     /// Make a card in the first list whose cards are not started.
@@ -1111,8 +1120,14 @@ impl TaskProvider for Trello {
         if new.parent.is_some() {
             return Err(Refusal::Absent.into());
         }
-        let list = first_open(&self.lanes(who, binding)?, &binding.setup)
+        let lists = self.lanes(who, binding)?;
+        let list = first_open(&lists, &binding.setup)
             .ok_or_else(|| Refusal::Other("The board has no list for a new card.".into()))?;
+        let name = lists
+            .iter()
+            .find(|one| one.id == list)
+            .map(|one| one.name.clone())
+            .unwrap_or_default();
         let mut fields = vec![
             ("idList", list.to_string()),
             ("name", new.title.clone()),
@@ -1123,8 +1138,9 @@ impl TaskProvider for Trello {
         }
         let fields: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let made = self.request(who, "POST", "/1/cards", &fields)?;
-        let id = text(&made, "id").context("Trello answered a card with no id")?;
-        self.open(who, binding, &RemoteItemId::new(id))
+        let made = neutral(&made, name, who).context("Trello answered a card with no id")?;
+        // The card exists now, so a read that fails does not fail the call.
+        Ok(self.open(who, binding, &made.id).unwrap_or(made))
     }
 }
 

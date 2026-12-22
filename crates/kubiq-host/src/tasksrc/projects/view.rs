@@ -5,25 +5,19 @@ use std::time::Instant;
 
 use kubiq_proto::ids::{BindingId, TaskSrcQueryId};
 use kubiq_proto::providers::{
-    Action, Category, Depth, Description, ItemQuery, ItemRef, ItemView, ItemWrite, NewItem, Person,
-    ProvidersEvent, PullState, Refusal, Right, Role, StateOption, StateView, States, Traits,
+    Action, Category, Depth, Description, ItemLink, ItemQuery, ItemRef, ItemShort, ItemView,
+    ItemWrite, NewItem, Person, ProvidersEvent, PullState, Refusal, Right, Role, StateOption,
+    StateView, States, Traits, Way,
 };
-use kubiq_proto::tasksrc::{RemoteItem, RemoteItemId};
+use kubiq_proto::tasksrc::{RemoteComment, RemoteItem, RemoteItemId};
 
 use super::local::{self, Local, Open};
 use super::memory::{OpenPulls, PULLS_FOR};
-use super::{Call, Side, asks, rights};
+use super::{Call, Side, asks};
 use crate::git::worktree::head_branch;
 use crate::mcp::WorkspaceAsk;
-use crate::tasksrc::fill_standard;
-
-/// Mark the user on everybody an item names.
-pub fn mark_me(item: &mut RemoteItem, me: &Person) {
-    let facts = &mut item.facts;
-    for person in facts.people.iter_mut().chain(&mut facts.author) {
-        person.me |= !me.id.is_empty() && person.id == me.id;
-    }
-}
+use crate::tasksrc::rights::{self, mark_me};
+use crate::tasksrc::{Unread, fill_standard};
 
 /// The query that a provider is asked.
 ///
@@ -60,6 +54,23 @@ impl Side<'_> {
         mark_me(&mut item, &me);
         self.saw(&item);
         Ok(item)
+    }
+
+    /// One item for a verb that writes to it, read now, and whether the answer that the user gave
+    /// in the dialog still holds. It does not when the item belongs to somebody else since the
+    /// user saw it.
+    pub fn open_to_write(&self, id: &RemoteItemId) -> Result<(RemoteItem, bool), Refusal> {
+        let before = self
+            .call
+            .shared
+            .memory
+            .lock()
+            .seen
+            .get(&self.at(id))
+            .map(rights::others);
+        let item = self.open(id)?;
+        let confirmed = before.is_some_and(|before| before == rights::others(&item));
+        Ok((item, confirmed))
     }
 
     /// The item as the user saw it last. What a write expects.
@@ -175,6 +186,11 @@ impl Side<'_> {
     /// An item that was opened: also the states it can go to now.
     pub fn full_view(&self, local: &Local, item: &RemoteItem) -> ItemView {
         let mut view = self.view(local, item);
+        if view.activity.way == Some(Way::LocalSteps)
+            && let Some(mission) = view.activity.task
+        {
+            view.activity.summary = self.call.summary(mission, view.activity.pull.as_ref());
+        }
         if self.provider.traits().states == States::Workflow
             && item.facts.depth == Depth::Full
             && let Ok(Some(ids)) =
@@ -206,19 +222,130 @@ impl Side<'_> {
         {
             return Err(Refusal::Denied("This field cannot be changed here.".into()));
         }
+        if let ItemWrite::Step { step, .. } = write
+            && step.check.is_none()
+        {
+            self.step_right(local, step, confirmed)?;
+        }
         // A step is an item of its own, or a tick. A refusal about it says nothing about others.
         let learns = (action != Action::Step).then_some(action);
         let me = self.me()?;
-        let mut after = self.run(learns, |at| {
-            at.provider
+        let read = self.run(learns, |at| {
+            match at
+                .provider
                 .write(&at.who, &at.binding, &seen.id, write, &seen.revision)
+            {
+                Err(error) if error.is::<Unread>() => {
+                    tracing::warn!("{error}");
+                    Ok(None)
+                }
+                answer => answer.map(Some),
+            }
         })?;
+        // The change is made. Without a read after it, the answer is the last known item with the
+        // change in it. Its revision is the old one, so a next write asks for a fresh read.
+        let mut after = read.unwrap_or_else(|| self.applied(seen, write, &me));
         mark_me(&mut after, &me);
         self.saw(&after);
         Ok(after)
     }
 
-    pub fn make(&self, new: NewItem) -> Result<RemoteItem, Refusal> {
+    /// The right to change a step that is an item: the step can belong to another person than its
+    /// parent.
+    fn step_right(&self, local: &Local, step: &ItemShort, confirmed: bool) -> Result<(), Refusal> {
+        let me = self.me()?;
+        let ids = std::slice::from_ref(&step.id);
+        let mut item = self
+            .run(None, |at| at.provider.fetch(&at.who, &at.binding, ids))?
+            .into_iter()
+            .find(|held| held.id == step.id)
+            .ok_or_else(|| Refusal::Missing("The step is not there any more.".into()))?;
+        mark_me(&mut item, &me);
+        rights::enforce(self.rights(local, &item).of(Action::State), confirmed)
+    }
+
+    /// An item with a change in it that the provider made and did not show.
+    fn applied(&self, seen: &RemoteItem, write: &ItemWrite, me: &Person) -> RemoteItem {
+        let mut item = seen.clone();
+        let facts = &mut item.facts;
+        let described = self.described();
+        match write {
+            ItemWrite::State(id) => {
+                item.lane = kubiq_proto::tasksrc::RemoteLaneId::new(id.clone());
+                if let Some(state) =
+                    described.and_then(|held| held.states.iter().find(|one| one.id == *id))
+                {
+                    facts.state = state.name.clone();
+                    facts.category = state.category;
+                }
+            }
+            ItemWrite::Assign(ids) => {
+                let known = |id: &String| {
+                    let held = facts.people.iter();
+                    held.chain(described.into_iter().flat_map(|held| &held.people))
+                        .find(|one| one.id == *id)
+                        .cloned()
+                        .unwrap_or_else(|| Person {
+                            id: id.clone(),
+                            name: id.clone(),
+                            me: false,
+                        })
+                };
+                facts.people = ids.iter().map(known).collect();
+            }
+            ItemWrite::AssignMe => {
+                if !facts.people.iter().any(|one| one.id == me.id) {
+                    facts.people.push(me.clone());
+                }
+            }
+            ItemWrite::Title(title) => item.title = title.clone(),
+            ItemWrite::Body(body) => item.body = body.clone(),
+            ItemWrite::Labels(labels) => item.labels = labels.clone(),
+            ItemWrite::Field { key, value } => {
+                facts.fields.insert(key.clone(), value.clone());
+            }
+            ItemWrite::Comment(text) => item.comments.push(RemoteComment {
+                id: RemoteItemId::new(""),
+                author: me.name.clone(),
+                text: text.clone(),
+                created_at: chrono::Utc::now(),
+            }),
+            ItemWrite::Step { step, done } => {
+                for held in facts
+                    .steps
+                    .iter_mut()
+                    .filter(|held| held.id == step.id && held.check == step.check)
+                {
+                    held.category = if *done {
+                        Category::Done
+                    } else {
+                        Category::Proposed
+                    };
+                }
+            }
+            // The provider gave it an id that nobody read.
+            ItemWrite::CreateStep { .. } => facts.steps_total += 1,
+            ItemWrite::LinkPull { repo, number } => facts.links.push(ItemLink::Pull {
+                repo: repo.clone(),
+                number: *number,
+            }),
+        }
+        item.assignees = item
+            .facts
+            .people
+            .iter()
+            .map(|one| one.name.clone())
+            .collect();
+        item
+    }
+
+    /// Make an item. `confirmed` is for a step below an item of another person.
+    pub fn make(
+        &self,
+        local: &Local,
+        new: NewItem,
+        confirmed: bool,
+    ) -> Result<RemoteItem, Refusal> {
         if new.title.trim().is_empty() {
             return Err(Refusal::Other("A new item needs a title.".into()));
         }
@@ -232,6 +359,10 @@ impl Side<'_> {
         }
         if let Some(why) = self.denied().get(&action) {
             return Err(Refusal::Denied(why.clone()));
+        }
+        if let Some(parent) = &new.parent {
+            let parent = self.open(parent)?;
+            rights::enforce(self.rights(local, &parent).of(action), confirmed)?;
         }
         let me = self.me()?;
         let mut made = self.run(Some(action), |at| {
@@ -338,14 +469,18 @@ impl Call {
         let (branches, remote_branches) = local::branches(&main);
         let file = self.file();
         let mut pulls = Vec::new();
+        let mut repos = std::collections::HashSet::new();
         let mut open_pull = Right::Absent;
         for binding in file.bindings.iter().filter(|held| held.forges()) {
             let Ok(side) = self.side(binding) else {
                 continue;
             };
             let traits = side.provider.traits();
+            let here = side.here();
+            let none = here.is_empty();
+            repos.extend(here);
             if traits.actions.contains(&Action::OpenPull) && open_pull != Right::Allowed {
-                open_pull = if side.here().is_empty() {
+                open_pull = if none {
                     Right::Denied(
                         "This project is not a checkout of a repository that opens pull requests."
                             .into(),
@@ -386,6 +521,7 @@ impl Call {
             file,
             tasks: super::ids(&self.shared.work, self.project),
             pulls,
+            repos,
             open_pull,
         }
     }

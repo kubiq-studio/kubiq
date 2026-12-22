@@ -53,22 +53,35 @@ pub use kubiq_proto::tasksrc::{
     POLL_FLOOR, SyncScope, SyncState, TaskLink,
 };
 
+/// Pull requests: the second half that a provider can have.
+pub mod forge;
+#[cfg(feature = "listener")]
+pub mod github;
+/// The order of the user's changes, off the coordinator's thread.
+#[cfg(all(feature = "harness", feature = "listener"))]
+pub mod line;
 /// The conflict table and the local side's hashes. Pure — no board, no thread, no network — so
 /// the rule can be read and tested on its own, which is the only form a rule of this shape is
 /// checkable in. Gated with [`sync`] because it hashes a [`crate::work`] task record, which is
 /// what `harness` supplies; nothing in it makes a request.
 #[cfg(all(feature = "harness", feature = "listener"))]
 pub mod outbound;
-/// The host's arms for the §3.6 wire family (`D188`) — what M7 drew a page against. Behind the
-/// same two features as [`sync`], because every arm either runs a pass or resolves an identity.
-#[cfg(all(feature = "harness", feature = "listener"))]
-pub mod service;
-/// Pull requests: the second half that a provider can have.
-pub mod forge;
 /// The host's arms for the project providers. It needs git as well, because a verb makes a branch
 /// and a workspace.
 #[cfg(all(feature = "harness", feature = "listener", feature = "git"))]
 pub mod projects;
+/// What this user can do to one item. A verb and a pass ask the same one.
+#[cfg(all(feature = "harness", feature = "listener"))]
+pub mod rights;
+/// The contract test of every provider, and the script that answers its requests. Not behind
+/// `cfg(test)`, because an edition that has its own providers runs it too.
+#[cfg(feature = "listener")]
+#[doc(hidden)]
+pub mod scenario;
+/// The host's arms for the §3.6 wire family (`D188`) — what M7 drew a page against. Behind the
+/// same two features as [`sync`], because every arm either runs a pass or resolves an identity.
+#[cfg(all(feature = "harness", feature = "listener"))]
+pub mod service;
 pub mod store;
 /// The pass needs both halves of what a lean build may leave out: [`crate::work`] to write a task
 /// (`harness`) and [`crate::connectors`] to resolve the identity a provider is called as
@@ -77,13 +90,6 @@ pub mod store;
 /// embedder can still hold one.
 #[cfg(all(feature = "harness", feature = "listener"))]
 pub mod sync;
-#[cfg(feature = "listener")]
-pub mod github;
-/// The contract test of every provider, and the script that answers its requests. Not behind
-/// `cfg(test)`, because an edition that has its own providers runs it too.
-#[cfg(feature = "listener")]
-#[doc(hidden)]
-pub mod scenario;
 #[cfg(feature = "listener")]
 pub mod trello;
 #[cfg(feature = "listener")]
@@ -362,7 +368,8 @@ pub trait TaskProvider: Send + Sync {
     }
 
     /// Make one change, and answer the item as it is afterwards, on [`Self::open`]'s terms.
-    /// `expect` is the revision that the person saw.
+    /// `expect` is the revision that the person saw. A change that is made never answers a plain
+    /// error: when the read after it fails, the error is [`Unread`].
     fn write(
         &self,
         who: &Identity,
@@ -390,20 +397,21 @@ pub trait TaskProvider: Send + Sync {
             },
             ItemWrite::Comment(text) => {
                 self.comment(who, binding, id, text)?;
-                return self.open(who, binding, id);
+                return self.open(who, binding, id).map_err(unread);
             }
             ItemWrite::Step { step, done } => {
                 let check = step.check.as_ref().ok_or(Refusal::Absent)?;
                 self.set_check(who, binding, id, check, *done)?;
-                return self.open(who, binding, id);
+                return self.open(who, binding, id).map_err(unread);
             }
             _ => return Err(Refusal::Absent.into()),
         };
         self.update(who, binding, id, &patch, expect)?;
-        self.open(who, binding, id)
+        self.open(who, binding, id).map_err(unread)
     }
 
-    /// Make an item. The default puts it in the first state that is not closed.
+    /// Make an item. Once it exists the answer is the item, also when a later part fails: what the
+    /// provider said when it made it is enough. The default puts it in the first state that is not closed.
     fn make(&self, who: &Identity, binding: &Binding, new: &NewItem) -> Result<RemoteItem> {
         if new.parent.is_some() {
             return Err(Refusal::Absent.into());
@@ -428,7 +436,7 @@ pub trait TaskProvider: Send + Sync {
                 ..RemoteDraft::default()
             },
         )?;
-        self.open(who, binding, &made.id)
+        Ok(self.open(who, binding, &made.id).unwrap_or(made))
     }
 
     /// The forge half, where this provider has one.
@@ -448,6 +456,28 @@ pub trait TaskProvider: Send + Sync {
             traits: self.traits(),
         }
     }
+}
+
+/// A change that the provider made, and then did not answer the item. The change must not look like
+/// one that failed, because a person makes a failed one again.
+#[derive(Debug)]
+pub struct Unread(pub Refusal);
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "The change is made. The item was not read again: {}",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for Unread {}
+
+/// The error of the read after a change that is made.
+pub fn unread(error: anyhow::Error) -> anyhow::Error {
+    Unread(refusal(&error)).into()
 }
 
 /// The refusal inside an error, or the error's own words.

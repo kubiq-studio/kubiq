@@ -31,6 +31,8 @@ pub struct Local {
     /// The open pull requests, each with its provider. `here` is false for a repository that this
     /// project is not a checkout of.
     pub pulls: Vec<Open>,
+    /// The repositories that this project is a checkout of, by the id of their provider.
+    pub repos: HashSet<String>,
     /// Whether this project can open a pull request at all.
     pub open_pull: Right,
 }
@@ -58,32 +60,18 @@ impl Local {
             held.item.as_ref() == Some(&at)
                 || task.is_some_and(|id| held.binding == Some(WorkspaceBinding::Mission(id)))
         });
-        let mut pull: Option<&PullRow> = None;
+        let linked = item.facts.links.iter().find_map(|link| match link {
+            ItemLink::Pull { repo, number } => self
+                .pulls
+                .iter()
+                .find(|one| one.row.repo == *repo && one.row.number == *number),
+            _ => None,
+        });
         let found = bound
             .and_then(|held| Some((held.branch.clone()?, Evidence::Bound)))
             .or_else(|| {
-                item.facts.links.iter().find_map(|link| match link {
-                    ItemLink::Pull { repo, number } => {
-                        let held = self
-                            .pulls
-                            .iter()
-                            .find(|one| one.row.repo == *repo && one.row.number == *number)?;
-                        pull = Some(&held.row);
-                        Some((held.row.source.clone(), Evidence::Linked))
-                    }
-                    ItemLink::Branch { name, .. } => {
-                        Some((plain(name).to_string(), Evidence::Linked))
-                    }
-                    _ => None,
-                })
-            })
-            .or_else(|| {
-                let held = self
-                    .pulls
-                    .iter()
-                    .find(|one| names(&binding.setup, plain(&one.row.source), item))?;
-                pull = Some(&held.row);
-                Some((held.row.source.clone(), Evidence::Source))
+                let (branch, _, evidence) = self.shared_branch(binding, item)?;
+                Some((branch, evidence))
             })
             .or_else(|| Some((self.file.branch_of(&at)?.to_string(), Evidence::Manual)))
             .or_else(|| {
@@ -97,6 +85,8 @@ impl Local {
             Some((branch, evidence)) => (Some(plain(&branch).to_string()), Some(evidence)),
             None => (None, None),
         };
+        // The pull request that the provider links is shown wherever its branch is.
+        let pull = linked.map(|one| &one.row);
         let workspace = bound
             .map(|held| held.id)
             .or_else(|| self.holder(branch.as_deref()?));
@@ -116,7 +106,46 @@ impl Local {
             way: link
                 .map(|row| row.way)
                 .or_else(|| workspace.map(|_| Way::Live)),
+            summary: None,
         }
+    }
+
+    /// The branch that the provider or a pull request names for an item, with the repository that
+    /// it is in. A branch of another repository or of a fork can have the name of one here, so it
+    /// is no evidence.
+    pub fn shared_branch(
+        &self,
+        binding: &Binding,
+        item: &RemoteItem,
+    ) -> Option<(String, String, Evidence)> {
+        let pulls = || {
+            self.pulls
+                .iter()
+                .filter(|one| one.here && !is_fork(&one.row.source))
+                .map(|one| &one.row)
+        };
+        let of = |row: &PullRow, evidence| {
+            Some((plain(&row.source).to_string(), row.repo.clone(), evidence))
+        };
+        item.facts
+            .links
+            .iter()
+            .find_map(|link| match link {
+                ItemLink::Pull { repo, number } => of(
+                    pulls().find(|row| row.repo == *repo && row.number == *number)?,
+                    Evidence::Linked,
+                ),
+                ItemLink::Branch { repo, name } if self.repos.contains(repo) => {
+                    Some((plain(name).to_string(), repo.clone(), Evidence::Linked))
+                }
+                _ => None,
+            })
+            .or_else(|| {
+                of(
+                    pulls().find(|row| names(&binding.setup, plain(&row.source), item))?,
+                    Evidence::Source,
+                )
+            })
     }
 
     /// The workspace that has a branch checked out, the main one included.
@@ -138,6 +167,11 @@ impl Local {
 /// A branch name without `refs/heads/`.
 pub fn plain(name: &str) -> &str {
     name.strip_prefix("refs/heads/").unwrap_or(name)
+}
+
+/// Whether the source of a pull request is in a fork: `owner:branch`.
+pub fn is_fork(source: &str) -> bool {
+    source.contains(':')
 }
 
 /// Whether a branch has the shape of the pattern, with the key of this item in it.

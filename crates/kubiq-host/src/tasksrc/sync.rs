@@ -28,7 +28,8 @@
 //!
 //! The **full** pass reads the filter through [`TaskProvider::query`], never
 //! [`TaskProvider::fetch`]: the filter is what decides which items are the binding's, and an item
-//! outside it is one the user narrowed away. [`Reconcile::one`] is the other shape — a deliberate
+//! outside it is one the user narrowed away. Without a filter, a linked item that the query leaves
+//! out is read by its id: somebody closed it, and nobody narrowed it away. [`Reconcile::one`] is the other shape — a deliberate
 //! single-item sync, which reads through `fetch` precisely so that a task the user has since
 //! narrowed the filter past can still be synced on purpose.
 //!
@@ -49,19 +50,20 @@ use chrono::{DateTime, Utc};
 use kubiq_proto::bus::Mailbox;
 use kubiq_proto::ids::{ConnectionId, ProjectId, TaskId};
 use kubiq_proto::messages::{Message, TaskField};
-use kubiq_proto::tasksrc::{DriftSide, FieldDrift, RemoteItem};
-use kubiq_proto::work::{CommentAuthor, Label, TaskRecord};
+use kubiq_proto::tasksrc::{DriftSide, FieldDrift, RemoteItem, RemoteItemId};
+use kubiq_proto::work::{CommentAuthor, Label, Status, TaskRecord};
 
 use super::outbound::{self, Decision};
+use super::rights;
 use super::store::{self, TasksrcFile};
 use super::{Binding, Direction, Identity, LinkState, Registry, SyncState, TaskLink, TaskProvider};
-use kubiq_proto::ids::BindingId;
-use kubiq_proto::providers::Way;
 use crate::connectors::store::Store;
 use crate::reply::Reply;
 use crate::settings::Settings;
 use crate::store::project_dir::ProjectDirs;
 use crate::work::Work;
+use kubiq_proto::ids::BindingId;
+use kubiq_proto::providers::{Action, Refusal, Right, Setup, Way};
 
 // ── the per-field hash keys ──────────────────────────────────────────
 
@@ -216,11 +218,117 @@ impl Reconcile<'_> {
         file: &mut TasksrcFile,
         now: DateTime<Utc>,
     ) -> Result<Pass> {
-        let items = self
+        let items = self.read(binding, file)?;
+        Ok(self.reconcile(binding, file, &items, now))
+    }
+
+    /// Everything one pass looks at: what the binding asks for, and the linked items that are not
+    /// in that answer. An open-items query leaves out an item that somebody closed, and its copy
+    /// still has to learn it.
+    pub fn read(&self, binding: &Binding, file: &TasksrcFile) -> Result<Vec<RemoteItem>> {
+        let mut items = self
             .provider
             .query(self.who, binding)
             .with_context(|| format!("the {} board could not be read", binding.provider))?;
-        Ok(self.reconcile(binding, file, &items, now))
+        if filtered(binding) {
+            return Ok(items);
+        }
+        let closed = self.closed_tasks();
+        let missing: Vec<RemoteItemId> = file
+            .links
+            .iter()
+            .filter(|row| {
+                row.binding == binding.id
+                    && row.way == Way::Copy
+                    && row.state != LinkState::Unlinked
+                    && !closed.contains(&row.task)
+                    && !items.iter().any(|item| item.id == row.item)
+            })
+            .map(|row| row.item.clone())
+            .collect();
+        if !missing.is_empty() {
+            items
+                .extend(self.named(binding, &missing).with_context(|| {
+                    format!("the {} items could not be read", binding.provider)
+                })?);
+        }
+        Ok(items)
+    }
+
+    /// The items with these ids. One that is gone is left out. A provider can refuse a whole batch
+    /// for one of them, and then each is read on its own.
+    fn named(&self, binding: &Binding, ids: &[RemoteItemId]) -> Result<Vec<RemoteItem>> {
+        let read = self.provider.fetch(self.who, binding, ids);
+        match read {
+            Err(error) if matches!(super::refusal(&error), Refusal::Missing(_)) => {
+                let mut items = Vec::new();
+                if ids.len() > 1 {
+                    for id in ids {
+                        items.extend(self.named(binding, std::slice::from_ref(id))?);
+                    }
+                }
+                Ok(items)
+            }
+            read => read,
+        }
+    }
+
+    /// The tasks that are over. Their item is over too, so a pass does not ask for it each time.
+    fn closed_tasks(&self) -> HashSet<TaskId> {
+        let (replies, tasks) = self.work.lock().tasks(self.project);
+        warn_only(&replies);
+        tasks
+            .iter()
+            .filter(|task| matches!(task.status, Status::Done | Status::Abandoned))
+            .map(|task| task.id)
+            .collect()
+    }
+
+    /// The fields of a push that the user has no right to make without a question. A timer cannot
+    /// ask, and `forced` is a person who chose this side.
+    ///
+    /// A binding from before the settings of a project provider pushes as it always did.
+    fn withheld(
+        &self,
+        binding: &Binding,
+        item: &RemoteItem,
+        fields: &[&'static str],
+        forced: bool,
+    ) -> Vec<&'static str> {
+        if fields.is_empty() || binding.setup == Setup::default() {
+            return Vec::new();
+        }
+        let mut item = item.clone();
+        match self.provider.whoami(self.who) {
+            Ok(me) => rights::mark_me(&mut item, &me),
+            Err(error) => {
+                tracing::warn!("a pass does not know its account, so it pushes nothing: {error:#}");
+                return fields.to_vec();
+            }
+        }
+        let rights = rights::of_item(
+            binding,
+            &self.provider.traits(),
+            None,
+            &BTreeMap::new(),
+            &Right::Absent,
+            &item,
+        );
+        fields
+            .iter()
+            .copied()
+            .filter(|field| {
+                let action = match *field {
+                    FIELD_TITLE => Action::Title,
+                    FIELD_BODY => Action::Body,
+                    FIELD_LANE => Action::State,
+                    FIELD_LABELS => Action::Labels,
+                    // No provider takes the others, and the patch leaves them out itself.
+                    _ => return false,
+                };
+                rights::enforce(rights.of(action), forced).is_err()
+            })
+            .collect()
     }
 
     /// What the fetched set means for the project's tasks and the binding's link rows.
@@ -287,6 +395,11 @@ impl Reconcile<'_> {
             }
         }
 
+        let closed: HashSet<TaskId> = tasks
+            .iter()
+            .filter(|task| matches!(task.status, Status::Done | Status::Abandoned))
+            .map(|task| task.id)
+            .collect();
         // `R9`. An item that left the filter keeps its task, its content and its history, and
         // loses only its link. Nothing below deletes anything, and nothing below touches the task.
         let fetched: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
@@ -296,6 +409,10 @@ impl Reconcile<'_> {
             .filter(|row| row.binding == binding.id && row.way == Way::Copy)
         {
             if fetched.contains(row.item.as_str()) || row.state == LinkState::Unlinked {
+                continue;
+            }
+            // Nobody asked for it, so nobody knows that it is gone ([`Self::read`]).
+            if !filtered(binding) && closed.contains(&row.task) {
                 continue;
             }
             row.state = LinkState::Unlinked;
@@ -501,11 +618,17 @@ impl Reconcile<'_> {
         // `R13`: a `Pull` binding never sends anything. The fields are still decided above and
         // still recorded below, so turning the switch to two-way pushes them on the next pass
         // rather than having quietly forgotten them.
-        let wanted: Vec<&str> = decisions
+        let mut wanted: Vec<&'static str> = decisions
             .iter()
             .filter(|(_, decision)| matches!(decision.side(), Some(DriftSide::Push)))
             .map(|(field, _)| *field)
             .collect();
+        let withheld = if binding.writes() {
+            self.withheld(binding, item, &wanted, force.is_some())
+        } else {
+            Vec::new()
+        };
+        wanted.retain(|field| !withheld.contains(field));
         let planned = outbound::push_patch(binding, &caps, record, &wanted);
         let mut pushed = false;
         let mut conflicted = false;
@@ -548,6 +671,8 @@ impl Reconcile<'_> {
             let stands = match decision {
                 // Both sides moved: the switch settled it, and the row is the record of what was
                 // replaced — which is what makes the force buttons safe to press.
+                // Nothing was settled, so nobody lost.
+                Decision::Both(_) if withheld.contains(field) => true,
                 Decision::Both(side) => {
                     losers.push(format!(
                         "Both sides changed `{field}`. {} The value replaced was:\n\n{}",
@@ -570,7 +695,10 @@ impl Reconcile<'_> {
                 // edited card on every pull-only board permanently drifted — which is the dot
                 // nobody reads. It still counts as a local change, so if the remote later moves
                 // that same field the table reaches its fourth row and the switch decides.
-                Decision::Push => binding.writes() && (row.settles.is_none() || !pushed),
+                Decision::Push => {
+                    binding.writes()
+                        && (row.settles.is_none() || !pushed || withheld.contains(field))
+                }
                 _ => false,
             };
             if stands {
@@ -718,6 +846,13 @@ impl Reconcile<'_> {
         } else {
             local
         };
+        // A push that was not allowed stays a change that waits, so it stays drift.
+        for field in &withheld {
+            match stored_local.get(*field) {
+                Some(old) => row.local.insert(field.to_string(), old.clone()),
+                None => row.local.remove(*field),
+            };
+        }
         let drifted = !drift.is_empty();
         row.drift = drift;
         if parked {
@@ -946,6 +1081,16 @@ fn run(job: Job, roster: Weak<Roster>) {
     }
 }
 
+/// Whether the user narrowed what the binding asks for. An item that is not in the answer then left
+/// the filter, and without a filter it did not.
+fn filtered(binding: &Binding) -> bool {
+    binding
+        .filter
+        .fields
+        .values()
+        .any(|values| !values.is_empty())
+}
+
 /// Whether the timer keeps the copies of this binding in step.
 pub fn in_step(binding: &Binding) -> bool {
     binding.tracks() && binding.setup.keep_in_step
@@ -978,7 +1123,7 @@ fn pass(job: &Job, project: ProjectId, binding: Binding) {
     // The round trip happens with the gate **not** held — it is the whole of a pass's latency,
     // and the gate orders file writes rather than network calls. The file is then re-read under
     // the gate, because a force button pressed during the fetch has written to it since.
-    let items = match provider.query(&who, &binding) {
+    let items = match run.read(&binding, &file) {
         Ok(items) => items,
         Err(error) => {
             tracing::warn!("a task-source pass failed: {error:#}");

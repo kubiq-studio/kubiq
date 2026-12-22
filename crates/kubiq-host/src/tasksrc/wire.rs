@@ -125,7 +125,8 @@ impl Answer {
             .map_err(|_| Refusal::Other("The provider sent an answer that is not JSON.".into()))
     }
 
-    /// What this status means.
+    /// What this status means. Only a 403 is [`Refusal::Denied`], because the host learns a lost
+    /// right from it. A 400, a 405 and a 422 are about this one request.
     pub fn refusal(&self) -> Refusal {
         let note = self.words();
         match self.status {
@@ -139,7 +140,6 @@ impl Answer {
             },
             404 | 410 => Refusal::Missing(note),
             409 | 412 => Refusal::Conflict(note),
-            400 | 405 | 422 => Refusal::Denied(note),
             500..=599 => Refusal::Unreachable(note),
             _ => Refusal::Other(note),
         }
@@ -251,7 +251,9 @@ mod tests {
         assert_eq!(of(404), Refusal::Missing("No".into()));
         assert_eq!(of(409), Refusal::Conflict("No".into()));
         assert_eq!(of(412), Refusal::Conflict("No".into()));
-        assert_eq!(of(422), Refusal::Denied("No".into()));
+        for status in [400, 405, 422] {
+            assert_eq!(of(status), Refusal::Other("No".into()));
+        }
         assert!(matches!(of(502), Refusal::Unreachable(_)));
         assert!(matches!(of(429), Refusal::Slow { after: None, .. }));
     }
@@ -282,7 +284,7 @@ mod tests {
         let body = r#"{"message":"Validation Failed","errors":[{"message":"A pull request already exists for acme:x."}]}"#;
         assert_eq!(
             answer(422, &[], body).refusal(),
-            Refusal::Denied("Validation Failed: A pull request already exists for acme:x.".into())
+            Refusal::Other("Validation Failed: A pull request already exists for acme:x.".into())
         );
     }
 

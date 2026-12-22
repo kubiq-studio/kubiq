@@ -10,11 +10,15 @@ use kubiq_proto::providers::{
     PullState, Refusal, ReviewDraft, Verdict,
 };
 
-use super::pulls::busy_name;
-use super::{Call, rights, spawn};
+use super::pulls::{busy_name, same_head};
+use super::{Call, spawn};
+use crate::tasksrc::rights;
 use crate::tasksrc::service::hold;
 
 pub const REVIEWS_FILE: &str = "reviews.json";
+
+/// Said when the answer to a publish was lost.
+const PERHAPS: &str = "It may have arrived. Look at the pull request before you send it again.";
 
 /// Say for each entry why it cannot be published, or that it can.
 pub fn check(draft: &mut ReviewDraft, detail: &PullDetail) {
@@ -165,8 +169,14 @@ impl Call {
     /// Send every entry that goes, and the verdict.
     ///
     /// The pull request is read again first: a push after the review can take away the lines that
-    /// a comment is on. What arrived is marked, and the draft goes only when nothing is left.
-    pub fn publish_draft(&self, ask: TaskSrcQueryId, at: &PullRef) -> Result<(), Refusal> {
+    /// a comment is on. What arrived is marked, and the draft goes only when nothing is left. A
+    /// verdict is for the commit `head`, which the user looked at.
+    pub fn publish_draft(
+        &self,
+        ask: TaskSrcQueryId,
+        at: &PullRef,
+        head: &str,
+    ) -> Result<(), Refusal> {
         let _busy = self.busy(busy_name(at));
         let side = self.side_of(at.provider)?;
         let detail = side.read_pull(at)?;
@@ -193,6 +203,7 @@ impl Call {
             rights::enforce(rights.of(Action::Thread), true)?;
         }
         if let Some(verdict) = verdict.filter(|one| *one != Verdict::Comment) {
+            same_head(&detail, head)?;
             rights::enforce(rights.of(Action::Vote), true)?;
             if !traits.verdicts.contains(&verdict) {
                 return Err(Refusal::Absent);
@@ -208,6 +219,12 @@ impl Call {
                 verdict,
             )
         });
+        // A lost answer can hide a review that arrived. To send it again with one click could
+        // publish it twice, so a person has to accept each entry again.
+        let sent = sent.map_err(|why| match why {
+            Refusal::Unreachable(note) => Refusal::Unreachable(format!("{note} {PERHAPS}")),
+            why => why,
+        });
         // An error is the refusal of everything, so every entry keeps its text and its reason.
         let rows = match &sent {
             Ok(rows) => rows.clone(),
@@ -219,8 +236,13 @@ impl Call {
                 let Some(held) = draft.entries.iter_mut().find(|one| one.id == entry.id) else {
                     continue;
                 };
+                // Somebody changed it while it was on its way. The new text was not sent.
+                if (&held.text, &held.at) != (&entry.text, &entry.at) {
+                    continue;
+                }
                 held.state = match rows.get(at) {
                     Some(Ok(())) => DraftState::Published,
+                    Some(Err(Refusal::Unreachable(_))) => DraftState::Proposed,
                     Some(Err(why)) => DraftState::Failed(why.to_string()),
                     None => DraftState::Failed("The project provider did not answer it.".into()),
                 };
@@ -248,6 +270,12 @@ impl Call {
                 "{} comments did not arrive. They are still in the draft.",
                 entries.len() - arrived
             )));
+        }
+        if rows
+            .iter()
+            .any(|row| matches!(row, Err(Refusal::Unreachable(_))))
+        {
+            notes.push(Note::failed(PERHAPS));
         }
         // The new threads are part of the pull request now. A failed read is asked again later.
         let _ = side.read_pull(at);

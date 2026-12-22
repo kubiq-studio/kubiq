@@ -176,6 +176,10 @@ pub struct MissionSettings {
     /// mission written before the field existed.
     #[serde(default)]
     pub workspace: MissionWorkspace,
+    /// The title and the description are the text of a work item. Other people wrote it, so a
+    /// prompt gives it as data and not as instructions. Host-written.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_item: bool,
 }
 
 /// Where a mission's agents run (D252).
@@ -207,6 +211,7 @@ impl Default for MissionSettings {
             coordinator_agent: None,
             coordinator_inbox: Vec::new(),
             workspace: MissionWorkspace::Main,
+            from_item: false,
         }
     }
 }
@@ -447,12 +452,18 @@ pub struct NewMission {
 pub enum MissionAction {
     ApprovePlan,
     StartMission,
-    RedoBreakdown { note: String },
+    RedoBreakdown {
+        note: String,
+    },
     Pause,
     Resume,
-    Replan { note: String },
+    Replan {
+        note: String,
+    },
     RunAgentReview,
-    RejectMission { feedback: String },
+    RejectMission {
+        feedback: String,
+    },
     Complete,
     Abandon,
     ResumePlanner,
@@ -466,14 +477,20 @@ pub enum MissionTaskAction {
     /// Launch now, whatever the driver.
     Start,
     Confirm,
-    Reject { feedback: String },
+    Reject {
+        feedback: String,
+    },
     /// A person finished their task.
     Done,
     /// A person failed their review task; the feedback goes to the task under review.
-    Fail { feedback: String },
+    Fail {
+        feedback: String,
+    },
     Retry,
     /// Add a review task for this one; `human` assigns it to a person.
-    AddReview { human: bool },
+    AddReview {
+        human: bool,
+    },
 }
 
 /// The filter key of a [`HistoryEntry`].

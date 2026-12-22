@@ -92,6 +92,8 @@ fn search(query: &str, page: u32) -> String {
     )
 }
 
+/// What a server without sub-issues answers with a 404.
+const STEPS: &str = "/repos/acme/shop/issues/88/sub_issues?per_page=1";
 const MILESTONES: &str = "/repos/acme/shop/milestones?state=open&per_page=100";
 
 /// The GraphQL query for the links of an issue. A test compares its variables and its answer, and
@@ -139,8 +141,8 @@ fn pull(number: u64) -> Value {
         "auto_merge": null,
         "user": { "login": "grace" },
         "requested_reviewers": [{ "login": "ada" }],
-        "head": { "ref": "feature/88-retry", "sha": "h1", "repo": null },
-        "base": { "ref": "main", "sha": "b1" },
+        "head": { "ref": "feature/88-retry", "sha": "h1", "repo": { "full_name": "acme/shop" } },
+        "base": { "ref": "main", "sha": "b1", "repo": { "full_name": "acme/shop" } },
         "updated_at": IS
     })
 }
@@ -306,6 +308,8 @@ fn github_passes_the_scenario() {
     // The step: an issue, and then its place under the parent, by the database id.
     let step = issue(92, "Write a test", &[], &[], IS);
     script
+        .get("/repos/acme/shop/issues/88", is.clone())
+        .get(STEPS, json!([]))
         .on(
             "POST",
             "/repos/acme/shop/issues",
@@ -492,6 +496,8 @@ fn a_list_pages_and_drops_what_the_search_cannot() {
              in:title (label:web OR label:api) {person}"
         )
     };
+    // Without this the search takes `OR` as a word.
+    let search = |query: &str, page| format!("{}&advanced_search=true", search(query, page));
     let planned = |issue: Value, number: u64| {
         with(
             issue,
@@ -580,7 +586,177 @@ fn a_change_that_github_drops_is_refused() {
     )
     .expect_err("a refusal");
     script.done();
-    assert!(matches!(refusal(&error), Refusal::Denied(note) if note.contains("chen")));
+    assert!(matches!(refusal(&error), Refusal::Other(note) if note.contains("chen")));
+}
+
+fn write(script: &Script, write: ItemWrite) -> anyhow::Result<kubiq_proto::tasksrc::RemoteItem> {
+    let (id, seen) = (RemoteItemId::new("88"), Revision::new(WAS));
+    TaskProvider::write(&provider(script), &who(), &binding(), &id, &write, &seen)
+}
+
+/// Somebody took or changed the issue after the user looked at it.
+#[test]
+fn no_write_goes_on_an_issue_that_changed() {
+    for one in [
+        ItemWrite::AssignMe,
+        ItemWrite::CreateStep { title: "S".into() },
+        ItemWrite::Step {
+            step: Default::default(),
+            done: true,
+        },
+    ] {
+        let script = script();
+        script.get(
+            "/repos/acme/shop/issues/88",
+            issue(88, "Retry", &[], &["chen"], IS),
+        );
+        let error = write(&script, one).expect_err("a conflict");
+        assert!(matches!(refusal(&error), Refusal::Conflict(_)));
+        script.done();
+    }
+}
+
+#[test]
+fn a_step_is_a_sub_issue_of_this_issue_in_this_repository() {
+    let step = |id: &str| ItemWrite::Step {
+        step: kubiq_proto::providers::ItemShort {
+            id: RemoteItemId::new(id),
+            ..Default::default()
+        },
+        done: true,
+    };
+    let held = issue(88, "Retry", &[], &[], WAS);
+    let script = script();
+    script.get("/repos/acme/shop/issues/88", held.clone());
+    let error = write(&script, step("acme/plan#4")).expect_err("elsewhere");
+    assert!(matches!(refusal(&error), Refusal::Other(_)));
+    script.get("/repos/acme/shop/issues/88", held).get(
+        "/repos/acme/shop/issues/88/sub_issues?per_page=100",
+        json!([issue(92, "Another", &[], &[], WAS)]),
+    );
+    let error = write(&script, step("93")).expect_err("no step of this one");
+    assert!(matches!(refusal(&error), Refusal::Conflict(_)));
+    script.done();
+}
+
+/// GitHub ignores a new reason on a closed issue, and still answers 200.
+#[test]
+fn a_closed_issue_opens_before_it_gets_another_reason() {
+    let path = "/repos/acme/shop/issues/88";
+    let open = issue(88, "Retry", &[], &[], WAS);
+    let closed = |reason: &str| {
+        let closed = with(open.clone(), "state", json!("closed"));
+        with(closed, "state_reason", json!(reason))
+    };
+    let not_planned = json!({ "state": "closed", "state_reason": "not_planned" });
+    let script = script();
+    script
+        .get(path, closed("completed"))
+        .on("PATCH", path, json!({ "state": "open" }), open.clone())
+        .on("PATCH", path, not_planned.clone(), closed("not_planned"));
+    script_open(&script, closed("not_planned"), None, None);
+    let item = write(&script, ItemWrite::State("not_planned".into())).expect("the new reason");
+    assert_eq!(item.lane.as_str(), "not_planned");
+    // An answer without the change is no change.
+    script
+        .get(path, open.clone())
+        .on("PATCH", path, not_planned, closed("completed"));
+    let error = write(&script, ItemWrite::State("not_planned".into())).expect_err("ignored");
+    assert!(matches!(refusal(&error), Refusal::Other(_)));
+    script.done();
+}
+
+/// An older Enterprise server has no sub-issues. Nothing is made there.
+#[test]
+fn no_step_is_made_on_a_server_that_has_none() {
+    let script = script();
+    let gone = json!({ "message": "Not Found", "status": "404" });
+    script
+        .get(
+            "/repos/acme/shop/issues/88",
+            issue(88, "Retry", &[], &[], WAS),
+        )
+        .refuse("GET", STEPS, Value::Null, 404, gone.clone());
+    let error = write(&script, ItemWrite::CreateStep { title: "S".into() }).expect_err("absent");
+    assert_eq!(refusal(&error), Refusal::Absent);
+    script.refuse("GET", STEPS, Value::Null, 404, gone);
+    let new = NewItem {
+        title: "S".into(),
+        parent: Some(RemoteItemId::new("88")),
+        ..NewItem::default()
+    };
+    let error = provider(&script)
+        .make(&who(), &binding(), &new)
+        .expect_err("absent");
+    assert_eq!(refusal(&error), Refusal::Absent);
+    script.done();
+}
+
+/// What was written stays written when the read after it fails.
+#[test]
+fn a_failed_read_does_not_hide_what_was_made() {
+    let path = "/repos/acme/shop/issues/88";
+    let busy = json!({ "message": "Busy" });
+    let held = issue(88, "Retry", &[], &[], WAS);
+    let script = script();
+    script
+        .get(path, held.clone())
+        .on(
+            "PATCH",
+            path,
+            json!({ "title": "T" }),
+            with(held, "title", json!("T")),
+        )
+        .refuse("GET", path, Value::Null, 503, busy.clone());
+    let error = write(&script, ItemWrite::Title("T".into())).expect_err("no read");
+    assert!(
+        error
+            .downcast_ref::<kubiq_host::tasksrc::Unread>()
+            .is_some()
+    );
+
+    // The issue is made, its parent is refused, and it is not read.
+    script
+        .get(STEPS, json!([]))
+        .on(
+            "POST",
+            "/repos/acme/shop/issues",
+            json!({ "title": "New", "body": "" }),
+            issue(93, "New", &[], &[], IS),
+        )
+        .refuse(
+            "POST",
+            "/repos/acme/shop/issues/88/sub_issues",
+            json!({ "sub_issue_id": 9093 }),
+            403,
+            json!({ "message": "No" }),
+        )
+        .refuse("GET", "/repos/acme/shop/issues/93", Value::Null, 503, busy);
+    let new = NewItem {
+        title: "New".into(),
+        parent: Some(RemoteItemId::new("88")),
+        ..NewItem::default()
+    };
+    let item = provider(&script)
+        .make(&who(), &binding(), &new)
+        .expect("the item");
+    assert_eq!((item.id.as_str(), item.parent), ("93", None));
+    script.done();
+}
+
+/// The branch of a fork can have the name of a branch here.
+#[test]
+fn a_pull_request_of_a_fork_names_the_fork() {
+    let script = script();
+    let mut fork = pull(91);
+    fork["head"]["repo"]["full_name"] = json!("chen/shop");
+    fork["head"]["user"] = json!({ "login": "chen" });
+    script.get(
+        "/repos/acme/shop/pulls?state=open&sort=updated&direction=desc&per_page=100",
+        json!([fork]),
+    );
+    let rows = Forge::pulls(&provider(&script), &who(), &binding()).expect("a list");
+    assert_eq!(rows[0].source, "chen:feature/88-retry");
 }
 
 #[test]
@@ -588,6 +764,7 @@ fn a_new_step_is_an_issue_under_its_parent_and_opens_with_its_links() {
     let script = script();
     let made = issue(93, "New", &[], &["ada"], IS);
     script
+        .get(STEPS, json!([]))
         .on(
             "POST",
             "/repos/acme/shop/issues",
@@ -683,27 +860,27 @@ fn each_write_on_a_pull_request_is_the_right_request() {
     let script = script();
     let binding = binding();
     let review = "/repos/acme/shop/pulls/91/reviews";
-    let auto = "mutation($pull: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: {pullRequestId: $pull, mergeMethod: $method}) { pullRequest { id } } }";
+    let auto = "mutation($pull: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: {pullRequestId: $pull, mergeMethod: $method, expectedHeadOid: $head}) { pullRequest { id } } }";
     let resolve = "mutation($thread: ID!) { resolveReviewThread(input: {threadId: $thread}) { thread { id } } }";
     script
-        .on("POST", review, json!({ "event": "APPROVE" }), json!({}))
+        .on("POST", review, json!({ "commit_id": "h1", "event": "APPROVE" }), json!({}))
         .on(
             "POST",
             review,
-            json!({ "event": "REQUEST_CHANGES", "body": "Changes requested." }),
+            json!({ "commit_id": "h1", "event": "REQUEST_CHANGES", "body": "Changes requested." }),
             json!({}),
         )
         .on(
             "PUT",
             "/repos/acme/shop/pulls/91/merge",
-            json!({ "merge_method": "squash" }),
+            json!({ "merge_method": "squash", "sha": "h1" }),
             json!({ "merged": true }),
         )
         .get("/repos/acme/shop/pulls/91", pull(91))
         .on(
             "POST",
             "/graphql",
-            json!({ "query": auto, "variables": { "pull": "PR_1", "method": "REBASE" } }),
+            json!({ "query": auto, "variables": { "pull": "PR_1", "method": "REBASE", "head": "h1" } }),
             json!({ "data": {} }),
         )
         .on(
@@ -726,7 +903,7 @@ fn each_write_on_a_pull_request_is_the_right_request() {
         );
     let github = provider(&script);
     let write =
-        |write: PullWrite| Forge::write(&github, &who(), &binding, &at(91, &binding), &write);
+        |write: PullWrite| Forge::write(&github, &who(), &binding, &at(91, &binding), "h1", &write);
     for one in [
         PullWrite::Vote(Verdict::Approve),
         PullWrite::Vote(Verdict::Reject),
@@ -802,7 +979,7 @@ fn a_review_says_which_entries_arrived() {
     ];
     let publish = || github.publish(&who(), &binding, &at(91, &binding), "h1", &entries, None);
     let refused = publish().expect_err("nothing arrived");
-    assert_eq!(refusal(&refused), Refusal::Denied("No".into()));
+    assert_eq!(refusal(&refused), Refusal::Other("No".into()));
     assert_eq!(
         publish().expect("a review"),
         [Ok(()), Ok(()), Err(Refusal::Missing("Gone".into()))]

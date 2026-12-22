@@ -375,16 +375,18 @@ impl Call {
             return Err(Refusal::Other("This task has a work item already.".into()));
         }
         let side = self.side_of(provider)?;
-        let item = side.make(NewItem {
+        let new = NewItem {
             title: record.title.clone(),
             body: record.description.clone(),
             values: side.binding.setup.new_values.clone(),
             ..NewItem::default()
-        })?;
+        };
+        let item = side.make(&self.local(&[]), new, false)?;
         let name = item.key.clone().unwrap_or_else(|| item.id.to_string());
+        // The link comes first. Without it, a second try makes a second item.
+        self.put_link(link_row(&side.binding, &record, &item, Way::Copy))
+            .map_err(|why| Refusal::Other(format!("{name} is made, and has no link: {why}")))?;
         self.name_task(task, &item);
-        let record = self.task(task).unwrap_or(record);
-        self.put_link(link_row(&side.binding, &record, &item, Way::Copy))?;
         self.changed(ask, &side, &self.local(&[]), &item);
         self.done(
             ask,

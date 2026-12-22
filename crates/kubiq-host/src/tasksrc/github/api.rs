@@ -130,7 +130,8 @@ impl<'a> Api<'a> {
             match error.get("type").and_then(Value::as_str) {
                 Some("NOT_FOUND") => Refusal::Missing(note),
                 Some("RATE_LIMITED") => Refusal::Slow { note, after: None },
-                _ => Refusal::Denied(note),
+                Some("FORBIDDEN" | "INSUFFICIENT_SCOPES") => Refusal::Denied(note),
+                _ => Refusal::Other(note),
             }
         });
         Ok((answer["data"].take(), refused))

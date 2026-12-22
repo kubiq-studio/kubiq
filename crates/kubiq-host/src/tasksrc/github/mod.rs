@@ -42,7 +42,7 @@ use kubiq_proto::tasksrc::{
 use serde_json::{Value, json};
 
 use super::wire::{Net, Wire, encode};
-use super::{Binding, Identity, ItemPage, TaskProvider, forge::Forge};
+use super::{Binding, Identity, ItemPage, TaskProvider, forge::Forge, unread};
 use api::{Api, soft};
 
 /// The provider's stable key, which is what a binding names.
@@ -575,12 +575,55 @@ impl Github {
         Ok(issue)
     }
 
-    /// Change an issue, and check that GitHub took the change. It answers 200 and leaves out the
-    /// labels and the assignees that this account cannot set.
-    fn patch(&self, api: &Api, path: &str, body: &Value) -> Result<Value, Refusal> {
+    /// Change the issue `was`, and check that GitHub took the change. It answers 200 and leaves out
+    /// the labels and the assignees that this account cannot set.
+    fn patch(&self, api: &Api, path: &str, was: &Value, body: &Value) -> Result<Value, Refusal> {
+        // GitHub ignores the reason when the state does not change. So an issue that is closed
+        // with another reason opens first.
+        let reason = body.get("state_reason");
+        if reason.is_some() && text(was, "/state") == "closed" && was.get("state_reason") != reason
+        {
+            api.send("PATCH", path, &json!({ "state": "open" }))?;
+        }
         let issue = api.send("PATCH", path, body)?;
         taken(&issue, body)?;
         Ok(issue)
+    }
+
+    /// A step of an issue: one of its sub-issues, in the same repository.
+    fn step(
+        &self,
+        api: &Api,
+        binding: &Binding,
+        parent: &str,
+        id: &RemoteItemId,
+    ) -> Result<Value, Refusal> {
+        let (repo, at) = locate(binding, id)?;
+        if !repo.eq_ignore_ascii_case(binding.container.as_str()) {
+            return Err(Refusal::Other(format!(
+                "Issue {id} is in another repository. Change it there."
+            )));
+        }
+        let (steps, _) = match api.all(&format!("{parent}/sub_issues"), "") {
+            Err(Refusal::Missing(_)) => return Err(Refusal::Absent),
+            steps => steps?,
+        };
+        steps
+            .into_iter()
+            .find(|one| {
+                // The id of a sub-issue of another repository has the name of that repository.
+                number(one, "/number") == at && short(one, binding).id.as_str() == at.to_string()
+            })
+            .ok_or_else(|| Refusal::Conflict(format!("Issue {id} is no step of this issue now.")))
+    }
+
+    /// Refuse when the server has no sub-issues, which an older Enterprise server has not. An
+    /// issue that is made first would stay with no parent.
+    fn has_steps(&self, api: &Api, parent: &str) -> Result<(), Refusal> {
+        match api.get(&format!("{parent}/sub_issues?per_page=1")) {
+            Err(Refusal::Missing(_)) => Err(Refusal::Absent),
+            answer => answer.map(drop),
+        }
     }
 
     fn sub_issue(&self, api: &Api, parent: &str, made: &Value) -> Result<(), Refusal> {
@@ -599,7 +642,7 @@ impl Github {
     }
 }
 
-/// Whether the labels and the assignees of a request are in the answer.
+/// Whether the state, the labels and the assignees of a request are in the answer.
 fn taken(issue: &Value, asked: &Value) -> Result<(), Refusal> {
     let labels = labels_of(issue);
     let people: Vec<String> = list(issue, "/assignees")
@@ -615,11 +658,21 @@ fn taken(issue: &Value, asked: &Value) -> Result<(), Refusal> {
             .filter_map(Value::as_str)
             .find(|name| !held.iter().any(|one| same(one, name)));
         if let Some(name) = lost {
-            return Err(Refusal::Denied(format!(
+            return Err(Refusal::Other(format!(
                 "GitHub did not set the {what} {name}. This account cannot set it on this \
                  repository."
             )));
         }
+    }
+    let ignored = ["state", "state_reason"].iter().any(|key| {
+        asked
+            .get(key)
+            .is_some_and(|one| issue.get(key) != Some(one))
+    });
+    if ignored {
+        return Err(Refusal::Other(
+            "GitHub did not set the state of the issue.".into(),
+        ));
     }
     Ok(())
 }
@@ -754,7 +807,7 @@ impl TaskProvider for Github {
         if !matches!(draft.lane.as_str(), "" | OPEN) {
             let path = format!("{repo}/issues/{}", number(&issue, "/number"));
             let body = state_body(&binding.setup, draft.lane.as_str(), &labels_of(&issue))?;
-            issue = self.patch(&api, &path, &body)?;
+            issue = self.patch(&api, &path, &issue, &body)?;
         }
         Ok(item(&issue, binding, who, None).ok_or_else(not_an_issue)?)
     }
@@ -785,7 +838,7 @@ impl TaskProvider for Github {
             body["body"] = json!(text);
         }
         if body != json!({}) {
-            issue = self.patch(&api, &path, &body)?;
+            issue = self.patch(&api, &path, &issue, &body)?;
         }
         Ok(item(&issue, binding, who, None).ok_or_else(not_an_issue)?)
     }
@@ -798,11 +851,18 @@ impl TaskProvider for Github {
         text: &str,
     ) -> Result<RemoteComment> {
         let path = issue_path(binding, id)?;
-        let made = self.api(who)?.send(
-            "POST",
-            &format!("{path}/comments"),
-            &json!({ "body": text }),
-        )?;
+        let made = self
+            .api(who)?
+            .send(
+                "POST",
+                &format!("{path}/comments"),
+                &json!({ "body": text }),
+            )
+            .map_err(|refused| match refused {
+                // This is about one issue, and not about what the account can do.
+                Refusal::Denied(note) if note.contains("locked") => Refusal::Other(note),
+                refused => refused,
+            })?;
         Ok(comment(&made))
     }
 
@@ -996,6 +1056,12 @@ impl TaskProvider for Github {
         let cycles = self.milestones(&api, &repo)?;
         let current = cycles.iter().find(|one| one.current);
         let base = base_search(binding, query, &cycles);
+        // The plain search does not know `OR` and the brackets.
+        let advanced = if base.contains(" OR ") {
+            "&advanced_search=true"
+        } else {
+            ""
+        };
         let mut found = ItemPage::default();
         let (mut total, mut dropped) = (0, false);
         // A page whose issues are all dropped here is not the end, so a few more are read.
@@ -1006,12 +1072,12 @@ impl TaskProvider for Github {
                     continue;
                 };
                 let answer = api.get(&format!(
-                    "/search/issues?q={}&sort=updated&order=desc&per_page={PAGE}&page={page}",
+                    "/search/issues?q={}&sort=updated&order=desc&per_page={PAGE}&page={page}{advanced}",
                     encode(&format!("{base}{person}"))
                 ));
                 let answer = match answer {
                     // A person of another provider who has no account here has no issues here.
-                    Err(Refusal::Denied(note)) if note.contains("cannot be searched") => continue,
+                    Err(Refusal::Other(note)) if note.contains("cannot be searched") => continue,
                     answer => answer?,
                 };
                 let rows = list(&answer, "/items");
@@ -1149,39 +1215,48 @@ impl TaskProvider for Github {
             ItemWrite::State(state) => {
                 let issue = self.unchanged(&api, &path, expect)?;
                 let body = state_body(&binding.setup, state, &labels_of(&issue))?;
-                self.patch(&api, &path, &body)?;
+                self.patch(&api, &path, &issue, &body)?;
             }
             ItemWrite::Assign(people) => {
-                self.unchanged(&api, &path, expect)?;
-                self.patch(&api, &path, &json!({ "assignees": people }))?;
+                let issue = self.unchanged(&api, &path, expect)?;
+                self.patch(&api, &path, &issue, &json!({ "assignees": people }))?;
             }
             ItemWrite::AssignMe => {
+                self.unchanged(&api, &path, expect)?;
                 let body = json!({ "assignees": [who.account.trim()] });
                 let issue = api.send("POST", &format!("{path}/assignees"), &body)?;
                 taken(&issue, &body)?;
             }
             ItemWrite::Title(title) => {
-                self.unchanged(&api, &path, expect)?;
-                self.patch(&api, &path, &json!({ "title": title }))?;
+                let issue = self.unchanged(&api, &path, expect)?;
+                self.patch(&api, &path, &issue, &json!({ "title": title }))?;
             }
             ItemWrite::Body(text) => {
-                self.unchanged(&api, &path, expect)?;
-                self.patch(&api, &path, &json!({ "body": text }))?;
+                let issue = self.unchanged(&api, &path, expect)?;
+                self.patch(&api, &path, &issue, &json!({ "body": text }))?;
             }
             ItemWrite::Labels(labels) => {
-                self.unchanged(&api, &path, expect)?;
-                self.patch(&api, &path, &json!({ "labels": labels }))?;
+                let issue = self.unchanged(&api, &path, expect)?;
+                self.patch(&api, &path, &issue, &json!({ "labels": labels }))?;
             }
             ItemWrite::Comment(text) => {
                 self.comment(who, binding, id, text)?;
             }
             ItemWrite::Step { step, done } => {
-                let step = issue_path(binding, &step.id)?;
+                self.unchanged(&api, &path, expect)?;
+                let step = self.step(&api, binding, &path, &step.id)?;
                 let state = if *done { CLOSED } else { OPEN };
-                let labels = labels_of(&api.get(&step)?);
-                self.patch(&api, &step, &state_body(&binding.setup, state, &labels)?)?;
+                let body = state_body(&binding.setup, state, &labels_of(&step))?;
+                let path = format!(
+                    "{}/issues/{}",
+                    repo_path(binding.container.as_str())?,
+                    number(&step, "/number")
+                );
+                self.patch(&api, &path, &step, &body)?;
             }
             ItemWrite::CreateStep { title } => {
+                self.unchanged(&api, &path, expect)?;
+                self.has_steps(&api, &path)?;
                 let (repo, _) = locate(binding, id)?;
                 let made = api.send(
                     "POST",
@@ -1195,7 +1270,7 @@ impl TaskProvider for Github {
             }
             ItemWrite::Field { .. } => return Err(Refusal::Absent.into()),
         }
-        TaskProvider::open(self, who, binding, id)
+        TaskProvider::open(self, who, binding, id).map_err(unread)
     }
 
     fn make(&self, who: &Identity, binding: &Binding, new: &NewItem) -> Result<RemoteItem> {
@@ -1209,12 +1284,34 @@ impl TaskProvider for Github {
         if new.assign_me {
             body["assignees"] = json!([who.account.trim()]);
         }
-        let made = api.send("POST", &format!("{repo}/issues"), &body)?;
-        if let Some(parent) = &new.parent {
-            self.sub_issue(&api, &issue_path(binding, parent)?, &made)?;
+        let parent = new
+            .parent
+            .as_ref()
+            .map(|parent| issue_path(binding, parent))
+            .transpose()?;
+        if let Some(path) = &parent {
+            self.has_steps(&api, path)?;
         }
-        let id = RemoteItemId::new(number(&made, "/number").to_string());
-        TaskProvider::open(self, who, binding, &id)
+        let made = api.send("POST", &format!("{repo}/issues"), &body)?;
+        // From here on the issue exists. Nothing after this can lose it.
+        let mut made_item = item(&made, binding, who, None).ok_or_else(not_an_issue)?;
+        if let Some(path) = &parent {
+            match self.sub_issue(&api, path, &made) {
+                Ok(()) => made_item.parent = new.parent.clone(),
+                Err(refused) => tracing::warn!("{refused}"),
+            }
+        }
+        match TaskProvider::open(self, who, binding, &made_item.id) {
+            Ok(mut read) => {
+                // An older server does not say the parent.
+                read.parent = read.parent.or(made_item.parent);
+                Ok(read)
+            }
+            Err(error) => {
+                tracing::warn!("a new issue was not read again: {error:#}");
+                Ok(made_item)
+            }
+        }
     }
 
     fn forge(&self) -> Option<&dyn Forge> {

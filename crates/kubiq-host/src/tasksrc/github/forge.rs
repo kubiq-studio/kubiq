@@ -42,6 +42,23 @@ fn flag(value: &Value, path: &str) -> bool {
     value.pointer(path).and_then(Value::as_bool) == Some(true)
 }
 
+/// The head branch. A branch of a fork has its owner before it, as GitHub shows it.
+fn source(pull: &Value) -> String {
+    let branch = text(pull, "/head/ref");
+    let ours = pull
+        .pointer("/head/repo/full_name")
+        .and_then(Value::as_str)
+        .is_some_and(|head| head.eq_ignore_ascii_case(&text(pull, "/base/repo/full_name")));
+    if ours {
+        return branch;
+    }
+    // A fork that is deleted has no repository, and its label still names the owner.
+    match text(pull, "/head/label") {
+        label if label.contains(':') => label,
+        _ => format!("{}:{branch}", text(pull, "/head/user/login")),
+    }
+}
+
 fn row(pull: &Value, binding: &Binding, who: &Identity) -> PullRow {
     let at = number(pull, "/number");
     let repo = binding.container.to_string();
@@ -59,7 +76,7 @@ fn row(pull: &Value, binding: &Binding, who: &Identity) -> PullRow {
             _ if pull.get("merged_at").is_some_and(|at| !at.is_null()) => PullState::Merged,
             _ => PullState::Closed,
         },
-        source: text(pull, "/head/ref"),
+        source: source(pull),
         target: text(pull, "/base/ref"),
         checks: None,
         open_threads: None,
@@ -352,8 +369,9 @@ const RESOLVE: &str = "mutation($thread: ID!) { \
     resolveReviewThread(input: {threadId: $thread}) { thread { id } } }";
 const UNRESOLVE: &str = "mutation($thread: ID!) { \
     unresolveReviewThread(input: {threadId: $thread}) { thread { id } } }";
-const AUTO_ON: &str = "mutation($pull: ID!, $method: PullRequestMergeMethod!) { \
-    enablePullRequestAutoMerge(input: {pullRequestId: $pull, mergeMethod: $method}) \
+const AUTO_ON: &str = "mutation($pull: ID!, $method: PullRequestMergeMethod!, \
+    $head: GitObjectID!) { enablePullRequestAutoMerge(input: {pullRequestId: $pull, \
+    mergeMethod: $method, expectedHeadOid: $head}) \
     { pullRequest { id } } }";
 const AUTO_OFF: &str = "mutation($pull: ID!) { \
     disablePullRequestAutoMerge(input: {pullRequestId: $pull}) { pullRequest { id } } }";
@@ -455,16 +473,20 @@ impl Github {
         let mut checks = Vec::new();
         match api.all(&format!("{commit}/check-runs"), "check_runs") {
             Ok((runs, _)) => checks.extend(runs.iter().map(check_run)),
-            Err(refused @ (Refusal::Denied(_) | Refusal::Missing(_))) => missing.push(format!(
-                "GitHub did not give the check runs to this token: {refused}"
-            )),
+            Err(refused @ (Refusal::Denied(_) | Refusal::Missing(_) | Refusal::Other(_))) => {
+                missing.push(format!(
+                    "GitHub did not give the check runs to this token: {refused}"
+                ))
+            }
             Err(refused) => return Err(refused),
         }
         match api.all(&format!("{commit}/status"), "statuses") {
             Ok((rows, _)) => checks.extend(rows.iter().map(status)),
-            Err(refused @ (Refusal::Denied(_) | Refusal::Missing(_))) => missing.push(format!(
-                "GitHub did not give the commit statuses to this token: {refused}"
-            )),
+            Err(refused @ (Refusal::Denied(_) | Refusal::Missing(_) | Refusal::Other(_))) => {
+                missing.push(format!(
+                    "GitHub did not give the commit statuses to this token: {refused}"
+                ))
+            }
             Err(refused) => return Err(refused),
         }
         Ok(checks)
@@ -643,6 +665,7 @@ impl Forge for Github {
         who: &Identity,
         binding: &Binding,
         at: &PullRef,
+        head: &str,
         write: &PullWrite,
     ) -> Result<()> {
         let api = self.api(who)?;
@@ -660,10 +683,10 @@ impl Forge for Github {
                 api.mutate(change, json!({ "thread": thread }))?;
             }
             PullWrite::Vote(verdict) => {
-                let mut review = json!({ "event": event(Some(*verdict))? });
+                let mut review = json!({ "commit_id": head, "event": event(Some(*verdict))? });
                 match verdict {
                     Verdict::Comment => {
-                        return Err(Refusal::Denied("A comment needs a text.".into()).into());
+                        return Err(Refusal::Other("A comment needs a text.".into()).into());
                     }
                     Verdict::Reject => review["body"] = json!(CHANGES),
                     _ => {}
@@ -671,14 +694,17 @@ impl Forge for Github {
                 api.send("POST", &format!("{path}/reviews"), &review)?;
             }
             PullWrite::Merge { strategy } => {
-                let body = json!({ "merge_method": method(*strategy)? });
+                let body = json!({ "merge_method": method(*strategy)?, "sha": head });
                 api.send("PUT", &format!("{path}/merge"), &body)?;
             }
             PullWrite::AutoMerge { on, strategy } => {
                 let method = method(*strategy)?.to_uppercase();
                 let pull = text(&api.get(&path)?, "/node_id");
                 if *on {
-                    api.mutate(AUTO_ON, json!({ "pull": pull, "method": method }))?;
+                    api.mutate(
+                        AUTO_ON,
+                        json!({ "pull": pull, "method": method, "head": head }),
+                    )?;
                 } else {
                     api.mutate(AUTO_OFF, json!({ "pull": pull }))?;
                 }
@@ -731,7 +757,9 @@ impl Forge for Github {
             if !summary.is_empty() {
                 review["body"] = json!(summary.join("\n\n"));
             } else if verdict == Some(Verdict::Reject) {
-                // GitHub refuses this event with no text.
+                // GitHub refuses this event with no text. Its schema wants a text for `COMMENT`
+                // too, and the server takes that one without it when it has line comments. No text
+                // is sent then, because the user wrote none.
                 review["body"] = json!(CHANGES);
             }
             if !comments.is_empty() {

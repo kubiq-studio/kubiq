@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 
 use kubiq_proto::providers::{
-    Action, Description, Others, PullDetail, PullState, Refusal, Right, Rights, StandardField,
-    Traits,
+    Action, Description, Others, Person, PullDetail, PullState, Refusal, Right, Rights,
+    StandardField, Traits,
 };
 use kubiq_proto::tasksrc::{Binding, RemoteItem};
 
@@ -50,8 +50,16 @@ fn changes(action: Action) -> bool {
     )
 }
 
+/// Mark the user on everybody an item names.
+pub fn mark_me(item: &mut RemoteItem, me: &Person) {
+    let facts = &mut item.facts;
+    for person in facts.people.iter_mut().chain(&mut facts.author) {
+        person.me |= !me.id.is_empty() && person.id == me.id;
+    }
+}
+
 /// `Chen's item`, when the item belongs to somebody and not to the user.
-fn others(item: &RemoteItem) -> Option<String> {
+pub fn others(item: &RemoteItem) -> Option<String> {
     let people = &item.facts.people;
     if people.iter().any(|person| person.me) {
         return None;

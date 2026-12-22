@@ -551,7 +551,10 @@ pub enum Whose {
     Everyone,
     /// One person, by [`Person::id`]. `name` is for reading, and matches the person at another
     /// provider.
-    Person { id: String, name: String },
+    Person {
+        id: String,
+        name: String,
+    },
 }
 
 impl Whose {
@@ -915,7 +918,10 @@ pub enum Refusal {
     Conflict(String),
     Missing(String),
     /// The provider asks to wait, for this many seconds when it says so.
-    Slow { note: String, after: Option<u64> },
+    Slow {
+        note: String,
+        after: Option<u64>,
+    },
     /// This provider has no such thing.
     Absent,
     /// Kubiq did not get an answer.
@@ -1025,6 +1031,10 @@ pub struct Activity {
     /// How the item is worked on. `None` when nobody works on it here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub way: Option<Way>,
+    /// A text that **Finish** can offer as its comment: the steps of the mission that are done.
+    /// Only on an item that was opened, and only when a step is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
 }
 
 impl Activity {
@@ -1076,13 +1086,24 @@ pub enum ItemWrite {
     Body(String),
     Labels(Vec<String>),
     /// By [`FieldInfo::key`]. An empty text clears it.
-    Field { key: String, value: String },
+    Field {
+        key: String,
+        value: String,
+    },
     Comment(String),
     /// Tick or untick one step.
-    Step { step: ItemShort, done: bool },
-    CreateStep { title: String },
+    Step {
+        step: ItemShort,
+        done: bool,
+    },
+    CreateStep {
+        title: String,
+    },
     /// Link a pull request that exists.
-    LinkPull { repo: String, number: u64 },
+    LinkPull {
+        repo: String,
+        number: u64,
+    },
 }
 
 impl ItemWrite {
@@ -1247,6 +1268,8 @@ pub struct PullRow {
     pub draft: bool,
     #[serde(default)]
     pub state: PullState,
+    /// The head branch. The branch of a fork is `owner:branch`, which is no name that git takes, so
+    /// it never looks like a branch of the repository itself.
     pub source: String,
     pub target: String,
     /// The worst check, or `None` when there is no check or it was not read.
@@ -1514,13 +1537,26 @@ pub struct NewPull {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PullWrite {
-    Reply { thread: String, text: String },
-    Resolve { thread: String, resolved: bool },
+    Reply {
+        thread: String,
+        text: String,
+    },
+    Resolve {
+        thread: String,
+        resolved: bool,
+    },
     Vote(Verdict),
-    Merge { strategy: Strategy },
+    Merge {
+        strategy: Strategy,
+    },
     /// Merge when the conditions pass, or stop that.
-    AutoMerge { on: bool, strategy: Strategy },
-    Rerun { check: String },
+    AutoMerge {
+        on: bool,
+        strategy: Strategy,
+    },
+    Rerun {
+        check: String,
+    },
 }
 
 impl PullWrite {
@@ -1607,7 +1643,10 @@ pub struct ReviewDraft {
 pub enum DraftEdit {
     /// Add an entry, or replace the one with this id.
     Put(DraftEntry),
-    SetState { entry: DraftEntryId, state: DraftState },
+    SetState {
+        entry: DraftEntryId,
+        state: DraftState,
+    },
     Verdict(Option<Verdict>),
     Discard,
 }
@@ -1654,10 +1693,16 @@ pub enum ProvidersRequest {
     /// Everything that is configured. Answered with [`ProvidersEvent::Config`].
     Get,
     /// Add a provider, or replace the one with this id.
-    Save { provider: Box<Binding> },
+    Save {
+        provider: Box<Binding>,
+    },
     /// Drop a provider. Tasks and missions stay, and lose their link.
-    Remove { provider: BindingId },
-    SetWork { work: Work },
+    Remove {
+        provider: BindingId,
+    },
+    SetWork {
+        work: Work,
+    },
     /// The containers of a connection. Answered with [`ProvidersEvent::Containers`].
     Containers {
         ask: TaskSrcQueryId,
@@ -1712,6 +1757,9 @@ pub enum ProvidersRequest {
         ask: TaskSrcQueryId,
         provider: BindingId,
         new: Box<NewItem>,
+        /// The user said yes, for a step below an item of another person.
+        #[serde(default)]
+        confirmed: bool,
     },
     /// Make or repair the branch, the workspace and the mission, then write what is ticked.
     WorkOn {
@@ -1776,6 +1824,10 @@ pub enum ProvidersRequest {
         ask: TaskSrcQueryId,
         pull: PullRef,
         write: PullWrite,
+        /// [`PullDetail::head`] that the user looked at. A vote and a merge are refused with
+        /// [`Refusal::Conflict`] when the pull request has another one now, and when this is empty.
+        #[serde(default)]
+        head: String,
         #[serde(default)]
         confirmed: bool,
     },
@@ -1792,12 +1844,20 @@ pub enum ProvidersRequest {
         ask: TaskSrcQueryId,
         pull: PullRef,
     },
-    Draft { pull: PullRef },
-    EditDraft { pull: PullRef, edit: DraftEdit },
+    Draft {
+        pull: PullRef,
+    },
+    EditDraft {
+        pull: PullRef,
+        edit: DraftEdit,
+    },
     /// Send every entry that [`DraftEntry::goes`], and the verdict.
     PublishDraft {
         ask: TaskSrcQueryId,
         pull: PullRef,
+        /// As in [`ProvidersRequest::PullWrite`], for a draft that has a verdict.
+        #[serde(default)]
+        head: String,
     },
 }
 

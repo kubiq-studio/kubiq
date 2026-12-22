@@ -195,7 +195,7 @@ fn a_change_of_the_labels_keeps_the_one_with_no_name() {
     };
     write(&["web"]).expect("the labels");
     let refused = write(&["nothing"]).expect_err("no such label");
-    assert!(matches!(refusal(&refused), Refusal::Denied(_)));
+    assert!(matches!(refusal(&refused), Refusal::Other(_)));
     script.done();
 }
 
@@ -224,6 +224,54 @@ fn an_address_names_a_card_and_another_board_is_refused() {
         .open(&who(), &binding(), &RemoteItemId::new("Ab12Cd34"))
         .expect_err("another board");
     assert!(matches!(refusal(&refused), Refusal::Missing(_)));
+    script.done();
+}
+
+/// Chen took the card after the user looked at it.
+#[test]
+fn a_card_that_changed_is_not_taken() {
+    let script = script();
+    script.get(&format!("/1/cards/{CARD}"), card(CARD, "l1", IS));
+    let refused = provider(&script)
+        .write(
+            &who(),
+            &binding(),
+            &RemoteItemId::new(CARD),
+            &ItemWrite::AssignMe,
+            &Revision::new(WAS),
+        )
+        .expect_err("a conflict");
+    assert!(matches!(refusal(&refused), Refusal::Conflict(_)));
+    script.done();
+}
+
+/// The card is there, whatever the read after it says.
+#[test]
+fn a_made_card_is_not_lost_when_it_is_not_read_again() {
+    let script = script();
+    script
+        .get(&format!("{BOARD}/lists"), lists())
+        .on(
+            "POST",
+            "/1/cards",
+            json!("idList=l1&name=New&desc="),
+            card(CARD, "l1", IS),
+        )
+        .refuse(
+            "GET",
+            &format!("/1/cards/{CARD}?{ALL}"),
+            Value::Null,
+            503,
+            json!("busy"),
+        );
+    let new = NewItem {
+        title: "New".into(),
+        ..NewItem::default()
+    };
+    let made = provider(&script)
+        .make(&who(), &binding(), &new)
+        .expect("the card");
+    assert_eq!(made.id.as_str(), CARD);
     script.done();
 }
 

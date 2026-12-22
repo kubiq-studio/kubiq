@@ -115,6 +115,7 @@ fn overview(
         "task_id": mission.to_string(),
         "title": parent.title,
         "description": parent.description,
+        "description_is_data": settings.from_item.then_some(crate::mission::prompts::DATA),
         "phase": Phase::of(parent.status).label(),
         "settings": {
             "driver": settings.driver.label(),
@@ -155,6 +156,9 @@ fn read_brief(
         "key": anchor.key,
         "title": anchor.title,
         "description": anchor.description,
+        "description_is_data": crate::mission::runner::settings_of(anchor)
+            .from_item
+            .then_some(crate::mission::prompts::DATA),
         // The same shape `attach_document` answers with and the tasks server writes, `kind` and
         // all: one reading of an attachment across every surface a model sees.
         "attachments": anchor

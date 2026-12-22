@@ -8,7 +8,7 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use kubiq_proto::ids::{BindingId, ConnectionId, ProjectId};
+use kubiq_proto::ids::{BindingId, ConnectionId, ProjectId, TaskId};
 use kubiq_proto::providers::{
     Action, Description, ItemRef, Person, PullDetail, PullRef, PullRow, Refusal,
 };
@@ -59,6 +59,11 @@ pub struct Held {
     pub details: HashMap<PullRef, PullDetail>,
     /// Which provider showed an item first, for each query.
     pub claims: HashMap<(ProjectId, String), HashMap<Claim, BindingId>>,
+    /// The missions whose steps are compared next.
+    pub steps: HashSet<(ProjectId, TaskId)>,
+    /// The steps whose child item was refused for good. They are not tried again in this run,
+    /// because a call that failed after it made something would make it twice.
+    pub steps_refused: HashSet<TaskId>,
     /// The items and pull requests that a verb works on now.
     busy: HashSet<String>,
 }
