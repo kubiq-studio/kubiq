@@ -662,6 +662,9 @@ impl AppState {
         let Some(message) = self.receive_browser(message, cx) else {
             return;
         };
+        let Some(message) = self.receive_figure(host, message, cx) else {
+            return;
+        };
         let Some(message) = self.receive_publish(message, cx) else {
             return;
         };
@@ -1078,6 +1081,7 @@ impl AppState {
                 // A pasted picture's write landing is the optimistic chip proved right, so the
                 // row is forgotten and nothing else happens.
                 self.pasted_write_settled(project_id, &rel_path, None, cx);
+                self.figure_write_settled(project_id, &rel_path, None, cx);
                 // What the buffer holds now, not what was written: anything typed while the save
                 // was in flight is still unsaved, and the tab has to keep saying so.
                 let current = self
@@ -2757,6 +2761,10 @@ impl AppState {
                     update.as_ref(),
                     kubiq_proto::conversation::ConvUpdate::TurnEnded { .. }
                 );
+                // A redraw of the figure in the dialog reaches the dialog too.
+                if let kubiq_proto::conversation::ConvUpdate::Figure(block) = update.as_ref() {
+                    self.refresh_figure_dialog(&block.figure);
+                }
                 // What the Control screen's activity feed files for this update, if anything.
                 let feed = match update.as_ref() {
                     kubiq_proto::conversation::ConvUpdate::Started { .. } => {
@@ -4141,6 +4149,7 @@ impl AppState {
         // up. Both are still worth telling the ordinary path about — a pasted picture can be open
         // in a tab too.
         self.pasted_write_settled(project, &rel_path, Some(&reason), cx);
+        self.figure_write_settled(project, &rel_path, Some(&reason), cx);
         self.fail_attachment_preview(project, &rel_path, &reason);
 
         let mut question = None;

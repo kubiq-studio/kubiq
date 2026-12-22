@@ -2103,6 +2103,7 @@ impl AppState {
             diagrams: RefCell::new(HashMap::new()),
             diagram_asks: RefCell::new(Vec::new()),
             exported_asks: RefCell::new(Vec::new()),
+            figures: Default::default(),
             viewports: RefCell::new(HashMap::new()),
             viewport_drag: RefCell::new(None),
             vim: VimState::default(),

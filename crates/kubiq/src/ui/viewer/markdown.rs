@@ -600,13 +600,13 @@ pub(crate) fn loaded_image(
             ::image::ImageFormat::Png,
         )
         .ok()?;
-    Some(crate::state::zoom::ImageZoom {
-        key: format!("md-image::{url}"),
-        title: title.to_string(),
-        image: std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)),
-        width: width as f32,
-        height: height as f32,
-    })
+    Some(crate::state::zoom::ImageZoom::image(
+        format!("md-image::{url}"),
+        title,
+        std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)),
+        width as f32,
+        height as f32,
+    ))
 }
 
 /// The fenced blocks a document holds that a diagram renderer draws.

@@ -155,6 +155,14 @@ merman = { version = "=0.8.0", default-features = false, features = [
     "layout-cytoscape",
     "svg",
 ] }
+# The text widths a diagram is laid out with, and the facts `state/diagrams/check.rs` reads off a
+# drawn one. **The version and the features are GPUI's own**, because GPUI paints the SVG with them:
+# another version could resolve another font. Already in the graph, so it adds no crate.
+usvg = { version = "0.46", default-features = false, features = [
+    "text",
+    "system-fonts",
+    "memmap-fonts",
+] }
 # The content address a cached diagram is filed under. A stable hash, because the name has to mean
 # the same thing after a restart and after a toolchain upgrade.
 sha2 = "0.11"
@@ -319,6 +327,11 @@ kubiq-proto = { path = "../kubiq-proto" }
 # A window with no graphics device behind it. Same revision as the dependency above — this only
 # turns on the test platform, and never becomes a dependency of the binary.
 gpui = { package = "gpui-pre", version = "=0.3.8", features = ["test-support"] }
+# The rasteriser behind GPUI's SVG pictures, for the Mermaid review sheet (`just mermaid-sheet`).
+resvg = { version = "0.46", default-features = false, features = ["text"] }
+# Real figures for the card's tests and its captures. The layout engine behind `draw` stays out of
+# the interface's own graph.
+kubiq-figure = { path = "../kubiq-figure", features = ["draw"] }
 # A throwaway workarea for the diagram cache's disk tier
 tempfile = "3"
 # tests/capture.rs: the headless wgpu renderer and the cosmic-text text system (`just shots`)

@@ -1,0 +1,19 @@
+erDiagram
+    PROJECT ||--o{ SESSION : contains
+    SESSION ||--|{ PANE : groups
+    PANE }o--|| HARNESS : runs
+    PROJECT {
+        ulid id PK
+        string name "The name in the title bar"
+        string absolute_path UK
+    }
+    SESSION {
+        ulid id PK
+        ulid project_id FK
+        datetime last_opened_at
+    }
+    PANE {
+        ulid id PK
+        int columns
+        int rows
+    }

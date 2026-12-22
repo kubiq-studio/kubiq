@@ -14,6 +14,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Context, Entity, Pixels, SharedString, Subscription, px};
@@ -24,6 +25,7 @@ use kubiq_proto::conversation::{
     RateLimitRecord, StopReason, Subagent, TokenSpend, ToolCallPatch, ToolCallRecord, ToolStatus,
     UsageRecord,
 };
+use kubiq_proto::figure::{FigureBlock, FigureId, FigureRecord};
 use kubiq_proto::ids::AskId;
 use kubiq_proto::work::{Activity, AgentId};
 
@@ -71,6 +73,9 @@ pub enum ConvBlock {
     },
     /// A tool call and whether its detail is open.
     Tool { call: ToolCallRecord, open: bool },
+    /// A figure the agent drew: a diagram, a chart or a drawing. It sits directly after the tool
+    /// call that named it, and it never folds into a run of tool calls.
+    Figure(Box<FigureBlock>),
     /// Where the harness compacted: everything above is still what was said, but the agent no
     /// longer holds it. Nobody said it, so it carries no attribution.
     Compacted,
@@ -85,6 +90,7 @@ impl ConvBlock {
                 subagent.as_ref()
             }
             ConvBlock::Tool { call, .. } => call.subagent.as_ref(),
+            ConvBlock::Figure(block) => block.subagent.as_ref(),
         }
     }
 
@@ -296,6 +302,9 @@ impl Run {
     }
 }
 
+/// The length a block's markdown was read at, and the closed Mermaid fences it had.
+type ReadFences = (usize, Rc<Vec<String>>);
+
 /// A live agent's conversation.
 #[derive(Clone, Debug)]
 pub struct Conversation {
@@ -486,6 +495,8 @@ pub struct Conversation {
     ///
     /// ponytail: one slot. A per-block map if a static transcript ever measures slow.
     markdown: RefCell<Option<(usize, SharedString)>>,
+    /// The closed Mermaid fences of each block that has the word, with the length they were read at.
+    fences: RefCell<HashMap<usize, ReadFences>>,
     /// Whether a draw is already scheduled for this conversation — see [`Self::notify_due`].
     notify_pending: Cell<bool>,
 }
@@ -493,9 +504,10 @@ pub struct Conversation {
 /// What a frame reads off `blocks`, cached so it is scanned when the transcript grows rather than
 /// once per frame per block.
 ///
-/// **Keyed by length and by who is being read**, which is sound because `blocks` is append-only and
+/// **Keyed by length and by who is being read**, which is sound because `blocks` only grows and
 /// a block's body growing cannot change either answer: a chunk that lengthens the tail leaves both
-/// the visible set and the subagent set exactly as they were.
+/// the visible set and the subagent set exactly as they were. A figure inserted in the middle
+/// changes the length, so it rebuilds the index too.
 #[derive(Clone, Debug, Default)]
 struct BlockIndex {
     /// The `blocks.len()` this was built from.
@@ -559,6 +571,7 @@ impl Conversation {
             open: None,
             index: RefCell::default(),
             markdown: RefCell::default(),
+            fences: RefCell::default(),
             notify_pending: Cell::new(false),
         }
     }
@@ -582,17 +595,131 @@ impl Conversation {
                     .viewing
                     .as_deref()
                     .filter(|id| index.subagents.contains(*id));
-                index.visible = Arc::new(
-                    self.blocks
+                index.visible = Arc::new(match viewing {
+                    Some(_) => self
+                        .blocks
                         .iter()
                         .enumerate()
                         .filter(|(_, block)| block.subagent_id() == viewing)
                         .map(|(ix, _)| ix)
                         .collect(),
-                );
+                    None => self.main_blocks(),
+                });
             }
         }
         self.index.borrow()
+    }
+
+    /// The main transcript: the conversation's own blocks, and each subagent's figures directly
+    /// after the call that spawned it. The picture is the part of a delegate's work the reader
+    /// must not have to look for.
+    fn main_blocks(&self) -> Vec<usize> {
+        let mut mirrored: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (ix, block) in self.blocks.iter().enumerate() {
+            if let (ConvBlock::Figure(_), Some(who)) = (block, block.subagent_id()) {
+                mirrored.entry(who).or_default().push(ix);
+            }
+        }
+        let mut visible = Vec::new();
+        for (ix, block) in self.blocks.iter().enumerate() {
+            if block.subagent_id().is_some() {
+                continue;
+            }
+            visible.push(ix);
+            if let ConvBlock::Tool { call, .. } = block
+                && let Some(figures) = mirrored.remove(call.id.as_str())
+            {
+                visible.extend(figures);
+            }
+        }
+        visible
+    }
+
+    /// The last thing the agent said or did. A figure is the product of a call, not a step, so it
+    /// says nothing about what the agent does now.
+    fn last_step(&self) -> Option<&ConvBlock> {
+        self.blocks
+            .iter()
+            .rev()
+            .find(|block| !matches!(block, ConvBlock::Figure(_)))
+    }
+
+    /// The figure block with this id, if the transcript holds it.
+    pub fn figure(&self, id: &FigureId) -> Option<&FigureBlock> {
+        self.blocks.iter().find_map(|block| match block {
+            ConvBlock::Figure(held) if held.figure.id == *id => Some(held.as_ref()),
+            _ => None,
+        })
+    }
+
+    fn figure_mut(&mut self, id: &FigureId) -> Option<&mut FigureBlock> {
+        self.blocks.iter_mut().find_map(|block| match block {
+            ConvBlock::Figure(held) if held.figure.id == *id => Some(held.as_mut()),
+            _ => None,
+        })
+    }
+
+    /// Replace the record of a figure the transcript already holds. `false` where it holds none.
+    pub fn update_figure(&mut self, record: FigureRecord) -> bool {
+        match self.figure_mut(&record.id) {
+            Some(held) => {
+                held.figure = record;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Place a figure, or replace the one with the same id where it already is.
+    ///
+    /// The first one goes directly after the tool call that named it, and after the other figures
+    /// of that call. With no such call in the transcript, it goes at the end.
+    fn upsert_figure(&mut self, block: FigureBlock) {
+        if let Some(held) = self.figure_mut(&block.figure.id) {
+            held.figure = block.figure;
+            return;
+        }
+        let place = block
+            .tool_call
+            .as_deref()
+            .and_then(|call| self.tools.get(call).copied())
+            .map(|call| {
+                let after = &self.blocks[call + 1..];
+                call + 1
+                    + after
+                        .iter()
+                        .take_while(|next| {
+                            matches!(next, ConvBlock::Figure(held)
+                                if held.tool_call == block.tool_call)
+                        })
+                        .count()
+            })
+            .unwrap_or(self.blocks.len());
+        self.insert_block(place, ConvBlock::Figure(Box::new(block)));
+    }
+
+    /// Insert a block, and move every position this record holds into `blocks` past it.
+    fn insert_block(&mut self, at: usize, block: ConvBlock) {
+        if at < self.blocks.len() {
+            for ix in self.tools.values_mut() {
+                *ix += usize::from(*ix >= at);
+            }
+            if let Some((_, ix)) = &mut self.open {
+                *ix += usize::from(*ix >= at);
+            }
+            self.touched_thoughts = self
+                .touched_thoughts
+                .iter()
+                .map(|ix| ix + usize::from(*ix >= at))
+                .collect();
+            for ask in &mut self.asks {
+                // A count, not a position: an ask filed when `at` blocks existed stays above it.
+                ask.at_block += usize::from(ask.at_block > at);
+            }
+            self.markdown.take();
+            self.fences.take();
+        }
+        self.blocks.insert(at, block);
     }
 
     /// The markdown of block `ix`, as a `SharedString`, without copying a streaming tail once per
@@ -609,6 +736,20 @@ impl Conversation {
         let text = SharedString::from(body.to_string());
         *slot = Some((ix, text.clone()));
         text
+    }
+
+    /// The closed Mermaid fences in the body of block `ix`, which the transcript draws as pictures.
+    /// Kept by [`Self::markdown`]'s rule: an equal length is an unchanged block.
+    pub fn fences(&self, ix: usize, body: &str) -> Rc<Vec<String>> {
+        let mut held = self.fences.borrow_mut();
+        if let Some((length, found)) = held.get(&ix)
+            && *length == body.len()
+        {
+            return found.clone();
+        }
+        let found = Rc::new(super::figures::closed_mermaid(body));
+        held.insert(ix, (body.len(), found.clone()));
+        found
     }
 
     /// Whether this conversation's next draw is due, or a frame is already coming that will do it.
@@ -691,6 +832,7 @@ impl Conversation {
         self.blocks
             .iter()
             .rev()
+            .filter(|block| !matches!(block, ConvBlock::Figure(_)))
             .find(|block| block.subagent_id() == Some(id))
             .and_then(|block| match block {
                 ConvBlock::Tool { call, .. } => Some(call.title.clone()),
@@ -700,7 +842,7 @@ impl Conversation {
                 ConvBlock::Agent { body, .. } => {
                     Some(last_line(body).unwrap_or_else(|| "Writing".to_string()))
                 }
-                ConvBlock::User { .. } | ConvBlock::Compacted => None,
+                ConvBlock::User { .. } | ConvBlock::Compacted | ConvBlock::Figure(_) => None,
             })
     }
 
@@ -715,12 +857,15 @@ impl Conversation {
         self.blocks
             .iter()
             .rev()
+            .filter(|block| !matches!(block, ConvBlock::Figure(_)))
             .find(|block| block.subagent_id() == Some(id))
             .map_or(Doing::Unknown, |block| match block {
                 ConvBlock::Tool { .. } => Doing::Tools,
                 ConvBlock::Thought { .. } => Doing::Thinking,
                 ConvBlock::Agent { .. } => Doing::Writing,
-                ConvBlock::User { .. } | ConvBlock::Compacted => Doing::Unknown,
+                ConvBlock::User { .. } | ConvBlock::Compacted | ConvBlock::Figure(_) => {
+                    Doing::Unknown
+                }
             })
     }
 
@@ -763,7 +908,7 @@ impl Conversation {
     /// spawning `Task` call has finished is not the one asking, and attributing the ask to it
     /// would file the question in a transcript nobody is reading.
     pub fn asking_subagent(&self) -> Option<String> {
-        let id = self.blocks.last()?.subagent_id()?;
+        let id = self.last_step()?.subagent_id()?;
         match self.subagent_status(id) {
             Some(ToolStatus::Pending | ToolStatus::InProgress) | None => Some(id.to_string()),
             Some(ToolStatus::Completed | ToolStatus::Failed) => None,
@@ -781,9 +926,9 @@ impl Conversation {
     /// The blocks to draw, for whoever is being read — as indices, because an element id and the
     /// tool-toggle listener both key off a block's position in `blocks`.
     ///
-    /// One transcript at a time: the main agent's own turns exclude every subagent's, and a
-    /// subagent's include only its own. The rule lives here so the switcher and the transcript
-    /// cannot disagree about it.
+    /// One transcript at a time: the main agent's own turns exclude every subagent's, except its
+    /// figures ([`Self::main_blocks`]), and a subagent's include only its own. The rule lives here
+    /// so the switcher and the transcript cannot disagree about it.
     ///
     /// Cached in [`BlockIndex`] and handed out as an `Arc`, so a frame costs a reference count
     /// rather than a filtered copy of the whole transcript.
@@ -808,7 +953,7 @@ impl Conversation {
             // it began.
             (Run::Idle, None) => Activity::Thinking,
             (Run::Idle, Some(_)) => Activity::Ended,
-            (Run::Working, _) => match self.blocks.last() {
+            (Run::Working, _) => match self.last_step() {
                 Some(ConvBlock::Thought { .. }) => Activity::Thinking,
                 Some(ConvBlock::Tool { .. }) => Activity::Tools,
                 _ => Activity::Writing,
@@ -1034,6 +1179,9 @@ impl Conversation {
             // `AgentChanged` (T-283), under the rename-first precedence only it can apply; the
             // transcript has nothing to keep of it.
             ConvUpdate::Title(_) => {}
+            // Beside the prose, not part of it: a message still open keeps growing under the
+            // figure's row.
+            ConvUpdate::Figure(block) => self.upsert_figure(*block),
             ConvUpdate::Compacted => {
                 // A divider ends whatever was open above it: the next chunk is the agent talking
                 // about a context it no longer shares with the one before.

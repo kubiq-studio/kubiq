@@ -45,7 +45,7 @@ pub fn exported(app: &AppState, key: &str, source: &str, cx: &mut Context<AppSta
 }
 
 /// One picture on the shared camera: fitted to start, wheel to zoom, drag to pan.
-fn surface(
+pub(crate) fn surface(
     app: &AppState,
     key: &str,
     picture: crate::app::DiagramPicture,
@@ -105,6 +105,11 @@ pub fn publish(app: &AppState, source: &str) {
     RESOLVED.with_borrow_mut(|resolved| resolved.insert(source.to_string(), entry));
 }
 
+/// What [`publish`] handed over for a source, for a renderer that draws the states itself.
+pub(crate) fn resolved(source: &str) -> Option<DiagramEntry> {
+    RESOLVED.with_borrow(|resolved| resolved.get(source).cloned())
+}
+
 thread_local! {
     /// What each fence drawn so far resolved to. The window is single-threaded and the block
     /// renderer runs on it, so this is a hand-off between two points in one frame rather than
@@ -160,13 +165,13 @@ fn draw(entry: DiagramEntry, source: &str) -> (AnyElement, Option<ImageZoom>) {
         DiagramEntry::Ready(picture) => {
             let (width, height) =
                 scale_to_measure(picture.width, picture.height, current_measure());
-            let target = ImageZoom {
-                key: source.to_string(),
-                title: "Diagram".to_string(),
-                image: picture.image.clone(),
-                width: picture.width,
-                height: picture.height,
-            };
+            let target = ImageZoom::image(
+                source,
+                "Diagram",
+                picture.image.clone(),
+                picture.width,
+                picture.height,
+            );
             let picture = img(ImageSource::Image(picture.image))
                 .flex_none()
                 .w(px(width))

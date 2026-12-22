@@ -1027,6 +1027,19 @@ pub fn context_menu(
     on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    context_menu_on(1, id, at, items, on_pick, on_dismiss)
+}
+
+/// [`context_menu`], for one that a control inside a modal can open: `layer` is
+/// [`MODAL_MENU_LAYER`] there, or the modal covers the menu.
+pub fn context_menu_on(
+    layer: usize,
+    id: impl Into<ElementId>,
+    at: Point<Pixels>,
+    items: Vec<ContextItem>,
+    on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let id = id.into();
     deferred(
         anchored()
@@ -1039,7 +1052,7 @@ pub fn context_menu(
                 Some(Rc::new(on_dismiss)),
             )),
     )
-    .priority(1)
+    .priority(layer)
 }
 
 /// The panel a context menu is. Exported so the style reference can draw one in place, without

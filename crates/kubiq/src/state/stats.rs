@@ -343,7 +343,7 @@ fn failed_prompt(conversation: &Conversation) -> Option<String> {
     let last = conversation
         .blocks
         .iter()
-        .rposition(|block| !matches!(block, ConvBlock::Compacted))?;
+        .rposition(|block| !matches!(block, ConvBlock::Compacted | ConvBlock::Figure(_)))?;
     match &conversation.blocks[last] {
         ConvBlock::User { text, .. } if !text.trim().is_empty() => Some(text.clone()),
         _ => None,

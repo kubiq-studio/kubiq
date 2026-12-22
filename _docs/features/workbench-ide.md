@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: The rail's IDE mode — the project's file explorer and its right-click menu, the editor tabs each open file is a panel of, the viewer that draws one by kind, Markdown reading width and its minimap, diagrams and Excalidraw scenes, the image editor over any picture, and how a file is saved.
 read_when: you are changing the explorer tree, the editor tabs, what a file panel draws, which viewer draws it, how a diagram is rendered or cached, capturing the window, editing a picture, or saving a file
-updated: 2026-12-17
+updated: 2026-12-22
 verified: 2026-12-17
-code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/node.rs, crates/kubiq/src/state/tree.rs, crates/kubiq/src/state/item.rs, crates/kubiq/src/ext/facet.rs, crates/kubiq/src/ui/item.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs]
+code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/node.rs, crates/kubiq/src/state/tree.rs, crates/kubiq/src/state/item.rs, crates/kubiq/src/ext/facet.rs, crates/kubiq/src/ui/item.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/diagrams/colours.rs, crates/kubiq/src/state/diagrams/text.rs, crates/kubiq/src/state/diagrams/style.rs, crates/kubiq/src/state/diagrams/check.rs, crates/kubiq/src/state/zoom.rs, crates/kubiq/src/ui/viewer/zoom_modal.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly
 ---
@@ -609,10 +609,22 @@ The positions reset on each conversion (`G486`). A source that does not convert 
 The panel then shows "The converter failed on the Mermaid source. Check the syntax, then try again." and the error of the converter.
 The converter cannot take apart some families, and those draw as one image that does not drag.
 
+**A diagram takes its colours from the theme tokens.** The frame thread reads them into one
+`DiagramColours` value, and the background thread draws with that value. A diagram uses Mermaid's
+`base` theme and `classic` look, so no box has a gradient outline.
+
+**A diagram is measured in the font that paints it.** The renderer asks `usvg` for each text width,
+at the version GPUI uses and over the system fonts. The font is the system's sans-serif face, because
+the workspace embeds none. The same source can thus have another size on another machine.
+
+**A Gantt chart is as wide as its dates need.** The first pass counts the dates, and a second pass
+draws at that width, up to 4000 px. Two dates that still touch lose the second one, for example at
+the end of a month. Its grid line stays.
+
 **A drawn diagram is cached twice: in the window, and in the project's workarea.** The key is the
-source's hash, the palette, and a marker for the renderer's version — the palette because the
-renderer bakes its colours into the markup, so light and dark are two pictures rather than one
-recoloured. The workarea is a directory the host reserves for the interface and never reads inside,
+source's hash, the token values, and a marker for the renderer's version — the token values because
+the renderer bakes its colours into the markup, so two themes are two pictures rather than one
+recoloured. An entry on disk that names another font than this machine's is a miss. The workarea is a directory the host reserves for the interface and never reads inside,
 and it arrives on every project message as an absolute path rather than being composed from the
 config root, which is what makes a host on another machine a change of value rather than of code.
 **The cache is disposable**: deleting the workarea costs re-renders and loses nothing.
@@ -641,6 +653,12 @@ markdown view publishes the column it laid out at last frame (`MdView::publish_f
 the block's toolbar raises `ui::viewer::zoom_modal::render` near-fullscreen with pan, zoom (the same
 `state::viewport::Viewport` camera a panel already draws on, under its own key so it does not fight
 the inline picture's) and a Copy image button (`app::copy_image`).
+The picture is an image or an Archify scene (`state::zoom::ZoomPicture`). The native painter draws a
+scene, so it is sharp at each scale. An SVG image is rasterised again 160 ms after the camera stops,
+at the scale on screen and up to 4096 device pixels on the long side
+(`AppState::settle_image_zoom`). The work is off the frame thread, and the old copy stays until the
+new one lands. A bitmap does not change. `ImageZoom::with_controls` puts a caller's own controls in
+the footer.
 `WorkbenchState::image_zoom` carries which picture, one at a time on
 `state::overlay::Layer::ImageZoom`'s rung — above the plan surface, since a fence inside its own
 rendered markdown can raise the same button. The toolbar builds the button through `window.root`
@@ -1119,13 +1137,22 @@ original bytes) and Cancel or Escape (`cancel_feedback_edit()`) drops it.
 
 `state/diagrams.rs` is the Mermaid renderer and its disk tier, and it is the only place in the
 interface that names `merman`. `render()` is one source in and one picture out, sized by `view_box()`
-off the SVG's own `viewBox`; `key()` is the content address — the source, the palette and the
-renderer's version marker, which moves with the `=` pin in `Cargo.toml`; `cache_dir()` joins the
+off the SVG's own `viewBox`; `key()` is the content address — the source, the token values and the
+renderer's version marker, which moves with the `=` pin in `Cargo.toml` and with each change to
+Kubiq's own configuration; `cache_dir()` joins the
 workarea the host sent with the interface's own subdirectory; `Disk` reads and atomically writes one
 entry there, swallowing every IO failure as a cache miss; and `resolve()` is the whole of what runs
 on the background executor. `AppState::diagram()` answers what the window holds and queues what it
 does not, `drain_diagram_asks()` hands the queue to `cx.background_spawn` once the frame is built —
 never from inside one — and `diagram_drawn()` takes each answer back by its key and notifies.
+
+Four files sit under it. `diagrams/colours.rs` holds `DiagramColours` and the Mermaid site config.
+`diagrams/text.rs` picks the font and measures text. `diagrams/style.rs` corrects the markup: it
+replaces each `[id$=…]` CSS selector with the ids that it matches, because `resvg` drops the whole
+rule that holds one. Without that pass an aggregation shows as a composition. `diagrams/check.rs`
+is `findings()`, which names text wider than its box, boxes that overlap and text cut at the edge.
+The corpus in `crates/kubiq/tests/assets/mermaid/` guards all of it, and `just mermaid-sheet` draws
+it for a person to review.
 
 The same module holds a second, read-only tier under `key_for(EXPORTED, …)` for the draw.io
 fallback — a `.drawio` file the native converter cannot read: `resolve_exported()` only ever reads the
@@ -1425,7 +1452,7 @@ query typed now is shown: while the next answer is on its way, the list has no s
 | A diagram's source will not render | The renderer's own sentence is shown in the danger colour above the source, which is the only place it is any use. Nothing is written down, and the next ask renders again, because it may follow the edit that fixed it |
 | A Markdown fence has not resolved yet | The block draws an ellipsis and fills in on the frame its picture lands. The rest of the document is drawn |
 | The workarea cannot be read or written | Every failure is a cache miss, never an error: the diagram is rendered again and the picture is drawn. A half-written entry is a miss too, because it carries no usable size |
-| The palette is switched with a diagram on screen | The picture is rendered again for the new palette. The two palettes are two entries, so switching back is a cache hit |
+| The palette is switched with a diagram on screen | The picture is rendered again in the new token colours. Each set of colours is its own entry, so switching back is a cache hit |
 | A window has no project yet | A diagram still renders, with the memory tier alone. There is no workarea to write to until the catalogue has arrived |
 | The capture switch is off | The titlebar has no capture button and the keystroke does nothing. There is nothing to dismiss and nothing to report |
 | The window's render fails (a GPU device lost, a window never painted), or a webview's snapshot does not arrive within its wait | The reason is logged and the capture takes the operating system's route instead |

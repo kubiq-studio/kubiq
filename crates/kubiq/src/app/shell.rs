@@ -1570,6 +1570,7 @@ impl AppState {
         self.workbench.attachment_preview = None;
         self.workbench.teams_create_menu = None;
         self.sink.settings.menu = None;
+        self.figures.menu = None;
         self.drop_explorer_menu(cx);
         self.drop_kb_menu(cx);
         self.drop_db_menu(cx);
@@ -2124,6 +2125,8 @@ impl Render for AppState {
         // and never on this thread.
         self.drain_diagram_asks(cx);
         self.drain_exported_asks(cx);
+        self.settle_figures(cx);
+        self.settle_image_zoom(window, cx);
         tree
     }
 }

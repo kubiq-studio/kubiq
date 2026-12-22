@@ -5,7 +5,8 @@
 //! plain synchronous function and the cache is a directory, which is exactly what lets the window
 //! hand both to a background thread.
 
-use kubiq::state::diagrams::{self, DiagramPalette, Disk};
+use kubiq::state::diagrams::{self, DiagramColours, Disk};
+use kubiq::theme::{self, ThemeId};
 use tempfile::TempDir;
 
 const FLOWCHART: &str =
@@ -15,6 +16,14 @@ const SEQUENCE: &str = "sequenceDiagram\n  Alice->>Bob: Hello\n  Bob-->>Alice: H
 
 /// Not a diagram, and not prose either: a flowchart whose arrow is nonsense.
 const BROKEN: &str = "flowchart TD\n  A[Start] -%%-> ((( B\n";
+
+fn light() -> DiagramColours {
+    DiagramColours::of(&theme::palette_for(ThemeId::LIGHT))
+}
+
+fn dark() -> DiagramColours {
+    DiagramColours::of(&theme::palette_for(ThemeId::DARK))
+}
 
 fn svg_of(image: &diagrams::DiagramImage) -> String {
     String::from_utf8(image.bytes.clone()).expect("the picture is text")
@@ -30,7 +39,7 @@ fn workarea(root: &TempDir) -> String {
 
 #[test]
 fn a_flowchart_renders_to_svg_sized_by_its_view_box() {
-    let image = diagrams::render(FLOWCHART, DiagramPalette::Light).expect("the flowchart");
+    let image = diagrams::render(FLOWCHART, &light()).expect("the flowchart");
     let svg = svg_of(&image);
 
     assert!(svg.starts_with("<svg"), "{}", &svg[..40.min(svg.len())]);
@@ -55,7 +64,7 @@ fn a_flowchart_renders_to_svg_sized_by_its_view_box() {
 
 #[test]
 fn a_sequence_diagram_renders_too() {
-    let image = diagrams::render(SEQUENCE, DiagramPalette::Light).expect("the sequence");
+    let image = diagrams::render(SEQUENCE, &light()).expect("the sequence");
     let svg = svg_of(&image);
 
     assert!(svg.contains("Alice") && svg.contains("Bob"));
@@ -66,7 +75,7 @@ fn a_sequence_diagram_renders_too() {
 fn the_white_card_is_rewritten_to_the_surface_underneath() {
     // merman hard-codes `background-color: white` in the root style in both themes, which would be
     // a white card in the middle of a dark window.
-    for palette in [DiagramPalette::Light, DiagramPalette::Dark] {
+    for palette in [&light(), &dark()] {
         let svg = svg_of(&diagrams::render(FLOWCHART, palette).expect("the flowchart"));
         let root = svg.split_once('>').expect("a root tag").0;
         let style = root.replace(' ', "");
@@ -82,7 +91,7 @@ fn the_white_card_is_rewritten_to_the_surface_underneath() {
 
 #[test]
 fn a_broken_source_answers_a_sentence_rather_than_panicking() {
-    let reason = diagrams::render(BROKEN, DiagramPalette::Light).expect_err("nonsense");
+    let reason = diagrams::render(BROKEN, &light()).expect_err("nonsense");
     assert!(!reason.is_empty());
     // A sentence a person can read, not a debug dump: it goes on screen above the source.
     assert!(!reason.starts_with('{'), "{reason}");
@@ -90,7 +99,7 @@ fn a_broken_source_answers_a_sentence_rather_than_panicking() {
 
 #[test]
 fn prose_with_no_diagram_in_it_is_a_failure_and_not_a_picture() {
-    let reason = diagrams::render("just some words\n", DiagramPalette::Light)
+    let reason = diagrams::render("just some words\n", &light())
         .expect_err("there is no diagram here");
     assert!(!reason.is_empty());
 }
@@ -123,15 +132,15 @@ fn the_view_box_is_its_last_two_numbers_and_nothing_else_is_a_size() {
 
 #[test]
 fn the_two_palettes_are_two_keys_and_two_pictures() {
-    let light = diagrams::key(FLOWCHART, DiagramPalette::Light);
-    let dark = diagrams::key(FLOWCHART, DiagramPalette::Dark);
-    assert_ne!(light, dark, "the palette is not in the key");
+    let key = diagrams::key(FLOWCHART, &light());
+    let other = diagrams::key(FLOWCHART, &dark());
+    assert_ne!(key, other, "the palette is not in the key");
     // A file name, and a content address rather than anything readable.
-    assert_eq!(light.len(), 64);
-    assert!(light.chars().all(|c| c.is_ascii_hexdigit()));
+    assert_eq!(key.len(), 64);
+    assert!(key.chars().all(|c| c.is_ascii_hexdigit()));
 
-    let in_light = diagrams::render(FLOWCHART, DiagramPalette::Light).unwrap();
-    let in_dark = diagrams::render(FLOWCHART, DiagramPalette::Dark).unwrap();
+    let in_light = diagrams::render(FLOWCHART, &light()).unwrap();
+    let in_dark = diagrams::render(FLOWCHART, &dark()).unwrap();
     assert_ne!(
         in_light.bytes, in_dark.bytes,
         "the palette is not reaching the renderer"
@@ -141,13 +150,13 @@ fn the_two_palettes_are_two_keys_and_two_pictures() {
 #[test]
 fn two_sources_are_two_keys_and_one_source_is_one() {
     assert_ne!(
-        diagrams::key(FLOWCHART, DiagramPalette::Light),
-        diagrams::key(SEQUENCE, DiagramPalette::Light)
+        diagrams::key(FLOWCHART, &light()),
+        diagrams::key(SEQUENCE, &light())
     );
     // The whole point of a content address: asked for twice, filed once.
     assert_eq!(
-        diagrams::key(FLOWCHART, DiagramPalette::Light),
-        diagrams::key(FLOWCHART, DiagramPalette::Light)
+        diagrams::key(FLOWCHART, &light()),
+        diagrams::key(FLOWCHART, &light())
     );
 }
 
@@ -158,11 +167,11 @@ fn a_picture_is_written_into_the_workarea_and_read_back_whole() {
     let root = TempDir::new().unwrap();
     let dir = diagrams::cache_dir(&workarea(&root));
 
-    let first = diagrams::resolve(FLOWCHART, DiagramPalette::Light, Some(dir.clone()));
+    let first = diagrams::resolve(FLOWCHART, &light(), Some(dir.clone()));
     let first = first.result.expect("the flowchart");
 
     // A fresh cache over the same directory — a restart, as far as this tier is concerned.
-    let second = Disk::new(dir).read(&diagrams::key(FLOWCHART, DiagramPalette::Light));
+    let second = Disk::new(dir).read(&diagrams::key(FLOWCHART, &light()));
     let second = second.expect("nothing was written down");
     assert_eq!(first.bytes, second.bytes);
     assert_eq!((first.width, first.height), (second.width, second.height));
@@ -174,7 +183,7 @@ fn the_directory_is_made_only_when_there_is_something_to_put_in_it() {
     let dir = diagrams::cache_dir(&workarea(&root));
     assert!(!dir.exists(), "a window that drew nothing left a directory");
 
-    diagrams::resolve(SEQUENCE, DiagramPalette::Dark, Some(dir.clone()))
+    diagrams::resolve(SEQUENCE, &dark(), Some(dir.clone()))
         .result
         .expect("the sequence");
     assert!(dir.is_dir());
@@ -184,7 +193,7 @@ fn the_directory_is_made_only_when_there_is_something_to_put_in_it() {
 fn a_cache_that_cannot_be_read_is_a_re_render_rather_than_an_error() {
     let root = TempDir::new().unwrap();
     let dir = diagrams::cache_dir(&workarea(&root));
-    diagrams::resolve(FLOWCHART, DiagramPalette::Light, Some(dir.clone()))
+    diagrams::resolve(FLOWCHART, &light(), Some(dir.clone()))
         .result
         .unwrap();
 
@@ -193,7 +202,7 @@ fn a_cache_that_cannot_be_read_is_a_re_render_rather_than_an_error() {
     for entry in std::fs::read_dir(&dir).unwrap() {
         std::fs::write(entry.unwrap().path(), b"<svg width=\"100%\"").unwrap();
     }
-    let image = diagrams::resolve(FLOWCHART, DiagramPalette::Light, Some(dir))
+    let image = diagrams::resolve(FLOWCHART, &light(), Some(dir))
         .result
         .expect("a re-render, not an error");
     assert!(image.width > 50.0);
@@ -206,12 +215,12 @@ fn a_source_that_will_not_render_is_never_written_down() {
 
     // Tried again each time, because the next ask may follow the edit that fixed it.
     assert!(
-        diagrams::resolve(BROKEN, DiagramPalette::Light, Some(dir.clone()))
+        diagrams::resolve(BROKEN, &light(), Some(dir.clone()))
             .result
             .is_err()
     );
     assert!(
-        diagrams::resolve(BROKEN, DiagramPalette::Light, Some(dir.clone()))
+        diagrams::resolve(BROKEN, &light(), Some(dir.clone()))
             .result
             .is_err()
     );
@@ -222,15 +231,15 @@ fn a_source_that_will_not_render_is_never_written_down() {
 
 #[test]
 fn a_render_answers_the_key_it_will_be_filed_under() {
-    let answer = diagrams::resolve(SEQUENCE, DiagramPalette::Dark, None);
-    assert_eq!(answer.key, diagrams::key(SEQUENCE, DiagramPalette::Dark));
+    let answer = diagrams::resolve(SEQUENCE, &dark(), None);
+    assert_eq!(answer.key, diagrams::key(SEQUENCE, &dark()));
     assert!(answer.result.is_ok());
 }
 
 #[test]
 fn a_window_with_no_workarea_yet_still_draws() {
     // The frames before the catalogue has arrived: no disk tier, and a picture all the same.
-    let image = diagrams::resolve(FLOWCHART, DiagramPalette::Light, None)
+    let image = diagrams::resolve(FLOWCHART, &light(), None)
         .result
         .expect("the flowchart");
     assert!(image.width > 50.0 && image.height > 50.0);
@@ -240,7 +249,7 @@ fn a_window_with_no_workarea_yet_still_draws() {
 fn no_leftover_temp_file_survives_a_write() {
     let root = TempDir::new().unwrap();
     let dir = diagrams::cache_dir(&workarea(&root));
-    diagrams::resolve(FLOWCHART, DiagramPalette::Light, Some(dir.clone()))
+    diagrams::resolve(FLOWCHART, &light(), Some(dir.clone()))
         .result
         .unwrap();
 
@@ -251,4 +260,226 @@ fn no_leftover_temp_file_survives_a_write() {
     assert_eq!(names.len(), 1, "{names:?}");
     assert!(names[0].ends_with(".svg"), "{names:?}");
     assert!(!names[0].starts_with('.'), "{names:?}");
+}
+
+// ── the corpus ──────────────────────────────────────────────────────
+//
+// One source for each family people draw most. The facts below are read off the picture as the
+// painter resolves it, so they fail when a change to merman, to the site config or to the CSS pass
+// makes a diagram say something else.
+
+/// Each source under `tests/assets/mermaid/`, by name.
+fn corpus() -> Vec<(String, String)> {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets/mermaid");
+    let mut found: Vec<_> = std::fs::read_dir(dir)
+        .expect("the corpus")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "mmd"))
+        .map(|path| {
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read_to_string(&path).expect("a source"))
+        })
+        .collect();
+    found.sort();
+    assert!(found.len() >= 6, "the corpus lost its sources");
+    found
+}
+
+fn source(name: &str) -> String {
+    let found = corpus().into_iter().find(|(held, _)| held == name);
+    found.expect("a corpus source").1
+}
+
+/// The fonts of this machine, as GPUI's SVG renderer loads them.
+fn painter() -> resvg::usvg::Options<'static> {
+    let mut options = resvg::usvg::Options::default();
+    options.fontdb_mut().load_system_fonts();
+    options
+}
+
+fn paths<'a>(group: &'a resvg::usvg::Group, out: &mut Vec<&'a resvg::usvg::Path>) {
+    for node in group.children() {
+        match node {
+            resvg::usvg::Node::Group(group) => paths(group, out),
+            resvg::usvg::Node::Path(path) => out.push(path),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn the_corpus_has_no_figure_findings() {
+    for (name, source) in corpus() {
+        for colours in [light(), dark()] {
+            let image = diagrams::render(&source, &colours)
+                .unwrap_or_else(|error| panic!("{name} does not draw: {error}"));
+            let found = diagrams::findings(&svg_of(&image));
+            assert!(found.is_empty(), "{name}, {:?}: {found:#?}", colours.palette);
+        }
+    }
+}
+
+#[test]
+fn no_stroke_in_the_corpus_is_a_gradient() {
+    let options = painter();
+    for (name, source) in corpus() {
+        let svg = svg_of(&diagrams::render(&source, &dark()).expect("a picture"));
+        let tree = resvg::usvg::Tree::from_str(&svg, &options).expect("a readable SVG");
+        let mut found = Vec::new();
+        paths(tree.root(), &mut found);
+        assert!(!found.is_empty(), "{name} has no shape");
+        for path in found {
+            if let Some(stroke) = path.stroke() {
+                assert!(
+                    matches!(stroke.paint(), resvg::usvg::Paint::Color(_)),
+                    "{name} strokes with a gradient"
+                );
+            }
+        }
+    }
+}
+
+/// Aggregation and inheritance have an empty marker. Composition has a filled one. The painter
+/// drops a rule that it cannot parse, so this reads what it resolved and not what the CSS says.
+#[test]
+fn class_markers_state_the_relation_they_stand_for() {
+    let colours = dark();
+    let svg = svg_of(&diagrams::render(&source("class"), &colours).expect("a picture"));
+    assert!(!svg.contains("[id$="), "a selector the painter cannot read");
+    let tree = resvg::usvg::Tree::from_str(&svg, &painter()).expect("a readable SVG");
+
+    // A marker becomes a group at the end of its edge, so its paths are the ones filled or stroked
+    // in the line colour outside a node. Their fills say which relation it is.
+    let line = colours.line;
+    let is_line = |paint: &resvg::usvg::Paint| match paint {
+        resvg::usvg::Paint::Color(c) => {
+            (u32::from(c.red) << 16 | u32::from(c.green) << 8 | u32::from(c.blue)) == line
+        }
+        _ => false,
+    };
+    let mut found = Vec::new();
+    paths(tree.root(), &mut found);
+    let closed = |path: &resvg::usvg::Path| {
+        path.data()
+            .segments()
+            .any(|part| matches!(part, resvg::usvg::tiny_skia_path::PathSegment::Close))
+    };
+    let lined = |path: &&&resvg::usvg::Path| {
+        closed(path) && path.stroke().is_some_and(|stroke| is_line(stroke.paint()))
+    };
+    let hollow = found
+        .iter()
+        .filter(lined)
+        .filter(|path| !path.fill().is_some_and(|fill| is_line(fill.paint())))
+        .count();
+    let filled = found
+        .iter()
+        .filter(lined)
+        .filter(|path| path.fill().is_some_and(|fill| is_line(fill.paint())))
+        .count();
+    // Hollow: two inheritance triangles and one aggregation diamond. Filled: one composition
+    // diamond and one dependency arrow.
+    assert_eq!((hollow, filled), (3, 2));
+}
+
+#[test]
+fn a_finding_names_the_text_that_does_not_fit() {
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 100" width="300" height="100">
+        <g class="node" id="a"><rect x="80" y="10" width="40" height="30" fill="none" stroke="black"/>
+        <text x="100" y="30" text-anchor="middle" font-size="14">Much too long</text></g>
+        <g class="node" id="b"><rect x="90" y="20" width="200" height="30" fill="none" stroke="black"/>
+        <text x="190" y="40" text-anchor="middle" font-size="14">Second</text></g>
+        <text x="290" y="90" font-size="14">Past the edge</text></svg>"#;
+    assert_eq!(
+        diagrams::findings(svg),
+        [
+            "text \"Much too long\" is wider than its box",
+            "box \"Much too long\" is over box \"Second\"",
+            "text \"Past the edge\" is cut at the edge of the picture",
+        ]
+    );
+}
+
+#[test]
+fn a_gantt_chart_is_as_wide_as_its_dates_need() {
+    let image = diagrams::render(&source("gantt"), &light()).expect("a picture");
+    assert!(image.width > 800.0, "the dates overlap at {}", image.width);
+
+    // The axis starts again at a month, so 31 January and 1 February are one day apart. One of the
+    // two dates goes, and the picture keeps the line of both.
+    let svg = svg_of(&image);
+    assert!(svg.contains("2026-01-31") && !svg.contains(">2026-02-01<"));
+    assert!(
+        !svg.contains(r#"<line stroke="currentColor""#),
+        "a grid line has no token colour"
+    );
+
+    let short = "gantt\n  dateFormat YYYY-MM-DD\n  axisFormat %d\n  section A\n  One :2026-01-01, 3d\n";
+    let image = diagrams::render(short, &light()).expect("a picture");
+    assert!(image.width <= 800.0, "{}", image.width);
+}
+
+/// A theme token is a value in the picture, so a change to one is a new cache entry.
+#[test]
+fn a_token_value_enters_the_key() {
+    let one = light();
+    let other = DiagramColours {
+        accent: one.accent ^ 1,
+        ..one
+    };
+    assert_ne!(
+        diagrams::key(FLOWCHART, &one),
+        diagrams::key(FLOWCHART, &other)
+    );
+}
+
+/// `just mermaid-sheet`: the corpus in light and dark, as PNG files and one page that shows them.
+/// A person reviews it, so it asserts nothing about how a picture looks.
+#[test]
+#[ignore = "writes a review sheet: run `just mermaid-sheet`"]
+fn mermaid_sheet() {
+    use resvg::tiny_skia::{Color, Pixmap, Transform};
+    const SCALE: f32 = 2.0;
+
+    let dir = std::env::var("KUBIQ_MERMAID_SHEET").unwrap_or_else(|_| {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/mermaid-sheet").to_string()
+    });
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).expect("the sheet directory");
+    let options = painter();
+
+    let mut page = String::from("<!doctype html><meta charset=utf-8><title>Mermaid corpus</title>");
+    for (name, source) in corpus() {
+        page.push_str(&format!("<h2>{name}</h2><div style=\"display:flex;gap:16px\">"));
+        for (mode, colours) in [("light", light()), ("dark", dark())] {
+            let started = std::time::Instant::now();
+            let image = diagrams::render(&source, &colours).expect("a picture");
+            eprintln!("{name} {mode}: {:?}", started.elapsed());
+            let svg = svg_of(&image);
+            std::fs::write(dir.join(format!("{name}-{mode}.svg")), &svg).expect("the SVG");
+
+            let tree = resvg::usvg::Tree::from_str(&svg, &options).expect("a readable SVG");
+            let size = tree.size();
+            let mut map = Pixmap::new(
+                (size.width() * SCALE).ceil() as u32,
+                (size.height() * SCALE).ceil() as u32,
+            )
+            .expect("a pixmap");
+            let [_, r, g, b] = colours.ground.to_be_bytes();
+            map.fill(Color::from_rgba8(r, g, b, 255));
+            resvg::render(
+                &tree,
+                Transform::from_scale(SCALE, SCALE),
+                &mut map.as_mut(),
+            );
+            let file = format!("{name}-{mode}.png");
+            map.save_png(dir.join(&file)).expect("the PNG");
+            page.push_str(&format!(
+                "<img src=\"{file}\" style=\"max-width:48%;align-self:flex-start\">"
+            ));
+        }
+        page.push_str("</div>");
+    }
+    std::fs::write(dir.join("index.html"), page).expect("the page");
+    println!("the sheet is {}", dir.join("index.html").display());
 }

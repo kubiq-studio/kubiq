@@ -1,0 +1,9 @@
+flowchart TD
+    A[Receive a deployment request] --> B{All checks pass?}
+    B -->|Yes| C[(Artifact store)]
+    B -->|No| D[Return the validation errors to the developer who sent the request]
+    D -.->|Corrected| A
+    subgraph release [Release]
+        C --> E([Publish])
+        E ==> F[[Notify]]
+    end

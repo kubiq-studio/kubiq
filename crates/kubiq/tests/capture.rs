@@ -2176,3 +2176,268 @@ fn chat_find_capture() {
     });
     fx.shot("chat-find-prev");
 }
+
+/// A window with one agent whose conversation is empty.
+fn open_agent(w: f32, h: f32) -> (Fx, AgentId) {
+    let mut fx = open_sized(w, h);
+    let p = fx.project;
+    let session = WorkSession {
+        id: SessionId::generate(),
+        name: "kubiq".to_string(),
+        branch: "main".to_string(),
+        worktree: false,
+    };
+    let a = agent(
+        "planner",
+        session.id,
+        "main",
+        Activity::Writing,
+        "Claude Code",
+    );
+    let id = a.id;
+    fx.send(Message::ConversationStarted {
+        project_id: p,
+        agent: Box::new(a.clone()),
+        session: session.clone(),
+        accepts_input: true,
+    });
+    fx.send(Message::WorkList {
+        project_id: p,
+        sessions: vec![session],
+        agents: vec![a],
+        tasks: Vec::new(),
+    });
+    (fx, id)
+}
+
+/// Draw frames until the pictures that render in the background have landed.
+fn settle(fx: &mut Fx) {
+    for _ in 0..30 {
+        fx.cx
+            .update_window(fx.window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        fx.cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+}
+
+/// Agents' figures in a transcript: a Mermaid fence, a graph, a chart, an SVG, and the states with
+/// no picture. Then the zoom dialog on the graph, with its steps. Dark and light.
+#[test]
+#[ignore]
+fn figures_capture() {
+    use kubiq::state::figures::{Home, Menu, MenuAct};
+    use kubiq_proto::conversation::{ConvContent, ConvUpdate};
+    use kubiq_proto::figure::{Drawn, FigureBlock, FigureId, FigureRecord, FigureState, Format};
+    use serde_json::json;
+
+    let draw = |format, source: serde_json::Value| {
+        kubiq_figure::draw(format, &source, &Default::default()).expect("the figure draws")
+    };
+    let graph = |nodes: serde_json::Value| {
+        draw(
+            Format::Graph,
+            json!({
+                "nodes": nodes,
+                "groups": {"Kubiq": ["ui", "bus", "host"]},
+                "edges": ["ui -> bus: PromptAgent", "bus -> host", "host -> cli: stdin",
+                    "cli -> host: stream-json", "host -> store: transcript"],
+                "steps": [
+                    {"show": ["ui -> bus"], "caption": "The composer sends the prompt to the bus."},
+                    {"show": ["bus -> host", "host -> cli"],
+                        "caption": "The coordinator writes the prompt to the harness."},
+                    {"show": ["cli -> host", "host -> store"],
+                        "caption": "The answer streams back, and the host keeps it."}
+                ]
+            }),
+        )
+    };
+    let first = graph(json!({
+        "ui": {"label": "Interface", "kind": "frontend", "path": "crates/kubiq"},
+        "bus": {"label": "Bus", "kind": "messagebus"},
+        "host": {"label": "Coordinator", "kind": "backend"},
+        "cli": {"label": "Harness", "kind": "external"},
+        "store": {"label": "Store", "kind": "database"}
+    }));
+    let second = graph(json!({
+        "ui": {"label": "Interface", "sublabel": "GPUI window", "kind": "frontend", "path": "crates/kubiq"},
+        "bus": {"label": "Bus", "sublabel": "flume channels", "kind": "messagebus",
+            "note": "Every message goes through the bus."},
+        "host": {"label": "Coordinator", "sublabel": "one run loop", "kind": "backend"},
+        "cli": {"label": "Harness", "sublabel": "Claude Code", "kind": "external"},
+        "store": {"label": "Store", "sublabel": "config root", "kind": "database"}
+    }));
+    let chart = draw(
+        Format::Chart,
+        json!({"type": "bar", "unit": "ms", "x": ["Cold", "Warm", "Hot"],
+            "series": {"Before": [840, 310, 120], "After": [420, 95, 60]}}),
+    );
+    let svg = Drawn::source_only(
+        Format::Svg,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 120">
+<defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#4c8dff"/></marker></defs>
+<rect x="10" y="35" width="120" height="50" rx="8" fill="none" stroke="#4c8dff" stroke-width="2"/>
+<text x="70" y="65" text-anchor="middle" font-size="15" fill="currentColor">Write</text>
+<path d="M132 60 L286 60" stroke="#4c8dff" stroke-width="2" marker-end="url(#tip)"/>
+<rect x="290" y="35" width="120" height="50" rx="8" fill="none" stroke="#3fb68b" stroke-width="2"/>
+<text x="350" y="65" text-anchor="middle" font-size="15" fill="currentColor">Read back</text>
+</svg>"##
+            .into(),
+    );
+
+    let (mut fx, id) = open_agent(1100., 1720.);
+    let mut seq = 0;
+    let mut say = |fx: &mut Fx, update: ConvUpdate| {
+        seq += 1;
+        fx.send(Message::ConversationUpdate {
+            agent_id: id,
+            seq,
+            update: Box::new(update),
+            raw: None,
+        });
+    };
+    let prose = |n: usize, text: &str| ConvUpdate::AgentChunk {
+        content: ConvContent::Text(text.to_string()),
+        message_id: Some(format!("m{n}")),
+        subagent: None,
+        at: None,
+    };
+    let record = |title: &str, state: FigureState, revisions: Vec<Drawn>| FigureRecord {
+        id: FigureId::generate(),
+        title: title.to_string(),
+        state,
+        revisions,
+        brief: None,
+        model: None,
+    };
+    let block = |figure: FigureRecord| {
+        ConvUpdate::Figure(Box::new(FigureBlock {
+            figure,
+            tool_call: None,
+            subagent: None,
+        }))
+    };
+    say(
+        &mut fx,
+        ConvUpdate::UserChunk {
+            content: ConvContent::Text("How does a prompt get to the harness?".into()),
+            message_id: Some("u0".into()),
+            at: None,
+        },
+    );
+    say(
+        &mut fx,
+        prose(
+            1,
+            "A prompt takes three steps:\n\n```mermaid\nflowchart LR\n  A[Composer] --> B{Bus}\n  \
+             B -->|local| C[Coordinator]\n  B -->|remote| D[Tunnel]\n  D --> C\n  C --> \
+             E[(Harness)]\n```\n\nThe figure below has the parts.",
+        ),
+    );
+    let main = record(
+        "How a prompt gets to the harness",
+        FigureState::Ready,
+        vec![first, second],
+    );
+    say(&mut fx, block(main.clone()));
+    say(&mut fx, prose(2, "The change halves the start time."));
+    say(
+        &mut fx,
+        block(record("Start time", FigureState::Ready, vec![chart])),
+    );
+    say(
+        &mut fx,
+        block(record(
+            "Write, then read back",
+            FigureState::Ready,
+            vec![svg],
+        )),
+    );
+    let mut drawing = record("The order of a turn", FigureState::Drawing, Vec::new());
+    drawing.brief = Some(
+        "Draw the messages of one turn, from the prompt to the end of the turn, as a sequence."
+            .into(),
+    );
+    drawing.model = Some("claude-haiku".into());
+    say(&mut fx, block(drawing));
+    let failed = FigureState::Failed {
+        reason: "the agent gave no figure after 3 tries".into(),
+    };
+    say(
+        &mut fx,
+        block(record("The states of a pane", failed, Vec::new())),
+    );
+    let broken = Drawn::source_only(Format::Mermaid, "flowchart LR\n  A[Open --> B".into());
+    say(
+        &mut fx,
+        block(record("A broken flow", FigureState::Ready, vec![broken])),
+    );
+
+    fx.mode(RailMode::AGENTS);
+    update(&mut fx, |s, _, cx| s.reveal_agent(id, cx));
+    for (theme, name) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        settle(&mut fx);
+        fx.shot(&format!("figures-{name}"));
+    }
+
+    let (mut fx, id) = open_agent(1280., 800.);
+    for (theme, name) in [(ThemeId::LIGHT, "light"), (ThemeId::DARK, "dark")] {
+        fx.theme(theme);
+        let main = main.clone();
+        update(&mut fx, move |s, _, cx| {
+            s.open_figure(Home::Agent(id), main, 1, None, cx)
+        });
+        fx.shot(&format!("figure-dialog-{name}"));
+        update(&mut fx, |s, _, cx| {
+            s.step_figure(true, cx);
+            s.step_figure(true, cx);
+        });
+        fx.shot(&format!("figure-dialog-step-{name}"));
+    }
+    update(&mut fx, |s, _, cx| {
+        let menu = Menu {
+            act: MenuAct::Copy,
+            at: (1120., 690.),
+            title: main.title.clone(),
+            home: Home::Agent(id),
+            drawn: main.revisions[1].clone().into(),
+            pictured: true,
+        };
+        s.open_figure_menu(menu, cx)
+    });
+    fx.shot("figure-dialog-menu-dark");
+
+    // A tall figure in a chat beside the editor, and the tab of a terminal agent's figure.
+    update(&mut fx, |s, _, cx| {
+        s.close_menu(cx);
+        s.close_image_zoom(cx);
+    });
+    let steps = ["Read", "Plan", "Edit", "Build", "Test", "Review", "Commit"];
+    let edges: Vec<String> = steps.windows(2).map(|w| w.join(" -> ")).collect();
+    let nodes: serde_json::Map<String, serde_json::Value> = steps
+        .iter()
+        .map(|name| (name.to_string(), json!({"label": name})))
+        .collect();
+    let tall = draw(
+        Format::Graph,
+        json!({"direction": "down", "nodes": nodes, "edges": edges}),
+    );
+    fx.mode(RailMode::IDE);
+    fx.send(Message::ConversationUpdate {
+        agent_id: id,
+        seq: 1,
+        update: Box::new(block(record("One change", FigureState::Ready, vec![tall]))),
+        raw: None,
+    });
+    update(&mut fx, |s, _, cx| {
+        if let Some(tab) = s.open_chat_tab_now(cx) {
+            s.attach_chat(tab, Some(id), cx);
+        }
+    });
+    fx.send(Message::FigureShow {
+        project_id: fx.project,
+        figure: Box::new(main),
+    });
+    fx.shot("figure-tab-dark");
+}

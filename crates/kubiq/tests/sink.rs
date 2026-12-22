@@ -15,10 +15,11 @@
 //! them is only reachable by drawing it.
 
 use kubiq::state::RailMode;
-use kubiq::state::diagrams::{self, DiagramPalette};
+use kubiq::state::diagrams::{self, DiagramColours};
 use kubiq::state::editor::{FileLanguage, ViewLayout, ViewerKind};
 use kubiq::state::scene::{ElementKind, Scene};
 use kubiq::state::sink::{self, SinkSection, SinkState};
+use kubiq::theme::{self, ThemeId};
 
 // ── the rail ────────────────────────────────────────────────────────
 
@@ -154,7 +155,7 @@ fn the_scene_fixture_parses_into_every_kind_the_painter_draws() {
 #[test]
 fn the_mermaid_fixture_is_a_diagram_the_renderer_draws() {
     let source = SinkSection::Mermaid.doc().expect("the document").source;
-    let image = diagrams::render(source, DiagramPalette::Dark).expect("the fixture draws");
+    let image = diagrams::render(source, &DiagramColours::of(&theme::palette_for(ThemeId::DARK))).expect("the fixture draws");
 
     assert!(image.width > 50.0 && image.height > 50.0, "{image:?}");
 

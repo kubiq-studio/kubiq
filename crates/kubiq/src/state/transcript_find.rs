@@ -107,6 +107,7 @@ pub fn block_source(block: &ConvBlock) -> Option<String> {
     match block {
         ConvBlock::User { text, .. } => Some(user_markdown(text)),
         ConvBlock::Agent { body, .. } => Some(body.clone()),
+        ConvBlock::Figure(block) => Some(block.figure.title.clone()),
         ConvBlock::Thought { .. } | ConvBlock::Tool { .. } | ConvBlock::Compacted => None,
     }
 }

@@ -32,6 +32,7 @@ pub mod editor;
 pub mod exec;
 pub mod explorer;
 pub mod feedback;
+pub mod figures;
 pub mod file_picker;
 pub mod format;
 pub mod git;
@@ -94,7 +95,7 @@ pub use ask::{AskDialog, AskDraft, AskRecord, AskStage};
 pub use board::{BoardState, Field, TaskForm};
 pub use chat::{AttachChoices, ChatHost, ChatPick, ChatPicks, ChatTab, attach_choices, chat_picks};
 pub use conversation::{ConvBlock, Conversation, Pending, Run};
-pub use diagrams::{DiagramImage, DiagramPalette};
+pub use diagrams::{DiagramColours, DiagramImage, DiagramPalette};
 pub use dock::{ChatId, PanelClass, PanelKind, Region};
 pub use editor::{EditorPaneState, FileBody, FileLanguage, OpenFile, SaveState};
 pub use explorer::{
@@ -141,4 +142,4 @@ pub use workbench::{
     ProjectSettingsMode, RailMode, RowAction, SizePrompt, TeamsCreateMenu, TeamsCreateStage,
     ThemeEditor, ThemePrompt, UrlTarget, ViewerMenu, ViewerMenuRow, WorkbenchState,
 };
-pub use zoom::ImageZoom;
+pub use zoom::{ImageZoom, ZoomPicture};

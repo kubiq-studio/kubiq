@@ -1,0 +1,17 @@
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant W as Window
+    participant C as Coordinator
+    participant H as Harness process
+    U->>W: Press a key
+    W->>+C: Input(pane, bytes)
+    C->>H: write to the pseudo-terminal
+    H-->>C: output bytes
+    C-->>-W: Output(pane, bytes)
+    Note over W,C: The bytes stay opaque
+    alt the harness exits
+        C-xW: Exited(pane)
+    else it continues
+        W->>W: Repaint
+    end

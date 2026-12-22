@@ -462,8 +462,8 @@ impl AppState {
     /// viewer is a pure function of bytes and reaches no mutable window. The render is queued
     /// rather than started, and [`AppState::drain_diagram_asks`] starts it once the frame is built.
     pub fn diagram(&self, source: &str) -> DiagramEntry {
-        let palette = self.diagram_palette();
-        let key = diagrams::key(source, palette);
+        let colours = DiagramColours::current();
+        let key = diagrams::key(source, &colours);
 
         let mut cache = self.diagrams.borrow_mut();
         if let Some(entry) = cache.get(&key) {
@@ -472,17 +472,14 @@ impl AppState {
         cache.insert(key, DiagramEntry::Pending);
         self.diagram_asks
             .borrow_mut()
-            .push((source.to_string(), palette));
+            .push((source.to_string(), colours));
         DiagramEntry::Pending
     }
 
-    /// Which palette a diagram drawn now is drawn for. The renderer bakes its colours in, so this
-    /// is part of what is asked for and part of what it is filed under.
-    fn diagram_palette(&self) -> DiagramPalette {
-        match self.workbench.theme_id.mode() {
-            Mode::Dark => DiagramPalette::Dark,
-            Mode::Light => DiagramPalette::Light,
-        }
+    /// What has been drawn for a source, without asking for a render.
+    pub fn diagram_peek(&self, source: &str) -> Option<DiagramEntry> {
+        let key = diagrams::key(source, &DiagramColours::current());
+        self.diagrams.borrow().get(&key).cloned()
     }
 
     /// Draw every diagram the frame turned out to need, off the frame thread.
@@ -503,10 +500,10 @@ impl AppState {
             .project_snapshot(cx)
             .map(|project| diagrams::cache_dir(&project.workarea));
 
-        for (source, palette) in asks {
+        for (source, colours) in asks {
             let dir = dir.clone();
             let drawing =
-                cx.background_spawn(async move { diagrams::resolve(&source, palette, dir) });
+                cx.background_spawn(async move { diagrams::resolve(&source, &colours, dir) });
             cx.spawn(async move |this: gpui::WeakEntity<Self>, cx| {
                 let answer = drawing.await;
                 // A window closed while its diagram was being drawn is not an error.

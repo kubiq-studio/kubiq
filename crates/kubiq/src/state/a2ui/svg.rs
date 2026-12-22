@@ -103,7 +103,21 @@ const ALLOWED_ATTRS: &[&str] = &[
     "gradientTransform",
     "patternUnits",
     "spreadMethod",
+    "marker",
+    "marker-start",
+    "marker-mid",
+    "marker-end",
+    "markerWidth",
+    "markerHeight",
+    "markerUnits",
+    "refX",
+    "refY",
+    "orient",
 ];
+
+/// The attributes that put an arrowhead on a line. Their value is a reference and nothing else, so
+/// it is read whole: `none`, or one `url(#name)`.
+const MARKER_REFS: &[&str] = &["marker", "marker-start", "marker-mid", "marker-end"];
 
 /// The three prologue constructs that are refused wherever they appear.
 ///
@@ -361,8 +375,23 @@ fn attributes(
         if attr == "id" {
             scan.ids.insert(value.to_string());
         }
+        if MARKER_REFS.contains(&attr) && !is_marker_ref(value) {
+            return Err(format!(
+                "`{attr}` has `{value}`, which is neither `none` nor one `url(#name)` in this markup"
+            ));
+        }
         references(attr, value, scan)?;
     }
+}
+
+/// Whether a marker attribute's whole value is `none` or one local reference.
+fn is_marker_ref(value: &str) -> bool {
+    let value = value.trim();
+    value == "none"
+        || value
+            .strip_prefix("url(#")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(is_name_byte))
 }
 
 /// Collect the local paint-server references in one value, refusing anything that points outward.
@@ -531,6 +560,36 @@ mod tests {
             r#"<svg viewBox="0 0 4 4"><rect width="4" height="4" fill="url(#grad)"/></svg>"#;
         let error = sanitize(without_id).expect_err("a dangling reference");
         assert!(error.contains("grad"), "{error}");
+    }
+
+    /// An arrowhead is a local reference. A remote file, a data payload, an encoded spelling and a
+    /// name that is not defined here are all refused.
+    #[test]
+    fn an_arrowhead_may_only_point_inside_the_markup() {
+        let with = |value: &str| {
+            format!(
+                r#"<svg viewBox="0 0 9 9"><defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" markerUnits="strokeWidth" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs><line x1="1" y1="1" x2="8" y2="8" marker-end="{value}"/></svg>"#
+            )
+        };
+        assert!(sanitize(&with("url(#tip)")).is_ok());
+        assert!(sanitize(&with("none")).is_ok());
+        for bad in [
+            "url(http://x/m.svg#tip)",
+            "url(//x/m.svg#tip)",
+            "url(file:///etc/passwd)",
+            "url(data:image/svg+xml,AA)",
+            "&#117;rl(http://x/m.svg)",
+            "URL(http://x/m.svg)",
+            "url(#tip) url(http://x)",
+            "url(#missing)",
+            "",
+        ] {
+            let error = sanitize(&with(bad)).expect_err(bad);
+            assert!(
+                error.contains("marker-end") || error.contains("data:"),
+                "{bad}: {error}"
+            );
+        }
     }
 
     #[test]

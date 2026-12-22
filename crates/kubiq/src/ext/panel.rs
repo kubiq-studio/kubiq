@@ -55,10 +55,11 @@ pub fn register(reg: &mut Registry<ExtPanelSpec>, spec: ExtPanelSpec) {
     reg.insert(ids::EXT_PANEL, spec);
 }
 
-/// The base's own panel specs: the kitchen sink's demo panel only. See
-/// `crate::ui::sink::ext_demo`.
+/// The base's own panel specs: the tab of an agent's figure (`crate::ui::conversation::figure`)
+/// and the kitchen sink's demo panel (`crate::ui::sink::ext_demo`).
 pub fn base_registry() -> Registry<ExtPanelSpec> {
     let mut reg = Registry::new();
+    crate::ui::conversation::figure::panel(&mut reg);
     crate::ui::sink::ext_demo::panel(&mut reg);
     reg
 }

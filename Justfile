@@ -236,6 +236,11 @@ ux-shots *ARGS:
 diagram SOURCE:
     uv run _tools/excalidraw.py to-image -i {{SOURCE}} -o {{without_extension(SOURCE)}}.png --scale 2
 
+# Draw the Mermaid corpus (`crates/kubiq/tests/assets/mermaid/`) in light and dark, for a person to
+# review: PNG and SVG files and `index.html` in target/mermaid-sheet/ (or $KUBIQ_MERMAID_SHEET)
+mermaid-sheet:
+    cargo test -p kubiq --test diagrams mermaid_sheet -- --ignored --nocapture
+
 # ── icons ──────────────────────────────────────────────────────────
 
 # The icon set's mechanical rules — registry, spec, ink. I01-I11

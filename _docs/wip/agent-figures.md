@@ -26,6 +26,21 @@ The design is [the proposal](../inbox/agent-figures-proposal.md). These notes ho
 - `replaces` keeps the id. The proposal says that a revision goes in the same card, so a second id adds nothing.
 - The host checks the `path` of a node when it draws the figure. The window opens it as any project file.
 
+## The illustrator (phase 3, host)
+
+`crates/kubiq-host/src/figures/illustrator.rs` has the queue, the attempts and the thread that drives one run.
+The coordinator chooses the account and the model (`illustrator_picks`) and starts the agent.
+
+- The proposal says that every harness can illustrate. Only the native Claude Code can today, because the others
+  have no checked way to run without a shell. Another harness fails the figure and says what to do.
+- A drawing with findings after the last attempt still shows. A wrong check must not block a figure.
+- An illustrator runs in an empty folder of the config root, so it reads no project instructions.
+- It stops after 10 minutes, and what it drew so far shows.
+- The token meter counts its use in the project and the account of the conversation, under the subagent
+  `illustrator`. The meter has no column for the conversation, and the usage line of the chat does not include it.
+- The agent that asked does not hear that a figure failed. Only the card says so.
+- No test ran a real model. The tests use a harness that is no process.
+
 ## Spike: ELK (`elkrs` 0.1.1)
 
 Good. The release build added about 4 MB and built in 90 seconds on two jobs. It has three dependencies.
@@ -72,3 +87,14 @@ keep its own references to the built-ins. The first version used `RegExp.prototy
 and got out. An engine without Trusted Types must not start a stage. That excludes older macOS versions.
 
 Before the canvas is on by default, open the address that the tool prints in a web panel on macOS and on Windows.
+
+## Spike: MCP Apps (M)
+
+Claude Code 2.1.354 offers `io.modelcontextprotocol/ui` with `text/html;profile=mcp-app` in its handshake only when
+`CLAUDE_CODE_MCP_APPS_HOST` is set. The variable is not documented. Without it, the handshake names no view support.
+The test read the handshake with a small MCP server. It did not run a tool call, so how a view reaches the
+`stream-json` output is not known.
+
+Decision: Kubiq does not build on it now. A private switch can change in any release. Look again when the variable is
+documented, or when a second harness ships the feature. The stage would need its own origin, because the standard
+requires `allow-same-origin`.

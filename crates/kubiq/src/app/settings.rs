@@ -933,6 +933,14 @@ impl AppState {
         cx.notify();
     }
 
+    /// Whether an agent that starts from now on gets the figure tool. Host-owned: the host gives
+    /// the agent its servers.
+    pub fn toggle_figures(&mut self, cx: &mut Context<Self>) {
+        self.workbench.settings.host.figures = !self.workbench.settings.host.figures;
+        self.remember_host_settings();
+        cx.notify();
+    }
+
     /// Which backend, if any, writes a suggestion. Host-owned, so this writes the Host layer
     /// like the toggle above.
     ///

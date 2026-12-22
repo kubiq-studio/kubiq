@@ -1,0 +1,13 @@
+gantt
+    title Agent figures
+    dateFormat YYYY-MM-DD
+    axisFormat %Y-%m-%d
+    section Contract
+    Model and messages      :done, m1, 2026-01-05, 6d
+    Review                  :milestone, r1, after m1, 0d
+    section Drawing
+    Layout engine           :active, l1, after m1, 12d
+    Charts                  :l2, after l1, 8d
+    section Interface
+    Card and zoom           :crit, c1, 2026-01-20, 14d
+    Documentation           :d1, after c1, 5d

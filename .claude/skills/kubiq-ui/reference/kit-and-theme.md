@@ -238,7 +238,7 @@ must always offer a way out — the onboarding dialog is the one caller.
 ### `menu.rs` — one dropdown mechanism for every menu in the window
 
 `Picker`, `MultiPicker`, `PickerStyle`, `multi_label(...)`, `multi_order(...)`,
-`context_menu(...)`, `context_panel(...)`, `MENU_LAYER = 1`, `MENU_ANCHOR_UP`, `MULTI_WIDTH = 170`.
+`context_menu(...)`, `context_menu_on(layer, ...)` (with `MODAL_MENU_LAYER`, for a control inside a modal), `context_panel(...)`, `MENU_LAYER = 1`, `MENU_ANCHOR_UP`, `MULTI_WIDTH = 170`.
 
 - **The picker never filters.** The caller narrows `items` and keeps a parallel values list in
   lockstep, so `on_pick(index)` stays correct by construction. An empty result draws one muted

@@ -1684,6 +1684,18 @@ fn editor(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyEle
                         )
                         .into_any_element(),
                     ),
+                    hint_row(
+                        "app-settings-figures-hint",
+                        "Agents can draw figures",
+                        "Agents get a tool that draws a diagram or a chart into the \
+                         conversation. A change applies to agents started after it.",
+                        check_box(
+                            "app-settings-figures",
+                            app.workbench.settings.host.figures,
+                            cx.listener(|this, _, _, cx| this.toggle_figures(cx)),
+                        )
+                        .into_any_element(),
+                    ),
                 ],
             ),
             form_group(
