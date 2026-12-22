@@ -261,7 +261,7 @@ decides whether the first two matter. The faults that follow from this order:
 | What the user sees | Why it is wrong |
 |---|---|
 | **Application** before **How** | A pasted token uses no application. The row warns about a browser flow that the user did not choose |
-| **Another instance…** for Azure DevOps | The user has an organization, not an instance |
+| **Another instance…** in the **Application** picker | It is not an application. It means *no registration, type an address*, so one control answers two questions. With a pasted token it answers neither |
 | `https://gitlab.example.com` as the example for every provider | It is wrong for each provider but one |
 | **Open a browser** for Azure DevOps, with no application in the build | Microsoft registers no new application for that flow, so a new user cannot finish it |
 | **Paste a token**, then a second page for the token | Nothing says which permissions the token needs, or where to make it |
@@ -301,8 +301,22 @@ The rows below it change with it.
 | Microsoft (Azure DevOps) | The organization URL, the Microsoft identity, the name. **Add an identity** signs in on this page and comes back to it |
 | Code or browser | The address if the provider needs one, the name. **Application** shows only when there is a choice to make |
 
+The address row, for each provider:
+
+| Provider | Label | Example | When it shows |
+|---|---|---|---|
+| GitHub | Server URL | `https://github.example.com` | Only for **Enterprise server** |
+| GitLab | Server URL | `https://gitlab.example.com` | Only for **Own server** |
+| Gitea | Server URL | `https://gitea.example.com` | Always |
+| Azure DevOps | Organization URL | `https://dev.azure.com/contoso` | Always. A server collection URL is accepted |
+| Atlassian | Site URL | `https://contoso.atlassian.net` | Always |
+| Microsoft (Entra ID) | Tenant | `contoso.com` | Always, and it can be empty |
+| Google Workspace, Trello | None | None | Never |
+
 The rules behind the form:
 
+- **Another instance… goes away.** The address is a row of its own. **Application** lists applications
+  only, and it shows only for a code or browser way in.
 - **Each provider declares its own words**: the label, the example and the help of its address, the
   permissions a token needs, and the page where a token is made. The interface has no text that is
   written for one provider and shown for another.
