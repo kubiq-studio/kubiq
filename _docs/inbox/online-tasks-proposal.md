@@ -15,7 +15,7 @@ A team that runs its work in Azure DevOps or GitHub has its task list there. For
 the place where the work on those items happens. This proposal makes the remote tracker the source of
 truth, and makes the pull request a part of the same picture.
 
-Decisions are `O1` to `O12`. Each one has a recommendation and a cost.
+Decisions are `O1` to `O13`. Each one has a recommendation and a cost.
 
 ## 1. Three paths
 
@@ -253,6 +253,72 @@ traits honest: Azure DevOps has real states, a hierarchy and conditional writes,
 of the three. **Cost:** each slice is larger. [`editions-proposal`](./editions-proposal.md) §7 lists
 GitHub as an example of a paid task source, so the owner confirms this row before slice 2.
 
+### O13 — The connect page asks for the way in first, and then only for what it needs
+
+The page asks for the application, then the instance, then the way in, then the name. Only the way in
+decides whether the first two matter. The faults that follow from this order:
+
+| What the user sees | Why it is wrong |
+|---|---|
+| **Application** before **How** | A pasted token uses no application. The row warns about a browser flow that the user did not choose |
+| **Another instance…** for Azure DevOps | The user has an organization, not an instance |
+| `https://gitlab.example.com` as the example for every provider | It is wrong for each provider but one |
+| **Open a browser** for Azure DevOps, with no application in the build | Microsoft registers no new application for that flow, so a new user cannot finish it |
+| **Paste a token**, then a second page for the token | Nothing says which permissions the token needs, or where to make it |
+| **Connect** is disabled | The reason is a tooltip, and the missing row can be below the fold |
+
+The page becomes two steps.
+
+**Step 1 — the provider.** A list with one row for each provider: its icon, its name, and what Kubiq uses
+it for, such as *Repositories, issues, pull requests*. A click opens step 2.
+
+**Step 2 — one form for that provider.** The way in comes first, and a recommended one is picked.
+The rows below it change with it.
+
+```text
+ ← Connectors › Azure DevOps             ← Connectors › GitHub
+
+ Sign in with                            Sign in with
+ [● Access token] [  Microsoft  ]        [● Access token] [  Code in browser  ]
+
+ Organization URL                        Where
+ [ https://dev.azure.com/contoso   ]     [● github.com] [  Enterprise server  ]
+
+ Access token         Create one ↗       Access token         Create one ↗
+ [ ••••••••••••••••••••••••••••••• ]     [ ••••••••••••••••••••••••••••••• ]
+ Work items: read and write              Issues: read and write
+ Code: read and write · Build: read      Pull requests: read and write
+                                         Contents: read and write · Checks: read
+ Name                                    Name
+ [ contoso                         ]     [ GitHub                          ]
+
+                  Cancel  [ Connect ]                     Cancel  [ Connect ]
+```
+
+| Way in | Rows it asks for |
+|---|---|
+| Access token | The address if the provider needs one, the token, the name |
+| Microsoft (Azure DevOps) | The organization URL, the Microsoft identity, the name. **Add an identity** signs in on this page and comes back to it |
+| Code or browser | The address if the provider needs one, the name. **Application** shows only when there is a choice to make |
+
+The rules behind the form:
+
+- **Each provider declares its own words**: the label, the example and the help of its address, the
+  permissions a token needs, and the page where a token is made. The interface has no text that is
+  written for one provider and shown for another.
+- **A way in that cannot work is disabled, and its reason is under it.** *This build has no GitHub
+  application. Register one.* The link opens the registration and comes back.
+- **The name is filled in**, from the organization or the provider. The user can change it.
+- **Connect is always enabled.** With a row missing, it marks that row and scrolls to it.
+- **A failure stays on the form**, beside the row that caused it. The user corrects one value and tries
+  again. The token stays in the field until the page closes.
+- **The end is a check, not only a saved row**: *Signed in as Ada Lovelace. Work items ✓, code ✓, build ✗
+  — the token has no build permission.* The connection is kept, and the message says what will not work.
+
+*Recommended.* The host's flows and messages stay: the interface holds the token and answers the host
+when it asks. **Cost:** the check needs one read of each kind, and a new message for its answer. A
+provider's token page and its permission names change, so they are text to maintain.
+
 ## 5. The two first providers
 
 | Need | GitHub | Azure DevOps | What the layer takes from it |
@@ -277,7 +343,7 @@ provider can express becomes a capability flag, and never a branch on the provid
 
 | # | Slice | Path | Useful alone |
 |---|---|---|---|
-| 0 | Connections: an organization for each Azure DevOps connection (`G633`), Trello in the picker (`G441`), and the clone token sent only to its own host | A | Yes |
+| 0 | Connections: an organization for each Azure DevOps connection (`G633`), Trello in the picker (`G441`), and the clone token sent only to its own host. Then the connect page of `O13` | A | Yes |
 | 1 | A card model between the board view and `TaskRecord`. A source on each board | C | No |
 | 2 | The tracker half of both providers, and a read-only remote board with filters, a list and the detail | B, C | Yes. The same client gives path B its GitHub sync |
 | 3 | Writes on a remote board, for both: state, assignee, comment and new item | C | Yes |
@@ -294,6 +360,7 @@ checklists, default lane maps, and an HTML body turned into markdown. Slice 2 ne
 1. **O1** — remote boards are live views with no Kubiq task behind them.
 2. **O12** — GitHub and the forge trait are in the base.
 3. **O6** — whether Start sets the item's state and assignee with no question.
+4. **O13** — whether the connect page is the two steps above. The check at the end can come later.
 
 ## Related docs
 
