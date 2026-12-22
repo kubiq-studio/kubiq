@@ -17,7 +17,7 @@ use crate::spec::{HarnessId, McpAsSkill, RunSpec};
 
 pub(crate) mod claude;
 pub(crate) mod codex;
-mod copilot;
+pub(crate) mod copilot;
 mod grok;
 mod opencode;
 mod registry;
