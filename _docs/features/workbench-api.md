@@ -30,7 +30,8 @@ collection opens with no import (`D297`).
 - **A request tab shows one text in two ways**: Request, a form, and YAML. A form change rewrites only
   the block it changes. A change that cannot be made so is refused, and the text stays.
 - **A save checks the revision.** If the file changed on disk, the person chooses Reload or Overwrite.
-- **An example** holds the fields that differ from the request. A press on its pill shows its values.
+- **An example** holds the fields that differ from the request. The picker in
+  the URL row chooses the example that the form shows and Send uses.
 - **One environment name** is chosen for the project. Each source uses its environment of that name.
 - **A variable** resolves from the request, this machine's value, the secret, the environment and
   what it extends, the folders, the collection, then the built-in values. The first match wins. A
@@ -39,7 +40,18 @@ collection opens with no import (`D297`).
   this machine and never comes back to the window. The first send to a new origin asks (`D298`).
 - **A protected environment** asks before a method other than GET, HEAD and OPTIONS. The mark is
   this machine's. Certificate checks cannot be off there.
-- **A send works on the text in the editor**, saved or not. Cancel releases the tab at once.
+- **A send works on the text in the editor**, saved or not. Stop releases the tab at once.
+- **The tab is flush rows.** Names and values are a table, with a hairline between cells. The kinds of
+  the body and of the auth are pickers in the subtab row. The form takes the height its rows need, up
+  to a half. Only a text body has a line to drag between the form and the answer.
+- **Every control is a tab stop.** ⌘⏎ sends and `⌘.` stops, `Ctrl` off macOS. ⌘⏎ also sends from
+  elsewhere in the window when the request tab is in front, except from the header's search field. In
+  a table, Up and Down change the row, and Enter goes to the next cell and makes a row after the last.
+  In a menu, the arrows move, Enter picks and Escape closes.
+- **Clone** makes a copy beside the request and opens it. An open tab is copied with the changes that
+  are not saved.
+- **Download** writes the body's bytes to a path the person picks. A body that Kubiq does not hold
+  whole has no download.
 - **The response** is a JSON tree, text, an image, or a size. The display stops at 5 MB. The host
   keeps at most 32 MiB of a body.
 - **The history** holds the last 50 sends of each request, masked, each body cut at 256 KB.
@@ -61,7 +73,8 @@ collection opens with no import (`D297`).
   mark, then reads body files and uses the network. `scope::Mask` covers the sent view, the history
   and each message.
 - **Interface**: `state/api/` holds the tree and the tabs, `app/api/` the actions and the answers,
-  `ui/api/` the section, the tab, the environment form and the settings section. The tab is
+  `ui/api/` the section, the tab, the environment form and the settings section. `ui/api/parts.rs`
+  holds the flush rows that they are built of. The tab is
   `PanelKind::ApiRequest`, keyed by the source and the path.
 
 ## Failure

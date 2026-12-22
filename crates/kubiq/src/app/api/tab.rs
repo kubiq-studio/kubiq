@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::state::api::body::BodyView;
-use crate::state::api::tab::{Answer, Facet, FileLoad, Outcome, Pane, body_as};
+use crate::state::api::tab::{Answer, Facet, FileLoad, Outcome, Pane, auth_of, body_as};
 use crate::state::api::{ValuePopover, folder_of};
 use kubiq_http::edit::Field;
 use kubiq_http::model::{Auth, Body};
@@ -215,13 +215,33 @@ impl AppState {
     }
 
     /// An entry of a tab's own menus.
-    pub(super) fn act_on_api_tab(&mut self, key: &str, action: ApiAction, cx: &mut Context<Self>) {
+    pub(super) fn act_on_api_tab(
+        &mut self,
+        key: &str,
+        action: ApiAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(project) = self.project(cx) else {
             return;
         };
         match action {
             ApiAction::Method(method) => {
                 self.set_api_field(key, Field::Method(method.to_string()), cx)
+            }
+            ApiAction::Example { at, .. } => self.pick_api_example(key, at, cx),
+            ApiAction::AddExample => self.add_api_example(key, cx),
+            ApiAction::RenameExample => self.rename_api_example(key, window, cx),
+            ApiAction::RemoveExample => self.ask_remove_api_example(key, cx),
+            ApiAction::Body { kind, chosen } if !chosen => self.set_api_body_kind(key, kind, cx),
+            // The kind that is chosen keeps what is typed in it.
+            ApiAction::Auth { kind, chosen } if !chosen => {
+                self.set_api_auth(key, auth_of(kind), cx)
+            }
+            ApiAction::Clone => {
+                if let Some(file) = self.api_tab_mut(key, cx).map(|tab| tab.file.clone()) {
+                    self.clone_api_request(file, cx);
+                }
             }
             ApiAction::CopyCurl => {
                 let environment = self.api_environment(project);
@@ -761,6 +781,78 @@ impl AppState {
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.toast(Status::Ok, said, cx);
+    }
+
+    /// Send the request of the tab in front. `false` when the tab in front is not a request, or when
+    /// the header's search field has the caret.
+    pub fn send_active_api(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        use gpui::Focusable as _;
+        if self
+            .command_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+        {
+            return false;
+        }
+        let Some(key) = self
+            .workbench
+            .active_panel
+            .as_ref()
+            .and_then(|kind| kind.api_key())
+            .map(str::to_string)
+        else {
+            return false;
+        };
+        self.send_api(&key, cx);
+        true
+    }
+
+    /// Write the body on screen into a file that the person picks. The host writes it, as it came.
+    pub fn download_api_body(&mut self, key: &str, cx: &mut Context<Self>) {
+        use crate::state::api::body::download_name;
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let Some((exchange, _)) = self
+            .api(cx)
+            .and_then(|api| api.tab(key))
+            .and_then(|tab| tab.on_screen())
+        else {
+            return;
+        };
+        let response = &exchange.response;
+        if response.truncated || response.body.is_empty() {
+            return;
+        }
+        let name = download_name(&exchange.sent.url, &response.headers);
+        // The answer can change while the save dialog is open.
+        let bytes = response.body.clone();
+        let folder = self
+            .project_snapshot(cx)
+            .map(|snapshot| snapshot.record.path.clone())
+            .unwrap_or_default();
+        let chosen = cx.prompt_for_new_path(std::path::Path::new(&folder), Some(&name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else {
+                return;
+            };
+            _ = this.update(cx, |this, _| {
+                let path = path.to_string_lossy().into_owned();
+                if let Some(open) = this.projects.get_mut(&project) {
+                    open.api.downloads.insert(path.clone());
+                }
+                this.save_host_file_as(path, bytes);
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the host's answer about `path` is for a download, which it ends.
+    pub(in crate::app) fn api_downloaded(&mut self, path: &str) -> bool {
+        self.projects
+            .values_mut()
+            .any(|open| open.api.downloads.remove(path))
     }
 
     /// Show an exchange of the history in place of the last answer. `None` goes back.

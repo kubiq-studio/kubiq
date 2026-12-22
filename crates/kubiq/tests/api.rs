@@ -419,6 +419,18 @@ impl Fixture {
         file
     }
 
+    fn keys(&self, keys: &str, cx: &mut TestAppContext) {
+        cx.simulate_keystrokes(self.window.into(), keys);
+        cx.run_until_parked();
+    }
+
+    /// Give a tab that is open its own keys, and the keyboard.
+    fn with_keys(&self, key: &str, cx: &mut TestAppContext) {
+        cx.update(|cx| cx.bind_keys(kubiq::ui::api::key_bindings()));
+        let focus = self.tab(key, cx, |tab| tab.widgets.as_ref().unwrap().focus.clone());
+        self.act(cx, move |_, window, cx| window.focus(&focus, cx));
+    }
+
     fn tab<R>(&self, key: &str, cx: &mut TestAppContext, read: impl FnOnce(&ApiTab) -> R) -> R {
         self.state.read_with(cx, |state, cx| {
             read(state.api(cx).unwrap().tab(key).expect("the tab is open"))
@@ -683,4 +695,286 @@ fn a_saved_layout_reopens_the_tab_and_its_file(
     second.state.read_with(cx, |state, cx| {
         assert!(state.kind_on_screen(&PanelKind::ApiRequest(key), cx));
     });
+}
+
+#[gpui::test]
+fn the_keys_send_and_stop_with_the_caret_in_a_field_and_out_of_it(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let key = api_key(&fx.with_login(cx));
+    fx.with_keys(&key, cx);
+    let running = |cx: &mut TestAppContext| fx.tab(&key, cx, |tab| tab.running.is_some());
+    let url = fx.tab(&key, cx, |tab| tab.widgets.as_ref().unwrap().url.clone());
+    for in_field in [false, true] {
+        if in_field {
+            let url = url.clone();
+            fx.act(cx, move |_, window, cx| {
+                url.update(cx, |url, cx| url.focus(window, cx))
+            });
+        }
+        fx.asked();
+        fx.keys("cmd-enter", cx);
+        assert!(running(cx), "in a field: {in_field}");
+        fx.keys("cmd-.", cx);
+        assert!(!running(cx), "in a field: {in_field}");
+        let asked = fx.asked();
+        let sent = asked.iter().find_map(|request| match request {
+            ApiRequest::Send { id, .. } => Some(*id),
+            _ => None,
+        });
+        let stopped = asked.iter().find_map(|request| match request {
+            ApiRequest::Cancel(id) => Some(*id),
+            _ => None,
+        });
+        assert!(sent.is_some() && sent == stopped);
+    }
+    // The window's own ⌘⏎ is the Send of the tab in front.
+    fx.act(cx, |state, window, cx| {
+        assert!(state.send_active_api(window, cx))
+    });
+    assert!(running(cx));
+}
+
+#[gpui::test]
+fn enter_and_the_arrows_move_in_a_table(cx: &mut TestAppContext) {
+    use gpui::Focusable as _;
+    let fx = Fixture::open(cx);
+    let key = api_key(&fx.with_login(cx));
+    fx.with_keys(&key, cx);
+    let k = key.clone();
+    fx.act(cx, move |state, _, cx| {
+        state.show_api_pane(&k, kubiq::state::api::tab::Pane::Headers, cx)
+    });
+    // The row and the column that has the caret.
+    let caret = |cx: &mut TestAppContext| {
+        let cells = fx.tab(&key, cx, |tab| {
+            tab.widgets
+                .as_ref()
+                .unwrap()
+                .rows(Table::Headers)
+                .iter()
+                .map(|row| [row.name.clone(), row.value.clone()])
+                .collect::<Vec<_>>()
+        });
+        fx.window
+            .update(cx, |_, window, cx| {
+                cells.iter().enumerate().find_map(|(at, row)| {
+                    let column = row
+                        .iter()
+                        .position(|cell| cell.read(cx).focus_handle(cx).is_focused(window))?;
+                    Some((at, column))
+                })
+            })
+            .unwrap()
+    };
+    let name = fx.tab(&key, cx, |tab| {
+        tab.widgets.as_ref().unwrap().rows(Table::Headers)[0]
+            .name
+            .clone()
+    });
+    fx.act(cx, move |_, window, cx| {
+        name.update(cx, |name, cx| name.focus(window, cx))
+    });
+    assert_eq!(caret(cx), Some((0, 0)));
+    for (keys, at) in [
+        ("tab", (0, 1)),
+        ("shift-tab", (0, 0)),
+        ("enter", (0, 1)),
+        // Past the last value, a new row.
+        ("enter", (1, 0)),
+        ("up", (0, 0)),
+        ("down", (1, 0)),
+        ("down", (1, 0)),
+    ] {
+        fx.keys(keys, cx);
+        assert_eq!(caret(cx), Some(at), "{keys}");
+    }
+}
+
+#[gpui::test]
+fn a_picker_opens_and_picks_from_the_keyboard(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let key = api_key(&fx.with_login(cx));
+    fx.with_keys(&key, cx);
+    let url = fx.tab(&key, cx, |tab| tab.widgets.as_ref().unwrap().url.clone());
+    fx.act(cx, move |_, window, cx| {
+        url.update(cx, |url, cx| url.focus(window, cx))
+    });
+    // The method picker is the stop before the URL.
+    fx.keys("shift-tab", cx);
+    let menu = |cx: &mut TestAppContext| {
+        fx.state
+            .read_with(cx, |state, cx| state.api(cx).unwrap().menu.is_some())
+    };
+    let enter = |cx: &mut TestAppContext| {
+        fx.keys("enter", cx);
+        fx.window
+            .update(cx, |_, window, cx| {
+                window.dispatch_event(
+                    gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+                        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+                    }),
+                    cx,
+                );
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    enter(cx);
+    assert!(menu(cx), "Enter opens the picker");
+    fx.keys("escape", cx);
+    assert!(!menu(cx), "Escape closes it");
+    enter(cx);
+    fx.keys("down", cx);
+    enter(cx);
+    assert!(!menu(cx), "Enter picks and closes");
+    assert_eq!(
+        fx.tab(&key, cx, |tab| tab.request().unwrap().method.clone()),
+        "GET"
+    );
+}
+
+#[gpui::test]
+fn a_clone_copies_the_open_text_or_reads_the_file(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let file = fx.with_login(cx);
+    let key = api_key(&file);
+    fx.act(cx, {
+        let (key, file) = (key.clone(), file.clone());
+        move |state, _, cx| {
+            let tab = state.api_mut(cx).unwrap().tab_mut(&key).unwrap();
+            assert!(tab.edit(&tab.field(Field::Method("PUT".to_string()))));
+            state.clone_api_request(file, cx);
+        }
+    });
+    let create = |asked: Vec<ApiRequest>| {
+        asked.into_iter().find_map(|request| match request {
+            ApiRequest::Create {
+                folder, name, text, ..
+            } => Some((folder, name, text.unwrap())),
+            _ => None,
+        })
+    };
+    let (folder, name, text) = create(fx.asked()).expect("the copy is asked for");
+    assert_eq!((folder.as_str(), name.as_str()), ("", "Login copy"));
+    assert!(text.contains("method: PUT"), "with what is not saved");
+
+    // A request with no tab is read first.
+    let other = ApiFile {
+        source: file.source,
+        path: "users/list.yml".to_string(),
+    };
+    let asked = other.clone();
+    fx.act(cx, move |state, _, cx| state.clone_api_request(asked, cx));
+    let said = fx.asked();
+    assert!(said.contains(&ApiRequest::Open(other.clone())));
+    assert_eq!(create(said), None);
+    let answer = ApiEvent::Opened {
+        file: other,
+        result: Ok(opened(LOGIN, "1")),
+    };
+    fx.event(answer.clone(), cx);
+    let (folder, _, text) = create(fx.asked()).expect("the copy is asked for");
+    assert_eq!((folder.as_str(), text.as_str()), ("users", LOGIN));
+    fx.event(answer, cx);
+    assert_eq!(create(fx.asked()), None, "one answer makes one copy");
+}
+
+#[test]
+fn a_copy_takes_a_name_that_no_sibling_has() {
+    let a = source("a");
+    let mut api = ApiState::default();
+    let mut tree = tree(a.id, Vec::new());
+    let file = ApiFile {
+        source: a.id,
+        path: "login.yml".to_string(),
+    };
+    api.take_sources(vec![a.clone()]);
+    api.trees.insert(a.id, tree.clone());
+    assert_eq!(api.free_copy_name(&file, "Login"), "Login copy");
+    tree.items
+        .push(node("Login copy", ItemKind::Http, Vec::new()));
+    api.trees.insert(a.id, tree);
+    assert_eq!(api.free_copy_name(&file, "Login"), "Login copy 2");
+}
+
+#[test]
+fn a_download_name_comes_from_the_server_the_url_or_the_type() {
+    let named = |url: &str, headers: &[(&str, &str)]| {
+        let headers: Vec<Pair> = headers
+            .iter()
+            .map(|(name, value)| Pair::new(*name, *value))
+            .collect();
+        body::download_name(url, &headers)
+    };
+    let json = ("Content-Type", "application/json; charset=utf-8");
+    assert_eq!(
+        named("https://a.test/v1/orders?x=1", &[json]),
+        "orders.json"
+    );
+    assert_eq!(named("https://a.test/", &[json]), "response.json");
+    assert_eq!(named("https://a.test/logo.png", &[]), "logo.png");
+    assert_eq!(named("https://a.test/raw", &[]), "raw.bin");
+    let given = ("Content-Disposition", "attachment; filename=\"r 1.csv\"");
+    assert_eq!(named("https://a.test/x", &[given]), "r 1.csv");
+    // A server cannot name a place.
+    let hostile = (
+        "Content-Disposition",
+        "attachment; filename=\"../../.ssh/keys\"",
+    );
+    assert_eq!(named("https://a.test/x", &[hostile, json]), "keys.json");
+}
+
+#[gpui::test]
+fn a_download_writes_the_bytes_of_the_answer(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let key = api_key(&fx.with_login(cx));
+    let send = |truncated: bool, cx: &mut TestAppContext| {
+        let k = key.clone();
+        fx.act(cx, move |state, _, cx| state.send_api(&k, cx));
+        let id = fx
+            .asked()
+            .into_iter()
+            .find_map(|request| match request {
+                ApiRequest::Send { id, .. } => Some(id),
+                _ => None,
+            })
+            .expect("the send leaves");
+        let mut exchange = exchange(r#"{"a":1}"#);
+        exchange.response.truncated = truncated;
+        fx.event(
+            ApiEvent::Done {
+                id,
+                result: Ok(exchange),
+            },
+            cx,
+        );
+        let k = key.clone();
+        fx.act(cx, move |state, _, cx| state.download_api_body(&k, cx));
+    };
+    send(true, cx);
+    assert!(!cx.did_prompt_for_new_path(), "a cut body is not a file");
+    send(false, cx);
+    cx.simulate_new_path_selection(|_| Some("/tmp/out.json".into()));
+    cx.run_until_parked();
+    let saved = fx.said().into_iter().find_map(|message| match message {
+        Message::SaveHostFileAs { path, bytes, .. } => Some((path, bytes)),
+        _ => None,
+    });
+    assert_eq!(
+        saved,
+        Some(("/tmp/out.json".to_string(), br#"{"a":1}"#.to_vec()))
+    );
+    let waits = |cx: &mut TestAppContext| {
+        fx.state
+            .read_with(cx, |state, cx| state.api(cx).unwrap().downloads.len())
+    };
+    assert_eq!(waits(cx), 1);
+    fx.host.send(
+        bus::To::Everyone,
+        Message::HostFileExported {
+            path: "/tmp/out.json".to_string(),
+        },
+    );
+    cx.run_until_parked();
+    assert_eq!(waits(cx), 0);
 }

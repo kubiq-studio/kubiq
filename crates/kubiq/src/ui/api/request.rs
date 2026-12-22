@@ -1,31 +1,35 @@
-//! The request form: the method, the URL and Send, the variables the request uses, its examples,
-//! and the Params, Headers, Body, Auth and Docs subtabs.
+//! The request form: the method, the URL, the example and Send in one row, the variables the request
+//! uses, and the Params, Headers, Body, Auth and Docs subtabs.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, point, px, relative,
 };
-use gpui_component::input::Editor;
-use gpui_component::{Icon, IconName, Sizable as _, Size};
+use gpui_component::IconName;
+use gpui_component::input::{Editor, InputState};
 use kubiq_http::model::{Auth, Body, KeyPlace, Request};
 use kubiq_proto::api::{Layer, VariableView};
 
-use super::tables::{row, table};
-use super::{at, quiet};
+use super::tables::table;
+use super::{MOD, at, parts, quiet};
 use crate::app::AppState;
 use crate::state::MenuId;
 use crate::state::api::MenuOwner;
-use crate::state::api::tab::{ApiTab, BODY_KINDS, Pane, body_kind};
+use crate::state::api::tab::{AUTH_KINDS, ApiTab, BODY_KINDS, Pane, auth_kind, body_kind};
 use crate::state::api::widgets::{ApiWidgets, Table};
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{
-    RowAction, Status, Tab, Width, choice_pill, icon_button_if, pill, pill_row, popover_at,
-    primary_button, primary_button_if, row_action, status_line, tab_strip, text_area, text_field,
-    text_field_with,
+    Status, Width, popover_at, primary_button, primary_button_if, secondary_button, status_line,
+    text_area, text_field,
 };
 
-/// The auth kinds the form offers, in the order they are drawn.
-const AUTH_KINDS: [&str; 5] = ["Inherit", "None", "Basic", "Bearer", "API key"];
+/// Whether the subtab on screen takes all the height it gets: the editor of a text body.
+pub(super) fn fills(tab: &ApiTab) -> bool {
+    tab.pane == Pane::Body
+        && tab
+            .shown()
+            .is_some_and(|request| matches!(request.body, Body::Raw { .. }))
+}
 
 /// The upper half of a request tab.
 pub(super) fn form(
@@ -48,72 +52,89 @@ pub(super) fn form(
     };
     let tabs = Pane::ALL
         .into_iter()
-        .map(|pane| {
-            Tab::new(match pane {
-                Pane::Params => count(pane.label(), shown.params.len()),
-                Pane::Headers => count(pane.label(), shown.headers.len()),
-                Pane::Body if shown.body != Body::None => {
-                    format!("{}: {}", pane.label(), BODY_KINDS[body_kind(&shown.body)])
-                }
-                Pane::Auth => format!("{}: {}", pane.label(), auth_label(&shown.auth)),
-                _ => pane.label().to_string(),
-            })
+        .map(|pane| match pane {
+            Pane::Params => count(pane.label(), shown.params.len()),
+            Pane::Headers => count(pane.label(), shown.headers.len()),
+            Pane::Body if shown.body != Body::None => {
+                format!("{}: {}", pane.label(), BODY_KINDS[body_kind(&shown.body)])
+            }
+            Pane::Auth => format!("{}: {}", pane.label(), auth_label(&shown.auth)),
+            _ => pane.label().to_string(),
         })
         .collect();
     let active = Pane::ALL
         .iter()
         .position(|pane| *pane == tab.pane)
         .unwrap_or(0);
-    let strip = tab_strip(
-        "api-panes",
-        tabs,
-        active,
+    let mut strip = parts::bar().child(parts::subtabs("api-panes", tabs, active, {
         move |index, _, cx| {
             if let Some(pane) = Pane::ALL.get(index).copied() {
                 view.update(cx, |this, cx| this.show_api_pane(&k, pane, cx));
             }
-        },
-        None,
-        None,
-    );
+        }
+    }));
+    // The kind of the body or of the auth is chosen in the same row.
+    let kind = match tab.pane {
+        Pane::Body => Some(parts::picker(
+            "api-body-kind",
+            BODY_KINDS[body_kind(&shown.body)],
+            theme::text(),
+            "The kind of the body",
+            MenuOwner::Body(key.to_string()),
+            cx,
+        )),
+        Pane::Auth => Some(parts::picker(
+            "api-auth-kind",
+            auth_label(&shown.auth),
+            theme::text(),
+            "The kind of the auth",
+            MenuOwner::Auth(key.to_string()),
+            cx,
+        )),
+        _ => None,
+    };
+    if let Some(kind) = kind {
+        strip = strip.child(div().flex_1()).child(parts::rule()).child(kind);
+    }
     let pane = match tab.pane {
         Pane::Params => scroll(table(tab, key, Table::Params, window, cx)),
         Pane::Headers => scroll(table(tab, key, Table::Headers, window, cx)),
         Pane::Body => body_pane(tab, widgets, &shown, key, window, cx),
         Pane::Auth => scroll(auth_pane(tab, widgets, &shown.auth, key, window, cx)),
         Pane::Docs => scroll(
-            div()
-                .p_3()
-                .child(text_area("api-docs", &widgets.docs, window, cx))
+            text_area("api-docs", &widgets.docs, window, cx)
+                .border_l_0()
+                .bg(theme::app_bg())
                 .into_any_element(),
         ),
     };
-    div()
-        .size_full()
+    let frame = div()
+        .w_full()
         .flex()
         .flex_col()
         .min_h(px(0.))
         .child(url_row(tab, widgets, &shown, key, window, cx))
         .children(variables(app, tab, key, cx))
-        .children(examples(tab, request, key, cx))
         .children(notes(request))
         .child(strip)
-        .child(pane)
-        .into_any_element()
+        .child(pane);
+    match fills(tab) {
+        true => frame.size_full().into_any_element(),
+        false => frame.into_any_element(),
+    }
 }
 
+/// Rows that scroll when they are higher than the room they have.
 fn scroll(content: AnyElement) -> AnyElement {
     div()
         .id("api-pane")
-        .flex_1()
         .min_h(px(0.))
         .overflow_y_scroll()
-        .py_1()
         .child(content)
         .into_any_element()
 }
 
-/// The method, the URL and Send. Send is Cancel while a send runs.
+/// The method, the URL, the example and Send. Send is Stop while a send runs.
 fn url_row(
     tab: &ApiTab,
     widgets: &ApiWidgets,
@@ -122,75 +143,71 @@ fn url_row(
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let owner = MenuOwner::Method(key.to_string());
-    let method = div()
-        .id("api-method")
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        .h(px(28.))
-        .px_2()
-        .cursor_pointer()
-        .bg(theme::surface())
-        .hover(|this| this.bg(theme::hover()))
-        .child(
-            div()
-                .font_family(theme::MONO_FONT)
-                .text_size(theme::font(Family::Content, Role::Dense))
-                .text_color(theme::api_method(&shown.method))
-                .child(shown.method.clone()),
-        )
-        .child(
-            Icon::new(IconName::ChevronDown)
-                .with_size(Size::XSmall)
-                .text_color(theme::text_faint()),
-        )
-        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-            this.open_api_menu(owner.clone(), at(event), cx)
-        }));
-    let view = cx.entity();
-    let k = key.to_string();
-    let url = text_field_with(
-        "api-url",
-        &widgets.url,
-        Width::Grow,
-        window,
+    let method = parts::picker(
+        "api-method",
+        shown.method.clone(),
+        theme::api_method(&shown.method),
+        "The method",
+        MenuOwner::Method(key.to_string()),
         cx,
-        move |input| {
-            // A pasted curl command fills the request. Any other text goes into the field.
-            input.on_paste(move |item, _, cx| {
-                let Some(text) = item.text() else {
-                    return false;
-                };
-                view.update(cx, |this, cx| this.api_take_curl(&k, &text, cx))
-            })
+    )
+    .font_family(theme::MONO_FONT);
+    let (view, k) = (cx.entity(), key.to_string());
+    let url = parts::input("api-url", &widgets.url, window, cx, move |input| {
+        // A pasted curl command fills the request. Any other text goes into the field.
+        input.on_paste(move |item, _, cx| {
+            let Some(text) = item.text() else {
+                return false;
+            };
+            view.update(cx, |this, cx| this.api_take_curl(&k, &text, cx))
+        })
+    });
+    let chosen = tab
+        .example
+        .and_then(|at| tab.request()?.examples.get(at))
+        .map(|example| example.name.clone());
+    let example = parts::picker(
+        "api-example",
+        chosen.clone().unwrap_or_else(|| "No example".to_string()),
+        match chosen {
+            Some(_) => theme::accent(),
+            None => theme::text_muted(),
         },
+        "The example that the form shows and Send uses",
+        MenuOwner::Example(key.to_string()),
+        cx,
     );
     let k = key.to_string();
+    // One id for both, so the keyboard stays on the button when a send starts and ends.
     let send = match tab.running {
-        Some(_) => crate::ui::kit::secondary_button(
-            "api-cancel",
+        Some(_) => secondary_button(
+            "api-send",
             Some(IconName::Close),
-            "Cancel",
+            format!("Stop {MOD}."),
             cx.listener(move |this, _, _, cx| this.cancel_api_send(&k, cx)),
         )
-        .into_any_element(),
+        .border_0(),
         None => primary_button_if(
             "api-send",
             Some(IconName::Play),
-            "Send",
+            format!("Send {MOD}\u{21b5}"),
             !shown.url.trim().is_empty(),
             "Type a URL.",
             cx.listener(move |this, _, _, cx| this.send_api(&k, cx)),
-        )
-        .into_any_element(),
+        ),
     };
-    row()
-        .pt_2()
+    parts::line()
         .child(method)
+        .child(parts::rule())
         .child(url)
-        .child(send)
+        .child(parts::rule())
+        .child(example)
+        .child(parts::rule())
+        .child(
+            send.h_full()
+                .tab_index(0)
+                .focus_visible(|this| this.bg(theme::accent_muted())),
+        )
         .into_any_element()
 }
 
@@ -224,12 +241,21 @@ fn variables(
         chips.push(variable_chip(ix, variable, chosen.is_some(), key, cx));
     }
     Some(
-        row()
+        div()
+            .w_full()
+            .flex()
+            .flex_none()
             .flex_wrap()
-            .child(quiet(match &chosen {
-                Some(name) => format!("Variables in {name}"),
-                None => "Variables, no environment".to_string(),
-            }))
+            .items_center()
+            .border_b(px(theme::hairline()))
+            .border_color(theme::border())
+            .child(
+                quiet(match &chosen {
+                    Some(name) => name.clone(),
+                    None => "No environment".to_string(),
+                })
+                .px_2p5(),
+            )
             .children(chips)
             .into_any_element(),
     )
@@ -255,18 +281,23 @@ fn variable_chip(
             layer_label(layer)
         ),
     };
-    let (ink, edge) = match unset {
-        true => (theme::danger(), theme::danger()),
-        false => (theme::text_muted(), theme::border()),
+    let ink = match unset {
+        true => theme::danger(),
+        false => theme::text_muted(),
     };
     let label = match variable.secret && !unset {
         true => format!("{} \u{2022}\u{2022}\u{2022}", variable.name),
         false => variable.name.clone(),
     };
-    let mut chip = pill(edge)
+    let mut chip = div()
         .id(("api-variable", ix))
+        .h(px(theme::scaled(24.0)))
+        .flex()
         .flex_none()
+        .items_center()
         .px_2()
+        .border_l(px(theme::hairline()))
+        .border_color(theme::border())
         .font_family(theme::MONO_FONT)
         .text_size(theme::font(Family::Content, Role::Micro))
         .text_color(ink)
@@ -276,7 +307,7 @@ fn variable_chip(
         .child(label);
     if unset && settable {
         let (key, name, secret) = (key.to_string(), variable.name.clone(), variable.secret);
-        chip = chip
+        chip = parts::stop(chip)
             .cursor_pointer()
             .hover(|this| this.bg(theme::hover()))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -347,80 +378,6 @@ pub(super) fn value_popover(
     ))
 }
 
-/// The request itself and its examples, as pills.
-fn examples(
-    tab: &ApiTab,
-    request: &Request,
-    key: &str,
-    cx: &mut Context<AppState>,
-) -> Option<AnyElement> {
-    let mut pills = Vec::new();
-    if !request.examples.is_empty() {
-        let k = key.to_string();
-        pills.push(
-            choice_pill(
-                "api-example-none",
-                "Request",
-                tab.example.is_none(),
-                cx.listener(move |this, _, _, cx| this.pick_api_example(&k, None, cx)),
-            )
-            .into_any_element(),
-        );
-    }
-    for (ix, example) in request.examples.iter().enumerate() {
-        let k = key.to_string();
-        pills.push(
-            choice_pill(
-                ("api-example", ix),
-                example.name.clone(),
-                tab.example == Some(ix),
-                cx.listener(move |this, _, _, cx| this.pick_api_example(&k, Some(ix), cx)),
-            )
-            .into_any_element(),
-        );
-    }
-    let k = key.to_string();
-    pills.push(
-        icon_button_if(
-            "api-example-add",
-            IconName::Plus,
-            "Add an example with what the form shows",
-            true,
-            cx.listener(move |this, _, _, cx| this.add_api_example(&k, cx)),
-        )
-        .into_any_element(),
-    );
-    if tab.example.is_some() {
-        let (rename, remove) = (key.to_string(), key.to_string());
-        pills.push(
-            row_action(
-                "api-example-rename",
-                RowAction::Rename,
-                cx.listener(move |this, _, window, cx| {
-                    this.rename_api_example(&rename, window, cx)
-                }),
-            )
-            .tip("Rename the example")
-            .into_any_element(),
-        );
-        pills.push(
-            row_action(
-                "api-example-remove",
-                RowAction::Delete,
-                cx.listener(move |this, _, _, cx| this.ask_remove_api_example(&remove, cx)),
-            )
-            .tip("Remove the example")
-            .into_any_element(),
-        );
-    }
-    Some(
-        row()
-            .child(quiet("Examples"))
-            .child(pill_row(pills))
-            .into_any_element(),
-    )
-}
-
 /// What the file holds and Kubiq does not use.
 fn notes(request: &Request) -> Option<AnyElement> {
     (!request.notes.is_empty()).then(|| {
@@ -428,8 +385,10 @@ fn notes(request: &Request) -> Option<AnyElement> {
             .flex()
             .flex_col()
             .flex_none()
-            .px_3()
+            .px_2p5()
             .py_1()
+            .border_b(px(theme::hairline()))
+            .border_color(theme::border())
             .children(request.notes.iter().map(|note| quiet(note.clone())))
             .into_any_element()
     })
@@ -443,29 +402,11 @@ fn body_pane(
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let kind = body_kind(&shown.body);
-    let pills = BODY_KINDS
-        .into_iter()
-        .enumerate()
-        .map(|(ix, label)| {
-            let k = key.to_string();
-            choice_pill(
-                ("api-body-kind", ix),
-                label,
-                ix == kind,
-                cx.listener(move |this, _, _, cx| this.set_api_body_kind(&k, ix, cx)),
-            )
-            .into_any_element()
-        })
-        .collect::<Vec<_>>();
-    let head = row().child(pill_row(pills));
-    let content = match &shown.body {
-        Body::None => row().child(quiet("No body is sent.")).into_any_element(),
+    match &shown.body {
+        Body::None => note_row("No body is sent."),
         Body::Raw { .. } => div()
             .flex_1()
             .min_h(px(0.))
-            .border_t_1()
-            .border_color(theme::border())
             .child(
                 Editor::new(&widgets.body)
                     .h(relative(1.))
@@ -475,74 +416,53 @@ fn body_pane(
             )
             .into_any_element(),
         Body::Form(_) => scroll(table(tab, key, Table::Form, window, cx)),
-        Body::Multipart(_) => scroll(
+        Body::Multipart(_) => scroll(table(tab, key, Table::Parts, window, cx)),
+        Body::File { .. } => scroll(
             div()
                 .flex()
                 .flex_col()
-                .child(table(tab, key, Table::Parts, window, cx))
-                .child(row().child(quiet(
-                    "A file part names files in the collection's folder. A comma separates two \
-                     paths.",
-                )))
+                .child(field(
+                    "api-body-path",
+                    "File",
+                    &widgets.body_path,
+                    window,
+                    cx,
+                ))
+                .child(field(
+                    "api-body-type",
+                    "Content type",
+                    &widgets.body_type,
+                    window,
+                    cx,
+                ))
                 .into_any_element(),
         ),
-        Body::File { .. } => div()
-            .flex()
-            .flex_col()
-            .child(labelled(
-                "File",
-                text_field("api-body-path", &widgets.body_path, Width::Fill, window, cx)
-                    .into_any_element(),
-            ))
-            .child(labelled(
-                "Content type",
-                text_field("api-body-type", &widgets.body_type, Width::Fill, window, cx)
-                    .into_any_element(),
-            ))
-            .into_any_element(),
-    };
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .child(head)
-        .child(content)
+    }
+}
+
+/// A row that says one thing.
+fn note_row(text: &str) -> AnyElement {
+    parts::line()
+        .child(quiet(text.to_string()).px_2p5())
         .into_any_element()
 }
 
-/// A label and its field.
-pub(super) fn labelled(label: &str, field: AnyElement) -> AnyElement {
-    row()
-        .child(
-            div()
-                .flex_none()
-                .w(px(theme::scaled(96.0)))
-                .text_size(theme::font(Family::Chrome, Role::Label))
-                .text_color(theme::text_muted())
-                .child(label.to_string()),
-        )
-        .child(field)
+/// A row with a label and its field.
+pub(super) fn field(
+    id: &'static str,
+    label: &str,
+    input: &Entity<InputState>,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    parts::line()
+        .child(parts::label(label))
+        .child(parts::input(id, input, window, cx, |input| input))
         .into_any_element()
 }
 
 fn auth_label(auth: &Auth) -> &'static str {
-    match auth {
-        Auth::Unsupported(_) => "Other",
-        auth => AUTH_KINDS[auth_kind(auth).unwrap_or(0)],
-    }
-}
-
-/// The place of an auth in [`AUTH_KINDS`].
-fn auth_kind(auth: &Auth) -> Option<usize> {
-    Some(match auth {
-        Auth::Inherit => 0,
-        Auth::None => 1,
-        Auth::Basic { .. } => 2,
-        Auth::Bearer { .. } => 3,
-        Auth::ApiKey { .. } => 4,
-        Auth::Unsupported(_) => return None,
-    })
+    auth_kind(auth).map_or("Other", |kind| AUTH_KINDS[kind])
 }
 
 fn auth_pane(
@@ -553,69 +473,24 @@ fn auth_pane(
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let kind = auth_kind(auth);
-    let pills = AUTH_KINDS
-        .into_iter()
-        .enumerate()
-        .map(|(ix, label)| {
-            let k = key.to_string();
-            choice_pill(
-                ("api-auth-kind", ix),
-                label,
-                Some(ix) == kind,
-                cx.listener(move |this, _, _, cx| {
-                    let empty = String::new;
-                    let auth = match ix {
-                        0 => Auth::Inherit,
-                        1 => Auth::None,
-                        2 => Auth::Basic {
-                            username: empty(),
-                            password: empty(),
-                        },
-                        3 => Auth::Bearer { token: empty() },
-                        _ => Auth::ApiKey {
-                            key: empty(),
-                            value: empty(),
-                            place: KeyPlace::Header,
-                        },
-                    };
-                    // The kind that is chosen keeps what is typed in it.
-                    if Some(ix) != kind {
-                        this.set_api_auth(&k, auth, cx);
-                    }
-                }),
-            )
-            .into_any_element()
-        })
-        .collect::<Vec<_>>();
     let [first, second] = &widgets.auth;
-    let field = |id: &'static str, label: &str, input| {
-        labelled(
-            label,
-            text_field(id, input, Width::Fill, window, cx).into_any_element(),
-        )
-    };
-    let hint = "Write a secret as a variable, {{token}}. The file then has its name alone.";
     let mut rows = match auth {
-        Auth::Inherit => vec![
-            row()
-                .child(quiet(
-                    "The nearest folder with an auth decides, then the collection.",
-                ))
-                .into_any_element(),
-        ],
-        Auth::None => vec![row().child(quiet("No auth is sent.")).into_any_element()],
+        Auth::Inherit => vec![note_row(
+            "The nearest folder with an auth decides, then the collection.",
+        )],
+        Auth::None => vec![note_row("No auth is sent.")],
         Auth::Basic { .. } => vec![
-            field("api-auth-user", "User name", first),
-            field("api-auth-password", "Password", second),
+            field("api-auth-user", "User name", first, window, cx),
+            field("api-auth-password", "Password", second, window, cx),
         ],
-        Auth::Bearer { .. } => vec![field("api-auth-token", "Token", first)],
+        Auth::Bearer { .. } => vec![field("api-auth-token", "Token", first, window, cx)],
         Auth::ApiKey { .. } => vec![
-            field("api-auth-key", "Name", first),
-            field("api-auth-value", "Value", second),
+            field("api-auth-key", "Name", first, window, cx),
+            field("api-auth-value", "Value", second, window, cx),
         ],
         Auth::Unsupported(what) => vec![
-            row()
+            div()
+                .p_2()
                 .child(status_line(
                     Status::Warning,
                     &format!("Kubiq cannot send the auth {what}. The file keeps it."),
@@ -629,46 +504,41 @@ fn auth_pane(
         place,
     } = auth
     {
-        let pills = [("Header", KeyPlace::Header), ("Query", KeyPlace::Query)]
-            .into_iter()
-            .enumerate()
-            .map(|(ix, (label, to))| {
-                let (k, name, value) = (key.to_string(), name.clone(), value.clone());
-                choice_pill(
-                    ("api-auth-place", ix),
-                    label,
-                    *place == to,
-                    cx.listener(move |this, _, _, cx| {
-                        let auth = Auth::ApiKey {
-                            key: name.clone(),
-                            value: value.clone(),
-                            place: to,
-                        };
-                        this.set_api_auth(&k, auth, cx)
-                    }),
-                )
-                .into_any_element()
-            })
-            .collect::<Vec<_>>();
-        rows.push(labelled("Send in", pill_row(pills).into_any_element()));
+        let (view, k) = (cx.entity(), key.to_string());
+        let (name, value) = (name.clone(), value.clone());
+        let places = parts::subtabs(
+            "api-auth-place",
+            vec!["Header".to_string(), "Query".to_string()],
+            usize::from(*place == KeyPlace::Query),
+            move |index, _, cx| {
+                let auth = Auth::ApiKey {
+                    key: name.clone(),
+                    value: value.clone(),
+                    place: match index {
+                        0 => KeyPlace::Header,
+                        _ => KeyPlace::Query,
+                    },
+                };
+                view.update(cx, |this, cx| this.set_api_auth(&k, auth, cx));
+            },
+        );
+        rows.push(
+            parts::line()
+                .child(parts::label("Send in"))
+                .child(places)
+                .into_any_element(),
+        );
     }
     if matches!(
         auth,
         Auth::Basic { .. } | Auth::Bearer { .. } | Auth::ApiKey { .. }
     ) {
-        rows.push(row().child(quiet(hint)).into_any_element());
+        rows.push(note_row(
+            "Write a secret as a variable, {{token}}. The file then has its name alone.",
+        ));
     }
     if tab.example.is_some() {
-        rows.push(
-            row()
-                .child(quiet("Every example uses the request's auth."))
-                .into_any_element(),
-        );
+        rows.push(note_row("Every example uses the request's auth."));
     }
-    div()
-        .flex()
-        .flex_col()
-        .child(row().child(pill_row(pills)))
-        .children(rows)
-        .into_any_element()
+    div().flex().flex_col().children(rows).into_any_element()
 }

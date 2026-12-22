@@ -169,6 +169,7 @@ impl AppState {
             epoch: api.menu_epoch,
             at,
             owner,
+            cursor: None,
         });
         self.workbench.open_menu = Some(MenuId::Api);
         cx.notify();
@@ -196,6 +197,44 @@ impl AppState {
         cx.notify();
     }
 
+    /// The keys of an open menu: the arrows move, Enter and Space pick, Escape closes. The button
+    /// that opened it keeps the focus. `false` when no menu is open, or the key is not the menu's.
+    pub fn api_menu_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.workbench.open_menu != Some(MenuId::Api) {
+            return false;
+        }
+        let Some(api) = self.api_mut(cx) else {
+            return false;
+        };
+        let Some(owner) = api.menu.as_ref().map(|menu| menu.owner.clone()) else {
+            return false;
+        };
+        let entries = api.entries(&owner);
+        let Some(menu) = api.menu.as_mut() else {
+            return false;
+        };
+        let stop = |at: &usize| entries[*at] != ApiAction::Separator;
+        match key {
+            "down" => {
+                let from = menu.cursor.map_or(0, |at| at + 1);
+                menu.cursor = (from..entries.len()).find(stop).or(menu.cursor);
+            }
+            "up" => {
+                let to = menu.cursor.unwrap_or(entries.len());
+                menu.cursor = (0..to).rev().find(stop).or(menu.cursor);
+            }
+            "enter" | "space" => {
+                if let Some(at) = menu.cursor {
+                    self.pick_api_action(at, window, cx);
+                }
+            }
+            "escape" => self.close_menu(cx),
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
     /// Act on the entry the menu drew at `index`.
     pub fn pick_api_action(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(api) = self.api_mut(cx) else {
@@ -204,14 +243,18 @@ impl AppState {
         let Some(menu) = api.menu.take() else {
             return;
         };
-        let entries = menu.owner.entries(!api.sources.is_empty());
+        let entries = api.entries(&menu.owner);
         self.workbench.open_menu = None;
         cx.notify();
         let Some(action) = entries.into_iter().nth(index) else {
             return;
         };
         match menu.owner {
-            MenuOwner::Tab(key) | MenuOwner::Method(key) => self.act_on_api_tab(&key, action, cx),
+            MenuOwner::Tab(key)
+            | MenuOwner::Method(key)
+            | MenuOwner::Example(key)
+            | MenuOwner::Body(key)
+            | MenuOwner::Auth(key) => self.act_on_api_tab(&key, action, window, cx),
             MenuOwner::Add => {
                 let node = self.api(cx).and_then(|api| {
                     api.selected
@@ -256,6 +299,11 @@ impl AppState {
                 );
             }
             ApiAction::PasteCurl => self.paste_api_curl(node, window, cx),
+            ApiAction::Clone => {
+                if let Some(file) = node.file().cloned() {
+                    self.clone_api_request(file, cx);
+                }
+            }
             ApiAction::Rename => {
                 let Some(file) = node.file().cloned() else {
                     return;
@@ -289,6 +337,60 @@ impl AppState {
             }
             _ => {}
         }
+    }
+
+    /// Make a copy of a request beside it and open it. An open tab's text is copied as it is, with
+    /// the changes that are not saved. Any other file is read first.
+    pub fn clone_api_request(&mut self, file: ApiFile, cx: &mut Context<Self>) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let Some(api) = self.api_mut(cx) else {
+            return;
+        };
+        let text = api
+            .tab_of(&file)
+            .filter(|tab| tab.request().is_some())
+            .map(|tab| tab.text.clone());
+        match text {
+            Some(text) => self.create_api_clone(project, file, text, cx),
+            None => {
+                api.cloning = Some(file.clone());
+                self.ask_api(project, ApiRequest::Open(file));
+            }
+        }
+    }
+
+    fn create_api_clone(
+        &mut self,
+        project: ProjectId,
+        file: ApiFile,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.projects.get(&project) else {
+            return;
+        };
+        let name = match kubiq_http::read::request(&text) {
+            Ok(request) if !request.name.trim().is_empty() => request.name.trim().to_string(),
+            Ok(_) => crate::state::api::file_stem(&file.path).to_string(),
+            Err(reason) => {
+                self.toast(
+                    Status::Error,
+                    &format!("The request cannot be cloned: {reason}"),
+                    cx,
+                );
+                return;
+            }
+        };
+        let request = ApiRequest::Create {
+            source: file.source,
+            folder: crate::state::api::folder_of(&file.path).to_string(),
+            item: NewItem::Request,
+            name: open.api.free_copy_name(&file, &name),
+            text: Some(text),
+        };
+        self.ask_api(project, request);
     }
 
     /// The name a row shows.
@@ -527,6 +629,20 @@ impl AppState {
                 }
             }
             ApiEvent::Opened { file, result } => {
+                if api.cloning.as_ref() == Some(&file) {
+                    api.cloning = None;
+                    match &result {
+                        Ok(opened) => {
+                            let text = opened.text.clone();
+                            self.create_api_clone(project, file.clone(), text, cx);
+                        }
+                        Err(reason) => api.problem = Some(reason.clone()),
+                    }
+                }
+                let Some(open) = self.projects.get_mut(&project) else {
+                    return;
+                };
+                let api = &mut open.api;
                 let Some(tab) = api.tab_of(&file) else {
                     return;
                 };
@@ -724,8 +840,14 @@ impl AppState {
         };
         let key = api_key(&file);
         api.reveal(&file);
-        if api.tab(&key).is_none() {
+        let new = api.tab(&key).is_none();
+        if new {
             api.tabs.push(crate::state::api::ApiTab::new(file));
+        }
+        if let Some(tab) = api.tab_mut(&key) {
+            tab.wants_focus = true;
+        }
+        if new {
             self.pending_panels
                 .push(PanelEdit::Open(PanelKind::ApiRequest(key.clone())));
         }

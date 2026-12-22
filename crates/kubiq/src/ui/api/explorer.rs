@@ -1,5 +1,5 @@
 //! The APIs section of the explorer: source → folders → requests, and one Environments row for each
-//! source. The header has the environment picker and `+`. A press on a request or an environment
+//! source. The first row has the environment picker, `+` and the settings. A press on a request or an environment
 //! opens its tab. The right-click menu: Open, the New entries, Rename, Copy path, Delete.
 
 use gpui::{
@@ -8,42 +8,41 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 
-use super::{at, menu, method_mark, quiet};
+use super::{at, menu, menu_keys, method_mark, parts, quiet};
 use crate::app::AppState;
 use crate::state::api::{ApiState, MenuOwner, Node, Row};
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{
-    Disclosure, KubiqIcon, RootStatus, Status, banner, elided_with, icon_button_if, panel,
-    panel_header, primary_button, root_status, section_loading, state_chip, tree_line,
+    Disclosure, KubiqIcon, RootStatus, Status, banner, elided_with, panel, primary_button,
+    root_status, section_loading, state_chip, tree_line,
 };
 use crate::ui::{choice_dropdown, empty};
 
 /// The APIs section. Called by `ui::explorer::render_sections`.
 pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> AnyElement {
-    let header = panel_header(
-        "APIs",
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(icon_button_if(
-                "api-add",
-                IconName::Plus,
-                "New request, folder, environment or source",
-                app.api(cx).is_some_and(|api| api.loaded),
-                cx.listener(|this, event: &ClickEvent, _, cx| {
-                    this.open_api_menu(MenuOwner::Add, at(event), cx)
-                }),
-            ))
-            .child(icon_button_if(
-                "api-settings",
-                IconName::Settings,
-                "API settings",
-                true,
-                cx.listener(|this, _, _, cx| this.open_api_settings(cx)),
-            )),
-    );
-    let mut body = panel()
+    // One row: the environment that every request uses, `+` and the settings. The section's own
+    // title is over it.
+    let header = parts::bar()
+        .child(environment_picker(app, cx))
+        .child(parts::rule())
+        .child(parts::icon_action(
+            "api-add",
+            IconName::Plus,
+            "New request, folder, environment or source",
+            app.api(cx).is_some_and(|api| api.loaded),
+            cx.listener(|this, event: &ClickEvent, _, cx| {
+                this.open_api_menu(MenuOwner::Add, at(event), cx)
+            }),
+        ))
+        .child(parts::rule())
+        .child(parts::icon_action(
+            "api-settings",
+            IconName::Settings,
+            "API settings",
+            true,
+            cx.listener(|this, _, _, cx| this.open_api_settings(cx)),
+        ));
+    let mut body = menu_keys(panel(), cx)
         .border_r_1()
         .border_color(theme::border())
         .child(header);
@@ -71,9 +70,6 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
             .children(menu(app, |owner| *owner == MenuOwner::Add, cx))
             .into_any_element();
     }
-    if let Some(picker) = environment_row(app, api, cx) {
-        body = body.child(picker);
-    }
     let font = f32::from(theme::font(Family::Content, Role::Dense));
     let rows: Vec<AnyElement> = api
         .rows()
@@ -99,15 +95,12 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
     .into_any_element()
 }
 
-/// The environment that every request uses. Drawn when a source has one.
-fn environment_row(
-    app: &AppState,
-    api: &ApiState,
-    cx: &mut Context<AppState>,
-) -> Option<AnyElement> {
-    let choices = api.environments();
+/// The environment that every request uses. With none in any source, an empty room.
+fn environment_picker(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let choices = app.api(cx).map(ApiState::environments).unwrap_or_default();
+    let room = div().h_full().flex().flex_1().min_w(px(0.)).items_center();
     if choices.is_empty() {
-        return None;
+        return room.into_any_element();
     }
     let chosen = app.project(cx).and_then(|id| app.api_environment(id));
     let selected = chosen
@@ -140,18 +133,11 @@ fn environment_row(
             }
         },
     );
-    let mut row = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .pb_2()
-        .child(div().flex_1().min_w(px(0.)).child(picker));
+    let mut room = room.child(div().flex_1().min_w(px(0.)).child(picker));
     if protected {
-        row = row.child(state_chip("Protected", theme::danger(), 1.0));
+        room = room.child(state_chip("Protected", theme::danger(), 1.0));
     }
-    Some(row.into_any_element())
+    room.into_any_element()
 }
 
 /// What the section says with no source: the collections found in the project, and Add source.
@@ -249,7 +235,7 @@ fn line(ix: usize, row: &Row, api: &ApiState, font: f32, cx: &mut Context<AppSta
         None => Disclosure::Gap,
     };
     let icon = |icon: Icon, tint| {
-        icon.with_size(Size::XSmall)
+        icon.with_size(Size::Size(theme::icon_sm()))
             .text_color(tint)
             .into_any_element()
     };
@@ -328,7 +314,7 @@ fn line(ix: usize, row: &Row, api: &ApiState, font: f32, cx: &mut Context<AppSta
                 })
                 .child(
                     Icon::new(IconName::TriangleAlert)
-                        .with_size(Size::XSmall)
+                        .with_size(Size::Size(theme::icon_sm()))
                         .text_color(theme::warning()),
                 ),
         );

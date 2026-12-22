@@ -49,6 +49,69 @@ pub fn header<'a>(headers: &'a [Pair], name: &str) -> Option<&'a str> {
         .map(|pair| pair.value.as_str())
 }
 
+/// The file name offered for a download: the one the server gives, else the last part of the URL,
+/// with an extension from the content type when the name has none.
+pub fn download_name(url: &str, headers: &[Pair]) -> String {
+    let given = header(headers, "content-disposition").and_then(|value| {
+        value.split(';').find_map(|part| {
+            let (name, value) = part.trim().split_once('=')?;
+            name.trim()
+                .eq_ignore_ascii_case("filename")
+                .then(|| value.trim().trim_matches('"').to_string())
+        })
+    });
+    let last = || {
+        let path = url.split(['?', '#']).next().unwrap_or("");
+        let path = path.split_once("://").map_or(path, |(_, rest)| rest);
+        path.split_once('/')
+            .and_then(|(_, path)| path.trim_end_matches('/').rsplit('/').next())
+            .unwrap_or("")
+            .to_string()
+    };
+    // A server's name is a name alone, never a place.
+    let clean = |name: String| -> String {
+        let name = name.rsplit(['/', '\\']).next().unwrap_or("");
+        name.chars()
+            .filter(|ch| !ch.is_control() && !r#"<>:"|?*"#.contains(*ch))
+            .collect::<String>()
+            .trim_matches(['.', ' '])
+            .to_string()
+    };
+    let name = match given.map(clean).filter(|name| !name.is_empty()) {
+        Some(name) => name,
+        None => clean(last()),
+    };
+    let name = match name.is_empty() {
+        true => "response".to_string(),
+        false => name,
+    };
+    if name.contains('.') {
+        return name;
+    }
+    let mime = header(headers, "content-type")
+        .and_then(|value| value.split(';').next())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let extension = match mime.as_str() {
+        mime if mime.contains("json") => "json",
+        "image/svg+xml" => "svg",
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "application/pdf" => "pdf",
+        "application/zip" => "zip",
+        "text/csv" => "csv",
+        mime if mime.contains("html") => "html",
+        mime if mime.contains("xml") => "xml",
+        mime if mime.contains("yaml") => "yml",
+        mime if mime.starts_with("text/") => "txt",
+        _ => "bin",
+    };
+    format!("{name}.{extension}")
+}
+
 fn image_format(mime: &str) -> Option<ImageFormat> {
     Some(match mime {
         "image/png" => ImageFormat::Png,

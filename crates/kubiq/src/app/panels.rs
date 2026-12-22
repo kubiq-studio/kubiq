@@ -1488,7 +1488,13 @@ impl AppState {
             let terminal_focus = kind
                 .pane()
                 .and_then(|pane_id| self.terminals.get(&pane_id))
-                .map(|terminal| terminal.view.read(cx).focus_handle().clone());
+                .map(|terminal| terminal.view.read(cx).focus_handle().clone())
+                // A request tab's own handle is below its key context, so its shortcuts work when
+                // the panel comes forward.
+                .or_else(|| {
+                    let tab = self.api(cx)?.tab(kind.api_key()?)?;
+                    Some(tab.widgets.as_ref()?.focus.clone())
+                });
             changed |= panel.update(cx, |panel, _| {
                 panel.set_terminal_focus(terminal_focus);
                 let visible = panel.set_visible(drawn);

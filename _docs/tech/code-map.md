@@ -822,7 +822,8 @@ crates/kubiq/src/
 │       ├── response.rs
 │       ├── settings.rs
 │       ├── tab.rs
-│       └── tables.rs
+│       ├── tables.rs
+│       └── parts.rs
 ├── lib.rs
 ├── theme.rs
 ├── web_export/
@@ -1992,6 +1993,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/ui/api/dialogs.rs` |
 | `crates/kubiq/src/ui/api/environment.rs` |
 | `crates/kubiq/src/ui/api/explorer.rs` |
+| `crates/kubiq/src/ui/api/parts.rs` |
 | `crates/kubiq/src/ui/api/request.rs` |
 | `crates/kubiq/src/ui/api/response.rs` |
 | `crates/kubiq/src/ui/api/settings.rs` |

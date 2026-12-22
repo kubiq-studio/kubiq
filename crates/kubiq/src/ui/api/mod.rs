@@ -1,10 +1,12 @@
 //! The API mode on screen: the explorer's section, the request tab, the APIs settings section and
 //! the page the mode draws with no tab open.
 //!
-//! One file for each area: [`explorer`] the section, [`tab`] the tab's frame, `request` and
-//! `tables` its form, `environment` the form of an environment file, `response` the answer,
+//! One file for each area: [`explorer`] the section, [`tab`] the tab's frame, `parts` the flush
+//! rows that everything here is built of, `request` and `tables` the form, `environment` the form of an environment file, `response` the answer,
 //! [`dialogs`] the one question at a time, [`settings`] the section and the page of a source. This
 //! module draws. Every gesture is a method of [`AppState`] in `app/api/`.
+
+use gpui_component::IconName;
 
 use gpui::{
     AnyElement, ClickEvent, Context, IntoElement, KeyBinding, ParentElement, Styled, Window, div,
@@ -13,7 +15,7 @@ use gpui::{
 
 use crate::app::AppState;
 use crate::state::MenuId;
-use crate::state::api::MenuOwner;
+use crate::state::api::{ApiAction, MenuOwner};
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{ContextItem, KubiqIcon, context_menu};
 use crate::ui::{empty, mark};
@@ -21,6 +23,7 @@ use crate::ui::{empty, mark};
 pub mod dialogs;
 mod environment;
 pub mod explorer;
+mod parts;
 mod request;
 mod response;
 pub mod settings;
@@ -29,27 +32,51 @@ mod tables;
 
 /// The key context of a request tab's root.
 pub const CONTEXT: &str = "ApiRequest";
+/// The key context of a table of names and values.
+pub const TABLE_CONTEXT: &str = "ApiTable";
+
+/// The modifier the buttons name.
+const MOD: &str = if cfg!(target_os = "macos") {
+    "\u{2318}"
+} else {
+    "Ctrl+"
+};
 
 gpui::actions!(
     kubiq_api,
     [
-        /// Send the request of the tab, or cancel the send that runs.
+        /// Send the request of the tab.
         ApiSend,
+        /// Stop the send that runs.
+        ApiStop,
+        /// Move the caret to the row above in a table.
+        ApiRowUp,
+        /// Move the caret to the row below in a table.
+        ApiRowDown,
+        /// Move the caret to the next cell, and make a row after the last one.
+        ApiRowNext,
     ]
 );
 
 /// The tab's keys. Each is bound for the tab and for the field in it, for the reason
 /// `ui::db::keys` gives.
 pub fn key_bindings() -> Vec<KeyBinding> {
-    ["cmd-enter", "ctrl-enter"]
-        .into_iter()
-        .flat_map(|key| {
-            [
-                KeyBinding::new(key, ApiSend, Some(CONTEXT)),
-                KeyBinding::new(key, ApiSend, Some("ApiRequest > Input")),
-            ]
-        })
-        .collect()
+    fn tab<A: gpui::Action + Clone>(key: &str, action: A) -> [KeyBinding; 2] {
+        [
+            KeyBinding::new(key, action.clone(), Some(CONTEXT)),
+            KeyBinding::new(key, action, Some("ApiRequest > Input")),
+        ]
+    }
+    const CELL: Option<&str> = Some("ApiTable > Input");
+    let mut binds = Vec::new();
+    binds.extend(tab("cmd-enter", ApiSend));
+    binds.extend(tab("ctrl-enter", ApiSend));
+    binds.extend(tab("cmd-.", ApiStop));
+    binds.extend(tab("ctrl-.", ApiStop));
+    binds.push(KeyBinding::new("up", ApiRowUp, CELL));
+    binds.push(KeyBinding::new("down", ApiRowDown, CELL));
+    binds.push(KeyBinding::new("enter", ApiRowNext, CELL));
+    binds
 }
 
 /// The centre with no tab open: the explorer is what opens one.
@@ -94,11 +121,20 @@ fn menu(
     let api = app.api(cx)?;
     let menu = api.menu.as_ref().filter(|menu| mine(&menu.owner))?;
     let epoch = menu.epoch;
-    let items = menu
-        .owner
-        .entries(!api.sources.is_empty())
+    let items = api
+        .entries(&menu.owner)
         .iter()
-        .map(|action| ContextItem::new(action.label()))
+        .enumerate()
+        .map(|(at, action)| {
+            if *action == ApiAction::Separator {
+                return ContextItem::separator();
+            }
+            let item = ContextItem::new(action.label().to_string()).cursor(menu.cursor == Some(at));
+            match action.chosen() {
+                true => item.icon(IconName::Check),
+                false => item,
+            }
+        })
         .collect();
     Some(
         context_menu(
@@ -114,6 +150,18 @@ fn menu(
         )
         .into_any_element(),
     )
+}
+
+/// Give the open menu its keys. The root of what holds the menu's button takes them first.
+fn menu_keys(root: gpui::Div, cx: &mut Context<AppState>) -> gpui::Div {
+    use gpui::InteractiveElement as _;
+    root.capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+        if !event.keystroke.modifiers.modified()
+            && this.api_menu_key(&event.keystroke.key, window, cx)
+        {
+            cx.stop_propagation();
+        }
+    }))
 }
 
 /// A method in its own colour, in the text's font.

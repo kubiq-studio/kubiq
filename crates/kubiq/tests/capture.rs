@@ -3130,6 +3130,26 @@ docs: Makes an order for a customer.
         fx.cx.run_until_parked();
         fx.shot(&format!("api-pane-{name}"));
     }
+    // The pickers, each under its button.
+    use kubiq::state::api::MenuOwner;
+    for (pane, owner, x, name) in [
+        (
+            Pane::Body,
+            MenuOwner::Example(key.clone()),
+            1050.,
+            "example",
+        ),
+        (Pane::Body, MenuOwner::Body(key.clone()), 1100., "body"),
+    ] {
+        let k = key.clone();
+        state.update(&mut fx.cx, |s, cx| {
+            s.show_api_pane(&k, pane, cx);
+            s.open_api_menu(owner, (x, 150.), cx);
+        });
+        fx.cx.run_until_parked();
+        fx.shot(&format!("api-menu-{name}"));
+        state.update(&mut fx.cx, |s, cx| s.close_menu(cx));
+    }
     let k = key.clone();
     state.update(&mut fx.cx, |s, cx| {
         s.show_api_raw(&k, true, cx);

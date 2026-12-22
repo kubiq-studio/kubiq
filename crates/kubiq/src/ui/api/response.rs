@@ -1,5 +1,5 @@
-//! The answer half of a request tab: the status line, and the Body, Headers, Sent and History
-//! subtabs. A history entry is drawn in the same place, under a line that says so.
+//! The answer half of a request tab: one row with the Body, Headers, Sent and History subtabs, the
+//! status and the buttons, over the subtab's content. A history entry is drawn in the same place, under a line that says so.
 
 use std::sync::Arc;
 
@@ -11,16 +11,15 @@ use gpui_component::IconName;
 use gpui_component::input::Editor;
 use kubiq_proto::api::{Exchange, HistoryOutcome, HistoryRow, Pair, ResponseView, SendFailure};
 
-use super::tables::row;
-use super::{method_mark, quiet};
+use super::{method_mark, parts, quiet};
 use crate::app::AppState;
 use crate::state::api::body::{BodyKind, BodyView, size_label, time_label};
 use crate::state::api::json::{JsonKind, JsonTree};
 use crate::state::api::tab::{Answer, ApiTab, Outcome};
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{
-    Disclosure, Status, Tab, choice_group, elided, ghost_button, ghost_button_if, loading,
-    row_height, state_chip, status_line, tab_strip, tree_line,
+    Disclosure, Status, StripItem, ToolStrip, elided, ghost_button, loading, row_height,
+    status_line, tree_line,
 };
 use crate::ui::viewer::note;
 
@@ -45,41 +44,7 @@ fn size_text(response: &ResponseView) -> String {
 
 /// The lower half of a request tab.
 pub(super) fn area(tab: &ApiTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
-    let view = cx.entity();
-    let k = key.to_string();
     let on_screen = tab.on_screen();
-    let tabs = Answer::ALL
-        .into_iter()
-        .map(|answer| {
-            let count = match answer {
-                Answer::Headers => {
-                    on_screen.map_or(0, |(exchange, _)| exchange.response.headers.len())
-                }
-                Answer::History => tab.history.as_ref().map_or(0, |rows| rows.len()),
-                _ => 0,
-            };
-            Tab::new(match count {
-                0 => answer.label().to_string(),
-                n => format!("{} {n}", answer.label()),
-            })
-        })
-        .collect();
-    let active = Answer::ALL
-        .iter()
-        .position(|answer| *answer == tab.answer)
-        .unwrap_or(0);
-    let strip = tab_strip(
-        "api-answers",
-        tabs,
-        active,
-        move |index, _, cx| {
-            if let Some(answer) = Answer::ALL.get(index).copied() {
-                view.update(cx, |this, cx| this.show_api_answer(&k, answer, cx));
-            }
-        },
-        None,
-        None,
-    );
     let content = match (tab.answer, on_screen) {
         (Answer::History, _) => history(tab, key, cx),
         (_, None) => waiting(tab, key, cx),
@@ -92,16 +57,177 @@ pub(super) fn area(tab: &ApiTab, key: &str, cx: &mut Context<AppState>) -> AnyEl
         .flex()
         .flex_col()
         .min_h(px(0.))
-        .border_t_1()
-        .border_color(theme::border())
-        .child(strip)
+        .child(head(tab, key, cx))
         .children(viewing_line(tab, key, cx))
-        .children(
-            on_screen
-                .filter(|_| tab.answer != Answer::History)
-                .map(|(exchange, _)| summary(tab, exchange, key, cx)),
-        )
         .child(content)
+        .into_any_element()
+}
+
+/// The one row over the answer: the subtabs, the status, and what can be done with the body.
+fn head(tab: &ApiTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
+    let (view, k) = (cx.entity(), key.to_string());
+    let on_screen = tab.on_screen();
+    let labels = Answer::ALL
+        .into_iter()
+        .map(|answer| {
+            let count = match answer {
+                Answer::Headers => {
+                    on_screen.map_or(0, |(exchange, _)| exchange.response.headers.len())
+                }
+                Answer::History => tab.history.as_ref().map_or(0, |rows| rows.len()),
+                _ => 0,
+            };
+            match count {
+                0 => answer.label().to_string(),
+                n => format!("{} {n}", answer.label()),
+            }
+        })
+        .collect();
+    let active = Answer::ALL
+        .iter()
+        .position(|answer| *answer == tab.answer)
+        .unwrap_or(0);
+    let tabs = parts::subtabs("api-answers", labels, active, move |index, _, cx| {
+        if let Some(answer) = Answer::ALL.get(index).copied() {
+            view.update(cx, |this, cx| this.show_api_answer(&k, answer, cx));
+        }
+    });
+    let row = parts::bar().child(tabs);
+    if tab.running.is_some() && on_screen.is_some() {
+        return row
+            .child(div().flex_1())
+            .child(
+                div()
+                    .px_2()
+                    .child(loading("api-sending", Some("Sending\u{2026}"))),
+            )
+            .into_any_element();
+    }
+    let Some((exchange, body)) = on_screen.filter(|_| tab.answer != Answer::History) else {
+        return row.into_any_element();
+    };
+    row.child(summary(exchange))
+        .child(actions(tab, exchange, body, key, cx))
+        .into_any_element()
+}
+
+/// The status, the time and the size.
+fn summary(exchange: &Exchange) -> AnyElement {
+    let response = &exchange.response;
+    let status = format!("{} {}", response.status, response.status_text);
+    let mut line = div()
+        .flex()
+        .flex_1()
+        .min_w(px(0.))
+        .overflow_hidden()
+        .items_center()
+        .justify_end()
+        .gap_2()
+        .px_2()
+        .child(
+            div()
+                .flex_none()
+                .font_family(theme::MONO_FONT)
+                .text_size(theme::font(Family::Content, Role::Dense))
+                .text_color(status_tint(response.status))
+                .child(status.trim().to_string()),
+        )
+        .child(quiet(time_label(response.elapsed_ms)).flex_none())
+        .child(quiet(size_text(response)).flex_none());
+    if !response.redirects.is_empty() {
+        line = line.child(
+            quiet(match response.redirects.len() {
+                1 => "1 redirect".to_string(),
+                n => format!("{n} redirects"),
+            })
+            .flex_none(),
+        );
+    }
+    line.into_any_element()
+}
+
+/// The view of the body and its buttons. A strip, so that a narrow tab keeps them under More.
+fn actions(
+    tab: &ApiTab,
+    exchange: &Exchange,
+    body: &BodyView,
+    key: &str,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let mut strip = ToolStrip::new(format!("api-answer-{key}"))
+        .flush()
+        .end()
+        .gap(0.)
+        .shrink(1.);
+    if tab.answer == Answer::Body && matches!(body.kind, BodyKind::Json(_)) {
+        let (view, k) = (cx.entity(), key.to_string());
+        let switch = parts::subtabs(
+            "api-body-view",
+            vec!["Tree".to_string(), "Raw".to_string()],
+            usize::from(tab.raw),
+            move |index, _, cx| {
+                view.update(cx, |this, cx| this.show_api_raw(&k, index == 1, cx));
+            },
+        );
+        strip = strip
+            .item(StripItem::rule())
+            .item(
+                StripItem::element(
+                    "api-body-view",
+                    90.,
+                    div().h(parts::height()).flex().child(switch),
+                )
+                .inline("View"),
+            )
+            .item(StripItem::rule());
+    }
+    if tab.viewing.is_none() {
+        let k = key.to_string();
+        let ready = tab.example_response().is_some();
+        strip = strip.item(
+            StripItem::button(
+                "api-save-example",
+                IconName::Plus,
+                match ready {
+                    true => "Save as an example",
+                    false => "Not an example: this body is not text, or it is not complete",
+                },
+                false,
+                cx.listener(move |this, _, window, cx| this.ask_save_api_example(&k, window, cx)),
+            )
+            .enabled(ready)
+            .decorate(parts::stop),
+        );
+    }
+    let (copy, download) = (key.to_string(), key.to_string());
+    let response = &exchange.response;
+    let whole = !response.truncated && !response.body.is_empty();
+    strip
+        .item(
+            StripItem::button(
+                "api-copy-body",
+                IconName::Copy,
+                "Copy the body, or the value that is selected",
+                false,
+                cx.listener(move |this, _, _, cx| this.copy_api_body(&copy, cx)),
+            )
+            .decorate(parts::stop),
+        )
+        .item(
+            StripItem::button(
+                "api-download-body",
+                IconName::ArrowDown,
+                match (whole, response.truncated) {
+                    (true, _) => "Download the body",
+                    (false, true) => "No download: Kubiq does not hold all of this body",
+                    (false, false) => "No download: the body is empty",
+                },
+                false,
+                cx.listener(move |this, _, _, cx| this.download_api_body(&download, cx)),
+            )
+            .enabled(whole)
+            .decorate(parts::stop),
+        )
         .into_any_element()
 }
 
@@ -111,7 +237,6 @@ fn scroll(content: impl IntoElement) -> AnyElement {
         .flex_1()
         .min_h(px(0.))
         .overflow_y_scroll()
-        .py_1()
         .child(content)
         .into_any_element()
 }
@@ -121,61 +246,23 @@ fn viewing_line(tab: &ApiTab, key: &str, cx: &mut Context<AppState>) -> Option<A
     tab.viewing.as_ref()?;
     let k = key.to_string();
     Some(
-        row()
+        parts::line()
             .child(
-                div()
+                quiet("From the history. Secret values are masked.")
                     .flex_1()
-                    .child(quiet("From the history. Secret values are masked.")),
+                    .px_2p5(),
             )
-            .child(ghost_button(
+            .child(parts::rule())
+            .child(parts::text_action(
                 "api-history-close",
                 None,
                 "Back to the last answer",
+                true,
+                "",
                 cx.listener(move |this, _, _, cx| this.view_api_history(&k, None, cx)),
             ))
             .into_any_element(),
     )
-}
-
-/// The status, the time, the size and what can be done with the answer.
-fn summary(tab: &ApiTab, exchange: &Exchange, key: &str, cx: &mut Context<AppState>) -> AnyElement {
-    let response = &exchange.response;
-    let mut line = row()
-        .child(state_chip(
-            format!("{} {}", response.status, response.status_text)
-                .trim()
-                .to_string(),
-            status_tint(response.status),
-            1.0,
-        ))
-        .child(quiet(time_label(response.elapsed_ms)))
-        .child(quiet(size_text(response)));
-    if !response.redirects.is_empty() {
-        line = line.child(quiet(match response.redirects.len() {
-            1 => "1 redirect".to_string(),
-            n => format!("{n} redirects"),
-        }));
-    }
-    line = line.child(div().flex_1());
-    if tab.viewing.is_none() {
-        let k = key.to_string();
-        line = line.child(ghost_button_if(
-            "api-save-example",
-            None,
-            "Save as example",
-            tab.example_response().is_some(),
-            "This body is not text, or it is not complete.",
-            cx.listener(move |this, _, window, cx| this.ask_save_api_example(&k, window, cx)),
-        ));
-    }
-    let k = key.to_string();
-    line.child(ghost_button(
-        "api-copy-body",
-        Some(IconName::Copy),
-        "Copy",
-        cx.listener(move |this, _, _, cx| this.copy_api_body(&k, cx)),
-    ))
-    .into_any_element()
 }
 
 /// The area with no answer on screen: nothing sent, a send that runs, or a failure.
@@ -245,7 +332,17 @@ fn waiting(tab: &ApiTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
 fn body_view(tab: &ApiTab, body: &BodyView, key: &str, cx: &mut Context<AppState>) -> AnyElement {
     let mut out = div().flex().flex_col().flex_1().min_h(px(0.));
     if body.cut {
-        out = out.child(row().child(quiet("The body is long. Only its first part is shown.")));
+        out = out.child(
+            parts::line().child(
+                quiet(match tab.on_screen() {
+                    Some((exchange, _)) if !exchange.response.truncated => {
+                        "The body is long. Only its first part is shown. Download has all of it."
+                    }
+                    _ => "The body is long. Only its first part is shown.",
+                })
+                .px_2p5(),
+            ),
+        );
     }
     match &body.kind {
         BodyKind::Empty => note("The body is empty.", theme::text_faint()),
@@ -270,25 +367,12 @@ fn body_view(tab: &ApiTab, body: &BodyView, key: &str, cx: &mut Context<AppState
             )
             .into_any_element(),
         BodyKind::Text => out.child(raw(tab)).into_any_element(),
-        BodyKind::Json(tree) => {
-            let view = cx.entity();
-            let k = key.to_string();
-            let switch = choice_group(
-                "api-body-view",
-                &[("Tree", None), ("Raw", None)],
-                usize::from(tab.raw),
-                true,
-                move |index, _, cx| {
-                    view.update(cx, |this, cx| this.show_api_raw(&k, index == 1, cx));
-                },
-            );
-            out.child(row().child(switch))
-                .child(match tab.raw {
-                    true => raw(tab),
-                    false => json(tab, tree, key, cx),
-                })
-                .into_any_element()
-        }
+        BodyKind::Json(tree) => out
+            .child(match tab.raw {
+                true => raw(tab),
+                false => json(tab, tree, key, cx),
+            })
+            .into_any_element(),
     }
 }
 
@@ -403,7 +487,9 @@ fn json_line(
 fn pairs(list: &[Pair]) -> AnyElement {
     let size = theme::font(Family::Content, Role::Dense);
     if list.is_empty() {
-        return row().child(quiet("No headers.")).into_any_element();
+        return parts::line()
+            .child(quiet("No headers.").px_2p5())
+            .into_any_element();
     }
     div()
         .flex()
@@ -411,15 +497,18 @@ fn pairs(list: &[Pair]) -> AnyElement {
         .children(list.iter().map(|pair| {
             div()
                 .flex()
-                .px_3()
-                .py_0p5()
-                .gap_3()
+                .border_b(px(theme::hairline()))
+                .border_color(theme::border())
                 .font_family(theme::MONO_FONT)
                 .text_size(size)
                 .child(
                     div()
                         .flex_none()
                         .w(px(theme::scaled(200.0)))
+                        .px_2p5()
+                        .py_1()
+                        .border_r(px(theme::hairline()))
+                        .border_color(theme::border())
                         .text_color(theme::text_muted())
                         .child(pair.name.clone()),
                 )
@@ -427,6 +516,8 @@ fn pairs(list: &[Pair]) -> AnyElement {
                     div()
                         .flex_1()
                         .min_w(px(0.))
+                        .px_2p5()
+                        .py_1()
                         .text_color(theme::text())
                         .child(pair.value.clone()),
                 )
@@ -439,8 +530,10 @@ fn sent(exchange: &Exchange) -> AnyElement {
     let sent = &exchange.sent;
     let mono = |text: String| {
         div()
-            .px_3()
+            .px_2p5()
             .py_1()
+            .border_b(px(theme::hairline()))
+            .border_color(theme::border())
             .font_family(theme::MONO_FONT)
             .text_size(theme::font(Family::Content, Role::Dense))
             .text_color(theme::text())
@@ -459,7 +552,7 @@ fn sent(exchange: &Exchange) -> AnyElement {
         )
         .child(pairs(&sent.headers));
     if !sent.body.is_empty() {
-        out = out.child(mono(sent.body.clone()).pt_2());
+        out = out.child(mono(sent.body.clone()));
     }
     scroll(out)
 }
@@ -476,12 +569,15 @@ fn history(tab: &ApiTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
         return note("No sends yet.", theme::text_faint());
     }
     let k = key.to_string();
-    let head = row()
-        .child(div().flex_1().child(quiet("Kept on this machine, masked.")))
-        .child(ghost_button(
+    let head = parts::line()
+        .child(quiet("Kept on this machine, masked.").flex_1().px_2p5())
+        .child(parts::rule())
+        .child(parts::text_action(
             "api-history-clear",
             None,
             "Clear history",
+            true,
+            "",
             cx.listener(move |this, _, _, cx| this.clear_api_history(&k, cx)),
         ));
     div()
@@ -520,8 +616,12 @@ fn history_row(
         .flex_none()
         .items_center()
         .gap_2()
-        .px_3()
+        .px_2p5()
         .h(px(row_height(font)))
+        .border_b(px(theme::hairline()))
+        .border_color(theme::border())
+        .tab_index(0)
+        .focus_visible(|this| this.bg(theme::hover()))
         .cursor_pointer()
         .hover(|this| this.bg(theme::hover()));
     if selected {

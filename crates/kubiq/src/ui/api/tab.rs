@@ -2,20 +2,21 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Styled,
-    Window, div, px, relative,
+    Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::IconName;
 use gpui_component::input::Editor;
 
-use super::{ApiSend, CONTEXT, at, environment, menu, request, response};
+use super::{
+    ApiSend, ApiStop, CONTEXT, at, environment, menu, menu_keys, parts, request, response,
+};
 use crate::app::AppState;
 use crate::state::api::tab::{ApiTab, Doc, Facet, FileLoad};
 use crate::state::api::{MenuOwner, file_from_key, file_stem};
 use crate::theme::{self, Family, Role};
 use crate::ui::dock::TabInfo;
 use crate::ui::kit::{
-    Status, banner, choice_group, elided, ghost_button, ghost_button_if, icon_button_if,
-    inline_confirm, section_loading, status_line,
+    KubiqIcon, Status, banner, elided, ghost_button, inline_confirm, section_loading, status_line,
 };
 use crate::ui::viewer::note;
 
@@ -72,9 +73,13 @@ pub fn render(
         }
         FileLoad::Ready => {}
     }
-    let send = key.to_string();
-    let mut body = div()
+    let (send, stop) = (key.to_string(), key.to_string());
+    let mut body = menu_keys(div(), cx)
         .key_context(CONTEXT)
+        .when_some(tab.widgets.as_ref(), |this, widgets| {
+            this.track_focus(&widgets.focus)
+        })
+        .on_action(cx.listener(move |this, _: &ApiStop, _, cx| this.cancel_api_send(&stop, cx)))
         .on_action(cx.listener(move |this, _: &ApiSend, _, cx| this.send_api(&send, cx)))
         .flex()
         .flex_col()
@@ -90,48 +95,78 @@ pub fn render(
         (Facet::Form, Doc::Environment(_)) => {
             body.child(environment::form(app, tab, key, window, cx))
         }
-        (Facet::Form, Doc::Request(_)) => body.child(
-            div().flex_1().min_h(px(0.)).child(
-                gpui_component::v_resizable(crate::ui::eid("api-split", key))
-                    .child(
-                        gpui_component::resizable_panel()
-                            .size(px(theme::scaled(300.0)))
-                            .size_range(px(theme::scaled(120.0))..gpui::Pixels::MAX)
-                            .child(request::form(app, tab, key, window, cx)),
-                    )
-                    .child(gpui_component::resizable_panel().child(response::area(tab, key, cx))),
-            ),
-        ),
+        (Facet::Form, Doc::Request(_)) => body.child(halves(app, tab, key, window, cx)),
     };
     let mine = key.to_string();
     body.children(menu(
         app,
-        move |owner| match owner {
-            MenuOwner::Tab(key) | MenuOwner::Method(key) => *key == mine,
-            _ => false,
-        },
+        move |owner| owner.tab() == Some(mine.as_str()),
         cx,
     ))
     .children(request::value_popover(app, key, window, cx))
     .into_any_element()
 }
 
+/// The request over its answer. A text body shares the height with the answer, and the line
+/// between them moves. Anything else takes the height that its rows need, up to a half, so no empty
+/// room stands between the rows and the answer.
+fn halves(
+    app: &AppState,
+    tab: &ApiTab,
+    key: &str,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let form = request::form(app, tab, key, window, cx);
+    let answer = response::area(tab, key, cx);
+    let frame = div().flex_1().min_h(px(0.)).w_full();
+    let split = tab
+        .widgets
+        .as_ref()
+        .filter(|_| request::fills(tab))
+        .map(|widgets| widgets.split.clone());
+    match split {
+        Some(split) => frame.child(
+            gpui_component::v_resizable(crate::ui::eid("api-split", key))
+                .with_state(&split)
+                .child(
+                    gpui_component::resizable_panel()
+                        .size(px(theme::scaled(260.0)))
+                        .size_range(px(theme::scaled(120.0))..gpui::Pixels::MAX)
+                        .child(form),
+                )
+                .child(gpui_component::resizable_panel().child(answer)),
+        ),
+        None => frame
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .max_h(relative(0.5))
+                    .child(form),
+            )
+            .child(div().flex_1().min_h(px(0.)).child(answer)),
+    }
+    .into_any_element()
+}
+
 /// The top row: the subtabs, the file's path, Save and `⋯`.
 fn bar(tab: &ApiTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
-    let view = cx.entity();
-    let k = key.to_string();
     let first = match tab.is_environment() {
         true => "Environment",
         false => "Request",
     };
-    let facets = choice_group(
+    let (view, k) = (cx.entity(), key.to_string());
+    let facets = parts::subtabs(
         "api-facet",
-        &[(first, None), ("YAML", None)],
+        vec![first.to_string(), "YAML".to_string()],
         match tab.facet {
             Facet::Form => 0,
             Facet::Yaml => 1,
         },
-        true,
         move |index, _, cx| {
             let facet = match index {
                 0 => Facet::Form,
@@ -142,23 +177,16 @@ fn bar(tab: &ApiTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
     );
     let k = key.to_string();
     let (saving, dirty) = (tab.saving.is_some(), tab.dirty() && !tab.gone);
-    let mut row = div()
-        .h(px(34.))
-        .px_3()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_2()
-        .border_b_1()
-        .border_color(theme::border())
+    let mut row = parts::bar()
         .child(facets)
-        .child(div().flex_1().min_w(px(0.)).child(elided(
+        .child(div().flex_1().min_w(px(0.)).px_2().child(elided(
             "api-tab-path",
             tab.file.path.clone(),
             theme::text_faint(),
             theme::font(Family::Chrome, Role::Meta),
         )))
-        .child(ghost_button_if(
+        .child(parts::rule())
+        .child(parts::text_action(
             "api-save",
             None,
             if saving { "Saving\u{2026}" } else { "Save" },
@@ -167,16 +195,34 @@ fn bar(tab: &ApiTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
             cx.listener(move |this, _, _, cx| this.save_api_tab(&k, cx)),
         ));
     if !tab.is_environment() {
-        let owner = MenuOwner::Tab(key.to_string());
-        row = row.child(icon_button_if(
-            "api-tab-menu",
-            IconName::Ellipsis,
-            "More actions",
-            true,
-            cx.listener(move |this, event: &ClickEvent, _, cx| {
-                this.open_api_menu(owner.clone(), at(event), cx)
-            }),
-        ));
+        let (k, owner) = (key.to_string(), MenuOwner::Tab(key.to_string()));
+        row = row
+            .child(parts::rule())
+            .child(parts::icon_action(
+                "api-clone",
+                KubiqIcon::ActionClone,
+                "Clone this request",
+                !matches!(tab.doc, Doc::Broken(_)),
+                cx.listener(move |this, _, _, cx| {
+                    let file = this
+                        .api(cx)
+                        .and_then(|api| api.tab(&k))
+                        .map(|tab| tab.file.clone());
+                    if let Some(file) = file {
+                        this.clone_api_request(file, cx);
+                    }
+                }),
+            ))
+            .child(parts::rule())
+            .child(parts::icon_action(
+                "api-tab-menu",
+                IconName::Ellipsis,
+                "More actions",
+                true,
+                cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    this.open_api_menu(owner.clone(), at(event), cx)
+                }),
+            ));
     }
     row.into_any_element()
 }
@@ -232,8 +278,10 @@ fn banners(tab: &ApiTab, key: &str, cx: &mut Context<AppState>) -> Vec<AnyElemen
         .map(|item| {
             div()
                 .flex_none()
-                .px_3()
+                .px_2()
                 .py_1()
+                .border_b(px(theme::hairline()))
+                .border_color(theme::border())
                 .child(item)
                 .into_any_element()
         })

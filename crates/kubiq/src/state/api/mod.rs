@@ -136,6 +136,26 @@ pub enum MenuOwner {
     Method(String),
     /// A request tab's `⋯`.
     Tab(String),
+    /// A request tab's example picker.
+    Example(String),
+    /// The picker of the body's kind.
+    Body(String),
+    /// The picker of the auth's kind.
+    Auth(String),
+}
+
+impl MenuOwner {
+    /// The tab that the menu hangs from, by its key.
+    pub fn tab(&self) -> Option<&str> {
+        match self {
+            MenuOwner::Add | MenuOwner::Row(_) => None,
+            MenuOwner::Method(key)
+            | MenuOwner::Tab(key)
+            | MenuOwner::Example(key)
+            | MenuOwner::Body(key)
+            | MenuOwner::Auth(key) => Some(key),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -144,6 +164,8 @@ pub struct ApiMenu {
     pub epoch: u64,
     pub at: (f32, f32),
     pub owner: MenuOwner,
+    /// The entry the arrow keys are on.
+    pub cursor: Option<usize>,
 }
 
 /// A menu entry.
@@ -161,13 +183,35 @@ pub enum ApiAction {
     Method(&'static str),
     CopyCurl,
     Reload,
+    /// Make a copy of the request beside it.
+    Clone,
+    /// Show an example, by its place, or the request itself.
+    Example {
+        at: Option<usize>,
+        name: String,
+        chosen: bool,
+    },
+    AddExample,
+    RenameExample,
+    RemoveExample,
+    /// A body kind, by its place in [`tab::BODY_KINDS`].
+    Body {
+        kind: usize,
+        chosen: bool,
+    },
+    /// An auth kind, by its place in [`tab::AUTH_KINDS`].
+    Auth {
+        kind: usize,
+        chosen: bool,
+    },
+    Separator,
 }
 
 /// The methods the menu offers, in the order they are drawn.
 pub const METHODS: [&str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
 impl ApiAction {
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self) -> &str {
         match self {
             ApiAction::Open => "Open",
             ApiAction::New(NewItem::Request) => "New request",
@@ -183,13 +227,32 @@ impl ApiAction {
             ApiAction::Method(method) => method,
             ApiAction::CopyCurl => "Copy as curl",
             ApiAction::Reload => "Reload from file",
+            ApiAction::Clone => "Clone",
+            ApiAction::Example { name, .. } => name,
+            ApiAction::AddExample => "Add an example",
+            ApiAction::RenameExample => "Rename this example",
+            ApiAction::RemoveExample => "Remove this example",
+            ApiAction::Body { kind, .. } => tab::BODY_KINDS[*kind],
+            ApiAction::Auth { kind, .. } => tab::AUTH_KINDS[*kind],
+            ApiAction::Separator => "",
         }
+    }
+
+    /// Whether the entry is the value that a picker has now.
+    pub fn chosen(&self) -> bool {
+        matches!(
+            self,
+            ApiAction::Example { chosen: true, .. }
+                | ApiAction::Body { chosen: true, .. }
+                | ApiAction::Auth { chosen: true, .. }
+        )
     }
 }
 
 impl MenuOwner {
-    /// The entries, in the order they are drawn. `sources`: whether there is a source to write to.
-    pub fn entries(&self, sources: bool) -> Vec<ApiAction> {
+    /// The entries that do not depend on a tab's text, in the order they are drawn. `sources`:
+    /// whether there is a source to write to.
+    fn entries(&self, sources: bool) -> Vec<ApiAction> {
         use ApiAction::*;
         let new = [
             New(NewItem::Request),
@@ -214,12 +277,13 @@ impl MenuOwner {
                 Delete,
             ],
             MenuOwner::Row(Node::Request(_)) => {
-                vec![Open, New(NewItem::Request), Rename, CopyPath, Delete]
+                vec![Open, New(NewItem::Request), Clone, Rename, CopyPath, Delete]
             }
             MenuOwner::Row(Node::Environments(_)) => vec![New(NewItem::Environment)],
             MenuOwner::Row(Node::Environment(_)) => vec![Open, Rename, CopyPath, Delete],
             MenuOwner::Method(_) => METHODS.into_iter().map(Method).collect(),
-            MenuOwner::Tab(_) => vec![CopyCurl, PasteCurl, Reload],
+            MenuOwner::Tab(_) => vec![Clone, CopyCurl, PasteCurl, Reload],
+            MenuOwner::Example(_) | MenuOwner::Body(_) | MenuOwner::Auth(_) => Vec::new(),
         }
     }
 }
@@ -354,6 +418,10 @@ pub struct ApiState {
     pub dialog: Option<ApiDialog>,
     pub form: Option<SourceForm>,
     pub popover: Option<ValuePopover>,
+    /// The request whose file is read to make a copy of it.
+    pub cloning: Option<ApiFile>,
+    /// The paths of the bodies that the host writes now.
+    pub downloads: HashSet<String>,
     /// What the host refused, shown over the section.
     pub problem: Option<String>,
 }
@@ -361,6 +429,58 @@ pub struct ApiState {
 impl ApiState {
     pub fn source(&self, id: ApiSourceId) -> Option<&ApiSource> {
         self.sources.iter().find(|source| source.id == id)
+    }
+
+    /// The entries of a menu, in the order they are drawn. A picker's depend on its tab.
+    pub fn entries(&self, owner: &MenuOwner) -> Vec<ApiAction> {
+        let Some(tab) = owner.tab().and_then(|key| self.tab(key)) else {
+            return owner.entries(!self.sources.is_empty());
+        };
+        match owner {
+            MenuOwner::Example(_) => tab.example_entries(),
+            MenuOwner::Body(_) => {
+                let now = tab.shown().map(|request| tab::body_kind(&request.body));
+                (0..tab::BODY_KINDS.len())
+                    .map(|kind| ApiAction::Body {
+                        kind,
+                        chosen: now == Some(kind),
+                    })
+                    .collect()
+            }
+            MenuOwner::Auth(_) => {
+                let now = tab
+                    .request()
+                    .and_then(|request| tab::auth_kind(&request.auth));
+                (0..tab::AUTH_KINDS.len())
+                    .map(|kind| ApiAction::Auth {
+                        kind,
+                        chosen: now == Some(kind),
+                    })
+                    .collect()
+            }
+            _ => owner.entries(!self.sources.is_empty()),
+        }
+    }
+
+    /// A name for a copy of the request `name`, which no request beside `file` has.
+    pub fn free_copy_name(&self, file: &ApiFile, name: &str) -> String {
+        fn names<'a>(items: &'a [ApiNode], folder: &str, out: &mut Vec<&'a str>) {
+            for item in items {
+                if folder_of(&item.path) == folder {
+                    out.push(&item.name);
+                }
+                names(&item.children, folder, out);
+            }
+        }
+        let mut taken = Vec::new();
+        if let Some(tree) = self.trees.get(&file.source) {
+            names(&tree.items, folder_of(&file.path), &mut taken);
+        }
+        let stem = format!("{name} copy");
+        std::iter::once(stem.clone())
+            .chain((2..).map(|n| format!("{stem} {n}")))
+            .find(|name| !taken.contains(&name.as_str()))
+            .unwrap_or(stem)
     }
 
     pub fn tab(&self, key: &str) -> Option<&ApiTab> {

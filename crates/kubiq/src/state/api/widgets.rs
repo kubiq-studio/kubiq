@@ -3,8 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use gpui::{Entity, Subscription};
+use gpui::{Entity, FocusHandle, Subscription};
 use gpui_component::input::{EditorState, InputState, TextareaState};
+use gpui_component::resizable::ResizableState;
 use kubiq_http::model::ParamKind;
 
 /// The tables of the form. Each is a list of [`PairRow`].
@@ -39,6 +40,10 @@ pub struct PairRow {
 }
 
 pub struct ApiWidgets {
+    /// The tab's own keyboard focus, for its shortcuts when no field has the caret.
+    pub focus: FocusHandle,
+    /// The height that a text body and the answer share. Kept while another subtab is on screen.
+    pub split: Entity<ResizableState>,
     pub url: Entity<InputState>,
     pub yaml: Entity<EditorState>,
     pub docs: Entity<TextareaState>,

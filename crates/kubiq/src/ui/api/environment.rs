@@ -1,31 +1,23 @@
 //! The form of an environment file: its variables, and what this machine keeps for it. A secret's
 //! value is never shown. The row says whether one is saved.
 
-use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
-};
-use gpui_component::IconName;
-use kubiq_http::model::ParamKind;
-
-use super::quiet;
-use super::request::labelled;
-use super::tables::row;
+use super::request::field;
+use super::tables::{add, cell, fixed, frame, head, remove, square, tick};
+use super::{parts, quiet};
 use crate::app::AppState;
 use crate::state::api::tab::ApiTab;
 use crate::state::api::widgets::{PairRow, Table};
 use crate::theme::{self, Family, Role};
-use crate::ui::kit::{
-    Width, check_box, check_box_if, check_label, ghost_button, icon_button_if, section_label,
-    text_field, text_field_with,
+use crate::ui::kit::{check_box, check_box_if, check_label, section_label};
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-/// The enable box's column at `ui_scale = 1.0`.
-const TICK_WIDTH: f32 = 18.0;
 /// The secret box's column at `ui_scale = 1.0`.
-const SECRET_WIDTH: f32 = 48.0;
-/// The column of the row's last buttons at `ui_scale = 1.0`.
-const ACTIONS_WIDTH: f32 = 150.0;
+const SECRET_WIDTH: f32 = 56.0;
+/// The column that says whether a secret is saved, at `ui_scale = 1.0`.
+const STATE_WIDTH: f32 = 124.0;
 
 pub(super) fn form(
     app: &AppState,
@@ -52,16 +44,18 @@ pub(super) fn form(
             line(held, saved, key, window, cx)
         })
         .collect();
+    let heads = parts::bar()
+        .child(square())
+        .child(cell().child(head("Variable")))
+        .child(cell().child(head("Value in the file")))
+        .child(cell().child(head("Value on this machine")))
+        .child(fixed(SECRET_WIDTH).child(head("Secret")))
+        .child(fixed(STATE_WIDTH))
+        .child(add(Table::Variables, key, "Add a variable", cx));
+    let table = frame(Table::Variables, key, cx)
+        .child(heads)
+        .children(variables);
 
-    let k = key.to_string();
-    let add = ghost_button(
-        "api-add-variable",
-        Some(IconName::Plus),
-        "Variable",
-        cx.listener(move |this, _, window, cx| {
-            this.add_api_row(&k, Table::Variables, ParamKind::Query, false, window, cx)
-        }),
-    );
     let k = key.to_string();
     let protect = check_label(
         "api-protected",
@@ -96,46 +90,25 @@ pub(super) fn form(
         .flex_1()
         .min_h(px(0.))
         .overflow_y_scroll()
-        .py_2()
-        .child(row().child(section_label("Variables")))
-        .child(heads())
-        .children(variables)
-        .child(row().child(add))
-        .child(row().pt_3().child(section_label("On this machine")))
-        .child(row().child(quiet(
-            "These settings and the values in the third column stay on this machine. The file \
-             does not hold them.",
-        )))
-        .child(row().child(protect))
-        .child(row().child(verify))
-        .child(labelled(
+        .child(table)
+        .child(
+            parts::bar()
+                .px_2p5()
+                .gap_2()
+                .child(section_label("On this machine"))
+                .child(quiet(
+                    "These settings and the third column stay here. The file does not hold them.",
+                )),
+        )
+        .child(parts::line().px_2p5().child(protect))
+        .child(parts::line().px_2p5().child(verify))
+        .child(field(
+            "api-ca-file",
             "CA file",
-            text_field("api-ca-file", &widgets.ca_file, Width::Fill, window, cx).into_any_element(),
+            &widgets.ca_file,
+            window,
+            cx,
         ))
-        .into_any_element()
-}
-
-/// A column that shares the row's room.
-fn cell() -> gpui::Div {
-    div().flex().flex_1().min_w(px(0.)).items_center()
-}
-
-fn fixed(width: f32) -> gpui::Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .w(px(theme::scaled(width)))
-}
-
-fn heads() -> AnyElement {
-    row()
-        .child(fixed(TICK_WIDTH))
-        .child(cell().child(quiet("Name")))
-        .child(cell().child(quiet("Value in the file")))
-        .child(cell().child(quiet("Value on this machine")))
-        .child(fixed(SECRET_WIDTH).child(quiet("Secret")))
-        .child(fixed(ACTIONS_WIDTH))
         .into_any_element()
 }
 
@@ -147,24 +120,24 @@ fn line(
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let id = held.id;
-    let field = |prefix: &str| crate::ui::eid(prefix, id);
-    let (toggled, secret, removed) = (key.to_string(), key.to_string(), key.to_string());
+    let named = |prefix: &str| crate::ui::eid(prefix, id);
     let value = match held.secret {
-        true => quiet("Never in the file").into_any_element(),
-        false => text_field(
-            field("api-variable-value"),
+        true => quiet("Never in the file").px_2p5().into_any_element(),
+        false => parts::input(
+            named("api-variable-value"),
             &held.value,
-            Width::Grow,
             window,
             cx,
+            |input| input,
         )
         .into_any_element(),
     };
-    let mut actions = fixed(ACTIONS_WIDTH).gap_1();
+    let mut state = fixed(STATE_WIDTH);
     if held.secret {
-        actions = actions.child(
+        state = state.child(
             div()
                 .flex_1()
+                .px_2p5()
                 .text_size(theme::font(Family::Chrome, Role::Meta))
                 .text_color(match saved {
                     true => theme::success(),
@@ -174,46 +147,33 @@ fn line(
         );
         if let Some(extra) = held.extra.clone() {
             let k = key.to_string();
-            actions = actions.child(ghost_button(
-                field("api-secret-save"),
+            state = state.child(parts::text_action(
+                named("api-secret-save"),
                 None,
                 "Save",
+                true,
+                "",
                 cx.listener(move |this, _, window, cx| {
                     this.save_api_machine_value(&k, &extra, true, window, cx)
                 }),
             ));
         }
-    } else {
-        actions = actions.child(div().flex_1());
     }
-    let actions = actions.child(icon_button_if(
-        field("api-variable-remove"),
-        IconName::Close,
-        "Remove",
-        true,
-        cx.listener(move |this, _, _, cx| this.remove_api_row(&removed, Table::Variables, id, cx)),
-    ));
-    row()
-        .child(fixed(TICK_WIDTH).child(check_box(
-            field("api-variable-on"),
-            !held.disabled,
-            cx.listener(move |this, _, _, cx| {
-                this.toggle_api_row(&toggled, Table::Variables, id, cx)
-            }),
-        )))
-        .child(cell().child(text_field(
-            field("api-variable-name"),
+    let secret = key.to_string();
+    parts::line()
+        .child(tick(held, Table::Variables, key, cx))
+        .child(cell().child(parts::input(
+            named("api-variable-name"),
             &held.name,
-            Width::Grow,
             window,
             cx,
+            |input| input,
         )))
         .child(cell().child(value))
         .child(cell().children(held.extra.as_ref().map(|extra| {
-            text_field_with(
-                field("api-variable-machine"),
+            parts::input(
+                named("api-variable-machine"),
                 extra,
-                Width::Grow,
                 window,
                 cx,
                 |input| match held.secret {
@@ -222,11 +182,21 @@ fn line(
                 },
             )
         })))
-        .child(fixed(SECRET_WIDTH).child(check_box(
-            field("api-variable-secret"),
-            held.secret,
-            cx.listener(move |this, _, window, cx| this.toggle_api_secret(&secret, id, window, cx)),
-        )))
-        .child(actions)
+        .child(
+            fixed(SECRET_WIDTH).justify_center().child(
+                check_box(
+                    named("api-variable-secret"),
+                    held.secret,
+                    cx.listener(move |this, _, window, cx| {
+                        this.toggle_api_secret(&secret, id, window, cx)
+                    }),
+                )
+                .size(px(theme::scaled(14.0)))
+                .tab_index(0)
+                .focus_visible(|this| this.border_color(theme::border_focus())),
+            ),
+        )
+        .child(state)
+        .child(remove(held, Table::Variables, key, cx))
         .into_any_element()
 }

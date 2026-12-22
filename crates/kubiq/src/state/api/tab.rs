@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use kubiq_http::edit::{self, Edit, Field};
-use kubiq_http::model::{Body, Environment, Example, Request, SavedResponse};
+use kubiq_http::model::{Auth, Body, Environment, Example, Request, SavedResponse};
 use kubiq_http::read;
 use kubiq_proto::api::{
     ApiFile, Exchange, HistoryRow, Layer, OpenedFile, SaveRefusal, SendFailure, SendSpec,
@@ -22,7 +22,7 @@ use kubiq_proto::ids::{ApiHistoryId, ApiSendId};
 
 use super::body::{BodyKind, BodyView};
 use super::widgets::ApiWidgets;
-use super::{api_key, is_environment};
+use super::{ApiAction, api_key, is_environment};
 
 /// Which view of the text the tab draws.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -183,6 +183,8 @@ pub struct ApiTab {
     /// Counts the responses, so the raw text is filled once for each.
     pub answer_seq: u64,
     pub raw_seq: u64,
+    /// The tab was opened by hand and takes the keyboard when its form is there.
+    pub wants_focus: bool,
     pub widgets: Option<ApiWidgets>,
 }
 
@@ -220,6 +222,7 @@ impl ApiTab {
             values_stale: false,
             answer_seq: 0,
             raw_seq: 0,
+            wants_focus: false,
             widgets: None,
         }
     }
@@ -466,6 +469,34 @@ impl ApiTab {
 
     // ── Examples ────────────────────────────────────────────────────
 
+    /// The entries of the example picker: the request, each example, and what changes them.
+    pub fn example_entries(&self) -> Vec<ApiAction> {
+        let Some(request) = self.request() else {
+            return Vec::new();
+        };
+        let mut out = vec![ApiAction::Example {
+            at: None,
+            name: "No example".to_string(),
+            chosen: self.example.is_none(),
+        }];
+        out.extend(
+            request
+                .examples
+                .iter()
+                .enumerate()
+                .map(|(at, example)| ApiAction::Example {
+                    at: Some(at),
+                    name: example.name.clone(),
+                    chosen: self.example == Some(at),
+                }),
+        );
+        out.extend([ApiAction::Separator, ApiAction::AddExample]);
+        if self.example.is_some() {
+            out.extend([ApiAction::RenameExample, ApiAction::RemoveExample]);
+        }
+        out
+    }
+
     /// Add an example that holds what the form shows, and choose it.
     pub fn add_example(&mut self) -> bool {
         let (Some(request), Some(shown)) = (self.request(), self.shown()) else {
@@ -608,6 +639,40 @@ pub fn body_kind(body: &Body) -> usize {
         Body::Form(_) => 4,
         Body::Multipart(_) => 5,
         Body::File { .. } => 6,
+    }
+}
+
+/// The auth kinds the form offers, in the order they are drawn.
+pub const AUTH_KINDS: [&str; 5] = ["Inherit", "None", "Basic", "Bearer", "API key"];
+
+/// The place of an auth in [`AUTH_KINDS`]. `None` for one that Kubiq cannot send.
+pub fn auth_kind(auth: &Auth) -> Option<usize> {
+    Some(match auth {
+        Auth::Inherit => 0,
+        Auth::None => 1,
+        Auth::Basic { .. } => 2,
+        Auth::Bearer { .. } => 3,
+        Auth::ApiKey { .. } => 4,
+        Auth::Unsupported(_) => return None,
+    })
+}
+
+/// An empty auth of a kind.
+pub fn auth_of(kind: usize) -> Auth {
+    let empty = String::new;
+    match kind {
+        0 => Auth::Inherit,
+        1 => Auth::None,
+        2 => Auth::Basic {
+            username: empty(),
+            password: empty(),
+        },
+        3 => Auth::Bearer { token: empty() },
+        _ => Auth::ApiKey {
+            key: empty(),
+            value: empty(),
+            place: kubiq_http::model::KeyPlace::Header,
+        },
     }
 }
 

@@ -36,6 +36,14 @@ impl From<&Pair> for RowText {
     }
 }
 
+/// What the empty value cell says.
+fn value_hint(files: bool) -> &'static str {
+    match files {
+        true => "Paths in the collection's folder, with a comma between",
+        false => "Value",
+    }
+}
+
 fn set_input(
     input: &Entity<InputState>,
     value: &str,
@@ -111,6 +119,28 @@ impl AppState {
         }
         for key in keys {
             self.fill_api_tab(&key, window, cx);
+            self.focus_api_tab(&key, window, cx);
+        }
+    }
+
+    /// Give a tab that was opened by hand the keyboard, once its form is there. A request with no
+    /// URL gets the caret in that field.
+    fn focus_api_tab(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.api_mut(cx).and_then(|api| api.tab_mut(key)) else {
+            return;
+        };
+        if !tab.wants_focus || tab.load != FileLoad::Ready {
+            return;
+        }
+        let Some(widgets) = &tab.widgets else {
+            return;
+        };
+        tab.wants_focus = false;
+        let url = widgets.url.clone();
+        let focus = widgets.focus.clone();
+        match tab.request().is_some_and(|request| request.url.is_empty()) {
+            true => url.update(cx, |state, cx| state.focus(window, cx)),
+            false => window.focus(&focus, cx),
         }
     }
 
@@ -233,6 +263,8 @@ impl AppState {
             }),
         );
         ApiWidgets {
+            focus: cx.focus_handle(),
+            split: cx.new(|_| gpui_component::resizable::ResizableState::default()),
             url,
             yaml,
             docs,
@@ -520,16 +552,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let name = text_input(window, cx, "Name", &text.name);
-        let value = text_input(
-            window,
-            cx,
-            if text.files {
-                "Paths of files"
-            } else {
-                "Value"
-            },
-            &text.value,
-        );
+        let value = text_input(window, cx, value_hint(text.files), &text.value);
         let extra = (table == Table::Variables).then(|| {
             let input = text_input(
                 window,
@@ -707,6 +730,99 @@ impl AppState {
             name.update(cx, |state, cx| state.focus(window, cx));
         }
         cx.notify();
+    }
+
+    /// Move the caret from a cell of a table to the same column of another row. `down` from the last
+    /// row makes a row when `grow` is set. `false` when no cell of the table has the caret.
+    pub fn step_api_row(
+        &mut self,
+        key: &str,
+        table: Table,
+        down: bool,
+        grow: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(rows) = self
+            .api(cx)
+            .and_then(|api| api.tab(key)?.widgets.as_ref())
+            .map(|widgets| widgets.rows(table))
+        else {
+            return false;
+        };
+        let cells = |row: &PairRow| {
+            [
+                Some(row.name.clone()),
+                Some(row.value.clone()),
+                row.extra.clone(),
+            ]
+        };
+        let here = |input: &Entity<InputState>| input.read(cx).focus_handle(cx).is_focused(window);
+        let Some((at, column)) = rows.iter().enumerate().find_map(|(at, row)| {
+            let column = cells(row)
+                .iter()
+                .position(|cell| cell.as_ref().is_some_and(here))?;
+            Some((at, column))
+        }) else {
+            return false;
+        };
+        // Enter in the third field keeps its value, which is the field's own work.
+        if grow && column == 2 {
+            return false;
+        }
+        // Enter goes along the row first: the name, then the value.
+        let (to, column) = match (grow, column, down) {
+            (true, 0, _) => (Some(at), 1),
+            (true, _, _) => (Some(at + 1), 0),
+            (false, column, true) => (Some(at + 1), column),
+            (false, column, false) => (at.checked_sub(1), column),
+        };
+        let target = to.and_then(|to| rows.get(to)).and_then(|row| {
+            // A secret has no value cell.
+            let column = match row.secret && column == 1 {
+                true => 2,
+                false => column,
+            };
+            cells(row)[column].clone()
+        });
+        // The new row is of the kind of the one it follows.
+        let (kind, files) = (rows[at].kind, rows[at].files);
+        match target {
+            Some(input) => input.update(cx, |state, cx| state.focus(window, cx)),
+            None if grow => self.add_api_row(key, table, kind, files, window, cx),
+            None => {}
+        }
+        true
+    }
+
+    /// Change what a row is: a query or a path parameter, a text or a file part.
+    pub fn toggle_api_row_kind(
+        &mut self,
+        key: &str,
+        table: Table,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(row) = self
+            .api_table_mut(key, table, cx)
+            .and_then(|rows| rows.iter_mut().find(|row| row.id == id))
+        else {
+            return;
+        };
+        if table == Table::Parts {
+            row.files = !row.files;
+            let (value, files) = (row.value.clone(), row.files);
+            value.update(cx, |state, cx| {
+                state.set_placeholder(value_hint(files), window, cx)
+            });
+        } else {
+            row.kind = match row.kind {
+                ParamKind::Query => ParamKind::Path,
+                ParamKind::Path => ParamKind::Query,
+            };
+        }
+        self.api_rows_changed(key, table, cx);
     }
 
     pub fn remove_api_row(&mut self, key: &str, table: Table, id: u64, cx: &mut Context<Self>) {
