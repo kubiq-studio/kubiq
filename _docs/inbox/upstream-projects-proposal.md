@@ -72,7 +72,7 @@ through two upstreams of one container. The host knows it by connection, contain
 | Group | Settings | Default |
 |---|---|---|
 | **Scope** | The container, a team where there are teams, the repositories for pull requests | The repository that the git remote names |
-| **Whose items** | Mine · Mine and unassigned · My team · Everyone. And a change to another person's item: Allow, Ask, Never | Mine and unassigned. Ask |
+| **Whose items** | A searchable list with several choices: *Me*, *Unassigned*, the team, any person, or everyone. It is where the assignee filter starts. And a change to another person's item: Ask, or Never | *Me* and *Unassigned*. Ask |
 | **Types** | The role of each type (`U3`) | From the provider |
 | **States** | The category of each state, the hidden ones, and the state to set at the start, on a pull request and at the end (`U4`) | From the provider |
 | **Filters** | The standard fields, the chosen custom ones, and a query in the provider's language where it has one | The current sprint or milestone, when there is one |

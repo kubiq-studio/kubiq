@@ -124,12 +124,12 @@ screen is a frame around those parts, and none of them knows which provider it s
 
 ```text
  Work items                                               [ All ▾  Shop · web · Launch ]
- [ search title or #id ]   Assignee: me ▾   State: open ▾   Sprint: current ▾   + Filter
+ [ search title or #id ]   Assignee: me, none ▾ State: open ▾   Sprint: current ▾   + Filter
  ───────────────────────────────────────────┬──────────────────────────────────────────
  ▢ Shop #4711   Story  Retry failed payments│ #4711 Retry failed payments        ↗ open
       Active · Ada · Sprint 12 · 2 of 3     │ Story · Active · Ada · Sprint 12
  ▢ web #88      Issue  Crash on empty input │ In: Checkout
-      Open · Lin · v2.1                     │ Description …
+      Open · unassigned · v2.1              │ Description …
  ▢ Launch       Card   Write the press note │ Steps · 2 of 3 done
       Doing · Ada · due Friday              │ Branch, pull request, comments (4)
  1–50 of 214 · load more                    │ [ Work on this ▾ ]
@@ -138,8 +138,13 @@ screen is a frame around those parts, and none of them knows which provider it s
 
 It opens from the Tasks mode, the command palette, the New workspace and New mission dialogs, and the `@` menu
 of a chat, where a pick becomes context for the agent. The caller says what a pick does and whether several are
-allowed. Each filter is a searchable list that asks the provider as the user types. An id or a pasted URL goes
-straight to its item, even outside the filters.
+allowed. Each filter is a searchable list that asks the provider as the user types.
+
+**The assignee filter takes several people.** *Me* and *Unassigned* are at the top and are ticked at first. Then come
+the people of the team, and a search finds anyone else. The browser and the **Work items** panel have the same
+filter, and each remembers its last choice. With several upstreams, a person is matched in each one by account.
+
+An id or a pasted URL goes straight to its item, even outside the filters.
 
 ### O7 — The Tasks mode has three kinds of tab
 
@@ -222,10 +227,9 @@ GitLab, Jira, Bitbucket and Gitea follow as rows of the same table, with no new 
 
 ## 4. For the owner to decide
 
-1. **U2** — the first view is *mine and unassigned, in the current sprint*.
-2. **U3** — a group (an epic, a feature, a milestone) is only context, and never a task in Kubiq.
-3. **U8** — the connect page in two steps.
-4. **Edition** — the layer and GitHub are in the base. [`editions-proposal`](./editions-proposal.md) §7 lists GitHub
+1. **U3** — a group (an epic, a feature, a milestone) is only context, and never a task in Kubiq.
+2. **U8** — the connect page in two steps.
+3. **Edition** — the layer and GitHub are in the base. [`editions-proposal`](./editions-proposal.md) §7 lists GitHub
    as an example of a paid task source, so this needs a yes before slice 2.
 
 ## Related docs
