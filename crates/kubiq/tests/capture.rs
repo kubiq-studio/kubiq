@@ -45,6 +45,17 @@ use kubiq_proto::workspace::{
     WorkspaceBinding, WorkspaceOrigin, WorkspaceRecord, WorkspaceRefusal, WorkspaceRow,
 };
 
+/// The connectors and the project providers. In a file of its own: `tests/providers.rs` is another
+/// test.
+#[path = "capture/providers.rs"]
+mod provider_shots;
+
+/// The Tasks mode over the project providers. `tests/work_items.rs` starts from the same project.
+#[path = "work_demo/mod.rs"]
+mod work_demo;
+#[path = "capture/work.rs"]
+mod work_shots;
+
 const W: f32 = 1440.;
 const H: f32 = 900.;
 

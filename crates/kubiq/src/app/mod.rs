@@ -1279,7 +1279,12 @@ pub struct AppState {
     /// provider list, the draft binding, the facets, the Test's answer and the per-task link
     /// rows. See `crate::state::tasksrc`.
     pub tasksrc: crate::state::tasksrc::TaskSrcState,
-    /// The commit-on-blur subscriptions for the task-sync section's text fields.
+    /// The project providers of the project on screen, and the questions in flight.
+    pub providers: crate::state::providers::ProvidersState,
+    /// The work items and the pull requests of those providers, in Tasks mode.
+    pub items: crate::state::items::ItemsState,
+    pub pulls: crate::state::pulls::PullsState,
+    /// The commit-on-blur subscriptions for the copy settings' text fields.
     tasksrc_subs: crate::app::tasksrc::TaskSrcSubs,
     /// One buffer per kitchen-sink fixture, by the document's key. The sink's documents are the
     /// window's own rather than a project's files — nothing reads them from disk and nothing writes
@@ -1408,6 +1413,10 @@ pub struct AppState {
     /// for the reason `begin_harness_login` gives: a value the interface copies into its own
     /// state is a second copy that can disagree with the one on screen.
     pub connect_instance_input: Entity<InputState>,
+    /// The connect form's scroller: a name in the summary brings its row into view.
+    pub connect_scroll: gpui::ScrollHandle,
+    /// The example that [`Self::connect_instance_input`] shows while it is empty.
+    pub(crate) connect_example: &'static str,
     pub connect_client_id_input: Entity<InputState>,
     // ponytail: this kit has no masked field, so a pasted token is on screen until the modal
     // closes. Add masking to `kit::field` if that ceiling ever matters.
@@ -1639,6 +1648,7 @@ mod chat;
 mod clipboard;
 mod clone;
 mod code_nav;
+mod connect;
 mod editor;
 mod explorer;
 mod feedback;
@@ -1669,6 +1679,9 @@ mod drone_modes;
 mod extension;
 mod image_edit;
 pub use db::{DbPageRequest, DbQueryReply, DbQueryRequest, UtilityRun};
+mod items;
+mod items_dialogs;
+mod items_verbs;
 mod kb;
 mod mark;
 mod mission;
@@ -1687,7 +1700,11 @@ mod plan;
 mod policy;
 mod present;
 mod projects;
+mod providers;
+mod providers_page;
+pub use providers_page::{AgentAct, WorkEnd};
 pub mod publish;
+mod pulls;
 mod quick_open;
 mod remote_connect;
 mod remote_hosts;

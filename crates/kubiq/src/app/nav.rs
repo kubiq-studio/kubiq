@@ -590,6 +590,14 @@ impl AppState {
                 }
                 NavAction::OpenTests => self.reveal_tests(window, cx),
                 NavAction::Discover => self.open_discovery_form(None, cx),
+                // With no project provider, the tab says how to add one.
+                NavAction::BrowseItems if self.trackers().is_empty() => {
+                    self.set_rail_mode(crate::state::RailMode::TASKS, cx);
+                    self.show_work_tab(crate::state::items::WorkTab::Items, cx);
+                }
+                NavAction::BrowseItems => {
+                    self.browse_items(crate::state::items_dialogs::BrowseFor::Open, window, cx)
+                }
                 NavAction::OpenBrowser(url) => {
                     self.open_browser(&url, true, cx);
                 }

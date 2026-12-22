@@ -848,6 +848,22 @@ pub fn new_dialog(app: &AppState, window: &mut Window, cx: &mut Context<AppState
         .flex()
         .items_center()
         .gap_2()
+        .children((!app.trackers().is_empty()).then(|| {
+            ghost_button(
+                "workspace-from-item",
+                Some(IconName::Search),
+                "From a work item\u{2026}",
+                cx.listener(|this, _, window, cx| {
+                    this.browse_items(
+                        crate::state::items_dialogs::BrowseFor::Work(
+                            kubiq_proto::providers::Way::Live,
+                        ),
+                        window,
+                        cx,
+                    )
+                }),
+            )
+        }))
         .child(ghost_button(
             "workspace-create-cancel",
             None,

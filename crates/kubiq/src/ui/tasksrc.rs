@@ -10,7 +10,7 @@
 //!
 //! | Surface | What it answers |
 //! |---|---|
-//! | [`settings_section`] | Which board, under what filter, mapped how, how often |
+//! | [`copies_page`] | Under what filter copies are made, mapped how, how often |
 //! | [`import_dialog`] | Which of the offered items become tasks (`R12`) |
 //! | [`sync_badge`] | What happened to **this** card — and `Parked` above all (`R9`) |
 //! | [`status_item`] | Whether the board as a whole is in step |
@@ -21,21 +21,15 @@
 //! [`crate::state::tasksrc::CAVEATS`] — tables whose rows carry an `fn(&ProviderCaps) -> bool`.
 //! The draw path iterates them and asks `(row.needs)(&caps)`; it never names a flag. Adding a
 //! capability is a row, not an arm.
-//!
-//! **Where the two surfaces meet (`X14`).** A second edition may draw its own gated pickers — a
-//! connection with a Check, a collection, a project — **immediately above** this section, on the
-//! same page. That is a layout obligation: drawn apart, a person cannot tell why picking a project
-//! did not change what syncs. This section draws the *how*; the edition above it draws the
-//! *where*.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px, relative,
 };
-use gpui_component::{Icon, IconName};
+use gpui_component::IconName;
 
-use kubiq_proto::ids::{ProjectId, TaskId};
+use kubiq_proto::ids::TaskId;
 use kubiq_proto::tasksrc::{
     Authority, ConfigField, ConfigFieldKind, Direction, DriftSide, FieldDrift, LinkState,
     POLL_FLOOR, ProviderCaps, SyncState,
@@ -43,20 +37,15 @@ use kubiq_proto::tasksrc::{
 use kubiq_proto::work::{Kind, Priority, Status};
 
 use crate::app::AppState;
-use crate::ext::settings::{
-    SectionCtx, SectionGate, SettingsContainer, SettingsSectionSpec, register,
-};
-use crate::ext::{Registry, ids};
 use crate::state::settings::Status as StatusKind;
 use crate::state::tasksrc::{ABILITIES, CAVEATS, TaskSrcMenu};
-use crate::state::{Layer, MenuId};
+use crate::state::Layer;
 use crate::theme::{self, Family, Role};
 use crate::ui::board::status_colour;
 use crate::ui::kit::{
-    KubiqIcon, MultiPicker, Picker, PickerStyle, Width, check_box, choice_group, column,
-    form_group, form_page, ghost_button, icon_button, inline_confirm, mono, primary_button,
-    primary_button_if, section_bar, section_page, setting_row, state_chip, status_dot, status_line,
-    text_field,
+    MultiPicker, Picker, PickerStyle, Width, check_box, choice_group, detail_banners,
+    detail_footer, detail_page, discard_confirm, form_group, ghost_button, icon_button, mono,
+    primary_button, setting_row, state_chip, status_dot, status_line, text_field,
 };
 use crate::ui::{dismiss, handler, indexed};
 
@@ -79,125 +68,58 @@ fn click(
     }
 }
 
-// ── The settings section ────────────────────────────────────────────
+// ── The copy settings of one provider ───────────────────────────────
 
-/// Register the task-sync section into the project dialog.
-///
-/// A genuine contribution, `ui::sink::ext_demo`'s shape exactly: it goes in through
-/// [`crate::ext::settings::register`] and **nothing in `ext/settings.rs`, `ui/settings.rs` or
-/// `ui/sink/project.rs` was touched to add it** — which is the only evidence that M2's container
-/// is a container rather than a refactor.
-pub fn settings_section(reg: &mut Registry<SettingsSectionSpec>) {
-    register(
-        reg,
-        SettingsSectionSpec {
-            id: ids::PROJECT_TASK_SYNC,
-            container: SettingsContainer::Project,
-            // Beside Tasks, in the group about what the project *is*: a board bound to a tracker
-            // is the same question as the board, asked one level out.
-            group: ids::SETTINGS_PROJECT_CORE,
-            label: "Task sync",
-            icon: || Icon::new(IconName::RefreshCw),
-            // A folder not yet in the catalogue has no board to bind, on Tools' and Tasks' own
-            // footing.
-            gate: SectionGate::WithRecord,
-            tier: crate::ext::settings::Tier::Stable,
-            keywords: &[
-                "task sync",
-                "tracker",
-                "github",
-                "jira",
-                "issues",
-                "binding",
-                "board",
-            ],
-            // The page is the only thing that needs the provider list, so it is asked for on
-            // arrival rather than at boot — a build that never opens this page never asks.
-            on_show: Some(|app, cx| app.ask_task_providers(cx)),
-            render: render_section,
-        },
-    );
-}
-
-fn render_section(
-    ctx: &SectionCtx<'_>,
-    window: &Window,
-    cx: &mut gpui::Context<AppState>,
-) -> AnyElement {
-    page(ctx, window, cx, true)
-}
-
-/// The Task sync page without its section bar and without the pinned layout: the form groups,
-/// then the action row, in one column. For a section that draws its own bar and embeds this page
-/// in its body (the Studio edition's Task sync).
-pub fn body(ctx: &SectionCtx<'_>, window: &Window, cx: &mut gpui::Context<AppState>) -> AnyElement {
-    page(ctx, window, cx, false)
-}
-
-/// The page: with `with_bar`, the section page with its pinned bar and footer. Without, the bare
-/// column [`body`] returns.
-fn page(
-    ctx: &SectionCtx<'_>,
-    window: &Window,
-    cx: &mut gpui::Context<AppState>,
-    with_bar: bool,
-) -> AnyElement {
-    let framed = |bar: AnyElement, body: Vec<AnyElement>, footer: Option<AnyElement>| match (
-        with_bar, footer,
-    ) {
-        (true, Some(footer)) => form_page("tasksrc", Some(bar), body, footer),
-        (true, None) => section_page("tasksrc", bar, body),
-        (false, footer) => column(body.into_iter().chain(footer).collect()),
-    };
-    let app = ctx.app;
+/// How the copies of one project provider are kept in step, as a page of *Ways to work*. What the
+/// provider is connected to is on its own page.
+pub fn copies_page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let src = &app.tasksrc;
     let caps = src.caps();
     let view = cx.entity();
-    let bar = section_bar("tasksrc", "Task sync", None, None, None, None);
-
-    // ── Source: which provider, which identity, which board ─────────
-    let mut source: Vec<AnyElement> = vec![provider_row(app, &view)];
-
     let Some(draft) = src.draft.as_ref() else {
-        source.push(note("Not synced. Pick a provider to start."));
-        return framed(bar, vec![form_group("Source", source)], None);
+        return div().into_any_element();
     };
-
-    source.push(connection_row(app, &view));
-    let container_labels: Vec<SharedString> = src
-        .containers
-        .iter()
-        .map(|c| SharedString::from(c.name.clone()))
-        .collect();
-    let bound = src.containers.iter().position(|c| c.id == draft.container);
-    source.push(setting_row(
-        "Board",
-        "What this project's tasks are bound to. Every other id on this page is only meaningful \
-         inside it.",
-        picker(
-            "tasksrc-container",
-            container_labels,
-            bound,
-            src.menu.as_ref() == Some(&TaskSrcMenu::Container),
-            &view,
-            TaskSrcMenu::Container,
-            |this, index, cx| this.pick_task_container(index, cx),
-        ),
-    ));
-
-    // ── The filter: the provider's declared schema, rendered ────────
-    //
-    // The one loop this whole milestone exists for. It reads the schema and nothing else.
+    let back = click(&view, |this, _, cx| this.copy_settings_back(cx));
+    let confirm = app.workbench.settings.detail.confirm_back.then(|| {
+        discard_confirm(
+            "tasksrc",
+            click(&view, |this, _, cx| this.close_copy_settings(cx)),
+            click(&view, |this, _, cx| this.detail_keep(cx)),
+        )
+    });
+    let ready = src.complete();
+    let framed = |body: Vec<AnyElement>| {
+        detail_page(
+            "tasksrc",
+            &["Ways to work", draft.title()],
+            back,
+            detail_banners([confirm]),
+            body,
+            detail_footer(
+                "tasksrc",
+                ready,
+                "Fill every required field.",
+                None,
+                click(&view, |this, _, cx| this.copy_settings_back(cx)),
+                click(&view, |this, _, cx| this.save_copy_settings(cx)),
+            ),
+        )
+    };
     let Some(info) = src.provider() else {
-        source.push(note(
-            "This binding names a provider this build does not have, so its fields cannot be \
-             drawn. Nothing is lost — the binding is left exactly as it is.",
-        ));
-        return framed(bar, vec![form_group("Source", source)], None);
+        return framed(vec![note(
+            "This build does not have the provider of this binding, so its fields cannot be drawn. \
+             Nothing is lost.",
+        )]);
     };
+    let mut body: Vec<AnyElement> = Vec::new();
+    if let Some(error) = &src.error {
+        body.push(status_line(
+            StatusKind::Error,
+            &crate::ui::kit::plain_error(error),
+        ));
+    }
 
-    let mut body: Vec<AnyElement> = vec![form_group("Source", source)];
-
+    // The provider's declared schema, rendered. It reads the schema and nothing else.
     let mut filter: Vec<AnyElement> =
         vec![note("Declared by the provider, drawn here. Test runs it.")];
     for caveat in CAVEATS
@@ -319,7 +241,7 @@ fn page(
         body.push(drift);
     }
 
-    framed(bar, body, Some(actions_row(app, &view)))
+    framed(body)
 }
 
 // ── The drift overview ──────────────────────────────────────────────
@@ -339,6 +261,7 @@ fn drift_overview(app: &AppState, view: &Entity<AppState>) -> Option<AnyElement>
         .tasksrc
         .links
         .values()
+        .filter(|link| Some(link.binding) == app.tasksrc.copies)
         .flat_map(|link| link.drift.iter().map(move |drift| (link.task, drift)))
         .collect();
     if rows.is_empty() {
@@ -935,186 +858,6 @@ fn auto_import_row(app: &AppState, view: &Entity<AppState>) -> AnyElement {
     )
 }
 
-fn provider_row(app: &AppState, view: &Entity<AppState>) -> AnyElement {
-    let src = &app.tasksrc;
-    let labels: Vec<SharedString> = std::iter::once(SharedString::from("Not bound"))
-        .chain(
-            src.providers
-                .iter()
-                .map(|info| SharedString::from(info.label)),
-        )
-        .collect();
-    let selected = src
-        .draft
-        .as_ref()
-        .and_then(|draft| src.providers.iter().position(|i| i.id == draft.provider))
-        .map(|ix| ix + 1)
-        .or(Some(0));
-
-    setting_row(
-        "Provider",
-        "The tracker to sync with.",
-        picker(
-            "tasksrc-provider",
-            labels,
-            selected,
-            src.menu.as_ref() == Some(&TaskSrcMenu::Provider),
-            view,
-            TaskSrcMenu::Provider,
-            |this, index, cx| this.pick_task_provider(index.checked_sub(1), cx),
-        ),
-    )
-}
-
-/// Which identity this project calls the tracker as (`D189`).
-///
-/// **Not a per-provider branch.** The connections offered are the ones whose connector family the
-/// provider *declared*, on the same footing as its schema and its capabilities, so this row names
-/// no tracker. What it does branch on is the three honest states of that declaration, because they
-/// are three different sentences and drawing one of them for all three would be a surface that
-/// lies: a family with connections, a family with none yet, and no family at all.
-fn connection_row(app: &AppState, view: &Entity<AppState>) -> AnyElement {
-    let src = &app.tasksrc;
-    let held = &app.workbench.settings.host.connections;
-    let offered: Vec<&kubiq_proto::connectors::Connection> = src
-        .provider()
-        .map(|info| crate::state::tasksrc::connections_for(info, held))
-        .unwrap_or_default();
-    let labels: Vec<SharedString> = offered
-        .iter()
-        .map(|one| {
-            let mut label = one.label.clone();
-            if !one.account.is_empty() {
-                label.push_str(" \u{2014} ");
-                label.push_str(&one.account);
-            }
-            SharedString::from(label)
-        })
-        .collect();
-    let selected = src
-        .draft
-        .as_ref()
-        .and_then(|draft| offered.iter().position(|one| one.id == draft.connection));
-
-    let control = if offered.is_empty() {
-        note("No connection")
-    } else {
-        picker(
-            "tasksrc-connection",
-            labels,
-            selected,
-            src.menu.as_ref() == Some(&TaskSrcMenu::Connection),
-            view,
-            TaskSrcMenu::Connection,
-            |this, index, cx| this.pick_task_connection(index, cx),
-        )
-    };
-
-    let row = setting_row(
-        "Connection",
-        "The identity this project uses to call the tracker. The binding keeps a reference, never the token.",
-        control,
-    );
-
-    // The three states, said out loud. An empty picker with no reason beside it is the thing
-    // somebody files a bug about.
-    let sentence = match (
-        src.provider().and_then(|info| info.connector),
-        offered.is_empty(),
-    ) {
-        (None, _) => Some("This build cannot sign in to this provider."),
-        (Some(_), true) => Some("No connection for this provider."),
-        (Some(_), false) if !src.connection_held(held) => {
-            Some("Connection not found. Pick one to sync again.")
-        }
-        _ => None,
-    };
-
-    match sentence {
-        None => row,
-        Some(text) => column(vec![row, note(text)]).into_any_element(),
-    }
-}
-
-fn actions_row(app: &AppState, view: &Entity<AppState>) -> AnyElement {
-    let src = &app.tasksrc;
-    let can_save = src.dirty() && src.complete();
-    let reason = if src.complete() {
-        "No changes."
-    } else {
-        "Fill every required field."
-    };
-    let unbind: Option<AnyElement> = src.saved.is_some().then(|| {
-        if app.workbench.settings.row_confirm.as_deref() == Some("tasksrc-unbind") {
-            inline_confirm(
-                "tasksrc-unbind",
-                "Unbind this source?",
-                "Unbind",
-                "Keep",
-                true,
-                click(view, |this, _, cx| {
-                    this.keep_row(cx);
-                    this.unbind_task_source(cx)
-                }),
-                click(view, |this, _, cx| this.keep_row(cx)),
-            )
-        } else {
-            ghost_button(
-                "tasksrc-unbind",
-                Some(IconName::Close),
-                "Unbind",
-                click(view, |this, _, cx| {
-                    this.ask_row_delete("tasksrc-unbind".to_string(), cx)
-                }),
-            )
-            .text_color(theme::danger())
-            .into_any_element()
-        }
-    });
-    let buttons = div()
-        .w(relative(1.))
-        .flex()
-        .items_center()
-        .gap_2()
-        .children(unbind)
-        .child(div().flex_1().min_w(px(0.)))
-        .children((!can_save).then(|| {
-            div()
-                .flex_none()
-                .text_size(theme::font(Family::Chrome, Role::Meta))
-                .text_color(theme::text_faint())
-                .child(SharedString::from(reason))
-        }))
-        .child(ghost_button(
-            "tasksrc-cancel",
-            None,
-            "Cancel",
-            click(view, |this, _, cx| this.cancel_task_source(cx)),
-        ))
-        .child(primary_button_if(
-            "tasksrc-save",
-            Some(IconName::Check),
-            "Save binding",
-            can_save,
-            reason,
-            click(view, |this, _, cx| this.save_task_source(cx)),
-        ));
-    match src.error.as_ref() {
-        Some(error) => div()
-            .w(relative(1.))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(status_line(
-                StatusKind::Error,
-                &crate::ui::kit::plain_error(error),
-            ))
-            .child(buttons)
-            .into_any_element(),
-        None => buttons.into_any_element(),
-    }
-}
-
 // ── The import dialog ───────────────────────────────────────────────
 
 /// What the filter currently offers, to tick.
@@ -1267,19 +1010,19 @@ pub const PULL_ONLY_NOTE: &str = "Pull only — this is the provider's copy. A c
 /// an `Unlinked` row is a task the remote let go of (`R9`), which is precisely when it becomes the
 /// user's own again.
 ///
-/// Read off `saved` and never off `draft`: the question is what the host will do on the next pass,
+/// Read off what is saved and never off `draft`: the question is what the host will do on the next pass,
 /// and an unsaved change in the settings section has not changed that. A settings page left on
 /// `Two-way` without a Save must not unlock a field the next pass would still refuse to push.
 pub fn pull_only(app: &AppState, task: TaskId) -> bool {
-    let Some(binding) = app.tasksrc.saved.as_ref() else {
+    let Some(link) = app.tasksrc.link(task) else {
         return false;
     };
-    if binding.writes() {
-        return false;
-    }
-    app.tasksrc
-        .link(task)
-        .is_some_and(|link| link.binding == binding.id && link.state != LinkState::Unlinked)
+    let saved = app.tasksrc.saved.as_ref().filter(|one| one.id == link.binding);
+    let held = app.providers.row(link.binding).map(|row| &row.binding);
+    // A copy that nothing keeps in step moves only when the user says so. It is the user's.
+    held.or(saved)
+        .is_some_and(|binding| binding.setup.keep_in_step && !binding.writes())
+        && link.state != LinkState::Unlinked
 }
 
 /// The line the task panel puts over a task it may not write to, in the muted [`note`] shape — the
@@ -1492,16 +1235,3 @@ fn note(text: &str) -> AnyElement {
         .child(SharedString::from(text.to_string()))
         .into_any_element()
 }
-
-/// The glyph the rail and the status item share for this feature.
-pub fn mark() -> KubiqIcon {
-    KubiqIcon::ModeTasks
-}
-
-/// Which project the section is about, for a caller that has to ask before drawing.
-pub fn bound_project(app: &AppState) -> Option<ProjectId> {
-    app.tasksrc.project
-}
-
-/// The menu id every dropdown in this module opens under.
-pub const MENU: MenuId = MenuId::TaskSrc;

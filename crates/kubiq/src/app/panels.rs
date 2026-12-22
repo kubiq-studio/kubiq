@@ -871,6 +871,29 @@ impl AppState {
         }
     }
 
+    /// Make the dock's project provider tabs the ones that the project has. Like the boards', they
+    /// are queued only in Tasks mode.
+    pub(super) fn sync_work_panels(&mut self, cx: &App) {
+        // Until the providers of this project are known, a restored tab keeps its place.
+        if !self.providers.loaded || self.providers.project != self.project(cx) {
+            return;
+        }
+        let wanted = self.work_keys(cx);
+        for kind in self.panels.keys() {
+            if let Some(key) = kind.work_key()
+                && !wanted.iter().any(|one| one == key)
+            {
+                self.pending_panels.push(PanelEdit::Close(kind.clone()));
+            }
+        }
+        if self.workbench.rail_mode == RailMode::TASKS {
+            for key in wanted {
+                self.pending_panels
+                    .push(PanelEdit::Open(PanelKind::Work(key)));
+            }
+        }
+    }
+
     /// Make the dock's chat panels the tabs of one project, the same way [`Self::sync_file_panels`]
     /// squares the file panels.
     ///
@@ -965,8 +988,10 @@ impl AppState {
                         continue;
                     }
                     // A browser tab nobody asked to see joins its group behind the tab on display,
-                    // and the saved layout does not take the addition as the user's.
-                    let behind = panel.read(cx).kind().browser_key().is_some()
+                    // and the saved layout does not take the addition as the user's. A tab of the
+                    // project providers does the same.
+                    let kind = panel.read(cx).kind();
+                    let behind = (kind.browser_key().is_some() || kind.work_key().is_some())
                         && !asked.contains(panel.read(cx).kind());
                     if behind {
                         let written = self.is_settled_echo(cx);
@@ -1314,6 +1339,7 @@ impl AppState {
             // the tree with `OpenProject::chats`, which is the tab's actual source of truth.
             self.sync_chat_panels(project);
             self.sync_board_panels(project);
+            self.sync_work_panels(cx);
         }
         self.collapse_empty_regions(window, cx);
         self.note_settled(cx);
@@ -1418,6 +1444,7 @@ impl AppState {
             .and_then(|mode| mode.spec())
             .and_then(|spec| spec.lens.as_ref());
 
+        let work = self.work_keys(cx);
         let mut each = Vec::with_capacity(self.panels.len());
         for kind in self.panels.keys() {
             let key = kind.tab_key().or_else(|| kind.kb_key());
@@ -1443,6 +1470,9 @@ impl AppState {
                         .ext_key()
                         .is_some_and(|key| self.ext_open_here(key, cx)),
                     None if kind.board_key().is_some() => board_enabled,
+                    None if kind.work_key().is_some() => {
+                        kind.work_key().is_some_and(|key| work.iter().any(|one| one == key))
+                    }
                     None if kind.store_key().is_some() => kind.store_key().is_some_and(|key| {
                         self.open_project(cx)
                             .is_some_and(|open| open.store.holds_tab(key))

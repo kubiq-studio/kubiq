@@ -371,6 +371,8 @@ pub enum MenuId {
     /// task. A `kit::Picker` beside `BoardLabels` — single choice, not a set, because a task
     /// belongs to at most one mission.
     BoardMission,
+    /// A picker of the work items or of the pull requests in Tasks mode.
+    Work(crate::state::items::WorkMenu),
     /// The task panel's parent breadcrumb: which eligible task to belong to, or none.
     TaskParent,
     /// The task panel's reference `+`: which other task to link as a reference.
@@ -445,11 +447,14 @@ pub enum MenuId {
     /// The new-pane control's chevron menu: which shell a pane runs, and the console. Where it
     /// opened is `WorkbenchState::new_pane_menu`.
     NewPane,
-    /// One of the task-sync settings section's dropdowns, or the import dialog's. **Which** one is
+    /// One of the copy settings' dropdowns, or the import dialog's. **Which** one is
     /// `TaskSrcState::menu`, on `AgentBench`'s precedent — the section draws a dropdown per
     /// declared `Choice` field and per lane, so the set is the provider's rather than this enum's,
     /// and a variant per control would be a closed list over an open one.
     TaskSrc,
+    /// One of the pickers of the project provider settings. **Which** one is
+    /// `ProvidersState::menu`, on `TaskSrc`'s precedent.
+    Providers,
     /// The titlebar's run chevron, beside the play triangle: the run picker, a filter field over
     /// every runnable tool this project offers. Where it opened is
     /// `WorkbenchState::run_tool_menu`.

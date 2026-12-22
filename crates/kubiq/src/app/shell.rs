@@ -394,6 +394,7 @@ impl AppState {
         self.sync_file_panels(project);
         self.sync_chat_panels(project);
         self.sync_board_panels(project);
+        self.sync_work_panels(cx);
         self.queue_browser_panels(project);
         // The one exception to a project opening with the right region closed: a persistent
         // agent's tab, shown the moment the work that names it is in hand. If it has not arrived
@@ -887,6 +888,8 @@ impl AppState {
                 // empty.
                 if saved.layout.is_none() {
                     self.queue_mode_furniture(mode);
+                    // A restored arrangement brings these after it is in place.
+                    self.sync_work_panels(cx);
                 } else if mode.is_lens() {
                     self.arrive_in_lens(mode);
                 }
@@ -1093,6 +1096,9 @@ impl AppState {
                 .is_some_and(|form| form.picker_open())
             || s.ai_form.as_ref().is_some_and(|form| form.open.is_some())
             || s.app_form.as_ref().is_some_and(|form| form.open)
+            || s.connect
+                .as_ref()
+                .is_some_and(|connect| connect.app_open || connect.via_open)
             || self.notifications.muting.is_some();
 
         [
@@ -1171,6 +1177,9 @@ impl AppState {
                 w.new_workspace.is_some() || w.remove_workspace.is_some(),
             ),
             (Layer::TaskImport, self.tasksrc.import.is_some()),
+            (Layer::ProviderAdd, self.providers.adding.is_some()),
+            (Layer::ProviderExplore, self.providers.explore.is_some()),
+            (Layer::Items, self.items.dialog.is_some()),
             (Layer::Discovery, self.discovery.form.is_some()),
             (
                 Layer::ChatFocus,
@@ -1342,6 +1351,15 @@ impl AppState {
             self.toggle_app_provider_picker(cx);
             return;
         }
+        // The connect page's two pickers, on the same terms.
+        if let Some(connect) = &mut self.workbench.settings.connect
+            && (connect.app_open || connect.via_open)
+        {
+            connect.app_open = false;
+            connect.via_open = false;
+            cx.notify();
+            return;
+        }
         // The same case again for the start form's own pickers, which keep their open state on
         // the form for the same reason: Escape takes the list down before the form under it.
         if self.new_agent_form().is_some_and(|form| form.folders_open) {
@@ -1474,6 +1492,14 @@ impl AppState {
             self.close_chat_focus(cx);
         } else if self.discovery.form.is_some() {
             self.close_discovery_form(cx);
+        } else if self.items.dialog.is_some() {
+            self.close_items_dialog(cx);
+        } else if self.providers.explore.is_some() {
+            self.close_explore(cx);
+        } else if self.providers.adding.is_some() {
+            self.close_add_provider(cx);
+        } else if self.tasksrc.import.is_some() {
+            self.close_task_import(cx);
         } else if self.workbench.remove_workspace.is_some() {
             self.close_remove_workspace(cx);
         } else if self.workbench.new_workspace.is_some() {
@@ -1566,6 +1592,11 @@ impl AppState {
             if !self.run_detail_back(window, cx) {
                 self.close_api_form(cx);
             }
+        } else if self.workbench.project_settings.is_some()
+            && (self.providers.page.is_some() || self.tasksrc.copies.is_some())
+        {
+            // The pages of the project providers are drill-ins, as above.
+            self.run_detail_back(window, cx);
         } else if self.workbench.project_settings.is_some() {
             // The leave guard: a drill-in page's Back first, then the discard question.
             self.leave_project_settings(ProjectLeave::Close, window, cx);
@@ -2141,6 +2172,11 @@ impl Render for AppState {
         // type into, and `InputState::new` needs the `&mut Window` a section's `render` does not
         // get. No `cx.notify()`.
         self.ensure_tasksrc_inputs(window, cx);
+        self.settle_providers(cx);
+        self.ensure_provider_inputs(window, cx);
+        self.settle_work(window, cx);
+        self.settle_connect_name(window, cx);
+        self.settle_connect_example(window, cx);
         self.settle_teams(cx);
         self.settle_board(cx);
         // Where the window is drawing, remembered once the screens above have settled on it.

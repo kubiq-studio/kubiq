@@ -1,4 +1,4 @@
-//! What the task-sync surfaces do: ask, edit a draft binding, save it, import, force a pass.
+//! What the copy surfaces do: ask, edit a draft binding, save it, import, force a pass.
 //!
 //! **Every line of this module goes through [`kubiq_proto::messages::Message`].** The interface has
 //! no handle on the host's provider registry, no reference to a `TaskProvider` and no way to run a
@@ -19,11 +19,12 @@ use std::collections::HashMap;
 use gpui::{AppContext, Context, Window};
 use gpui_component::input::{InputEvent, InputState};
 
-use kubiq_proto::ids::{ProjectId, TaskId, TaskSrcQueryId};
+use kubiq_proto::ids::{BindingId, ProjectId, TaskId, TaskSrcQueryId};
 use kubiq_proto::messages::Message;
+use kubiq_proto::providers::ProvidersRequest;
 use kubiq_proto::tasksrc::{
-    Authority, Binding, ConfigFieldKind, Direction, DriftSide, Facets, POLL_FLOOR, ProviderInfo,
-    RemoteContainer, RemoteContainerId, RemoteItem, RemoteItemId, RemoteLane, SyncScope, SyncState,
+    Authority, Binding, ConfigFieldKind, Direction, DriftSide, Facets, POLL_FLOOR,
+    RemoteItem, RemoteItemId, RemoteLane, SyncScope, SyncState,
     TaskLink,
 };
 use kubiq_proto::work::{Kind, Priority, Status};
@@ -35,18 +36,6 @@ use crate::state::tasksrc::{Ask, ImportDialog, TaskSrcMenu, TestResult};
 impl AppState {
     // ── Asking ──────────────────────────────────────────────────────
 
-    /// Ask what this build can sync against. Run when the settings section arrives on screen, so a
-    /// window that never opens it never asks.
-    pub fn ask_task_providers(&mut self, cx: &mut Context<Self>) {
-        if !self.tasksrc.providers.is_empty() {
-            return;
-        }
-        let query_id = TaskSrcQueryId::generate();
-        self.tasksrc.asking.insert(query_id, Ask::Providers);
-        self.bus.send(Message::ListTaskProviders { query_id });
-        cx.notify();
-    }
-
     /// Ask what this project is bound to. Run when a project swings into the window.
     pub fn ask_task_source(&mut self, project: ProjectId, cx: &mut Context<Self>) {
         if self.tasksrc.project == Some(project) {
@@ -56,30 +45,6 @@ impl AppState {
         self.tasksrc.project = Some(project);
         self.bus.send(Message::GetTaskSource {
             project_id: project,
-        });
-        cx.notify();
-    }
-
-    /// Ask again for the draft's containers — what a change of connection has to run, because the
-    /// boards one identity can reach are not the boards another can.
-    ///
-    /// Public because a contributed section owns its own picker chain and must be able to re-ask
-    /// without reaching for the provider list: before `D189` the only way in was to pick the
-    /// provider a second time, which is three public calls where one belongs.
-    pub fn reask_task_containers(&mut self, cx: &mut Context<Self>) {
-        self.ask_containers(cx);
-    }
-
-    fn ask_containers(&mut self, cx: &mut Context<Self>) {
-        let Some(draft) = self.tasksrc.draft.as_ref() else {
-            return;
-        };
-        let query_id = TaskSrcQueryId::generate();
-        self.tasksrc.asking.insert(query_id, Ask::Containers);
-        self.bus.send(Message::ListRemoteContainers {
-            query_id,
-            provider: draft.provider.clone(),
-            connection: draft.connection,
         });
         cx.notify();
     }
@@ -124,122 +89,6 @@ impl AppState {
     }
 
     // ── Editing the draft ───────────────────────────────────────────
-
-    /// Pick the provider, by index into the offered list. `None` unbinds the draft.
-    pub fn pick_task_provider(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
-        let Some(index) = index else {
-            self.tasksrc.draft = None;
-            self.tasksrc.containers.clear();
-            self.tasksrc.lanes.clear();
-            self.tasksrc.facets = Facets::default();
-            cx.notify();
-            return;
-        };
-        let Some(info) = self.tasksrc.providers.get(index) else {
-            return;
-        };
-        let provider = info.id.to_string();
-        // A connection has to come from somewhere, and since `D189` it comes from the connections
-        // this build actually holds: the provider declares its connector family and the picker
-        // below offers that family's connections. The draft starts on whichever of them the
-        // binding already named, or on the only candidate when there is exactly one — a single
-        // choice is not a decision worth asking for — and otherwise on a placeholder the picker
-        // replaces. **The interface never holds a token**, only the reference.
-        let connection = {
-            let offered = crate::state::tasksrc::connections_for(
-                info,
-                &self.workbench.settings.host.connections,
-            );
-            let held = self.tasksrc.draft.as_ref().map(|draft| draft.connection);
-            held.filter(|id| offered.iter().any(|one| one.id == *id))
-                .or(match offered.as_slice() {
-                    [only] => Some(only.id),
-                    _ => None,
-                })
-                .unwrap_or_else(kubiq_proto::ids::ConnectionId::generate)
-        };
-        let mut draft = Binding::new(provider, connection, RemoteContainerId::new(String::new()));
-        if let Some(old) = self.tasksrc.draft.as_ref() {
-            // Everything that is not provider-shaped survives a change of provider: the interval,
-            // the direction and the switch are the user's answers about *this project*, not about
-            // the tracker.
-            draft.poll = old.poll;
-            draft.direction = old.direction;
-            draft.authority = old.authority;
-            draft.auto_import = old.auto_import;
-        }
-        self.tasksrc.draft = Some(draft);
-        self.tasksrc.containers.clear();
-        self.tasksrc.lanes.clear();
-        self.tasksrc.facets = Facets::default();
-        self.tasksrc.test = None;
-        self.ask_containers(cx);
-        cx.notify();
-    }
-
-    /// Bind the draft to one of the connections this build holds, by index into what
-    /// [`crate::state::tasksrc::connections_for`] offered for the draft's provider (`D189`).
-    ///
-    /// **This is what makes a binding bindable to a real identity.** Everything below a connection
-    /// is scoped to it — the boards one account can reach are not another's — so the containers,
-    /// the lanes and the facets are dropped and re-asked rather than carried across. The
-    /// credential itself never comes near: a [`ConnectionId`](kubiq_proto::ids::ConnectionId) is a
-    /// reference the host resolves against the connector family's secret store.
-    pub fn pick_task_connection(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(info) = self.tasksrc.provider() else {
-            return;
-        };
-        let chosen =
-            crate::state::tasksrc::connections_for(info, &self.workbench.settings.host.connections)
-                .get(index)
-                .map(|one| one.id);
-        let Some(chosen) = chosen else {
-            return;
-        };
-        let Some(draft) = self.tasksrc.draft.as_mut() else {
-            return;
-        };
-        if draft.connection == chosen {
-            return;
-        }
-        draft.connection = chosen;
-        // Every id below the connection belongs to the identity that answered for it.
-        draft.container = RemoteContainerId::new(String::new());
-        draft.lanes.clear();
-        draft.kinds.clear();
-        draft.priorities.clear();
-        draft.filter = kubiq_proto::tasksrc::Filter::default();
-        self.tasksrc.containers.clear();
-        self.tasksrc.lanes.clear();
-        self.tasksrc.facets = Facets::default();
-        self.tasksrc.test = None;
-        self.ask_containers(cx);
-        cx.notify();
-    }
-
-    pub fn pick_task_container(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(container) = self.tasksrc.containers.get(index).map(|c| c.id.clone()) else {
-            return;
-        };
-        let Some(draft) = self.tasksrc.draft.as_mut() else {
-            return;
-        };
-        if draft.container == container {
-            return;
-        }
-        draft.container = container;
-        // Every id in the binding is scoped to the container, so a change of board empties the
-        // maps rather than carrying ids that mean nothing here.
-        draft.lanes.clear();
-        draft.kinds.clear();
-        draft.priorities.clear();
-        draft.filter = kubiq_proto::tasksrc::Filter::default();
-        self.tasksrc.lanes.clear();
-        self.tasksrc.facets = Facets::default();
-        self.tasksrc.test = None;
-        self.ask_lanes(cx);
-        cx.notify();
-    }
 
     /// Set one declared field's whole value list. The one way a `Text`, `Secret` or `Choice`
     /// field is written, so nothing needs to know which of the three it was.
@@ -370,46 +219,67 @@ impl AppState {
 
     // ── Saving ──────────────────────────────────────────────────────
 
-    /// Send the draft. The typed `Text` and `Secret` values are gathered here rather than on every
-    /// keystroke, so a half-typed query never reaches the file.
-    pub fn save_task_source(&mut self, cx: &mut Context<Self>) {
-        let Some(project_id) = self.tasksrc.project else {
+    /// Open how the copies of one project provider are kept in step.
+    pub fn open_copy_settings(&mut self, id: BindingId, cx: &mut Context<Self>) {
+        let Some(binding) = self.providers.row(id).map(|row| row.binding.clone()) else {
             return;
         };
-        self.gather_tasksrc_inputs(cx);
-        let Some(draft) = self.tasksrc.draft.clone() else {
-            return;
-        };
-        self.bus.send(Message::SetTaskSource {
-            project_id,
-            binding: Some(Box::new(draft)),
-        });
-        cx.notify();
-    }
-
-    /// Cancel: the draft goes back to what the host confirmed. The text buffers are dropped so
-    /// the next frame seeds them from it again.
-    pub fn cancel_task_source(&mut self, cx: &mut Context<Self>) {
-        self.tasksrc.draft = self.tasksrc.saved.clone();
+        self.tasksrc.copies = Some(id);
+        self.tasksrc.draft = Some(binding);
+        self.tasksrc.lanes.clear();
+        self.tasksrc.facets = Facets::default();
+        self.tasksrc.test = None;
+        self.tasksrc.error = None;
         self.tasksrc.inputs.clear();
         self.tasksrc_subs.clear();
-        self.tasksrc.test = None;
-        self.ask_containers(cx);
+        self.detail_begin(self.copy_values());
         self.ask_lanes(cx);
         cx.notify();
     }
 
-    /// Unbind. **Nothing is deleted**: the binding and the link rows go, every task stays exactly
-    /// as it is, with its content and its history (`R9`).
-    pub fn unbind_task_source(&mut self, cx: &mut Context<Self>) {
-        let Some(project_id) = self.tasksrc.project else {
+    /// The page's draft as the leave guard compares it.
+    fn copy_values(&self) -> Vec<String> {
+        vec![serde_json::to_string(&self.tasksrc.draft).unwrap_or_default()]
+    }
+
+    /// The page's Back, Cancel and Escape, with the leave guard.
+    pub fn copy_settings_back(&mut self, cx: &mut Context<Self>) {
+        self.gather_tasksrc_inputs(cx);
+        if self.detail_may_leave(self.copy_values(), cx) {
+            self.close_copy_settings(cx);
+        }
+    }
+
+    /// Close the page. The draft goes back to what the host confirmed.
+    pub fn close_copy_settings(&mut self, cx: &mut Context<Self>) {
+        self.tasksrc.copies = None;
+        self.tasksrc.draft = self.tasksrc.saved.clone();
+        self.tasksrc.menu = None;
+        self.tasksrc.inputs.clear();
+        self.tasksrc_subs.clear();
+        self.workbench.settings.detail.confirm_back = false;
+        cx.notify();
+    }
+
+    /// Send the draft. The typed `Text` and `Secret` values are gathered here rather than on every
+    /// keystroke, so a half-typed query never reaches the file.
+    pub fn save_copy_settings(&mut self, cx: &mut Context<Self>) {
+        self.gather_tasksrc_inputs(cx);
+        let Some(draft) = self.tasksrc.draft.clone() else {
             return;
         };
-        self.bus.send(Message::SetTaskSource {
-            project_id,
-            binding: None,
+        if self
+            .tasksrc
+            .saved
+            .as_ref()
+            .is_some_and(|saved| saved.id == draft.id)
+        {
+            self.tasksrc.saved = Some(draft.clone());
+        }
+        self.send_providers(ProvidersRequest::Save {
+            provider: Box::new(draft),
         });
-        cx.notify();
+        self.close_copy_settings(cx);
     }
 
     /// Run a pass now, over the whole board.
@@ -455,13 +325,23 @@ impl AppState {
         cx.notify();
     }
 
-    /// The same, for every drifted task at once — the overview's **Push all** and **Pull all**.
+    /// The same, for every drifted task of the provider on the page — the overview's **Push all** and **Pull all**.
     ///
     /// One message per task rather than a bulk variant: each is a separate round trip at the
     /// provider anyway, one of them failing must not take the rest with it, and the host's arm is
     /// then the same arm a single row presses.
     pub fn resolve_all_drift(&mut self, side: DriftSide, cx: &mut Context<Self>) {
-        for task_id in self.tasksrc.drifted.clone() {
+        let Some(binding) = self.tasksrc.copies else {
+            return;
+        };
+        let drifted: Vec<TaskId> = self
+            .tasksrc
+            .links
+            .values()
+            .filter(|link| link.binding == binding && !link.drift.is_empty())
+            .map(|link| link.task)
+            .collect();
+        for task_id in drifted {
             self.resolve_task_drift(task_id, side, cx);
         }
     }
@@ -659,32 +539,6 @@ impl AppState {
     ///
     /// A reply whose id is not in `asking` is **discarded**, never drawn: the user has typed past
     /// the question it answers.
-    pub(super) fn apply_task_providers(
-        &mut self,
-        query_id: TaskSrcQueryId,
-        providers: Vec<ProviderInfo>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.tasksrc.asking.remove(&query_id) != Some(Ask::Providers) {
-            return;
-        }
-        self.tasksrc.providers = providers;
-        cx.notify();
-    }
-
-    pub(super) fn apply_remote_containers(
-        &mut self,
-        query_id: TaskSrcQueryId,
-        containers: Vec<RemoteContainer>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.tasksrc.asking.remove(&query_id) != Some(Ask::Containers) {
-            return;
-        }
-        self.tasksrc.containers = containers;
-        cx.notify();
-    }
-
     pub(super) fn apply_remote_lanes(
         &mut self,
         query_id: TaskSrcQueryId,
@@ -731,13 +585,12 @@ impl AppState {
             return;
         }
         self.tasksrc.saved = binding.clone();
-        self.tasksrc.draft = binding;
+        // An open page edits a draft of its own.
+        if self.tasksrc.copies.is_none() {
+            self.tasksrc.draft = binding;
+        }
         self.tasksrc.state = state;
         self.tasksrc.error = None;
-        // A binding that just arrived has a board but no lanes and no facets yet, and every picker
-        // under the filter is empty until they land.
-        self.ask_containers(cx);
-        self.ask_lanes(cx);
         cx.notify();
     }
 
@@ -811,14 +664,6 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Option<Message> {
         match message {
-            Message::TaskProviders {
-                query_id,
-                providers,
-            } => self.apply_task_providers(query_id, providers, cx),
-            Message::RemoteContainers {
-                query_id,
-                containers,
-            } => self.apply_remote_containers(query_id, containers, cx),
             Message::RemoteLanes {
                 query_id,
                 lanes,

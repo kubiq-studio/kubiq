@@ -31,9 +31,9 @@ use chrono::{DateTime, Utc};
 use gpui::Entity;
 use gpui_component::input::InputState;
 use kubiq_proto::connectors::Connection;
-use kubiq_proto::ids::{ProjectId, TaskId, TaskSrcQueryId};
+use kubiq_proto::ids::{BindingId, ProjectId, TaskId, TaskSrcQueryId};
 use kubiq_proto::tasksrc::{
-    Binding, Facets, ProviderCaps, ProviderInfo, RemoteContainer, RemoteItem, RemoteItemId,
+    Binding, Facets, ProviderCaps, ProviderInfo, RemoteItem, RemoteItemId,
     RemoteLane, SyncState, TaskLink,
 };
 
@@ -160,9 +160,6 @@ pub const CAVEATS: &[Caveat] = &[
 /// by the thing it edits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TaskSrcMenu {
-    Provider,
-    Connection,
-    Container,
     /// One declared [`kubiq_proto::tasksrc::ConfigField`], by its `key`.
     Field(String),
     /// One lane of the bound container, by its remote id.
@@ -171,10 +168,6 @@ pub enum TaskSrcMenu {
     Kind(String),
     /// One entry of the priority map, by the provider's own word.
     Priority(String),
-    Direction,
-    Authority,
-    /// The import dialog's own filter-shaped picker.
-    Import,
 }
 
 /// What a Test came back with. `R7`'s whole answer: **a count the filter actually returned**, and
@@ -224,8 +217,8 @@ impl ImportDialog {
 /// another project is discarded rather than drawn onto this one.
 #[derive(Default)]
 pub struct TaskSrcState {
-    /// What this build's host can sync against, with each one's caps and declared schema. Asked
-    /// for once, when a surface that needs it opens.
+    /// What this build's host can sync against, with each one's caps and declared schema. It arrives
+    /// with the configuration of the project providers.
     pub providers: Vec<ProviderInfo>,
     /// Which project everything below is about.
     pub project: Option<ProjectId>,
@@ -242,8 +235,6 @@ pub struct TaskSrcState {
     pub drifted: Vec<TaskId>,
     /// The last failure, as a sentence.
     pub error: Option<String>,
-    /// The boards this connection can reach, for the picker that binds one.
-    pub containers: Vec<RemoteContainer>,
     /// The bound container's lanes — the candidate strings the lane map is built from.
     pub lanes: Vec<RemoteLane>,
     /// Everything the declared `Choice`/`MultiChoice` fields draw from.
@@ -254,6 +245,9 @@ pub struct TaskSrcState {
     /// Per-task link rows, for the card badge. Keyed by task, because that is what a card has.
     pub links: HashMap<TaskId, TaskLink>,
     pub import: Option<ImportDialog>,
+    /// The provider whose copy settings are open, as a page of *Ways to work*. `draft` is then its
+    /// binding.
+    pub copies: Option<BindingId>,
     /// Which dropdown is open.
     pub menu: Option<TaskSrcMenu>,
     /// One text field per declared `Text` or `Secret` field, by the field's key. Kept in step with
@@ -268,8 +262,6 @@ pub struct TaskSrcState {
 /// everything else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
-    Providers,
-    Containers,
     Lanes,
     Test,
     Items,

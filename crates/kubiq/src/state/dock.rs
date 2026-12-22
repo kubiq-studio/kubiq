@@ -255,6 +255,9 @@ pub enum PanelKind {
     /// Tasks mode, so this is only ever a *named* one. A centre tab beside it, never closable: a
     /// board is hidden or deleted from the project's settings, not from the strip.
     Board(String),
+    /// A tab of the project providers in Tasks mode, named by [`crate::state::items::WorkTab::key`]:
+    /// the work items, the pull requests, or one opened pull request. Only the last closes.
+    Work(String),
     /// Kubiq's own documentation. **Not mode-owned**: the reader opens it to understand the screen
     /// they are looking at, so it has to survive the rail-mode change that takes them there.
     Help,
@@ -319,6 +322,9 @@ impl PanelKind {
     /// the payload.
     pub const BOARD: &'static str = "kubiq.board";
 
+    /// The name every project provider tab answers, on [`Self::DB_ITEM`]'s terms.
+    pub const WORK: &'static str = "kubiq.work";
+
     /// The name every extension panel answers, on [`Self::DB_ITEM`]'s terms: the key travels in
     /// the payload.
     pub const EXTENSION: &'static str = "kubiq.ext";
@@ -372,6 +378,7 @@ impl PanelKind {
             | PanelKind::ApiRequest(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
+            | PanelKind::Work(_)
             | PanelKind::Discovery
             | PanelKind::MissionView(_) => PanelClass::Centre,
             // An edition's panel: a centre tab when its spec says the centre, else free.
@@ -411,6 +418,7 @@ impl PanelKind {
             | PanelKind::ApiRequest(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
+            | PanelKind::Work(_)
             | PanelKind::Discovery
             | PanelKind::MissionView(_) => Region::Centre,
             PanelKind::Extension(key) => crate::ext::panel::home(key),
@@ -482,6 +490,7 @@ impl PanelKind {
             PanelKind::ApiRequest(_) => Self::API_REQUEST,
             PanelKind::Browser(_) => Self::BROWSER,
             PanelKind::Board(_) => Self::BOARD,
+            PanelKind::Work(_) => Self::WORK,
             PanelKind::Task => "kubiq.task",
             PanelKind::AgentsExplorer => "kubiq.agents.explorer",
             PanelKind::Help => "kubiq.help",
@@ -625,6 +634,14 @@ impl PanelKind {
         }
     }
 
+    /// The project provider tab this panel is, if it is one: its key.
+    pub fn work_key(&self) -> Option<&str> {
+        match self {
+            PanelKind::Work(key) => Some(key.as_str()),
+            _ => None,
+        }
+    }
+
     /// The mission this panel is about, if it is one — the anchor task's id, for either shape.
     ///
     /// Both shapes answer because both write the same payload into a saved layout; which of the
@@ -725,7 +742,7 @@ impl PanelKind {
             PanelKind::Task => at.has_project && matches!(at.rail_mode, Some(RailMode::TASKS)),
             // A named board is Tasks' centre while it is enabled; `file_open` carries that, as it
             // does for a database tab.
-            PanelKind::Board(_) => {
+            PanelKind::Board(_) | PanelKind::Work(_) => {
                 at.has_project && matches!(at.rail_mode, Some(RailMode::TASKS)) && at.file_open
             }
             PanelKind::AgentsExplorer => {
@@ -806,6 +823,7 @@ impl PanelKind {
                     | PanelKind::StorePreview(_)
                     | PanelKind::ApiRequest(_)
                     | PanelKind::Board(_)
+                    | PanelKind::Work(_)
                     | PanelKind::Task
                     | PanelKind::AgentsExplorer
             )
@@ -816,6 +834,9 @@ impl PanelKind {
     /// any, keeps running, because the tab was never anything but a perspective on it. Every other
     /// panel is the window's own furniture and is hidden rather than closed.
     pub fn closable(&self) -> bool {
+        if let PanelKind::Work(key) = self {
+            return key.starts_with("pull:");
+        }
         matches!(
             self,
             PanelKind::Terminal(_)

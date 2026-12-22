@@ -14,10 +14,10 @@ use gpui_component::input::Input;
 use gpui_component::{Icon, IconName};
 use kubiq_proto::assist::{AiProviderInfo, AiProviderKind, AssistProvider, ModelRole};
 use kubiq_proto::connectors::{
-    AuthKind, CertReason, Connection, InstanceNeed, OAUTH_REDIRECT, OauthApp, ProviderId,
+    CertReason, OAUTH_REDIRECT, OauthApp, ProviderId,
     TrustedCert, origin,
 };
-use kubiq_proto::ids::{ConnectionId, PaneId, ProjectId};
+use kubiq_proto::ids::{PaneId, ProjectId};
 use kubiq_proto::messages::{
     AcpRegistryStatus, CliShortcutAction, LoginStatus, ShellIntegrationAction,
 };
@@ -32,8 +32,8 @@ use crate::ext::settings::{
 use crate::ext::{Registry, SlotId, ids};
 use crate::state::Layer;
 use crate::state::settings::{
-    AiProviderForm, AssistInfo, CliShortcut, ConnectApp, ConnectState, ConnectStep, LoginStep,
-    MarkdownOpen, SettingsSection, SshMethod, TabClose, ToolEditScope, connect_error_note,
+    AiProviderForm, AssistInfo, CliShortcut, LoginStep,
+    MarkdownOpen, SettingsSection, SshMethod, TabClose, ToolEditScope,
     describe_status, drone_uptime, drone_version_skew, magnitude,
 };
 use crate::state::settings::{
@@ -452,7 +452,6 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
         ids::SETTINGS_APP_CONNECTIVITY,
         SettingsSectionSpec {
             on_show: Some(AppState::on_show_connectors),
-            tier: Tier::Experimental,
             ..section(
                 ids::CONNECTORS,
                 "Connectors",
@@ -654,7 +653,7 @@ fn experimental(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             ),
             setting_row(
                 "Enable experimental settings",
-                "Remote hosts, drones, connectors, and any feature an edition marks experimental.",
+                "Remote hosts, drones, and any feature an edition marks experimental.",
                 check_box(
                     "app-settings-experimental",
                     ui.experimental,
@@ -2306,7 +2305,7 @@ fn candidate_list(cli: &CliShortcut) -> AnyElement {
 }
 
 /// One line of status beside a control, in the weight the settings rows use for it.
-fn note(text: &str, colour: gpui::Rgba) -> AnyElement {
+pub(super) fn note(text: &str, colour: gpui::Rgba) -> AnyElement {
     div()
         .text_size(theme::font(Family::Chrome, Role::Meta))
         .text_color(colour)
@@ -4097,195 +4096,6 @@ pub fn ssh_detail(
     ))
 }
 
-/// Which application the flow authenticates as, as a list of what is actually available.
-///
-/// "Default" is offered only where the *host* said this build ships a registered application for
-/// the provider — the interface never guesses at one, because a browser sent to an authorization
-/// URL with no client id in it fails at the provider rather than here.
-fn application_picker(
-    app: &AppState,
-    provider: ProviderId,
-    picked: ConnectApp,
-    open: bool,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let view = cx.entity();
-    let bundled = app.workbench.settings.bundled.contains(&provider);
-    let registrations: Vec<OauthApp> = app
-        .workbench
-        .settings
-        .host
-        .oauth_apps
-        .iter()
-        .filter(|held| held.provider == provider)
-        .cloned()
-        .collect();
-
-    let mut choices = Vec::new();
-    let mut items: Vec<String> = Vec::new();
-    if bundled {
-        choices.push(ConnectApp::Bundled);
-        items.push("Default".to_string());
-    }
-    for held in &registrations {
-        choices.push(ConnectApp::Registration(held.id));
-        items.push(format!(
-            "{} \u{b7} {}",
-            held.name,
-            held.origin.clone().unwrap_or_else(|| "cloud".to_string())
-        ));
-    }
-    choices.push(ConnectApp::Instance);
-    items.push("Another instance\u{2026}".to_string());
-
-    let selected = choices.iter().position(|choice| *choice == picked);
-    let label = selected
-        .and_then(|index| items.get(index).cloned())
-        .unwrap_or_else(|| "Another instance\u{2026}".to_string());
-    let note = if bundled {
-        "The application Kubiq signs in through. \"Default\" is the one this build ships."
-    } else {
-        "The application Kubiq signs in through. This build ships none for this provider, so a \
-         browser flow needs a registration."
-    };
-
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(label_block("Application", note))
-        .child(
-            Picker::new("app-settings-connect-app", label)
-                .items(items)
-                .selected(selected.unwrap_or(choices.len() - 1))
-                .open(open)
-                .above_modal()
-                .on_toggle(crate::ui::handler(&view, |this, _, cx| {
-                    this.toggle_connect_app_picker(cx)
-                }))
-                .on_pick({
-                    let view = view.clone();
-                    move |index, _, cx| {
-                        let Some(choice) = choices.get(index).copied() else {
-                            return;
-                        };
-                        view.update(cx, |this, cx| this.pick_connect_app(choice, cx));
-                    }
-                })
-                .on_dismiss(crate::ui::handler(&view, |this, _, cx| {
-                    this.toggle_connect_app_picker(cx)
-                })),
-        )
-        .into_any_element()
-}
-
-/// How a flow reads in the picker. The wire's own names are about mechanism; these are about
-/// what the user is about to do.
-fn auth_label(kind: AuthKind) -> &'static str {
-    match kind {
-        AuthKind::Token => "Paste a token",
-        AuthKind::Device => "Enter a code",
-        AuthKind::Oauth => "Open a browser",
-        AuthKind::Probe => "Check",
-        AuthKind::Cli => "Use the signed-in CLI",
-        AuthKind::Entra => "Microsoft Entra connection",
-    }
-}
-
-/// The Entra connection that signs an Azure DevOps connection in, picked from the ones that exist.
-/// The last item, "New Entra connection…", turns the page to the Entra provider.
-fn entra_picker(
-    app: &AppState,
-    picked: Option<ConnectionId>,
-    open: bool,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let view = cx.entity();
-    let entras: Vec<(ConnectionId, String)> = app
-        .workbench
-        .settings
-        .host
-        .connections
-        .iter()
-        .filter(|held| held.provider == ProviderId::Entra)
-        .map(|held| (held.id, format!("{} \u{b7} {}", held.label, held.account)))
-        .collect();
-    let selected = entras.iter().position(|(id, _)| Some(*id) == picked);
-    let label = selected
-        .and_then(|index| entras.get(index).map(|(_, name)| name.clone()))
-        .unwrap_or_else(|| "Pick an Entra connection".to_string());
-    let mut items: Vec<String> = entras.iter().map(|(_, name)| name.clone()).collect();
-    items.push("New Entra connection\u{2026}".to_string());
-    let ids: Vec<ConnectionId> = entras.iter().map(|(id, _)| *id).collect();
-    let mut picker = Picker::new("app-settings-connect-via", label)
-        .items(items)
-        .open(open)
-        .above_modal()
-        .on_toggle(crate::ui::handler(&view, |this, _, cx| {
-            this.toggle_connect_via_picker(cx)
-        }))
-        .on_pick({
-            let view = view.clone();
-            move |index, _, cx| match ids.get(index).copied() {
-                Some(id) => view.update(cx, |this, cx| this.pick_connect_via(id, cx)),
-                None => view.update(cx, |this, cx| this.connect_new_entra(cx)),
-            }
-        })
-        .on_dismiss(crate::ui::handler(&view, |this, _, cx| {
-            this.toggle_connect_via_picker(cx)
-        }));
-    if let Some(index) = selected {
-        picker = picker.selected(index);
-    }
-    labelled(
-        "Entra connection",
-        "The Microsoft Entra connection that signs in to Azure DevOps. Kubiq asks it for a token \
-         at each use and stores none for this connection.",
-        picker.into_any_element(),
-    )
-}
-
-/// The device flow: a code to type somewhere else. Drawn large and monospaced because it is
-/// transcribed by hand, and offered to the clipboard beside it.
-fn device_code(
-    user_code: &str,
-    verification_url: &str,
-    expires_in: u64,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let copy = user_code.to_string();
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .pt_3()
-        .child(modal_note(&format!(
-            // settings-lint: allow
-            "Open the link below and type this code. It is good for about {} minutes.",
-            expires_in / 60
-        )))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(slab(theme::accent()).px_3().py_2().child(
-                    mono(user_code.to_string(), theme::text()).text_size(theme::font_display()),
-                ))
-                .child(icon_button(
-                    "app-settings-connect-code-copy",
-                    IconName::Copy,
-                    "Copy code",
-                    false,
-                    cx.listener(move |_, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
-                    }),
-                )),
-        )
-        .child(login_link_row(0, verification_url.to_string(), cx))
-        .into_any_element()
-}
-
 /// The "Paste the redirect URL" field of a sign-in that waits for its browser callback.
 ///
 /// The way out when the host runs on another machine: the browser redirects to a loopback port
@@ -4342,12 +4152,12 @@ pub(crate) fn redirect_paste(
 // ── Section furniture shared by Harnesses, Connectors, Assistance and Isolation ──
 
 /// A faint one-line note: what an empty list or an absent reading says.
-fn faint(text: &str) -> AnyElement {
+pub(super) fn faint(text: &str) -> AnyElement {
     note(text, theme::text_faint())
 }
 
 /// A label and its note over one control, in a drill-in form.
-fn labelled(label: &str, about: &str, control: AnyElement) -> AnyElement {
+pub(super) fn labelled(label: &str, about: &str, control: AnyElement) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -4403,18 +4213,18 @@ fn section_tabs<T: Copy + PartialEq + 'static>(
 }
 
 /// A footer with no draft to save: the buttons at the right.
-fn page_footer(buttons: Vec<AnyElement>) -> AnyElement {
+pub(super) fn page_footer(buttons: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
         .items_center()
+        .justify_end()
         .gap_2()
-        .child(div().flex_1())
         .children(buttons)
         .into_any_element()
 }
 
 /// The status kind a login check reads as.
-fn login_status_kind(status: &LoginStatus) -> Status {
+pub(super) fn login_status_kind(status: &LoginStatus) -> Status {
     match status {
         LoginStatus::Valid { .. } => Status::Ok,
         LoginStatus::Expired { .. } => Status::Error,
@@ -5806,7 +5616,7 @@ fn login_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> 
             ..
         } => (
             "Signing in".to_string(),
-            vec![device_code(user_code, verification_url, 15 * 60, cx)],
+            vec![crate::ui::connect::device_code(user_code, verification_url, 15 * 60, cx)],
             cancel("app-settings-login-cancel-code", cx),
         ),
         LoginStep::Starting { agent_type } => (
@@ -6316,7 +6126,7 @@ fn connectors(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
         return app_form_detail(app, window, cx);
     }
     if settings.connect.is_some() {
-        return connect_detail(app, window, cx);
+        return crate::ui::connect::page(app, window, cx);
     }
     let tab = settings.connector_tab;
     let tabs = section_tabs(
@@ -6371,13 +6181,17 @@ fn connectors(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
             let connections = &settings.host.connections;
             let rows = connections
                 .iter()
-                .map(|connection| connection_row(app, connection, now_ms, window, cx))
+                .map(|connection| crate::ui::connect::connection_row(app, connection, now_ms, window, cx))
                 .collect();
+            body.push(note(
+                "The accounts Kubiq signs in with. Project providers of every project use them.",
+                theme::text_muted(),
+            ));
             body.push(record_list(
                 "app-settings-connections",
                 ListHeader::untitled(connections.len(), None),
                 rows,
-                faint("No connections. Add one to let agents reach its issues and pull requests."),
+                faint("No connections. Add one to use a project provider."),
             ));
         }
         ConnectorTab::Certificates => {
@@ -6411,163 +6225,6 @@ fn connectors(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
 /// The `row_confirm` key of a connection row while its label is edited in place.
 pub(crate) fn connection_rename_key(id: kubiq_proto::ids::ConnectionId) -> String {
     format!("app-settings-connection-{id}-rename")
-}
-
-/// One connection: its label, its provider, account and instance, and what the host last said
-/// about its token under the row. Disconnect asks in place, and Rename edits the label in place.
-fn connection_row(
-    app: &AppState,
-    connection: &Connection,
-    now_ms: i64,
-    window: &Window,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let id = connection.id;
-    let label = connection.label.clone();
-    let status = app.workbench.settings.connection_status.get(&id);
-    let pinned = connection
-        .instance
-        .as_deref()
-        .and_then(origin)
-        .is_some_and(|at| {
-            app.workbench
-                .settings
-                .host
-                .trusted_certs
-                .iter()
-                .any(|cert| cert.origin == at)
-        });
-    let connections = &app.workbench.settings.host.connections;
-    // An Azure DevOps connection signed in through an Entra connection names it, or says it is gone.
-    let via = (connection.auth == AuthKind::Entra).then(|| {
-        connection.via.and_then(|via| {
-            connections
-                .iter()
-                .find(|held| held.id == via && held.provider == ProviderId::Entra)
-        })
-    });
-    let where_it_lives = match via {
-        Some(Some(entra)) => format!("through {}", entra.label),
-        Some(None) => "through a deleted Entra connection".to_string(),
-        None => connection
-            .instance
-            .clone()
-            .unwrap_or_else(|| "cloud".to_string()),
-    };
-    let dependants = connections
-        .iter()
-        .filter(|held| held.auth == AuthKind::Entra && held.via == Some(id))
-        .count();
-    let disconnect_question = match dependants {
-        0 => "Disconnect? Its stored token is deleted.".to_string(),
-        1 => "Disconnect? Its stored token is deleted. 1 Azure DevOps connection signs in \
-              through it and stops working."
-            .to_string(),
-        many => format!(
-            "Disconnect? Its stored token is deleted. {many} Azure DevOps connections sign in \
-             through it and stop working."
-        ),
-    };
-    let key = format!("app-settings-connection-{id}-disconnect");
-    let rename_key = connection_rename_key(id);
-    let pending = app.workbench.settings.row_confirm.as_deref();
-    let actions = if pending == Some(rename_key.as_str()) {
-        let value = app.account_rename_input.read(cx).value().trim().to_string();
-        let reason = if value.is_empty() {
-            "Type a name first"
-        } else if value == label {
-            "The name is unchanged"
-        } else {
-            ""
-        };
-        vec![
-            text_field(
-                ElementId::Name(format!("{rename_key}-field").into()),
-                &app.account_rename_input,
-                Width::Fixed(px(200.)),
-                window,
-                cx,
-            )
-            .into_any_element(),
-            ghost_button(
-                ElementId::Name(format!("{rename_key}-cancel").into()),
-                None,
-                "Cancel",
-                cx.listener(|this, _, _, cx| this.keep_row(cx)),
-            )
-            .into_any_element(),
-            primary_button_if(
-                ElementId::Name(format!("{rename_key}-save").into()),
-                None,
-                "Save",
-                reason.is_empty(),
-                reason,
-                cx.listener(move |this, _, _, cx| this.save_connection_rename(id, cx)),
-            )
-            .into_any_element(),
-        ]
-    } else if pending == Some(key.as_str()) {
-        vec![inline_confirm(
-            &key,
-            &disconnect_question,
-            "Disconnect",
-            "Keep",
-            true,
-            cx.listener(move |this, _, _, cx| this.disconnect_connection(id, cx)),
-            cx.listener(|this, _, _, cx| this.keep_row(cx)),
-        )]
-    } else {
-        vec![
-            row_verb(
-                ElementId::Name(format!("app-settings-connection-{id}-check").into()),
-                "Test",
-                true,
-                "",
-                cx.listener(move |this, _, _, cx| this.check_connection(id, cx)),
-            ),
-            row_action(
-                ElementId::Name(format!("app-settings-connection-{id}-rename").into()),
-                RowAction::Rename,
-                cx.listener(move |this, _, window, cx| {
-                    this.start_connection_rename(id, label.clone(), window, cx)
-                }),
-            )
-            .tip("Rename")
-            .into_any_element(),
-            row_action(
-                ElementId::Name(format!("app-settings-connection-{id}-disconnect").into()),
-                RowAction::Delete,
-                cx.listener(move |this, _, _, cx| this.ask_row_delete(key.clone(), cx)),
-            )
-            .tip("Disconnect")
-            .into_any_element(),
-        ]
-    };
-    list_row_with(
-        ElementId::Name(format!("app-settings-connection-{id}").into()),
-        &connection.label,
-        &format!(
-            "{} \u{b7} {} \u{b7} {where_it_lives}",
-            connection.provider.label(),
-            connection.account
-        ),
-        if pinned {
-            vec![type_tag("Pinned")]
-        } else {
-            Vec::new()
-        },
-        actions,
-        if via == Some(None) {
-            Some(status_line(
-                Status::Error,
-                "Its Entra connection was deleted. Connect this one again.",
-            ))
-        } else {
-            status.map(|status| {
-                status_line(login_status_kind(status), &describe_status(status, now_ms))
-            })
-        },
-    )
 }
 
 /// One pinned certificate: its origin, issuer, expiry, fingerprint and how many connections live
@@ -6794,191 +6451,9 @@ fn app_form_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) 
     )
 }
 
-/// The connect flow, as a drill-in page of the Connections tab: pick a provider and a flow, then
-/// follow it. Back cancels the flow, which stored nothing if it did not finish.
-///
-/// A certificate the flow stopped on replaces the page until it is answered.
-fn connect_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
-    let Some(connect) = app.workbench.settings.connect.clone() else {
-        return div().into_any_element();
-    };
-    if app.workbench.settings.cert.is_some() {
-        return certificate_detail(app, cx);
-    }
-    let prefix = "app-settings-connect";
-    let view = cx.entity();
-    // Only the picker step holds a draft (`AppState::connect_values`), so only it can raise this.
-    let confirm = app.workbench.settings.detail.confirm_back.then(|| {
-        discard_confirm(
-            prefix,
-            cx.listener(|this, _, window, cx| this.cancel_connect(window, cx)),
-            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
-        )
-    });
-    let cancel = |id: &'static str, cx: &mut Context<AppState>| {
-        page_footer(vec![
-            ghost_button(
-                id,
-                Some(IconName::Close),
-                "Cancel",
-                cx.listener(|this, _, window, cx| this.cancel_connect(window, cx)),
-            )
-            .into_any_element(),
-        ])
-    };
-
-    let (crumb, body, footer): (&str, Vec<AnyElement>, AnyElement) = match &connect.step {
-        ConnectStep::Choosing { provider, auth } => (
-            "Connect",
-            vec![choosing_connector(
-                app, *provider, *auth, &connect, window, cx,
-            )],
-            connect_footer(
-                app,
-                provider.is_some()
-                    && auth.is_some()
-                    && (*auth != Some(AuthKind::Entra) || connect.via.is_some()),
-                cx,
-            ),
-        ),
-        ConnectStep::Starting | ConnectStep::Opening => (
-            "Connecting",
-            vec![
-                loading(
-                    "app-settings-connect-starting",
-                    Some(&format!(
-                        "Starting a {} connection\u{2026}",
-                        connect.provider.label()
-                    )),
-                )
-                .into_any_element(),
-            ],
-            cancel("app-settings-connect-cancel-starting", cx),
-        ),
-        ConnectStep::DeviceCode {
-            user_code,
-            verification_url,
-            expires_in,
-        } => (
-            "Enter this code",
-            vec![device_code(user_code, verification_url, *expires_in, cx)],
-            cancel("app-settings-connect-cancel-device", cx),
-        ),
-        ConnectStep::AwaitingCallback { port, url } => (
-            "Waiting for the browser",
-            vec![
-                note(
-                    &format!(
-                        "Finish the sign-in in your browser. Kubiq listens on port {port} for \
-                         the answer. Open the link if the browser did not open."
-                    ),
-                    theme::text_muted(),
-                ),
-                login_link_row(0, url.clone(), cx),
-                redirect_paste(
-                    app,
-                    "app-settings-connect-redirect",
-                    window,
-                    cx,
-                    AppState::submit_connect_redirect,
-                ),
-            ],
-            cancel("app-settings-connect-cancel-callback", cx),
-        ),
-        ConnectStep::Exchanging => (
-            "Connecting",
-            vec![
-                loading(
-                    "app-settings-connect-exchanging",
-                    Some("Finishing sign-in\u{2026}"),
-                )
-                .into_any_element(),
-            ],
-            cancel("app-settings-connect-cancel-exchanging", cx),
-        ),
-        ConnectStep::NeedSecret { prompt } => {
-            let typed = !app.connect_secret_input.read(cx).value().trim().is_empty();
-            (
-                "Paste a token",
-                vec![labelled(
-                    "Token",
-                    prompt,
-                    text_field(
-                        "app-settings-connect-secret",
-                        &app.connect_secret_input,
-                        Width::Fill,
-                        window,
-                        cx,
-                    )
-                    .into_any_element(),
-                )],
-                page_footer(vec![
-                    ghost_button(
-                        "app-settings-connect-cancel-secret",
-                        Some(IconName::Close),
-                        "Cancel",
-                        cx.listener(|this, _, window, cx| this.cancel_connect(window, cx)),
-                    )
-                    .into_any_element(),
-                    primary_button_if(
-                        "app-settings-connect-submit-secret",
-                        None,
-                        "Continue",
-                        typed,
-                        "Paste the token first.",
-                        cx.listener(|this, _, window, cx| this.submit_connect_secret(window, cx)),
-                    )
-                    .into_any_element(),
-                ]),
-            )
-        }
-        ConnectStep::AwaitingCertificate => (
-            "Waiting on a certificate",
-            vec![
-                loading(
-                    "app-settings-connect-cert",
-                    Some("Waiting on the server's certificate\u{2026}"),
-                )
-                .into_any_element(),
-            ],
-            cancel("app-settings-connect-cancel-cert", cx),
-        ),
-        ConnectStep::Failed { error } => (
-            "Not connected",
-            vec![status_line(Status::Error, &connect_error_note(error))],
-            page_footer(vec![
-                ghost_button(
-                    "app-settings-connect-close",
-                    None,
-                    "Close",
-                    cx.listener(|this, _, window, cx| this.cancel_connect(window, cx)),
-                )
-                .into_any_element(),
-                // Back to the picker with the fields as they were left.
-                primary_button(
-                    "app-settings-connect-retry",
-                    None,
-                    "Try again",
-                    cx.listener(|this, _, _, cx| this.retry_connect(cx)),
-                )
-                .into_any_element(),
-            ]),
-        ),
-    };
-
-    detail_page(
-        prefix,
-        &["Connectors", crumb],
-        move |_, window, cx| view.update(cx, |this, cx| this.connect_back(window, cx)),
-        detail_banners([confirm, connectors_banner(app, cx)]),
-        body,
-        footer,
-    )
-}
-
 /// The Connectors section's refusal banner: over the tabs, and over each of its drill-in pages, so
 /// a refusal that lands while one is open is seen there.
-fn connectors_banner(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
+pub(super) fn connectors_banner(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
     section_banner(
         app,
         "app-settings-connectors-banner",
@@ -6987,213 +6462,9 @@ fn connectors_banner(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyEl
     )
 }
 
-/// Step one: which provider, which application, which flow, and the name.
-///
-/// Where the identity lives is the application's fact: picking a registration sets the instance
-/// and the client id together. A typed base URL is still offered, because a pasted token needs no
-/// application and a self-hosted install must stay reachable without one.
-fn choosing_connector(
-    app: &AppState,
-    chosen: Option<ProviderId>,
-    auth: Option<AuthKind>,
-    connect: &ConnectState,
-    window: &Window,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let picked_app = connect.app;
-    let app_open = connect.app_open;
-    // Another connection signs in: no application and no instance to ask for.
-    let through_entra = auth == Some(AuthKind::Entra);
-    let typed = app.connect_instance_input.read(cx).value().to_string();
-    let registration = match picked_app {
-        ConnectApp::Registration(id) => app
-            .workbench
-            .settings
-            .host
-            .oauth_apps
-            .iter()
-            .find(|held| held.id == id),
-        _ => None,
-    };
-    let self_hosted = match picked_app {
-        ConnectApp::Bundled => false,
-        ConnectApp::Registration(_) => registration.is_some_and(|held| held.origin.is_some()),
-        ConnectApp::Instance => !typed.trim().is_empty(),
-    };
-    let application =
-        chosen.map(|provider| application_picker(app, provider, picked_app, app_open, cx));
-
-    let providers: Vec<AnyElement> = ProviderId::all()
-        .iter()
-        .copied()
-        .map(|provider| {
-            choice_pill(
-                ElementId::Name(format!("app-settings-connect-provider-{provider:?}").into()),
-                provider.label(),
-                chosen == Some(provider),
-                cx.listener(move |this, _, _, cx| this.pick_connect_provider(provider, cx)),
-            )
-            .into_any_element()
-        })
-        .collect();
-
-    let mut rows = vec![labelled(
-        "Provider",
-        "The service this identity is at. The token is kept in this machine's credential store.",
-        pill_row(providers).into_any_element(),
-    )];
-
-    if let Some(provider) = chosen {
-        if !through_entra {
-            rows.extend(application);
-        }
-
-        // A tenant is asked for whichever application signs in: it is not an install.
-        let tenanted = provider.instance_need() == InstanceNeed::Tenant;
-        if !through_entra
-            && (picked_app == ConnectApp::Instance || tenanted)
-            && provider.instance_need() != InstanceNeed::Never
-        {
-            let about = match provider.instance_need() {
-                InstanceNeed::Required => {
-                    "The base URL of the install. This provider has no \
-                                           hosted service."
-                }
-                InstanceNeed::Tenant => {
-                    "The tenant: a tenant id or a domain, or common. Empty is organizations."
-                }
-                _ if provider == ProviderId::AzureDevops => {
-                    "The URL of your organization, such as https://dev.azure.com/contoso, or of a \
-                     server collection. A pasted token needs it."
-                }
-                _ => "The base URL of a self-managed install. Empty is the provider's own cloud.",
-            };
-            rows.push(labelled(
-                "Instance",
-                about,
-                text_field(
-                    "app-settings-connect-instance",
-                    &app.connect_instance_input,
-                    Width::Fill,
-                    window,
-                    cx,
-                )
-                .into_any_element(),
-            ));
-        }
-
-        // Read off the provider table: a provider with no flow at this location offers none.
-        let flows = provider.flows(self_hosted);
-        let pills: Vec<AnyElement> = flows
-            .iter()
-            .copied()
-            .map(|kind| {
-                choice_pill(
-                    ElementId::Name(format!("app-settings-connect-auth-{kind:?}").into()),
-                    auth_label(kind),
-                    auth == Some(kind),
-                    cx.listener(move |this, _, _, cx| this.pick_connect_auth(kind, cx)),
-                )
-                .into_any_element()
-            })
-            .collect();
-        rows.push(labelled(
-            "How",
-            if flows.is_empty() {
-                "No flow works here. Check the instance URL."
-            } else {
-                "A pasted token needs no registered application. A browser flow does."
-            },
-            pill_row(pills).into_any_element(),
-        ));
-
-        if through_entra {
-            rows.push(entra_picker(app, connect.via, connect.via_open, cx));
-        }
-
-        if let Some(kind) = auth
-            && provider.needs_client_id(kind, self_hosted)
-            && picked_app == ConnectApp::Instance
-        {
-            if app.workbench.settings.host.oauth_apps.is_empty() {
-                rows.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap_2()
-                        .child(status_line(
-                            Status::Warning,
-                            "A browser flow on a self-managed install needs an application \
-                             registered there. Register one, or paste a token.",
-                        ))
-                        .child(ghost_button(
-                            "app-settings-connect-register",
-                            Some(IconName::Plus),
-                            "Add app registration",
-                            cx.listener(|this, _, window, cx| {
-                                this.open_app_registration(None, window, cx)
-                            }),
-                        ))
-                        .into_any_element(),
-                );
-            }
-            rows.push(labelled(
-                "Application id",
-                "The id of an application registered on that install. Its administrator has it.",
-                text_field(
-                    "app-settings-connect-client-id",
-                    &app.connect_client_id_input,
-                    Width::Fill,
-                    window,
-                    cx,
-                )
-                .into_any_element(),
-            ));
-        }
-    }
-
-    rows.push(labelled(
-        "Name",
-        "What to call this identity, such as \"work\" or \"personal\".",
-        text_field(
-            "app-settings-connect-name",
-            &app.login_account_input,
-            Width::Fill,
-            window,
-            cx,
-        )
-        .into_any_element(),
-    ));
-    form_group("Connection", rows)
-}
-
-/// Step one's footer: Cancel and Connect, which waits for a provider, a flow and a name.
-fn connect_footer(app: &AppState, picked: bool, cx: &mut Context<AppState>) -> AnyElement {
-    let named = !app.login_account_input.read(cx).value().trim().is_empty();
-    page_footer(vec![
-        ghost_button(
-            "app-settings-connect-cancel",
-            Some(IconName::Close),
-            "Cancel",
-            cx.listener(|this, _, window, cx| this.cancel_connect(window, cx)),
-        )
-        .into_any_element(),
-        primary_button_if(
-            "app-settings-connect-start",
-            None,
-            "Connect",
-            picked && named,
-            "Pick a provider and a flow, and name the connection.",
-            cx.listener(|this, _, _, cx| this.start_connect(cx)),
-        )
-        .into_any_element(),
-    ])
-}
-
 /// The certificate a connect flow stopped on, to read rather than click through. Every field is
 /// public. Back declines: the flow stays stopped.
-fn certificate_detail(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+pub(super) fn certificate_detail(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let Some(prompt) = app.workbench.settings.cert.clone() else {
         return div().into_any_element();
     };

@@ -30,6 +30,7 @@
 
 pub mod detail;
 pub mod form;
+mod linked;
 
 use std::rc::Rc;
 
@@ -470,6 +471,39 @@ fn toolbar(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> impl 
                     .action(new_mission),
             ]),
         );
+        // The entries that start from an item of a project provider. A project with none has none.
+        if !app.trackers().is_empty() {
+            use crate::state::items_dialogs::BrowseFor;
+            for (id, label, purpose) in [
+                (
+                    "board-mission-from-item",
+                    "New mission from an item\u{2026}",
+                    BrowseFor::Work(kubiq_proto::providers::Way::LocalSteps),
+                ),
+                (
+                    "board-items-to-agent",
+                    "Add items to an agent\u{2026}",
+                    BrowseFor::Context,
+                ),
+            ] {
+                let icon = if purpose == BrowseFor::Context {
+                    IconName::Bot
+                } else {
+                    IconName::Search
+                };
+                let press: ClickAction = Rc::new(
+                    cx.listener(move |this, _, window, cx| this.browse_items(purpose, window, cx)),
+                );
+                actions = actions.item(
+                    StripItem::element(
+                        id,
+                        170.,
+                        ghost_button(id, Some(icon.clone()), label, call(&press)),
+                    )
+                    .rows(vec![StripRow::new(label).icon(icon).action(press)]),
+                );
+            }
+        }
     }
     // The one primary action stays on the strip whatever its width.
     actions = actions.item(
@@ -1105,6 +1139,7 @@ fn task_card(
                 })
                 .child(title),
         )
+        .children(linked::line(app, task, view))
         .children(shape_line(app, task, view, window, cx))
         .children(bound_branch_line(app, task, view, window, cx));
 
@@ -1292,7 +1327,12 @@ fn shape_line(
     // What the sync layer did to this card, when it is worth saying. `Parked` above all: a task
     // whose remote lane is not in the binding's lane map sits where it landed, and without this
     // badge the only visible fact is that it did not move (`R9`).
-    let sync = crate::ui::tasksrc::sync_badge(app, task.id);
+    // A copy that differs says it on its own line, with the table that settles it.
+    let differs = app
+        .tasksrc
+        .link(task.id)
+        .is_some_and(|link| !link.drift.is_empty());
+    let sync = crate::ui::tasksrc::sync_badge(app, task.id).filter(|_| !differs);
     // Why the card will not move when it is dragged. `sync_badge` says nothing for a `Linked`
     // task, and a card that silently refuses to be picked up reads as a broken drag.
     let read_only = crate::ui::tasksrc::pull_only(app, task.id);

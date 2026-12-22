@@ -33,6 +33,11 @@ const TESTS_COMMAND: &str = "test explorer";
 /// The words the discovery command answers to.
 const DISCOVER_COMMAND: &str = "discover with an agent";
 
+/// The query that offers the browser of the work items.
+const ITEMS_COMMAND: &str = "browse work items";
+/// Its shorter spelling.
+const ITEMS_WORD: &str = "work items";
+
 /// The chord that opens the project picker, as the `Open project…` row prints it. Bound in
 /// `ui::project_menu::key_bindings`.
 const OPEN_HINT: &str = "\u{2318}E";
@@ -121,6 +126,8 @@ pub enum NavAction {
     OpenTests,
     /// Open the discovery start dialog for the project on screen.
     Discover,
+    /// Find a work item of the project providers.
+    BrowseItems,
 }
 
 /// The navigator, while it is up: what was typed, and which row the keyboard is on.
@@ -287,6 +294,18 @@ pub fn rows(
             dest: None,
             adrift: false,
             action: Some(NavAction::Discover),
+        });
+    }
+
+    // The browser of the work items, for `browse w` or `work items`.
+    if needle.len() >= 3 && (ITEMS_COMMAND.starts_with(&needle) || ITEMS_WORD.starts_with(&needle)) {
+        out.push(NavRow {
+            group: Group::Command,
+            label: "Browse work items\u{2026}".to_string(),
+            detail: "project providers".to_string(),
+            dest: None,
+            adrift: false,
+            action: Some(NavAction::BrowseItems),
         });
     }
 

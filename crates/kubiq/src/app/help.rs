@@ -306,6 +306,9 @@ impl AppState {
         {
             self.select_board(kubiq_proto::work::BoardId::DEFAULT, cx);
         }
+        if self.workbench.rail_mode == crate::state::RailMode::TASKS {
+            self.work_displayed(&kind, cx);
+        }
     }
 
     /// Note which panel the dock is displaying, so the context ladder has a rung 2 to read.

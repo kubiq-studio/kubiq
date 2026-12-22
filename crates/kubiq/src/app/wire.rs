@@ -632,6 +632,9 @@ impl AppState {
         let Some(message) = self.receive_repo(host, message, cx) else {
             return;
         };
+        let Some(message) = self.receive_providers(message, cx) else {
+            return;
+        };
         let Some(message) = self.receive_tasksrc(message, cx) else {
             return;
         };
@@ -3613,6 +3616,10 @@ impl AppState {
                 if let Some(connect) = &mut self.workbench.settings.connect
                     && connect.connect_id == connect_id
                 {
+                    if let ConnectStage::NeedSecret { prompt } = stage {
+                        self.answer_connect_secret(prompt, cx);
+                        return None;
+                    }
                     connect.step = match stage {
                         ConnectStage::Opening => ConnectStep::Opening,
                         ConnectStage::DeviceCode {
@@ -3627,8 +3634,9 @@ impl AppState {
                         ConnectStage::AwaitingCallback { port, url } => {
                             ConnectStep::AwaitingCallback { port, url }
                         }
-                        ConnectStage::Exchanging => ConnectStep::Exchanging,
-                        ConnectStage::NeedSecret { prompt } => ConnectStep::NeedSecret { prompt },
+                        ConnectStage::Exchanging | ConnectStage::NeedSecret { .. } => {
+                            ConnectStep::Exchanging
+                        }
                         ConnectStage::AwaitingCertificate => ConnectStep::AwaitingCertificate,
                     };
                     cx.notify();
@@ -3670,8 +3678,8 @@ impl AppState {
                 connect_id,
                 connection,
             } => {
-                // The record is written whether or not the modal is still up — a flow the user
-                // walked away from still finished — and only the modal is conditional.
+                // The record is written whether or not the page is still up — a flow the user
+                // walked away from still finished — and only the page is conditional.
                 let connections = &mut self.workbench.settings.host.connections;
                 let id = connection.connection.id;
                 connections.retain(|existing| existing.id != id);
@@ -3680,27 +3688,14 @@ impl AppState {
                     .settings
                     .connection_status
                     .insert(id, connection.status);
-                if self
-                    .workbench
-                    .settings
-                    .connect
-                    .as_ref()
-                    .is_some_and(|connect| connect.connect_id == connect_id)
-                {
-                    self.workbench.settings.connect = None;
-                    self.workbench.settings.cert = None;
-                }
+                self.apply_connect_captured(connect_id, id, cx);
                 cx.notify();
             }
             Message::ConnectFailed { connect_id, error } => {
-                if let Some(connect) = &mut self.workbench.settings.connect
-                    && connect.connect_id == connect_id
-                {
-                    // The fields are left alone: "Try again" is a retry, not a re-type.
-                    connect.step = ConnectStep::Failed { error };
-                    self.workbench.settings.cert = None;
-                    cx.notify();
-                }
+                self.apply_connect_failed(connect_id, error, cx)
+            }
+            Message::ConnectionReach { connection, reach } => {
+                self.apply_reach(connection, reach, cx)
             }
             Message::ConfirmCertificate {
                 connect_id,

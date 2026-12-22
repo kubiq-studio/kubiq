@@ -11,8 +11,6 @@
 //! These assert what falls out of the schema: which control each field gets, which fields Test is
 //! offered for, which write rows are lit, and which caveats are owed.
 
-use kubiq::ext::ids;
-use kubiq::ext::settings::project_sections;
 use kubiq::state::tasksrc::{ABILITIES, CAVEATS, TaskSrcState};
 use std::collections::BTreeMap;
 
@@ -273,40 +271,6 @@ fn only_the_states_worth_saying_get_a_badge() {
     // The sentence matters as much as the dot: a coloured badge with no explanation is a thing
     // somebody has to ask about.
     assert!(LinkState::Parked.note().contains("lane map"));
-}
-
-/// Changing provider keeps the answers that are about *this project* and drops the ones that were
-/// about the tracker.
-#[test]
-fn switching_provider_keeps_what_is_not_provider_shaped() {
-    let mut state = bound(trello());
-    state.providers.push(ado());
-    if let Some(draft) = state.draft.as_mut() {
-        draft.poll = 900;
-        draft.filter.set("labels", vec!["bug".into()]);
-    }
-
-    // What `pick_task_provider` does, restated without a window: the interval survives, the
-    // provider-keyed filter does not.
-    let poll = state.draft.as_ref().map(|draft| draft.poll);
-    assert_eq!(poll, Some(900));
-    let fresh = Binding::new(
-        "ado",
-        ConnectionId::generate(),
-        RemoteContainerId::new(String::new()),
-    );
-    assert!(fresh.filter.fields.is_empty());
-}
-
-/// The section is registered through the container, under a group the container declares.
-#[test]
-fn the_section_is_a_contribution_to_the_project_container() {
-    let spec = project_sections()
-        .iter()
-        .find(|spec| spec.id == ids::PROJECT_TASK_SYNC)
-        .expect("task sync is registered");
-    assert_eq!(spec.label, "Task sync");
-    assert_eq!(spec.group, ids::SETTINGS_PROJECT_CORE);
 }
 
 // ── The drift surfaces (`D188`) ──────────────────────────────────────
