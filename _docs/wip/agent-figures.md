@@ -60,7 +60,14 @@ The design is [the proposal](../inbox/agent-figures-proposal.md). These notes ho
   more than 6 GB in the engine.
 - `takumi` gives each shadow a blur of the whole page. A page of 40 cards with a shadow took 58 seconds to
   rasterise. `html_engine/raster.rs` cuts each blur to its shape, and the same page takes 0.9 seconds.
-- `resvg` cannot be stopped, so `raster.rs` also limits the area under filters, the open layers and the dots.
+- `resvg` cannot be stopped, so `raster.rs` also limits the area under filters, the open layers, the dots, the tiles
+  of a background that repeats, the painted area times the stops of its gradients, the pixels of an image at each
+  use, and the depth. It also counts what is in a tile, a mask and a clip. One tile of 9000 px took 21 seconds and
+  1.3 GB. Fifty masks inside each other are drawn, and 75 overflow the stack of a debug build.
+- **A check and a parser must read the same text.** The SVG check reads the tree of the real parser. The HTML check
+  has no parser, so it refuses what a browser and `takumi` read in two ways: `--!>` in a comment, and an end tag of
+  `<style>` or `<title>` with more than its name. It refuses `media` on a `<style>`, which `takumi` copies into the
+  style sheet. A test puts such pieces in random order and compares the check with `takumi`.
 - The host cannot see the interface. `kubiq-app` passes it one flag, and a headless build passes `false`. A
   `--serve` run of a build with an interface offers `html` for the windows that connect to it.
 

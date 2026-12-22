@@ -2275,6 +2275,7 @@ fn figure_formats_capture() {
         brief: None,
         model: None,
         dropped: 0,
+        saves: 0,
     };
     let figures = [
         (
@@ -2367,6 +2368,7 @@ table{width:100%;border-collapse:collapse;margin-top:16px} th,td{text-align:left
         brief: None,
         model: None,
         dropped: 0,
+        saves: 0,
     };
     let main = figure("The release", page);
     let refused = "<p onclick=\"go()\">Go</p>";
@@ -2496,6 +2498,7 @@ fn figures_capture() {
         brief: None,
         model: None,
         dropped: 0,
+        saves: 0,
     };
     let block = |figure: FigureRecord| {
         ConvUpdate::Figure(Box::new(FigureBlock {

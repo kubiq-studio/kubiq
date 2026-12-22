@@ -670,24 +670,28 @@ impl Conversation {
         })
     }
 
-    /// Replace the record of a figure the transcript already holds. `false` where it holds none.
+    /// Replace the record of a figure the transcript already holds. `false` where it holds none, or
+    /// where it holds a newer record.
     pub fn update_figure(&mut self, record: FigureRecord) -> bool {
         match self.figure_mut(&record.id) {
-            Some(held) => {
+            Some(held) if !record.is_older(&held.figure) => {
                 held.figure = record.into();
                 true
             }
-            None => false,
+            _ => false,
         }
     }
 
-    /// Place a figure, or replace the one with the same id where it already is.
+    /// Place a figure, or replace the one with the same id where it already is. A record that is
+    /// older than the one here changes nothing.
     ///
     /// The first one goes directly after the tool call that named it, and after the other figures
     /// of that call. With no such call in the transcript, it goes at the end.
     fn upsert_figure(&mut self, block: FigureBlock) {
         if let Some(held) = self.figure_mut(&block.figure.id) {
-            held.figure = block.figure.into();
+            if !block.figure.is_older(&held.figure) {
+                held.figure = block.figure.into();
+            }
             return;
         }
         let place = block

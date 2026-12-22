@@ -661,6 +661,11 @@ impl AppState {
             return;
         }
         let id = figure.id.clone();
+        if let Some((_, held)) = self.figures.shown.get(&id)
+            && figure.is_older(held)
+        {
+            return;
+        }
         self.refresh_figure_dialog(Home::Project(project), &figure);
         self.figures
             .shown

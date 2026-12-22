@@ -24,6 +24,7 @@ use crate::model::{
     Rect, Shape, StrokeStyle, Style, TextAlign, TextBox, VAlign,
 };
 use crate::model::{MAX_COORD, MAX_FONT_SIZE};
+use crate::xml;
 
 /// draw.io's default label size.
 const FONT_SIZE: f32 = 12.0;
@@ -49,7 +50,8 @@ pub enum DrawioError {
     NoSuchPage(usize),
     /// A compressed page that would not inflate.
     Undecodable,
-    /// The XML declares entities. A few bytes of them can expand to very much text.
+    /// The document type has declarations. Entities can be in them, and a few bytes of those can
+    /// expand to very much text.
     Entities,
     /// The elements are nested too deep. The XML reader recurses, so they would end the process.
     TooDeep,
@@ -63,7 +65,12 @@ impl std::fmt::Display for DrawioError {
             DrawioError::NotADiagram => write!(f, "this file holds no draw.io diagram"),
             DrawioError::NoSuchPage(n) => write!(f, "this diagram has no page {}", n + 1),
             DrawioError::Undecodable => write!(f, "this diagram's page could not be decompressed"),
-            DrawioError::Entities => write!(f, "this diagram declares XML entities"),
+            DrawioError::Entities => {
+                write!(
+                    f,
+                    "this diagram's document type has declarations, such as entities"
+                )
+            }
             DrawioError::TooDeep => write!(f, "this diagram nests its elements too deep"),
         }
     }
@@ -96,7 +103,7 @@ pub(crate) fn read_page(
     most: u64,
 ) -> Result<(Drawing, Vec<String>), DrawioError> {
     let file = mxfile_text(bytes)?;
-    let doc = xml(&file)?;
+    let doc = document(&file)?;
     let root = doc.root_element();
     let model = if root.has_tag_name("mxGraphModel") {
         if index != 0 {
@@ -131,7 +138,7 @@ pub(crate) fn read_page(
 /// The pages of a file, in order. A bare model is one unnamed page.
 pub fn pages(bytes: &[u8]) -> Result<Vec<Page>, DrawioError> {
     let file = mxfile_text(bytes)?;
-    let doc = xml(&file)?;
+    let doc = document(&file)?;
     let root = doc.root_element();
     if root.has_tag_name("mxGraphModel") {
         return Ok(vec![Page {
@@ -177,7 +184,7 @@ fn unpack(packed: &str, most: u64) -> Option<String> {
 fn mxfile_text(bytes: &[u8]) -> Result<String, DrawioError> {
     let text = std::str::from_utf8(bytes).map_err(|_| DrawioError::NotUtf8)?;
     let text = text.trim_start_matches('\u{feff}');
-    let doc = xml(text)?;
+    let doc = document(text)?;
     let root = doc.root_element();
     if root.has_tag_name("svg") {
         return root
@@ -188,12 +195,12 @@ fn mxfile_text(bytes: &[u8]) -> Result<String, DrawioError> {
     Ok(text.to_string())
 }
 
-fn xml(text: &str) -> Result<roxmltree::Document<'_>, DrawioError> {
-    if text.contains("<!ENTITY") {
-        return Err(DrawioError::Entities);
-    }
-    if nesting(text) > MAX_NESTING {
-        return Err(DrawioError::TooDeep);
+fn document(text: &str) -> Result<roxmltree::Document<'_>, DrawioError> {
+    match xml::depth(text) {
+        Ok(depth) if depth > MAX_NESTING => return Err(DrawioError::TooDeep),
+        Ok(_) => {}
+        Err(xml::Unclear::Declarations) => return Err(DrawioError::Entities),
+        Err(unclear) => return Err(DrawioError::Xml(unclear.to_string())),
     }
     let options = roxmltree::ParsingOptions {
         allow_dtd: true,
@@ -201,47 +208,6 @@ fn xml(text: &str) -> Result<roxmltree::Document<'_>, DrawioError> {
     };
     roxmltree::Document::parse_with_options(text, options)
         .map_err(|why| DrawioError::Xml(why.to_string()))
-}
-
-/// The deepest nesting of the elements in `text`.
-fn nesting(text: &str) -> usize {
-    let (mut depth, mut most) = (0usize, 0);
-    let mut rest = text;
-    while let Some(at) = rest.find('<') {
-        rest = &rest[at..];
-        // A tag in one of these is text.
-        let skipped = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")]
-            .into_iter()
-            .find(|(open, _)| rest.starts_with(open));
-        if let Some((open, close)) = skipped {
-            let Some(end) = rest[open.len()..].find(close) else {
-                break;
-            };
-            rest = &rest[open.len() + end + close.len()..];
-            continue;
-        }
-        let mut quote = None;
-        let end = rest.bytes().position(|byte| {
-            match quote {
-                Some(open) if byte == open => quote = None,
-                None if matches!(byte, b'"' | b'\'') => quote = Some(byte),
-                _ => {}
-            }
-            byte == b'>' && quote.is_none()
-        });
-        let Some(end) = end else {
-            break;
-        };
-        let tag = &rest[..end];
-        if tag.starts_with("</") {
-            depth = depth.saturating_sub(1);
-        } else if !tag.starts_with("<!") && !tag.ends_with('/') {
-            depth += 1;
-            most = most.max(depth);
-        }
-        rest = &rest[end + 1..];
-    }
-    most
 }
 
 // ------------------------------------------------------------------------------------------- //
@@ -469,7 +435,7 @@ impl Graph {
 }
 
 fn convert_model(text: &str) -> Result<(Drawing, Vec<String>), DrawioError> {
-    let doc = xml(text)?;
+    let doc = document(text)?;
     let model = doc
         .descendants()
         .find(|n| n.has_tag_name("mxGraphModel"))

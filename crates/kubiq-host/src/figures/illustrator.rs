@@ -264,6 +264,8 @@ impl Figures {
         let queued = on.and_then(|()| self.queue(&files, asker, project, &mut stored));
         if let Err(reason) = queued {
             stored.figure.state = FigureState::Failed { reason };
+            // It is not on disk, and it is newer than what is.
+            stored.figure.saves += 1;
         }
         self.say_changed(asker, &stored);
     }
@@ -284,7 +286,7 @@ impl Figures {
             stored.figure.state = FigureState::Failed {
                 reason: LEFT_BEHIND.to_string(),
             };
-            if let Err(error) = self.save(files, &stored) {
+            if let Err(error) = self.save(files, &mut stored) {
                 tracing::warn!(figure = %id, "a figure left in Drawing was not saved: {error}");
             }
         }
@@ -448,7 +450,7 @@ impl Figures {
             return;
         }
         stored.figure.model = Some(model);
-        if self.save(&files, &stored).is_ok() {
+        if self.save(&files, &mut stored).is_ok() {
             self.say_changed(asker, &stored);
         }
     }
@@ -571,7 +573,7 @@ impl Figures {
             Ok(drawn) => stored.show(drawn),
             Err(reason) => stored.figure.state = FigureState::Failed { reason },
         }
-        if let Err(error) = self.save(files, &stored) {
+        if let Err(error) = self.save(files, &mut stored) {
             tracing::warn!(figure = %ending.figure, "a figure was not saved: {error}");
             stored.figure.state = FigureState::Failed {
                 reason: format!("Kubiq could not write the figure: {error}"),

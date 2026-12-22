@@ -6,12 +6,12 @@
 //! Nothing that can fetch, execute or expand may reach it, so what a picture is *allowed* to be is
 //! decided here and nowhere else.
 //!
-//! **It is an allow-list scanner, not a search for forbidden strings.** A deny-list over raw text
-//! loses to every trick the format has: a `<script>` hidden past a comment that the scanner read as
-//! prose, an attribute quoted the other way, a name written in entities. So the markup is walked —
-//! comments and CDATA skipped as opaque regions, every element name, attribute name and attribute
-//! value read in turn — and anything not named on a list ends the parse. The lists are short on
-//! purpose: shapes, paint and a local paint server, and no way to name anything outside the string.
+//! **It checks the tree of the XML parser that the rasteriser uses, against an allow-list.** A
+//! reader of our own can disagree with that parser about where a comment ends, and then it reads a
+//! `<script>` as prose. So `roxmltree` reads the markup, through `usvg`, and every node, name and
+//! value in its tree is on a list or ends the check. The lists are short on purpose: shapes, paint
+//! and a local paint server, and no way to name anything outside the string. Before that,
+//! [`kubiq_draw::xml::depth`] bounds the nesting, because the parser recurses.
 //!
 //! **Nothing here draws.** The result is bytes and a size; `crate::ui::a2ui` is what puts them on a
 //! screen.
@@ -20,16 +20,18 @@ mod cost;
 
 use std::collections::HashSet;
 
+use usvg::roxmltree::{Document, Error, Node};
+
 /// The largest markup this will look at, before it looks at it.
 ///
-/// A cap on the input is the only bound that holds whatever the scan turns out to cost, which is
+/// A cap on the input is the only bound that holds whatever the check turns out to cost, which is
 /// why it is checked before the first byte is read. An icon or a small illustration — which is what
 /// this route is for — is orders of magnitude under it.
 pub const MAX_BYTES: usize = 64 * 1024;
 
 /// The most elements one picture may contain.
 ///
-/// This is a cost cap on the scan itself rather than a judgement about the drawing: markup that is
+/// This is a cost cap on the check itself rather than a judgement about the drawing: markup that is
 /// small enough to pass [`MAX_BYTES`] can still be hundreds of thousands of empty tags.
 pub const MAX_ELEMENTS: usize = 2000;
 
@@ -121,17 +123,11 @@ const ALLOWED_ATTRS: &[&str] = &[
 /// it is read whole: `none`, or one `url(#name)`.
 const MARKER_REFS: &[&str] = &["marker", "marker-start", "marker-mid", "marker-end"];
 
-/// The three prologue constructs that are refused wherever they appear.
-///
-/// A document type declaration is how an entity gets defined, an entity is how a fetch or a
-/// billion-laughs expansion gets written, and a stylesheet instruction is how a fetch gets written
-/// without an entity. None of them has a legitimate use in a picture an agent drew, and all three
-/// are cheap to find before any structure is assumed.
-const BANNED_PROLOGUE: &[&str] = &["<!doctype", "<!entity", "<?xml-stylesheet"];
+const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 
 /// Markup that passed, and the size its own `viewBox` declares.
 ///
-/// The markup is kept private because it is only safe in the shape the scan left it in; [`bytes`]
+/// The markup is kept private because it is only safe in the shape the check left it in; [`bytes`]
 /// is the one way out.
 ///
 /// [`bytes`]: Sanitized::bytes
@@ -159,9 +155,11 @@ impl Sanitized {
 }
 
 /// What the walk learned that only the whole document can answer.
-struct Scan {
+#[derive(Default)]
+struct Walk<'a> {
+    cost: cost::Cost<'a>,
     /// Every `id` the markup defines, so a `url(#name)` can be checked against it.
-    ids: HashSet<String>,
+    ids: HashSet<&'a str>,
     /// Every local reference, with the attribute that made it, checked once the walk has finished
     /// because an id may be defined after the element that points at it.
     refs: Vec<(String, String)>,
@@ -180,27 +178,30 @@ pub fn sanitize(markup: &str) -> Result<Sanitized, String> {
             markup.len()
         ));
     }
-
-    let lowered = markup.to_ascii_lowercase();
-    for banned in BANNED_PROLOGUE {
-        if lowered.contains(banned) {
-            return Err(format!(
-                "the markup contains `{banned}`, which can name something outside itself"
-            ));
+    let depth =
+        kubiq_draw::xml::depth(markup).map_err(|unclear| format!("the markup: {unclear}"))?;
+    if depth > cost::DEPTH_MAX {
+        return Err(format!(
+            "the elements are nested more than {} deep",
+            cost::DEPTH_MAX
+        ));
+    }
+    // The default options refuse a document type, and an entity needs one.
+    let document = Document::parse(markup).map_err(|error| match error {
+        Error::DtdDetected => {
+            "the markup has a `<!DOCTYPE>`, which can name something outside itself".into()
         }
-    }
-    if lowered.contains("data:") {
-        return Err(
-            "the markup contains `data:`, which carries a payload for a second decoder".to_string(),
-        );
-    }
+        Error::NoRootNode => "the markup has no root `<svg>` element".into(),
+        error => format!("the markup is not XML: {error}"),
+    })?;
 
-    let scan = walk(markup)?;
-    if scan.elements == 0 {
-        return Err("the markup has no root `<svg>` element".to_string());
+    let mut walk = Walk::default();
+    for node in document.root().children() {
+        walk.node(node)?;
     }
-    for (attr, id) in &scan.refs {
-        if !scan.ids.contains(id) {
+    walk.cost.finish()?;
+    for (attr, id) in &walk.refs {
+        if !walk.ids.contains(id.as_str()) {
             return Err(format!(
                 "`{attr}` refers to `url(#{id})`, but no element here carries `id=\"{id}\"`"
             ));
@@ -208,79 +209,44 @@ pub fn sanitize(markup: &str) -> Result<Sanitized, String> {
     }
 
     // The helper lives in a Mermaid-named module because that is where the need for it first came
-    // up; it reads a root `viewBox` and knows nothing about diagrams. A third caller is what would
-    // earn moving it somewhere neutral.
-    let (width, height) = crate::state::diagrams::view_box(markup)
+    // up; it reads a `viewBox` and knows nothing about diagrams. A third caller is what would earn
+    // moving it somewhere neutral.
+    let root = document.root_element();
+    let (width, height) = root
+        .attribute("viewBox")
+        .and_then(crate::state::diagrams::view_box_size)
         .ok_or_else(|| "the root `<svg>` declares no usable size in its `viewBox`".to_string())?;
 
     Ok(Sanitized {
-        markup: markup.to_string(),
+        // Without what stands around the root, so that its tag is the first text of the markup.
+        markup: markup[root.range()].to_string(),
         width,
         height,
     })
 }
 
-/// Walk the markup once, refusing at the first thing that is not on a list.
-///
-/// The walk is deliberately dumber than an XML parser: it does not build a tree and does not
-/// resolve namespaces. It only needs to see every name and every value that the rasteriser will
-/// later see, and a parser that understood more would have more ways to disagree with the one
-/// downstream. It does ask that the tags nest, because [`cost`] counts what an element inherits.
-fn walk(markup: &str) -> Result<Scan, String> {
-    let bytes = markup.as_bytes();
-    let mut cost = cost::Cost::default();
-    let mut attrs = Vec::new();
-    let mut scan = Scan {
-        ids: HashSet::new(),
-        refs: Vec::new(),
-        elements: 0,
-    };
-    let mut i = 0usize;
-
-    while i < bytes.len() {
-        if bytes[i] != b'<' {
-            i += 1;
-            continue;
-        }
-        let rest = &markup[i..];
-
-        // Opaque regions. Their contents are never elements, whatever they look like.
-        if let Some(close) =
-            opaque(rest, "<!--", "-->").or_else(|| opaque(rest, "<![CDATA[", "]]>"))
-        {
-            i += close?;
-            continue;
-        }
-        // A closing tag, a declaration or a processing instruction. The dangerous spellings of the
-        // last two were refused before the walk started.
-        if rest.starts_with("</") || rest.starts_with("<!") || rest.starts_with("<?") {
-            let end = rest.find('>').ok_or_else(unclosed_tag)?;
-            i += end + 1;
-            if let Some(name) = rest[..end].strip_prefix("</") {
-                cost.close(name.trim_end(), i)?;
-            }
-            continue;
-        }
-
-        let name_start = i + 1;
-        let mut j = name_start;
-        while j < bytes.len() && is_name_byte(bytes[j]) {
-            j += 1;
-        }
-        if j == name_start {
-            // A bare `<` in text. Nothing opens here.
-            i += 1;
-            continue;
-        }
-        let name = &markup[name_start..j];
-
-        scan.elements += 1;
-        if scan.elements > MAX_ELEMENTS {
+impl<'a> Walk<'a> {
+    /// Check one node and the nodes in it, refusing at the first thing that is not on a list. The
+    /// depth was bounded before the parse.
+    fn node(&mut self, node: Node<'a, '_>) -> Result<(), String> {
+        if let Some(instruction) = node.pi() {
+            // `<?xml-stylesheet?>` loads a file.
             return Err(format!(
-                "the markup has more than {MAX_ELEMENTS} elements, more than this will scan"
+                "the markup has `<?{}`, an instruction that a drawn picture may not contain",
+                instruction.target
             ));
         }
-        if scan.elements == 1 && name != "svg" {
+        if !node.is_element() {
+            return Ok(());
+        }
+        let name = node.tag_name().name();
+        self.elements += 1;
+        if self.elements > MAX_ELEMENTS {
+            return Err(format!(
+                "the markup has more than {MAX_ELEMENTS} elements, more than this will read"
+            ));
+        }
+        if self.elements == 1 && name != "svg" {
             return Err(format!(
                 "the markup opens with `<{name}>` rather than a root `<svg>`"
             ));
@@ -290,120 +256,66 @@ fn walk(markup: &str) -> Result<Scan, String> {
                 "`<{name}>` is not an element a drawn picture may contain"
             ));
         }
-
-        attrs.clear();
-        let from = i;
-        i = attributes(markup, bytes, j, name, &mut scan, &mut attrs)?;
-        cost.open(name, &attrs, from)?;
-        if markup[..i].ends_with("/>") {
-            cost.close(name, i)?;
+        if let Some(prefix) = node.namespaces().find_map(|it| it.name()) {
+            return Err(format!(
+                "`xmlns:{prefix}=` on `<{name}>` is not an attribute a drawn picture may carry"
+            ));
         }
+        if node
+            .tag_name()
+            .namespace()
+            .is_some_and(|it| it != SVG_NAMESPACE)
+        {
+            return Err(format!("`<{name}>` is in a namespace that is not SVG"));
+        }
+
+        let mut attrs = Vec::new();
+        for attribute in node.attributes() {
+            let (attr, value) = (attribute.name(), attribute.value());
+            // One with a namespace is `xml:space` or the like.
+            if attribute.namespace().is_some() || !ALLOWED_ATTRS.contains(&attr) {
+                return Err(format!(
+                    "`{attr}=` on `<{name}>` is not an attribute a drawn picture may carry"
+                ));
+            }
+            self.attribute(attr, value)?;
+            attrs.push((attr, value));
+        }
+        let range = node.range();
+        self.cost.open(name, &attrs, range.start)?;
+        for child in node.children() {
+            self.node(child)?;
+        }
+        self.cost.close(range.end);
+        Ok(())
     }
 
-    cost.finish()?;
-    Ok(scan)
-}
-
-/// How far past `rest`'s start an opaque region ends, when `rest` opens one.
-///
-/// The outer `Option` says whether the region started at all; the inner `Result` is the refusal for
-/// one that never ends, because markup that runs off the end of an unclosed comment is markup whose
-/// remainder was never scanned.
-fn opaque(rest: &str, open: &str, close: &str) -> Option<Result<usize, String>> {
-    rest.starts_with(open).then(|| {
-        rest.find(close)
-            .map(|at| at + close.len())
-            .ok_or_else(|| format!("the markup opens `{open}` and never closes it"))
-    })
-}
-
-/// Read one element's attributes into `found`, returning where the tag ended.
-fn attributes<'a>(
-    markup: &'a str,
-    bytes: &[u8],
-    from: usize,
-    element: &str,
-    scan: &mut Scan,
-    found: &mut Vec<(&'a str, &'a str)>,
-) -> Result<usize, String> {
-    let mut i = from;
-    loop {
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if i >= bytes.len() {
-            return Err(unclosed_tag());
-        }
-        if bytes[i] == b'>' {
-            return Ok(i + 1);
-        }
-        if bytes[i] == b'/' || bytes[i] == b'=' {
-            // A self-closing slash, or a stray `=` with no name in front of it.
-            i += 1;
-            continue;
-        }
-
-        let name_start = i;
-        while i < bytes.len()
-            && !matches!(bytes[i], b'=' | b'>' | b'/')
-            && !bytes[i].is_ascii_whitespace()
-        {
-            i += 1;
-        }
-        let attr = &markup[name_start..i];
-
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        let mut value = "";
-        if i < bytes.len() && bytes[i] == b'=' {
-            i += 1;
-            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-                i += 1;
-            }
-            if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
-                let quote = bytes[i];
-                i += 1;
-                let value_start = i;
-                while i < bytes.len() && bytes[i] != quote {
-                    i += 1;
-                }
-                if i >= bytes.len() {
-                    return Err(format!("`{attr}` opens a quoted value that never closes"));
-                }
-                value = &markup[value_start..i];
-                i += 1;
-            } else {
-                let value_start = i;
-                while i < bytes.len() && bytes[i] != b'>' && !bytes[i].is_ascii_whitespace() {
-                    i += 1;
-                }
-                value = &markup[value_start..i];
-            }
-        }
-
-        let permitted = ALLOWED_ATTRS.contains(&attr) || (attr == "xmlns" && element == "svg");
-        if !permitted {
+    /// Check one value, as the parser decoded it.
+    fn attribute(&mut self, attr: &str, value: &'a str) -> Result<(), String> {
+        if value.to_ascii_lowercase().contains("data:") {
             return Err(format!(
-                "`{attr}=` on `<{element}>` is not an attribute a drawn picture may carry"
+                "`{attr}` has `data:`, which carries a payload for a second decoder"
             ));
         }
         if attr == "id" {
-            scan.ids.insert(value.to_string());
+            // The rasteriser takes the last of two, and it reads a reference up to a space or a
+            // bracket. Then the pattern that it draws is not the one that was counted.
+            let unclear = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | ')');
+            if value.is_empty() || value.contains(unclear) {
+                return Err(format!(
+                    "`id` has `{value}`, and a name has no space, no quote and no bracket"
+                ));
+            }
+            if !self.ids.insert(value) {
+                return Err(format!("two elements carry `id=\"{value}\"`"));
+            }
         }
         if MARKER_REFS.contains(&attr) && !is_marker_ref(value) {
             return Err(format!(
                 "`{attr}` has `{value}`, which is neither `none` nor one `url(#name)` in this markup"
             ));
         }
-        // The rasteriser decodes `&#117;rl(#p)`, and the scan would not see the reference in it.
-        if value.contains('&') && !matches!(attr, "font-family" | "class") {
-            return Err(format!(
-                "`{attr}` has an `&`, which can hide what the value is"
-            ));
-        }
-        references(attr, value, scan)?;
-        found.push((attr, value));
+        references(attr, value, &mut self.refs)
     }
 }
 
@@ -421,7 +333,7 @@ fn is_marker_ref(value: &str) -> bool {
 ///
 /// `url(#name)` is the legitimate case and the only one: a gradient, a clip path or a mask defined
 /// in the same string. Every other `url(...)` is a fetch, whatever it is spelled as.
-fn references(attr: &str, value: &str, scan: &mut Scan) -> Result<(), String> {
+fn references(attr: &str, value: &str, refs: &mut Vec<(String, String)>) -> Result<(), String> {
     let mut at = 0usize;
     while let Some(found) = value[at..].find("url(") {
         let open = at + found + "url(".len();
@@ -435,20 +347,15 @@ fn references(attr: &str, value: &str, scan: &mut Scan) -> Result<(), String> {
         let id = inner.strip_prefix('#').ok_or_else(|| {
             format!("`{attr}` has `url({inner})`, which names something outside this markup")
         })?;
-        scan.refs.push((attr.to_string(), id.to_string()));
+        refs.push((attr.to_string(), id.to_string()));
         at = open + close + 1;
     }
     Ok(())
 }
 
-/// Bytes that may appear in an element or attribute name.
+/// Bytes that may appear in the name of a marker.
 fn is_name_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':' | b'.')
-}
-
-/// The refusal for a tag that runs off the end of the markup.
-fn unclosed_tag() -> String {
-    "the markup opens a tag it never closes".to_string()
 }
 
 #[cfg(test)]
@@ -475,12 +382,12 @@ mod tests {
             (
                 "doctype",
                 r#"<!DOCTYPE svg><svg viewBox="0 0 1 1"/>"#,
-                "<!doctype",
+                "<!DOCTYPE>",
             ),
             (
                 "entity",
                 r#"<svg viewBox="0 0 1 1"><!ENTITY x "y"/></svg>"#,
-                "<!entity",
+                "not XML",
             ),
             (
                 "stylesheet",
@@ -532,7 +439,7 @@ mod tests {
             (
                 "xlink href",
                 r##"<svg viewBox="0 0 1 1"><circle xlink:href="#x"/></svg>"##,
-                "xlink:href",
+                "xlink",
             ),
             (
                 "xlink namespace",
@@ -549,7 +456,28 @@ mod tests {
                 r#"<svg viewBox="0 0 1 1"><rect fill="data:image/png;base64,AA"/></svg>"#,
                 "data:",
             ),
-            ("no root", "just some prose", "no root `<svg>`"),
+            ("no root", "just some prose", "not XML"),
+            ("nothing", "<!-- a note -->", "no root `<svg>`"),
+            (
+                "foreign namespace",
+                r#"<svg xmlns="http://www.w3.org/1999/xhtml" viewBox="0 0 1 1"/>"#,
+                "not SVG",
+            ),
+            (
+                "xml attribute",
+                r#"<svg viewBox="0 0 1 1"><g xml:space="preserve"/></svg>"#,
+                "`space=`",
+            ),
+            (
+                "two of one id",
+                r#"<svg viewBox="0 0 1 1"><g id="a"/><g id="a"/></svg>"#,
+                "two elements",
+            ),
+            (
+                "an id with a bracket",
+                r#"<svg viewBox="0 0 1 1"><g id="p )"/></svg>"#,
+                "no bracket",
+            ),
             (
                 "no size",
                 r#"<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>"#,
@@ -602,6 +530,7 @@ mod tests {
             "url(file:///etc/passwd)",
             "url(data:image/svg+xml,AA)",
             "&#117;rl(http://x/m.svg)",
+            "&#x75;rl(&#35;missing)",
             "URL(http://x/m.svg)",
             "url(#tip) url(http://x)",
             "url(#missing)",
@@ -639,9 +568,59 @@ mod tests {
         assert!(error.contains("<script>"), "{error}");
     }
 
+    /// Each of these has a comment or an instruction that a reader of our own ended at another
+    /// place, so the rest was prose for it and markup for the rasteriser.
+    #[test]
+    fn the_check_and_the_rasteriser_read_the_same_markup() {
+        let hidden = [
+            r#"<image width="9" height="9" href="/etc/hostname"/>"#,
+            r#"<pattern id="p" patternUnits="userSpaceOnUse" width="400000" height="400000"><rect width="9" height="9"/></pattern><rect width="9" height="9" fill="url(#p)"/>"#,
+            "<script>1</script><style>rect{fill:red}</style>",
+        ];
+        let around = [
+            ("<?a > <!-- ?>", "<!-- -->"),
+            ("<?a ?>", ""),
+            ("<!a > <!-- >", "<!-- -->"),
+            ("<!--> -->", "<!-- -->"),
+            ("<!-- --!>", "<!-- -->"),
+            ("<!-- <!-- -->", "<!-- -->"),
+            ("<![CDATA[ <!-- ]]>", "<!-- -->"),
+            ("<![cdata[ > <!-- ]]>", "<!-- -->"),
+            ("<g id=\"a\" id='\"'/>", "<g class='\"'/>"),
+            ("<g id='>'/><!-- ' -->", ""),
+            ("<G/>", ""),
+            ("<x:g/>", ""),
+            ("<g class=a>", "</g>"),
+            ("<g class='", "'/>"),
+            ("\0", ""),
+            ("</svg><svg>", ""),
+        ];
+        for body in hidden {
+            for (before, after) in around {
+                let markup = format!(
+                    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{before}{body}{after}</svg>"#
+                );
+                assert!(sanitize(&markup).is_err(), "{markup}");
+            }
+        }
+        let prologue = |text: &str| sanitize(&format!("{text}{CLEAN}"));
+        assert!(prologue("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- a note -->").is_ok());
+        for bad in [
+            "<?xml version=\"1.0\"?><?a ?>",
+            " <?xml version=\"1.0\"?>",
+            "<!doctype svg>",
+        ] {
+            assert!(prologue(bad).is_err(), "{bad}");
+        }
+        // What stands before the root says nothing about the picture.
+        let other = prologue("<!--<svg viewBox=\"0 0 9000 9000\">-->").unwrap();
+        assert_eq!((other.width, other.height), (24.0, 16.0));
+        assert!(other.bytes("#000000").starts_with(b"<svg"));
+    }
+
     #[test]
     fn an_unclosed_comment_swallows_the_rest_and_is_refused() {
         let error = sanitize(r#"<svg viewBox="0 0 4 4"><!-- never ends"#).expect_err("unclosed");
-        assert!(error.contains("<!--"), "{error}");
+        assert!(error.contains("no end"), "{error}");
     }
 }

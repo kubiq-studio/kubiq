@@ -13,6 +13,7 @@
 //!   `.drawio.svg` — straight onto the model.
 //! - [`bounded`] reads either format from an untrusted source, with limits and with errors that
 //!   name the place. [`svg`] writes a drawing as SVG text.
+//! - [`xml`] measures how deep an XML text nests, before a parser that recurses reads it.
 //!
 //! **Nothing here fails on one odd element.** An unknown Excalidraw type is skipped; an unknown
 //! draw.io shape becomes a [`model::Geometry::Placeholder`] carrying its label. A whole-file error
@@ -24,6 +25,7 @@ pub mod drawio;
 pub mod excalidraw;
 pub mod model;
 pub mod svg;
+pub mod xml;
 
 mod codec;
 

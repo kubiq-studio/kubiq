@@ -150,7 +150,7 @@ fn add(fonts: &mut Fonts, id: fontdb::ID, generic: Option<GenericFamily>) -> boo
 fn with_fallbacks(wanted: BTreeSet<char>) -> Fonts {
     let db = fonts::database();
     let mut missing: BTreeSet<char> = wanted;
-    let mut cover = |id: fontdb::ID| {
+    let cover = |id: fontdb::ID, missing: &mut BTreeSet<char>| {
         db.with_face_data(id, |data, index| {
             let Ok(face) = ttf_parser::Face::parse(data, index) else {
                 return false;
@@ -165,19 +165,23 @@ fn with_fallbacks(wanted: BTreeSet<char>) -> Fonts {
         })
         .unwrap_or(false)
     };
-    BASIC.faces.iter().for_each(|id| {
-        cover(*id);
-    });
+    for id in &BASIC.faces {
+        // To open a face is slow, and a system can have thousands.
+        if missing.is_empty() {
+            break;
+        }
+        cover(*id, &mut missing);
+    }
     let mut fonts = BASIC.fonts.clone();
     let mut added = 0;
     for face in db.faces() {
-        if added == FALLBACKS_MAX {
+        if added == FALLBACKS_MAX || missing.is_empty() {
             break;
         }
         if face.weight == fontdb::Weight::NORMAL
             && face.style == fontdb::Style::Normal
             && !BASIC.faces.contains(&face.id)
-            && cover(face.id)
+            && cover(face.id, &mut missing)
             && add(&mut fonts, face.id, None)
         {
             added += 1;

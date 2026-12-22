@@ -105,8 +105,26 @@ fn a_disguise_does_not_help() {
         "<img/src=https://a.b/c>",
         "<p title='>' onclick=x>",
         "<style>a{color:red}/*</style><img src=https://a.b/c>",
+        "<!-- --!><p title=\"--><button>x</button>\">",
+        // A browser ends the end tag at the last `>`, and an engine at the first.
+        "<style></style a=\"><p title=\"><script>1</script>\">",
+        "<title></title a='><p title='><img src=https://a.b/c>'>",
+        "<!--><script>1</script>-->",
+        "<!---><script>1</script>-->",
+        "<![CDATA[><script>1</script>]]>",
+        "<?a ><script>1</script>?>",
+        "<p title=\"a\"title='><script>1</script>'><script>",
+        "<x:script>1</x:script>",
+        "<p>\0</p>",
+        "<style media=\"all{} a{grid-template-columns:repeat(9999999,1px)} @media all\">b{}</style>",
+        // The parser reads `&#44;` as a comma, so the image is another one.
     ] {
         error(page);
+    }
+    let small = png(3, 3);
+    let (_, small) = small.split_once(',').unwrap();
+    for kind in ["image/png;a&#44;%89PNG", "image/png;a=b", "image/svg+xml"] {
+        error(&format!("<img src=\"data:{kind};base64,{small}\">"));
     }
 }
 

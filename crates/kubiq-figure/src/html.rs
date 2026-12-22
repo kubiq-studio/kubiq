@@ -9,7 +9,8 @@
 //! nothing can catch it. A page of 100 bytes can ask for ten million grid tracks, so each number
 //! that sets a count or a length has a limit here.
 //!
-//! The scan reads tags as the HTML tokenizer does. What it does not know, it refuses.
+//! The scan reads tags as the HTML tokenizer does. What it does not know, it refuses. It refuses
+//! also what a browser and an engine can read in two ways, such as a comment with `--!>`.
 
 use std::collections::HashMap;
 
@@ -208,12 +209,14 @@ pub fn check(source: &str) -> Result<(), String> {
         if let Some(comment) = rest.strip_prefix("<!--") {
             rest = match (comment.strip_prefix('>'), comment.strip_prefix("->")) {
                 (Some(after), _) | (_, Some(after)) => after,
-                // A browser ends it at both.
-                _ => ["-->", "--!>"]
-                    .iter()
-                    .filter_map(|end| Some(&comment[comment.find(end)? + end.len()..]))
-                    .max_by_key(|after| after.len())
-                    .unwrap_or_default(),
+                _ => {
+                    let (text, after) = comment.split_once("-->").unwrap_or((comment, ""));
+                    // A browser ends the comment here, and an engine can read on.
+                    if text.contains("--!>") {
+                        return Err("source: end a comment with `-->` and not with `--!>`".into());
+                    }
+                    after
+                }
             };
         } else if rest.starts_with("<!") || rest.starts_with("<?") {
             rest = rest.split_once('>').map_or("", |(_, after)| after);
@@ -261,7 +264,7 @@ impl Page {
             self.attribute(name, key, value)?;
         }
         if name == "style" || name == "title" {
-            let (text, after) = raw_text(name, after);
+            let (text, after) = raw_text(name, after)?;
             if name == "style" {
                 Style::new("<style>", &mut self.budget).check(text)?;
             }
@@ -294,6 +297,10 @@ impl Page {
         }
         if key == "tw" {
             return Err(format!("{at}: remove it. Write the style in CSS"));
+        }
+        if key == "media" {
+            // An engine writes it into the style sheet, where nothing checks it.
+            return Err(format!("{at}: remove it. Write `@media` in the style"));
         }
         if key == "http-equiv" {
             return Err(format!("{at}: remove it. A figure loads nothing"));
@@ -407,7 +414,10 @@ fn split(text: &str, end: impl Fn(char) -> bool) -> (&str, &str) {
 }
 
 /// The text of an element that holds no tags, and the source after its end tag.
-fn raw_text<'a>(name: &str, source: &'a str) -> (&'a str, &'a str) {
+///
+/// The end tag has nothing but its name. A browser reads attributes in it, and an engine can end it
+/// at the first `>`, so a quote there makes two pages of one source.
+fn raw_text<'a>(name: &str, source: &'a str) -> Result<(&'a str, &'a str), String> {
     for (at, _) in source.match_indices("</") {
         let after = &source[at + 2..];
         let ends = after
@@ -418,11 +428,14 @@ fn raw_text<'a>(name: &str, source: &'a str) -> (&'a str, &'a str) {
                 .next()
                 .is_none_or(|c| c.is_ascii_whitespace() || matches!(c, '/' | '>'));
         if ends {
-            let rest = after.split_once('>').map_or("", |(_, rest)| rest);
-            return (&source[..at], rest);
+            let (rest, after) = after[name.len()..].split_once('>').unwrap_or_default();
+            if !rest.trim_ascii().is_empty() {
+                return Err(format!("</{name}>: write nothing else in this end tag"));
+            }
+            return Ok((&source[..at], after));
         }
     }
-    (source, "")
+    Ok((source, ""))
 }
 
 /// The text of a `style` attribute. `None` for a reference that this check does not decode.
@@ -566,7 +579,8 @@ impl Budget {
             ));
         };
         let (kind, data) = rest.split_once(',').unwrap_or((rest, ""));
-        if !kind.starts_with("image/") || !kind.ends_with(";base64") {
+        // Nothing else in it: a parameter or an `&` reference can hide another image.
+        if !["image/png;base64", "image/jpeg;base64"].contains(&kind) {
             return Err(FORM.into());
         }
         let bytes = base64(data).ok_or("the base64 text does not read")?;

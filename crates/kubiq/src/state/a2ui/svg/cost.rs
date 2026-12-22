@@ -9,10 +9,10 @@
 //! - The parser of the rasteriser recurses, so deep nesting ends the process too.
 //!
 //! So each of these has a limit here. The count is an upper bound and it is cheap: an A2UI surface
-//! reads its markup in every frame, so nothing here parses the picture.
+//! reads its markup in every frame, so nothing here builds the picture.
 
 /// The deepest nesting. The parser downstream overflows a 2 MB stack at about 150 in a debug build.
-const DEPTH_MAX: usize = 64;
+pub(super) const DEPTH_MAX: usize = 64;
 /// The most elements that markers and patterns can put into the picture, all repeats counted.
 const REPEATS_MAX: usize = 6000;
 /// The most bytes of marker that the repeats can make the parser read.
@@ -70,12 +70,11 @@ struct Paint<'a> {
     defined: bool,
 }
 
-/// The count, fed by the walk in [`super::walk`].
+/// The count, fed by [`super::Walk`].
 #[derive(Default)]
 pub struct Cost<'a> {
     stack: Vec<Frame<'a>>,
     view: Option<(f32, f32)>,
-    rooted: bool,
     definitions: Vec<Definition<'a>>,
     paints: Vec<Paint<'a>>,
     marker_points: usize,
@@ -92,18 +91,8 @@ impl<'a> Cost<'a> {
         attrs: &[(&'a str, &'a str)],
         at: usize,
     ) -> Result<(), String> {
-        if self.stack.is_empty() && std::mem::replace(&mut self.rooted, true) {
-            return Err(format!(
-                "`<{name}>` comes after the end of the root `<svg>`"
-            ));
-        }
         if name == "svg" && !self.stack.is_empty() {
             return Err("the markup has an `<svg>` inside its root `<svg>`".to_string());
-        }
-        if self.stack.len() == DEPTH_MAX {
-            return Err(format!(
-                "the elements are nested more than {DEPTH_MAX} deep"
-            ));
         }
         let value = |wanted: &str| {
             attrs
@@ -120,6 +109,8 @@ impl<'a> Cost<'a> {
         let mut weight = 1;
         for (attr, value) in attrs {
             match *attr {
+                // The rasteriser copies the value of the parent, and the frame has it already.
+                "fill" | "stroke" if value.trim().eq_ignore_ascii_case("inherit") => {}
                 "fill" => frame.fill = reference(value),
                 "stroke" => frame.stroke = reference(value),
                 "stroke-dasharray" => frame.dash = dash(value)?,
@@ -213,25 +204,19 @@ impl<'a> Cost<'a> {
         Ok(())
     }
 
-    /// An element closes, and the byte after it is `at`.
-    pub fn close(&mut self, name: &str, at: usize) -> Result<(), String> {
-        let frame = self.stack.pop().filter(|frame| frame.name == name);
-        let frame = frame.ok_or_else(|| format!("`</{name}>` closes no open `<{name}>`"))?;
-        if let ("marker" | "pattern", Some(definition)) = (name, frame.definition) {
+    /// The element that opened last closes, and the byte after it is `at`.
+    pub fn close(&mut self, at: usize) {
+        let Some(frame) = self.stack.pop() else {
+            return;
+        };
+        if let ("marker" | "pattern", Some(definition)) = (frame.name, frame.definition) {
             let definition = &mut self.definitions[definition];
             definition.bytes = at - definition.from;
         }
-        Ok(())
     }
 
     /// The whole markup was read. Refuse what costs too much.
     pub fn finish(&self) -> Result<(), String> {
-        if let Some(open) = self.stack.last() {
-            return Err(format!(
-                "the markup opens `<{}>` and never closes it",
-                open.name
-            ));
-        }
         if self.dashes > DASHES_MAX {
             return Err("`stroke-dasharray` is too short for the lines it is on".to_string());
         }
@@ -450,8 +435,14 @@ mod tests {
             &format!(r#"{leaf}{tile}<path d="M0 0h1" fill="url(#p)" marker-end="url(#b)"/>"#),
             "on a line with markers",
         );
-        // A name in entities is not read here, so it is refused.
-        refused(&format!(r#"{tile}<rect fill="&#117;rl(#p)"/>"#), "&");
+        // A reference in entities, or one that the element takes from its parent, counts too.
+        let used = |fill: &str| {
+            let shapes = format!(r#"<rect fill="{fill}"/>"#).repeat(65);
+            format!(r#"{tile}<g fill="url(#p)">{shapes}</g>"#)
+        };
+        refused(&used("&#117;rl(#p)"), "patterns fill more than");
+        refused(&used("inherit"), "patterns fill more than");
+        assert!(sanitize(&picture(&used("red"))).is_ok());
     }
 
     #[test]
@@ -477,7 +468,8 @@ mod tests {
             &with(&fits, r#"transform="scale(1e6)""#),
             "changes the scale",
         );
-        refused(&with(&fits, "").repeat(65), "patterns fill more than");
+        let uses = r#"<rect fill="url(#p)"/>"#.repeat(65);
+        refused(&(with(&fits, "") + &uses), "patterns fill more than");
         // A comment cannot claim another size for the picture.
         let huge = with(&format!(r#"{units} width="1e6" height="1e6""#), "");
         let markup = format!(r#"<!--<svg viewBox="0 0 1e9 1e9">-->{}"#, picture(&huge));
@@ -492,8 +484,8 @@ mod tests {
         refused(&nested(r#"<g opacity=".9">"#, 9), "`opacity`");
         refused(&r#"<g opacity=".9"/>"#.repeat(301), "`opacity`");
         refused("<svg/>", "inside its root");
-        refused("<g></defs></g>", "closes no open");
-        refused("<g>", "`</svg>` closes no open");
+        refused("<g></defs></g>", "not XML");
+        refused("<g>", "not XML");
         refused(
             &format!("<linearGradient>{}</linearGradient>", "<stop/>".repeat(101)),
             "stops",

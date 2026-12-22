@@ -278,6 +278,7 @@ fn figure(title: &str, state: FigureState, revisions: Vec<Drawn>) -> FigureRecor
         brief: None,
         model: None,
         dropped: 0,
+        saves: 0,
     }
 }
 
@@ -356,11 +357,22 @@ fn the_same_id_replaces_the_figure_in_place(cx: &mut TestAppContext) {
     fixture.update(placed(&held, None, None), cx);
     assert_eq!(fixture.seen(cx), ["figure one, again", "says After."]);
 
+    // The conversation's own stream read the figure before the change, and it arrives after it.
+    let older = held.clone();
     held.revisions.push(graph());
+    held.saves = 1;
     fixture.send(
         Message::FigureChanged {
             agent_id: fixture.agent,
             figure: Box::new(held.clone()),
+        },
+        cx,
+    );
+    fixture.update(placed(&older, None, None), cx);
+    fixture.send(
+        Message::FigureChanged {
+            agent_id: fixture.agent,
+            figure: Box::new(older),
         },
         cx,
     );

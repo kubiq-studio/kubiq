@@ -214,7 +214,8 @@ impl Figures {
     }
 
     /// Write one figure. A conversation that was deleted meanwhile gets no directory back.
-    fn save(&self, files: &Files, stored: &Stored) -> std::io::Result<()> {
+    fn save(&self, files: &Files, stored: &mut Stored) -> std::io::Result<()> {
+        stored.figure.saves += 1;
         self.inner.store.save(&files.agent, stored)?;
         if self.lock().gone.contains(&files.agent) {
             self.inner.store.remove(&files.agent);
@@ -313,7 +314,7 @@ impl Figures {
         } else {
             stored.show(attempt.drawn);
         }
-        self.save(&files, &stored)
+        self.save(&files, &mut stored)
             .map_err(|error| format!("Kubiq could not write the figure: {error}"))?;
         tracing::info!(
             agent,
@@ -407,7 +408,7 @@ impl Figures {
                     continue;
                 };
                 stored.owner = files.agent.clone();
-                if let Err(error) = figures.save(&files, &stored) {
+                if let Err(error) = figures.save(&files, &mut stored) {
                     tracing::warn!(figure = %id, "a figure was not copied to the fork: {error}");
                 }
             }
@@ -445,7 +446,7 @@ impl Figures {
                 continue;
             };
             stored.show(drawn);
-            if let Err(error) = self.save(&files, &stored) {
+            if let Err(error) = self.save(&files, &mut stored) {
                 tracing::warn!(figure = %id, "a held figure was not shown: {error}");
             }
         }
@@ -648,6 +649,21 @@ mod tests {
         let id = shown_id(figures.accept(&agent, attempt(None)).unwrap());
         let stored = figures.inner.store.load(&agent, &id).unwrap();
         assert_eq!((stored.attempts, stored.source_tokens), (2, 4));
+    }
+
+    /// The window orders two records of one figure by this number.
+    #[test]
+    fn each_save_makes_a_figure_newer() {
+        let (figures, _root, _hub, _host) = figures();
+        let agent = chat(&figures);
+        let id = shown_id(figures.accept(&agent, attempt(None)).unwrap());
+        let (first, _) = figures.shown(&agent, &id).unwrap();
+        // A revision that is held back changes nothing that shows, and it is a save.
+        figures.accept(&agent, flawed(Some(id.clone()))).unwrap();
+        figures.take_fresh(&agent);
+        let (second, _) = figures.shown(&agent, &id).unwrap();
+        assert_eq!((first.saves, second.saves), (1, 3));
+        assert!(first.is_older(&second) && !second.is_older(&second));
     }
 
     #[test]

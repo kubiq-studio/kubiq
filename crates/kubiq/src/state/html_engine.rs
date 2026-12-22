@@ -209,10 +209,6 @@ fn render_with(
         if svg.len() > SVG_MAX {
             return Err("the picture of this page is too large. Draw a smaller part".into());
         }
-        if let Some(address) = outside(&svg) {
-            let address: String = address.chars().take(40).collect();
-            return Err(format!("the page names \"{address}\", which is outside it"));
-        }
         raster::settle(svg)
     });
     let svg = drawn.map_err(|stopped| match stopped {
@@ -234,17 +230,6 @@ fn render_with(
         bytes: svg.into_bytes(),
         width,
         height,
-    })
-}
-
-/// A reference in the SVG that is not a part of it. The rasteriser reads a file for such a one.
-fn outside(svg: &str) -> Option<&str> {
-    svg.match_indices("href=\"").find_map(|(at, name)| {
-        let value = svg[at + name.len()..].split('"').next().unwrap_or_default();
-        let inside = value.starts_with('#')
-            || value.starts_with("data:image/png;")
-            || value.starts_with("data:image/jpeg;");
-        (!inside).then_some(value)
     })
 }
 

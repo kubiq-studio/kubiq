@@ -162,21 +162,154 @@ mod takumi {
             assert!(html::check(&page).is_err());
             let engine = super::super::takumi::Takumi;
             engine.prepare();
-            let svg = engine.draw(&Page::new(&page, &colours(0)));
-            assert!(
-                svg.is_err() || outside(&svg.unwrap()).is_none(),
-                "{address}"
-            );
+            let settled = engine
+                .draw(&Page::new(&page, &colours(0)))
+                .and_then(raster::settle);
+            // The engine did not put the address into the picture.
+            assert!(!settled.is_err_and(|error| error.contains("outside it")));
         }
         std::thread::sleep(Duration::from_millis(100));
         assert!(server.accept().is_err(), "the engine opened a connection");
     }
 
+    /// The page as GPUI draws it, at two device pixels for each CSS pixel.
+    fn rasterise(image: &DiagramImage) {
+        use resvg::tiny_skia::{Pixmap, Transform};
+        let options = usvg::Options::default();
+        let tree = usvg::Tree::from_data(&image.bytes, &options).unwrap();
+        let size = tree.size().to_int_size().scale_by(2.0).unwrap();
+        let mut pixels = Pixmap::new(size.width(), size.height()).unwrap();
+        resvg::render(&tree, Transform::from_scale(2.0, 2.0), &mut pixels.as_mut());
+    }
+
+    /// A box with a background that repeats.
+    fn tiled(side: u32, tile: u32) -> String {
+        format!(
+            "<style>body{{height:300px;overflow:hidden;position:relative}}.t{{position:absolute;\
+             left:0;top:0;width:{side}px;height:{side}px;background-image:linear-gradient(red,\
+             blue);background-size:{tile}px {tile}px}}</style>"
+        )
+    }
+
+    /// The engine writes a large image once, and `resvg` decodes it at each use.
+    #[test]
+    fn an_image_counts_at_each_use() {
+        use base64::Engine as _;
+        let mut png = Vec::new();
+        image::DynamicImage::new_luma8(2800, 2800)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let png = base64::engine::general_purpose::STANDARD.encode(png);
+        let page = |uses: usize| {
+            format!(
+                "<style>.i{{width:300px;height:10px;background-image:url(data:image/png;base64,\
+                 {png})}}</style>{}",
+                "<div class=\"i\"></div>".repeat(uses)
+            )
+        };
+        rasterise(&drawn(&page(5)).unwrap());
+        assert!(drawn(&page(100)).err().unwrap().contains("images"));
+    }
+
+    #[test]
+    fn a_background_that_repeats_is_drawn_and_a_huge_tile_is_not() {
+        let grid = "<div style=\"height:200px;background-image:linear-gradient(red 1px,transparent \
+                    1px);background-size:20px 20px\">hello</div>";
+        let image = drawn(grid).unwrap();
+        assert!(String::from_utf8_lossy(&image.bytes).contains("<pattern"));
+        rasterise(&image);
+        for (count, side, tile) in [(1, 10_000, 9000), (5, 10_000, 9000), (20, 1600, 1500)] {
+            let page = tiled(side, tile) + &"<div class=\"t\"></div>".repeat(count);
+            let Err(error) = drawn(&page) else {
+                panic!("{count} tiles of {tile} are too large");
+            };
+            assert!(error.contains("repeated backgrounds"), "{error}");
+        }
+    }
+
+    /// The parser of the engine finds no element and no style that the check did not read. Pieces
+    /// that can confuse a reader stand in each order.
+    #[test]
+    fn the_check_and_the_engine_read_the_same_page() {
+        const PIECES: &[&str] = &[
+            "<button>",
+            "<style>@import 'x';</style>",
+            "<style>",
+            "</style>",
+            "</style a=\">",
+            "</style/a='>",
+            "<title>",
+            "</title>",
+            "</title a='>",
+            "<p title=\">",
+            "<p title='>",
+            "\">",
+            "'>",
+            "<p a=1 a='",
+            "<P/>",
+            "</p a=\">",
+            "<!--",
+            "-->",
+            "--!>",
+            "<!-->",
+            "<!--->",
+            "<!a",
+            "<![CDATA[",
+            "]]>",
+            "<?a",
+            "?>",
+            ">",
+            "</",
+            "</>",
+            "<x:p>",
+            "<",
+            "=",
+            " ",
+            "<table>",
+            "<td>",
+            "<img alt='",
+            "<br/",
+            "&lt;",
+            "</html>",
+            "</body>",
+        ];
+        let options = || {
+            ::takumi::prelude::FromHtmlOptions::builder()
+                .document(true)
+                .build()
+        };
+        let mut state = 7u32;
+        let mut passed = 0;
+        for _ in 0..40_000 {
+            let mut page = String::new();
+            for _ in 0..7 {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                page.push_str(PIECES[state as usize % PIECES.len()]);
+            }
+            if html::check(&page).is_err() {
+                continue;
+            }
+            passed += 1;
+            let parsed = ::takumi::parse_html(&page, options()).unwrap();
+            let nodes = format!("{:?}", parsed.node);
+            assert!(!nodes.contains("\"button\""), "{page}");
+            assert!(!parsed.css.concat().contains("@import"), "{page}");
+        }
+        assert!(passed > 1000, "{passed}");
+        let button = ::takumi::parse_html("<button>", options()).unwrap();
+        assert!(format!("{:?}", button.node).contains("\"button\""));
+    }
+
     /// Each page is either refused or drawn, in a bounded time and memory. **An allocation that
-    /// fails stops the process and nothing can catch it**, so the limits are on the numbers.
+    /// fails stops the process and nothing can catch it**, so the limits are on the numbers. The
+    /// time and the memory of the pixels count too.
     #[test]
     fn a_hostile_page_uses_little_time_and_memory() {
         let many = |n: usize, one: &str| one.repeat(n);
+        let masked = "<div style=\"height:40px;border-radius:9px;overflow:hidden;\
+                      -webkit-mask-image:linear-gradient(red,transparent)\">x";
         let pages = [
             "<p style=\"font-size:9999px\">x</p>".to_string(),
             "<p style=\"font-size:999999999px\">x</p>".into(),
@@ -222,10 +355,32 @@ mod takumi {
                     .collect();
                 format!("<style>:root{{--a0:red;{vars}}}p{{color:var(--a39)}}</style><p>x</p>")
             },
+            tiled(10_000, 9000) + "<div class=\"t\"></div>",
+            tiled(10_000, 9000) + &many(5, "<div class=\"t\"></div>"),
+            tiled(1600, 1500) + &many(20, "<div class=\"t\"></div>"),
+            // As many tiles as pass.
+            tiled(1600, 1000) + &many(2, "<div class=\"t\"></div>"),
+            "<div style=\"height:3900px;background:linear-gradient(red,blue)\"></div>".into(),
+            many(
+                50,
+                "<div style=\"width:1000%;padding:9px;background:linear-gradient(red,blue)\">",
+            ),
+            // Each level is a mask and a clip, which nest inside each other.
+            many(90, masked),
+            many(50, masked),
+            // One full page on another one, and each is allowed by itself.
+            format!(
+                "<style>b{{position:absolute;top:0;left:0;width:720px;height:3900px;background:\
+                 linear-gradient(red,blue)}}</style>{}",
+                many(1900, "<b></b>")
+            ),
         ];
         for page in pages {
             let start = Instant::now();
             let answer = drawn(&page);
+            if let Ok(image) = &answer {
+                rasterise(image);
+            }
             let head: String = page.chars().take(80).collect();
             let took = start.elapsed();
             assert!(took < Duration::from_secs(20), "{head}: {took:?}");

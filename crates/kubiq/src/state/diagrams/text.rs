@@ -66,11 +66,21 @@ static FONTS: LazyLock<Fonts> = LazyLock::new(|| {
     Fonts {
         options: usvg::Options {
             fontdb: Arc::new(db),
+            image_href_resolver: no_files(),
             ..Default::default()
         },
         family,
     }
 });
+
+/// The rule of an SVG that an agent wrote. The default of `usvg` opens a file of this machine for an
+/// `<image>` that names one.
+pub(in crate::state) fn no_files() -> usvg::ImageHrefResolver<'static> {
+    usvg::ImageHrefResolver {
+        resolve_string: Box::new(|_, _| None),
+        ..Default::default()
+    }
+}
 
 /// The system fonts for the HTML engine. The first use reads the font directories.
 #[cfg(feature = "html-figures")]

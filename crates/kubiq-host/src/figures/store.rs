@@ -71,6 +71,7 @@ impl Stored {
                 dropped: 0,
                 brief: None,
                 model: None,
+                saves: 0,
             },
             owner: owner.to_string(),
             version: 0,

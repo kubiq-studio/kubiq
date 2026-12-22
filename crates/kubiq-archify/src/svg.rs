@@ -224,7 +224,14 @@ fn check_tiles(tree: &resvg::usvg::Tree, scale: f32) -> Result<()> {
 /// The size in the markup is only a claim, so nothing is allocated from it unchecked.
 pub fn svg_to_png(svg: &str, scale: f32) -> Result<Vec<u8>> {
     use resvg::{tiny_skia, usvg};
-    let mut opt = usvg::Options::default();
+    let mut opt = usvg::Options {
+        // The default opens a file of this machine for an `<image>` that names one.
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_string: Box::new(|_, _| None),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
     Arc::make_mut(&mut opt.fontdb).load_system_fonts();
     let tree = usvg::Tree::from_str(svg, &opt).context("parse svg")?;
     if !(scale.is_finite() && scale > 0.0) {
@@ -311,6 +318,19 @@ mod tests {
         assert!((8192..=8193).contains(&w) && h == 1, "{w}x{h}");
         assert_eq!(draw("100", "50", 2.0), (200, 100), "a normal one keeps its scale");
         assert!(svg_to_png("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>", f32::NAN).is_err());
+    }
+
+    #[cfg(feature = "png")]
+    #[test]
+    fn a_picture_loads_no_file() {
+        let red = "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><rect width='9' height='9' fill='red'/></svg>";
+        let file = std::env::temp_dir().join(format!("kubiq-archify-{}.png", std::process::id()));
+        std::fs::write(&file, svg_to_png(red, 1.0).unwrap()).unwrap();
+        let with = |body: &str| format!("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'>{body}</svg>");
+        let image = with(&format!("<image width='9' height='9' href='{}'/>", file.display()));
+        let drawn = svg_to_png(&image, 1.0).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(drawn, svg_to_png(&with(""), 1.0).unwrap());
     }
 
     #[cfg(feature = "png")]

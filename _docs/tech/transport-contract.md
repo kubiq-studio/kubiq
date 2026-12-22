@@ -1070,6 +1070,10 @@ that went. An index in `revisions` moves when the host drops one, so a window na
 `FigureRecord::number` and finds it with `index_of`. A figure id (`FigureId`) that is not `fig_` and a ULID
 does not decode.
 
+**A window ignores an older record.** Two threads of the host can send the same figure, so an older record
+can arrive last. `FigureRecord::saves` goes up at each save of the host, and `FigureRecord::is_older` compares
+it. A stored file or a host from before the field has zero.
+
 **The host holds a figure with findings back once.** No window gets it, and the tool's answer asks the
 agent to correct it. The next attempt of that agent always shows, with any figure id. An attempt with no
 `replaces` and the title of the held figure corrects that figure. A held figure that nothing replaced goes
@@ -4686,8 +4690,10 @@ alone.
 
 **A message that one end does not know does not end the connection.** Both pumps read with
 `read_known_frame`, which skips a frame whose body does not decode. The length prefix keeps the stream in
-step. The log gets the size of the frame and the count, never the content, and only when the count is a
-power of two. An I/O error or a bad length still ends the stream.
+step. **The sender gets no answer.** A request that was skipped looks to it like one that takes long. The log
+gets the size of the frame and the count, never the content, and only when the count is a power of two. For a
+message type that this build knows, the log also gets the name of the type, with a count of its own: the two
+builds disagree on a field, or one of them has a fault. An I/O error or a bad length still ends the stream.
 
 **The body is MessagePack via `rmp-serde`, and self-describing is the reason, not a side effect.**
 `ProjectSnapshot` flattens a `ProjectRecord` into itself with `#[serde(flatten)]`, and dozens of

@@ -144,7 +144,12 @@ pub fn read_frame<R: Read>(r: &mut R) -> Result<Message, WireError> {
 
 /// The frames one connection skipped, for [`read_known_frame`].
 #[derive(Debug, Default)]
-pub struct Skipped(u64);
+pub struct Skipped {
+    /// Of a variant that this build does not know, or with no name that reads.
+    unknown: u64,
+    /// Of a variant that this build knows.
+    known: u64,
+}
 
 /// Read the next frame that this build knows.
 ///
@@ -153,23 +158,56 @@ pub struct Skipped(u64);
 /// connection. An error is the end of the stream: a failed read, a torn frame or a bad length.
 ///
 /// **The log line has the size and the count, never the content.** The text of the decode error is
-/// left out too, because it can quote a value. The line comes for the 1st, 2nd, 4th, 8th and so on
-/// skipped frame, so a peer that sends nothing else cannot flood the log.
+/// left out too, because it can quote a value. For a variant that this build knows, the line has its
+/// name: then the two builds disagree on a field, or one of them has a fault. Each of the two kinds
+/// gets a line for its 1st, 2nd, 4th, 8th and so on skipped frame, so a peer that sends nothing else
+/// cannot flood the log. The sender gets no answer.
 pub fn read_known_frame<R: Read>(r: &mut R, skipped: &mut Skipped) -> Result<Message, WireError> {
     loop {
         let body = read_body(r)?;
         if let Ok(message) = decode(&body) {
             return Ok(message);
         }
-        skipped.0 += 1;
-        if skipped.0.is_power_of_two() {
-            tracing::warn!(
+        let known = known_variant(&body);
+        let count = match known {
+            Some(_) => &mut skipped.known,
+            None => &mut skipped.unknown,
+        };
+        *count += 1;
+        if !count.is_power_of_two() {
+            continue;
+        }
+        match known {
+            Some(message) => tracing::warn!(
+                variant = message,
                 bytes = body.len(),
-                skipped = skipped.0,
+                skipped = *count,
+                "a message of a known type does not decode and was skipped"
+            ),
+            None => tracing::warn!(
+                bytes = body.len(),
+                skipped = *count,
                 "a frame does not decode and was skipped: the peer can be another build of Kubiq"
-            );
+            ),
         }
     }
+}
+
+/// The variant that a body names, where this build has it. A name that it does not have is content
+/// of the peer, so it is not an answer.
+fn known_variant(body: &[u8]) -> Option<String> {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Tag {
+        r#type: String,
+    }
+    let tag: Tag = rmp_serde::from_slice(body).ok()?;
+    // With no payload, an unknown name is the one error that says so.
+    let alone = rmp_serde::to_vec_named(&tag).ok()?;
+    let unknown = decode(&alone).is_err_and(|error| match error {
+        WireError::Decode(error) => error.to_string().contains("unknown variant"),
+        _ => false,
+    });
+    (!unknown).then_some(tag.r#type)
 }
 
 /// [`read_frame`] for any deserialisable value, with the same ceiling and the same clean-EOF rule.
@@ -464,9 +502,32 @@ mod tests {
         let mut skipped = Skipped::default();
         let message = read_known_frame(&mut cursor, &mut skipped).unwrap();
         assert!(matches!(message, Message::Ping { nonce: 7 }));
-        assert_eq!(skipped.0, 4);
+        assert_eq!((skipped.unknown, skipped.known), (4, 0));
         let end = read_known_frame(&mut cursor, &mut skipped).unwrap_err();
         assert!(matches!(end, WireError::Eof));
+    }
+
+    /// The name goes to the log only where it is one of ours, because any other name is content.
+    #[test]
+    fn a_skipped_frame_names_a_known_variant_only() {
+        let body = |name: &str| {
+            let value = serde_json::json!({"type": name, "payload": {"nonce": "hunter2"}});
+            rmp_serde::to_vec_named(&value).unwrap()
+        };
+        assert!(decode(&body("Ping")).is_err());
+        assert_eq!(known_variant(&body("Ping")).as_deref(), Some("Ping"));
+        assert_eq!(known_variant(&body("hunter2")), None);
+        assert_eq!(known_variant(b""), None);
+
+        let mut buf = Vec::new();
+        for name in ["Ping", "hunter2", "Ping"] {
+            let body = body(name);
+            buf.extend((body.len() as u32).to_be_bytes());
+            buf.extend(body);
+        }
+        let mut skipped = Skipped::default();
+        read_known_frame(&mut io::Cursor::new(buf), &mut skipped).unwrap_err();
+        assert_eq!((skipped.unknown, skipped.known), (1, 2));
     }
 
     #[test]
@@ -481,7 +542,7 @@ mod tests {
         buf.pop();
         let end = read_known_frame(&mut io::Cursor::new(buf), &mut skipped).unwrap_err();
         assert!(matches!(end, WireError::Io(_)));
-        assert_eq!(skipped.0, 0);
+        assert_eq!((skipped.unknown, skipped.known), (0, 0));
     }
 
     #[test]

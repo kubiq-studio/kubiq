@@ -126,6 +126,17 @@ fn hostile_sources_end_in_an_error_and_soon() {
 
     let entities = "<!DOCTYPE x [<!ENTITY a \"aaaa\"><!ENTITY b \"&a;&a;\">]><mxGraphModel/>";
     assert!(bounded::drawio(entities).unwrap_err().contains("entities"));
+    // The quote in the comment hid the elements after it from the count of the depth.
+    let elements = "<a>".repeat(20_000);
+    let hidden = format!("<!DOCTYPE mxGraphModel [ <!-- ' --> ]><mxGraphModel>{elements}");
+    assert!(bounded::drawio(&hidden).unwrap_err().contains("entities"));
+    for open in ["<a b='", "<!-- ", "<![CDATA[", "<?a "] {
+        let source = format!("<mxGraphModel>{open}{elements}");
+        assert!(
+            bounded::drawio(&source).unwrap_err().contains("no end"),
+            "{open}"
+        );
+    }
     // A few kilobytes that expand to 64 MB.
     let mut zip = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
     zip.write_all(&vec![b' '; 64 << 20]).unwrap();

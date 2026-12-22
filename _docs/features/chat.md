@@ -616,7 +616,7 @@ of [`../tech/transport-contract.md`](../tech/transport-contract.md): a permissio
 `CancelTurn` answering the rest; which surface drew the buttons is not on the wire, so an ask is answered
 for them all. A question through `kubiq-ask` speaks that family's `AskUser`/`AnswerAsk`/`AskEnded` instead
 and is filed as an `AskRecord` beside the conversation. A figure arrives as `ConvUpdate::Figure` in the stream, and
-as `FigureChanged` outside its sequence. *Retry* leaves as `RetryFigure`.
+as `FigureChanged` outside its sequence. A record that is older than the one on screen changes nothing. *Retry* leaves as `RetryFigure`.
 
 ## Implementation
 
@@ -642,8 +642,8 @@ the messages. `AppState::picture_of` is the one `match` that says which formats 
 (`kubiq_figure::blocks`, `kubiq_draw::bounded`). `ui::a2ui::still()` draws blocks with no callback, and
 `ui/viewer/scene.rs` draws the two others. An `html` page goes through `state/html_engine.rs`: the check
 `kubiq_figure::html`, one engine of its `Registry` on a thread with a time limit (`takumi`, with the Cargo feature
-`html-figures`), and `raster.rs`, which makes the blurs small and refuses a picture that is too slow to
-rasterise. The queue of the diagram cache carries the page, so the theme rules of a diagram hold for it, but it has
+`html-figures`), and `raster.rs`, which makes the blurs small and refuses a picture that names something outside
+itself or that is too slow to rasterise. The queue of the diagram cache carries the page, so the theme rules of a diagram hold for it, but it has
 no disk tier. `FigureRender` is drawn off the frame thread and always answered once, on the host that
 asked. `crates/kubiq/tests/figures.rs` covers these, and `figures_capture`, `html_figure_capture` and
 `figure_formats_capture` in `tests/capture.rs` photograph them.

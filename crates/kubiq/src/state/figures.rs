@@ -199,8 +199,11 @@ impl Dialog {
     ///
     /// The host keeps a limited list, so it can drop that revision. Then the dialog keeps it, with
     /// the ones after it, from its own record. A record that does not follow on from the revision
-    /// on screen changes nothing.
+    /// on screen changes nothing, and neither does one that is older.
     pub fn refresh(&mut self, record: &FigureRecord) {
+        if record.is_older(&self.record) {
+            return;
+        }
         let number = self.record.number(self.revision);
         if let Some(at) = record.index_of(number) {
             self.record = record.clone().into();
@@ -553,6 +556,7 @@ mod tests {
                 brief: None,
                 model: None,
                 dropped: 0,
+                saves: 0,
             }
             .into(),
             revision: 0,
@@ -585,6 +589,7 @@ mod tests {
             brief: None,
             model: None,
             dropped: 0,
+            saves: 0,
         };
         let mut dialog = Dialog {
             home: Home::Agent(AgentId::generate()),
@@ -618,6 +623,13 @@ mod tests {
         host.dropped += 9;
         dialog.refresh(&host);
         assert_eq!(sources(&dialog).concat(), "23456");
+        // An older record that arrives late changes nothing either.
+        host.dropped -= 9;
+        host.saves = 7;
+        dialog.refresh(&host);
+        (host.saves, host.title) = (6, "Old".into());
+        dialog.refresh(&host);
+        assert_eq!(dialog.record.title, "T");
     }
 
     #[test]
@@ -633,6 +645,7 @@ mod tests {
                 brief: None,
                 model: None,
                 dropped: 0,
+                saves: 0,
             }
             .into()
         };

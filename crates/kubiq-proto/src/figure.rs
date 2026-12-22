@@ -109,9 +109,18 @@ pub struct FigureRecord {
     /// The model of the background agent, where the harness named one.
     #[serde(default)]
     pub model: Option<String>,
+    /// How many times the host saved this figure. Two threads of the host can send the same figure,
+    /// so an older record can arrive last. A window ignores a record that [`Self::is_older`].
+    #[serde(default)]
+    pub saves: u64,
 }
 
 impl FigureRecord {
+    /// Whether the host saved `held` after this record.
+    pub fn is_older(&self, held: &Self) -> bool {
+        self.saves < held.saves
+    }
+
     /// The revision a card shows.
     pub fn latest(&self) -> Option<&Drawn> {
         self.revisions.last()
@@ -204,7 +213,7 @@ mod tests {
             "id": FigureId::generate(), "title": "T",
         }))
         .unwrap();
-        assert_eq!(record.dropped, 0);
+        assert_eq!((record.dropped, record.saves), (0, 0));
         record.revisions = vec![drawn("a"), drawn("b"), drawn("c")];
         let number = record.number(1);
         assert_eq!(number, 2);

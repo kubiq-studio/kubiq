@@ -38,6 +38,7 @@ mod check;
 mod colours;
 mod style;
 mod text;
+pub(super) use text::no_files;
 #[cfg(feature = "html-figures")]
 pub(super) use text::system as fonts;
 
@@ -211,8 +212,11 @@ pub fn view_box(svg: &str) -> Option<(f32, f32)> {
     let after = &tag[tag.find("viewBox")? + "viewBox".len()..];
     let after = after.trim_start().strip_prefix('=')?.trim_start();
     let quote = after.chars().next().filter(|c| *c == '"' || *c == '\'')?;
-    let value = &after[1..][..after[1..].find(quote)?];
+    view_box_size(&after[1..][..after[1..].find(quote)?])
+}
 
+/// The width and the height in the value of a `viewBox`, where both are of use.
+pub fn view_box_size(value: &str) -> Option<(f32, f32)> {
     let mut numbers = value
         .split([' ', '\t', '\n', '\r', ','])
         .filter(|part| !part.is_empty())

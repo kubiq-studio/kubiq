@@ -872,9 +872,9 @@ fn container(
     root.children(children.ids().iter().map(|id| {
         let child = node(ctx, id, depth + 1, scope);
         let weight = ctx.surface.get(id).and_then(|child| child.weight);
-        match weight.filter(|_| !column) {
-            // The weights share the whole width of a row, as `flex: <weight>` does. A share of the
-            // rest only would give the same column of a table another width in each row.
+        match weight.filter(|_| ctx.still && !column) {
+            // In a figure the weights share the whole width of a row, as `flex: <weight>` does. A
+            // share of the rest only would give the same column of a table another width in each row.
             Some(weight) => div()
                 .flex()
                 .flex_col()
