@@ -3,7 +3,8 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, point, px, relative,
+    StatefulInteractiveElement, Styled, Window, div, point, prelude::FluentBuilder as _, px,
+    relative,
 };
 use gpui_component::IconName;
 use gpui_component::input::{Editor, InputState};
@@ -134,6 +135,12 @@ fn scroll(content: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
+/// A tooltip with what a button does and its shortcut.
+fn key_tip(what: &str, key: &str) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    let tip = format!("{what} {MOD}{key}");
+    move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+}
+
 /// The method, the URL, the example and Send. Send is Stop while a send runs.
 fn url_row(
     tab: &ApiTab,
@@ -178,23 +185,27 @@ fn url_row(
         cx,
     );
     let k = key.to_string();
+    let ready = !shown.url.trim().is_empty();
     // One id for both, so the keyboard stays on the button when a send starts and ends.
     let send = match tab.running {
         Some(_) => secondary_button(
             "api-send",
             Some(IconName::Close),
-            format!("Stop {MOD}."),
+            "Stop",
             cx.listener(move |this, _, _, cx| this.cancel_api_send(&k, cx)),
         )
+        .tooltip(key_tip("Stop", "."))
         .border_0(),
         None => primary_button_if(
             "api-send",
             Some(IconName::Play),
-            format!("Send {MOD}\u{21b5}"),
-            !shown.url.trim().is_empty(),
+            "Send",
+            ready,
             "Type a URL.",
             cx.listener(move |this, _, _, cx| this.send_api(&k, cx)),
-        ),
+        )
+        // The button that is off has its reason there.
+        .when(ready, |this| this.tooltip(key_tip("Send", "\u{21b5}"))),
     };
     parts::line()
         .child(method)
