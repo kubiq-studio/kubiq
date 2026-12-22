@@ -36,12 +36,16 @@ team talks about: a story, a bug, an issue, a card. A **step** is a part of an i
 | **Live with local steps** | Upstream | Kubiq, and disposable | A thin one that stands for the item | An item big enough for a plan and several agents |
 | **Copy** | Kubiq, with a link to the original | Kubiq | Yes, the user's own to edit | Work offline, or on an item the user cannot write |
 
-**The project has a default, so nobody chooses for each item.** It is **Live** at first. An item has one main
-button, **Work on this**, and the button follows the default. The other ways are in its menu, for the one item
-that is different. A project with no upstream is **Local** and sees none of this.
+**The project has a default, so nobody chooses for each item.** It is **Live with local steps**. An item has
+one main button, **Work on this**, and the button follows the default. The other ways are in its menu, for the
+one item that is different. A project with no upstream is **Local** and sees none of this.
 
-*Recommended.* The user meets the four words once, in the settings, with a sentence for each. **Cost:** the
-card must show how its item is worked on.
+**An item becomes a mission only when somebody works on it.** To browse, filter, comment or change a state makes
+nothing in Kubiq. **Work on this** makes the mission, and a small item can skip the plan: the agent then works on
+the mission itself, with no steps.
+
+*Settled.* The user meets the four words once, in the settings, with a sentence for each. **Cost:** each item in
+work has a mission on the Kubiq board, so a finished one is archived with its steps.
 
 ### O2 — A live item has no copy, so it has no sync
 
@@ -51,7 +55,8 @@ answer of each view as a read cache. *Recommended.* There is one truth, so there
 
 ### O3 — Break down gives a live item local steps
 
-**Break down** makes one Kubiq mission that stands for the item. The mission runner sees a normal mission, so
+**Work on this** makes one Kubiq mission that stands for the item. For an item that is worked on **Live**, **Break
+down** makes the same mission later. The mission runner sees a normal mission, so
 its code does not learn about trackers.
 
 | Part | Owner | In Kubiq |
@@ -100,7 +105,7 @@ stash.
 
 | Verb | What it does |
 |---|---|
-| **Work on this** | Creates or finds the branch and the workspace, binds them, assigns the item and moves it to its working state. It is also *resume* |
+| **Work on this** | Creates or finds the branch, the workspace and the mission, binds them, assigns the item and moves it to its working state. It is also *resume* |
 | **Open pull request** | Pushes, and creates a draft linked to the item, with the text filled in |
 | **Update** | Merges the base branch into the workspace |
 | **Finish** | After the merge: moves the item to done when the provider did not, and offers to remove the workspace and the branch |
@@ -204,8 +209,8 @@ the providers it touches.
 | 1 | The neutral item, fields and rights (`U5` to `U7`), and a list of upstreams (`U1`). The current binding becomes the first | No |
 | 2 | The tracker half of both, the upstream settings (`U2`), and the browser with its preview, to read only (`O6`) | Yes. An item becomes context, or a task |
 | 3 | The card model, and the **Work items** panel with its writes, for one upstream or all (`O7`, `O8`) | Yes |
-| 4 | Activities, **Work on this** and **Finish** (`O5`) | Yes. The model becomes visible here |
-| 5 | Local and upstream steps (`O3`), then **Copy**, **Push** and **Pull** (`O4`) | Yes. The four ways to work are complete |
+| 4 | Activities, the mission of an item with disposable steps, **Work on this** and **Finish** (`O3`, `O5`) | Yes. The default way to work is complete |
+| 5 | Upstream steps for a mission (`O3`), then **Copy**, **Push** and **Pull** (`O4`) | Yes. The four ways to work are complete |
 | 6 | The forge half of both: the **Pull requests** panel and viewer, then **Open pull request** and merge | Yes |
 | 7 | The review draft, publish, and **Address the threads** (`O9`) | Yes |
 | 8 | The MCP server (`O10`), and **Publish** for a local task or a step | Yes |
@@ -214,13 +219,12 @@ GitLab, Jira, Bitbucket and Gitea follow as rows of the same table, with no new 
 
 ## 4. For the owner to decide
 
-1. **O1** — the project default is **Live**, with the other ways in the button's menu.
-2. **O3** — new steps are disposable unless the project says **Upstream**.
-3. **O5** — **Work on this** assigns the item and changes its state with no question, after the first use.
-4. **U2** — the first view is *mine and unassigned, in the current sprint*.
-5. **U3** — a group (an epic, a feature, a milestone) is only context, and never a task in Kubiq.
-6. **U8** — the connect page in two steps.
-7. **Edition** — the layer and GitHub are in the base. [`editions-proposal`](./editions-proposal.md) §7 lists GitHub
+1. **O3** — new steps are disposable unless the project says **Upstream**.
+2. **O5** — **Work on this** assigns the item and changes its state with no question, after the first use.
+3. **U2** — the first view is *mine and unassigned, in the current sprint*.
+4. **U3** — a group (an epic, a feature, a milestone) is only context, and never a task in Kubiq.
+5. **U8** — the connect page in two steps.
+6. **Edition** — the layer and GitHub are in the base. [`editions-proposal`](./editions-proposal.md) §7 lists GitHub
    as an example of a paid task source, so this needs a yes before slice 2.
 
 ## Related docs
