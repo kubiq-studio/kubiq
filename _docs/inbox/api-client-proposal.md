@@ -494,24 +494,23 @@ goes directly after 1a.
 
 ## 14. Decisions this adds
 
-- A request is an OpenCollection file (the owner decided this on 2026-12-22). **Cost:** Kubiq follows a 0.x specification that others own.
+- A request is an OpenCollection file. **Cost:** Kubiq follows a 0.x specification that others own.
 - A captured value lives in host memory only. **Cost:** a login again after each restart.
 - A secret is bound to origins on this machine. **Cost:** one question for each new origin.
 - Agent access is per environment and per machine, and off by default. **Cost:** each teammate sets it.
 - Request scripts do not run. **Cost:** a Postman collection with real logic in scripts imports in part.
 - One HTTP engine serves the client, checks and runbooks. **Cost:** the checks proposal changes.
 
-## 15. Questions for the owner
+## 15. Decisions by the owner
 
-Each has a recommendation, and the design above assumes it.
+The owner accepted these on 2026-12-22. The build has not started.
 
-1. **Base or Studio?** Recommended: base, all of it. Runbooks and checks are in the base and need the
-   engine.
-2. **Does a person's send on a protected environment ask too?** Recommended: yes, for methods that change
-   data.
-3. **Scripts, ever?** Recommended: not now. QuickJS is in the interface crate today. A script engine in
-   the host is a security decision of its own, so it waits for a count of what imports lose.
-4. **The name of the lens: API, or HTTP?** Recommended: API.
+1. **Format:** OpenCollection YAML is the native request format.
+2. **Edition:** all of it is in the base. Runbooks and checks are in the base and need the engine.
+3. **Protected environments:** a person's send asks first, for methods that change data.
+4. **Scripts:** Kubiq does not run them. A script engine in the host is a security decision of its own,
+   so it waits for a count of what imports lose.
+5. **Name:** the lens is **API**.
 
 ## 16. What is not verified
 
