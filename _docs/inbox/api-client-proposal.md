@@ -131,7 +131,7 @@ Rules for the file:
 - An example that omits a field takes the field of the request. Bruno saves an example as a
   complete request, so both forms are read.
 - Kubiq pins the specification version it writes. The specification is at 0.x, so a change is
-  possible. That is the main risk of this choice (§15).
+  possible. That is the main risk of this choice.
 
 **Rejected: a Kubiq format in TOML.** It gives full control. It also makes one more format that no
 other tool opens, and nested JSON bodies are hard to read in TOML.
@@ -494,7 +494,7 @@ goes directly after 1a.
 
 ## 14. Decisions this adds
 
-- A request is an OpenCollection file. **Cost:** Kubiq follows a 0.x specification that others own.
+- A request is an OpenCollection file (the owner decided this on 2026-12-22). **Cost:** Kubiq follows a 0.x specification that others own.
 - A captured value lives in host memory only. **Cost:** a login again after each restart.
 - A secret is bound to origins on this machine. **Cost:** one question for each new origin.
 - Agent access is per environment and per machine, and off by default. **Cost:** each teammate sets it.
@@ -505,15 +505,13 @@ goes directly after 1a.
 
 Each has a recommendation, and the design above assumes it.
 
-1. **OpenCollection as the native format?** Recommended: yes. The alternative is a Kubiq format, with
-   Bruno as an import.
-2. **Base or Studio?** Recommended: base, all of it. Runbooks and checks are in the base and need the
+1. **Base or Studio?** Recommended: base, all of it. Runbooks and checks are in the base and need the
    engine.
-3. **Does a person's send on a protected environment ask too?** Recommended: yes, for methods that change
+2. **Does a person's send on a protected environment ask too?** Recommended: yes, for methods that change
    data.
-4. **Scripts, ever?** Recommended: not now. QuickJS is in the interface crate today. A script engine in
+3. **Scripts, ever?** Recommended: not now. QuickJS is in the interface crate today. A script engine in
    the host is a security decision of its own, so it waits for a count of what imports lose.
-5. **The name of the lens: API, or HTTP?** Recommended: API.
+4. **The name of the lens: API, or HTTP?** Recommended: API.
 
 ## 16. What is not verified
 
