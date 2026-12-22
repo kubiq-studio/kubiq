@@ -1143,6 +1143,11 @@ pub struct SettingsState {
     /// Its own map rather than a field on the snapshot, so a failed refresh leaves the last good
     /// reading on screen beside the sentence saying the refresh failed.
     pub quota_errors: HashMap<(String, String), String>,
+    /// Why the host could not read a harness, keyed by harness id: its command does not run, or its
+    /// model list failed. A fact of the harness, so its entries share one.
+    pub harness_errors: HashMap<String, String>,
+    /// The harnesses the host is reading for [`Self::harness_errors`], so none is asked twice.
+    pub harness_probing: HashSet<String>,
     /// What each ACP harness said it can do, keyed by harness id alone: an agent states this once,
     /// in its `initialize` answer, and every conversation behind the same harness hears the same
     /// thing — so unlike [`Self::quotas`] it is not a fact about a login.

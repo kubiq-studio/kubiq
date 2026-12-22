@@ -412,6 +412,33 @@ impl AppState {
         }
     }
 
+    /// Ask the host to read every harness with an entry on offer, for what is wrong with it. The
+    /// answer is a [`Message::HarnessCatalogue`]: the host caches the model list and runs the
+    /// harness's version each time, so a binary that stopped working is found.
+    pub(super) fn ask_harness_errors(&mut self) {
+        let workbench = &self.workbench;
+        let harnesses: std::collections::BTreeSet<String> = workbench
+            .harness_entries()
+            .into_iter()
+            .map(|(index, account)| (&workbench.agent_types[index], account))
+            .filter(|(info, account)| info.available && !workbench.entry_hidden(&info.id, account))
+            .map(|(info, _)| info.id.clone())
+            .collect();
+        for agent_type in harnesses {
+            self.ask_harness_error(agent_type);
+        }
+    }
+
+    fn ask_harness_error(&mut self, agent_type: String) {
+        let probing = &mut self.workbench.settings.harness_probing;
+        if probing.insert(agent_type.clone()) {
+            self.bus.send(Message::ListHarnessCatalogue {
+                agent_type,
+                account: None,
+            });
+        }
+    }
+
     /// Whether the Harnesses page is on screen, so an answer it draws from is worth following up.
     pub(super) fn on_harnesses_page(&self) -> bool {
         self.workbench.settings.open
@@ -460,8 +487,8 @@ impl AppState {
         }
     }
 
-    /// Refresh one harness entry: check its login, and read its plan from the provider itself
-    /// rather than from the host's cache.
+    /// Refresh one harness entry: read the harness again, check its login, and read its plan from
+    /// the provider itself rather than from the host's cache.
     pub fn refresh_harness(&mut self, agent_type: String, account: String, cx: &mut Context<Self>) {
         let key = (agent_type.clone(), account.clone());
         let probeable = self
@@ -472,6 +499,7 @@ impl AppState {
         settings.errors.clear();
         settings.quota_errors.remove(&key);
         settings.harness_refreshing.insert(key);
+        self.ask_harness_error(agent_type.clone());
         self.bus.send(Message::CheckHarnessLogin {
             agent_type: agent_type.clone(),
             account: account.clone(),
@@ -601,6 +629,7 @@ impl AppState {
     pub(crate) fn on_show_harnesses(&mut self, _cx: &mut Context<Self>) {
         self.ask_quotas();
         self.ask_login_statuses();
+        self.ask_harness_errors();
         self.ask_acp_capabilities_all(true);
     }
 

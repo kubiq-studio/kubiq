@@ -867,8 +867,62 @@ fn probe_catalogue(
 ) -> anyhow::Result<Vec<CachedModel>> {
     let harness = agent_manager::harness::resolve(agent_type)
         .ok_or_else(|| anyhow::anyhow!("unknown agent type '{agent_type}'"))?;
+    let version = harness.version().ok();
+    probe_models(harness.as_ref(), account, version, cache)
+}
 
-    let version = harness.version().ok().filter(|v| !v.is_empty());
+/// The same probe, plus why the harness cannot be read, as one line for the user: the command
+/// that starts it does not run, or its model list failed. `command` is the user's own command for
+/// this harness, which is then the one that has to run.
+fn probe_harness(
+    agent_type: &str,
+    account: &str,
+    command: Option<&str>,
+    cache: &FileHarnessCache,
+) -> (Vec<CachedModel>, Option<String>) {
+    let Some(harness) = agent_manager::harness::resolve(agent_type) else {
+        return (Vec::new(), Some(format!("Unknown harness: {agent_type}")));
+    };
+    let version = harness.version();
+    let broken = match command {
+        Some(command) => crate::agent::command_problem(command),
+        None => version.as_ref().err().map(|error| format!("{error:#}")),
+    };
+    // A harness that does not run is not asked for its models: that repeats the failure.
+    if command.is_none()
+        && let Some(broken) = &broken
+    {
+        return (Vec::new(), Some(one_line(broken)));
+    }
+    match probe_models(harness.as_ref(), account, version.ok(), cache) {
+        Ok(models) => (models, broken.as_deref().map(one_line)),
+        Err(error) => {
+            let error = broken.unwrap_or_else(|| format!("Model list not read: {error:#}"));
+            (Vec::new(), Some(one_line(&error)))
+        }
+    }
+}
+
+/// `text` on one line and short enough for a settings row. A harness that fails can print a page.
+fn one_line(text: &str) -> String {
+    const MAX: usize = 300;
+    let mut line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((end, _)) = line.char_indices().nth(MAX) {
+        line.truncate(end);
+        line.push('\u{2026}');
+    }
+    line
+}
+
+/// [`probe_catalogue`] once the version is known.
+fn probe_models(
+    harness: &dyn agent_manager::harness::Harness,
+    account: &str,
+    version: Option<String>,
+    cache: &FileHarnessCache,
+) -> anyhow::Result<Vec<CachedModel>> {
+    let agent_type = &harness.id();
+    let version = version.filter(|v| !v.is_empty());
     if let Some(version) = &version
         && let Some(hit) = cache.get(agent_type, account, version)
     {
@@ -9798,8 +9852,8 @@ impl Coordinator {
     /// Answer [`Message::ListHarnessCatalogue`] on a one-off thread — same shape as the
     /// discovery thread inside [`Self::start_conversation`], because the same probe backs both:
     /// probing shells out and the coordinator must keep answering every other window while it
-    /// runs. A probe failure sends an empty `models` list rather than nothing: an unanswerable
-    /// harness offers "whatever it defaults to" rather than leaving the asker waiting forever.
+    /// runs. A probe failure sends its `error` with an empty `models` list rather than nothing: an
+    /// unanswerable harness offers "whatever it defaults to" and says why.
     fn list_harness_catalogue_job(
         &self,
         client: ClientId,
@@ -9808,19 +9862,25 @@ impl Coordinator {
     ) {
         let mailbox = self.host.mailbox(To::Client(client));
         let cache = self.catalogue.clone();
+        let command = self
+            .settings
+            .host()
+            .agent_commands
+            .get(&agent_type)
+            .cloned();
         thread::Builder::new()
             .name(format!("harness-catalogue-{agent_type}"))
             .spawn(move || {
                 let account_key = account.clone().unwrap_or_default();
-                let models =
-                    probe_catalogue(&agent_type, &account_key, &cache).unwrap_or_else(|error| {
-                        tracing::warn!(
-                            harness = %agent_type,
-                            path = %std::env::var("PATH").unwrap_or_default(),
-                            "harness catalogue probe failed: {error:#}"
-                        );
-                        Vec::new()
-                    });
+                let (models, error) =
+                    probe_harness(&agent_type, &account_key, command.as_deref(), &cache);
+                if let Some(error) = &error {
+                    tracing::warn!(
+                        harness = %agent_type,
+                        path = %std::env::var("PATH").unwrap_or_default(),
+                        "harness probe failed: {error}"
+                    );
+                }
                 let (last_model, last_thinking) = cache.last_used(&agent_type).unwrap_or_default();
                 let models = models
                     .into_iter()
@@ -9847,6 +9907,7 @@ impl Coordinator {
                     models,
                     last_model,
                     last_thinking,
+                    error,
                 });
             })
             .ok();

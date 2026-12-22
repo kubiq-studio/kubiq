@@ -2365,6 +2365,67 @@ fn add_agent_is_unavailable_where_the_only_harness_cannot_converse(cx: &mut Test
     });
 }
 
+/// The page asks the host to read each harness, and keeps why one could not be read until a later
+/// read works.
+#[gpui::test]
+fn a_harness_that_cannot_be_read_says_why_until_it_can(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.host.send(
+        To::Everyone,
+        Message::AgentTypes {
+            agent_types: vec![a_shared_home_harness("codex", "Codex")],
+        },
+    );
+    cx.run_until_parked();
+    let _ = fixture.said();
+    let asked = |said: Vec<Message>| {
+        said.iter()
+            .filter(|it| {
+                matches!(it, Message::ListHarnessCatalogue { agent_type, account: None } if agent_type == "codex")
+            })
+            .count()
+    };
+    fixture.state.update(cx, |state, cx| {
+        state.toggle_settings(cx);
+        state.set_settings_nav(
+            kubiq::state::settings::SettingsSection(kubiq::ext::ids::HARNESSES),
+            cx,
+        );
+        // A second question while the first is out would run the harness twice.
+        state.refresh_harness("codex".to_string(), String::new(), cx);
+    });
+    assert_eq!(asked(fixture.said()), 1);
+
+    let answer = |error: Option<&str>| Message::HarnessCatalogue {
+        agent_type: "codex".to_string(),
+        account: None,
+        models: Vec::new(),
+        last_model: String::new(),
+        last_thinking: String::new(),
+        error: error.map(str::to_string),
+    };
+    fixture
+        .host
+        .send(To::Everyone, answer(Some("`codex --version` failed")));
+    cx.run_until_parked();
+    fixture.state.read_with(cx, |state, _| {
+        assert_eq!(
+            state.workbench.settings.harness_errors["codex"],
+            "`codex --version` failed"
+        );
+    });
+
+    fixture.state.update(cx, |state, cx| {
+        state.refresh_harness("codex".to_string(), String::new(), cx)
+    });
+    assert_eq!(asked(fixture.said()), 1, "Refresh reads the harness again");
+    fixture.host.send(To::Everyone, answer(None));
+    cx.run_until_parked();
+    fixture.state.read_with(cx, |state, _| {
+        assert!(state.workbench.settings.harness_errors.is_empty());
+    });
+}
+
 /// Hiding an entry takes it out of the agent dialogs and is written on the interface layer. The
 /// one entry left hidden is what `Add agent` then blames.
 #[gpui::test]

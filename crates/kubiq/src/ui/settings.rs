@@ -2435,8 +2435,9 @@ fn quota_gauge_row(
         .gap_2()
         .child(
             div()
-                .w(px(84.))
+                .min_w(px(84.))
                 .flex_none()
+                .whitespace_nowrap()
                 .text_size(theme::font(Family::Chrome, Role::Meta))
                 .text_color(theme::text_muted())
                 .child(SharedString::from(gauge.label.clone())),
@@ -5199,7 +5200,8 @@ fn harness_list(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
 }
 
 /// One harness entry: its mark and name, its sign-in state, and the same verbs on every row —
-/// Refresh, Sign in, Sign out, Hide and Edit. Its plan is under it.
+/// Refresh, Sign in, Sign out, Hide and Edit. Its plan, and why its harness cannot be read, are
+/// under it.
 fn harness_row(
     app: &AppState,
     info: &kubiq_proto::messages::AgentTypeInfo,
@@ -5297,6 +5299,29 @@ fn harness_row(
     let quota = (info.available && !hidden && !signed_out)
         .then(|| harness_quota(app, account, &info.id, now_ms))
         .flatten();
+    // What is wrong with the harness itself, once: on the first of its entries. A plan that could
+    // not be read is then the same failure a second time, so only a reading stays beside it.
+    let error = settings.harness_errors.get(&info.id).filter(|_| {
+        info.available
+            && app
+                .workbench
+                .harness_entries()
+                .iter()
+                .find(|(index, _)| app.workbench.agent_types[*index].id == info.id)
+                .is_some_and(|(_, first)| first == account)
+    });
+    let sub = match error {
+        Some(error) => Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(status_line(Status::Error, error))
+                .children(quota.filter(|_| settings.quota(&info.id, account).is_some()))
+                .into_any_element(),
+        ),
+        None => quota,
+    };
     list_row_marked(
         element("row"),
         Some(mark),
@@ -5304,7 +5329,7 @@ fn harness_row(
         &detail.join(" \u{b7} "),
         chips,
         actions,
-        quota,
+        sub,
     )
 }
 

@@ -341,6 +341,10 @@ pub enum Message {
         /// `chosen_model` uses.
         last_model: String,
         last_thinking: String,
+        /// Why the harness could not be read, in one line: its binary does not run, or its model
+        /// list failed. `models` can still be filled. `None` from a host that does not say.
+        #[serde(default)]
+        error: Option<String>,
     },
     /// What `agent_type`'s ACP agent said it can do, asked by any surface that wants to show it.
     /// Answered with [`Message::AcpCapabilities`].
@@ -5966,7 +5970,7 @@ pub struct AgentTypeInfo {
     /// Read the same way [`Self::chat`] is: a fact about the harness, answered before anything is
     /// spawned, so the usage readout is offered, disabled with the reason, or replaced by the
     /// sentence that says the provider names no limit. `QuotaSource::None` is the honest and
-    /// permanent answer for three of the five harnesses, so it is drawn in place rather than
+    /// permanent answer for two of the five harnesses, so it is drawn in place rather than
     /// hidden — an absent control reads as a missing feature, and this is not one.
     #[serde(default)]
     pub quota: QuotaSource,

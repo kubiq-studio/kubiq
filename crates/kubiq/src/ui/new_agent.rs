@@ -34,9 +34,9 @@ use crate::state::workspace::next_branch_name;
 use crate::theme;
 use crate::ui::kit::menu::{MENU_ANCHOR_UP, MODAL_MENU_LAYER};
 use crate::ui::kit::{
-    Picker, PickerStyle, check_box, choice_pill, elided, field, ghost_button, hint_row, label_hint,
-    loading, modal, modal_note, primary_button, prompt_modal, removable_tag, section_label, slab,
-    toggle_pill,
+    Picker, PickerStyle, Status, check_box, choice_pill, elided, field, ghost_button, hint_row,
+    label_hint, loading, modal, modal_note, primary_button, prompt_modal, removable_tag,
+    section_label, slab, status_line, toggle_pill,
 };
 use crate::ui::project_face::project_face;
 use crate::ui::{eid, handler, indexed};
@@ -967,6 +967,11 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
         cx,
         |this, model, window, cx| this.pick_new_agent_model(model, window, cx),
     ));
+    if !form.probing
+        && let Some(error) = app.workbench.settings.harness_errors.get(&form.agent_type)
+    {
+        engine = engine.child(status_line(Status::Error, error));
+    }
 
     // The reasoning level and the permission mode are **always drawn**, even where this model has
     // no levels or this harness advertises no modes. Both are questions of the harness, answered

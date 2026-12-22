@@ -89,7 +89,7 @@ The control path. Lower volume, request-and-response.
 | `WorkspaceSpawned` | coordinator → UI | `workspace` | — |
 | `AgentTypes` | coordinator → UI | `agent_types[]` | — |
 | `AgentCommandChecked` | coordinator → UI, asking client only | `agent_type`, `ok`, `detail` | — |
-| `HarnessCatalogue` | coordinator → UI, asking client only | `agent_type`, `account?`, `models[]`, `last_model`, `last_thinking` | — |
+| `HarnessCatalogue` | coordinator → UI, asking client only | `agent_type`, `account?`, `models[]`, `last_model`, `last_thinking`, `error?` | — |
 | `AcpCapabilities` | coordinator → UI, asking client only | `agent_type`, `capabilities?` | — |
 | `AcpRegistryChecked` | coordinator → UI, asking client only | `agents[]` (`AcpRegistryAgent`), `note?` | — |
 | `AcpAdapterInstalled` | coordinator → UI, asking client only | `id`, `ok`, `detail` | — |
@@ -298,7 +298,10 @@ thread through the same `probe_catalogue` the discovery thread inside `start_con
 so the probe shells out without blocking the run loop, and the answer is cached on the harness
 binary's own version string: slow exactly once, cheap after. A probe that fails answers
 `HarnessCatalogue` with an empty `models` list rather than nothing at all — an unanswerable
-harness offers "whatever it defaults to" instead of leaving the asker waiting. `account` rides
+harness offers "whatever it defaults to" instead of leaving the asker waiting. `error` is one line
+that says why: the harness's `--version` failed, the user's own command for it does not run, or the
+model list failed. The host reads the version on each ask, so the answer also tells whether the
+harness runs. The Harnesses page asks for that when it opens and on Refresh. `account` rides
 along as the cache key's identity leg; the probe itself is per harness. `last_model` and
 `last_thinking` are what this harness was last actually launched with, empty where no such flag
 ever went out — the same convention the host's own `chosen_model` follows — and they are a

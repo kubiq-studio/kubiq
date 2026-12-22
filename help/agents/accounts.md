@@ -27,7 +27,7 @@ Every row has the same buttons:
 
 | Part | What it does |
 |---|---|
-| **Refresh** | Reads the sign-in and the plan again |
+| **Refresh** | Reads the harness, the sign-in and the plan again |
 | **Sign in** / **Sign in again** | Runs the harness's own sign-in |
 | **Sign out** | Signs the entry out, after a confirm. The entry stays in the list |
 | **Hide** / **Show** | Takes the entry out of the agent dialogs, or puts it back |
@@ -66,6 +66,9 @@ for work like cloning. It is set up in [Settings](settings-connectors); the step
   Some harnesses have no sign-out command, and the button is disabled for them.
 - **A row says Not verified, but you are signed in.** On macOS the login may be in the keychain,
   which Kubiq does not read. The agent still works.
+- **A red line says that a command or the model list failed.** The harness is installed but does not work.
+  Run it in a terminal to repair it, then press **Refresh**. If another program has the same name, set the
+  full path of the correct one as the entry's **Command**.
 - **A readout says the harness did not answer.** The sentence is the provider's; press **Refresh** to ask again.
   A harness that states no limit shows no meter, rather than an empty one.
 - **A harness is not in the list.** Kubiq did not find it. Add its default entry with **Add harness**. The ACP

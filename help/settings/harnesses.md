@@ -36,6 +36,8 @@ decides what an agent may reach. Both are sections of [Settings](settings). What
 
 ## When something goes wrong
 
+- **A red line under a harness.** Kubiq could not read it. The line gives the cause, such as a command that
+  does not start or a model list that failed. Repair the tool in a terminal, then press **Refresh**.
 - **A harness is not found.** Install it, or set its command: press **Add harness**, pick it and choose **Default**.
 - **A sign-in has expired.** Press **Sign in again** on its row.
 - **A harness is missing from the start menus.** Look for **Hidden** on its row and press **Show**. If it is the

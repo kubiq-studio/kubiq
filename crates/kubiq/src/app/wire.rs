@@ -3201,6 +3201,7 @@ impl AppState {
                 if self.on_harnesses_page() {
                     self.ask_acp_capabilities_all(false);
                     self.ask_login_statuses();
+                    self.ask_harness_errors();
                 }
                 cx.notify();
             }
@@ -3251,7 +3252,21 @@ impl AppState {
                 models,
                 last_model,
                 last_thinking,
+                error,
             } => {
+                // Why the harness could not be read is a fact of the harness, whoever asked.
+                let settings = &mut self.workbench.settings;
+                settings.harness_probing.remove(&agent_type);
+                match &error {
+                    Some(error) => {
+                        settings
+                            .harness_errors
+                            .insert(agent_type.clone(), error.clone());
+                    }
+                    None => {
+                        settings.harness_errors.remove(&agent_type);
+                    }
+                }
                 // The onboarding's Default agent step asks with no account; it takes its own.
                 self.workbench.agent_setup.apply_catalogue(
                     &agent_type,
@@ -3561,6 +3576,7 @@ impl AppState {
                 self.workbench.settings.acp_registry.checking = false;
                 self.workbench.settings.acp_registry.installing.clear();
                 self.workbench.settings.harness_refreshing.clear();
+                self.workbench.settings.harness_probing.clear();
                 cx.notify();
             }
 

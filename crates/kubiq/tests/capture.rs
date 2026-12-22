@@ -3239,7 +3239,7 @@ fn seed_harnesses(fx: &mut Fx) {
         modes: Vec::new(),
         unattended_mode: None,
         keeps_sessions: true,
-        quota: if id == "claude-code" || id == "codex" {
+        quota: if matches!(id, "claude-code" | "codex" | "copilot") {
             QuotaSource::Probe
         } else {
             QuotaSource::None
@@ -3255,6 +3255,7 @@ fn seed_harnesses(fx: &mut Fx) {
             info("claude-code", "Claude Code", true),
             info("claude-code-acp", "Claude Code (ACP)", true),
             info("codex", "Codex", true),
+            info("copilot", "GitHub Copilot CLI", true),
             info("opencode", "OpenCode", true),
             info("grok", "Grok", false),
         ],
@@ -3291,6 +3292,7 @@ fn seed_harnesses(fx: &mut Fx) {
         ),
         ("codex", "", LoginStatus::Unknown),
         ("codex", "client-a", LoginStatus::Missing),
+        ("copilot", "", LoginStatus::Unknown),
         ("opencode", "", LoginStatus::Unknown),
     ] {
         fx.send(Message::HarnessLoginStatus {
@@ -3299,6 +3301,47 @@ fn seed_harnesses(fx: &mut Fx) {
             status,
         });
     }
+    for (harness, error) in [
+        (
+            "grok",
+            "`grok --version` failed (exit status: 127): env: node: No such file or directory",
+        ),
+        (
+            "opencode",
+            "Model list not read: `opencode models` failed (exit status: 1): config is not valid JSON",
+        ),
+    ] {
+        fx.send(Message::HarnessCatalogue {
+            agent_type: harness.to_string(),
+            account: None,
+            models: Vec::new(),
+            last_model: String::new(),
+            last_thinking: String::new(),
+            error: Some(error.to_string()),
+        });
+    }
+    fx.send(Message::QuotaRead {
+        account: String::new(),
+        harness: "copilot".to_string(),
+        snapshot: Some(QuotaSnapshot {
+            account: String::new(),
+            harness: "copilot".to_string(),
+            plan: None,
+            email: None,
+            gauges: vec![QuotaGauge {
+                label: "Premium interactions".to_string(),
+                reading: QuotaReading::Count {
+                    used: 75,
+                    limit: Some(300),
+                },
+                resets_at: Some(now + 9 * 86_400),
+                window_secs: None,
+                detail: None,
+            }],
+            as_of: now - 60,
+        }),
+        error: None,
+    });
     let gauge = |label: &str, used_pct: u8, hours: i64, window: u64| QuotaGauge {
         label: label.to_string(),
         reading: QuotaReading::Window { used_pct },
@@ -3371,10 +3414,44 @@ fn harness_scenes(fx: &mut Fx, tag: &str) {
         s.toggle_new_agent_list(OpenList::Target, window, cx);
     });
     fx.shot(&format!("{tag}-harnesses-new-agent"));
+    update(fx, |s, window, cx| {
+        let target = Target::Harness {
+            agent_type: "opencode".to_string(),
+            account: None,
+        };
+        s.pick_new_agent_target(target, window, cx);
+    });
+    fx.send(Message::HarnessCatalogue {
+        agent_type: "opencode".to_string(),
+        account: None,
+        models: Vec::new(),
+        last_model: String::new(),
+        last_thinking: String::new(),
+        error: Some("Model list not read: `opencode models` failed (exit status: 1): config is not valid JSON".to_string()),
+    });
+    fx.shot(&format!("{tag}-harnesses-new-agent-error"));
     // The next pass starts from the same state.
     update(fx, |s, _, cx| {
         s.close_new_agent(cx);
         s.toggle_harness_hidden("opencode".to_string(), String::new(), cx);
+    });
+
+    // Copilot's plan and the harnesses that cannot be read, on a list short enough to show them.
+    let mut all = Vec::new();
+    update(fx, |s, _, cx| {
+        all = s.workbench.agent_types.clone();
+        s.workbench
+            .agent_types
+            .retain(|it| matches!(it.id.as_str(), "copilot" | "opencode" | "grok"));
+        for it in &mut s.workbench.agent_types {
+            it.available = true;
+        }
+        s.toggle_settings(cx);
+    });
+    fx.shot(&format!("{tag}-harnesses-errors"));
+    update(fx, |s, _, cx| {
+        s.close_settings(cx);
+        s.workbench.agent_types = all;
     });
 }
 

@@ -1652,7 +1652,7 @@ or has a command of its own. A second tab, **Registry**, holds the ACP registry.
 
 | Command | What it does |
 |---|---|
-| Refresh | Reads the sign-in and the plan again, together. The icon is a spinner until both answer |
+| Refresh | Reads the harness, the sign-in and the plan again, together. The icon is a spinner until both answer |
 | Sign in, Sign in again | Runs the harness's own login. On the default entry it acts on the user's own configuration |
 | Sign out | Asks in place first. On the default entry the question says that the terminal is signed out too |
 | Hide, Show | Takes the entry out of the agent dialogs, or puts it back |
@@ -1664,6 +1664,12 @@ the entry is: `Default`, `Hidden`, and one of `Signed in`, `Expired`, `Not signe
 `Not verified`. `Not verified` is the default entry whose files name no login: it can be in the
 system keychain (`G382`). While a sign-out question is up it takes the chips' room. The section asks
 for each status it does not have when it opens, and again after a sign-in or a sign-out.
+
+**A harness that cannot be read says why, in red under its row.** `SettingsState::harness_errors`
+holds the `error` of `HarnessCatalogue` by harness: its command does not run, or its model list
+failed. The section asks for it when it opens and on Refresh, for each installed harness with an
+entry that is not hidden. The first entry of the harness carries the line, because the fault is not
+of one entry. The New agent form shows it under the model, and the onboarding under its model pills.
 
 **Hiding is one filter, read in one place.** `UiSettings::hidden_harnesses` holds the hidden
 entries, on the interface's own layer. `WorkbenchState::offered_entries` applies it with the chat

@@ -3021,7 +3021,20 @@ pub(crate) fn check_command(command: &str) -> (bool, String) {
     };
     match wait_or_kill(&mut child, std::time::Duration::from_secs(5)) {
         Some(status) => command_outcome(child, status),
-        None => (false, "timed out".to_string()),
+        None => (false, TIMED_OUT.to_string()),
+    }
+}
+
+/// [`check_command`]'s detail for a program that started and did not end.
+const TIMED_OUT: &str = "timed out";
+
+/// Why the user's own `command` for a harness does not run, if it does not. A program that starts
+/// and does not end is not a failure: an ACP adapter has no `--version` and waits for its stdin.
+pub(crate) fn command_problem(command: &str) -> Option<String> {
+    match check_command(command) {
+        (true, _) => None,
+        (false, detail) if detail == TIMED_OUT => None,
+        (false, detail) => Some(format!("Command `{command}` failed: {detail}")),
     }
 }
 
@@ -3119,7 +3132,12 @@ fn command_outcome(
     if status.success() {
         (true, line)
     } else {
-        (false, format!("exited with status {status}"))
+        let said = if line.is_empty() {
+            line
+        } else {
+            format!(": {line}")
+        };
+        (false, format!("{status}{said}"))
     }
 }
 
@@ -5557,5 +5575,17 @@ mod tests {
 
         assert!(kept.join("projects").join("store.jsonl").exists());
         assert!(!gone.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_custom_command_that_does_not_run_says_why() {
+        assert_eq!(command_problem("true"), None);
+        assert_eq!(
+            command_problem("kubiq-no-such-binary").as_deref(),
+            Some("Command `kubiq-no-such-binary` failed: not found on PATH")
+        );
+        let problem = command_problem("sh -c 'echo no node >&2; exit 3'").unwrap();
+        assert!(problem.ends_with("exit status: 3: no node"), "{problem}");
     }
 }
