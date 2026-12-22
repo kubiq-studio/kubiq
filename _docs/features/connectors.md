@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: Named authenticated identities at GitHub, GitLab, Gitea, Azure DevOps, Atlassian, Google Workspace and Microsoft Entra ID — cloud or self-hosted, several per provider — created by completing a flow, with the token in the OS keychain and an untrusted certificate resolved by pinning one confirmed fingerprint to the instance.
 read_when: you are changing how Kubiq authenticates against an external service, where those tokens live, or how a browser-based login reaches the application
-updated: 2026-12-16
+updated: 2026-12-22
 verified: 2026-12-16
 code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/refresh.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
 depends_on: [tech-transport, tech-agent-manager, feat-workbench]
@@ -64,6 +64,14 @@ Azure DevOps profile service names the account. The record names the Entra conne
 Kubiq stores no token for it. Every use asks the Entra connection again, so a task sync, a
 repository listing and a clone work unchanged. The connection's status is the Entra connection's
 status. The legacy browser flow and the token flow stay on offer beside it.
+
+**A pasted Azure DevOps token needs the URL of the organization**, such as
+`https://dev.azure.com/contoso`, or of a server collection. Azure DevOps has no address that serves
+every organization, so the token flow with an empty instance fails with `BadInstance` before it asks
+for the token. The host sends the token as basic auth with an empty user, and asks
+`<instance>/_apis/connectionData` who it belongs to. Azure DevOps answers 401 to a personal access
+token sent as a bearer. The browser flow and the Entra flow name no organization, so task sync cannot
+use their connections (`G633`).
 
 **Deleting an Entra connection leaves its Azure DevOps connections in place, signed out.** The
 Disconnect question counts the Azure DevOps connections that sign in through it. Such a connection

@@ -559,6 +559,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G630 | `ApiEvent::Refused` and `ApiEvent::Curl` name no request, so the reason of a refused rename or value shows above the tree and not at its cause. | [`features/workbench-api.md`](./features/workbench-api.md) |
 | G631 | The secrets, values and history of a removed API source stay on disk. | [`features/workbench-api.md`](./features/workbench-api.md) |
 | G632 | The OpenCollection reader and writer were matched to Bruno's published source. No collection that Bruno wrote was opened, and Bruno opened no file that Kubiq wrote. | [`features/workbench-api.md`](./features/workbench-api.md) |
+| G633 | An Azure DevOps connection made by the browser flow or through Entra names no organization. Its `account` is the user's display name, and a task provider that reads the account as the organization builds a wrong URL. Only a pasted token with an organization URL reaches work items. Closing it is an organization URL on those two flows. | [`features/connectors.md`](./features/connectors.md) |
 
 
 ## Related docs

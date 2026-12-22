@@ -229,6 +229,7 @@ listener = [
     "dep:minisign-verify",
     "dep:semver",
     "dep:keyring",
+    "dep:base64",
 ]
 # Talking to the desktop directly: `notifications`, deleting to its trash, and `shell_integration`.
 desktop = ["dep:notify-rust", "dep:trash", "dep:winreg"]

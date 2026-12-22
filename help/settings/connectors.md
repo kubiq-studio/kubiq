@@ -19,7 +19,7 @@ see [Accounts](agents-accounts).
 | Part | What it does |
 |---|---|
 | **Connect…** | Opens the connect dialog; its steps are in [Sign in a connector](how-to-sign-in-a-connector) |
-| **Provider**, **Instance** | In that dialog: which service, and the base URL of a self-managed install; empty means the provider's own cloud |
+| **Provider**, **Instance** | In that dialog: which service, and the base URL of a self-managed install; empty means the provider's own cloud. For an Azure DevOps token, type the URL of your organization, such as `https://dev.azure.com/contoso` |
 | **How** | **Paste a token** (needs no registered application), **Enter a code** (you type a code Kubiq shows) or **Open a browser**; only the ways that work for that provider are offered |
 | **Application** | Which registered application Kubiq signs in through: **Default** where this build ships one, one of your registrations, or **Another instance…** |
 | **Name** | What to call the identity; you can rename it later |
@@ -42,6 +42,8 @@ see [Accounts](agents-accounts).
 - **The dialog says This server's certificate did not validate.** Compare the details shown with
   what you expect, then press **Trust this certificate** or **Cancel**. The choice applies to that
   server for every connection on it; remove it later with **Forget**.
+- **An Azure DevOps token is refused.** Check that **Instance** holds the URL of your organization,
+  and that the token was made in that organization and has not expired.
 - **Open a browser needs an application.** On a self-managed install, register one with **App
   registration…** and pick it under **Application**, or paste a token instead.
 - **The browser does not open.** The dialog shows the link to open yourself and keeps waiting.

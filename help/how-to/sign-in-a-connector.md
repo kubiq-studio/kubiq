@@ -10,7 +10,7 @@ related: [settings-connectors, agents-accounts]
 Use this when you want Kubiq to act on a code host as you, for example to list and clone your repositories. This is not the login a harness runs under; that is an [account](agents-accounts).
 
 1. Open **Settings** from the title bar, then **Connectors**, and press **Connect…**.
-2. Pick the **Provider**. For a company's own install, type its address under **Instance**; empty means the provider's own cloud.
+2. Pick the **Provider**. For a company's own install, type its address under **Instance**; empty means the provider's own cloud. For an Azure DevOps token, type the URL of your organization, such as `https://dev.azure.com/contoso`.
 3. Pick **How**: **Paste a token**, **Enter a code** or **Open a browser**. Only the ways that work for that provider are offered.
 4. If **Application** is shown, keep **Default** or choose an application you registered.
 5. Type a **Name** for the identity and press **Connect**.

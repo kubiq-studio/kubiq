@@ -12,6 +12,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine as _;
 use serde_json::Value;
 use kubiq_proto::connectors::{CertInfo, ConnectError};
 
@@ -58,13 +59,24 @@ pub fn agent(pin: Option<&str>, seen: &Seen) -> ureq::Agent {
 
 /// A GET that answers JSON, with an optional bearer token.
 pub fn get_json(pin: Option<&str>, url: &str, token: Option<&str>) -> Result<Value, Failure> {
+    get(pin, url, token.map(|token| format!("Bearer {token}")))
+}
+
+/// A GET that answers JSON, with a personal access token as the password of a basic pair whose
+/// user is empty. Azure DevOps answers 401 to the same token sent as a bearer.
+pub fn get_json_basic(pin: Option<&str>, url: &str, token: &str) -> Result<Value, Failure> {
+    let pair = base64::engine::general_purpose::STANDARD.encode(format!(":{token}"));
+    get(pin, url, Some(format!("Basic {pair}")))
+}
+
+fn get(pin: Option<&str>, url: &str, authorization: Option<String>) -> Result<Value, Failure> {
     let seen = super::tls::seen();
     let mut request = agent(pin, &seen)
         .get(url)
         .set("Accept", "application/json")
         .set("User-Agent", USER_AGENT);
-    if let Some(token) = token {
-        request = request.set("Authorization", &format!("Bearer {token}"));
+    if let Some(authorization) = authorization {
+        request = request.set("Authorization", &authorization);
     }
     read(request.call(), &seen)
 }
@@ -139,5 +151,54 @@ pub fn map_error(error: ureq::Error, seen: &Seen) -> Failure {
             }
             _ => Failure::Connect(ConnectError::Http(transport.to_string())),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::providers;
+    use super::*;
+    use kubiq_proto::connectors::ProviderId;
+
+    /// The Azure DevOps token check, against a server that does what Azure DevOps does: 401 for a
+    /// token sent as a bearer, and `connectionData` for the same token as a basic pair.
+    #[test]
+    fn an_azure_devops_token_is_sent_as_a_basic_pair() {
+        let server = tiny_http::Server::http(("127.0.0.1", 0)).unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let served = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let request = server.recv().unwrap();
+                assert_eq!(request.url(), "/contoso/_apis/connectionData");
+                // base64(":pat")
+                let known = request.headers().iter().any(|header| {
+                    header.field.equiv("Authorization") && header.value.as_str() == "Basic OnBhdA=="
+                });
+                let (code, body) = match known {
+                    true => (
+                        200,
+                        r#"{"authenticatedUser":{"id":"1","providerDisplayName":"Ada"}}"#,
+                    ),
+                    false => (401, ""),
+                };
+                let answer = tiny_http::Response::from_string(body).with_status_code(code);
+                request.respond(answer).unwrap();
+            }
+        });
+
+        let provider = ProviderId::AzureDevops;
+        let instance = format!("http://127.0.0.1:{port}/contoso/");
+        let path = providers::of(provider).whoami;
+        let url = providers::api_url(provider, Some(&instance), path).unwrap();
+        assert!(matches!(
+            get_json(None, &url, Some("pat")),
+            Err(Failure::Connect(ConnectError::Http(text))) if text == "HTTP 401"
+        ));
+        let body = get_json_basic(None, &url, "pat").unwrap();
+        assert_eq!(
+            providers::account_name(provider, &body).as_deref(),
+            Some("Ada")
+        );
+        served.join().unwrap();
     }
 }

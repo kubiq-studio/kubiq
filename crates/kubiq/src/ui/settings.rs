@@ -7018,6 +7018,10 @@ fn choosing_connector(
                 InstanceNeed::Tenant => {
                     "The tenant: a tenant id or a domain, or common. Empty is organizations."
                 }
+                _ if provider == ProviderId::AzureDevops => {
+                    "The URL of your organization, such as https://dev.azure.com/contoso, or of a \
+                     server collection. A pasted token needs it."
+                }
                 _ => "The base URL of a self-managed install. Empty is the provider's own cloud.",
             };
             rows.push(labelled(
