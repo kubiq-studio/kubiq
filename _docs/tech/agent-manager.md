@@ -281,6 +281,15 @@ prompt. A steering bridge owes each merged prompt one extra `TurnEnded` when the
 consumer counting a turn per prompt stays paired. Kubiq's host carries it to the window on
 `ConvUpdate::Started::steers` (`D234`).
 
+**A run can lose every tool of its harness.** `RunSpec::mcp_only` leaves the agent the tools of its MCP
+servers and no other, so it has no shell and writes no file. `Harness::mcp_only` says whether a harness
+can do it, and `provision` refuses the run for one that cannot. Only the native `claude-code` can today
+(`--tools ""`). Kubiq runs the illustrator this way: the background agent that draws a figure from a brief
+([Transport contract](./transport-contract.md)). The illustrator uses the account of the conversation that
+asked. Its harness, model and thinking level are the conversation's, unless an agent definition named
+`illustrator` states others. `Profile::fast_model` is the model of a brief with `detail: simple`. The
+library records it and never reads it, and no form in the interface sets it yet.
+
 **A system prompt is a typed field, and the library says where it reaches before a run.**
 `RunSpec::system_prompt` is a `SystemPrompt { text, mode }`, with `SystemPromptMode` `Replace` or
 `Append`. `Harness::system_prompt_support(&IoModes)` answers a `SystemPromptSupport { replace,

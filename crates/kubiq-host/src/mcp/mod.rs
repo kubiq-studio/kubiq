@@ -57,6 +57,12 @@
 //! - `discovery`: the `kubiq-discovery` server, a project discovery's draft through
 //!   [`crate::discovery::Discoveries`], injected only into the agent a discovery started
 //!
+//! - `figure`: the `kubiq-figure` server, one tool, `draw_figure`, for every hosted agent unless
+//!   `HostSettings::figures` is off. The host draws and checks a figure and files it in
+//!   [`crate::figures::Figures`]. A format only the interface draws, and every preview, is a round
+//!   trip to one window ([`kubiq_proto::messages::Message::FigureRender`]) that waits in
+//!   [`crate::browser::Commands`]
+//!
 //! - `ext`: the servers an edition contributes (`D268`), served as a `ServiceReach` with the
 //!   caller's facts, the SQL servers' reach and `DbReach`
 //!
@@ -93,6 +99,7 @@ pub mod catalogue;
 pub mod code_nav;
 mod discovery;
 pub mod ext;
+mod figure;
 mod help;
 mod kb;
 mod mission;
@@ -133,6 +140,9 @@ pub use catalogue::{canonical, catalogue, knows};
 #[cfg(feature = "index")]
 pub use code_nav::{CodeAsk, reach as code_reach};
 pub use discovery::reach as discovery_reach;
+pub use figure::{
+    FORMATS as FIGURE_FORMATS, answered as figure_answered, brief_files, reach as figure_reach,
+};
 pub use registry::{AgentFacts, ProjectFacts, Registry};
 pub use remote::RemoteCalls;
 pub use notebook::reach as notebook_reach;
@@ -228,7 +238,8 @@ pub struct ArchifyReach {
 /// A built-in server whose tools a host service answers: `call(tool, arguments, facts)`, run on a
 /// thread of its own per call ([`server::start`]'s `services`). The generic shape of a server that
 /// needs nothing from the listener but the caller's [`AgentFacts`] — the service closes over its own
-/// handle. The server's tools are still a row in [`catalogue`], which `tools/list` reads.
+/// handle. The server's tools are still a row in [`catalogue`], which `tools/list` reads. An object
+/// that carries `png_base64` is answered as MCP image content, with its `text` beside it.
 #[derive(Clone)]
 pub struct ServiceReach {
     /// The catalogue slug it answers (`kubiq-runbook`).

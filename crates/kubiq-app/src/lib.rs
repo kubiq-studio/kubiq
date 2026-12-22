@@ -242,6 +242,11 @@ pub struct Contributions {
     /// coordinator's store family. `register` substitutes by id, `remove` drops a seeded one.
     /// Unconditional, for the reason `task_providers` is.
     pub data_drivers: kubiq_host::data::Registry,
+    /// The layout engines of agent figures (`kubiq_figure::layout::LayoutEngine`): each one places
+    /// the boxes and routes the edges of a graph. **Seeded with the base's own** (`dagre`).
+    /// `HostSettings::figure_layout` names the preferred one. `register` substitutes by id, `remove`
+    /// drops a seeded one. Unconditional, for the reason `task_providers` is.
+    pub layout_engines: kubiq_host::figures::Registry,
     /// The settings container, both instances — the application overlay and the project dialog
     /// (`D180`). Seeded with the base's own 15 + 8.
     #[cfg(feature = "ui")]
@@ -322,6 +327,7 @@ impl Default for Contributions {
             test_adapters: kubiq_test::adapter::Registry::with_defaults(),
             discovery_sections: kubiq_host::discovery::Registry::with_defaults(),
             data_drivers: kubiq_host::data::Registry::with_defaults(),
+            layout_engines: kubiq_host::figures::Registry::with_defaults(),
             #[cfg(feature = "ui")]
             settings_sections: kubiq::ext::settings::base_registry(),
             #[cfg(feature = "ui")]
@@ -582,6 +588,7 @@ pub fn run(boot: Boot) {
         boot.contributions.test_adapters,
         boot.contributions.discovery_sections,
         boot.contributions.data_drivers,
+        boot.contributions.layout_engines,
     );
 
     // After the coordinator, so a client that attaches in the same breath has something to talk to,

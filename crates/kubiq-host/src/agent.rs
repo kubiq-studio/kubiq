@@ -290,6 +290,24 @@ fn extra_rw_of(record: DefinitionRecord, project_root: Option<&Path>) -> Vec<Str
     }
 }
 
+/// Take everything out of an illustrator's run but its identity and its model. `flags` holds the
+/// picks, which are exact here.
+fn only_draws(spec: &mut agent_manager::spec::RunSpec, flags: &resolve::RunFlags) {
+    spec.mcp_only = true;
+    if flags.account.is_none() {
+        spec.account = None;
+    }
+    spec.model = flags.model.clone();
+    spec.thinking = flags.thinking.clone();
+    spec.skills.clear();
+    spec.mcps.clear();
+    spec.mcp_as_skill.clear();
+    spec.hooks.clear();
+    spec.config_bases.clear();
+    spec.initial = None;
+    spec.policy = None;
+}
+
 fn union(mut saved: Vec<String>, picked: Vec<String>) -> Vec<String> {
     for name in picked {
         if !saved.contains(&name) {
@@ -337,6 +355,8 @@ pub struct Agents {
     /// cached grant is composed with the listener's proxy route. `None` composes every server as
     /// the catalog names it.
     mcp_grants: Option<Arc<crate::mcp::auth::Grants>>,
+    /// Whether a run gets the `kubiq-figure` server (`HostSettings::figures`).
+    figures: bool,
 }
 
 /// A run composed and ready to spawn: what to exec, where its configuration
@@ -444,6 +464,10 @@ pub struct ConverseOptions {
     /// The system prompt the interface composed for this run, placed on `RunSpec::system_prompt`
     /// after `resolve`. The library drops a mode the harness cannot take, with a warning.
     pub system_prompt: Option<agent_manager::spec::SystemPrompt>,
+    /// An illustrator (`crate::figures::illustrator`): `kubiq-figure` is its only server and it has
+    /// no tool of its own. The account, the model and the thinking level above are then exact, so
+    /// `None` is none and never the definition's. The definition is named for its trust check only.
+    pub illustrator: bool,
 }
 
 /// A sign-in into an account's config home (`D194`) that has been prepared and not yet
@@ -560,6 +584,7 @@ impl Agents {
             mcp_base: None,
             mcp_agents: crate::mcp::Registry::new(),
             mcp_grants: None,
+            figures: true,
         }
     }
 
@@ -605,6 +630,11 @@ impl Agents {
     /// Read at the next spawn, like the settings above: a policy is rendered once.
     pub fn set_environment(&mut self, environment: Environment) {
         self.environment = environment;
+    }
+
+    /// Whether a run gets the `kubiq-figure` server, from the host settings. Read at the next spawn.
+    pub fn set_figures(&mut self, figures: bool) {
+        self.figures = figures;
     }
 
     /// Follow the host settings, which are what the user last chose.
@@ -1113,6 +1143,44 @@ impl Agents {
         flattened(&store, id).is_some_and(|record| record.may_create_workspace == Some(true))
     }
 
+    /// The named definition with its `extends` chain folded in, through the run's scope. `None` for
+    /// one that does not exist or is disabled.
+    pub(crate) fn definition_record(
+        &self,
+        id: &str,
+        project: Option<ProjectId>,
+    ) -> Option<DefinitionRecord> {
+        let global = self.definition_store();
+        let scoped = project.map(|project| self.project_definition_store(project));
+        let store =
+            ScopedProfileStore::new(&global, scoped.as_ref().map(|it| it as &dyn ProfileStore));
+        flattened(&store, id).filter(|record| record.disabled != Some(true))
+    }
+
+    /// Whether an illustrator can run on `agent_type`: it answers over a bridge, and it can run
+    /// with no tool of its own. The error says what to do about it.
+    pub(crate) fn can_illustrate(&self, agent_type: &str) -> Result<()> {
+        let harness = harness::resolve(agent_type)
+            .ok_or_else(|| anyhow!("unknown agent type '{agent_type}'"))?;
+        if !harness.io_support().structured || !harness.mcp_only() {
+            bail!(
+                "{} cannot draw in the background, because it cannot run without its own tools. \
+                 Add an agent definition named \"{}\" on a harness that can.",
+                harness.display_name(),
+                crate::figures::illustrator::ILLUSTRATOR
+            );
+        }
+        Ok(())
+    }
+
+    /// Whether two agent types are the same harness, whatever each is called by.
+    pub(crate) fn same_harness(&self, one: &str, other: &str) -> bool {
+        match (harness::resolve(one), harness::resolve(other)) {
+            (Some(one), Some(other)) => one.id() == other.id(),
+            _ => false,
+        }
+    }
+
     /// The named definition's `defaults` with its `extends` chain folded in, through the run's scope.
     #[cfg(test)]
     fn definition_defaults(&self, id: &str, project: Option<ProjectId>) -> Option<ProfileDefaults> {
@@ -1218,6 +1286,7 @@ impl Agents {
                     .collect(),
                 policies: definition.policies,
                 extends: kept.extends,
+                fast_model: kept.fast_model,
                 isolate: kept.isolate,
                 ..Default::default()
             };
@@ -2040,6 +2109,16 @@ impl Agents {
                 injected.push(name.to_string());
             }
         }
+        // The one of them with a switch of its own. Off is off, whoever named it.
+        if !self.figures {
+            injected.retain(|name| name != crate::mcp::catalogue::KUBIQ_FIGURE);
+        }
+        if options.illustrator {
+            if !self.figures || self.mcp_base.is_none() {
+                bail!("the figure tool is not available");
+            }
+            injected = vec![crate::mcp::catalogue::KUBIQ_FIGURE.to_string()];
+        }
         // Skills have no built-ins to split off. A run that picked none leaves the definition's
         // list to `resolve` (which also follows its `extends` chain); one that picked some hands
         // down the definition's own row with them added, since `flags.skills` outranks it.
@@ -2119,6 +2198,9 @@ impl Agents {
         });
         spec.problems.extend(catalog_problems);
         spec.system_prompt = system_prompt;
+        if options.illustrator {
+            only_draws(&mut spec, &flags);
+        }
         // Kubiq's own instructions go after the definition's, never in place of them: where they
         // land is the library's answer, so no harness detail is named here.
         if let Some(extra) = extra_instructions {
@@ -2465,6 +2547,28 @@ impl Agents {
                     dir = %dir.display(),
                     "retire: pane gone; removed its run directory"
                 );
+            }
+        }
+    }
+
+    /// The empty folder illustrators run in, so that no project instructions reach one. The startup
+    /// sweep takes it with the run directories.
+    pub(crate) fn illustrator_cwd(&self) -> Result<PathBuf> {
+        let dir = self.run_dir_for(crate::figures::illustrator::ILLUSTRATOR);
+        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        Ok(dir)
+    }
+
+    /// What removes an illustrator's run: its key, its run directory and its session record. Nobody
+    /// resumes one.
+    pub(crate) fn retiring_illustrator(&self, agent: AgentId) -> impl FnOnce() + Send + use<> {
+        let key = agent.to_string();
+        let agents = self.mcp_agents.clone();
+        let dirs = [self.run_dir_for(&key), self.sessions_dir().join(&key)];
+        move || {
+            agents.forget(&key);
+            for dir in dirs {
+                let _ = std::fs::remove_dir_all(dir);
             }
         }
     }
@@ -4865,6 +4969,118 @@ mod tests {
 
         assert_eq!(composed.account(), None);
         agents.retire(pane);
+    }
+
+    /// `HostSettings::figures` off leaves the figure server out, even for a run that names it.
+    #[test]
+    fn the_figure_server_is_injected_unless_the_setting_is_off() {
+        fn names(dir: &Path, text: &str) -> bool {
+            std::fs::read_dir(dir).unwrap().flatten().any(|entry| {
+                let path = entry.path();
+                if path.is_dir() {
+                    names(&path, text)
+                } else {
+                    std::fs::read_to_string(&path).is_ok_and(|read| read.contains(text))
+                }
+            })
+        }
+        let cwd = tempfile::TempDir::new().unwrap();
+        for on in [true, false] {
+            let root = tempfile::TempDir::new().unwrap();
+            let mut agents = with_a_harness(root.path());
+            agents.set_mcp("http://127.0.0.1:1".to_string(), Default::default());
+            agents.set_figures(on);
+            let options = ConverseOptions {
+                mcps: vec![crate::mcp::catalogue::KUBIQ_FIGURE.to_string()],
+                ..Default::default()
+            };
+            agents
+                .compose(
+                    PaneId::generate(),
+                    "claude-code",
+                    cwd.path(),
+                    Vec::new(),
+                    options,
+                )
+                .unwrap();
+            assert!(names(root.path(), "/kubiq-nav"), "the others stay");
+            assert_eq!(names(root.path(), "/kubiq-figure"), on);
+        }
+    }
+
+    /// An illustrator keeps the picks and loses the rest: no tool, no server but the figures', and
+    /// nothing of the definition it was picked from.
+    #[test]
+    fn an_illustrator_run_has_the_figure_tool_and_nothing_else() {
+        let root = tempfile::TempDir::new().unwrap();
+        let mut agents = with_a_harness(root.path());
+        agents
+            .save_definition(AgentDefinition {
+                model: Some("a-big-model".to_string()),
+                mcps: vec!["kubiq-nav".to_string()],
+                ..a_definition("rich")
+            })
+            .unwrap();
+        let cwd = agents.illustrator_cwd().unwrap();
+        let compose = |agents: &Agents, model: Option<&str>, agent_type: &str| {
+            agents.compose_run(
+                &AgentId::generate().to_string(),
+                agent_type,
+                &cwd,
+                Vec::new(),
+                IoModes::Structured,
+                ConverseOptions {
+                    model: model.map(str::to_string),
+                    definition: Some("rich".to_string()),
+                    illustrator: true,
+                    ..Default::default()
+                },
+            )
+        };
+        assert!(
+            compose(&agents, None, "claude-code").is_err(),
+            "no listener"
+        );
+        agents.set_mcp("http://127.0.0.1:1".to_string(), Default::default());
+        for model in [None, Some("a-small-model")] {
+            let composed = compose(&agents, model, "claude-code").unwrap();
+            let argv = &composed.provisioned.launch.args;
+            assert!(argv.windows(2).any(|w| w == ["--tools", ""]), "{argv:?}");
+            let args = argv.join("\n");
+            assert!(!args.contains("a-big-model"), "the picks are exact: {args}");
+            assert_eq!(args.contains("a-small-model"), model.is_some());
+            let config = std::fs::read_dir(&composed.dir)
+                .unwrap()
+                .flatten()
+                .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+                .collect::<String>()
+                + &args;
+            assert!(config.contains("/kubiq-figure"));
+            assert!(!config.contains("/kubiq-nav"));
+        }
+        // A harness that keeps its tools is refused, never run with them.
+        assert!(compose(&agents, None, "codex").is_err());
+        assert!(agents.can_illustrate("claude-code").is_ok());
+        let refused = agents.can_illustrate("codex").unwrap_err().to_string();
+        assert!(refused.contains("\"illustrator\""), "{refused}");
+
+        agents.set_figures(false);
+        assert!(compose(&agents, None, "claude-code").is_err());
+    }
+
+    /// The interface does not carry the fast model yet, so a save must not drop it.
+    #[test]
+    fn a_save_keeps_the_fast_model_of_a_definition() {
+        let root = tempfile::TempDir::new().unwrap();
+        let agents = with_a_harness(root.path());
+        agents.save_definition(a_definition("one")).unwrap();
+        let store = agents.definition_store();
+        let mut record = store.profile("one").unwrap().unwrap();
+        record.fast_model = Some("quick".to_string());
+        store.save(&record).unwrap();
+        agents.save_definition(a_definition("one")).unwrap();
+        let kept = agents.definition_record("one", None).unwrap();
+        assert_eq!(kept.fast_model.as_deref(), Some("quick"));
     }
 
     /// An account referencing an environment variable is listed by its id.

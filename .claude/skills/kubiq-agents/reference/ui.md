@@ -19,7 +19,7 @@ taken was taken as somebody.
 
 | Concern | API |
 |---|---|
-| The transcript | `ConvBlock` — `User(String)`, `Agent { body, subagent }`, `Thought { body, subagent }`, `Tool { call, open }`. `subagent()` / `subagent_id()`; `visible_blocks()` filters to what is being viewed |
+| The transcript | `ConvBlock` — `User(String)`, `Agent { body, subagent }`, `Thought { body, subagent }`, `Tool { call, open }`, `Figure(Box<FigureBlock>)` (an upsert by figure id: `figure(id)`, `update_figure(record)`). `subagent()` / `subagent_id()`; `visible_blocks()` filters to what is being viewed, and mirrors a subagent's figures into the main transcript after the spawning call. `insert_block` is the only way to put a block in the middle: it moves every stored index |
 | Applying the wire | `is_next(seq)` then `apply(seq, update)`; `ended(stop_reason)`, `unloaded()` |
 | Run state | `Run::{Idle, Working, Ended}`, `activity()` |
 | Spend | `context_pct()` (the ring), `tokens()`, `total_tokens()`, `cached_tokens()`, `cost_usd()`, `subagent_spend()`, `subagent_tokens(kind)` (a delegate's total and cached part, keyed by subagent **type**), `rate_limit_five_hour_pct()` |
@@ -43,13 +43,16 @@ into — an index and nothing else.
 | `plan_rows()` | The row walk, lifted out of `transcript()` so it is testable with no element: one `RowKind` per row — `Block`, `Group`, `Thinking`, `Adrift`, `Empty`, `Writing` — plus each row's anchor, key and height signature |
 | `transcript()` | Draws what `plan_rows()` planned, through the virtual list |
 | `one_block()` | The arm reused for an unfolded card and for the ones a fold opens |
+| `picture_shapes()` | The height signature of each row with a picture, for `plan_rows()`. It reads the caches and asks for no render |
+| `figure::card()`, `figure::dialog_controls()`, `figure::menu_overlay()`, `figure::panel()` | An agent's figure: the card, the footer of the zoom dialog, the Copy and Save menus, the tab for a terminal pane's agent. The clicks and exports are in `app/figures.rs`, the pictures and steps in `state/figures.rs` |
+| `fence::extensions()` / `publish()` | A **closed** Mermaid fence of an agent body as a picture, over the window's diagram cache |
 | `tool_group()` | The `N earlier calls` row |
 | `thought_group()` | The bordered `THINKING` box over a whole run of thoughts, its caption the disclosure |
 | `writing_mark()` | The running mark at the tail |
 | `tail_signature()` | What the follow-the-tail scroll compares, over the **visible** blocks it is handed |
 | `Built` (private) | The children the walk produces: which block each stands for, and the off-screen ones left unbuilt behind a measured stand-in |
 | `to_tail_button()` | The `Go to last message` overlay, drawn only while the transcript is away from its tail |
-| `find::bar()` / `find::open` / `find::step` / `find::refresh` | The transcript's find bar (⌘F, under the `Conversation` key context). Searches user turns and agent messages (`state::transcript_find`), paints hits through `TranscriptScroll::mark_body`, state on `TranscriptScroll::find` |
+| `find::bar()` / `find::open` / `find::step` / `find::refresh` | The transcript's find bar (⌘F, under the `Conversation` key context). Searches user turns, agent messages and figure titles (`state::transcript_find`), paints hits through `TranscriptScroll::mark_body`, state on `TranscriptScroll::find` |
 | `permission()` | The block-attached prompt and its self-contained fallback |
 | `needs_you_strip()`, `waiting_count()` | The answerable strip, and its count badge above one request |
 | `footer()`, `delegate_spend_tip()` | The run pill, the context ring, `ctx`, `tot`, the cache ring — and what those readouts mean on a delegate's transcript |

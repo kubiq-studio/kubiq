@@ -44,10 +44,13 @@ use kubiq_proto::conversation::{
     StopReason, Subagent, TokenSpend, ToolCallPatch, ToolCallRecord, ToolContent, ToolKind,
     ToolLocation, ToolStatus, UsageRecord,
 };
+use kubiq_proto::figure::FigureId;
 use kubiq_proto::messages::Message;
 use kubiq_proto::stats::UsageRow;
 use kubiq_proto::work::AgentId;
 
+use crate::figures::FigureFeed;
+use crate::figures::placing::Placing;
 use crate::store::usage::Usage;
 
 /// Where this conversation's spend is filed, carried by the pump.
@@ -431,6 +434,9 @@ impl Conversation {
     ///
     /// `quota` is where a reading this harness pushes mid-turn is filed. `None` for a run with no
     /// account behind it: a window belongs to an identity, and there is no identity to key one by.
+    ///
+    /// `figures` is where the pump reads the figures this agent drew, to place each one in the
+    /// stream ([`crate::figures::placing`]).
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         id: AgentId,
@@ -442,6 +448,7 @@ impl Conversation {
         quiet: bool,
         flags: Arc<ConvFlags>,
         fire: Option<AskFire>,
+        figures: Option<FigureFeed>,
     ) -> Self {
         let input = bridge.input();
         let kill = bridge.killer();
@@ -487,6 +494,7 @@ impl Conversation {
                     pump_input,
                     fire,
                     pump_turns,
+                    figures,
                 )
             })
             .ok();
@@ -865,9 +873,38 @@ fn pump(
     input: Option<Arc<dyn AgentInputSink>>,
     fire: Option<AskFire>,
     turns: Arc<Turns>,
+    figures: Option<FigureFeed>,
 ) {
+    // Everything the pump says goes out here, so a figure and the harness's own frame share one
+    // sequence and one capture. `false` is a window that has gone.
     let mut seq = start_seq;
+    let capture = flags.clone();
+    let mut say = |update: ConvUpdate, raw: Option<String>| -> bool {
+        seq += 1;
+        seq_counter.store(seq, Ordering::Relaxed);
+        match &update {
+            // A figure carries a whole scene.
+            ConvUpdate::Figure(block) => {
+                tracing::debug!(agent = %id, seq, figure = %block.figure.id, "conversation figure")
+            }
+            _ => tracing::debug!(agent = %id, seq, update = ?update, "conversation update"),
+        }
+        let message = Message::ConversationUpdate {
+            agent_id: id,
+            seq,
+            update: Box::new(update),
+            raw,
+        };
+        // The capture, when one is open: the update and the harness's own frame behind it, handed
+        // to a writer thread. Recorded before the send rather than after, so the file's order is
+        // the order the pump saw — and it costs a lock and a branch when nothing is recording.
+        capture.record(Direction::Outbound, &message);
+        out.send(message)
+    };
+    let mut placing = figures.map(Placing::new);
     let mut stop_reason = StopReason::EndTurn;
+    // Why the stream broke. Said after the last update, because an update clears a window's error.
+    let mut failure = None;
     // The opening reply, until the turn carrying it ends and it is published. `None` after that,
     // which is also what it is for every turn after the first: this pass runs once.
     let mut gathering: Option<Gathering> = None;
@@ -886,10 +923,7 @@ fn pump(
             Ok(None) => break,
             Err(error) => {
                 tracing::warn!(agent = %id, %error, "conversation stream failed");
-                out.send(Message::ConversationError {
-                    agent_id: id,
-                    error: error.to_string(),
-                });
+                failure = Some(error.to_string());
                 stop_reason = StopReason::Failed;
                 break;
             }
@@ -1022,6 +1056,20 @@ fn pump(
             }
         }
 
+        // The figures that go before this update, and the ids its tool result names.
+        let mut before = Vec::new();
+        let mut named = Vec::new();
+        if let Some(placing) = &mut placing {
+            match &event {
+                // What no tool result claimed belongs to the turn that is ending.
+                AgentEvent::TurnEnded { .. } => before = placing.at_turn_end(),
+                // The history is over, so what it did not name goes here.
+                AgentEvent::SessionStarted { .. } if replaying => {
+                    before = placing.at_history_end();
+                }
+                _ => named = figures_named(&event),
+            }
+        }
         if matches!(event, AgentEvent::SessionStarted { .. }) {
             replaying = false;
         }
@@ -1049,20 +1097,17 @@ fn pump(
             *slot = Some(title.clone());
         }
 
-        seq += 1;
-        seq_counter.store(seq, Ordering::Relaxed);
-        tracing::debug!(agent = %id, seq, update = ?update, "conversation update");
-        let message = Message::ConversationUpdate {
-            agent_id: id,
-            seq,
-            update: Box::new(update),
-            raw,
-        };
-        // The capture, when one is open: the update and the harness's own frame behind it, handed
-        // to a writer thread. Recorded before the send rather than after, so the file's order is
-        // the order the pump saw — and it costs a lock and a branch when nothing is recording.
-        flags.record(Direction::Outbound, &message);
-        let listening = out.send(message);
+        let after = placing
+            .as_mut()
+            .map(|placing| placing.after(&update, named))
+            .unwrap_or_default();
+        for figure in before {
+            say(figure, None);
+        }
+        let mut listening = say(update, raw);
+        for figure in after {
+            listening = say(figure, None);
+        }
 
         // A meter that refuses is logged and dropped, on the same bargain `Usage::open` makes: a
         // read-only config root costs the user their token history, not their session.
@@ -1079,6 +1124,19 @@ fn pump(
             turns.end_all();
             return;
         }
+    }
+
+    // A stream that ends inside a turn says no `TurnEnded`, and the figures of that turn stay.
+    if let Some(placing) = &mut placing {
+        for figure in placing.at_turn_end() {
+            say(figure, None);
+        }
+    }
+    if let Some(error) = failure {
+        out.send(Message::ConversationError {
+            agent_id: id,
+            error,
+        });
     }
 
     // Set before the last send: the coordinator's reap and this send race harmlessly (removal
@@ -1127,6 +1185,20 @@ fn usage_row(meter: &UsageMeter, record: &UsageRecord) -> Option<UsageRow> {
         msgs_out: 0,
         tool_calls: 0,
     })
+}
+
+/// Count the spend of an agent that works for a conversation without being one, in the project and
+/// the account of `meter`. `name` is what its spend is filed under, as a subagent's type is.
+pub(crate) fn meter_delegate(meter: &UsageMeter, event: AgentEvent, name: &str) {
+    let Some(ConvUpdate::Usage(mut record)) = map_event(event) else {
+        return;
+    };
+    record.subagent.get_or_insert_with(|| name.to_string());
+    if let Some(row) = usage_row(meter, &record)
+        && let Err(error) = meter.meter.record(SystemTime::now(), &row)
+    {
+        tracing::warn!("the spend of {name} was not counted: {error:#}");
+    }
 }
 
 /// A pushed rate limit as the quota cache holds it: two windows re-expressed as gauges.
@@ -1369,6 +1441,43 @@ fn map_event(event: AgentEvent) -> Option<ConvUpdate> {
         AgentEvent::AvailableCommandsUpdate { .. } | AgentEvent::Log { .. } => return None,
     };
     Some(update)
+}
+
+/// The figure ids a tool result names: in the text it shows, and in the raw result, because a
+/// bridge can leave the text out (Codex states an MCP result only there).
+fn figures_named(event: &AgentEvent) -> Vec<FigureId> {
+    let (content, raw) = match event {
+        AgentEvent::ToolCall { call } => (Some(&call.content), &call.raw_output),
+        AgentEvent::ToolCallUpdate { update } => (update.content.as_ref(), &update.raw_output),
+        _ => return Vec::new(),
+    };
+    let mut found = Vec::new();
+    for item in content.into_iter().flatten() {
+        if let agent_manager::io::ToolContent::Content {
+            content: Content::Text { text },
+        } = item
+        {
+            found.extend(FigureId::find_all(text));
+        }
+    }
+    let mut values: Vec<&serde_json::Value> = raw.iter().collect();
+    while let Some(value) = values.pop() {
+        match value {
+            serde_json::Value::String(text) => found.extend(FigureId::find_all(text)),
+            serde_json::Value::Array(items) => values.extend(items),
+            serde_json::Value::Object(fields) => values.extend(
+                // Codex's raw result is the whole call, and an argument is not a result.
+                fields
+                    .iter()
+                    .filter(|(key, _)| key.as_str() != "arguments")
+                    .map(|(_, value)| value),
+            ),
+            _ => {}
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|id| seen.insert(id.clone()));
+    found
 }
 
 fn map_content(content: Content) -> ConvContent {

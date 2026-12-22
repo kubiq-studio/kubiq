@@ -75,6 +75,10 @@ assist-apple = ["kubiq-host/assist-apple"]
 # `--no-default-features --features quickjs` build stays headless and the flag resolves to nothing.
 quickjs = ["kubiq?/quickjs"]
 
+# Forwarded to the host, which draws the figures. Off by default: the code that this engine ports is
+# under EPL-2.0.
+elk = ["kubiq-host/elk"]
+
 [dependencies]
 kubiq = { path = "../kubiq", optional = true }
 kubiq-host = { path = "../kubiq-host" }

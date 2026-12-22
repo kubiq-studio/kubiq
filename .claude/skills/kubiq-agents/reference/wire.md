@@ -130,6 +130,7 @@ one stream, not a JSON-RPC peer.
 | `Usage(UsageRecord)` / `RateLimit(RateLimitRecord)` | `context_pct()` is used-over-size; a window nobody reported draws no ring rather than one computed from a constant |
 | `PermissionRequest { request_id, tool_call, options }` | `tool_call` is a **patch whose id is the only guaranteed field** — the prompt reads the rest off the call the transcript already holds |
 | `TurnEnded { stop_reason, error }` | The turn is over; the agent is still alive |
+| `Figure(Box<FigureBlock>)` | An agent's figure, an **upsert by figure id**. The pump writes it (`figures/placing.rs`), right after the tool result that names the id, else before `TurnEnded` with no `tool_call` |
 
 Supporting types in `crates/kubiq-proto/src/conversation.rs`: `ConvContent`, `ToolKind` (`Read`,
 `Edit`, `Delete`, `Move`, `Search`, `Execute`, `Think`, `Fetch`, `SwitchMode`, `Delegate`,

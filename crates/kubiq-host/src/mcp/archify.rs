@@ -103,7 +103,7 @@ pub fn call(
 }
 
 /// The `/`-separated path of a canonical `file` relative to the project root it is inside.
-fn relative(roots: &[PathBuf], file: &Path) -> Option<String> {
+pub(super) fn relative(roots: &[PathBuf], file: &Path) -> Option<String> {
     roots.iter().find_map(|root| {
         let root = std::fs::canonicalize(root).ok()?;
         let rel = file.strip_prefix(&root).ok()?;
@@ -638,7 +638,7 @@ struct Checked {
 
 /// Why a `path` argument did not resolve.
 #[derive(Debug, PartialEq)]
-enum PathError {
+pub(super) enum PathError {
     /// Not inside any project root (or no project is open): the call is refused.
     Outside(String),
     /// Inside a root, but not a readable file: an `input/read` diagnostic.
@@ -647,7 +647,17 @@ enum PathError {
 
 /// `path` as a canonical file inside one of `roots`: a relative path is tried against each root in
 /// turn; `..` is refused outright, and a symlink that leaves the root is outside.
-fn resolve(roots: &[PathBuf], path: &str) -> Result<PathBuf, PathError> {
+pub(super) fn resolve(roots: &[PathBuf], path: &str) -> Result<PathBuf, PathError> {
+    let file = resolve_any(roots, path)?;
+    if file.is_file() {
+        Ok(file)
+    } else {
+        Err(PathError::Missing(format!("{path} is not a file")))
+    }
+}
+
+/// [`resolve`] for a file or a folder.
+pub(super) fn resolve_any(roots: &[PathBuf], path: &str) -> Result<PathBuf, PathError> {
     if roots.is_empty() {
         return Err(PathError::Outside(
             "no project is open: the host has not been told of any project root".into(),
@@ -672,13 +682,7 @@ fn resolve(roots: &[PathBuf], path: &str) -> Result<PathBuf, PathError> {
     let mut missing = None;
     for candidate in &candidates {
         match std::fs::canonicalize(candidate) {
-            Ok(file) if inside(&file) => {
-                return if file.is_file() {
-                    Ok(file)
-                } else {
-                    Err(PathError::Missing(format!("{path} is not a file")))
-                };
-            }
+            Ok(file) if inside(&file) => return Ok(file),
             Ok(_) => {
                 return Err(PathError::Outside(format!(
                     "{path} is not inside a project root"

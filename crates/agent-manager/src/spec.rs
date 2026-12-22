@@ -254,6 +254,11 @@ pub struct RunSpec {
     pub account: Option<Account>,
     /// Resolved permission/policy preset (from `--safe`), if any.
     pub policy: Option<Policy>,
+    /// Take the harness's own tools away: the MCP servers in [`Self::mcps`] are all the agent can
+    /// use, so it has no shell and writes no file. [`crate::provision::provision`] refuses the run
+    /// for a harness that cannot do it ([`crate::harness::Harness::mcp_only`]), because a run that
+    /// silently keeps its tools is not the run that was asked for. False by default.
+    pub mcp_only: bool,
     /// Always-on instructions / first prompt. (P2)
     pub initial: Option<Instructions>,
     /// A system prompt that replaces or extends the harness's own. `None` (the default) keeps
@@ -315,6 +320,7 @@ impl RunSpec {
             hooks: Vec::new(),
             account: None,
             policy: None,
+            mcp_only: false,
             initial: None,
             system_prompt: None,
             config: ConfigStrategy::Ephemeral,

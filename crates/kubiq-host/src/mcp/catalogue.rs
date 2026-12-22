@@ -85,8 +85,17 @@ pub const KUBIQ_RUNBOOK: &str = "kubiq-runbook";
 
 /// The servers every hosted agent gets, whatever its definition names: binding an agent to a
 /// document decides who hears that document's events, not who may reach it. Code navigation only
-/// reads, so every agent gets it too.
-pub const ALWAYS_MCPS: &[&str] = &[KUBIQ_RUNBOOK, KUBIQ_NOTEBOOK, KUBIQ_NAV];
+/// reads, so every agent gets it too. [`KUBIQ_FIGURE`] draws into the agent's own conversation, and
+/// `HostSettings::figures` turns it off.
+pub const ALWAYS_MCPS: &[&str] = &[KUBIQ_RUNBOOK, KUBIQ_NOTEBOOK, KUBIQ_NAV, KUBIQ_FIGURE];
+
+/// The slug of the figure server: one tool, [`DRAW_FIGURE`], that puts a picture into the agent's
+/// conversation (`crate::figures`). Served to every hosted agent ([`ALWAYS_MCPS`]).
+pub const KUBIQ_FIGURE: &str = "kubiq-figure";
+
+/// The figure server's one tool. The conversation's pump looks for this name in the title of a tool
+/// call (`crate::figures::placing`).
+pub const DRAW_FIGURE: &str = "draw_figure";
 
 /// The slug of the code navigation server: go to definition, find references and list symbols
 /// across the folder the agent works in, the window's own lookups (`crate::nav`). Served to every
@@ -2129,6 +2138,16 @@ pub const SERVERS: &[ServerSpec] = &[
                 schema: r#"{"type": "object", "properties": {"run": {"type": "string"}}, "required": ["run"], "additionalProperties": false}"#,
             },
         ],
+    },
+    ServerSpec {
+        name: KUBIQ_FIGURE,
+        title: "Figures",
+        description: "Draw a figure into the conversation, as a card the user can zoom: a diagram, a chart or a drawing. Use it when a picture explains better than text: how parts connect, a flow, a comparison of numbers.",
+        tools: &[ToolSpec {
+            name: DRAW_FIGURE,
+            description: "Draw a figure into the conversation. Formats, in the order to prefer them: `graph` (nodes and edges) or `chart` (named series of numbers); `archify` (an Archify document) for a full architecture or sequence diagram; `mermaid` for a kind of diagram that graph cannot say; `svg` for a free drawing. You state the meaning and Kubiq does the layout: give graph and chart no colour, font or position. Before your first figure of a format, call with format=help and source set to the name of that format: it answers the grammar, an example and the rules. The answer is one line with the figure's id. An error names what to correct: correct it and call again. The user sees the figure, so do not repeat its content in text. For a figure that is long to write or that somebody must look at to get right (a large svg, a picture with many parts), send `brief` in place of format and source: a background agent draws it from the brief and `files`, the answer comes at once, and the card shows the figure when it is ready.",
+            schema: r#"{"type": "object", "properties": {"title": {"type": "string", "description": "The caption. Required for a new figure."}, "format": {"type": "string", "enum": ["graph", "chart", "archify", "mermaid", "svg", "help"]}, "source": {"description": "The figure: a JSON object for graph, chart and archify, text for mermaid and svg."}, "path": {"type": "string", "description": "In place of source: a file in the project that holds it."}, "replaces": {"type": "string", "description": "The id of a figure to change. The new one takes its place in the same card."}, "brief": {"type": "string", "description": "In place of format and source: what the figure must say, for a background agent that does not see this conversation. State every fact it needs."}, "files": {"type": "array", "items": {"type": "string"}, "maxItems": 10, "description": "With brief: files in the project for that agent to read."}, "detail": {"type": "string", "enum": ["simple", "rich"], "default": "rich", "description": "With brief: simple uses a faster model where one is set."}, "preview": {"type": "boolean", "default": false, "description": "Also return the picture, for you to look at. Not with brief."}}, "additionalProperties": false}"#,
+        }],
     },
     ServerSpec {
         name: KUBIQ_NAV,

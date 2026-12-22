@@ -72,6 +72,10 @@ pub struct RunSpec {
     /// Resolved account/credential profile (references only, never secrets). (P2)
     pub account: Option<Account>,
 
+    /// Leave the agent the tools of `mcps` and none of the harness's own.
+    /// `provision` refuses a harness that cannot (`Harness::mcp_only`).
+    pub mcp_only: bool,
+
     /// Always-on instructions / first prompt to seed.               (P2)
     pub initial: Option<Instructions>,
 
@@ -224,6 +228,9 @@ pub trait Harness {
     /// Which system-prompt modes reach this harness in `io`:
     /// `SystemPromptSupport { replace, append }`. Default: neither.
     fn system_prompt_support(&self, io: &IoModes) -> SystemPromptSupport;
+
+    /// Whether a run can lose every built-in tool and keep its MCP servers. Default: false.
+    fn mcp_only(&self) -> bool;
 
     /// How much of `account`'s plan is left, read from the login the harness keeps in
     /// `home` (the account's, or its own default for `None`). Default: an error naming this

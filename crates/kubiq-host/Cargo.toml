@@ -128,6 +128,9 @@ ring = { version = "0.17", optional = true }
 # The diagram engine behind the `kubiq-archify` MCP server and its git evidence verifier. Pure: the
 # process half lives here. Behind `harness`.
 kubiq-archify = { path = "../kubiq-archify", optional = true }
+# Drawing an agent's figure: the layout engine and the charts (`figures/`). `kubiq-proto` names the
+# same crate for its model only. Pure. Behind `harness`.
+kubiq-figure = { path = "../kubiq-figure", features = ["draw"], optional = true }
 # The notebook engine behind `notebook/` (the document, the kernel's wire format) and the
 # environment resolver's rules (`env_resolver`). Pure and small, so not behind a feature: the
 # process and socket half lives here.
@@ -204,7 +207,7 @@ index = ["dep:tantivy", "dep:kubiq-code"]
 #
 # `agent-manager/mcp-auth` is the MCP OAuth sign-in, its grant and its refresh (`D247`), which the
 # host's grant store and proxy route build on (`D248`).
-harness = ["dep:agent-manager", "agent-manager/remote", "agent-manager/mcp-auth", "dep:rusqlite", "dep:kubiq-archify", "dep:sha2"]
+harness = ["dep:agent-manager", "agent-manager/remote", "agent-manager/mcp-auth", "dep:rusqlite", "dep:kubiq-archify", "dep:kubiq-figure", "dep:sha2"]
 # The remote listener and everything that answers on it: `remote`, `connectors`, `web_assets`.
 # `links` stays out: it is a byte scanner with no dependency of its own, so a lean build carries
 # it for nothing rather than forking `pty`'s read loop around it.
@@ -251,6 +254,9 @@ share = [
     "harness",
     "listener",
 ]
+# The layout engine ELK for figures, which gives the shapes `tree` and `radial`. Not in `full`: the
+# code that it ports is under EPL-2.0.
+elk = ["kubiq-figure?/elk"]
 # Everything above, together — what the coordinator needs, and what `default` turns on. Not a
 # lean embedder's feature; it exists so `coordinator` has one name to gate on instead of five.
 full = ["git", "index", "harness", "listener", "desktop", "db", "share", "data"]
@@ -278,6 +284,10 @@ required-features = ["harness"]
 
 [[test]]
 name = "coordinator"
+required-features = ["full"]
+
+[[test]]
+name = "drone_modes"
 required-features = ["full"]
 
 [[test]]

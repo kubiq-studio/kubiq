@@ -379,7 +379,10 @@ fn handle(
             .name(format!("{}-call", service.slug))
             .spawn(move || {
                 let result = (service.call)(&name, &arguments, &facts);
-                let result = tool_result_for(service.slug, result);
+                let result = match &result {
+                    Ok(value) if value.get("png_base64").is_some() => image_result(result),
+                    _ => tool_result_for(service.slug, result),
+                };
                 let _ = request.respond(json_response(&envelope(&id, result)));
             });
         if let Err(error) = spawned {
@@ -946,7 +949,8 @@ fn toon(value: &Value) -> String {
 }
 
 /// A result whose JSON carries a PNG under `png_base64`: the picture as MCP `image` content, so a
-/// vision model sees it, and what else the window said as text beside it.
+/// vision model sees it, and what else the window said as text beside it: its `text`, if that is a
+/// string and all there is, else the whole as JSON.
 fn image_result(result: Result<Value, String>) -> Value {
     let mut value = match result {
         Ok(value) => value,
@@ -960,7 +964,10 @@ fn image_result(result: Result<Value, String>) -> Value {
     else {
         return tool_error("the window sent no picture");
     };
-    let text = serde_json::to_string(&value).unwrap_or_default();
+    let text = match value.as_object().map(|it| (it.len(), it.get("text"))) {
+        Some((1, Some(Value::String(text)))) => text.clone(),
+        _ => serde_json::to_string(&value).unwrap_or_default(),
+    };
     json!({
         "content": [
             {"type": "image", "mimeType": "image/png", "data": png},
