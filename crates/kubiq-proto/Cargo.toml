@@ -26,6 +26,9 @@ kubiq-runbook = { path = "../kubiq-runbook" }
 # The test model the test family's records are made of (`tests.rs` re-exports it). A pure leaf: no
 # process code enters the interface through here.
 kubiq-test = { path = "../kubiq-test" }
+# The figure model the figure records are made of (`figure.rs` re-exports it). Default features only:
+# drawing is the host's, so no layout engine enters the interface's graph through here.
+kubiq-figure = { path = "../kubiq-figure" }
 serde ={ version = "1.0", features = ["derive"] }
 # ULID behind the contract's id newtypes: sorts by creation time, 26 characters
 ulid = { version = "3", features = ["serde"] }

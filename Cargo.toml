@@ -10,6 +10,7 @@ members = [
     "crates/kubiq-db",
     "crates/kubiq-draw",
     "crates/kubiq-drone",
+    "crates/kubiq-figure",
     "crates/kubiq-host",
     "crates/kubiq-md",
     "crates/kubiq-notebook",

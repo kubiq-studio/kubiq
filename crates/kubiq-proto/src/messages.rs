@@ -2329,6 +2329,44 @@ pub enum Message {
         ok: bool,
     },
 
+    // ── The figure family ───────────────────────────────────────────
+    // A figure arrives in its conversation's own stream (`ConvUpdate::Figure`). These carry what
+    // that stream cannot: a change after the turn, a picture only a window can draw, and an agent
+    // in a terminal pane, which has no transcript.
+    /// Host → UI, to the conversation's owner: a figure changed outside the stream, because a
+    /// background agent finished or failed. A window that holds no block with this id ignores it.
+    FigureChanged {
+        agent_id: AgentId,
+        figure: Box<crate::figure::FigureRecord>,
+    },
+    /// Host → UI: an agent in a terminal pane drew a figure. Open it as a tab, or refresh the tab
+    /// that shows this id.
+    FigureShow {
+        project_id: ProjectId,
+        figure: Box<crate::figure::FigureRecord>,
+    },
+    /// Host → UI, to one window: draw this and report. Answered with exactly one
+    /// [`Message::FigureRendered`] naming the same `req_id`, within
+    /// [`crate::figure::FIGURE_RENDER_TIMEOUT_SECS`]. It waits in the browser commands' table, so
+    /// it carries that family's id.
+    FigureRender {
+        project_id: ProjectId,
+        req_id: BrowserReqId,
+        ask: Box<crate::figure::FigureRenderAsk>,
+    },
+    /// UI → host: the answer to a [`Message::FigureRender`]. An `Err` is why it cannot be drawn,
+    /// as the agent reads it.
+    FigureRendered {
+        project_id: ProjectId,
+        req_id: BrowserReqId,
+        result: Result<Box<crate::figure::FigureRendered>, String>,
+    },
+    /// UI → host: start the background agent of a failed figure again.
+    RetryFigure {
+        agent_id: AgentId,
+        figure_id: crate::figure::FigureId,
+    },
+
     // ── Notebook family: UI → host ──────────────────────────────────
     // A `.ipynb` the host holds, by project and project-relative path: one document and at most one
     // kernel per path, shared by every window and agent. The requests are one enum
@@ -5195,6 +5233,9 @@ impl Message {
             | Message::BrowserHistoryAdd { project_id, .. }
             | Message::BrowserHistoryClear { project_id }
             | Message::BrowserReply { project_id, .. }
+            | Message::FigureShow { project_id, .. }
+            | Message::FigureRender { project_id, .. }
+            | Message::FigureRendered { project_id, .. }
             | Message::BrowserHistory { project_id, .. }
             | Message::BrowserCommand { project_id, .. }
             | Message::SuggestPublishPort { project_id }

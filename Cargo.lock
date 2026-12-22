@@ -2570,6 +2570,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
+name = "elkrs"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0aa6d17007599c4bb42b342b55148832289bc8c7e41d83f01b19af1ef363de4"
+dependencies = [
+ "indexmap",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "embed-resource"
 version = "3.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5612,6 +5623,7 @@ dependencies = [
  "kubiq-code",
  "kubiq-db",
  "kubiq-draw",
+ "kubiq-figure",
  "kubiq-md",
  "kubiq-notebook",
  "kubiq-proto",
@@ -5634,6 +5646,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "raw-window-handle",
  "regex",
+ "resvg 0.46.0",
  "rquickjs",
  "rustls",
  "serde",
@@ -5649,6 +5662,7 @@ dependencies = [
  "tree-sitter-c-sharp",
  "tree-sitter-swift",
  "ureq 3.4.2",
+ "usvg 0.46.0",
  "uuid",
  "webview2-com",
  "windows-capture",
@@ -5778,6 +5792,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kubiq-figure"
+version = "0.1.0"
+dependencies = [
+ "dugong",
+ "elkrs",
+ "kubiq-archify",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kubiq-host"
 version = "0.1.0"
 dependencies = [
@@ -5802,6 +5827,7 @@ dependencies = [
  "kubiq-cells",
  "kubiq-code",
  "kubiq-db",
+ "kubiq-figure",
  "kubiq-notebook",
  "kubiq-proto",
  "kubiq-runbook",
@@ -5869,6 +5895,7 @@ dependencies = [
  "flume 0.12.0",
  "kubiq-cells",
  "kubiq-db",
+ "kubiq-figure",
  "kubiq-notebook",
  "kubiq-runbook",
  "kubiq-store",

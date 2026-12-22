@@ -74,6 +74,7 @@ pub mod exec;
 pub mod ext;
 pub mod feedback;
 pub mod update;
+pub mod figure;
 pub mod files;
 pub mod git;
 pub mod help;
