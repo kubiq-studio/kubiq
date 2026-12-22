@@ -177,6 +177,20 @@ impl Connectors {
         )
     }
 
+    /// Ask the provider who a connection is, for a kind that no project provider signs in with.
+    pub fn reach(&self, connection: ConnectionId, asker: Mailbox) {
+        let (settings, store) = (self.settings.clone(), self.store.clone());
+        let spawned = std::thread::Builder::new()
+            .name("connector-reach".to_string())
+            .spawn(move || {
+                let reach = flow::reach(&settings, &store, connection);
+                asker.send(Message::ConnectionReach { connection, reach });
+            });
+        if let Err(error) = spawned {
+            tracing::error!("a connection could not be tried: {error}");
+        }
+    }
+
     /// Drop a pin. The next request to that origin validates normally.
     pub fn forget_cert(&self, origin: String) -> Vec<Reply> {
         self.change(|host| {

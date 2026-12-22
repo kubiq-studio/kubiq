@@ -344,6 +344,13 @@ struct Coordinator {
     /// clone of [`Self::work`] and the same sidecar gate the worker above does, and answers
     /// nothing that touches a network on this thread.
     tasksrc_service: crate::tasksrc::service::TaskSrc,
+    /// The project providers of every project, and what their verbs ask of this thread, drained by
+    /// [`Self::collect_provider_asks`] every turn of the run loop.
+    project_providers: crate::tasksrc::projects::Projects,
+    provider_asks: (
+        flume::Sender<crate::tasksrc::projects::asks::Ask>,
+        flume::Receiver<crate::tasksrc::projects::asks::Ask>,
+    ),
     /// The vendor bundles a web panel needs, on disk in the shared workarea. Holds a row per fetch
     /// in flight and nothing else — the download is a thread of its own, for the same reason a
     /// clone is. A thread that saves a canvas asks it too, and nobody holds the lock while it waits.
@@ -1438,6 +1445,8 @@ impl Coordinator {
         let workspace_asks = flume::unbounded();
         // The agents' code navigation tools reach the run loop through this one.
         let code_asks = flume::unbounded();
+        // The agents' item tools reach the project providers, which are made after the servers.
+        let item_tools = crate::tasksrc::projects::agents::Late::default();
         // The SQL servers' reach, kept here as well: a database write an agent asks for is armed
         // as its confirm dialog, and this thread decides it and runs it once applied (`D262`).
         let sql =
@@ -1486,6 +1495,7 @@ impl Coordinator {
                 crate::mcp::figure_reach(figures.clone(), browser_reach, host.voice()),
                 crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
                 crate::mcp::code_reach(code_asks.0.clone(), host.voice()),
+                crate::tasksrc::projects::agents::reach(item_tools.clone()),
             ]
             .into_iter()
             .chain(store_mcp.services())
@@ -1594,13 +1604,34 @@ impl Coordinator {
         // The same registry and the same gate, answering the §3.6 family M7 drew a page against
         // (`D188`, `G364`). Every arm that touches a network runs on a thread of its own.
         let tasksrc_service = crate::tasksrc::service::TaskSrc::new(
+            tasksrc_registry.clone(),
+            settings.clone(),
+            connectors.store(),
+            crate::store::project_dir::ProjectDirs::new(root.path.clone()),
+            work.clone(),
+            tasksrc_gate.clone(),
+        );
+        let provider_asks = flume::unbounded();
+        let project_providers = crate::tasksrc::projects::Projects::new(
             tasksrc_registry,
             settings.clone(),
             connectors.store(),
             crate::store::project_dir::ProjectDirs::new(root.path.clone()),
             work.clone(),
             tasksrc_gate,
+            provider_asks.0.clone(),
+            workspace_asks.0.clone(),
+            host.voice(),
         );
+        // An agent is no window: what is said to the asker alone goes nowhere.
+        let _ = item_tools.set((
+            project_providers.clone(),
+            crate::tasksrc::projects::Sinks {
+                client: kubiq_proto::bus::HOST_VOICE,
+                asker: host.mailbox(To::Client(kubiq_proto::bus::HOST_VOICE)),
+                everyone: host.mailbox(To::Everyone),
+            },
+        ));
         // `shared_workarea_path` was reserved above, before `mcp::start`, because `help` had to
         // exist by then; kept under this name for every use from here on, the way `web_assets`
         // has always been told it.
@@ -1733,6 +1764,8 @@ impl Coordinator {
             repos,
             tasksrc,
             tasksrc_service,
+            project_providers,
+            provider_asks,
             web_assets,
             help,
             runbooks,
@@ -1908,6 +1941,7 @@ impl Coordinator {
             self.collect_scans();
             self.collect_workspaces();
             self.collect_workspace_asks();
+            self.collect_provider_asks();
             self.collect_code_asks();
             self.start_illustrators();
             self.start_canvas_agents();
@@ -3504,6 +3538,29 @@ impl Coordinator {
             Message::ListTaskProviders { query_id } => {
                 let (asker, _) = self.sinks(client);
                 self.tasksrc_service.providers(query_id, &asker);
+            }
+            // The project providers of a project. The family's own threads do the rest
+            // (`crate::tasksrc::projects`).
+            Message::Providers {
+                project_id,
+                request,
+            } => {
+                let (asker, everyone) = self.sinks(client);
+                self.project_providers.handle(
+                    self.projects.project_of(project_id),
+                    *request,
+                    crate::tasksrc::projects::Sinks {
+                        client,
+                        asker,
+                        everyone,
+                    },
+                );
+            }
+            Message::CheckReach { connection } => {
+                let (asker, _) = self.sinks(client);
+                if !self.project_providers.reach(connection, asker.clone()) {
+                    self.connectors.reach(connection, asker);
+                }
             }
             Message::ListRemoteContainers {
                 query_id,
@@ -10305,6 +10362,9 @@ impl Coordinator {
                 Err(error) => self.workspace_failed(client, project_id, then, error),
                 Ok(git::worktree::Change::Removed(workspace)) => {
                     self.workspace_gone(client, project_id, workspace);
+                    if let git::worktree::Then::Removed(answer) = then {
+                        let _ = answer.send(Ok(()));
+                    }
                 }
                 Ok(git::worktree::Change::Created(record)) => {
                     // An adopt of a folder already recorded answers the record that is there.
@@ -10391,6 +10451,8 @@ impl Coordinator {
                 }
             }
             git::worktree::Then::Tool(answer) => self.answer_tool(owner, workspace, answer),
+            // Only a remove carries it, and a remove makes no workspace.
+            git::worktree::Then::Removed(_) => {}
         }
     }
 
@@ -10446,6 +10508,9 @@ impl Coordinator {
             }
             git::worktree::Then::Tool(answer) => {
                 let _ = answer.send(Err(error.to_string()));
+            }
+            git::worktree::Then::Removed(answer) => {
+                let _ = answer.send(Err(error));
             }
         }
     }
@@ -10591,6 +10656,174 @@ impl Coordinator {
                 }
             }
         }
+    }
+
+    /// Answer the verbs of the project providers ([`crate::tasksrc::projects`]): what they need of
+    /// the catalogue, the git worker and the missions.
+    fn collect_provider_asks(&mut self) {
+        use crate::tasksrc::projects::asks::Ask;
+        use kubiq_proto::workspace::WorkspaceRefusal;
+        while let Ok(ask) = self.provider_asks.1.try_recv() {
+            match ask {
+                Ask::Bind {
+                    project,
+                    workspace,
+                    binding,
+                    item,
+                    answer,
+                } => {
+                    let _ = answer.send(self.bind_workspace(project, workspace, binding, item));
+                }
+                Ask::Remove {
+                    project,
+                    workspace,
+                    branch,
+                    answer,
+                } => {
+                    let owner = self.projects.project_of(project);
+                    let live = self.live_in(workspace);
+                    let record = self
+                        .projects
+                        .record(owner)
+                        .and_then(|record| record.workspace(workspace))
+                        .cloned();
+                    let refusal = match record {
+                        None => WorkspaceRefusal::NoSuchWorkspace,
+                        Some(_) if live > 0 => WorkspaceRefusal::Live(live),
+                        Some(record) => {
+                            self.workspace_job(
+                                kubiq_proto::bus::HOST_VOICE,
+                                owner,
+                                git::worktree::Op::Remove {
+                                    workspace: record,
+                                    branch,
+                                    discard_changes: false,
+                                },
+                                git::worktree::Then::Removed(answer),
+                            );
+                            continue;
+                        }
+                    };
+                    let _ = answer.send(Err(refusal));
+                }
+                Ask::Mission {
+                    client,
+                    project,
+                    mission,
+                    plan,
+                    workspace,
+                    answer,
+                } => {
+                    let live = self.live_set();
+                    let ctx = crate::mission::Ctx {
+                        live: &|a| live.contains(&a),
+                        // The planner starts in the window that asked. With no window, none does.
+                        client: plan.then_some(client),
+                    };
+                    let mut effects = self.missions.lock().create(project, *mission, None, &ctx);
+                    if !plan {
+                        // The complaint about the planner that nobody wanted.
+                        effects
+                            .replies
+                            .retain(|reply| !matches!(reply.message(), Message::MissionError { .. }));
+                    }
+                    let made = effects.replies.iter().find_map(|reply| match reply.message() {
+                        Message::TaskCreated { task, .. } => Some(task.id),
+                        _ => None,
+                    });
+                    // Before the launches go out: a launch that needs the mission's workspace
+                    // finds this one and makes no other.
+                    if let (Some(mission), Some(workspace)) = (made, workspace)
+                        && let Err(why) = self.bind_mission(project, workspace, mission)
+                    {
+                        tracing::warn!("a new mission did not get its workspace: {why}");
+                    }
+                    self.apply_effects(Some(client), effects);
+                    if let Some(mission) = made {
+                        self.missions.lock().note_client(project, mission, client);
+                    }
+                    let _ = answer.send(made.ok_or_else(|| "the mission was refused".to_string()));
+                }
+                Ask::Complete {
+                    client,
+                    project,
+                    mission,
+                    answer,
+                } => {
+                    self.mission_job(client, project, Some(mission), |missions, ctx| {
+                        missions.control(
+                            project,
+                            mission,
+                            kubiq_proto::mission::MissionAction::Complete,
+                            ctx,
+                        )
+                    });
+                    let done = self.work.lock().tasks(project).1.iter().any(|task| {
+                        task.id == mission && task.status == kubiq_proto::work::Status::Done
+                    });
+                    let _ = answer.send(if done {
+                        Ok(())
+                    } else {
+                        Err("the mission cannot be completed now".to_string())
+                    });
+                }
+            }
+        }
+    }
+
+    /// Write on a linked workspace which item it is for, and which mission when there is one.
+    fn bind_workspace(
+        &mut self,
+        project: ProjectId,
+        workspace: ProjectId,
+        binding: Option<kubiq_proto::workspace::WorkspaceBinding>,
+        item: kubiq_proto::providers::ItemRef,
+    ) -> Result<(), String> {
+        self.change_workspace(project, workspace, |record| {
+            record.binding = binding.or(record.binding);
+            record.item = Some(item);
+        })
+    }
+
+    fn bind_mission(
+        &mut self,
+        project: ProjectId,
+        workspace: ProjectId,
+        mission: kubiq_proto::ids::TaskId,
+    ) -> Result<(), String> {
+        self.change_workspace(project, workspace, |record| {
+            record.binding = Some(kubiq_proto::workspace::WorkspaceBinding::Mission(mission));
+        })
+    }
+
+    fn change_workspace(
+        &mut self,
+        project: ProjectId,
+        workspace: ProjectId,
+        change: impl FnOnce(&mut kubiq_proto::workspace::WorkspaceRecord),
+    ) -> Result<(), String> {
+        let owner = self.projects.project_of(project);
+        let mut record = self
+            .projects
+            .record(owner)
+            .and_then(|record| record.workspace(workspace))
+            .cloned()
+            .ok_or_else(|| {
+                kubiq_proto::workspace::WorkspaceRefusal::NoSuchWorkspace.to_string()
+            })?;
+        let before = record.clone();
+        change(&mut record);
+        if record == before {
+            return Ok(());
+        }
+        let replies = self.projects.add_workspace(owner, record);
+        let refused = replies.iter().find_map(|reply| match reply.message() {
+            Message::ProjectError { error, .. } => Some(error.clone()),
+            _ => None,
+        });
+        self.answer(kubiq_proto::bus::HOST_VOICE, replies);
+        self.broadcast_workspaces(kubiq_proto::bus::HOST_VOICE, owner);
+        refused.map_or(Ok(()), Err)
     }
 
     /// Whether any window watches this project.

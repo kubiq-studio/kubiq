@@ -27,7 +27,8 @@
 //!   Behind `harness` **and** `listener`, because it needs a board to write and an identity to
 //!   call as.
 //! - `store`: `tasksrc.toml`, one per project.
-//! - `trello`: the first provider, behind `listener` because it makes HTTP requests.
+//! - `trello` and `github`: the providers of this build, behind `listener` because they make HTTP
+//!   requests, and `wire`: those requests, and what a refused one means.
 //!
 //! **Nothing here holds credential material.** A [`Binding`] names a [`ConnectionId`] and the
 //! token stays in the connector family's secret store; [`Identity`] is what a resolved one looks
@@ -64,6 +65,10 @@ pub mod outbound;
 pub mod service;
 /// Pull requests: the second half that a provider can have.
 pub mod forge;
+/// The host's arms for the project providers. It needs git as well, because a verb makes a branch
+/// and a workspace.
+#[cfg(all(feature = "harness", feature = "listener", feature = "git"))]
+pub mod projects;
 pub mod store;
 /// The pass needs both halves of what a lean build may leave out: [`crate::work`] to write a task
 /// (`harness`) and [`crate::connectors`] to resolve the identity a provider is called as
@@ -73,7 +78,16 @@ pub mod store;
 #[cfg(all(feature = "harness", feature = "listener"))]
 pub mod sync;
 #[cfg(feature = "listener")]
+pub mod github;
+/// The contract test of every provider, and the script that answers its requests. Not behind
+/// `cfg(test)`, because an edition that has its own providers runs it too.
+#[cfg(feature = "listener")]
+#[doc(hidden)]
+pub mod scenario;
+#[cfg(feature = "listener")]
 pub mod trello;
+#[cfg(feature = "listener")]
+pub mod wire;
 
 /// One page of a query.
 #[derive(Clone, Debug, Default)]
@@ -589,12 +603,15 @@ impl Registry {
         Self::default()
     }
 
-    /// What this build ships. Trello, and only where the HTTP it needs is compiled in.
+    /// What this build ships: Trello and GitHub, where the HTTP that they need is compiled in.
     pub fn with_defaults() -> Self {
         #[allow(unused_mut)]
         let mut registry = Self::new();
         #[cfg(feature = "listener")]
-        registry.register(Box::new(trello::Trello::new()));
+        {
+            registry.register(Box::new(trello::Trello::new()));
+            registry.register(Box::new(github::Github::new()));
+        }
         registry
     }
 
@@ -621,6 +638,14 @@ impl Registry {
         self.providers
             .iter()
             .find(|held| held.id() == id)
+            .map(AsRef::as_ref)
+    }
+
+    /// The provider that signs in with the connections of one family.
+    pub fn for_connector(&self, connector: ProviderId) -> Option<&dyn TaskProvider> {
+        self.providers
+            .iter()
+            .find(|held| held.connector() == Some(connector))
             .map(AsRef::as_ref)
     }
 
@@ -707,9 +732,10 @@ mod tests {
         #[cfg(feature = "listener")]
         {
             assert!(registry.get("trello").is_some());
-            assert_eq!(registry.len(), 1);
+            assert!(registry.get("github").is_some());
+            assert_eq!(registry.len(), 2);
             // The registry is what `ListTaskProviders` reads.
-            assert_eq!(registry.infos().len(), 1);
+            assert_eq!(registry.infos().len(), 2);
             // `D189`: what a binding's connection picker offers for this provider is the family
             // it declares here, and the base's own provider declares one.
             assert_eq!(registry.infos()[0].connector, Some(ProviderId::Trello));

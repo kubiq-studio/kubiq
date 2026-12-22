@@ -115,7 +115,8 @@ impl TaskSrc {
         }
     }
 
-    /// Write the binding this project is configured with, or unbind it.
+    /// Write the binding of the older one-board messages, or unbind it. It is the project's first
+    /// binding, and every other one stays as it is.
     ///
     /// **Unbinding deletes no task.** The binding and the link rows go and every task stays
     /// exactly as it is, with its content and its history (`R9`). A task that was linked simply
@@ -135,20 +136,23 @@ impl TaskSrc {
         let held = hold(&self.gate);
         let mut file = store::load(&path);
         let unbinding = binding.is_none();
-        let keep = binding.as_ref().map(|held| held.id);
-        match &binding {
-            Some(binding) => file.bindings = vec![binding.clone()],
-            None => file.bindings.clear(),
-        }
+        let shown = file.only_binding().map(|held| held.id);
+        let known = binding
+            .as_ref()
+            .is_some_and(|wanted| file.binding(wanted.id).is_some());
         // Rows belonging to a binding that is gone are rows about nothing. The **tasks** they name
         // are untouched, which is the whole of `R9` here.
-        let dropped: Vec<TaskId> = file
-            .links
-            .iter()
-            .filter(|row| keep != Some(row.binding))
-            .map(|row| row.task)
-            .collect();
-        file.links.retain(|row| keep == Some(row.binding));
+        let dropped: Vec<TaskId> = match shown.filter(|_| !known) {
+            Some(gone) => file.drop_binding(gone),
+            None => Vec::new(),
+        };
+        if let Some(binding) = &binding {
+            if known {
+                file.put_binding(binding.clone());
+            } else {
+                file.bindings.insert(0, binding.clone());
+            }
+        }
         let saved = store::save(&path, &file);
         drop(held);
 
@@ -301,7 +305,7 @@ impl TaskSrc {
             self.calling_for(project_id),
             everyone,
             move |ctx| {
-                let binding = ctx.binding()?;
+                let binding = ctx.binding(None)?;
                 let (who, provider) = ctx.provider(&binding)?;
                 // `fetch`, not `query`: the user picked these, and a pick is not the filter's to
                 // second-guess between the listing and the click.
@@ -339,7 +343,11 @@ impl TaskSrc {
             self.calling_for(project_id),
             everyone,
             move |ctx| {
-                let binding = ctx.binding()?;
+                let task = match scope {
+                    SyncScope::Task(task) => Some(task),
+                    SyncScope::All => None,
+                };
+                let binding = ctx.binding(task)?;
                 let (who, provider) = ctx.provider(&binding)?;
                 let run = ctx.reconcile(provider, &who);
                 let now = Utc::now();
@@ -378,7 +386,7 @@ impl TaskSrc {
             self.calling_for(project_id),
             everyone,
             move |ctx| {
-                let binding = ctx.binding()?;
+                let binding = ctx.binding(Some(task_id))?;
                 let (who, provider) = ctx.provider(&binding)?;
                 let held = hold(&ctx.gate);
                 let mut file = store::load(&ctx.path);
@@ -444,9 +452,12 @@ impl Calling {
         Ok((who, provider))
     }
 
-    fn binding(&self) -> Result<Binding> {
-        store::load(&self.path)
-            .only_binding()
+    /// The binding that a task is linked through, or the project's first one.
+    fn binding(&self, task: Option<TaskId>) -> Result<Binding> {
+        let file = store::load(&self.path);
+        task.and_then(|task| file.link(task))
+            .and_then(|row| file.binding(row.binding))
+            .or(file.only_binding())
             .cloned()
             .context("this project is not bound to a board")
     }
@@ -492,7 +503,7 @@ impl Calling {
 ///
 /// A panic in one pass must not stop every later pass from writing: the guarded resource is a file
 /// this code re-reads from disk every time, so there is no invariant a poisoned lock is protecting.
-fn hold(gate: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
+pub(super) fn hold(gate: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
     gate.lock().unwrap_or_else(|held| held.into_inner())
 }
 
@@ -550,7 +561,7 @@ fn spawn(
 }
 
 /// The answer to `GetTaskSource` and to `SetTaskSource`.
-fn source_message(project_id: ProjectId, file: &TasksrcFile) -> Message {
+pub(super) fn source_message(project_id: ProjectId, file: &TasksrcFile) -> Message {
     Message::TaskSource {
         project_id,
         binding: file.only_binding().cloned().map(Box::new),
@@ -574,7 +585,7 @@ fn state_message(
     }
 }
 
-fn failed(project_id: ProjectId, file: &TasksrcFile, error: String) -> Message {
+pub(super) fn failed(project_id: ProjectId, file: &TasksrcFile, error: String) -> Message {
     Message::TaskSourceState {
         project_id,
         state: SyncState::Failed,

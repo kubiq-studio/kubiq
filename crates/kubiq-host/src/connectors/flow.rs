@@ -21,6 +21,7 @@ use kubiq_proto::connectors::{
 };
 use kubiq_proto::ids::{ConnectId, ConnectionId, OauthAppId};
 use kubiq_proto::messages::{Message, Secret};
+use kubiq_proto::providers::Reach;
 use kubiq_proto::settings::{HostSettings, SettingsLayer};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -223,20 +224,36 @@ fn pin(job: &Job, origin: &str) -> Option<String> {
 
 // ── the five flows ───────────────────────────────────────────────────
 
+/// Azure DevOps has no address that serves every organization: whatever the way in, the account is
+/// checked, and later used, under the organization that the instance names. Refused before anything
+/// is asked for.
+fn needs_organization(job: &Job) -> Result<(), Failure> {
+    let given = job
+        .instance
+        .as_deref()
+        .is_some_and(|address| as_origin(address).is_some());
+    match job.provider == ProviderId::AzureDevops && !given {
+        true => Err(ConnectError::BadInstance.into()),
+        false => Ok(()),
+    }
+}
+
+/// The origin of the server that the sign-in talks to: the user's own, or the cloud's.
+fn sign_in_origin(job: &Job) -> Result<String, ConnectError> {
+    let own = providers::own_server(job.provider, job.instance.as_deref());
+    providers::instance_origin(job.provider, own)
+}
+
 /// A pasted personal access token: ask, check it against the instance, write it down.
 fn token(job: &Job) -> Result<(), Failure> {
-    // Azure DevOps has no address that serves every organization: the token is checked, and later
-    // used, under the one the instance names. Refused before a token is asked for.
-    if job.provider == ProviderId::AzureDevops && job.instance.is_none() {
-        return Err(ConnectError::BadInstance.into());
-    }
+    needs_organization(job)?;
     let prompt = providers::of(job.provider).secret_prompt.to_string();
     let Some(Answer::Secret(secret)) = ask(job, ConnectStage::NeedSecret { prompt }, deadline())
     else {
         return Err(Failure::Cancelled);
     };
     pending(job, ConnectStage::Exchanging);
-    let account = whoami(job, secret.expose())?;
+    let account = whoami(job, secret.expose(), AuthKind::Token)?;
     capture(
         job,
         Token {
@@ -255,7 +272,7 @@ fn device(job: &Job) -> Result<(), Failure> {
         return Err(ConnectError::NoApplication.into());
     }
     let client_id = application(job)?;
-    let origin = providers::instance_origin(job.provider, job.instance.as_deref())?;
+    let origin = sign_in_origin(job)?;
     let start = providers::web_url(job.provider, job.instance.as_deref(), row.device)?;
     let opened = with_trust(job, &origin, |pin| {
         http::post_form(
@@ -311,7 +328,7 @@ fn device(job: &Job) -> Result<(), Failure> {
         match string(&answer, "error").as_deref() {
             None => {
                 let token = token_from(&answer).ok_or(ConnectError::Denied)?;
-                let account = whoami(job, &token.access_token)?;
+                let account = whoami(job, &token.access_token, job.auth)?;
                 let scopes = scopes(&token);
                 return capture(job, token, account, scopes);
             }
@@ -329,9 +346,10 @@ fn device(job: &Job) -> Result<(), Failure> {
 
 /// An authorization code with PKCE, returned to a loopback listener.
 fn pkce(job: &Job) -> Result<(), Failure> {
+    needs_organization(job)?;
     let row = providers::of(job.provider);
     let client_id = application(job)?;
-    let origin = providers::instance_origin(job.provider, job.instance.as_deref())?;
+    let origin = sign_in_origin(job)?;
 
     let verifier = nonce(32);
     let challenge = b64url(&Sha256::digest(verifier.as_bytes()));
@@ -391,7 +409,7 @@ fn pkce(job: &Job) -> Result<(), Failure> {
         return Err(ConnectError::Http(error).into());
     }
     let token = token_from(&answer).ok_or(ConnectError::Denied)?;
-    let account = whoami(job, &token.access_token)?;
+    let account = whoami(job, &token.access_token, job.auth)?;
     let scopes = scopes(&token);
     capture(job, token, account, scopes)
 }
@@ -405,7 +423,7 @@ fn cli(job: &Job) -> Result<(), Failure> {
         return Err(ConnectError::NoApplication.into());
     }
     pending(job, ConnectStage::Exchanging);
-    let account = whoami(job, &cli_token(job)?)?;
+    let account = whoami(job, &cli_token(job)?, job.auth)?;
     capture(job, Token::default(), account, Vec::new())
 }
 
@@ -420,14 +438,19 @@ fn cli_token(job: &Job) -> Result<String, Failure> {
 }
 
 /// An Azure DevOps connection signed in through an existing Entra connection. No browser: the
-/// Entra connection redeems a token for the Azure DevOps resource, and the Azure DevOps profile
-/// says who it belongs to. Nothing is stored: every use asks the Entra connection again.
+/// Entra connection redeems a token for the Azure DevOps resource, and the organization says who
+/// it belongs to. Nothing is stored: every use asks the Entra connection again.
 fn entra(job: &Job) -> Result<(), Failure> {
-    if job.provider != ProviderId::AzureDevops || job.instance.is_some() {
+    if job.provider != ProviderId::AzureDevops {
+        return Err(ConnectError::NoApplication.into());
+    }
+    needs_organization(job)?;
+    // A server on premises does not accept an Entra token.
+    if !job.provider.in_cloud(job.instance.as_deref()) {
         return Err(ConnectError::NoApplication.into());
     }
     pending(job, ConnectStage::Exchanging);
-    let account = devops_profile(job, &entra_token(job, job.via)?)?;
+    let account = whoami(job, &entra_token(job, job.via)?, AuthKind::Entra)?;
     capture(job, Token::default(), account, Vec::new())
 }
 
@@ -461,6 +484,62 @@ fn devops_profile(job: &Job, token: &str) -> Result<String, Failure> {
     providers::account_name(ProviderId::AzureDevops, &body).ok_or(ConnectError::BadInstance.into())
 }
 
+/// One row that says whether the provider still knows the token of a connection. It asks nobody
+/// about a certificate: a server that nobody vouched for is a row that failed.
+pub fn reach(settings: &Settings, store: &Store, id: ConnectionId) -> Vec<Reach> {
+    let host = settings.host();
+    let Some(record) = host.connections.iter().find(|held| held.id == id) else {
+        return Vec::new();
+    };
+    let named = (|| -> Result<String, Failure> {
+        let token =
+            refresh::access_token(settings, store, record).ok_or(ConnectError::NoSecureStore)?;
+        let instance = record.instance.as_deref();
+        let url = providers::api_url(
+            record.provider,
+            instance,
+            providers::of(record.provider).whoami,
+        )?;
+        let origin = providers::instance_origin(record.provider, instance)?;
+        let pin = host
+            .trusted_certs
+            .iter()
+            .find(|held| held.origin == origin)
+            .map(|held| held.sha256.as_str());
+        let basic = record.provider == ProviderId::AzureDevops && record.auth == AuthKind::Token;
+        let body = match basic {
+            true => http::get_json_basic(pin, &url, &token)?,
+            false => http::get_json(pin, &url, Some(&token))?,
+        };
+        providers::account_name(record.provider, &body).ok_or(ConnectError::BadInstance.into())
+    })();
+    vec![match named {
+        Ok(name) => Reach {
+            label: format!("Signed in as {name}"),
+            ok: true,
+            note: String::new(),
+        },
+        Err(why) => Reach {
+            label: "Sign-in".into(),
+            ok: false,
+            note: match why {
+                Failure::Certificate(_) => {
+                    "The certificate of the server is not trusted. Check the connection to accept it."
+                        .into()
+                }
+                Failure::Connect(ConnectError::NoSecureStore) => {
+                    "There is no token for this connection. Reconnect it.".into()
+                }
+                Failure::Connect(ConnectError::BadInstance) => {
+                    "The server did not say who the account is.".into()
+                }
+                Failure::Connect(ConnectError::Tls(note) | ConnectError::Http(note)) => note,
+                Failure::Connect(_) | Failure::Cancelled => "The sign-in is refused.".into(),
+            },
+        },
+    }]
+}
+
 /// An existing connection, checked against its instance.
 ///
 /// Not authentication — but a flow all the same, because it is a handshake, and this is the one
@@ -474,16 +553,16 @@ fn probe(job: &Job) -> Result<(), Failure> {
         .connections
         .iter()
         .find(|held| held.id == id)
-        .map(|held| held.auth);
+        .map(|held| held.auth)
+        .ok_or(ConnectError::BadInstance)?;
     let token = match auth {
-        Some(AuthKind::Cli) => {
+        AuthKind::Cli => {
             pending(job, ConnectStage::Exchanging);
             cli_token(job)?
         }
-        Some(AuthKind::Entra) => {
+        AuthKind::Entra => {
             pending(job, ConnectStage::Exchanging);
-            devops_profile(job, &entra_token(job, job.via)?)?;
-            return probed(job, id);
+            entra_token(job, job.via)?
         }
         _ => {
             let stored = job
@@ -494,7 +573,7 @@ fn probe(job: &Job) -> Result<(), Failure> {
             stored.access_token
         }
     };
-    whoami(job, &token)?;
+    whoami(job, &token, auth)?;
     probed(job, id)
 }
 
@@ -525,9 +604,10 @@ fn probed(job: &Job, id: ConnectionId) -> Result<(), Failure> {
 /// A body with none of the provider's account keys is [`ConnectError::BadInstance`]: it answered,
 /// but it is not this product — a Gitea URL typed into a GitLab connection fails here.
 ///
-/// Azure DevOps is two cases. With an instance the token is a personal access token, sent as basic
-/// auth. With none it is a browser flow's bearer token, and the profile service answers.
-fn whoami(job: &Job, token: &str) -> Result<String, Failure> {
+/// Azure DevOps takes a personal access token as basic auth, and the token of a browser flow or of
+/// an Entra connection as a bearer. The organization answers. A connection from before the
+/// organization was required names none, and the profile service answers for it.
+fn whoami(job: &Job, token: &str, auth: AuthKind) -> Result<String, Failure> {
     let devops = job.provider == ProviderId::AzureDevops;
     if devops && job.instance.is_none() {
         return devops_profile(job, token);
@@ -535,7 +615,7 @@ fn whoami(job: &Job, token: &str) -> Result<String, Failure> {
     let row = providers::of(job.provider);
     let url = providers::api_url(job.provider, job.instance.as_deref(), row.whoami)?;
     let origin = providers::instance_origin(job.provider, job.instance.as_deref())?;
-    let body = with_trust(job, &origin, |pin| match devops {
+    let body = with_trust(job, &origin, |pin| match devops && auth == AuthKind::Token {
         true => http::get_json_basic(pin, &url, token),
         false => http::get_json(pin, &url, Some(token)),
     })?;
@@ -594,7 +674,7 @@ fn application(job: &Job) -> Result<String, Failure> {
 /// The same answer, with the registration that gave it — which is what a client secret is filed
 /// under, so the two are never resolved by two different rules.
 fn resolve(job: &Job) -> (Option<String>, app::ClientIdSource) {
-    let origin = job.instance.as_deref().and_then(as_origin);
+    let origin = providers::own_server(job.provider, job.instance.as_deref()).and_then(as_origin);
     app::resolve(
         &job.settings.host(),
         job.provider,

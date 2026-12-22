@@ -19,6 +19,7 @@
 //! - `clone`: one clone on a thread, its progress, and its cancel
 
 pub mod clone;
+pub mod lend;
 pub mod list;
 
 use std::collections::HashMap;

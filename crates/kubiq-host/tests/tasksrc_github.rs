@@ -1,0 +1,911 @@
+//! GitHub against recorded answers. The script checks the method, the address and the body of
+//! every request.
+
+use kubiq_host::tasksrc::forge::Forge;
+use kubiq_host::tasksrc::github::{self, CLOSED, Github};
+use kubiq_host::tasksrc::scenario::{ReviewCase, Scenario, Script, entry, run};
+use kubiq_host::tasksrc::wire::encode;
+use kubiq_host::tasksrc::{Binding, Identity, TaskProvider, refusal};
+use kubiq_proto::connectors::ProviderId;
+use kubiq_proto::ids::ConnectionId;
+use kubiq_proto::providers::{
+    Anchor, Category, CheckState, DraftAt, ItemLink, ItemQuery, ItemWrite, NewItem, NewPull,
+    PullRef, PullState, PullWrite, Refusal, Role, Side, StateLabel, Strategy, Verdict, Whose,
+};
+use kubiq_proto::tasksrc::{RemoteContainerId, RemoteItemId, Revision};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+const TOKEN: &str = "ghp_secret";
+const WAS: &str = "2026-12-20T10:00:00Z";
+const IS: &str = "2026-12-22T09:00:00Z";
+
+fn script() -> Script {
+    Script::new("https://api.github.com", "Bearer ghp_secret")
+}
+
+fn provider(script: &Script) -> Github {
+    Github::with_wire(Arc::new(script.clone()))
+}
+
+fn who() -> Identity {
+    Identity {
+        provider: ProviderId::Github,
+        instance: None,
+        account: "ada".into(),
+        token: Some(TOKEN.into()),
+        pin: None,
+    }
+}
+
+fn binding() -> Binding {
+    let mut binding = Binding::new(
+        github::ID,
+        ConnectionId::generate(),
+        RemoteContainerId::new("acme/shop"),
+    );
+    binding.setup.forge = true;
+    binding.setup.state_labels = vec![StateLabel {
+        label: "status: doing".into(),
+        category: Category::Active,
+    }];
+    binding
+}
+
+fn issue(number: u64, title: &str, labels: &[&str], people: &[&str], updated: &str) -> Value {
+    json!({
+        "id": 9000 + number,
+        "number": number,
+        "url": format!("https://api.github.com/repos/acme/shop/issues/{number}"),
+        "repository_url": "https://api.github.com/repos/acme/shop",
+        "html_url": format!("https://github.com/acme/shop/issues/{number}"),
+        "title": title,
+        "body": "It fails.",
+        "state": "open",
+        "state_reason": null,
+        "locked": false,
+        "user": { "login": "grace" },
+        "labels": labels.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>(),
+        "assignees": people.iter().map(|login| json!({ "login": login })).collect::<Vec<_>>(),
+        "milestone": null,
+        "comments": 0,
+        "type": { "name": "Bug" },
+        "sub_issues_summary": { "total": 0, "completed": 0, "percent_completed": 0 },
+        "created_at": "2026-12-01T10:00:00Z",
+        "updated_at": updated
+    })
+}
+
+fn with(mut value: Value, key: &str, field: Value) -> Value {
+    value[key] = field;
+    value
+}
+
+fn found(items: Vec<Value>) -> Value {
+    json!({ "total_count": items.len(), "incomplete_results": false, "items": items })
+}
+
+fn search(query: &str, page: u32) -> String {
+    format!(
+        "/search/issues?q={}&sort=updated&order=desc&per_page=50&page={page}",
+        encode(query)
+    )
+}
+
+const MILESTONES: &str = "/repos/acme/shop/milestones?state=open&per_page=100";
+
+/// The GraphQL query for the links of an issue. A test compares its variables and its answer, and
+/// takes the text from the request that is written here once.
+fn links(number: u64) -> Value {
+    json!({
+        "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) { parent { number title url state stateReason repository { nameWithOwner } } closedByPullRequestsReferences(first: 20, includeClosedPrs: true) { nodes { number repository { nameWithOwner } } } linkedBranches(first: 20) { nodes { ref { name repository { nameWithOwner } } } } } } }",
+        "variables": { "owner": "acme", "name": "shop", "number": number }
+    })
+}
+
+fn no_links() -> Value {
+    json!({ "data": { "repository": { "issue": {
+        "parent": null,
+        "closedByPullRequestsReferences": { "nodes": [] },
+        "linkedBranches": { "nodes": [] }
+    } } } })
+}
+
+fn detail(number: u64, after: Value) -> Value {
+    json!({
+        "query": "query($owner: String!, $name: String!, $number: Int!, $after: String) { repository(owner: $owner, name: $name) { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed pullRequest(number: $number) { reviewDecision closingIssuesReferences(first: 20) { nodes { number title url state stateReason repository { nameWithOwner } } } reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id isResolved viewerCanResolve viewerCanUnresolve path line diffSide comments(first: 100) { nodes { author { login } body createdAt url } } } } } } }",
+        "variables": { "owner": "acme", "name": "shop", "number": number, "after": after }
+    })
+}
+
+fn reply(thread: &str, body: &str) -> Value {
+    json!({
+        "query": "mutation($thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $thread, body: $body}) { comment { id } } }",
+        "variables": { "thread": thread, "body": body }
+    })
+}
+
+fn pull(number: u64) -> Value {
+    json!({
+        "node_id": "PR_1",
+        "number": number,
+        "html_url": format!("https://github.com/acme/shop/pull/{number}"),
+        "title": "Retry a failed payment",
+        "body": "Closes #88",
+        "state": "open",
+        "draft": false,
+        "merged_at": null,
+        "mergeable_state": "blocked",
+        "auto_merge": null,
+        "user": { "login": "grace" },
+        "requested_reviewers": [{ "login": "ada" }],
+        "head": { "ref": "feature/88-retry", "sha": "h1", "repo": null },
+        "base": { "ref": "main", "sha": "b1" },
+        "updated_at": IS
+    })
+}
+
+/// Everything that one read of pull request 91 asks.
+fn script_pull(script: &Script) {
+    script
+        .get("/repos/acme/shop/pulls/91", pull(91))
+        .get(
+            "/repos/acme/shop/pulls/91/files?per_page=100",
+            json!([
+                { "filename": "src/pay.rs", "status": "modified", "additions": 1, "deletions": 1,
+                  "patch": "@@ -10,2 +10,2 @@\n fn pay() {\n-    once();\n+    twice();",
+                  "blob_url": "https://github.com/acme/shop/blob/h1/src/pay.rs" },
+                { "filename": "logo.png", "previous_filename": "old.png", "status": "renamed",
+                  "additions": 0, "deletions": 0, "blob_url": "" }
+            ]),
+        )
+        .get(
+            "/repos/acme/shop/pulls/91/reviews?per_page=100",
+            json!([
+                { "id": 1, "user": { "login": "chen" }, "state": "CHANGES_REQUESTED",
+                  "body": "Not yet.", "submitted_at": WAS },
+                { "id": 2, "user": { "login": "chen" }, "state": "COMMENTED", "body": "",
+                  "submitted_at": WAS },
+                { "id": 3, "user": { "login": "chen" }, "state": "APPROVED", "body": "",
+                  "submitted_at": IS }
+            ]),
+        )
+        .on(
+            "POST",
+            "/graphql",
+            detail(91, Value::Null),
+            json!({ "data": { "repository": {
+                "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": false,
+                "pullRequest": {
+                    "reviewDecision": "REVIEW_REQUIRED",
+                    "closingIssuesReferences": { "nodes": [{
+                        "number": 88, "title": "Retry", "state": "OPEN", "stateReason": null,
+                        "url": "https://github.com/acme/shop/issues/88",
+                        "repository": { "nameWithOwner": "acme/shop" } }] },
+                    "reviewThreads": {
+                        "pageInfo": { "hasNextPage": true, "endCursor": "c1" },
+                        "nodes": [{
+                            "id": "T1", "isResolved": false, "viewerCanResolve": true,
+                            "viewerCanUnresolve": false, "path": "src/pay.rs", "line": 11,
+                            "diffSide": "LEFT",
+                            "comments": { "nodes": [{ "author": { "login": "chen" }, "body": "Why?",
+                                "createdAt": WAS, "url": "https://github.com/x" }] } }] } } } } }),
+        )
+        .on(
+            "POST",
+            "/graphql",
+            detail(91, json!("c1")),
+            json!({ "data": { "repository": { "pullRequest": { "reviewThreads": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [{ "id": "T2", "isResolved": true, "viewerCanResolve": false,
+                    "viewerCanUnresolve": true, "path": "src/pay.rs", "line": null,
+                    "diffSide": "RIGHT", "comments": { "nodes": [] } }] } } } } }),
+        )
+        .get(
+            "/repos/acme/shop/issues/91/comments?per_page=100",
+            json!([{ "id": 7, "user": { "login": "ada" }, "body": "Nice.", "created_at": IS,
+                     "html_url": "https://github.com/c7" }]),
+        )
+        .get(
+            "/repos/acme/shop/commits/h1/check-runs?per_page=100",
+            json!({ "total_count": 1, "check_runs": [
+                { "id": 55, "name": "test", "status": "completed", "conclusion": "failure",
+                  "details_url": "https://github.com/run/55", "output": { "title": "2 failed" },
+                  "app": { "slug": "github-actions" } }] }),
+        )
+        .get(
+            "/repos/acme/shop/commits/h1/status?per_page=100",
+            json!({ "state": "success", "statuses": [
+                { "context": "ci/lint", "state": "success", "description": "ok", "target_url": "" }] }),
+        )
+        .get(
+            "/repos/acme/shop/branches/main",
+            json!({ "name": "main", "protected": true, "protection": {
+                "required_status_checks": { "contexts": ["test"] } } }),
+        )
+        .get(
+            "/repos/acme/shop/rules/branches/main?per_page=100",
+            json!([{ "type": "required_status_checks", "parameters": {
+                "required_status_checks": [{ "context": "deploy" }] } },
+                { "type": "pull_request", "parameters": {
+                  "allowed_merge_methods": ["squash"] } }]),
+        );
+}
+
+fn at(number: u64, binding: &Binding) -> PullRef {
+    PullRef {
+        provider: binding.id,
+        repo: "acme/shop".into(),
+        number,
+    }
+}
+
+/// A read of issue 88, which has one comment and one sub-issue when they are given.
+fn script_open(script: &Script, issue: Value, comments: Option<Value>, steps: Option<Value>) {
+    let mut issue = issue;
+    if comments.is_some() {
+        issue["comments"] = json!(1);
+    }
+    if steps.is_some() {
+        issue["sub_issues_summary"] = json!({ "total": 1, "completed": 0 });
+    }
+    script.get("/repos/acme/shop/issues/88", issue);
+    if let Some(rows) = comments {
+        script.get("/repos/acme/shop/issues/88/comments?per_page=100", rows);
+    }
+    if let Some(rows) = steps {
+        script.get("/repos/acme/shop/issues/88/sub_issues?per_page=100", rows);
+    }
+    script.on("POST", "/graphql", links(88), no_links());
+}
+
+#[test]
+fn github_passes_the_scenario() {
+    let script = script();
+    let binding = binding();
+    let was = issue(88, "Retry", &["bug"], &["ada"], WAS);
+    let is = issue(88, "Retry", &["bug", "status: doing"], &["ada"], IS);
+    let free = issue(90, "Free", &[], &[], WAS);
+
+    // The list.
+    script.get(MILESTONES, json!([])).get(
+        &search("repo:acme/shop is:issue", 1),
+        found(vec![was.clone(), free.clone()]),
+    );
+    // Me and unassigned, not closed.
+    script
+        .get(MILESTONES, json!([]))
+        .get(
+            &search("repo:acme/shop is:issue is:open assignee:ada", 1),
+            found(vec![was.clone()]),
+        )
+        .get(
+            &search("repo:acme/shop is:issue is:open no:assignee", 1),
+            found(vec![free]),
+        );
+    script_open(&script, was.clone(), None, None);
+    // The state is a label, in one request with the open state.
+    script.get("/repos/acme/shop/issues/88", was).on(
+        "PATCH",
+        "/repos/acme/shop/issues/88",
+        json!({ "state": "open", "labels": ["bug", "status: doing"] }),
+        is.clone(),
+    );
+    script_open(&script, is.clone(), None, None);
+    // The conflict: a read, and no write after it.
+    script.get("/repos/acme/shop/issues/88", is.clone());
+    // The comment.
+    let said = json!({ "id": 5, "user": { "login": "ada" }, "body": "Looking.", "created_at": IS });
+    script.on(
+        "POST",
+        "/repos/acme/shop/issues/88/comments",
+        json!({ "body": "Looking." }),
+        said.clone(),
+    );
+    script_open(&script, is.clone(), Some(json!([said])), None);
+    // The step: an issue, and then its place under the parent, by the database id.
+    let step = issue(92, "Write a test", &[], &[], IS);
+    script
+        .on(
+            "POST",
+            "/repos/acme/shop/issues",
+            json!({ "title": "Write a test" }),
+            step.clone(),
+        )
+        .on(
+            "POST",
+            "/repos/acme/shop/issues/88/sub_issues",
+            json!({ "sub_issue_id": 9092 }),
+            is.clone(),
+        );
+    script_open(&script, is, None, Some(json!([step])));
+    // The pull request and the review. The reply goes after the review.
+    script_pull(&script);
+    script
+        .on(
+            "POST",
+            "/repos/acme/shop/pulls/91/reviews",
+            json!({
+                "commit_id": "h1",
+                "event": "APPROVE",
+                "body": "Good, with one question.",
+                "comments": [{ "path": "src/pay.rs", "line": 11, "side": "RIGHT", "body": "Why two?" }]
+            }),
+            json!({ "id": 4 }),
+        )
+        .on("POST", "/graphql", reply("T1", "Done."), json!({ "data": {} }));
+
+    run(&Scenario {
+        provider: &provider(&script),
+        who: &who(),
+        binding: &binding,
+        item: RemoteItemId::new("88"),
+        state: "label:status: doing",
+        comment: "Looking.",
+        step: "Write a test",
+        pull: Some(ReviewCase {
+            at: at(91, &binding),
+            line: Anchor {
+                path: "src/pay.rs".into(),
+                side: Side::New,
+                line: 11,
+            },
+            thread: "T1".into(),
+        }),
+    });
+    script.done();
+}
+
+#[test]
+fn a_pull_request_has_its_votes_its_threads_and_its_required_checks() {
+    let script = script();
+    script_pull(&script);
+    let binding = binding();
+    let pull = provider(&script)
+        .pull(&who(), &binding, &at(91, &binding))
+        .expect("a pull request");
+    script.done();
+
+    assert!(pull.row.needs_me());
+    let chen = &pull.row.reviewers[1];
+    assert_eq!(chen.person.name, "chen");
+    assert_eq!(chen.verdict, Some(Verdict::Approve));
+    assert_eq!(pull.items[0].key.as_deref(), Some("#88"));
+    // Two threads on lines, the text of a review, and a comment of the conversation.
+    assert_eq!(pull.threads.len(), 4);
+    assert_eq!(
+        pull.threads[0].at.as_ref().map(|at| at.side),
+        Some(Side::Old)
+    );
+    assert!(pull.threads[1].at.is_none() && pull.threads[1].resolved);
+    assert_eq!(pull.row.open_threads, Some(1));
+    // `deploy` is required by a ruleset and nothing reported it. `test` is required by the branch.
+    let checks: Vec<_> = pull
+        .checks
+        .iter()
+        .map(|check| {
+            (
+                check.name.as_str(),
+                check.state,
+                check.required,
+                check.rerun,
+            )
+        })
+        .collect();
+    assert_eq!(
+        checks,
+        [
+            ("test", CheckState::Failed, true, true),
+            ("deploy", CheckState::Running, true, false),
+            ("ci/lint", CheckState::Passed, false, false),
+        ]
+    );
+    assert_eq!(pull.row.checks, Some(CheckState::Failed));
+    // The repository allows a merge commit, and the rule of the branch does not.
+    assert_eq!(pull.strategies, [Strategy::Squash]);
+    assert_eq!(pull.blocked.as_deref(), Some("It needs an approval."));
+    assert_eq!(pull.files[1].old_path.as_deref(), Some("old.png"));
+    assert!(pull.files[1].patch.is_none());
+    assert!(pull.missing.is_empty(), "{:?}", pull.missing);
+}
+
+/// A part that the token cannot read is one sentence, and the rest is there.
+#[test]
+fn a_refused_part_of_a_pull_request_does_not_fail_it() {
+    let script = script();
+    let no = || json!({ "message": "Resource not accessible by personal access token" });
+    script
+        .get("/repos/acme/shop/pulls/91", pull(91))
+        .get("/repos/acme/shop/pulls/91/files?per_page=100", json!([]))
+        .get("/repos/acme/shop/pulls/91/reviews?per_page=100", json!([]))
+        .on(
+            "POST",
+            "/graphql",
+            detail(91, Value::Null),
+            json!({ "data": null, "errors": [{ "type": "FORBIDDEN", "message": "No." }] }),
+        )
+        .get(
+            "/repos/acme/shop/issues/91/comments?per_page=100",
+            json!([]),
+        )
+        .refuse(
+            "GET",
+            "/repos/acme/shop/commits/h1/check-runs?per_page=100",
+            Value::Null,
+            403,
+            no(),
+        )
+        .refuse(
+            "GET",
+            "/repos/acme/shop/commits/h1/status?per_page=100",
+            Value::Null,
+            403,
+            no(),
+        )
+        .refuse(
+            "GET",
+            "/repos/acme/shop/branches/main",
+            Value::Null,
+            404,
+            no(),
+        )
+        .refuse(
+            "GET",
+            "/repos/acme/shop/rules/branches/main?per_page=100",
+            Value::Null,
+            403,
+            no(),
+        );
+    let binding = binding();
+    let pull = provider(&script)
+        .pull(&who(), &binding, &at(91, &binding))
+        .expect("the parts that can be read");
+    script.done();
+    assert_eq!(pull.missing.len(), 5, "{:?}", pull.missing);
+    assert_eq!(pull.row.open_threads, None);
+    assert_eq!(pull.row.checks, None);
+    assert_eq!(pull.strategies.len(), 3);
+}
+
+/// A list pages each search on its own, and gives no pull request, no other role and no issue of
+/// another repository.
+#[test]
+fn a_list_pages_and_drops_what_the_search_cannot() {
+    let script = script();
+    let mut binding = binding();
+    binding.setup.types.insert("Epic".into(), Role::Task);
+    binding.setup.types.insert("Chore".into(), Role::Hidden);
+    binding.setup.query = "label:web OR label:api".into();
+    let query = ItemQuery {
+        text: "pay".into(),
+        whose: Whose::start(),
+        categories: vec![Category::Proposed],
+        ..ItemQuery::default()
+    };
+    let due = json!([
+        { "number": 1, "title": "Next", "due_on": "2999-01-01T00:00:00Z" },
+        { "number": 2, "title": "Later", "due_on": "2999-06-01T00:00:00Z" }
+    ]);
+    let of = |person: &str| {
+        format!(
+            "repo:acme/shop is:issue is:open -label:\"status: doing\" -milestone:\"Later\" pay \
+             in:title (label:web OR label:api) {person}"
+        )
+    };
+    let planned = |issue: Value, number: u64| {
+        with(
+            issue,
+            "milestone",
+            json!({ "number": number, "title": "M", "due_on": null }),
+        )
+    };
+    let rows = vec![
+        planned(issue(1, "in it", &[], &["ada"], WAS), 1),
+        planned(issue(2, "in a closed milestone", &[], &["ada"], WAS), 9),
+        with(
+            issue(3, "epic", &[], &["ada"], WAS),
+            "type",
+            json!({ "name": "Epic" }),
+        ),
+        with(
+            issue(4, "chore", &[], &["ada"], WAS),
+            "type",
+            json!({ "name": "Chore" }),
+        ),
+        with(
+            issue(5, "pull", &[], &["ada"], WAS),
+            "pull_request",
+            json!({ "url": "x" }),
+        ),
+        with(
+            issue(6, "elsewhere", &[], &["ada"], WAS),
+            "url",
+            json!("https://api.github.com/repos/acme/other/issues/6"),
+        ),
+    ];
+    script
+        .get(MILESTONES, due.clone())
+        .get(
+            &search(&of("assignee:ada"), 1),
+            with(found(rows), "total_count", json!(51)),
+        )
+        .get(
+            &search(&of("no:assignee"), 1),
+            found(vec![issue(7, "free", &[], &[], IS)]),
+        )
+        .get(MILESTONES, due)
+        .get(
+            &search(&of("assignee:ada"), 2),
+            with(
+                found(vec![issue(8, "last", &[], &["ada"], WAS)]),
+                "total_count",
+                json!(51),
+            ),
+        );
+    let github = provider(&script);
+    let keys = |page: &kubiq_host::tasksrc::ItemPage| -> Vec<String> {
+        page.items.iter().map(|item| item.id.to_string()).collect()
+    };
+    let first = github.page(&who(), &binding, &query, None).expect("a page");
+    assert_eq!(keys(&first), ["7", "1", "3"]);
+    assert!(first.items[1].facts.cycle.as_ref().unwrap().current);
+    // Some were dropped here, so the count of GitHub is not the count of the list.
+    assert_eq!(first.total, None);
+    let last = github
+        .page(&who(), &binding, &query, first.after.as_deref())
+        .expect("the next page");
+    assert_eq!(keys(&last), ["8"]);
+    assert_eq!(last.after, None);
+    script.done();
+}
+
+/// GitHub answers 200 and leaves out what this account cannot set. That is a refusal.
+#[test]
+fn a_change_that_github_drops_is_refused() {
+    let script = script();
+    let held = issue(88, "Retry", &[], &[], WAS);
+    script.get("/repos/acme/shop/issues/88", held.clone()).on(
+        "PATCH",
+        "/repos/acme/shop/issues/88",
+        json!({ "assignees": ["chen"] }),
+        held,
+    );
+    let error = TaskProvider::write(
+        &provider(&script),
+        &who(),
+        &binding(),
+        &RemoteItemId::new("88"),
+        &ItemWrite::Assign(vec!["chen".into()]),
+        &Revision::new(WAS),
+    )
+    .expect_err("a refusal");
+    script.done();
+    assert!(matches!(refusal(&error), Refusal::Denied(note) if note.contains("chen")));
+}
+
+#[test]
+fn a_new_step_is_an_issue_under_its_parent_and_opens_with_its_links() {
+    let script = script();
+    let made = issue(93, "New", &[], &["ada"], IS);
+    script
+        .on(
+            "POST",
+            "/repos/acme/shop/issues",
+            json!({ "title": "New", "body": "Text", "type": "Bug", "assignees": ["ada"] }),
+            made.clone(),
+        )
+        .on(
+            "POST",
+            "/repos/acme/shop/issues/88/sub_issues",
+            json!({ "sub_issue_id": 9093 }),
+            json!({}),
+        )
+        .get("/repos/acme/shop/issues/93", made)
+        .on(
+            "POST",
+            "/graphql",
+            links(93),
+            json!({ "data": { "repository": { "issue": {
+                "parent": { "number": 4, "title": "Epic", "url": "https://github.com/acme/plan/issues/4",
+                    "state": "CLOSED", "stateReason": "NOT_PLANNED",
+                    "repository": { "nameWithOwner": "acme/plan" } },
+                "closedByPullRequestsReferences": { "nodes": [
+                    { "number": 91, "repository": { "nameWithOwner": "acme/shop" } }] },
+                "linkedBranches": { "nodes": [{ "ref": null }, { "ref": {
+                    "name": "x", "repository": { "nameWithOwner": "acme/shop" } } }] } } } } }),
+        );
+    let item = provider(&script)
+        .make(
+            &who(),
+            &binding(),
+            &NewItem {
+                title: "New".into(),
+                body: "Text".into(),
+                kind: Some("Bug".into()),
+                assign_me: true,
+                parent: Some(RemoteItemId::new("88")),
+                ..NewItem::default()
+            },
+        )
+        .expect("an item");
+    script.done();
+    // The parent is in another repository, so its id says which one.
+    let parent = item.facts.parent.expect("a parent");
+    assert_eq!(parent.id.as_str(), "acme/plan#4");
+    assert_eq!(parent.category, Category::Dropped);
+    assert_eq!(
+        item.facts.links,
+        [
+            ItemLink::Pull {
+                repo: "acme/shop".into(),
+                number: 91
+            },
+            ItemLink::Branch {
+                repo: "acme/shop".into(),
+                name: "x".into()
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_pull_request_opens_as_a_draft_with_a_closing_word() {
+    let script = script();
+    script.on(
+        "POST",
+        "/repos/acme/shop/pulls",
+        json!({ "title": "T", "head": "feature/88-retry", "base": "main",
+                "body": "Text\n\nCloses #88", "draft": true }),
+        with(pull(91), "draft", json!(true)),
+    );
+    let row = Forge::open(
+        &provider(&script),
+        &who(),
+        &binding(),
+        &NewPull {
+            repo: "acme/shop".into(),
+            source: "feature/88-retry".into(),
+            target: "main".into(),
+            title: "T".into(),
+            body: "Text".into(),
+            draft: true,
+            item: Some(RemoteItemId::new("88")),
+        },
+    )
+    .expect("a pull request");
+    script.done();
+    assert!(row.draft);
+    assert_eq!((row.key.as_str(), row.state), ("#91", PullState::Open));
+}
+
+#[test]
+fn each_write_on_a_pull_request_is_the_right_request() {
+    let script = script();
+    let binding = binding();
+    let review = "/repos/acme/shop/pulls/91/reviews";
+    let auto = "mutation($pull: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: {pullRequestId: $pull, mergeMethod: $method}) { pullRequest { id } } }";
+    let resolve = "mutation($thread: ID!) { resolveReviewThread(input: {threadId: $thread}) { thread { id } } }";
+    script
+        .on("POST", review, json!({ "event": "APPROVE" }), json!({}))
+        .on(
+            "POST",
+            review,
+            json!({ "event": "REQUEST_CHANGES", "body": "Changes requested." }),
+            json!({}),
+        )
+        .on(
+            "PUT",
+            "/repos/acme/shop/pulls/91/merge",
+            json!({ "merge_method": "squash" }),
+            json!({ "merged": true }),
+        )
+        .get("/repos/acme/shop/pulls/91", pull(91))
+        .on(
+            "POST",
+            "/graphql",
+            json!({ "query": auto, "variables": { "pull": "PR_1", "method": "REBASE" } }),
+            json!({ "data": {} }),
+        )
+        .on(
+            "POST",
+            "/repos/acme/shop/actions/jobs/55/rerun",
+            json!({}),
+            json!({}),
+        )
+        .on(
+            "POST",
+            "/graphql",
+            json!({ "query": resolve, "variables": { "thread": "T1" } }),
+            json!({ "data": {} }),
+        )
+        .on(
+            "POST",
+            "/repos/acme/shop/issues/91/comments",
+            json!({ "body": "Hi" }),
+            json!({ "id": 1 }),
+        );
+    let github = provider(&script);
+    let write =
+        |write: PullWrite| Forge::write(&github, &who(), &binding, &at(91, &binding), &write);
+    for one in [
+        PullWrite::Vote(Verdict::Approve),
+        PullWrite::Vote(Verdict::Reject),
+        PullWrite::Merge {
+            strategy: Strategy::Squash,
+        },
+        PullWrite::AutoMerge {
+            on: true,
+            strategy: Strategy::Rebase,
+        },
+        PullWrite::Rerun {
+            check: "run:55".into(),
+        },
+        PullWrite::Resolve {
+            thread: "T1".into(),
+            resolved: true,
+        },
+        PullWrite::Reply {
+            thread: "talk:7".into(),
+            text: "Hi".into(),
+        },
+    ] {
+        write(one.clone()).unwrap_or_else(|error| panic!("{one:?}: {error}"));
+    }
+    script.done();
+    // What GitHub does not have makes no request.
+    for one in [
+        PullWrite::Vote(Verdict::Wait),
+        PullWrite::Merge {
+            strategy: Strategy::SemiLinear,
+        },
+        PullWrite::Rerun {
+            check: "status:ci/lint".into(),
+        },
+        PullWrite::Resolve {
+            thread: "talk:7".into(),
+            resolved: true,
+        },
+    ] {
+        assert_eq!(refusal(&write(one).expect_err("absent")), Refusal::Absent);
+    }
+}
+
+/// The review is one request. When it is refused, no reply was sent. When a reply is refused, the
+/// others are still told apart.
+#[test]
+fn a_review_says_which_entries_arrived() {
+    let script = script();
+    let binding = binding();
+    let review = "/repos/acme/shop/pulls/91/reviews";
+    let body = json!({ "commit_id": "h1", "event": "COMMENT", "body": "S" });
+    script
+        .refuse(
+            "POST",
+            review,
+            body.clone(),
+            422,
+            json!({ "message": "No" }),
+        )
+        .on("POST", review, body, json!({}))
+        .on("POST", "/graphql", reply("T1", "R"), json!({ "data": {} }))
+        .on(
+            "POST",
+            "/graphql",
+            reply("T9", "R"),
+            json!({ "data": null, "errors": [{ "type": "NOT_FOUND", "message": "Gone" }] }),
+        );
+    let github = provider(&script);
+    let entries = [
+        entry(DraftAt::Summary, "S"),
+        entry(DraftAt::Thread("T1".into()), "R"),
+        entry(DraftAt::Thread("T9".into()), "R"),
+    ];
+    let publish = || github.publish(&who(), &binding, &at(91, &binding), "h1", &entries, None);
+    let refused = publish().expect_err("nothing arrived");
+    assert_eq!(refusal(&refused), Refusal::Denied("No".into()));
+    assert_eq!(
+        publish().expect("a review"),
+        [Ok(()), Ok(()), Err(Refusal::Missing("Gone".into()))]
+    );
+    script.done();
+}
+
+#[test]
+fn an_enterprise_server_has_its_own_addresses() {
+    let script = Script::new("https://git.example.com", "Bearer ghp_secret");
+    script
+        .get("/api/v3/user", json!({ "login": "ada" }))
+        .get(
+            "/api/v3/repos/acme/shop/issues/88",
+            issue(88, "x", &[], &[], WAS),
+        )
+        .on("POST", "/api/graphql", links(88), no_links());
+    let github = provider(&script);
+    let who = Identity {
+        instance: Some("https://git.example.com/".into()),
+        ..who()
+    };
+    assert!(github.whoami(&who).expect("me").me);
+    TaskProvider::open(&github, &who, &binding(), &RemoteItemId::new("88")).expect("an issue");
+    script.done();
+    let repo = |remote: &str| github.repo_of(&who, &binding(), remote);
+    assert_eq!(
+        repo("git@git.example.com:acme/shop.git").as_deref(),
+        Some("acme/shop")
+    );
+    assert_eq!(repo("git@github.com:acme/shop.git"), None);
+    assert_eq!(repo("git@git.example.com:acme/other.git"), None);
+}
+
+#[test]
+fn a_container_is_described_and_a_part_that_is_refused_is_empty() {
+    let script = script();
+    script
+        .get(
+            "/repos/acme/shop",
+            json!({ "full_name": "acme/shop", "owner": { "login": "acme", "type": "Organization" } }),
+        )
+        .get(
+            "/orgs/acme/issue-types?per_page=100",
+            json!([{ "name": "Bug", "is_enabled": true }, { "name": "Epic", "is_enabled": true },
+                   { "name": "Old", "is_enabled": false }]),
+        )
+        .get("/repos/acme/shop/labels?per_page=100", json!([{ "name": "bug" }]))
+        .header(
+            "link",
+            "<https://api.github.com/repositories/1/labels?per_page=100&page=2>; rel=\"next\"",
+        )
+        .get("/repositories/1/labels?per_page=100&page=2", json!([{ "name": "web" }]))
+        .refuse(
+            "GET",
+            "/repos/acme/shop/assignees?per_page=100",
+            Value::Null,
+            403,
+            json!({ "message": "No" }),
+        )
+        .get(MILESTONES, json!([{ "number": 1, "title": "M1", "due_on": null }]));
+    let described = provider(&script)
+        .describe(&who(), &binding())
+        .expect("a description");
+    script.done();
+    let types: Vec<_> = described
+        .types
+        .iter()
+        .map(|kind| (kind.name.as_str(), kind.role, kind.custom))
+        .collect();
+    assert_eq!(
+        types,
+        [
+            ("Issue", Role::Task, false),
+            ("Bug", Role::Task, false),
+            ("Epic", Role::Group, true)
+        ]
+    );
+    assert_eq!(described.labels, ["bug", "web"]);
+    let ids: Vec<_> = described
+        .states
+        .iter()
+        .map(|state| state.id.as_str())
+        .collect();
+    assert_eq!(ids, ["open", "label:status: doing", CLOSED, "not_planned"]);
+    assert_eq!(described.cycles.len(), 1);
+    assert!(described.people.is_empty());
+}
+
+/// A page of another server never gets the token.
+#[test]
+fn the_next_page_is_followed_on_the_same_server_only() {
+    let script = script();
+    script
+        .get(
+            "/user/repos?sort=pushed&per_page=100",
+            json!([{ "full_name": "acme/shop" }]),
+        )
+        .header(
+            "link",
+            "<https://api.github.com.evil.example/x>; rel=\"next\"",
+        );
+    let rows = provider(&script).containers(&who()).expect("a list");
+    assert_eq!(rows.len(), 1);
+    script.done();
+}

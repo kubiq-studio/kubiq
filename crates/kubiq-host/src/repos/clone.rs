@@ -21,7 +21,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use kubiq_proto::bus::{ClientId, Mailbox};
-use kubiq_proto::connectors::ProviderId;
 use kubiq_proto::ids::CloneId;
 use kubiq_proto::messages::Message;
 use kubiq_proto::repos::{
@@ -29,10 +28,11 @@ use kubiq_proto::repos::{
 };
 
 use crate::connectors::store::Store;
-use crate::git::auth::{redact_url, remote_auth};
+use crate::git::auth::redact_url;
 use crate::settings::Settings;
 
 use super::Registered;
+use super::lend::{Lent, is_own_host};
 
 /// The floor between two progress messages.
 ///
@@ -103,7 +103,7 @@ fn run(job: Job) {
 /// The clone itself: resolve, fetch, check out, and hand the folder on to be registered.
 fn fetch(job: &Job, destination: &Path) -> Result<(), CloneError> {
     stage(job, CloneStage::Resolving);
-    let (url, credential) = resolve(job)?;
+    let (url, lent) = resolve(job)?;
     if !is_fetchable_url(&url) {
         return Err(CloneError::Unsupported(url));
     }
@@ -118,15 +118,10 @@ fn fetch(job: &Job, destination: &Path) -> Result<(), CloneError> {
     }
 
     // An ssh URL uses the shared chain: the agent, then `~/.ssh`. A pasted https URL stays
-    // anonymous, and a connection lends its token.
-    let mut callbacks = if is_ssh_url(&url) {
-        remote_auth()
-    } else {
-        let mut callbacks = git2::RemoteCallbacks::new();
-        if let Some((user, secret)) = credential {
-            callbacks.credentials(move |_, _, _| git2::Cred::userpass_plaintext(&user, &secret));
-        }
-        callbacks
+    // anonymous, and a connection lends its token to its own host.
+    let mut callbacks = match &lent {
+        Some(lent) => lent.callbacks(),
+        None => git2::RemoteCallbacks::new(),
     };
     let (asker, clone_id) = (job.asker.clone(), job.clone_id);
     let answers = job.answers.clone();
@@ -155,8 +150,14 @@ fn fetch(job: &Job, destination: &Path) -> Result<(), CloneError> {
         true
     });
 
-    let mut fetch = git2::FetchOptions::new();
-    fetch.remote_callbacks(callbacks);
+    let mut fetch = match &lent {
+        Some(lent) => lent.fetch_options(callbacks),
+        None => {
+            let mut fetch = git2::FetchOptions::new();
+            fetch.remote_callbacks(callbacks);
+            fetch
+        }
+    };
     if job.request.shallow {
         fetch.depth(1);
     }
@@ -202,12 +203,11 @@ fn fetch(job: &Job, destination: &Path) -> Result<(), CloneError> {
 
 /// Where the clone comes from, and what it presents to get there.
 ///
-/// A pasted URL is anonymous by definition. A connection lends its token, and the username half of
-/// the basic-auth pair is the provider's own convention — GitLab reads `oauth2`, and everyone else
-/// takes the token as the user.
-fn resolve(job: &Job) -> Result<(String, Option<(String, String)>), CloneError> {
+/// A pasted https URL is anonymous by definition: `None`. A connection lends its token to its own
+/// host only, and an address anywhere else is refused. An ssh address uses the user's own keys.
+fn resolve(job: &Job) -> Result<(String, Option<Lent>), CloneError> {
     match &job.request.source {
-        RepoSource::Url(url) => Ok((url.clone(), None)),
+        RepoSource::Url(url) => Ok((url.clone(), is_ssh_url(url).then_some(Lent::Own))),
         RepoSource::Connection {
             connection,
             clone_url,
@@ -222,15 +222,19 @@ fn resolve(job: &Job) -> Result<(String, Option<(String, String)>), CloneError> 
             else {
                 return Err(CloneError::Refused("no such connection".to_string()));
             };
-            // Refreshed first when it is about to expire (`crate::connectors::refresh`).
-            let credential =
-                crate::connectors::refresh::access_token(&job.settings, &job.store, &record).map(
-                    |token| match record.provider {
-                        ProviderId::Gitlab => ("oauth2".to_string(), token),
-                        _ => (token, "x-oauth-basic".to_string()),
-                    },
-                );
-            Ok((clone_url.clone(), credential))
+            if is_ssh_url(clone_url) {
+                return Ok((clone_url.clone(), Some(Lent::Own)));
+            }
+            if !is_own_host(&record, clone_url) {
+                return Err(CloneError::Refused(format!(
+                    "{} is not on the host of this connection, so its token is not sent there",
+                    redact_url(clone_url)
+                )));
+            }
+            match Lent::to(&job.settings, &job.store, &record, clone_url) {
+                Lent::Own => Ok((clone_url.clone(), None)),
+                lent => Ok((clone_url.clone(), Some(lent))),
+            }
         }
     }
 }

@@ -228,6 +228,15 @@ pub fn of(provider: ProviderId) -> &'static Provider {
     }
 }
 
+/// The instance, when it is a server of the user's own. `None` is the provider's cloud, whether no
+/// address was given or the address is one inside the cloud, such as an Azure DevOps organization.
+///
+/// The sign-in endpoints and the application registrations follow this answer: every address in
+/// the cloud signs in at the cloud's one web host.
+pub fn own_server(provider: ProviderId, instance: Option<&str>) -> Option<&str> {
+    instance.filter(|_| !provider.in_cloud(instance))
+}
+
 /// An API URL under `instance`, or under the provider's cloud when there is none.
 ///
 /// The instance is *joined*, never rebuilt: an on-premises GitLab under `example.com/gitlab` keeps
@@ -246,6 +255,10 @@ pub fn api_url(
         tenant(instance)?;
         return Ok(format!("{}{path}", row.cloud_api));
     }
+    // `https://github.com` typed as the address is the cloud, and its API has a host of its own.
+    let instance = instance.filter(|address| {
+        !(provider.in_cloud(instance) && origin(address) == origin(row.cloud_web))
+    });
     Ok(match instance {
         Some(instance) => format!("{}{}{path}", root(instance)?, row.api_base),
         None => format!("{}{path}", row.cloud_api),
@@ -253,7 +266,8 @@ pub fn api_url(
 }
 
 /// A URL at the instance root — the OAuth endpoints, which do not live under the API base. For a
-/// tenant provider the root is the cloud's web host and the tenant.
+/// tenant provider the root is the cloud's web host and the tenant. For an address inside the
+/// cloud it is the cloud's web host.
 pub fn web_url(
     provider: ProviderId,
     instance: Option<&str>,
@@ -266,7 +280,7 @@ pub fn web_url(
             tenant(instance)?
         ));
     }
-    Ok(match instance {
+    Ok(match own_server(provider, instance) {
         Some(instance) => format!("{}{path}", root(instance)?),
         None => format!("{}{path}", of(provider).cloud_web),
     })

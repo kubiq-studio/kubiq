@@ -82,6 +82,8 @@ pub enum Then {
     Launch(WorkspaceBinding),
     /// An agent's `create_workspace` call waits for the record or the refusal (D252).
     Tool(flume::Sender<Result<WorkspaceRecord, String>>),
+    /// A verb of a project provider waits for the end of a remove.
+    Removed(flume::Sender<Result<(), WorkspaceRefusal>>),
 }
 
 /// A record change for the coordinator to apply.
@@ -416,6 +418,7 @@ pub fn list(ctx: &Context) -> Result<Vec<WorkspaceRow>, WorkspaceRefusal> {
             missing,
             origin: record.origin,
             binding: record.binding,
+            item: record.item.clone(),
             live: live(record.id),
             ..Default::default()
         };
@@ -594,7 +597,7 @@ pub fn create(ctx: &Context, spec: &NewWorkspace) -> Result<WorkspaceRecord, Wor
         base,
         origin: WorkspaceOrigin::Created,
         binding: spec.binding,
-        item: None,
+        item: spec.item.clone(),
     })
 }
 
@@ -631,7 +634,7 @@ pub fn provision(ctx: &Context, spec: &NewWorkspace) -> Result<WorkspaceRecord, 
             &NewWorkspace {
                 branch,
                 binding: spec.binding,
-                item: None,
+                item: spec.item.clone(),
             },
         );
     }
@@ -640,7 +643,7 @@ pub fn provision(ctx: &Context, spec: &NewWorkspace) -> Result<WorkspaceRecord, 
         &NewWorkspace {
             branch: BranchSpec::Existing { name },
             binding: spec.binding,
-            item: None,
+            item: spec.item.clone(),
         },
     )?;
     if let Some(base) = base.clone().filter(|base| !base.trim().is_empty()) {

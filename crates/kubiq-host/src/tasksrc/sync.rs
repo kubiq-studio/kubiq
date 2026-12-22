@@ -55,6 +55,8 @@ use kubiq_proto::work::{CommentAuthor, Label, TaskRecord};
 use super::outbound::{self, Decision};
 use super::store::{self, TasksrcFile};
 use super::{Binding, Direction, Identity, LinkState, Registry, SyncState, TaskLink, TaskProvider};
+use kubiq_proto::ids::BindingId;
+use kubiq_proto::providers::Way;
 use crate::connectors::store::Store;
 use crate::reply::Reply;
 use crate::settings::Settings;
@@ -82,7 +84,7 @@ pub const FIELD_KIND: &str = "kind";
 pub const FIELD_PRIORITY: &str = "priority";
 
 /// What one item's read hashes to, field by field.
-fn hashes(binding: &Binding, item: &RemoteItem) -> BTreeMap<String, String> {
+pub(crate) fn hashes(binding: &Binding, item: &RemoteItem) -> BTreeMap<String, String> {
     BTreeMap::from([
         (FIELD_TITLE.to_string(), digest(&item.title)),
         (FIELD_BODY.to_string(), digest(&item.body)),
@@ -250,11 +252,22 @@ impl Reconcile<'_> {
         let linked: HashMap<String, TaskId> = file
             .links
             .iter()
-            .filter(|row| row.binding == binding.id)
+            .filter(|row| row.binding == binding.id && row.way == Way::Copy)
             .map(|row| (row.item.to_string(), row.task))
+            .collect();
+        // An item with a mission is worked on at the provider. A pass never writes the mission,
+        // and it makes no copy beside it.
+        let missions: HashSet<String> = file
+            .links
+            .iter()
+            .filter(|row| row.binding == binding.id && row.way != Way::Copy)
+            .map(|row| row.item.to_string())
             .collect();
 
         for item in items {
+            if missions.contains(item.id.as_str()) && !linked.contains_key(item.id.as_str()) {
+                continue;
+            }
             match linked.get(item.id.as_str()) {
                 Some(task) => {
                     let Some(record) = tasks.iter().find(|held| held.id == *task) else {
@@ -280,7 +293,7 @@ impl Reconcile<'_> {
         for row in file
             .links
             .iter_mut()
-            .filter(|row| row.binding == binding.id)
+            .filter(|row| row.binding == binding.id && row.way == Way::Copy)
         {
             if fetched.contains(row.item.as_str()) || row.state == LinkState::Unlinked {
                 continue;
@@ -382,7 +395,7 @@ impl Reconcile<'_> {
         now: DateTime<Utc>,
     ) -> Result<Pass> {
         let mut pass = Pass::default();
-        let Some(row) = file.link(task).cloned() else {
+        let Some(row) = file.link(task).filter(|row| row.way == Way::Copy).cloned() else {
             return Ok(pass);
         };
         let items = self
@@ -905,7 +918,7 @@ pub fn start(job: Job) -> Sync {
 }
 
 fn run(job: Job, roster: Weak<Roster>) {
-    let mut due: HashMap<ProjectId, Instant> = HashMap::new();
+    let mut due: HashMap<(ProjectId, BindingId), Instant> = HashMap::new();
     loop {
         std::thread::sleep(TICK);
         let Some(roster) = roster.upgrade() else {
@@ -913,28 +926,34 @@ fn run(job: Job, roster: Weak<Roster>) {
         };
         let projects = roster.read();
         drop(roster);
-        due.retain(|project, _| projects.contains(project));
+        due.retain(|(project, _), _| projects.contains(project));
         for project in projects {
             // One binding's whole pass before the next is started, on one thread: that is the
             // whole of "a pass never overlaps itself" (`R14`), with no flag to get wrong.
-            tick(&job, project, &mut due);
+            let file = store::load(&store::path(&job.dirs, project));
+            for binding in file.bindings.iter().filter(|held| in_step(held)) {
+                let now = Instant::now();
+                let key = (project, binding.id);
+                if due.get(&key).is_some_and(|next| *next > now) {
+                    continue;
+                }
+                // `R14`: the floor is applied on read and the value the user asked for is never
+                // rewritten.
+                due.insert(key, now + Duration::from_secs(binding.poll_seconds()));
+                pass(&job, project, binding.clone());
+            }
         }
     }
 }
 
-fn tick(job: &Job, project: ProjectId, due: &mut HashMap<ProjectId, Instant>) {
+/// Whether the timer keeps the copies of this binding in step.
+pub fn in_step(binding: &Binding) -> bool {
+    binding.tracks() && binding.setup.keep_in_step
+}
+
+fn pass(job: &Job, project: ProjectId, binding: Binding) {
     let path = store::path(&job.dirs, project);
     let mut file = store::load(&path);
-    let Some(binding) = file.only_binding().cloned() else {
-        due.remove(&project);
-        return;
-    };
-    let now = Instant::now();
-    if due.get(&project).is_some_and(|next| *next > now) {
-        return;
-    }
-    // `R14`: the floor is applied on read and the value the user asked for is never rewritten.
-    due.insert(project, now + Duration::from_secs(binding.poll_seconds()));
 
     let Some(provider) = job.registry.get(&binding.provider) else {
         // A binding written by a build that had a provider this one does not. It parks rather than
@@ -978,6 +997,11 @@ fn tick(job: &Job, project: ProjectId, due: &mut HashMap<ProjectId, Instant>) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     file = store::load(&path);
+    // The settings can change during the fetch. A provider that was removed or paused since gets
+    // nothing.
+    if !file.binding(binding.id).is_some_and(in_step) {
+        return;
+    }
     let pass = run.reconcile(&binding, &mut file, &items, Utc::now());
     if let Err(error) = store::save(&path, &file) {
         tracing::warn!("a task source could not be written: {error}");

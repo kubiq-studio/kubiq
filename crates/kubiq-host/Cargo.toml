@@ -307,6 +307,10 @@ name = "workspace_flow"
 required-features = ["full"]
 
 [[test]]
+name = "providers_service"
+required-features = ["full"]
+
+[[test]]
 name = "usage"
 required-features = ["harness"]
 
@@ -366,6 +370,14 @@ required-features = ["listener"]
 # target of that feature. They drive the parsers against recorded fixtures and touch no network.
 [[test]]
 name = "tasksrc_trello"
+required-features = ["listener"]
+
+[[test]]
+name = "tasksrc_github"
+required-features = ["listener"]
+
+[[test]]
+name = "tasksrc_trello_scenario"
 required-features = ["listener"]
 
 # The inbound pass needs both halves: `harness` for the board it writes and `listener` for the

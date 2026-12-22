@@ -239,17 +239,15 @@ fn redeem(
     scope: Option<&str>,
 ) -> Result<Value, String> {
     let host = settings.host();
-    let origin = providers::instance_origin(connection.provider, connection.instance.as_deref())
+    let own = providers::own_server(connection.provider, connection.instance.as_deref());
+    let origin = providers::instance_origin(connection.provider, own)
         .map_err(|error| format!("{error:?}"))?;
     let pin = host
         .trusted_certs
         .iter()
         .find(|held| held.origin == origin)
         .map(|held| held.sha256.clone());
-    let instance = connection
-        .instance
-        .as_deref()
-        .and_then(kubiq_proto::connectors::origin);
+    let instance = own.and_then(kubiq_proto::connectors::origin);
     let (client_id, source) = app::resolve(
         &host,
         connection.provider,

@@ -24,18 +24,23 @@
 //!   secret store holds one string per connection, so the pair is stored joined by a colon and
 //!   split here — the one place both halves are needed at once (`D183`).
 
+use std::sync::Arc;
+
 use anyhow::{Context, Result, anyhow, bail};
-use chrono::{DateTime, Utc};
-use serde_json::Value;
+use chrono::{DateTime, NaiveDate, Utc};
+use kubiq_proto::providers::{
+    Action, Category, Cycle, Depth, Description, Facts, ItemQuery, ItemShort, ItemWrite, NewItem,
+    Person, Refusal, Setup, StateInfo, States, Steps, Traits, Words,
+};
 use kubiq_proto::tasksrc::{
     ConfigField, ConfigFieldKind, FacetValue, Facets, ProviderCaps, RemoteCheckId, RemoteCheckItem,
     RemoteComment, RemoteContainer, RemoteContainerId, RemoteDraft, RemoteItem, RemoteItemId,
     RemoteLane, RemoteLaneId, RemotePatch, Revision,
 };
+use serde_json::Value;
 
-use super::{Binding, Identity, TaskProvider};
-use crate::connectors::http;
-use crate::connectors::tls;
+use super::wire::{Call, Net, USER_AGENT, Wire, encode};
+use super::{Binding, Identity, ItemPage, TaskProvider, category_of_name, matches};
 
 /// The provider's stable key, which is what a binding names.
 pub const ID: &str = "trello";
@@ -121,12 +126,24 @@ const CAPS: ProviderCaps = ProviderCaps {
 
 /// The Trello client. Holds nothing: the identity arrives per call and the binding says which
 /// board, so one instance serves every project.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Trello;
+#[derive(Clone)]
+pub struct Trello {
+    wire: Arc<dyn Wire>,
+}
 
 impl Trello {
     pub fn new() -> Self {
-        Self
+        Self::with_wire(Arc::new(Net::default()))
+    }
+
+    pub fn with_wire(wire: Arc<dyn Wire>) -> Self {
+        Self { wire }
+    }
+}
+
+impl Default for Trello {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -157,44 +174,85 @@ pub fn auth_header(key: &str, token: &str) -> String {
     format!("OAuth oauth_consumer_key=\"{key}\", oauth_token=\"{token}\"")
 }
 
-/// The pair out of an identity, or a failure naming what is missing.
-fn credential(who: &Identity) -> Result<(String, String)> {
-    let secret = who
-        .token
-        .as_deref()
-        .context("this Trello connection has no credential filed")?;
-    let (key, token) = split_secret(secret)?;
-    Ok((key.to_string(), token.to_string()))
-}
+// ── the network ──────────────────────────────────────────────────────
 
-// ── the network, which is four lines per verb ────────────────────────
-
-/// One GET that answers JSON.
-fn get(who: &Identity, path: &str) -> Result<Value> {
-    request(who, "GET", path, &[])
-}
-
-/// One request with form parameters, for the three verbs that change something.
-fn request(who: &Identity, method: &str, path: &str, fields: &[(&str, &str)]) -> Result<Value> {
-    let (key, token) = credential(who)?;
-    let seen = tls::seen();
-    let url = format!("{API}{path}");
-    let call = http::agent(who.pin.as_deref(), &seen)
-        .request(method, &url)
-        .set("Accept", "application/json")
-        .set("Authorization", &auth_header(&key, &token));
-    let response = if fields.is_empty() {
-        call.call()
-    } else {
-        call.send_form(fields)
-    };
-    match response {
-        Ok(response) => response
-            .into_json()
-            .with_context(|| format!("Trello answered {method} {path} with something not JSON")),
-        Err(error) => Err(anyhow!("{:?}", http::map_error(error, &seen)))
-            .with_context(|| format!("Trello refused {method} {path}")),
+impl Trello {
+    /// One GET that answers JSON.
+    fn get(&self, who: &Identity, path: &str) -> Result<Value, Refusal> {
+        self.request(who, "GET", path, &[])
     }
+
+    /// One request with form parameters, for the three verbs that change something.
+    fn request(
+        &self,
+        who: &Identity,
+        method: &'static str,
+        path: &str,
+        fields: &[(&str, &str)],
+    ) -> Result<Value, Refusal> {
+        let secret = who
+            .token
+            .as_deref()
+            .ok_or_else(|| Refusal::Auth("This Trello connection has no credential.".into()))?;
+        let (key, token) = split_secret(secret).map_err(|e| Refusal::Auth(e.to_string()))?;
+        let mut headers = vec![
+            ("Accept", "application/json".to_string()),
+            ("User-Agent", USER_AGENT.to_string()),
+            ("Authorization", auth_header(key, token)),
+        ];
+        let form: Vec<String> = fields
+            .iter()
+            .map(|(name, value)| format!("{name}={}", encode(value)))
+            .collect();
+        if !form.is_empty() {
+            headers.push((
+                "Content-Type",
+                "application/x-www-form-urlencoded".to_string(),
+            ));
+        }
+        let answer = self.wire.send(
+            who.pin.as_deref(),
+            Call {
+                method,
+                url: format!("{API}{path}"),
+                headers,
+                body: (!form.is_empty()).then(|| form.join("&").into_bytes()),
+            },
+        )?;
+        answer.json().map_err(|refused| match refused {
+            // Trello answers 401 for a board that this member can only read, too. To sign in
+            // again does not help there.
+            Refusal::Auth(note) if note.contains("permission requested") => Refusal::Denied(note),
+            Refusal::Denied(note) if note.starts_with("invalid id") => Refusal::Missing(note),
+            refused => refused,
+        })
+    }
+
+    /// The card as it is now, when it is still the one that the person saw. Trello has no
+    /// precondition, so a write in the short time after this read still wins (`R8`).
+    fn unchanged(
+        &self,
+        who: &Identity,
+        id: &RemoteItemId,
+        expect: &Revision,
+    ) -> Result<Value, Refusal> {
+        let card = self.get(who, &card_path(id))?;
+        let now = text(&card, "dateLastActivity").unwrap_or_default();
+        if now != expect.as_str() {
+            return Err(Refusal::Conflict(
+                "This card changed at Trello since it was last read.".into(),
+            ));
+        }
+        Ok(card)
+    }
+}
+
+fn card_path(id: &RemoteItemId) -> String {
+    format!("/1/cards/{}", encode(id.as_str()))
+}
+
+fn board_path(binding: &Binding) -> String {
+    format!("/1/boards/{}", encode(binding.container.as_str()))
 }
 
 // ── the parsing, which is everything worth testing ───────────────────
@@ -533,6 +591,100 @@ pub fn label_ids(names: &[String], board_labels: &[FacetValue]) -> Vec<String> {
         .collect()
 }
 
+// ── the neutral card ─────────────────────────────────────────────────
+
+fn person(member: &Value, who: &Identity) -> Option<Person> {
+    let id = text(member, "id")?;
+    let username = text(member, "username").unwrap_or_default();
+    Some(Person {
+        name: text(member, "fullName")
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| username.clone()),
+        me: !username.is_empty() && username.eq_ignore_ascii_case(who.account.trim()),
+        id,
+    })
+}
+
+fn people(members: Option<&Value>, who: &Identity) -> Vec<Person> {
+    members
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|member| person(member, who))
+        .collect()
+}
+
+/// A due date as a cycle. It is a period that ends on that day, so today is inside it until the
+/// day is over. A card that is late and not complete stays in the current one.
+fn due(card: &Value, today: NaiveDate) -> Option<Cycle> {
+    let due = when(card, "due").date_naive();
+    text(card, "due")?;
+    let complete = card.get("dueComplete").and_then(Value::as_bool) == Some(true);
+    Some(Cycle {
+        id: due.to_string(),
+        name: due.to_string(),
+        current: due >= today || !complete,
+        due: Some(due),
+    })
+}
+
+/// The steps of a card: the entries of every checklist, in the order of the card.
+fn steps(card: &Value, id: &RemoteItemId) -> Vec<ItemShort> {
+    let mut lists: Vec<&Value> = card
+        .get("checklists")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .collect();
+    lists.sort_by(|a, b| position(a).total_cmp(&position(b)));
+    lists
+        .into_iter()
+        .flat_map(|list| parse_checklists(&Value::Array(vec![list.clone()])))
+        .map(|check| ItemShort {
+            id: id.clone(),
+            title: check.text,
+            category: if check.done {
+                Category::Done
+            } else {
+                Category::Proposed
+            },
+            check: Some(check.id),
+            ..ItemShort::default()
+        })
+        .collect()
+}
+
+/// A card with its facts. `list` is the name of its list. The card has its members in it.
+fn neutral(card: &Value, list: String, who: &Identity) -> Option<RemoteItem> {
+    let mut item = parse_card(card)?;
+    let people = people(card.get("members"), who);
+    item.assignees = people.iter().map(|one| one.name.clone()).collect();
+    let steps = steps(card, &item.id);
+    let count = |key: &str| {
+        card.get("badges")
+            .and_then(|badges| badges.get(key)?.as_u64())
+            .unwrap_or(0) as u32
+    };
+    item.facts = Facts {
+        category: category_of_name(&list),
+        state: list,
+        people,
+        cycle: due(card, Utc::now().date_naive()),
+        // The first eight digits of an id are the time it was made.
+        created_at: item
+            .id
+            .as_str()
+            .get(..8)
+            .and_then(|hex| i64::from_str_radix(hex, 16).ok())
+            .and_then(|seconds| DateTime::from_timestamp(seconds, 0)),
+        steps_done: count("checkItemsChecked"),
+        steps_total: count("checkItems"),
+        steps,
+        ..Facts::default()
+    };
+    Some(item)
+}
+
 // ── the trait ────────────────────────────────────────────────────────
 
 impl TaskProvider for Trello {
@@ -561,7 +713,7 @@ impl TaskProvider for Trello {
     }
 
     fn containers(&self, who: &Identity) -> Result<Vec<RemoteContainer>> {
-        let body = get(
+        let body = self.get(
             who,
             "/1/members/me/boards?filter=open&fields=id,name,url,shortUrl,closed",
         )?;
@@ -569,21 +721,23 @@ impl TaskProvider for Trello {
     }
 
     fn lanes(&self, who: &Identity, binding: &Binding) -> Result<Vec<RemoteLane>> {
-        let body = get(who, &format!("/1/boards/{}/lists", binding.container))?;
+        let body = self.get(who, &format!("{}/lists", board_path(binding)))?;
         Ok(parse_lists(&body))
     }
 
     fn facets(&self, who: &Identity, binding: &Binding) -> Result<Facets> {
-        let board = &binding.container;
-        let lists = get(who, &format!("/1/boards/{board}/lists"))?;
-        let labels = get(who, &format!("/1/boards/{board}/labels"))?;
-        let members = get(who, &format!("/1/boards/{board}/members"))?;
+        let board = board_path(binding);
+        let lists = self.get(who, &format!("{board}/lists"))?;
+        let labels = self.get(who, &format!("{board}/labels"))?;
+        let members = self.get(who, &format!("{board}/members"))?;
         Ok(parse_facets(&lists, &labels, &members))
     }
 
     fn query(&self, who: &Identity, binding: &Binding) -> Result<Vec<RemoteItem>> {
-        let body = get(who, &format!("/1/boards/{}/cards", binding.container))?;
-        let members = get(who, &format!("/1/boards/{}/members", binding.container))
+        let board = board_path(binding);
+        let body = self.get(who, &format!("{board}/cards"))?;
+        let members = self
+            .get(who, &format!("{board}/members"))
             .map(|value| parse_members(&value))
             .unwrap_or_default();
         let cards = body.as_array().cloned().unwrap_or_default();
@@ -610,7 +764,7 @@ impl TaskProvider for Trello {
         // the honest shape until a board with hundreds of links exists to measure.
         let mut items = Vec::with_capacity(ids.len());
         for id in ids {
-            let body = get(who, &format!("/1/cards/{id}"))?;
+            let body = self.get(who, &card_path(id))?;
             if let Some(item) = parse_card(&body) {
                 items.push(item);
             }
@@ -622,7 +776,7 @@ impl TaskProvider for Trello {
         if draft.lane.as_str().is_empty() {
             bail!("a Trello card needs a list to land in");
         }
-        let body = request(
+        let body = self.request(
             who,
             "POST",
             "/1/cards",
@@ -637,10 +791,10 @@ impl TaskProvider for Trello {
             let labels = self.board_labels(who, binding)?;
             let ids = label_ids(&draft.labels, &labels).join(",");
             if !ids.is_empty() {
-                let body = request(
+                let body = self.request(
                     who,
                     "PUT",
-                    &format!("/1/cards/{}", item.id),
+                    &card_path(&item.id),
                     &[("idLabels", ids.as_str())],
                 )?;
                 item = parse_card(&body).unwrap_or(item);
@@ -666,11 +820,7 @@ impl TaskProvider for Trello {
         // Trello honours no precondition, so the window is closed as far as a round trip can close
         // it: read immediately before writing and refuse when the token moved (`R8`). A write
         // inside that window still wins silently, and the settings surface says so.
-        let current = get(who, &format!("/1/cards/{id}"))?;
-        let seen = Revision::new(text(&current, "dateLastActivity").unwrap_or_default());
-        if seen != *expect {
-            bail!("this card changed at Trello since it was last read");
-        }
+        self.unchanged(who, id, expect)?;
 
         let labels = if patch.labels.is_some() {
             self.board_labels(who, binding)?
@@ -697,7 +847,7 @@ impl TaskProvider for Trello {
         }
         // `assignees` is deliberately not pushed: a task's `assigned_to` is free text and a Trello
         // member is an account, so writing one from the other would invent a membership.
-        let body = request(who, "PUT", &format!("/1/cards/{id}"), &fields)?;
+        let body = self.request(who, "PUT", &card_path(id), &fields)?;
         parse_card(&body).context("Trello answered a card that has no id")
     }
 
@@ -708,10 +858,10 @@ impl TaskProvider for Trello {
         id: &RemoteItemId,
         text: &str,
     ) -> Result<RemoteComment> {
-        let body = request(
+        let body = self.request(
             who,
             "POST",
-            &format!("/1/cards/{id}/actions/comments"),
+            &format!("{}/actions/comments", card_path(id)),
             &[("text", text)],
         )?;
         parse_comments(&Value::Array(vec![body]))
@@ -727,20 +877,271 @@ impl TaskProvider for Trello {
         item: &RemoteCheckId,
         done: bool,
     ) -> Result<()> {
-        request(
+        self.request(
             who,
             "PUT",
-            &format!("/1/cards/{id}/checkItem/{item}"),
+            &format!("{}/checkItem/{}", card_path(id), encode(item.as_str())),
             &[("state", if done { "complete" } else { "incomplete" })],
         )?;
         Ok(())
     }
+
+    fn traits(&self) -> Traits {
+        Traits {
+            words: Words {
+                container: "Board".into(),
+                items: "Cards".into(),
+                cycle: "Due date".into(),
+                query: None,
+            },
+            steps: Steps::Checks,
+            states: States::Columns,
+            tracker: true,
+            actions: [
+                Action::State,
+                Action::Assign,
+                Action::Title,
+                Action::Body,
+                Action::Labels,
+                Action::Comment,
+                Action::Create,
+                Action::Step,
+                Action::CreateStep,
+            ]
+            .into(),
+            ..Traits::default()
+        }
+    }
+
+    fn whoami(&self, who: &Identity) -> Result<Person> {
+        let me = self.get(who, "/1/members/me?fields=id,username,fullName")?;
+        let me = person(&me, who).context("Trello did not say who this is")?;
+        Ok(Person { me: true, ..me })
+    }
+
+    fn describe(&self, who: &Identity, binding: &Binding) -> Result<Description> {
+        let states = self
+            .lanes(who, binding)?
+            .into_iter()
+            .map(|lane| StateInfo {
+                id: lane.id.to_string(),
+                category: category_of_name(&lane.name),
+                name: lane.name,
+            })
+            .collect();
+        Ok(Description {
+            states,
+            labels: self
+                .board_labels(who, binding)?
+                .into_iter()
+                .map(|label| label.label)
+                .collect(),
+            people: self.people(who, binding, "")?,
+            ..Description::default()
+        })
+    }
+
+    fn people(&self, who: &Identity, binding: &Binding, text: &str) -> Result<Vec<Person>> {
+        let typed = text.trim().to_lowercase();
+        let members = self.get(who, &format!("{}/members", board_path(binding)))?;
+        let mut people = people(Some(&members), who);
+        people.retain(|one| one.name.to_lowercase().contains(&typed));
+        Ok(people)
+    }
+
+    /// The whole board, filtered here. A card in an archived list is not on the board.
+    fn page(
+        &self,
+        who: &Identity,
+        binding: &Binding,
+        query: &ItemQuery,
+        _after: Option<&str>,
+    ) -> Result<ItemPage> {
+        let lists = self.lanes(who, binding)?;
+        let path = format!("{}/cards/visible?members=true", board_path(binding));
+        let cards = self.get(who, &path)?;
+        let mut items: Vec<RemoteItem> = cards
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|card| {
+                let list = text(card, "idList")?;
+                let list = lists.iter().find(|one| one.id.as_str() == list)?;
+                neutral(card, list.name.clone(), who)
+            })
+            .filter(|item| matches(item, binding, query))
+            .collect();
+        items.sort_by_key(|item| std::cmp::Reverse(item.updated_at));
+        Ok(ItemPage {
+            total: Some(items.len() as u32),
+            items,
+            after: None,
+        })
+    }
+
+    /// One request: Trello nests the list, the members, the checklists and the comments.
+    fn open(&self, who: &Identity, binding: &Binding, id: &RemoteItemId) -> Result<RemoteItem> {
+        const ALL: &str =
+            "list=true&members=true&checklists=all&actions=commentCard&actions_limit=1000";
+        // The number that a person sees on a card is of the board. An id is 24 characters.
+        let short = id.as_str().len() < 8 && id.as_str().bytes().all(|b| b.is_ascii_digit());
+        let path = if short {
+            format!("{}/cards/{id}", board_path(binding))
+        } else {
+            card_path(id)
+        };
+        let card = self.get(who, &format!("{path}?{ALL}"))?;
+        // An address can name a card of any board that this account sees.
+        if text(&card, "idBoard").is_some_and(|board| board != binding.container.as_str()) {
+            return Err(Refusal::Missing("This card is on another board.".into()).into());
+        }
+        let list = card
+            .get("list")
+            .and_then(|list| text(list, "name"))
+            .unwrap_or_default();
+        let mut item = neutral(&card, list, who).context("Trello answered a card with no id")?;
+        item.facts.depth = Depth::Full;
+        item.comments = parse_comments(card.get("actions").unwrap_or(&Value::Null));
+        item.comments.sort_by_key(|comment| comment.created_at);
+        item.checklist = parse_checklists(card.get("checklists").unwrap_or(&Value::Null));
+        Ok(item)
+    }
+
+    fn find(&self, _who: &Identity, _binding: &Binding, text: &str) -> Option<RemoteItemId> {
+        let text = text.trim();
+        let id = match text.split_once("://") {
+            Some((_, address)) => {
+                let address = address.strip_prefix("www.").unwrap_or(address);
+                let link = address.strip_prefix("trello.com/c/")?;
+                let link = link.split(['/', '?', '#']).next()?;
+                (link.len() == 8 && link.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(link)
+            }
+            None => {
+                let number = text.strip_prefix('#').unwrap_or(text);
+                let short = (1..8).contains(&number.len());
+                (short && number.bytes().all(|b| b.is_ascii_digit())).then_some(number)
+            }
+        };
+        id.map(RemoteItemId::new)
+    }
+
+    fn write(
+        &self,
+        who: &Identity,
+        binding: &Binding,
+        id: &RemoteItemId,
+        write: &ItemWrite,
+        expect: &Revision,
+    ) -> Result<RemoteItem> {
+        let put = |field: &str, value: &str| -> Result<()> {
+            self.unchanged(who, id, expect)?;
+            self.request(who, "PUT", &card_path(id), &[(field, value)])?;
+            Ok(())
+        };
+        match write {
+            ItemWrite::State(list) => put("idList", list)?,
+            ItemWrite::Title(title) => put("name", title)?,
+            ItemWrite::Body(text) => put("desc", text)?,
+            ItemWrite::Assign(people) => put("idMembers", &people.join(","))?,
+            ItemWrite::AssignMe => {
+                let me = self.whoami(who)?.id;
+                let path = format!("{}/idMembers", card_path(id));
+                match self.request(who, "POST", &path, &[("value", &me)]) {
+                    // It was mine already.
+                    Err(Refusal::Denied(note)) if note.contains("already on the card") => {}
+                    done => drop(done?),
+                }
+            }
+            ItemWrite::Labels(names) => {
+                let card = self.unchanged(who, id, expect)?;
+                let board = self.board_labels(who, binding)?;
+                let known = |name: &&String| board.iter().any(|label| label.label == **name);
+                if let Some(name) = names.iter().find(|name| !known(name)) {
+                    let note = format!("The board has no label {name}.");
+                    return Err(Refusal::Denied(note).into());
+                }
+                let mut ids = label_ids(names, &board);
+                // A label with no name is a colour. The item does not show it, so it stays.
+                ids.extend(
+                    card.get("labels")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter(|label| text(label, "name").is_none_or(|name| name.is_empty()))
+                        .filter_map(|label| text(label, "id")),
+                );
+                ids.dedup();
+                let value = ids.join(",");
+                self.request(who, "PUT", &card_path(id), &[("idLabels", &value)])?;
+            }
+            ItemWrite::Comment(text) => {
+                self.comment(who, binding, id, text)?;
+            }
+            ItemWrite::Step { step, done } => {
+                let check = step.check.as_ref().ok_or(Refusal::Absent)?;
+                self.set_check(who, binding, id, check, *done)?;
+            }
+            ItemWrite::CreateStep { title } => {
+                let lists = self.get(who, &format!("{}/checklists", card_path(id)))?;
+                let first = lists
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .min_by(|a, b| position(a).total_cmp(&position(b)));
+                let list = match first {
+                    Some(list) => text(list, "id"),
+                    None => {
+                        let fields = [("idCard", id.as_str()), ("name", "Checklist")];
+                        text(&self.request(who, "POST", "/1/checklists", &fields)?, "id")
+                    }
+                };
+                let list = list.context("Trello answered a checklist with no id")?;
+                let path = format!("/1/checklists/{}/checkItems", encode(&list));
+                self.request(who, "POST", &path, &[("name", title)])?;
+            }
+            ItemWrite::Field { .. } | ItemWrite::LinkPull { .. } => {
+                return Err(Refusal::Absent.into());
+            }
+        }
+        self.open(who, binding, id)
+    }
+
+    /// Make a card in the first list whose cards are not started.
+    fn make(&self, who: &Identity, binding: &Binding, new: &NewItem) -> Result<RemoteItem> {
+        if new.parent.is_some() {
+            return Err(Refusal::Absent.into());
+        }
+        let list = first_open(&self.lanes(who, binding)?, &binding.setup)
+            .ok_or_else(|| Refusal::Other("The board has no list for a new card.".into()))?;
+        let mut fields = vec![
+            ("idList", list.to_string()),
+            ("name", new.title.clone()),
+            ("desc", new.body.clone()),
+        ];
+        if new.assign_me {
+            fields.push(("idMembers", self.whoami(who)?.id));
+        }
+        let fields: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let made = self.request(who, "POST", "/1/cards", &fields)?;
+        let id = text(&made, "id").context("Trello answered a card with no id")?;
+        self.open(who, binding, &RemoteItemId::new(id))
+    }
+}
+
+/// The first list that is not started, and else the first one that is not closed.
+fn first_open(lists: &[RemoteLane], setup: &Setup) -> Option<RemoteLaneId> {
+    let of = |lane: &RemoteLane| setup.category(lane.id.as_str(), category_of_name(&lane.name));
+    lists
+        .iter()
+        .find(|lane| of(lane) == Category::Proposed)
+        .or_else(|| lists.iter().find(|lane| !of(lane).closed()))
+        .map(|lane| lane.id.clone())
 }
 
 impl Trello {
     /// The bound board's labels, which is what joins a label *name* to the id Trello writes by.
     fn board_labels(&self, who: &Identity, binding: &Binding) -> Result<Vec<FacetValue>> {
-        let body = get(who, &format!("/1/boards/{}/labels", binding.container))?;
+        let body = self.get(who, &format!("{}/labels", board_path(binding)))?;
         Ok(parse_labels(&body))
     }
 }

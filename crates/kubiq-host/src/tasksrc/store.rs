@@ -16,15 +16,17 @@
 //!   a later slice, can add a field beside a binding and a plain base can load, edit and save the
 //!   file without erasing it.
 //!
-//! The file is **binding-keyed from its first row** even though the setup surface allows one
-//! binding per project (`R4`): the cost of a second board is then a setup-surface change rather
-//! than a file migration.
+//! The file holds one binding for each project provider, the way the project works with their items
+//! ([`Work`]), the link of each task, and the branches a person linked by hand. A file from before
+//! the last three has none of them, and reads with their defaults.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use kubiq_proto::ids::{BindingId, ProjectId, TaskId};
+use kubiq_proto::providers::{ItemRef, Way, Work};
+use kubiq_proto::tasksrc::RemoteItemId;
 
 use super::{Binding, TaskLink};
 use crate::atomic::write_atomic;
@@ -74,17 +76,36 @@ const LINK_FIELDS: &[&str] = &[
     "changed",
 ];
 
-/// The whole file: the binding, and the link table beneath it.
+/// The keys of a [`BranchLink`].
+const BRANCH_FIELDS: &[&str] = &["binding", "item", "branch"];
+
+/// The keys of the `[work]` table.
+const WORK_FIELDS: &[&str] = &["way", "steps"];
+
+/// A branch that a person linked to an item by hand.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchLink {
+    pub binding: BindingId,
+    pub item: RemoteItemId,
+    pub branch: String,
+}
+
+/// The whole file: the bindings, how the project works with them, and the link tables.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TasksrcFile {
     pub version: u32,
-    /// One today. A list, so the second is a setup-surface change (`R4`).
+    /// One for each project provider.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bindings: Vec<Binding>,
     /// One row per linked task. Pruned on load against nothing here — the worker prunes rows whose
     /// task no longer exists, because only it can see the task list (`R1`'s stated cost).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<TaskLink>,
+    #[serde(default)]
+    pub work: Work,
+    /// The hand-made links between an item and a branch. One for each item.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<BranchLink>,
 }
 
 impl TasksrcFile {
@@ -94,16 +115,18 @@ impl TasksrcFile {
             version: TASKSRC_VERSION,
             bindings: Vec::new(),
             links: Vec::new(),
+            work: Work::default(),
+            branches: Vec::new(),
         }
     }
 
-    /// The binding a link row belongs to, or the only one there is.
+    /// The binding a link row belongs to.
     pub fn binding(&self, id: BindingId) -> Option<&Binding> {
         self.bindings.iter().find(|held| held.id == id)
     }
 
-    /// The project's binding, while there is one per project. `None` is a project nobody has
-    /// bound, which is most of them.
+    /// The binding that the older one-board messages speak about: the first one. `None` is a
+    /// project nobody has bound, which is most of them.
     pub fn only_binding(&self) -> Option<&Binding> {
         self.bindings.first()
     }
@@ -117,6 +140,59 @@ impl TasksrcFile {
     pub fn put_link(&mut self, row: TaskLink) {
         self.links.retain(|held| held.task != row.task);
         self.links.push(row);
+    }
+
+    /// Add a binding, or replace the one with its id in place.
+    pub fn put_binding(&mut self, binding: Binding) {
+        match self.bindings.iter_mut().find(|held| held.id == binding.id) {
+            Some(held) => *held = binding,
+            None => self.bindings.push(binding),
+        }
+    }
+
+    /// Drop a binding with its link rows. Answers the tasks that lost their link. The tasks
+    /// themselves are not touched.
+    pub fn drop_binding(&mut self, id: BindingId) -> Vec<TaskId> {
+        self.bindings.retain(|held| held.id != id);
+        self.branches.retain(|held| held.binding != id);
+        let gone = self
+            .links
+            .iter()
+            .filter(|row| row.binding == id)
+            .map(|row| row.task)
+            .collect();
+        self.links.retain(|row| row.binding != id);
+        gone
+    }
+
+    /// The link of the mission or the copy that stands for an item. A mission wins over a copy,
+    /// and the newest mission wins over one that is finished.
+    pub fn link_of(&self, item: &ItemRef) -> Option<&TaskLink> {
+        self.links
+            .iter()
+            .filter(|row| row.binding == item.provider && row.item == item.item)
+            .max_by_key(|row| row.way != Way::Copy)
+    }
+
+    /// The branch that a person linked to an item.
+    pub fn branch_of(&self, item: &ItemRef) -> Option<&str> {
+        self.branches
+            .iter()
+            .find(|row| row.binding == item.provider && row.item == item.item)
+            .map(|row| row.branch.as_str())
+    }
+
+    /// Link an item to a branch by hand, or drop that link with `None`.
+    pub fn put_branch(&mut self, item: &ItemRef, branch: Option<String>) {
+        self.branches
+            .retain(|row| row.binding != item.provider || row.item != item.item);
+        if let Some(branch) = branch {
+            self.branches.push(BranchLink {
+                binding: item.provider,
+                item: item.item.clone(),
+                branch,
+            });
+        }
     }
 }
 
@@ -173,6 +249,8 @@ pub fn save(path: &Path, file: &TasksrcFile) -> std::io::Result<()> {
         version: TASKSRC_VERSION,
         bindings: file.bindings.clone(),
         links: file.links.clone(),
+        work: file.work,
+        branches: file.branches.clone(),
     };
     let toml::Value::Table(mut document) = toml::Value::try_from(&fresh)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?
@@ -184,10 +262,25 @@ pub fn save(path: &Path, file: &TasksrcFile) -> std::io::Result<()> {
     };
 
     if let Ok(old) = existing.parse::<toml::Table>() {
-        merge_rows(&mut document, &old, "bindings", "id", BINDING_FIELDS);
-        merge_rows(&mut document, &old, "links", "task", LINK_FIELDS);
+        merge_rows(&mut document, &old, "bindings", &["id"], BINDING_FIELDS);
+        merge_rows(&mut document, &old, "links", &["task"], LINK_FIELDS);
+        merge_rows(
+            &mut document,
+            &old,
+            "branches",
+            &["binding", "item"],
+            BRANCH_FIELDS,
+        );
+        if let (Some(toml::Value::Table(fresh)), Some(toml::Value::Table(old))) =
+            (document.get_mut("work"), old.get("work"))
+        {
+            merge_unknown(fresh, old, WORK_FIELDS);
+        }
         for (key, value) in &old {
-            if matches!(key.as_str(), "version" | "bindings" | "links") {
+            if matches!(
+                key.as_str(),
+                "version" | "bindings" | "links" | "work" | "branches"
+            ) {
                 continue;
             }
             document.entry(key.clone()).or_insert_with(|| value.clone());
@@ -199,7 +292,7 @@ pub fn save(path: &Path, file: &TasksrcFile) -> std::io::Result<()> {
     write_atomic(path, body.as_bytes())
 }
 
-/// Copy every unknown key of an old row onto the fresh row with the same key value.
+/// Copy every unknown key of an old row onto the fresh row with the same key values.
 ///
 /// `store/file.rs::merge_unknown_fields` does this for the catalogue keyed by `id`; a link row has
 /// no id of its own, so the key column is a parameter here rather than assumed.
@@ -207,7 +300,7 @@ fn merge_rows(
     document: &mut toml::Table,
     old: &toml::Table,
     array_key: &str,
-    key_field: &str,
+    key_fields: &[&str],
     known_fields: &[&str],
 ) {
     let Some(toml::Value::Array(old_rows)) = old.get(array_key) else {
@@ -220,19 +313,26 @@ fn merge_rows(
         let toml::Value::Table(table) = row else {
             continue;
         };
-        let Some(key) = table.get(key_field).cloned() else {
-            continue;
-        };
         let found = old_rows.iter().find_map(|value| match value {
-            toml::Value::Table(old) if old.get(key_field) == Some(&key) => Some(old),
+            toml::Value::Table(old)
+                if key_fields
+                    .iter()
+                    .all(|key| table.contains_key(*key) && old.get(*key) == table.get(*key)) =>
+            {
+                Some(old)
+            }
             _ => None,
         });
-        let Some(found) = found else { continue };
-        for (name, value) in found {
-            if known_fields.contains(&name.as_str()) {
-                continue;
-            }
-            table.entry(name.clone()).or_insert_with(|| value.clone());
+        if let Some(found) = found {
+            merge_unknown(table, found, known_fields);
+        }
+    }
+}
+
+fn merge_unknown(fresh: &mut toml::Table, old: &toml::Table, known_fields: &[&str]) {
+    for (name, value) in old {
+        if !known_fields.contains(&name.as_str()) {
+            fresh.entry(name.clone()).or_insert_with(|| value.clone());
         }
     }
 }
@@ -305,6 +405,7 @@ mod tests {
             version: TASKSRC_VERSION,
             bindings: vec![binding],
             links: vec![link],
+            ..TasksrcFile::empty()
         }
     }
 
@@ -379,6 +480,56 @@ mod tests {
         save(&path, &loaded).expect("it writes again");
 
         assert!(load(&path).bindings[0].lanes.is_empty());
+    }
+
+    #[test]
+    fn a_file_with_one_binding_and_no_work_table_still_loads() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join(TASKSRC_FILE);
+        let original = file();
+        save(&path, &original).expect("it writes");
+        let mut raw: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+        raw.remove("work");
+        std::fs::write(&path, raw.to_string()).unwrap();
+        assert_eq!(load(&path), original);
+    }
+
+    #[test]
+    fn several_bindings_the_way_and_a_branch_round_trip_with_unknown_keys() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join(TASKSRC_FILE);
+        let mut held = file();
+        let first = held.bindings[0].id;
+        held.put_binding(Binding::new(
+            "other",
+            ConnectionId::generate(),
+            RemoteContainerId::new("two"),
+        ));
+        held.work.way = Way::Live;
+        let item = ItemRef {
+            provider: first,
+            item: RemoteItemId::new("card1"),
+        };
+        held.put_branch(&item, Some("fix/one".into()));
+        save(&path, &held).expect("it writes");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let raw = raw
+            .replace("[work]", "[work]\nstudio_pace = 3")
+            .replace("[[branches]]", "[[branches]]\nstudio_by = \"ada\"");
+        std::fs::write(&path, raw).unwrap();
+
+        let loaded = load(&path);
+        assert_eq!(loaded, held);
+        save(&path, &loaded).expect("it writes again");
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("studio_pace = 3"), "{after}");
+        assert!(after.contains("studio_by"), "{after}");
+
+        let mut loaded = load(&path);
+        assert_eq!(loaded.branch_of(&item), Some("fix/one"));
+        assert_eq!(loaded.drop_binding(first), vec![held.links[0].task]);
+        assert_eq!(loaded.bindings.len(), 1);
+        assert!(loaded.links.is_empty() && loaded.branches.is_empty());
     }
 
     #[test]
