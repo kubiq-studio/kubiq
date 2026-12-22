@@ -695,6 +695,9 @@ pub enum ConnectError {
     Tls(String),
     /// Anything else the provider said.
     Http(String),
+    /// A connection was to be renewed for another provider or another server, or it is gone. The
+    /// sentence says which. The held connection did not change.
+    NotRenewed(String),
 }
 
 #[cfg(test)]

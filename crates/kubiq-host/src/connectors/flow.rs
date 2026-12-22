@@ -11,7 +11,7 @@
 //! touch it.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -74,6 +74,9 @@ pub struct Job {
     pub connection: Option<ConnectionId>,
     /// The Entra connection that signs the new one in, for [`AuthKind::Entra`].
     pub via: Option<ConnectionId>,
+    /// The connection that gets the new credential. `None` makes a new connection.
+    pub replaces: Option<ConnectionId>,
+    pub renewed: Arc<OnceLock<super::Renewed>>,
     pub answers: flume::Receiver<Answer>,
     pub settings: Arc<Settings>,
     pub store: Arc<Store>,
@@ -624,12 +627,25 @@ fn whoami(job: &Job, token: &str, auth: AuthKind) -> Result<String, Failure> {
 
 /// Store the token and write the connection down. The last thing every flow but a probe does.
 fn capture(job: &Job, token: Token, account: String, scopes: Vec<String>) -> Result<(), Failure> {
+    let id = job.replaces.unwrap_or_else(ConnectionId::generate);
+    // A refresh or a delete of the held connection ends first, and none starts before both halves
+    // are written.
+    let gate = job.store.hold(&refresh::gate(id));
     // The one check that matters: a token that arrived after the user cancelled is discarded, never
     // stored. Everything before this point is reversible by doing nothing.
     if !wanted(job) {
         return Err(Failure::Cancelled);
     }
-    let id = ConnectionId::generate();
+    let mut old = None;
+    if job.replaces.is_some() {
+        super::renews(
+            &job.settings.host(),
+            id,
+            job.provider,
+            job.instance.as_deref(),
+        )?;
+        old = job.store.unsaved(id).or(job.store.token(job.provider, id));
+    }
     // A connection signed in through another one has no token of its own.
     if job.auth != AuthKind::Entra {
         job.store
@@ -650,8 +666,34 @@ fn capture(job: &Job, token: Token, account: String, scopes: Vec<String>) -> Res
     };
     let settings = job
         .settings
-        .update_host(|host| host.connections.push(connection.clone()))
-        .map_err(|error| Failure::Connect(ConnectError::Http(error)))?;
+        .update_host(
+            |host| match host.connections.iter_mut().find(|held| held.id == id) {
+                Some(held) => *held = connection.clone(),
+                None => host.connections.push(connection.clone()),
+            },
+        )
+        .map_err(|error| {
+            // The record is the old one, so its credential comes back.
+            if let Some(old) = &old
+                && let Err(error) = job.store.put(job.provider, id, old)
+            {
+                tracing::error!("the credential of a connection was not put back: {error}");
+            }
+            Failure::Connect(ConnectError::Http(error))
+        })?;
+    if job.replaces.is_some() {
+        job.store.keep_unsaved(id, None);
+        refresh::forget(id);
+        if job.auth == AuthKind::Entra
+            && let Err(reason) = job.store.delete(job.provider, id)
+        {
+            tracing::warn!("the old token of a connection was not deleted: {reason}");
+        }
+        if let Some(told) = job.renewed.get() {
+            told(id);
+        }
+    }
+    drop(gate);
     let infos = super::infos(&settings, Some(&job.store), now_ms());
     let captured = infos
         .iter()

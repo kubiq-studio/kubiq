@@ -77,6 +77,7 @@ fn trello_passes_the_scenario() {
     let script = script();
     let path = format!("/1/cards/{CARD}");
     let open = format!("{path}?{ALL}");
+    let seen = format!("{path}?members=true");
     let was = card(CARD, "l1", WAS);
     let is = card(CARD, "l2", IS);
     let board = json!([
@@ -102,11 +103,11 @@ fn trello_passes_the_scenario() {
     script
         // The number of a card is a number of its board.
         .get(&format!("{BOARD}/cards/41?{ALL}"), was.clone())
-        .get(&path, was)
+        .get(&seen, was)
         .on("PUT", &path, json!("idList=l2"), is.clone())
         .get(&open, is.clone())
         // The conflict: a read, and no write after it.
-        .get(&path, is.clone())
+        .get(&seen, is.clone())
         .on(
             "POST",
             &format!("{path}/actions/comments"),
@@ -174,13 +175,14 @@ fn a_description_has_the_categories_and_the_members() {
 fn a_change_of_the_labels_keeps_the_one_with_no_name() {
     let script = script();
     let path = format!("/1/cards/{CARD}");
+    let seen = format!("{path}?members=true");
     let labels = json!([{ "id": "x1", "name": "bug" }, { "id": "x2", "name": "web" }]);
     script
-        .get(&path, card(CARD, "l1", WAS))
+        .get(&seen, card(CARD, "l1", WAS))
         .get(&format!("{BOARD}/labels"), labels.clone())
         .on("PUT", &path, json!("idLabels=x2%2Cx9"), json!({}))
         .get(&format!("{path}?{ALL}"), card(CARD, "l1", IS))
-        .get(&path, card(CARD, "l1", WAS))
+        .get(&seen, card(CARD, "l1", WAS))
         .get(&format!("{BOARD}/labels"), labels);
     let provider = provider(&script);
     let write = |names: &[&str]| {
@@ -231,7 +233,10 @@ fn an_address_names_a_card_and_another_board_is_refused() {
 #[test]
 fn a_card_that_changed_is_not_taken() {
     let script = script();
-    script.get(&format!("/1/cards/{CARD}"), card(CARD, "l1", IS));
+    script.get(
+        &format!("/1/cards/{CARD}?members=true"),
+        card(CARD, "l1", IS),
+    );
     let refused = provider(&script)
         .write(
             &who(),
@@ -300,6 +305,33 @@ fn a_new_card_goes_to_the_first_list_that_is_not_started() {
         .make(&who(), &binding(), &new)
         .expect("a card");
     script.done();
+}
+
+/// A pass reads cards one by one. Each one names its members with the ids of the sign-in, and a
+/// card that is not on this board any more is gone.
+#[test]
+fn a_fetched_card_is_of_this_board_and_names_its_members() {
+    let script = script();
+    let ids = ["c1", "c2", "c3"].map(RemoteItemId::new);
+    let read = |id: &str, card: Value| {
+        script.get(&format!("/1/cards/{id}?members=true"), card);
+    };
+    read("c1", card("c1", "l1", WAS));
+    read("c2", with(card("c2", "l1", WAS), "closed", json!(true)));
+    read("c3", with(card("c3", "l1", WAS), "idBoard", json!("b2")));
+    script.get(
+        "/1/members/me?fields=id,username,fullName",
+        json!({ "id": "m1", "username": "ada", "fullName": "Ada Lovelace" }),
+    );
+    let provider = provider(&script);
+    let items = provider.fetch(&who(), &binding(), &ids).expect("the cards");
+    let me = provider.whoami(&who()).expect("me");
+    script.done();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id.as_str(), "c1");
+    assert_eq!(items[0].assignees, ["Ada Lovelace"]);
+    assert!(items[0].facts.people_read);
+    assert_eq!(items[0].facts.people[0].id, me.id);
 }
 
 /// Trello says 401 for a board that a member can only read. A new sign-in does not help there.

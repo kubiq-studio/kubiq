@@ -7162,6 +7162,89 @@ shared with another machine. The command that starts a harness is still one per 
 of each of its entries edits the same value. A rename on macOS still orphans the Keychain item
 (`D194`).
 
+### D301 — One layer of project providers: `TaskProvider` grows, and `Forge` stands beside it
+
+`TaskProvider` (`D182`) is the trait of a tracker. It keeps its name and gets more methods: the traits,
+the description of a container, pages, the full item, the people and the writes. Each new method has a
+default that says `Absent`, so a provider that does not have it stays as it was. `Forge` is a second
+trait, for pull requests and reviews. A provider that has both answers its forge through
+`TaskProvider::forge`. One registry, one binding and one settings record serve both halves.
+
+**Why:** GitHub and Azure DevOps keep the items and the code at one place, with one sign-in and one
+address. Two layers would ask the user twice. A tracker with no code, such as Trello, needs no forge.
+
+**Cost:** the trait is large, and a default that says `Absent` can hide a method that a provider forgot.
+`scenario.rs` runs one story against every provider for that reason.
+
+### D302 — The interface names no project provider
+
+A provider says what it has in its `Traits`: its words, its types of steps, its kind of states, its
+actions and its verdicts. The interface draws those, and compares categories and roles. It holds no
+`match` on a provider and no text for one. `D187` made this rule for the settings, and it holds for
+the items and the pull requests too.
+
+**Why:** an edition registers a provider in the host half, and the interface cannot know it. A screen
+that asks "is this GitHub" is wrong for the next provider.
+
+**Cost:** a fact that only one provider has needs a place in the shared vocabulary, or it is not shown.
+
+### D303 — A change goes to the project provider first, and Kubiq keeps no copy of a live item
+
+An item on screen is what the provider gave. A write goes out, the host reads the item again, and then
+the screen changes. The host keeps the last answers in memory and writes none of them to disk. A
+task is made only for local steps and for a copy.
+
+**Why:** a mirror has two values for each field, and `D188` shows what it takes to settle them. With one
+value there is nothing to settle, and a user never sees a state that the provider refused.
+
+**Cost:** each change waits for a round trip, and there is no work on an item with no network. After a
+restart the lists are empty until the provider answers.
+
+### D304 — The rights are computed and enforced in the host
+
+The host joins what the provider can do, what it refused to this account and whose item it is. It sends
+the answer with each item and pull request. Before each write it computes the same answer again. A write
+that needs a yes and carries none is refused, whoever sent it.
+
+**Why:** a window, a verb and an agent all write through the same place. A rule that only a screen keeps
+is no rule for an agent. A disabled control with a reason is better than an error after the click.
+
+**Cost:** a provider does not tell every right before a write. The first refusal is an error, and only
+then is the action denied.
+
+### D305 — A token goes to the host of its own connection only
+
+A git address, a remote and a redirect come from outside. The host compares the scheme, the host and the
+port with the connection before it gives the token to git, and again in the callback. A call that
+carries a token follows no redirect. Any other remote uses the user's own keys and credential helper.
+
+**Why:** a repository that a user clones can name any address. Without the rule, a token for one server
+is sent to another one.
+
+**Cost:** a server that redirects a clone fails with a token. A second address of one server is another
+host, and Azure DevOps Services has the only exception.
+
+### D306 — An earlier binding stays in step, and a new project provider does not
+
+`Setup::keep_in_step` says whether the timer moves changes between a copy and its item. A record from an
+earlier version has no `setup`, so it reads as on, and its passes push as they did. `Setup::draft` turns
+it off for a provider that a user adds. The timer touches only a link whose way is `Copy`.
+
+**Why:** a project that depends on the sync must not lose it with an update. For a new provider the item
+itself is on screen, so a copy in step is a special case that a user turns on.
+
+**Cost:** two behaviours for one kind of record. A pass of a new provider holds back a field that needs a
+yes, and a pass of an earlier binding does not ask.
+
+### D307 — The connections screen offers Trello
+
+`ProviderId::all()` holds Trello too, so the picker and the table hold the same rows. This amends `D183`,
+which kept Trello out of the picker. The secret is still a key and a token, joined by a colon.
+
+**Why:** no other screen made a Trello connection, so a project could not reach a board.
+
+**Cost:** the user still pastes two strings into one field. `token_words` says how.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

@@ -121,13 +121,13 @@ impl Call {
                     return (Some(row.task), None);
                 }
                 let mut pass = Pass::default();
-                Reconcile {
-                    provider: side.provider,
-                    who: &side.who,
-                    work: &self.shared.work,
-                    project: self.project,
-                }
-                .import(&side.binding, file, item, Utc::now(), &mut pass);
+                Reconcile::new(side.provider, &side.who, &self.shared.work, self.project).import(
+                    &side.binding,
+                    file,
+                    item,
+                    Utc::now(),
+                    &mut pass,
+                );
                 (None, Some(pass))
             })
             .ok_or_else(unsaved)?;
@@ -205,8 +205,9 @@ impl Call {
             .collect()
     }
 
-    /// Move the named fields. The user picked each one beside its two values and its right, and
-    /// that is the confirmation. A field that fails stays as it was, and the others go on.
+    /// Move the named fields. The user picked each one beside its two values and the owner of the
+    /// item, and that is the confirmation, as long as the owner is the same now. A field that fails
+    /// stays as it was, and the others go on.
     pub fn copy_move(
         &self,
         ask: TaskSrcQueryId,
@@ -217,7 +218,7 @@ impl Call {
         let (row, record, side) = self.linked(task)?;
         let mut notes = Vec::new();
         let mut moved = Vec::new();
-        let mut item = side.open(&row.item)?;
+        let (mut item, confirmed) = side.open_to_write(&row.item)?;
         let local = self.local(&[]);
         for name in &push {
             let field = FIELDS.iter().find(|(wire, _)| wire == name);
@@ -228,7 +229,7 @@ impl Call {
                 notes.push(Note::failed(format!("The {name} cannot be pushed.")));
                 continue;
             };
-            match side.write(&local, &item, &write, true) {
+            match side.write(&local, &item, &write, confirmed) {
                 Ok(after) => {
                     item = after;
                     moved.push(*field);
@@ -423,6 +424,6 @@ fn write_of(binding: &Binding, record: &TaskRecord, field: &str) -> Option<ItemW
     })
 }
 
-fn unsaved() -> Refusal {
+pub(super) fn unsaved() -> Refusal {
     Refusal::Other("The file of the project providers could not be written.".into())
 }

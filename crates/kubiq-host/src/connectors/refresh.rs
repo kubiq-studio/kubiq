@@ -525,6 +525,15 @@ impl TokenCache {
     }
 }
 
+/// Drop the resource tokens of a connection that has a new credential.
+pub fn forget(id: ConnectionId) {
+    cache()
+        .held
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .retain(|(held, _), _| *held != id);
+}
+
 fn cache() -> &'static TokenCache {
     static CACHE: OnceLock<TokenCache> = OnceLock::new();
     CACHE.get_or_init(TokenCache::default)

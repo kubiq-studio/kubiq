@@ -42,7 +42,7 @@ use kubiq_proto::tasksrc::{
 use serde_json::{Value, json};
 
 use super::wire::{Net, Wire, encode};
-use super::{Binding, Identity, ItemPage, TaskProvider, forge::Forge, unread};
+use super::{Binding, Halfway, Identity, ItemPage, TaskProvider, forge::Forge, unread};
 use api::{Api, soft};
 
 /// The provider's stable key, which is what a binding names.
@@ -350,6 +350,7 @@ fn item(
             state: state.name,
             category: state.category,
             people,
+            people_read: issue.get("assignees").is_some_and(Value::is_array),
             author: Some(person(issue.get("user"), who)),
             cycle: planned,
             created_at: Some(when(issue, "/created_at")),
@@ -577,17 +578,29 @@ impl Github {
 
     /// Change the issue `was`, and check that GitHub took the change. It answers 200 and leaves out
     /// the labels and the assignees that this account cannot set.
-    fn patch(&self, api: &Api, path: &str, was: &Value, body: &Value) -> Result<Value, Refusal> {
+    fn patch(&self, api: &Api, path: &str, was: &Value, body: &Value) -> Result<Value> {
         // GitHub ignores the reason when the state does not change. So an issue that is closed
         // with another reason opens first.
         let reason = body.get("state_reason");
-        if reason.is_some() && text(was, "/state") == "closed" && was.get("state_reason") != reason
-        {
+        let opens = reason.is_some()
+            && text(was, "/state") == "closed"
+            && was.get("state_reason") != reason;
+        if opens {
             api.send("PATCH", path, &json!({ "state": "open" }))?;
         }
-        let issue = api.send("PATCH", path, body)?;
-        taken(&issue, body)?;
-        Ok(issue)
+        let sent = api.send("PATCH", path, body);
+        let closed = sent
+            .as_ref()
+            .is_ok_and(|issue| text(issue, "/state") == "closed");
+        sent.and_then(|issue| taken(&issue, body).map(|()| issue))
+            .map_err(|why| {
+                if opens && !closed {
+                    let note = format!("The issue is open now, and it was not closed again: {why}");
+                    Halfway(Refusal::Other(note)).into()
+                } else {
+                    why.into()
+                }
+            })
     }
 
     /// A step of an issue: one of its sub-issues, in the same repository.
@@ -787,7 +800,11 @@ impl TaskProvider for Github {
         let mut items = Vec::with_capacity(ids.len());
         for id in ids {
             match api.get(&issue_path(binding, id)?) {
-                Ok(issue) => items.extend(item(&issue, binding, who, None)),
+                // GitHub answers a moved issue from its new repository. That one was not asked for.
+                Ok(issue) => items.extend(
+                    item(&issue, binding, who, None)
+                        .filter(|item| item.id.as_str().eq_ignore_ascii_case(id.as_str())),
+                ),
                 // An issue that is gone is not in the answer, which is how a link learns it.
                 Err(Refusal::Missing(_)) => {}
                 Err(refused) => return Err(refused.into()),

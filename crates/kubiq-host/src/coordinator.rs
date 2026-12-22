@@ -1460,6 +1460,7 @@ impl Coordinator {
                 work: work.clone(),
                 everyone: host.mailbox(To::Everyone),
                 wake: host.voice(),
+                remote: crate::tasksrc::store::RemoteText::new(root.path.clone()),
             }),
             Some(crate::mcp::PlanReach {
                 plans: plans.clone(),
@@ -1588,10 +1589,10 @@ impl Coordinator {
         // pointer files it has read, not state, so a second one costs a second lookup at worst and
         // spares the family an `Arc` it would otherwise need for nothing.
         let tasksrc_dirs = crate::store::project_dir::ProjectDirs::new(root.path.clone());
-        // One gate over every `tasksrc.toml`, shared by the poll and by the wire family's own
+        // One gate over each `tasksrc.toml`, shared by the poll and by the wire family's own
         // threads. Two passes over one project's sidecar — the five-minute tick and a force button
         // pressed during it — are otherwise last-writer-wins over the link table.
-        let tasksrc_gate = Arc::new(std::sync::Mutex::new(()));
+        let tasksrc_lines = crate::tasksrc::line::Lines::default();
         let tasksrc = crate::tasksrc::sync::start(crate::tasksrc::sync::Job {
             work: work.clone(),
             everyone: host.mailbox(To::Everyone),
@@ -1599,19 +1600,17 @@ impl Coordinator {
             registry: tasksrc_registry.clone(),
             settings: settings.clone(),
             connections: connectors.store(),
-            gate: tasksrc_gate.clone(),
+            lines: tasksrc_lines.clone(),
         });
-        // The same registry and the same gate, answering the §3.6 family M7 drew a page against
+        // The same registry and the same gates, answering the §3.6 family M7 drew a page against
         // (`D188`, `G364`). Every arm that touches a network runs on a thread of its own.
-        let tasksrc_line = crate::tasksrc::line::Line::start();
         let tasksrc_service = crate::tasksrc::service::TaskSrc::new(
             tasksrc_registry.clone(),
             settings.clone(),
             connectors.store(),
             crate::store::project_dir::ProjectDirs::new(root.path.clone()),
             work.clone(),
-            tasksrc_gate.clone(),
-            tasksrc_line.clone(),
+            tasksrc_lines.clone(),
         );
         let provider_asks = flume::unbounded();
         let project_providers = crate::tasksrc::projects::Projects::new(
@@ -1620,12 +1619,13 @@ impl Coordinator {
             connectors.store(),
             crate::store::project_dir::ProjectDirs::new(root.path.clone()),
             work.clone(),
-            tasksrc_gate,
-            tasksrc_line,
+            tasksrc_lines,
             provider_asks.0.clone(),
             workspace_asks.0.clone(),
             host.voice(),
         );
+        let (renewed, everyone) = (project_providers.clone(), host.mailbox(To::Everyone));
+        connectors.on_renewed(move |connection| renewed.renewed(connection, &everyone));
         // An agent is no window: what is said to the asker alone goes nowhere.
         let _ = item_tools.set((
             project_providers.clone(),
@@ -3414,11 +3414,12 @@ impl Coordinator {
                 client_id,
                 oauth_app,
                 via,
+                replaces,
             } => {
                 let (asker, everyone) = self.sinks(client);
                 let replies = self.connectors.begin(
                     client, connect_id, provider, instance, label, auth, client_id, oauth_app, via,
-                    asker, everyone,
+                    replaces, asker, everyone,
                 );
                 self.answer(client, replies);
             }

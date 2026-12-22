@@ -49,6 +49,11 @@ launches the harness inside it, and starts streaming output.
 workspaces. The reverse does not hold: a workspace can exit while its session continues, and the
 session is still there to spawn another into.
 
+**A linked workspace of a project can be for a work item.** Here "workspace" is the folder and its
+branch (`D249`). Its record names the item of a project provider, and an agent that runs in it can
+reach that item. The verbs that make and remove such a workspace are in
+[`workbench-tasks.md`](./workbench-tasks.md).
+
 **The agent type must be registered.** Spawning names an agent type; an unregistered name is
 rejected with an error the user sees, rather than a failed process spawn they have to interpret.
 The register is the harness library's own list, so a harness it learns about is offered without a

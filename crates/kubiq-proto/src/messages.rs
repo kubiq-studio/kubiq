@@ -932,6 +932,11 @@ pub enum Message {
         /// the connection as [`crate::connectors::Connection::via`].
         #[serde(default)]
         via: Option<ConnectionId>,
+        /// The connection to renew. It keeps its id, so everything that uses it goes on with the
+        /// new credential. The old credential stays until the new one is accepted, and a flow that
+        /// ends in any other way changes nothing. `None` makes a new connection.
+        #[serde(default)]
+        replaces: Option<ConnectionId>,
     },
     /// How far the flow named by `connect_id` has got. Any number of these, then exactly one of
     /// [`Message::ConnectCaptured`] or [`Message::ConnectFailed`].

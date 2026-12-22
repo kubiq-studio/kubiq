@@ -236,7 +236,7 @@ impl Trello {
         id: &RemoteItemId,
         expect: &Revision,
     ) -> Result<Value, Refusal> {
-        let card = self.get(who, &card_path(id))?;
+        let card = self.get(who, &with_members(id))?;
         let now = text(&card, "dateLastActivity").unwrap_or_default();
         if now != expect.as_str() {
             return Err(Refusal::Conflict(
@@ -249,6 +249,17 @@ impl Trello {
 
 fn card_path(id: &RemoteItemId) -> String {
     format!("/1/cards/{}", encode(id.as_str()))
+}
+
+/// A card with the names of its members, and not only their ids.
+fn with_members(id: &RemoteItemId) -> String {
+    format!("{}?members=true", card_path(id))
+}
+
+/// Whether a card is on the board of the binding. An address, and a card that somebody moved, can
+/// name a card of any board that this account sees.
+fn on_board(card: &Value, binding: &Binding) -> bool {
+    text(card, "idBoard").is_none_or(|board| board == binding.container.as_str())
 }
 
 fn board_path(binding: &Binding) -> String {
@@ -395,6 +406,7 @@ pub fn parse_card(card: &Value) -> Option<RemoteItem> {
         })
         .unwrap_or_default();
     let revision = text(card, "dateLastActivity").unwrap_or_default();
+    let members = owners(card);
     Some(RemoteItem {
         id: RemoteItemId::new(id),
         // `#{idShort}` is what a person says out loud about a card; the long id is not.
@@ -410,9 +422,12 @@ pub fn parse_card(card: &Value) -> Option<RemoteItem> {
         // Trello's `desc` is markdown, and nothing here parses it.
         body: text(card, "desc").unwrap_or_default(),
         labels,
-        // Filled by `fetch`/`query` from the members facet: a card carries member *ids*, and a
-        // task's `assigned_to` is free text, so the two are joined where the names are in hand.
-        assignees: Vec::new(),
+        // A card that carries only member *ids* gets the names from `name_assignees`: a task's
+        // `assigned_to` is free text, and an id means nothing there.
+        assignees: match card.get("members") {
+            Some(_) => names(members.as_deref().unwrap_or_default()),
+            None => Vec::new(),
+        },
         // Trello has no type field and no priority field. The kind map is label → `Kind`, applied
         // above this by the binding, so nothing is hinted here.
         kind_hint: None,
@@ -422,8 +437,35 @@ pub fn parse_card(card: &Value) -> Option<RemoteItem> {
         comments: Vec::new(),
         revision: Revision::new(revision),
         updated_at: when(card, "dateLastActivity"),
-        facts: Default::default(),
+        facts: Facts {
+            people_read: members.is_some(),
+            people: members.unwrap_or_default(),
+            ..Facts::default()
+        },
     })
+}
+
+/// The members of a card. `None` when the answer does not say them. A member that came without a
+/// name has the id for a name, so the card never reads as nobody's.
+fn owners(card: &Value) -> Option<Vec<Person>> {
+    let list = |key: &str| card.get(key).and_then(Value::as_array);
+    match (list("members"), list("idMembers")) {
+        (Some(members), _) => Some(members.iter().filter_map(member).collect()),
+        (None, ids) => Some(
+            ids?.iter()
+                .filter_map(Value::as_str)
+                .map(|id| Person {
+                    id: id.into(),
+                    name: id.into(),
+                    me: false,
+                })
+                .collect(),
+        ),
+    }
+}
+
+fn names(people: &[Person]) -> Vec<String> {
+    people.iter().map(|one| one.name.clone()).collect()
 }
 
 /// The board's cards, filtered.
@@ -481,8 +523,9 @@ fn has_any_id(card: &Value, id_key: &str, wanted: &[String], object_key: &str) -
 
 /// Fill a card's assignees from the members facet, by id.
 ///
-/// A member id the facet does not name is dropped rather than carried: the id means nothing to a
-/// reader, and a task's `assigned_to` is what a person is called.
+/// A member id the facet does not name is dropped from the assignees rather than carried: the id
+/// means nothing to a reader, and a task's `assigned_to` is what a person is called. The people of
+/// the facts keep it, because the card is that member's.
 pub fn name_assignees(item: &mut RemoteItem, card: &Value, members: &[FacetValue]) {
     let held: Vec<&FacetValue> = card
         .get("idMembers")
@@ -493,14 +536,11 @@ pub fn name_assignees(item: &mut RemoteItem, card: &Value, members: &[FacetValue
         .filter_map(|id| members.iter().find(|member| member.id == id))
         .collect();
     item.assignees = held.iter().map(|member| member.label.clone()).collect();
-    item.facts.people = held
-        .iter()
-        .map(|member| Person {
-            id: member.id.clone(),
-            name: member.label.clone(),
-            me: false,
-        })
-        .collect();
+    for person in &mut item.facts.people {
+        if let Some(member) = held.iter().find(|member| member.id == person.id) {
+            person.name = member.label.clone();
+        }
+    }
 }
 
 /// A card's comments, out of `GET /1/cards/{id}/actions?filter=commentCard`.
@@ -599,15 +639,22 @@ pub fn label_ids(names: &[String], board_labels: &[FacetValue]) -> Vec<String> {
 
 // ── the neutral card ─────────────────────────────────────────────────
 
-fn person(member: &Value, who: &Identity) -> Option<Person> {
-    let id = text(member, "id")?;
-    let username = text(member, "username").unwrap_or_default();
+fn member(member: &Value) -> Option<Person> {
     Some(Person {
+        id: text(member, "id")?,
         name: text(member, "fullName")
             .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| username.clone()),
+            .or_else(|| text(member, "username"))
+            .unwrap_or_default(),
+        me: false,
+    })
+}
+
+fn person(value: &Value, who: &Identity) -> Option<Person> {
+    let username = text(value, "username").unwrap_or_default();
+    Some(Person {
         me: !username.is_empty() && username.eq_ignore_ascii_case(who.account.trim()),
-        id,
+        ..member(value)?
     })
 }
 
@@ -664,7 +711,6 @@ fn steps(card: &Value, id: &RemoteItemId) -> Vec<ItemShort> {
 fn neutral(card: &Value, list: String, who: &Identity) -> Option<RemoteItem> {
     let mut item = parse_card(card)?;
     let people = people(card.get("members"), who);
-    item.assignees = people.iter().map(|one| one.name.clone()).collect();
     let steps = steps(card, &item.id);
     let count = |key: &str| {
         card.get("badges")
@@ -675,6 +721,7 @@ fn neutral(card: &Value, list: String, who: &Identity) -> Option<RemoteItem> {
         category: category_of_name(&list),
         state: list,
         people,
+        people_read: item.facts.people_read,
         cycle: due(card, Utc::now().date_naive()),
         // The first eight digits of an id are the time it was made.
         created_at: item
@@ -762,7 +809,7 @@ impl TaskProvider for Trello {
     fn fetch(
         &self,
         who: &Identity,
-        _binding: &Binding,
+        binding: &Binding,
         ids: &[RemoteItemId],
     ) -> Result<Vec<RemoteItem>> {
         // One call per card. `GET /1/batch?urls=` takes ten at a time and is the lever when the
@@ -770,8 +817,12 @@ impl TaskProvider for Trello {
         // the honest shape until a board with hundreds of links exists to measure.
         let mut items = Vec::with_capacity(ids.len());
         for id in ids {
-            match self.get(who, &card_path(id)) {
-                Ok(body) => items.extend(parse_card(&body)),
+            match self.get(who, &with_members(id)) {
+                // An archived card and a card of another board are gone from this one.
+                Ok(card)
+                    if card.get("closed").and_then(Value::as_bool) == Some(true)
+                        || !on_board(&card, binding) => {}
+                Ok(card) => items.extend(parse_card(&card)),
                 // A card that is gone is not in the answer, which is how a link learns it.
                 Err(Refusal::Missing(_)) => {}
                 Err(refused) => return Err(refused.into()),
@@ -828,7 +879,7 @@ impl TaskProvider for Trello {
         // Trello honours no precondition, so the window is closed as far as a round trip can close
         // it: read immediately before writing and refuse when the token moved (`R8`). A write
         // inside that window still wins silently, and the settings surface says so.
-        self.unchanged(who, id, expect)?;
+        let was = self.unchanged(who, id, expect)?;
 
         let labels = if patch.labels.is_some() {
             self.board_labels(who, binding)?
@@ -856,7 +907,14 @@ impl TaskProvider for Trello {
         // `assignees` is deliberately not pushed: a task's `assigned_to` is free text and a Trello
         // member is an account, so writing one from the other would invent a membership.
         let body = self.request(who, "PUT", &card_path(id), &fields)?;
-        parse_card(&body).context("Trello answered a card that has no id")
+        let mut item = parse_card(&body).context("Trello answered a card that has no id")?;
+        // The answer has the ids of the members only, and this write did not change them.
+        if let Some(was) = parse_card(&was) {
+            item.assignees = was.assignees;
+            item.facts.people = was.facts.people;
+            item.facts.people_read = was.facts.people_read;
+        }
+        Ok(item)
     }
 
     fn comment(
@@ -999,8 +1057,7 @@ impl TaskProvider for Trello {
             card_path(id)
         };
         let card = self.get(who, &format!("{path}?{ALL}"))?;
-        // An address can name a card of any board that this account sees.
-        if text(&card, "idBoard").is_some_and(|board| board != binding.container.as_str()) {
+        if !on_board(&card, binding) {
             return Err(Refusal::Missing("This card is on another board.".into()).into());
         }
         let list = card

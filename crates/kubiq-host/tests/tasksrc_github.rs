@@ -5,7 +5,7 @@ use kubiq_host::tasksrc::forge::Forge;
 use kubiq_host::tasksrc::github::{self, CLOSED, Github};
 use kubiq_host::tasksrc::scenario::{ReviewCase, Scenario, Script, entry, run};
 use kubiq_host::tasksrc::wire::encode;
-use kubiq_host::tasksrc::{Binding, Identity, TaskProvider, refusal};
+use kubiq_host::tasksrc::{Binding, Halfway, Identity, TaskProvider, refusal};
 use kubiq_proto::connectors::ProviderId;
 use kubiq_proto::ids::ConnectionId;
 use kubiq_proto::providers::{
@@ -664,6 +664,91 @@ fn a_closed_issue_opens_before_it_gets_another_reason() {
     let error = write(&script, ItemWrite::State("not_planned".into())).expect_err("ignored");
     assert!(matches!(refusal(&error), Refusal::Other(_)));
     script.done();
+}
+
+/// The issue was closed, and it is open after the first half.
+#[test]
+fn a_new_reason_that_stops_halfway_says_that_the_issue_is_open() {
+    let path = "/repos/acme/shop/issues/88";
+    let open = issue(88, "Retry", &[], &[], WAS);
+    let closed = with(
+        with(open.clone(), "state", json!("closed")),
+        "state_reason",
+        json!("completed"),
+    );
+    let script = script();
+    script
+        .get(path, closed)
+        .on("PATCH", path, json!({ "state": "open" }), open)
+        .refuse(
+            "PATCH",
+            path,
+            json!({ "state": "closed", "state_reason": "not_planned" }),
+            503,
+            json!({ "message": "Busy" }),
+        );
+    let error = write(&script, ItemWrite::State("not_planned".into())).expect_err("half");
+    script.done();
+    assert!(error.downcast_ref::<Halfway>().is_some());
+    assert!(refusal(&error).to_string().contains("open now"));
+}
+
+/// A pass reads the issues that have a link. GitHub answers a moved one from its new repository.
+#[test]
+fn a_fetch_has_the_owners_and_leaves_out_an_issue_that_moved() {
+    let script = script();
+    let moved = with(
+        issue(5, "Moved", &[], &[], WAS),
+        "repository_url",
+        json!("https://api.github.com/repos/acme/plan"),
+    );
+    script
+        .get(
+            "/repos/acme/shop/issues/88",
+            issue(88, "Retry", &[], &["ada"], WAS),
+        )
+        .get("/repos/acme/shop/issues/89", moved)
+        .get("/user", json!({ "login": "ada", "name": "Ada" }));
+    let ids = ["88", "89"].map(RemoteItemId::new);
+    let github = provider(&script);
+    let items = github.fetch(&who(), &binding(), &ids).expect("the issues");
+    let me = github.whoami(&who()).expect("me");
+    script.done();
+    let held: Vec<_> = items.iter().map(|item| item.id.as_str()).collect();
+    assert_eq!(held, ["88"]);
+    assert!(items[0].facts.people_read);
+    assert_eq!(items[0].facts.people[0].id, me.id);
+}
+
+/// The number of sub-issues stays when the list is refused, so nobody takes it for an empty list.
+#[test]
+fn a_refused_list_of_sub_issues_is_not_an_empty_one() {
+    let script = script();
+    let path = "/repos/acme/shop/issues/88";
+    let held = with(
+        issue(88, "Retry", &[], &[], WAS),
+        "sub_issues_summary",
+        json!({ "total": 2, "completed": 0 }),
+    );
+    script
+        .get(path, held)
+        .refuse(
+            "GET",
+            &format!("{path}/sub_issues?per_page=100"),
+            Value::Null,
+            403,
+            json!({ "message": "No" }),
+        )
+        .on("POST", "/graphql", links(88), no_links());
+    let item = TaskProvider::open(
+        &provider(&script),
+        &who(),
+        &binding(),
+        &RemoteItemId::new("88"),
+    )
+    .expect("the issue");
+    script.done();
+    assert_eq!((item.facts.steps.len(), item.facts.steps_total), (0, 2));
 }
 
 /// An older Enterprise server has no sub-issues. Nothing is made there.

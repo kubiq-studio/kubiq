@@ -1,5 +1,6 @@
 //! An item as the interface draws it, a write to it, and the state of this project around it.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -17,7 +18,7 @@ use super::{Call, Side, asks};
 use crate::git::worktree::head_branch;
 use crate::mcp::WorkspaceAsk;
 use crate::tasksrc::rights::{self, mark_me};
-use crate::tasksrc::{Unread, fill_standard};
+use crate::tasksrc::{Halfway, Unread, fill_standard};
 
 /// The query that a provider is asked.
 ///
@@ -230,7 +231,8 @@ impl Side<'_> {
         // A step is an item of its own, or a tick. A refusal about it says nothing about others.
         let learns = (action != Action::Step).then_some(action);
         let me = self.me()?;
-        let read = self.run(learns, |at| {
+        let halfway = Cell::new(false);
+        let answer = self.run(learns, |at| {
             match at
                 .provider
                 .write(&at.who, &at.binding, &seen.id, write, &seen.revision)
@@ -239,9 +241,20 @@ impl Side<'_> {
                     tracing::warn!("{error}");
                     Ok(None)
                 }
-                answer => answer.map(Some),
+                answer => {
+                    halfway.set(answer.as_ref().is_err_and(|error| error.is::<Halfway>()));
+                    answer.map(Some)
+                }
             }
-        })?;
+        });
+        if halfway.get()
+            && let Ok(now) = self.open(&seen.id)
+        {
+            self.call.tell_all(ProvidersEvent::ItemChanged {
+                item: Box::new(self.view(local, &now)),
+            });
+        }
+        let read = answer?;
         // The change is made. Without a read after it, the answer is the last known item with the
         // change in it. Its revision is the old one, so a next write asks for a fresh read.
         let mut after = read.unwrap_or_else(|| self.applied(seen, write, &me));

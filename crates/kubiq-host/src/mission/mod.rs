@@ -39,6 +39,7 @@ use crate::mcp::catalogue;
 use crate::plan::{Saver, Target};
 use crate::reply::Reply;
 use crate::store::plan::FilePlanStore;
+use crate::tasksrc::store::RemoteText;
 use crate::work;
 
 pub mod prompts;
@@ -152,6 +153,8 @@ pub struct Missions {
     plans: crate::plan::Handle,
     /// The config root: where the docs directory and the agent definitions are read from.
     root: PathBuf,
+    /// Which tasks have the text of a work item, so a prompt shows it as data.
+    remote: RemoteText,
     /// How the MCP listener's half wakes the runner: [`Message::MissionSchedule`] said into the
     /// host's own inbox (`D138`).
     voice: Voice,
@@ -205,6 +208,7 @@ impl Missions {
             work,
             plan_store: FilePlanStore::new(root.clone()),
             plans,
+            remote: RemoteText::new(root.clone()),
             root,
             voice,
             launches: HashMap::new(),
@@ -594,7 +598,7 @@ impl Missions {
                     Step::Gone { task, agent } => {
                         self.event(eff, project, task, String::new(), RunEvent::Gone { agent });
                         if let Some(record) = tasks.iter().find(|t| t.id == task) {
-                            extra.push(prompts::gone_line(record));
+                            extra.push(prompts::gone_line(record, &self.remote.of(project)));
                         }
                     }
                     Step::Unload { task, agent } => {
@@ -899,11 +903,13 @@ impl Missions {
     ) -> String {
         let plan = self.plan_body(project, parent.id);
         let guidance = self.guidance_body(project, parent.id);
+        let remote = self.remote.of(project);
         let opening = match task.review_of {
             Some(of) => {
-                prompts::reviewer(task, tasks.iter().find(|t| t.id == of), &plan, &guidance)
+                let reviewed = tasks.iter().find(|t| t.id == of);
+                prompts::reviewer(task, reviewed, &plan, &guidance, &remote)
             }
-            None => prompts::worker(task, &plan, &guidance),
+            None => prompts::worker(task, &plan, &guidance, &remote),
         };
         if retry {
             prompts::continuing(&opening, task)
@@ -918,7 +924,7 @@ impl Missions {
             .filter(|t| t.parent == Some(parent.id))
             .collect();
         let has_plan = !self.plan_body(project, parent.id).trim().is_empty();
-        prompts::planner(parent, &included, has_plan)
+        prompts::planner(parent, &included, has_plan, &self.remote.of(project))
     }
 
     fn launch_planner(
@@ -1091,6 +1097,7 @@ impl Missions {
             phase,
         };
         let named = |id: TaskId| tasks.iter().find(|t| t.id == id);
+        let remote = self.remote.of(project);
         let mut lines = extra;
         if let Some(before) = self.reported.get(&(project, mission)) {
             for (id, status) in &now.statuses {
@@ -1109,7 +1116,7 @@ impl Missions {
                     && !started
                     && let Some(task) = named(*id)
                 {
-                    lines.push(prompts::status_line(task, was, *status));
+                    lines.push(prompts::status_line(task, was, *status, &remote));
                 }
             }
             let newly: Vec<&TaskRecord> = now
@@ -1119,7 +1126,7 @@ impl Missions {
                 .filter_map(|id| named(*id))
                 .collect();
             if !newly.is_empty() {
-                lines.push(prompts::ready_line(&newly));
+                lines.push(prompts::ready_line(&newly, &remote));
             }
             if before.phase != phase {
                 lines.push(prompts::phase_line(phase));
@@ -1223,7 +1230,8 @@ impl Missions {
             });
         }
         if let Some(agent) = target.worker.filter(|a| (ctx.live)(*a)) {
-            self.deliver(project, agent, prompts::feedback(target, &feedback));
+            let text = prompts::feedback(target, &feedback, &self.remote.of(project));
+            self.deliver(project, agent, text);
         }
     }
 
@@ -1982,10 +1990,11 @@ impl Missions {
         } else {
             self.task_action(project, task, action, ctx)
         };
+        let remote = self.remote.of(project);
         let mut refusals = Vec::new();
         eff.replies.retain(|reply| match reply.message() {
             Message::MissionError { error, .. } => {
-                refusals.push(prompts::refused_line(record, error));
+                refusals.push(prompts::refused_line(record, error, &remote));
                 false
             }
             _ => true,
@@ -2165,7 +2174,8 @@ impl Missions {
                 if matches!(launch.role, LaunchRole::Worker | LaunchRole::Reviewer)
                     && let Some(record) = tasks.iter().find(|t| t.id == launch.task)
                 {
-                    let line = prompts::launch_failed_line(record, &reason);
+                    let line =
+                        prompts::launch_failed_line(record, &reason, &self.remote.of(project));
                     self.post(&mut eff, project, mission, vec![line]);
                 }
                 self.event(

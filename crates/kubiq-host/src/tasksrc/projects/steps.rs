@@ -7,6 +7,9 @@
 //! whose answer was lost. A step that is done closes its child. So the work can run any number of
 //! times.
 //!
+//! A child is asked for once. The step is marked as [`Tried`] before the call, and the mark stays
+//! when nobody knows what came of it. Such a step only gets a child that is there.
+//!
 //! A refusal is a comment on the mission. The mission goes on.
 
 use kubiq_proto::ids::{ProjectId, TaskId};
@@ -19,6 +22,7 @@ use kubiq_proto::work::{CommentAuthor, Status, TaskRecord};
 
 use super::{Call, Projects, Side, Sinks, spawn};
 use crate::tasksrc::outbound::local_hashes;
+use crate::tasksrc::store::Tried;
 use crate::tasksrc::sync::FIELD_LANE;
 
 /// Whether the same call can work later with nothing changed by a person.
@@ -27,6 +31,24 @@ fn passes(why: &Refusal) -> bool {
         why,
         Refusal::Unreachable(_) | Refusal::Slow { .. } | Refusal::Conflict(_) | Refusal::Auth(_)
     )
+}
+
+/// Whether a refused call for a new child surely made none. After any other refusal the child can
+/// be there, or be there without its parent.
+fn made_none(why: &Refusal) -> bool {
+    !matches!(why, Refusal::Unreachable(_) | Refusal::Other(_))
+}
+
+/// Refuse when the provider says that there are children and did not show them. A child that is
+/// there would be made again.
+fn children_read(item: &RemoteItem) -> Result<(), Refusal> {
+    let facts = &item.facts;
+    if facts.steps.is_empty() && facts.steps_total > 0 {
+        return Err(Refusal::Unreachable(
+            "The project provider did not show the child items of this item.".into(),
+        ));
+    }
+    Ok(())
 }
 
 impl Projects {
@@ -87,12 +109,13 @@ impl Call {
             .filter(|task| task.status != Status::Abandoned && file.link(task.id).is_none())
             .collect();
         let over: Vec<TaskId> = steps()
-            .filter(|task| task.status == Status::Done)
-            .filter(|task| {
-                file.link(task.id).is_none_or(|row| {
+            .filter(|task| matches!(task.status, Status::Done | Status::Abandoned))
+            .filter(|task| match file.link(task.id) {
+                Some(row) => {
                     row.way == Way::Live
                         && row.local.get(FIELD_LANE) != local_hashes(task).get(FIELD_LANE)
-                })
+                }
+                None => task.status == Status::Done,
             })
             .map(|task| task.id)
             .collect();
@@ -120,7 +143,7 @@ impl Call {
             }
         }
         for id in over {
-            if let Err(why) = self.close_child(&side, &mut item, id) {
+            if let Err(why) = self.close_child(&side, &mut item, mission, id) {
                 let title = self.task(id).map(|task| task.title).unwrap_or_default();
                 let what = format!("The child item of \"{title}\" stays open: {why}");
                 self.refused_step(mission, id, &why, &what);
@@ -133,15 +156,11 @@ impl Call {
 
     /// Give a step its child item: the one that is there with its title, or a new one.
     fn child(&self, side: &Side, item: &mut RemoteItem, task: &TaskRecord) -> Result<(), Refusal> {
-        let title = task.title.trim();
-        if self.free_child(side, item, title).is_none() {
-            let write = ItemWrite::CreateStep {
-                title: title.to_string(),
-            };
-            // Not confirmed: nobody is there to answer.
-            *item = side.write(&self.local(&[]), item, &write, false)?;
+        children_read(item)?;
+        if self.free_child(side, item, task).is_none() {
+            self.make_child(side, item, task)?;
         }
-        let child = self.free_child(side, item, title).ok_or_else(|| {
+        let child = self.free_child(side, item, task).ok_or_else(|| {
             Refusal::Unreachable("It is made, and it was not read again.".to_string())
         })?;
         // The column is left out, so a step that is done already still closes its child.
@@ -170,15 +189,60 @@ impl Call {
         Ok(())
     }
 
-    /// A child item with this title that no task stands for.
-    fn free_child(&self, side: &Side, item: &RemoteItem, title: &str) -> Option<ItemShort> {
+    /// Ask for a new child item, one time.
+    fn make_child(
+        &self,
+        side: &Side,
+        item: &mut RemoteItem,
+        task: &TaskRecord,
+    ) -> Result<(), Refusal> {
+        if self.tried(task.id) {
+            return Err(Refusal::Conflict(
+                "Kubiq asked for it before, and it does not know whether it was made. It does not \
+                 ask again. Add a child item with this title at the project provider, and Kubiq \
+                 links it."
+                    .into(),
+            ));
+        }
+        let mark = Tried {
+            binding: side.binding.id,
+            task: task.id,
+        };
+        self.edit(|file| file.tried.push(mark.clone()))
+            .ok_or_else(super::copies::unsaved)?;
+        let write = ItemWrite::CreateStep {
+            title: task.title.trim().to_string(),
+        };
+        // Not confirmed: nobody is there to answer.
+        match side.write(&self.local(&[]), item, &write, false) {
+            Ok(after) => {
+                *item = after;
+                Ok(())
+            }
+            Err(why) => {
+                if made_none(&why) {
+                    self.edit(|file| file.tried.retain(|held| *held != mark));
+                }
+                Err(why)
+            }
+        }
+    }
+
+    fn tried(&self, task: TaskId) -> bool {
+        self.file().tried.iter().any(|held| held.task == task)
+    }
+
+    /// A child item with the title of a step that no task stands for. One that is closed is old
+    /// work, unless the step is done too.
+    fn free_child(&self, side: &Side, item: &RemoteItem, task: &TaskRecord) -> Option<ItemShort> {
         let file = self.file();
         item.facts
             .steps
             .iter()
             .find(|step| {
                 step.check.is_none()
-                    && step.title.trim().eq_ignore_ascii_case(title)
+                    && step.title.trim().eq_ignore_ascii_case(task.title.trim())
+                    && (task.status == Status::Done || !step.category.closed())
                     && !file
                         .links
                         .iter()
@@ -187,24 +251,65 @@ impl Call {
             .cloned()
     }
 
-    fn close_child(&self, side: &Side, item: &mut RemoteItem, task: TaskId) -> Result<(), Refusal> {
+    /// Close the child of a step that is done. The child of an abandoned step stays: only a person
+    /// knows whether somebody else still wants it, so the mission says that it is open.
+    fn close_child(
+        &self,
+        side: &Side,
+        item: &mut RemoteItem,
+        mission: TaskId,
+        task: TaskId,
+    ) -> Result<(), Refusal> {
         // No link is a child that was not made now. That was said already.
         let (Some(mut row), Some(record)) = (self.file().link(task).cloned(), self.task(task))
         else {
             return Ok(());
         };
+        children_read(item)?;
         let step = item.facts.steps.iter().find(|step| step.id == row.item);
         if let Some(step) = step.filter(|step| !step.category.closed()).cloned() {
-            let write = ItemWrite::Step { step, done: true };
-            *item = side.write(&self.local(&[]), item, &write, false)?;
+            if record.status == Status::Abandoned {
+                let (key, title) = (named(&step), &record.title);
+                self.say(
+                    mission,
+                    &format!(
+                        "The step \"{title}\" is abandoned, and its child item {key} is open."
+                    ),
+                );
+            } else {
+                let write = ItemWrite::Step { step, done: true };
+                *item = side.write(&self.local(&[]), item, &write, false)?;
+            }
         }
         row.local = local_hashes(&record);
         row.synced_at = chrono::Utc::now();
         self.put_link(row)
     }
 
+    /// The child items of a mission that are still open, by their numbers.
+    pub fn open_children(&self, mission: TaskId, item: &RemoteItem) -> Vec<String> {
+        let file = self.file();
+        let (_, tasks) = self.shared.work.lock().tasks(self.project);
+        item.facts
+            .steps
+            .iter()
+            .filter(|step| step.check.is_none() && !step.category.closed())
+            .filter(|step| {
+                file.links.iter().any(|row| {
+                    row.way == Way::Live
+                        && row.item == step.id
+                        && tasks
+                            .iter()
+                            .any(|task| task.id == row.task && task.parent == Some(mission))
+                })
+            })
+            .map(named)
+            .collect()
+    }
+
     fn refused_step(&self, mission: TaskId, step: TaskId, why: &Refusal, what: &str) {
-        if !passes(why) {
+        // A step that is marked makes nothing, so it can look for its child again.
+        if !passes(why) && !self.tried(step) {
             self.shared.memory.lock().steps_refused.insert(step);
         }
         self.say(mission, what);
@@ -220,4 +325,9 @@ impl Call {
             self.work(|work| work.add_comment(self.project, mission, CommentAuthor::Agent, text));
         }
     }
+}
+
+/// What a person calls a child item.
+fn named(step: &ItemShort) -> String {
+    step.key.clone().unwrap_or_else(|| step.id.to_string())
 }

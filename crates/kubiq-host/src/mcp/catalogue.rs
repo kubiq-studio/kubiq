@@ -2300,6 +2300,11 @@ pub const SERVERS: &[ServerSpec] = &[
                 description: "Move the work item to another state, by the id from my_item. The user's settings can keep this for a person, and then it is refused.",
                 schema: r#"{"type": "object", "properties": {"state": {"type": "string"}}, "required": ["state"], "additionalProperties": false}"#,
             },
+            ToolSpec {
+                name: "open_pull_request",
+                description: "Push the branch of your workspace and open its pull request for the work item, as a draft. Commit your work first. A pull request that is open already is used again. The user makes it ready and merges it. The user's settings can keep this for a person, and then it is refused.",
+                schema: r#"{"type": "object", "properties": {"title": {"type": "string"}, "body": {"type": "string"}, "target": {"type": "string", "description": "The branch to merge into. The default is the branch that your workspace was made from."}}, "required": ["title"], "additionalProperties": false}"#,
+            },
         ],
     },
     ServerSpec {

@@ -50,6 +50,8 @@ pub struct Held {
     pub denied: HashMap<(BindingId, Action), (u64, String)>,
     /// The last refusal of a whole provider.
     pub refused: HashMap<BindingId, Refusal>,
+    /// The project and the connection of each provider that was asked.
+    pub asked: HashMap<BindingId, (ProjectId, ConnectionId)>,
     /// First pages only, by the query as text.
     pub lists: HashMap<(BindingId, String), Listed>,
     pub described: HashMap<BindingId, (Instant, Description)>,
@@ -79,6 +81,23 @@ impl Held {
         self.described.remove(&id);
         self.pulls.remove(&id);
         self.claims.clear();
+    }
+
+    /// Drop what a connection was refused, after it got a new credential. Answers the projects whose
+    /// providers use it.
+    pub fn renewed(&mut self, connection: ConnectionId) -> HashSet<ProjectId> {
+        self.me.remove(&connection);
+        let used: HashMap<BindingId, ProjectId> = self
+            .asked
+            .iter()
+            .filter(|(_, (_, held))| *held == connection)
+            .map(|(id, (project, _))| (*id, *project))
+            .collect();
+        self.denied.retain(|(id, _), _| !used.contains_key(id));
+        self.refused.retain(|id, _| !used.contains_key(id));
+        // A step does not say its provider. One more try costs one call.
+        self.steps_refused.clear();
+        used.into_values().collect()
     }
 
     /// Remember an item as it was shown, in every list that has it too.
@@ -157,5 +176,32 @@ impl Drop for Busy<'_> {
     fn drop(&mut self) {
         self.memory.lock().busy.remove(&self.what);
         self.memory.free.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_renewed_connection_forgets_what_its_old_credential_was_refused() {
+        let (old, other) = (ConnectionId::generate(), ConnectionId::generate());
+        let (mine, theirs) = (BindingId::generate(), BindingId::generate());
+        let (project, second) = (ProjectId::generate(), ProjectId::generate());
+        let mut held = Held::default();
+        for (binding, project, connection) in [(mine, project, old), (theirs, second, other)] {
+            held.asked.insert(binding, (project, connection));
+            held.refused.insert(binding, Refusal::Auth("no".into()));
+            held.denied
+                .insert((binding, Action::Title), (1, "no".into()));
+        }
+        held.steps_refused.insert(TaskId::generate());
+        assert_eq!(held.renewed(old), HashSet::from([project]));
+        assert!(held.steps_refused.is_empty());
+        assert_eq!(held.refused.keys().collect::<Vec<_>>(), [&theirs]);
+        assert_eq!(
+            held.denied.keys().collect::<Vec<_>>(),
+            [&(theirs, Action::Title)]
+        );
     }
 }

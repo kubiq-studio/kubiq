@@ -480,6 +480,23 @@ pub fn unread(error: anyhow::Error) -> anyhow::Error {
     Unread(refusal(&error)).into()
 }
 
+/// A change of more than one call that stopped between them. The item is not what the user saw and
+/// not what they asked for, so it is read again.
+#[derive(Debug)]
+pub struct Halfway(pub Refusal);
+
+impl std::fmt::Display for Halfway {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for Halfway {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
 /// The refusal inside an error, or the error's own words.
 pub fn refusal(error: &anyhow::Error) -> Refusal {
     error
@@ -523,6 +540,7 @@ pub fn fill_facts(item: &mut RemoteItem, me: &Person) {
                 me: *name == me.name || *name == me.id,
             })
             .collect();
+        item.facts.people_read |= !item.facts.people.is_empty();
     }
     if item.facts.steps.is_empty() && !item.checklist.is_empty() {
         item.facts.steps = item

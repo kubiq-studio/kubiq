@@ -20,6 +20,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Result, bail};
 use chrono::Utc;
@@ -34,6 +35,7 @@ use kubiq_host::tasksrc::{
 use kubiq_host::work::{Handle, Work};
 use kubiq_proto::connectors::ProviderId;
 use kubiq_proto::ids::{ConnectionId, ProjectId, TaskId};
+use kubiq_proto::providers::{Person, Refusal};
 use kubiq_proto::tasksrc::{
     Facets, ProviderCaps, RemoteCheckId, RemoteComment, RemoteContainer, RemoteContainerId,
     RemoteDraft, RemoteItem, RemoteItemId, RemoteLane, RemoteLaneId, RemotePatch, Revision,
@@ -56,6 +58,11 @@ struct Board {
     /// When set, every `update` is refused — which is what a provider does when somebody wrote
     /// between the read and the push, whether it honours a precondition or emulates one.
     refuse: bool,
+    /// When set, no `update` gets an answer.
+    silent: bool,
+    /// How many times a pass asked who the account is, and how many updates it sent.
+    asked: AtomicUsize,
+    sent: AtomicUsize,
 }
 
 impl Board {
@@ -66,6 +73,9 @@ impl Board {
             items: Mutex::new(items),
             caps,
             refuse: false,
+            silent: false,
+            asked: AtomicUsize::new(0),
+            sent: AtomicUsize::new(0),
         }
     }
 
@@ -116,6 +126,15 @@ impl TaskProvider for Board {
 
     fn caps(&self) -> ProviderCaps {
         self.caps
+    }
+
+    fn whoami(&self, who: &Identity) -> Result<Person> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        Ok(Person {
+            id: who.account.clone(),
+            name: who.account.clone(),
+            me: true,
+        })
     }
 
     fn config_schema(&self) -> &'static [kubiq_proto::tasksrc::ConfigField] {
@@ -174,6 +193,10 @@ impl TaskProvider for Board {
         patch: &RemotePatch,
         expect: &Revision,
     ) -> Result<RemoteItem> {
+        self.sent.fetch_add(1, Ordering::SeqCst);
+        if self.silent {
+            return Err(Refusal::Unreachable("no answer".into()).into());
+        }
         let mut items = self.items.lock().expect("the board");
         let item = items
             .iter_mut()
@@ -333,12 +356,7 @@ impl Runner<'_> {
     }
 
     fn reconcile(&self) -> Reconcile<'_> {
-        Reconcile {
-            provider: self.provider,
-            who: &self.who,
-            work: self.work,
-            project: self.project,
-        }
+        Reconcile::new(self.provider, &self.who, self.work, self.project)
     }
 }
 
@@ -734,4 +752,88 @@ fn a_pass_over_a_board_nobody_touched_decides_nothing() {
         states.values().all(|state| *state == LinkState::Linked),
         "every row is in step: {states:?}"
     );
+}
+
+/// A binding with settings, so a pass asks for the rights of an item.
+fn with_rights(mut binding: Binding) -> Binding {
+    binding.setup.name = "Shop".into();
+    binding
+}
+
+/// Two tasks changed. The account is asked for once, and a provider that does not answer is not
+/// asked for the second one.
+#[test]
+fn a_pass_asks_once_who_it_is_and_stops_at_the_first_silence() {
+    for silent in [false, true] {
+        let board = Board {
+            silent,
+            ..Board::new(trello_caps())
+        };
+        let work = work();
+        let project = ProjectId::generate();
+        let runner = run(&board, &work, project);
+        let mut file = TasksrcFile::empty();
+        let binding = with_rights(binding());
+        for item in board.items.lock().expect("the board").iter_mut() {
+            item.facts.people.clear();
+        }
+        runner.pass(&binding, &mut file);
+        let changed: Vec<TaskId> = tasks(&work, project)
+            .iter()
+            .map(|task| task.id)
+            .take(2)
+            .collect();
+        assert_eq!(changed.len(), 2);
+        for task in &changed {
+            work.lock()
+                .update(project, *task, Some(format!("New {task}")), None, None);
+        }
+        let ran = runner.pass(&binding, &mut file);
+        assert_eq!(board.asked.load(Ordering::SeqCst), 1);
+        let sent = if silent { 1 } else { 2 };
+        assert_eq!(board.sent.load(Ordering::SeqCst), sent);
+        assert_eq!(ran.stopped.is_some(), silent);
+    }
+}
+
+/// Both sides changed a field of an item of another person. Nothing is sent, and the change at the
+/// remote is still one that nobody settled when the item becomes free.
+#[test]
+fn a_change_that_was_held_back_still_knows_what_the_remote_changed() {
+    let board = Board::new(trello_caps());
+    let work = work();
+    let project = ProjectId::generate();
+    let runner = run(&board, &work, project);
+    let mut file = TasksrcFile::empty();
+    let mut binding = with_rights(binding());
+    binding.authority = Authority::KubiqWins;
+    let (task, item) = imported(&runner, &binding, &mut file);
+    let before = link_of(&file, task).hash.get("title").cloned();
+
+    work.lock()
+        .update(project, task, Some("mine".to_string()), None, None);
+    board.edited_at_the_remote(&item, |card| {
+        card.title = "theirs".to_string();
+        card.facts.people_read = true;
+        card.facts.people = vec![Person {
+            id: "chen".into(),
+            name: "Chen".into(),
+            me: false,
+        }];
+    });
+    let ran = runner.pass(&binding, &mut file);
+    assert!(ran.pushed.is_empty());
+    assert_eq!(board.card(&item).title, "theirs");
+    assert_eq!(link_of(&file, task).hash.get("title").cloned(), before);
+
+    board.edited_at_the_remote(&item, |card| card.facts.people.clear());
+    runner.pass(&binding, &mut file);
+    // The value that the push wrote over is said, because both sides had changed.
+    let record = tasks(&work, project)
+        .into_iter()
+        .find(|held| held.id == task)
+        .expect("still there");
+    assert_eq!(board.card(&item).title, "mine");
+    let mut said = record.comments.iter();
+    assert!(said.any(|one| one.text.contains("theirs")));
 }

@@ -105,6 +105,7 @@ One project's data directory holds the shared half:
         ├── kb.toml                that project's knowledge-base roots, the user's data
         ├── db.toml                that project's database connections — never a password
         ├── data.toml              that project's object-store connections (S3, Azure Blob, SFTP) — never a secret
+        ├── tasksrc.toml           that project's providers, the links of its tasks and its linked branches — never a token
         ├── plans/                 one markdown plan per task that carries a level, and its sidecar
         ├── missions/<task ulid>/  one mission's documents: docs/, guidance included
         ├── wiki/                  knowledge-base pages the user wrote here
@@ -122,6 +123,7 @@ And the derived half, under `local/`:
             ├── data-secrets.toml  that project's sealed object-store secret parts, under the database key
             ├── data-local.toml    the machine's part of an object-store connection: its SSH profile and Kubiq connection ids, its ambient choice
             ├── db-agents.toml     what agents may do with each database connection, this machine's
+            ├── reviews.json       this person's review drafts that are not published
             ├── queries/           the query store: this person's private query files, never committed
             ├── query-connections.toml   the connection each query file last ran on, a cache
             ├── kb/<root ulid>/    a cloned knowledge-base repository, re-fetchable
@@ -169,6 +171,14 @@ object, under the database family's key and with the associated data `kubiq-data
 SSH profiles and Kubiq connections. It also records `ambient = true` when this machine chose the
 ambient credential: a shared `cred = "ambient"` alone reads unbound (`D291`). A temporary download lands in the project's `.kubiq-tmp/`
 folder, which holds a `.gitignore` that ignores everything (`G584`).
+
+`tasksrc.toml` is on the shared side, because a teammate wants the same project providers. Version 1
+holds `bindings` (one for each provider), `links` (a task and its item), `branches` (an item and a
+branch that a person linked) and `[work]` (the way of working and what the steps become). It names a
+connection by its id and holds no token. An unknown key is kept on the next write (`D179`).
+
+`local/reviews.json` holds the review drafts. A draft is one person's text until it is published, so
+it stays on this machine.
 
 `local/db-agents.toml` sits beside it, under the config root whatever the storage mode, for a
 reason of its own: it says which connections an agent may read or write (`access`) and which it
@@ -410,6 +420,9 @@ interface does not depend on the host, so a module in the wrong crate does not c
 | `kubiq-host/src/remote.rs` | The listener that lets a UI on another machine attach: an accept thread, a thread per connection, a token handshake over HTTP, then raw `wire` frames onto an ordinary `Hub::connect()` client | A special case for any message family, TLS, or a second kind of client |
 | `kubiq-host/src/git/` | A project's repository, observed off the coordinator's thread | A write into the repository, including the index stat cache |
 | `kubiq-host/src/repos/` | Listing a remote's repositories, and cloning one into a folder, on a thread of its own per clone | A read of an existing repository — that is `git/` — or a write into one |
+| `kubiq-host/src/repos/lend.rs` | The token of a connection as a git credential, for the connection's own host only (`D305`) | A second rule for where a token goes |
+| `kubiq-host/src/tasksrc/` | The project providers: `mod.rs` (the `TaskProvider` trait, the `Registry`), `forge.rs` (the `Forge` trait), `rights.rs`, `wire.rs` (the HTTP path), `line.rs`, `store.rs` (`tasksrc.toml`), `sync.rs`, `outbound.rs` and `service.rs` (the copies), `github/`, `trello.rs`, and `projects/` (the service: lists, verbs, pull requests, drafts, agent tools) | A provider's name outside its own module, a provider call on the coordinator's thread, or a git call outside `projects/` |
+| `kubiq-proto/src/providers.rs` | The records of the project provider family: requests, events, rights, refusals, items, pull requests and drafts | A text for one provider, or a token |
 | `kubiq-db/src/` | The database engine: `model.rs`/`plan.rs` (the types the wire carries), `conn.rs` with `conn/databricks.rs`, `conn/mongo.rs` and `conn/cosmos.rs`, `doc.rs` (the document model), `value.rs`, `sql.rs`, `edit.rs`, and, behind the `drivers` feature, `driver/` — the five relational engines (Databricks over REST), the `DocConnection` trait (`doc.rs`) and the MongoDB (official sync driver) and Cosmos DB NoSQL (REST) drivers | A GPUI type, a Kubiq crate, or a driver outside `driver/` |
 | `kubiq-md/src/` | The markdown engine: `build.rs` (the block table), `find.rs`, `autolink.rs`; every block carries its source byte range | A GPUI type or a Kubiq crate |
 | `kubiq-code/src/` | The code engine: `lib.rs` — `extract` (definitions with `end_line`, `parent`, `depth`), `enclosing`, `symbol_at`, the grammar table; `project.rs` — `symbols` (with containers), `supertypes`, `classify` (an occurrence as `Definition`, `Reference` or `Text`), which the host's symbol table and references search call; `queries/markdown/tags.scm` (the headings query) | A GPUI type or a Kubiq crate |

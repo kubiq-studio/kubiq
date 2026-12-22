@@ -25,9 +25,10 @@
 //! is also why a project-shaped failure comes back on `TaskSourceState` rather than on
 //! `TaskSourceError`, which is keyed by a query id nobody minted.
 //!
-//! **The sidecar is written under one gate**, shared with the polling worker. Two passes over one
-//! project's `tasksrc.toml` — the five-minute tick and a force button pressed during it — would
-//! otherwise be last-writer-wins over the link table, which is the `G29` shape one directory down.
+//! **The sidecar is written under the gate of its project**, shared with the polling worker. Two
+//! passes over one project's `tasksrc.toml` — the five-minute tick and a force button pressed
+//! during it — would otherwise be last-writer-wins over the link table, which is the `G29` shape
+//! one directory down.
 //!
 //! **Nothing here holds credential material.** Every call resolves a [`Identity`] from a
 //! `ConnectionId` for the length of that call, exactly as [`crate::repos`] does.
@@ -41,7 +42,7 @@ use kubiq_proto::ids::{ConnectionId, ProjectId, TaskId, TaskSrcQueryId};
 use kubiq_proto::messages::Message;
 use kubiq_proto::tasksrc::{Binding, DriftSide, RemoteItemId, SyncScope, SyncState, TaskLink};
 
-use super::line::{Line, Turn};
+use super::line::{Line, Lines, Own, Turn};
 use super::store::{self, TasksrcFile};
 use super::sync::{Pass, Reconcile, identity};
 use super::{Identity, Registry, TaskProvider};
@@ -65,13 +66,9 @@ pub struct TaskSrc {
     connections: Arc<Store>,
     dirs: ProjectDirs,
     work: crate::work::Handle,
-    /// Held across every read-modify-write of a `tasksrc.toml`, by this family and by the polling
-    /// worker both. One gate for every project rather than one per project: a pass is seconds of
-    /// network and milliseconds of file, so the contention is nil and the alternative is a map
-    /// whose entries nobody reaps.
-    gate: Arc<Mutex<()>>,
-    /// The changes of the settings, shared with [`super::projects`].
-    line: Line,
+    /// The gate and the line of each project, shared with the polling worker and with
+    /// [`super::projects`].
+    lines: Lines,
 }
 
 impl TaskSrc {
@@ -81,8 +78,7 @@ impl TaskSrc {
         connections: Arc<Store>,
         dirs: ProjectDirs,
         work: crate::work::Handle,
-        gate: Arc<Mutex<()>>,
-        line: Line,
+        lines: Lines,
     ) -> Self {
         Self {
             registry,
@@ -90,8 +86,7 @@ impl TaskSrc {
             connections,
             dirs,
             work,
-            gate,
-            line,
+            lines,
         }
     }
 
@@ -111,7 +106,7 @@ impl TaskSrc {
     pub fn get(&self, project_id: ProjectId, asker: &Mailbox) {
         let ctx = self.calling_for(project_id);
         let asker = asker.clone();
-        self.line.push(move || ctx.get(&asker));
+        ctx.line.clone().push(move || ctx.get(&asker));
     }
 
     /// Write the binding of the older one-board messages, or unbind it. It is the project's first
@@ -132,14 +127,18 @@ impl TaskSrc {
         everyone: Mailbox,
     ) {
         let ctx = self.calling_for(project_id);
-        self.line.push(move || ctx.set(binding, asker, everyone));
+        ctx.line
+            .clone()
+            .push(move || ctx.set(binding, asker, everyone));
     }
 
     /// Drop one task's link row. The task keeps its content and its history (`R9`).
     pub fn unlink(&self, project_id: ProjectId, task_id: TaskId, everyone: &Mailbox) {
         let ctx = self.calling_for(project_id);
         let everyone = everyone.clone();
-        self.line.push(move || ctx.unlink(task_id, &everyone));
+        ctx.line
+            .clone()
+            .push(move || ctx.unlink(task_id, &everyone));
     }
 
     // ── answered on a thread, because every one is a round trip ──────
@@ -169,7 +168,7 @@ impl TaskSrc {
     /// The bound container's lanes **and** every facet the declared fields draw from, in one ask,
     /// because the provider answers both off one container description.
     pub fn lanes(&self, query_id: TaskSrcQueryId, binding: Binding, asker: Mailbox) {
-        let ctx = self.calling_for(ProjectId::generate());
+        let ctx = self.calling(ProjectId::generate(), Own::default());
         query_thread(query_id, asker, move || {
             let (who, provider) = ctx.provider(&binding)?;
             Ok(Message::RemoteLanes {
@@ -182,7 +181,7 @@ impl TaskSrc {
 
     /// **Run the filter** (`R7`). Read-only, and emphatically not a syntax check.
     pub fn test(&self, query_id: TaskSrcQueryId, binding: Binding, asker: Mailbox) {
-        let ctx = self.calling_for(ProjectId::generate());
+        let ctx = self.calling(ProjectId::generate(), Own::default());
         query_thread(query_id, asker, move || {
             let (who, provider) = ctx.provider(&binding)?;
             let items = provider.query(&who, &binding)?;
@@ -332,15 +331,21 @@ impl TaskSrc {
     // ── the pieces every arm above is built out of ──────────────────
 
     fn calling_for(&self, project: ProjectId) -> Calling {
+        self.calling(project, self.lines.of(&store::path(&self.dirs, project)))
+    }
+
+    /// `own` is the default one for a question that is about no project of the catalogue.
+    fn calling(&self, project: ProjectId, own: Own) -> Calling {
         Calling {
             registry: self.registry.clone(),
             settings: self.settings.clone(),
             connections: self.connections.clone(),
             work: self.work.clone(),
-            gate: self.gate.clone(),
+            gate: own.gate,
             path: store::path(&self.dirs, project),
             project,
-            turn: self.line.turn(),
+            turn: own.line.turn(),
+            line: own.line,
         }
     }
 }
@@ -357,7 +362,9 @@ pub struct Calling {
     gate: Arc<Mutex<()>>,
     path: std::path::PathBuf,
     project: ProjectId,
-    /// The changes of the settings that came before this call.
+    /// The changes of the settings.
+    line: Line,
+    /// The ones that came before this call.
     turn: Turn,
 }
 
@@ -483,12 +490,7 @@ impl Calling {
     }
 
     fn reconcile<'a>(&'a self, provider: &'a dyn TaskProvider, who: &'a Identity) -> Reconcile<'a> {
-        Reconcile {
-            provider,
-            who,
-            work: &self.work,
-            project: self.project,
-        }
+        Reconcile::new(provider, who, &self.work, self.project)
     }
 
     /// What a finished pass tells every window: the task changes, then each link row it rewrote,
@@ -514,7 +516,10 @@ impl Calling {
                 });
             }
         }
-        out.push(state_message(self.project, file, Some(Utc::now())));
+        out.push(match pass.stopped {
+            Some(why) => failed(self.project, file, why.to_string()),
+            None => state_message(self.project, file, Some(Utc::now())),
+        });
         out
     }
 }

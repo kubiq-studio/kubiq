@@ -9,14 +9,15 @@
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use kubiq_proto::ids::DraftEntryId;
+use kubiq_proto::ids::{DraftEntryId, TaskSrcQueryId};
 use kubiq_proto::providers::{
     AgentRight, Anchor, CheckState, DraftAt, DraftBy, DraftEdit, DraftEntry, DraftState, ItemRef,
-    ItemWrite, PullDetail, PullRef, ReviewDraft, Side as DiffSide,
+    ItemWrite, NewPull, PullDetail, PullRef, ReviewDraft, Side as DiffSide,
 };
+use kubiq_proto::workspace::WorkspaceRecord;
 use serde_json::{Value, json};
 
-use super::{Call, Projects, Side, Sinks, drafts, local::plain};
+use super::{Call, Projects, Side, Sinks, drafts, item_name, local::plain};
 use crate::mcp::catalogue::KUBIQ_ITEMS;
 use crate::mcp::{AgentFacts, ServiceReach};
 
@@ -80,6 +81,7 @@ fn answer(call: &Call, tool: &str, arguments: &Value, facts: &AgentFacts) -> Res
         ),
         "comment_on_item" => write(call, &place, ItemWrite::Comment(text(arguments, "text")?)),
         "set_item_state" => write(call, &place, ItemWrite::State(text(arguments, "state")?)),
+        "open_pull_request" => open_pull(call, &place, arguments),
         other => Err(format!("unknown tool {other}")),
     }
 }
@@ -111,6 +113,8 @@ fn gate(right: AgentRight, what: &str) -> Result<(), String> {
 struct Place {
     item: Option<ItemRef>,
     branch: Option<String>,
+    /// The linked workspace. `None` is the main one.
+    workspace: Option<WorkspaceRecord>,
 }
 
 impl Place {
@@ -131,6 +135,7 @@ impl Place {
         Self {
             item,
             branch: here.map_or(local.main_branch.clone(), |held| held.branch.clone()),
+            workspace: here.cloned(),
         }
     }
 
@@ -295,4 +300,44 @@ fn write(call: &Call, place: &Place, write: ItemWrite) -> Result<Value, String> 
         item: Box::new(side.view(&local, &after)),
     });
     Ok(json!({ "done": true }))
+}
+
+/// Open the pull request of this workspace as a draft. A person makes it ready.
+fn open_pull(call: &Call, place: &Place, arguments: &Value) -> Result<Value, String> {
+    // The item of the workspace itself and not of the mission, because another workspace can have
+    // the branch of that one.
+    let workspace = place.workspace.as_ref();
+    let at = workspace
+        .and_then(|held| held.item.as_ref())
+        .ok_or("This workspace has no work item of its own.")?;
+    let side = call.side_of(at.provider).map_err(|why| why.to_string())?;
+    gate(side.binding.setup.agents.pull, "open the pull request")?;
+    let source = place
+        .branch
+        .clone()
+        .ok_or("This workspace has no branch checked out.")?;
+    // Always a name, so the verb can compare it with the source before it pushes.
+    let target = text(arguments, "target")
+        .ok()
+        .or_else(|| workspace.and_then(|held| held.base.clone()))
+        .ok_or("The base branch is not known. Give a 'target' argument.")?;
+    let new = NewPull {
+        source,
+        target: target.trim().to_string(),
+        title: text(arguments, "title")?,
+        body: text(arguments, "body").unwrap_or_default(),
+        draft: true,
+        ..NewPull::default()
+    };
+    let _busy = call.busy(item_name(at));
+    let row = call
+        .open_pull(TaskSrcQueryId::generate(), at, new, None)
+        .map_err(|why| why.to_string())?;
+    Ok(json!({
+        "key": row.key,
+        "url": row.url,
+        "source": row.source,
+        "target": row.target,
+        "draft": row.draft,
+    }))
 }

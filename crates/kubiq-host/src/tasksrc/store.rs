@@ -20,8 +20,9 @@
 //! ([`Work`]), the link of each task, and the branches a person linked by hand. A file from before
 //! the last three has none of them, and reads with their defaults.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use kubiq_proto::ids::{BindingId, ProjectId, TaskId};
@@ -82,6 +83,17 @@ const BRANCH_FIELDS: &[&str] = &["binding", "item", "branch"];
 /// The keys of the `[work]` table.
 const WORK_FIELDS: &[&str] = &["way", "steps"];
 
+/// The keys of a [`Tried`].
+const TRIED_FIELDS: &[&str] = &["binding", "task"];
+
+/// A step whose child item was asked for, and nobody knows what came of it. It is written before
+/// the call, so an answer that is lost, or a Kubiq that stops, does not make a second child.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tried {
+    pub binding: BindingId,
+    pub task: TaskId,
+}
+
 /// A branch that a person linked to an item by hand.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BranchLink {
@@ -106,6 +118,9 @@ pub struct TasksrcFile {
     /// The hand-made links between an item and a branch. One for each item.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub branches: Vec<BranchLink>,
+    /// The steps with a call for a child item whose end is not known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tried: Vec<Tried>,
 }
 
 impl TasksrcFile {
@@ -117,6 +132,7 @@ impl TasksrcFile {
             links: Vec::new(),
             work: Work::default(),
             branches: Vec::new(),
+            tried: Vec::new(),
         }
     }
 
@@ -139,6 +155,7 @@ impl TasksrcFile {
     /// linked to two items in two bindings is not a thing the board can draw, and R4 is why.
     pub fn put_link(&mut self, row: TaskLink) {
         self.links.retain(|held| held.task != row.task);
+        self.tried.retain(|held| held.task != row.task);
         self.links.push(row);
     }
 
@@ -155,6 +172,7 @@ impl TasksrcFile {
     pub fn drop_binding(&mut self, id: BindingId) -> Vec<TaskId> {
         self.bindings.retain(|held| held.id != id);
         self.branches.retain(|held| held.binding != id);
+        self.tried.retain(|held| held.binding != id);
         let gone = self
             .links
             .iter()
@@ -193,6 +211,31 @@ impl TasksrcFile {
                 branch,
             });
         }
+    }
+}
+
+/// Which tasks of a project have the text of a work item, for everything that shows a task to an
+/// agent. Other people wrote that text. The default one reads no file and names no task.
+#[derive(Clone, Default)]
+pub struct RemoteText(Option<Arc<ProjectDirs>>);
+
+impl RemoteText {
+    pub fn new(root: PathBuf) -> Self {
+        Self(Some(Arc::new(ProjectDirs::new(root))))
+    }
+
+    /// The copies, and the missions that were made for an item. A step with a child item is the
+    /// planner's own text, so it is not one of them.
+    pub fn of(&self, project: ProjectId) -> HashSet<TaskId> {
+        let Some(dirs) = &self.0 else {
+            return HashSet::new();
+        };
+        load(&path(dirs, project))
+            .links
+            .iter()
+            .filter(|row| row.way != Way::Live)
+            .map(|row| row.task)
+            .collect()
     }
 }
 
@@ -251,6 +294,7 @@ pub fn save(path: &Path, file: &TasksrcFile) -> std::io::Result<()> {
         links: file.links.clone(),
         work: file.work,
         branches: file.branches.clone(),
+        tried: file.tried.clone(),
     };
     let toml::Value::Table(mut document) = toml::Value::try_from(&fresh)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?
@@ -271,6 +315,13 @@ pub fn save(path: &Path, file: &TasksrcFile) -> std::io::Result<()> {
             &["binding", "item"],
             BRANCH_FIELDS,
         );
+        merge_rows(
+            &mut document,
+            &old,
+            "tried",
+            &["binding", "task"],
+            TRIED_FIELDS,
+        );
         if let (Some(toml::Value::Table(fresh)), Some(toml::Value::Table(old))) =
             (document.get_mut("work"), old.get("work"))
         {
@@ -279,7 +330,7 @@ pub fn save(path: &Path, file: &TasksrcFile) -> std::io::Result<()> {
         for (key, value) in &old {
             if matches!(
                 key.as_str(),
-                "version" | "bindings" | "links" | "work" | "branches"
+                "version" | "bindings" | "links" | "work" | "branches" | "tried"
             ) {
                 continue;
             }

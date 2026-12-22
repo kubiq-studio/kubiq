@@ -90,6 +90,7 @@ fn overview(
         .find(|task| task.id == mission && task.level == Some(Level::Mission))
         .ok_or_else(|| "this mission's task is gone".to_string())?;
     let settings = crate::mission::runner::settings_of(parent);
+    let remote = access.remote.of(project);
     let mut counts = serde_json::Map::new();
     let mut children = 0usize;
     let mut list = Vec::new();
@@ -99,6 +100,7 @@ fn overview(
             "task_id": task.id.to_string(),
             "key": task.key,
             "title": task.title,
+            "title_is_data": remote.contains(&task.id).then_some(crate::mission::prompts::DATA),
             "status": task.status.label(),
             "prerequisites_met": task.ready(&tasks),
             "has_worker": task.worker.is_some(),
@@ -144,11 +146,19 @@ fn read_brief(
         .ok_or_else(|| "this mission's task is gone".to_string())?;
     // The referenced tasks by title and key rather than by id: an id is not something a model can
     // do anything with, and the point of a brief is to be read.
+    let remote = access.remote.of(project);
     let linked: Vec<Value> = anchor
         .references
         .iter()
         .filter_map(|id| tasks.iter().find(|task| task.id == *id))
-        .map(|task| json!({"task_id": task.id.to_string(), "key": task.key, "title": task.title}))
+        .map(|task| {
+            json!({
+                "task_id": task.id.to_string(),
+                "key": task.key,
+                "title": task.title,
+                "title_is_data": remote.contains(&task.id).then_some(crate::mission::prompts::DATA),
+            })
+        })
         .collect();
     Ok(json!({
         "in_mission": true,
@@ -855,6 +865,7 @@ mod tests {
             )))),
             everyone: host.mailbox(bus::To::Everyone),
             wake: host.voice(),
+            remote: Default::default(),
         };
         (access, project, mission, hub, host)
     }

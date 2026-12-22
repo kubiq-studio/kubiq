@@ -41,6 +41,7 @@
 //! overwriting. A [`Direction::Pull`] binding still decides every field and still records the
 //! divergence; it simply sends nothing (`R13`).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -53,8 +54,10 @@ use kubiq_proto::messages::{Message, TaskField};
 use kubiq_proto::tasksrc::{DriftSide, FieldDrift, RemoteItem, RemoteItemId};
 use kubiq_proto::work::{CommentAuthor, Label, Status, TaskRecord};
 
+use super::line::Lines;
 use super::outbound::{self, Decision};
 use super::rights;
+use super::service::hold;
 use super::store::{self, TasksrcFile};
 use super::{Binding, Direction, Identity, LinkState, Registry, SyncState, TaskLink, TaskProvider};
 use crate::connectors::store::Store;
@@ -63,7 +66,7 @@ use crate::settings::Settings;
 use crate::store::project_dir::ProjectDirs;
 use crate::work::Work;
 use kubiq_proto::ids::BindingId;
-use kubiq_proto::providers::{Action, Refusal, Right, Setup, Way};
+use kubiq_proto::providers::{Action, Person, Refusal, Right, Setup, Way};
 
 // ── the per-field hash keys ──────────────────────────────────────────
 
@@ -162,6 +165,8 @@ pub struct Pass {
     /// What every window should be told: the same `TaskCreated` / `TaskChanged` a click produces.
     /// Posted by the caller, after the lock is gone.
     pub messages: Vec<Message>,
+    /// The provider stopped answering, and the items after that one were left for the next pass.
+    pub stopped: Option<Refusal>,
 }
 
 impl Pass {
@@ -206,9 +211,54 @@ pub struct Reconcile<'a> {
     pub who: &'a Identity,
     pub work: &'a crate::work::Handle,
     pub project: ProjectId,
+    /// Who the connection signs in as, asked once a pass. `None` inside is a provider that did not
+    /// say.
+    me: OnceCell<Option<Person>>,
+    /// The first refusal that says that the provider does not answer now.
+    stopped: OnceCell<Refusal>,
 }
 
-impl Reconcile<'_> {
+impl<'a> Reconcile<'a> {
+    pub fn new(
+        provider: &'a dyn TaskProvider,
+        who: &'a Identity,
+        work: &'a crate::work::Handle,
+        project: ProjectId,
+    ) -> Self {
+        Self {
+            provider,
+            who,
+            work,
+            project,
+            me: OnceCell::new(),
+            stopped: OnceCell::new(),
+        }
+    }
+
+    /// Note a refusal that every other item would get too, after the same wait.
+    fn note_silence(&self, error: &anyhow::Error) {
+        let why = super::refusal(error);
+        if matches!(why, Refusal::Unreachable(_) | Refusal::Slow { .. }) {
+            let _ = self.stopped.set(why);
+        }
+    }
+
+    fn me(&self) -> Option<&Person> {
+        self.me
+            .get_or_init(|| {
+                self.provider
+                    .whoami(self.who)
+                    .inspect_err(|error| {
+                        tracing::warn!(
+                            "a pass does not know its account, so it pushes nothing: {error:#}"
+                        );
+                        self.note_silence(error);
+                    })
+                    .ok()
+            })
+            .as_ref()
+    }
+
     /// Fetch under the filter, then reconcile what came back against the link table.
     ///
     /// The provider call happens first and with no lock held (`R2`).
@@ -299,13 +349,10 @@ impl Reconcile<'_> {
             return Vec::new();
         }
         let mut item = item.clone();
-        match self.provider.whoami(self.who) {
-            Ok(me) => rights::mark_me(&mut item, &me),
-            Err(error) => {
-                tracing::warn!("a pass does not know its account, so it pushes nothing: {error:#}");
-                return fields.to_vec();
-            }
-        }
+        let Some(me) = self.me() else {
+            return fields.to_vec();
+        };
+        rights::mark_me(&mut item, me);
         let rights = rights::of_item(
             binding,
             &self.provider.traits(),
@@ -373,6 +420,9 @@ impl Reconcile<'_> {
             .collect();
 
         for item in items {
+            if self.stopped.get().is_some() {
+                break;
+            }
             if missions.contains(item.id.as_str()) && !linked.contains_key(item.id.as_str()) {
                 continue;
             }
@@ -420,6 +470,7 @@ impl Reconcile<'_> {
             pass.unlinked.push(row.task);
         }
 
+        pass.stopped = self.stopped.get().cloned();
         pass
     }
 
@@ -650,6 +701,7 @@ impl Reconcile<'_> {
                     // Never retried by overwriting. Nothing was written on either side, the task
                     // keeps every byte it had, and a human decides.
                     tracing::warn!("a task-source push was refused: {error:#}");
+                    self.note_silence(&error);
                     conflicted = true;
                     item.clone()
                 }
@@ -852,6 +904,12 @@ impl Reconcile<'_> {
                 Some(old) => row.local.insert(field.to_string(), old.clone()),
                 None => row.local.remove(*field),
             };
+            // The same for the other side. A change there that nobody settled would else read as
+            // seen, and the next push that is allowed would write over it.
+            match stored_remote.get(*field) {
+                Some(old) => row.hash.insert(field.to_string(), old.clone()),
+                None => row.hash.remove(*field),
+            };
         }
         let drifted = !drift.is_empty();
         row.drift = drift;
@@ -995,10 +1053,10 @@ pub struct Job {
     pub registry: Arc<Registry>,
     pub settings: Arc<Settings>,
     pub connections: Arc<Store>,
-    /// Held across every read-modify-write of a `tasksrc.toml`, and **shared with
-    /// [`super::service::TaskSrc`]**: the poll and a force button pressed during it are two passes
-    /// over one file, and without one gate the second overwrites the first's link table.
-    pub gate: Arc<Mutex<()>>,
+    /// The gate of each `tasksrc.toml`, **shared with [`super::service::TaskSrc`]**: the poll and a
+    /// force button pressed during it are two passes over one file, and without one gate the second
+    /// overwrites the first's link table.
+    pub lines: Lines,
 }
 
 /// Which projects the worker walks. The coordinator owns the catalogue and this is the one fact it
@@ -1114,12 +1172,7 @@ fn pass(job: &Job, project: ProjectId, binding: Binding) {
         }
     };
 
-    let run = Reconcile {
-        provider,
-        who: &who,
-        work: &job.work,
-        project,
-    };
+    let run = Reconcile::new(provider, &who, &job.work, project);
     // The round trip happens with the gate **not** held — it is the whole of a pass's latency,
     // and the gate orders file writes rather than network calls. The file is then re-read under
     // the gate, because a force button pressed during the fetch has written to it since.
@@ -1137,10 +1190,8 @@ fn pass(job: &Job, project: ProjectId, binding: Binding) {
             return;
         }
     };
-    let held = job
-        .gate
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let gate = job.lines.of(&path).gate;
+    let held = hold(&gate);
     file = store::load(&path);
     // The settings can change during the fetch. A provider that was removed or paused since gets
     // nothing.
@@ -1165,10 +1216,13 @@ fn pass(job: &Job, project: ProjectId, binding: Binding) {
     }
     job.everyone.send(Message::TaskSourceState {
         project_id: project,
-        state: SyncState::Idle,
+        state: match pass.stopped {
+            Some(_) => SyncState::Failed,
+            None => SyncState::Idle,
+        },
         last_sync: Some(Utc::now()),
         drifted: drifted(&file),
-        error: None,
+        error: pass.stopped.map(|why| why.to_string()),
     });
 }
 

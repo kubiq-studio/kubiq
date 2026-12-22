@@ -54,13 +54,21 @@ fn changes(action: Action) -> bool {
 pub fn mark_me(item: &mut RemoteItem, me: &Person) {
     let facts = &mut item.facts;
     for person in facts.people.iter_mut().chain(&mut facts.author) {
-        person.me |= !me.id.is_empty() && person.id == me.id;
+        person.me |= !me.id.is_empty() && person.id.eq_ignore_ascii_case(&me.id);
     }
 }
 
-/// `Chen's item`, when the item belongs to somebody and not to the user.
+/// Whether nobody read who the item is assigned to. It can be anybody's.
+fn unknown(item: &RemoteItem) -> bool {
+    item.facts.people.is_empty() && !item.facts.people_read
+}
+
+/// `Chen's item`, when the item belongs to somebody and not to the user, or when nobody knows.
 pub fn others(item: &RemoteItem) -> Option<String> {
     let people = &item.facts.people;
+    if unknown(item) {
+        return Some("It is not known who has this item".into());
+    }
     if people.iter().any(|person| person.me) {
         return None;
     }
@@ -91,7 +99,11 @@ pub fn of_item(
             Right::Denied("The conversation is locked.".into())
         } else {
             match (&whose, binding.setup.others) {
-                (Some(whose), Others::Ask) if changes(action) => Right::Ask(whose.clone()),
+                (Some(whose), setting)
+                    if changes(action) && (setting == Others::Ask || unknown(item)) =>
+                {
+                    Right::Ask(whose.clone())
+                }
                 (Some(whose), Others::Never) if changes(action) => Right::Denied(format!(
                     "{whose}. The settings of this project provider do not let you change it."
                 )),

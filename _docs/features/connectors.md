@@ -3,11 +3,11 @@ id: feat-connectors
 title: Connectors
 kind: feature
 status: draft
-summary: Named authenticated identities at GitHub, GitLab, Gitea, Azure DevOps, Atlassian, Google Workspace and Microsoft Entra ID — cloud or self-hosted, several per provider — created by completing a flow, with the token in the OS keychain and an untrusted certificate resolved by pinning one confirmed fingerprint to the instance.
+summary: Named authenticated identities at GitHub, GitLab, Gitea, Azure DevOps, Atlassian, Google Workspace, Microsoft Entra ID and Trello — cloud or self-hosted, several per provider — created by completing a flow, with the token in the OS keychain and an untrusted certificate resolved by pinning one confirmed fingerprint to the instance.
 read_when: you are changing how Kubiq authenticates against an external service, where those tokens live, or how a browser-based login reaches the application
 updated: 2026-12-22
-verified: 2026-12-16
-code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/refresh.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
+verified: 2026-12-22
+code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/refresh.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-host/src/repos/lend.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
 depends_on: [tech-transport, tech-agent-manager, feat-workbench]
 review_cycle: quarterly
 ---
@@ -24,7 +24,9 @@ It is deliberately only that piece. A connection is an identity, not a binding: 
 project, a repository or a board, and nothing here fetches one. Cloning a project is the consumer
 that reads one — it takes a connection id, lists that identity's repositories and clones the chosen
 one — and it belongs to [`workbench.md`](./workbench.md) rather than to this document. GitHub,
-GitLab and Gitea answer it; the other three providers have no repository listing behind them.
+GitLab and Gitea answer it; the other providers have no repository listing behind them. The second
+consumer is a project provider, which reads and writes work items and pull requests. It belongs to
+[`workbench-tasks.md`](./workbench-tasks.md).
 The deliverable is a valid token and
 the identity it belongs to.
 
@@ -65,13 +67,33 @@ Kubiq stores no token for it. Every use asks the Entra connection again, so a ta
 repository listing and a clone work unchanged. The connection's status is the Entra connection's
 status. The legacy browser flow and the token flow stay on offer beside it.
 
-**A pasted Azure DevOps token needs the URL of the organization**, such as
+**An Azure DevOps connection needs the URL of the organization**, such as
 `https://dev.azure.com/contoso`, or of a server collection. Azure DevOps has no address that serves
-every organization, so the token flow with an empty instance fails with `BadInstance` before it asks
-for the token. The host sends the token as basic auth with an empty user, and asks
-`<instance>/_apis/connectionData` who it belongs to. Azure DevOps answers 401 to a personal access
-token sent as a bearer. The browser flow and the Entra flow name no organization, so task sync cannot
-use their connections (`G633`).
+every organization, so each of its three flows fails with `BadInstance` when the instance is no URL.
+The host asks `<instance>/_apis/connectionData` who the token belongs to. It sends a pasted token as
+basic auth with an empty user, because Azure DevOps answers 401 to such a token as a bearer. It sends
+a token of the browser flow or of the Entra flow as a bearer. A connection without an organization,
+from an earlier version, still signs in through the profile service, and reaches no work item.
+
+**The browser flow of Azure DevOps is on offer and blocked.** Microsoft registers no new application for
+it. `ProviderId::blocked` answers the reason, and the interface shows it.
+
+**The contract says what each provider asks for.** `ProviderId::uses` names what Kubiq does with the
+connection. `address` gives the label and the example of the address field, and Google Workspace and
+Trello have none. `asks_where` is true for GitHub and GitLab, which exist in the cloud and on a
+server. `ways_in` lists the flows for an address. `token_words` says what a token needs, and
+`token_page` gives the page that makes one. The interface holds no text of its own for one provider.
+
+**`CheckReach` tries what a connection can reach.** A check of the status says only that a token has
+not expired. `CheckReach` makes one read for each kind of thing that Kubiq uses, such as issues or
+pull requests, and gives one line for each. A provider with no project provider behind it answers
+the sign-in line only.
+
+**A token goes to its own host only** (`D305`). A clone gives the token of a connection to a URL with
+the same scheme, host and port as the connection's instance, or with the cloud host of its provider.
+A clone from a connection at another host is refused with a message. A pasted https URL is cloned
+with no connection, and an ssh URL uses the user's own keys. A clone that uses a token follows no
+redirect.
 
 **Deleting an Entra connection leaves its Azure DevOps connections in place, signed out.** The
 Disconnect question counts the Azure DevOps connections that sign in through it. Such a connection
@@ -82,16 +104,14 @@ answers none.
 provider: two GitHub connections differ only by id, and every consumer takes a connection id rather
 than a provider name. One is the degenerate case, not the design.
 
-**Seven providers in the picker, eight in the enum.** GitHub, GitLab, Gitea, Azure DevOps, Atlassian,
-Google Workspace and Microsoft Entra ID are what the connections screen offers, and a user cannot add to them. Forgejo
+**Eight providers, and the picker offers all of them.** GitHub, GitLab, Gitea, Azure DevOps, Atlassian,
+Google Workspace, Microsoft Entra ID and Trello are what the connections screen offers, and a user cannot add to them. Forgejo
 connects as `gitea` against its own instance, because it is a fork with the same API surface and the
 same base path.
 
-**Trello is the eighth, and the picker never offers it.** A Trello identity authenticates a board a
-project's tasks are bound to, so it is obtained in the task-source setup surface rather than here —
-`ProviderId::all()` answers the seven the picker draws, `ProviderId::every()` answers what a table
-keyed by provider must cover, and `pickable()` is the question between them. Two things about it are
-unlike every other row (`D183`): the flow is `Token` only, because Trello's token comes off an
+**A Trello identity is a key and a token.** `ProviderId::all()` answers what the picker draws,
+`ProviderId::every()` answers what a table keyed by provider must cover, and the two lists hold the
+same rows. Two things about Trello are unlike every other row (`D183`): the flow is `Token` only, because Trello's token comes off an
 authorize page the user copies from rather than a callback; and the secret is a **pair**, an API key
 and a token, stored joined by a colon in the same single secret slot every other connection uses and
 split by the Trello client at read time. The `Authorization` header it renders is
@@ -279,6 +299,17 @@ one place the interface asks the user to take a risk, so it states what failed, 
 check against, names the instance the answer applies to, and its confirming action is named for what
 it does.
 
+`flow.rs`'s `needs_organization` is the refusal of an Azure DevOps flow with no URL, and
+`flow::reach` is the sign-in line of `CheckReach`. The coordinator asks the project providers first
+(`tasksrc::projects::Projects::reach`), and asks `Connectors::reach` when no provider signs in with
+that kind of connection. Each answers on a thread of its own. `providers::own_server` is the
+instance only when it is the user's own server, so a cloud organization URL does not move the
+sign-in endpoints.
+
+`crates/kubiq-host/src/repos/lend.rs` holds the rule for a clone. `is_own_host` compares the two
+addresses, and refuses an address with a control character, a backslash or two `@`. `Lent` gives the
+token to `git2` once, and checks the URL again in the callback.
+
 ## Failure
 
 - **Browser will not open.** The stage carries the URL and the interface offers it as a link. The
@@ -301,6 +332,10 @@ it does.
 - **The instance URL is wrong, or is not the product it claims.** The one validation call fails
   before anything is stored, so a Gitea URL typed into a GitLab connection fails here rather than at
   first use.
+- **An Azure DevOps connection is made with no organization URL.** The flow fails before it asks for
+  anything, with a line that asks for the URL.
+- **A repository of a connection is at another host than the connection.** The clone is refused, and
+  the token is not sent.
 - **An untrusted certificate.** The flow stops and waits. Cancelling leaves nothing; trusting pins
   that certificate to the instance and resumes.
 - **A pinned certificate is replaced.** Validation fails again and the dialog is raised again with
@@ -330,7 +365,6 @@ it does.
 
 ## Next steps
 
-- Give the three providers with no repository listing — Azure DevOps, Atlassian and Google
-  Workspace — something a connection to them is worth holding for. Cloning is the first consumer of
-  a connection id, and it reaches only GitHub, GitLab and Gitea.
-- A second consumer beyond cloning: a task source, or a document picker.
+- Give Atlassian and Google Workspace something a connection to them is worth holding for. No
+  consumer reads one.
+- List the repositories of an Azure DevOps connection in the clone dialog.

@@ -1,10 +1,10 @@
 //! The project providers of a project: the host's half of
 //! [`Message::Providers`](kubiq_proto::messages::Message::Providers).
 //!
-//! The settings are read and changed on the [`Line`], in the order of the user, because a pass can
-//! hold the file while a provider answers. Everything that can reach a network runs on a thread of
-//! its own, and a list has one thread for each container, so a
-//! slow provider holds nobody else.
+//! The settings are read and changed on the [`Line`](super::line::Line) of the project, in the
+//! order of the user, because a pass can hold the file while a provider answers. Everything that
+//! can reach a network runs on a thread of its own, and a list has one thread for each container,
+//! so a slow provider holds nobody else.
 //!
 //! | Module | Holds |
 //! |---|---|
@@ -49,7 +49,7 @@ use kubiq_proto::providers::{
 };
 use kubiq_proto::tasksrc::Binding;
 
-use super::line::{Line, Turn};
+use super::line::{Lines, Own, Turn};
 use super::service::hold;
 use super::store::{self, TasksrcFile};
 use super::{Identity, ItemPage, Registry, TaskProvider, refusal, rights};
@@ -68,12 +68,9 @@ pub struct Shared {
     pub connections: Arc<Store>,
     pub dirs: ProjectDirs,
     pub work: crate::work::Handle,
-    /// Held across every read-modify-write of a `tasksrc.toml`, with the sync worker and the older
-    /// family. A pass holds it while it pushes, so nothing on the coordinator's thread takes it.
-    pub gate: Arc<Mutex<()>>,
-    /// The changes of the settings, in the order of the user.
-    line: Line,
-    /// The same as `gate`, for the review drafts.
+    /// The gate and the line of each project, with the sync worker and the older family.
+    lines: Lines,
+    /// Held across every read-modify-write of the review drafts.
     reviews: Mutex<()>,
     memory: Memory,
     asks: flume::Sender<asks::Ask>,
@@ -101,8 +98,7 @@ impl Projects {
         connections: Arc<Store>,
         dirs: ProjectDirs,
         work: crate::work::Handle,
-        gate: Arc<Mutex<()>>,
-        line: Line,
+        lines: Lines,
         asks: flume::Sender<asks::Ask>,
         workspaces: flume::Sender<WorkspaceAsk>,
         wake: Voice,
@@ -113,8 +109,7 @@ impl Projects {
             connections,
             dirs,
             work,
-            gate,
-            line,
+            lines,
             reviews: Mutex::default(),
             memory: Memory::default(),
             asks,
@@ -125,10 +120,13 @@ impl Projects {
 
     pub fn call(&self, project: ProjectId, sinks: Sinks) -> Call {
         let data = self.0.dirs.data(project);
+        let path = data.tasksrc();
+        let own = self.0.lines.of(&path);
         Call {
-            path: data.tasksrc(),
+            path,
             reviews: data.local().join(drafts::REVIEWS_FILE),
-            turn: self.0.line.turn(),
+            turn: own.line.turn(),
+            own,
             shared: self.0.clone(),
             project,
             sinks,
@@ -140,17 +138,18 @@ impl Projects {
     pub fn handle(&self, project: ProjectId, request: ProvidersRequest, sinks: Sinks) {
         use ProvidersRequest as Ask;
         let call = self.call(project, sinks);
+        let line = call.own.line.clone();
         match request {
             // On the line too, so it never answers with what a change before it replaces.
-            Ask::Get => self.0.line.push(move || {
+            Ask::Get => line.push(move || {
                 call.tell(call.config());
                 for row in &call.file().links {
                     call.sinks.asker.send(call.link_message(row.clone()));
                 }
             }),
-            Ask::Save { provider } => self.0.line.push(move || call.save(*provider)),
-            Ask::Remove { provider } => self.0.line.push(move || call.remove(provider)),
-            Ask::SetWork { work } => self.0.line.push(move || {
+            Ask::Save { provider } => line.push(move || call.save(*provider)),
+            Ask::Remove { provider } => line.push(move || call.remove(provider)),
+            Ask::SetWork { work } => line.push(move || {
                 if call.edit(|file| file.work = work).is_some() {
                     call.tell_all(call.config());
                 }
@@ -265,7 +264,7 @@ impl Projects {
                 new,
                 state,
             } => call.verb(ask, item, move |call, item| {
-                call.open_pull(ask, &item, *new, state)
+                call.open_pull(ask, &item, *new, state).map(drop)
             }),
             Ask::CopyDiff { ask, task } => {
                 call.asked(ask, None, move |call| call.copy_diff(ask, task))
@@ -314,6 +313,24 @@ impl Projects {
                     call.publish_draft(ask, &pull, &head)
                 })
             }
+        }
+    }
+
+    /// A connection has a new credential. What its old one was refused says nothing now, in any
+    /// project.
+    pub fn renewed(&self, connection: ConnectionId, everyone: &Mailbox) {
+        let projects = self.0.memory.lock().renewed(connection);
+        for project in projects {
+            let call = self.call(
+                project,
+                Sinks {
+                    client: kubiq_proto::bus::HOST_VOICE,
+                    asker: everyone.clone(),
+                    everyone: everyone.clone(),
+                },
+            );
+            let line = call.own.line.clone();
+            line.push(move || call.tell_all(call.config()));
         }
     }
 
@@ -374,6 +391,7 @@ pub struct Call {
     path: PathBuf,
     reviews: PathBuf,
     sinks: Sinks,
+    own: Own,
     /// The changes of the settings that came before this question.
     turn: Turn,
     /// The project's own folder, asked of the coordinator once.
@@ -463,7 +481,7 @@ impl Call {
     /// Change the file under the gate. `None` is a file that could not be written, which every
     /// window is told.
     fn edit<T>(&self, change: impl FnOnce(&mut TasksrcFile) -> T) -> Option<T> {
-        let _held = hold(&self.shared.gate);
+        let _held = hold(&self.own.gate);
         let mut file = store::load(&self.path);
         let before = file.clone();
         let out = change(&mut file);
@@ -915,6 +933,14 @@ fn groups<'a>(bindings: impl Iterator<Item = &'a Binding>) -> Vec<Vec<Binding>> 
     out
 }
 
+/// Whether two refusals say the same to a person. The seconds to wait go down with each answer.
+fn same_refusal(one: &Refusal, other: &Refusal) -> bool {
+    match (one, other) {
+        (Refusal::Slow { note, .. }, Refusal::Slow { note: also, .. }) => note == also,
+        _ => one == other,
+    }
+}
+
 impl Side<'_> {
     /// Ask the provider something, and learn from the answer.
     ///
@@ -930,13 +956,16 @@ impl Side<'_> {
         let id = self.binding.id;
         let changed = {
             let mut memory = self.call.shared.memory.lock();
+            let used = (self.call.project, self.binding.connection);
+            memory.asked.insert(id, used);
             match &answer {
                 Ok(_) => memory.refused.remove(&id).is_some(),
                 Err(why @ (Refusal::Auth(_) | Refusal::Unreachable(_) | Refusal::Slow { .. })) => {
                     if matches!(why, Refusal::Auth(_)) {
                         memory.me.remove(&self.binding.connection);
                     }
-                    memory.refused.insert(id, why.clone()).as_ref() != Some(why)
+                    let before = memory.refused.insert(id, why.clone());
+                    !before.is_some_and(|before| same_refusal(&before, why))
                 }
                 Err(Refusal::Denied(note)) => {
                     if let Some(action) = action {

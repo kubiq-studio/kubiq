@@ -442,10 +442,18 @@ impl Call {
             // are for the item as it is then.
             if activity.way == Some(Way::LocalSteps) {
                 self.steps(task);
-                self.archive_steps(task, &mut notes);
                 if let Ok(now) = side.open(&at.item) {
                     item = now;
                 }
+                // The archive takes the links away, and with them who the children are.
+                let open = self.open_children(task, &item);
+                if !open.is_empty() {
+                    notes.push(Note::failed(format!(
+                        "These child items stay open: {}.",
+                        open.join(", ")
+                    )));
+                }
+                self.archive_steps(task, &mut notes);
             }
         }
         if plan.remove_workspace {
@@ -495,7 +503,10 @@ impl Call {
             })
             .collect();
         if !gone.is_empty() {
-            self.edit(|file| file.links.retain(|row| !gone.contains(&row.task)));
+            self.edit(|file| {
+                file.links.retain(|row| !gone.contains(&row.task));
+                file.tried.retain(|held| !gone.contains(&held.task));
+            });
             notes.push(Note::ok(format!("Archived {} steps.", gone.len())));
         }
     }
@@ -668,14 +679,15 @@ impl Call {
         }))
     }
 
-    /// Push the branch of an item and open its pull request. An open one is used again.
+    /// Push the branch of an item and open its pull request. An open one is used again. The answer
+    /// is its row.
     pub fn open_pull(
         &self,
         ask: TaskSrcQueryId,
         at: &ItemRef,
         mut new: NewPull,
         state: Option<String>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<PullRow, Refusal> {
         let side = self.side_of(at.provider)?;
         let (mut item, confirmed) = side.open_to_write(&at.item)?;
         let local = self.local(&[at.provider]);
@@ -735,7 +747,7 @@ impl Call {
         if let Some(held) = self.shared.memory.lock().pulls.get_mut(&forge.binding.id) {
             held.rows
                 .retain(|one| (&one.repo, one.number) != (&row.repo, row.number));
-            held.rows.insert(0, row);
+            held.rows.insert(0, row.clone());
         }
         let writes = state
             .filter(|state| *state != item.lane.as_str())
@@ -745,7 +757,7 @@ impl Call {
         self.write_all(&side, &mut item, writes, confirmed, &mut notes);
         self.changed(ask, &side, &self.local(&[forge.binding.id]), &item);
         self.done(ask, notes, activity.workspace, activity.task, Some(pull));
-        Ok(())
+        Ok(row)
     }
 }
 

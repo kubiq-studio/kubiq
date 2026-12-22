@@ -307,6 +307,10 @@ pub struct Facts {
     /// Everybody the item is assigned to, with the ids a write needs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<Person>,
+    /// The provider read who the item is assigned to. Without it an empty [`Self::people`] does
+    /// not mean that the item is nobody's.
+    #[serde(default)]
+    pub people_read: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<Person>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
