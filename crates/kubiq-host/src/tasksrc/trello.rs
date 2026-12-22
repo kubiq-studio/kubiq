@@ -364,6 +364,7 @@ pub fn parse_card(card: &Value) -> Option<RemoteItem> {
         comments: Vec::new(),
         revision: Revision::new(revision),
         updated_at: when(card, "dateLastActivity"),
+        facts: Default::default(),
     })
 }
 

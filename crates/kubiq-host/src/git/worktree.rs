@@ -594,6 +594,7 @@ pub fn create(ctx: &Context, spec: &NewWorkspace) -> Result<WorkspaceRecord, Wor
         base,
         origin: WorkspaceOrigin::Created,
         binding: spec.binding,
+        item: None,
     })
 }
 
@@ -630,6 +631,7 @@ pub fn provision(ctx: &Context, spec: &NewWorkspace) -> Result<WorkspaceRecord, 
             &NewWorkspace {
                 branch,
                 binding: spec.binding,
+                item: None,
             },
         );
     }
@@ -638,6 +640,7 @@ pub fn provision(ctx: &Context, spec: &NewWorkspace) -> Result<WorkspaceRecord, 
         &NewWorkspace {
             branch: BranchSpec::Existing { name },
             binding: spec.binding,
+            item: None,
         },
     )?;
     if let Some(base) = base.clone().filter(|base| !base.trim().is_empty()) {
@@ -687,6 +690,7 @@ pub fn adopt(ctx: &Context, path: &str) -> Result<WorkspaceRecord, WorkspaceRefu
         base: head_branch_in(repo.commondir()),
         origin: WorkspaceOrigin::Adopted,
         binding: None,
+        item: None,
     })
 }
 
@@ -864,6 +868,7 @@ mod tests {
                 base: None,
             },
             binding: None,
+            item: None,
         }
     }
 
@@ -910,6 +915,7 @@ mod tests {
                     name: "main".to_string(),
                 },
                 binding: None,
+                item: None,
             },
         )
         .unwrap_err();
@@ -943,6 +949,7 @@ mod tests {
                 base: Some("base".to_string()),
             },
             binding: None,
+            item: None,
         };
         let record = provision(&ctx(&main), &spec).unwrap();
         assert_eq!(record.branch.as_deref(), Some("kubiq/m"));
@@ -974,6 +981,7 @@ mod tests {
                     at: "main".to_string(),
                 },
                 binding: None,
+                item: None,
             },
         )
         .unwrap();

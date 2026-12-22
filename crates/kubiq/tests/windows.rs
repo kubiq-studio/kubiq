@@ -259,6 +259,7 @@ fn a_window_showing_a_linked_workspace_still_reports_its_project_open_here() {
         base: Some("main".into()),
         origin: WorkspaceOrigin::Created,
         binding: None,
+        item: None,
     }];
     registry.replace_all(vec![project]);
     registry.register(id(1), 'A', Some(p[0]));

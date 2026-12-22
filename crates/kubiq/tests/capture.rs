@@ -1259,6 +1259,7 @@ fn seed_task_workspaces(fx: &mut Fx, ws: ProjectId) -> TaskWorkspaces {
             base: Some("main".to_string()),
             origin: WorkspaceOrigin::Created,
             binding: Some(WorkspaceBinding::Task(ids.review)),
+            item: None,
         },
         WorkspaceRecord {
             id: mission_ws,
@@ -1268,6 +1269,7 @@ fn seed_task_workspaces(fx: &mut Fx, ws: ProjectId) -> TaskWorkspaces {
             base: Some("main".to_string()),
             origin: WorkspaceOrigin::Created,
             binding: Some(WorkspaceBinding::Mission(ids.mission)),
+            item: None,
         },
     ];
     fx.send(Message::ProjectChanged { project: snap });
@@ -1359,6 +1361,7 @@ fn seed_agent_workspaces(fx: &mut Fx, ws: ProjectId) {
         base: Some("main".to_string()),
         origin: WorkspaceOrigin::Created,
         binding: Some(WorkspaceBinding::Task(task)),
+        item: None,
     }];
     fx.send(Message::ProjectChanged { project: snap });
     let now = Utc::now();
@@ -1511,6 +1514,7 @@ fn seed_workspaces(fx: &mut Fx) -> ProjectId {
         base: Some("main".to_string()),
         origin: WorkspaceOrigin::Created,
         binding: None,
+        item: None,
     }];
     fx.send(Message::ProjectChanged { project: snap });
     fx.send(Message::Workspaces {

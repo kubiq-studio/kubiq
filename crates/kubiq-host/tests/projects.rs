@@ -190,6 +190,7 @@ fn a_removed_workspace_stays_removed_after_a_restart() {
         base: None,
         origin: Default::default(),
         binding: None,
+        item: None,
     };
 
     let mut projects = open();

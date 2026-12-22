@@ -121,6 +121,7 @@ fn new_branch(name: &str) -> NewWorkspace {
             base: None,
         },
         binding: None,
+        item: None,
     }
 }
 
@@ -241,6 +242,7 @@ fn a_workspace_is_started_worked_in_merged_and_closed() {
                 name: "main".to_string(),
             },
             binding: None,
+            item: None,
         },
     )
     .unwrap_err();

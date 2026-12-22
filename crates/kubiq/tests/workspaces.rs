@@ -204,6 +204,7 @@ fn a_workspace_is_created_shown_fed_and_removed(cx: &mut TestAppContext) {
         base: Some("main".into()),
         origin: WorkspaceOrigin::Created,
         binding: None,
+        item: None,
     };
     fx.deliver(
         Message::ProjectChanged {
@@ -334,6 +335,7 @@ fn a_switch_keeps_the_left_root_open_and_asks_its_data_again(cx: &mut TestAppCon
                     base: None,
                     origin: WorkspaceOrigin::Adopted,
                     binding: None,
+                    item: None,
                 }],
                 p,
             ),
@@ -398,6 +400,7 @@ fn create_workspace_on_a_task_sends_the_bound_spec_and_shows_it(cx: &mut TestApp
                 base: None,
             },
             binding: Some(WorkspaceBinding::Task(task_id)),
+            item: None,
         })
     );
 
@@ -420,6 +423,7 @@ fn create_workspace_on_a_task_sends_the_bound_spec_and_shows_it(cx: &mut TestApp
                     base: Some("main".into()),
                     origin: WorkspaceOrigin::Created,
                     binding: Some(WorkspaceBinding::Task(task_id)),
+                    item: None,
                 }],
                 p,
             ),
@@ -474,6 +478,7 @@ fn open_workspace_switches_and_a_refused_create_is_kept(cx: &mut TestAppContext)
                     base: None,
                     origin: WorkspaceOrigin::Created,
                     binding: Some(WorkspaceBinding::Task(task_id)),
+                    item: None,
                 }],
                 p,
             ),
@@ -604,6 +609,7 @@ fn the_handoff_pushes_the_workspace_and_links_its_pull_request(cx: &mut TestAppC
         base: Some("origin/main".into()),
         origin: WorkspaceOrigin::Created,
         binding: None,
+        item: None,
     };
     fx.deliver(
         Message::ProjectChanged {
@@ -691,6 +697,7 @@ fn with_feature(p: ProjectId, ws: ProjectId) -> Message {
                 base: None,
                 origin: WorkspaceOrigin::Adopted,
                 binding: None,
+                item: None,
             }],
             p,
         ),
@@ -1114,6 +1121,7 @@ fn the_refresh_button_asks_for_workspaces_and_git_and_nothing_remote(cx: &mut Te
                     base: None,
                     origin: WorkspaceOrigin::Adopted,
                     binding: None,
+                    item: None,
                 }],
                 p,
             ),

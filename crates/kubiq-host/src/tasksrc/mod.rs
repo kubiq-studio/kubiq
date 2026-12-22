@@ -35,6 +35,10 @@
 
 use anyhow::Result;
 use kubiq_proto::connectors::ProviderId;
+use kubiq_proto::providers::{
+    Action, Category, CycleFilter, Description, FieldInfo, ItemQuery, ItemWrite, NewItem, Person,
+    Reach, Refusal, StateInfo, StateSetup, Steps, Traits, Whose,
+};
 use kubiq_proto::tasksrc::{
     Facets, ProviderCaps, ProviderInfo, RemoteCheckId, RemoteComment, RemoteContainer, RemoteDraft,
     RemoteItem, RemoteItemId, RemoteLane, RemotePatch, Revision,
@@ -58,6 +62,8 @@ pub mod outbound;
 /// same two features as [`sync`], because every arm either runs a pass or resolves an identity.
 #[cfg(all(feature = "harness", feature = "listener"))]
 pub mod service;
+/// Pull requests: the second half that a provider can have.
+pub mod forge;
 pub mod store;
 /// The pass needs both halves of what a lean build may leave out: [`crate::work`] to write a task
 /// (`harness`) and [`crate::connectors`] to resolve the identity a provider is called as
@@ -68,6 +74,16 @@ pub mod store;
 pub mod sync;
 #[cfg(feature = "listener")]
 pub mod trello;
+
+/// One page of a query.
+#[derive(Clone, Debug, Default)]
+pub struct ItemPage {
+    pub items: Vec<RemoteItem>,
+    /// What [`TaskProvider::page`] is given to go on. `None` is the end.
+    pub after: Option<String>,
+    /// How many items the query has, when the provider says.
+    pub total: Option<u32>,
+}
 
 /// A connection, resolved into what one provider call needs.
 ///
@@ -179,6 +195,233 @@ pub trait TaskProvider: Send + Sync {
         done: bool,
     ) -> Result<()>;
 
+    // ── the project provider half ────────────────────────────────────
+    //
+    // Every method below has a default that is built from the ones above, so a provider that only
+    // synchronises a board is still a project provider: it lists, filters, opens and writes what
+    // its capabilities say. A provider overrides a method where it can do better.
+    //
+    // Errors are `Refusal` values where the provider said why (`refusal` reads one back out).
+
+    /// What this provider is: its words, its halves and everything it can do.
+    fn traits(&self) -> Traits {
+        let caps = self.caps();
+        let mut traits = Traits {
+            tracker: true,
+            steps: if caps.checklist_read {
+                Steps::Checks
+            } else {
+                Steps::None
+            },
+            states: kubiq_proto::providers::States::Columns,
+            ..Traits::default()
+        };
+        for (on, action) in [
+            (caps.write_lane, Action::State),
+            (caps.write_title, Action::Title),
+            (caps.write_body, Action::Body),
+            (caps.write_labels, Action::Labels),
+            (caps.write_assignee, Action::Assign),
+            (caps.comments_write, Action::Comment),
+            (caps.checklist_write, Action::Step),
+            (caps.write_lane, Action::Create),
+        ] {
+            if on {
+                traits.actions.insert(action);
+            }
+        }
+        traits
+    }
+
+    /// Who the connection signs in as. [`Person::me`] is true on it.
+    fn whoami(&self, who: &Identity) -> Result<Person> {
+        Ok(Person {
+            id: who.account.clone(),
+            name: who.account.clone(),
+            me: true,
+        })
+    }
+
+    /// What this identity can reach, one row for each kind of thing that Kubiq uses. `binding` is
+    /// `None` right after a connection is made. The first row is the sign-in itself.
+    fn reach(&self, who: &Identity, binding: Option<&Binding>) -> Result<Vec<Reach>> {
+        let me = self.whoami(who)?;
+        let mut rows = vec![Reach {
+            label: format!("Signed in as {}", me.name),
+            ok: true,
+            note: String::new(),
+        }];
+        if let Some(binding) = binding {
+            let lanes = self.lanes(who, binding);
+            rows.push(Reach {
+                label: self.traits().words.items,
+                ok: lanes.is_ok(),
+                note: lanes.err().map(|e| e.to_string()).unwrap_or_default(),
+            });
+        }
+        Ok(rows)
+    }
+
+    /// What the container is made of. The settings page is drawn from it.
+    fn describe(&self, who: &Identity, binding: &Binding) -> Result<Description> {
+        let states = self
+            .lanes(who, binding)?
+            .into_iter()
+            .map(|lane| StateInfo {
+                id: lane.id.to_string(),
+                category: category_of_name(&lane.name),
+                name: lane.name,
+            })
+            .collect();
+        Ok(Description {
+            states,
+            labels: self
+                .facets(who, binding)?
+                .get("labels")
+                .iter()
+                .map(|value| value.label.clone())
+                .collect(),
+            ..Description::default()
+        })
+    }
+
+    /// One page of items: what `query` asks, inside the scope of the binding's settings. An item
+    /// whose role is `Hidden`, `Step` or `Group` is not in a page. The provider sets
+    /// [`Person::me`]. The default reads the whole container and filters here.
+    fn page(
+        &self,
+        who: &Identity,
+        binding: &Binding,
+        query: &ItemQuery,
+        _after: Option<&str>,
+    ) -> Result<ItemPage> {
+        let me = self.whoami(who)?;
+        let mut items = self.query(who, binding)?;
+        for item in &mut items {
+            fill_facts(item, &me);
+        }
+        items.retain(|item| matches(item, binding, query));
+        items.sort_by_key(|item| std::cmp::Reverse(item.updated_at));
+        Ok(ItemPage {
+            total: Some(items.len() as u32),
+            items,
+            after: None,
+        })
+    }
+
+    /// One item with everything: comments, steps, links and the states it can reach.
+    fn open(&self, who: &Identity, binding: &Binding, id: &RemoteItemId) -> Result<RemoteItem> {
+        let me = self.whoami(who)?;
+        let mut item = self
+            .fetch(who, binding, std::slice::from_ref(id))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| Refusal::Missing(format!("There is no item {id}.")))?;
+        fill_facts(&mut item, &me);
+        item.facts.depth = kubiq_proto::providers::Depth::Full;
+        Ok(item)
+    }
+
+    /// The states this item can go to now, by id. `None` is all of them.
+    fn reachable(
+        &self,
+        _who: &Identity,
+        _binding: &Binding,
+        _item: &RemoteItem,
+    ) -> Result<Option<Vec<String>>> {
+        Ok(None)
+    }
+
+    /// The item that a typed id, key or address names, or `None` when the text is not one of this
+    /// provider's. No request: this reads the text only.
+    fn find(&self, _who: &Identity, _binding: &Binding, _text: &str) -> Option<RemoteItemId> {
+        None
+    }
+
+    /// People whose name has `text` in it. Empty text is the team, or whoever the provider lists
+    /// first.
+    fn people(&self, who: &Identity, binding: &Binding, text: &str) -> Result<Vec<Person>> {
+        let text = text.to_lowercase();
+        let mut people = self.describe(who, binding)?.people;
+        people.retain(|one| one.name.to_lowercase().contains(&text));
+        Ok(people)
+    }
+
+    /// Make one change, and answer the item as it is afterwards, on [`Self::open`]'s terms.
+    /// `expect` is the revision that the person saw.
+    fn write(
+        &self,
+        who: &Identity,
+        binding: &Binding,
+        id: &RemoteItemId,
+        write: &ItemWrite,
+        expect: &Revision,
+    ) -> Result<RemoteItem> {
+        let patch = match write {
+            ItemWrite::State(state) => RemotePatch {
+                lane: Some(kubiq_proto::tasksrc::RemoteLaneId::new(state.clone())),
+                ..RemotePatch::default()
+            },
+            ItemWrite::Title(title) => RemotePatch {
+                title: Some(title.clone()),
+                ..RemotePatch::default()
+            },
+            ItemWrite::Body(body) => RemotePatch {
+                body: Some(body.clone()),
+                ..RemotePatch::default()
+            },
+            ItemWrite::Labels(labels) => RemotePatch {
+                labels: Some(labels.clone()),
+                ..RemotePatch::default()
+            },
+            ItemWrite::Comment(text) => {
+                self.comment(who, binding, id, text)?;
+                return self.open(who, binding, id);
+            }
+            ItemWrite::Step { step, done } => {
+                let check = step.check.as_ref().ok_or(Refusal::Absent)?;
+                self.set_check(who, binding, id, check, *done)?;
+                return self.open(who, binding, id);
+            }
+            _ => return Err(Refusal::Absent.into()),
+        };
+        self.update(who, binding, id, &patch, expect)?;
+        self.open(who, binding, id)
+    }
+
+    /// Make an item. The default puts it in the first state that is not closed.
+    fn make(&self, who: &Identity, binding: &Binding, new: &NewItem) -> Result<RemoteItem> {
+        if new.parent.is_some() {
+            return Err(Refusal::Absent.into());
+        }
+        let lane = self
+            .lanes(who, binding)?
+            .into_iter()
+            .find(|lane| {
+                !binding
+                    .setup
+                    .category(lane.id.as_str(), category_of_name(&lane.name))
+                    .closed()
+            })
+            .ok_or_else(|| Refusal::Other("There is no open state for a new item.".into()))?;
+        let made = self.create(
+            who,
+            binding,
+            &RemoteDraft {
+                lane: lane.id,
+                title: new.title.clone(),
+                body: new.body.clone(),
+                ..RemoteDraft::default()
+            },
+        )?;
+        self.open(who, binding, &made.id)
+    }
+
+    /// The forge half, where this provider has one.
+    fn forge(&self) -> Option<&dyn forge::Forge> {
+        None
+    }
+
     /// Everything the setup surface is told about this provider, assembled from the three
     /// questions above. Never overridden.
     fn info(&self) -> ProviderInfo {
@@ -188,6 +431,137 @@ pub trait TaskProvider: Send + Sync {
             caps: self.caps(),
             config_schema: self.config_schema().to_vec(),
             connector: self.connector(),
+            traits: self.traits(),
+        }
+    }
+}
+
+/// The refusal inside an error, or the error's own words.
+pub fn refusal(error: &anyhow::Error) -> Refusal {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<Refusal>())
+        .cloned()
+        .unwrap_or_else(|| Refusal::Other(format!("{error:#}")))
+}
+
+/// The category that a column's name suggests. For a provider that has columns and no category of
+/// its own. The user corrects it in the settings.
+pub fn category_of_name(name: &str) -> Category {
+    let name = name.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
+    if has(&["cancel", "drop", "removed", "won't", "wont", "rejected"]) {
+        Category::Dropped
+    } else if has(&["done", "closed", "complete", "shipped", "released"]) {
+        Category::Done
+    } else if has(&["review", "resolved", "testing", "verify", "qa"]) {
+        Category::Review
+    } else if has(&["doing", "progress", "active", "development"]) {
+        Category::Active
+    } else {
+        Category::Proposed
+    }
+}
+
+/// Fill the facts of an item that a provider answered in the older vocabulary only: its state's
+/// words, its people by name, and its checklist as steps.
+pub fn fill_facts(item: &mut RemoteItem, me: &Person) {
+    if item.facts.state.is_empty() {
+        item.facts.state = item.lane.to_string();
+    }
+    if item.facts.people.is_empty() {
+        item.facts.people = item
+            .assignees
+            .iter()
+            .map(|name| Person {
+                id: name.clone(),
+                name: name.clone(),
+                me: *name == me.name || *name == me.id,
+            })
+            .collect();
+    }
+    if item.facts.steps.is_empty() && !item.checklist.is_empty() {
+        item.facts.steps = item
+            .checklist
+            .iter()
+            .map(|check| kubiq_proto::providers::ItemShort {
+                id: item.id.clone(),
+                title: check.text.clone(),
+                category: if check.done {
+                    Category::Done
+                } else {
+                    Category::Proposed
+                },
+                check: Some(check.id.clone()),
+                ..Default::default()
+            })
+            .collect();
+        item.facts.steps_total = item.checklist.len() as u32;
+        item.facts.steps_done = item.checklist.iter().filter(|check| check.done).count() as u32;
+    }
+}
+
+/// Whether an item answers a query. What a provider with no filter of its own applies here, and
+/// what a test compares a provider's own filter with.
+pub fn matches(item: &RemoteItem, binding: &Binding, query: &ItemQuery) -> bool {
+    let setup = &binding.setup;
+    let state = setup.states.get(item.lane.as_str());
+    let category = state.map_or(item.facts.category, |held: &StateSetup| held.category);
+    let text = query.text.trim().to_lowercase();
+    let people = &item.facts.people;
+    let whose = query.whose.is_empty()
+        || query.whose.iter().any(|one| match one {
+            Whose::Everyone => true,
+            Whose::Me => people.iter().any(|person| person.me),
+            Whose::Unassigned => people.is_empty(),
+            // A provider with teams filters by them itself.
+            Whose::Team => !people.is_empty(),
+            Whose::Person { id, name } => people
+                .iter()
+                .any(|person| person.id == *id || person.name.eq_ignore_ascii_case(name)),
+        });
+    whose
+        && !state.is_some_and(|held| held.hidden)
+        && (query.categories.is_empty() || query.categories.contains(&category))
+        && (text.is_empty()
+            || item.title.to_lowercase().contains(&text)
+            || item
+                .key
+                .as_deref()
+                .is_some_and(|key| key.trim_start_matches('#') == text.trim_start_matches('#')))
+        && (query.cycle == CycleFilter::Any
+            || item.facts.cycle.as_ref().is_none_or(|cycle| cycle.current))
+        && query.fields.iter().all(|(key, value)| {
+            item.facts
+                .fields
+                .get(key)
+                .is_some_and(|held| held.eq_ignore_ascii_case(value))
+        })
+}
+
+/// A field that fills a standard one, applied to an item. The host calls it on every item, so
+/// every screen reads the standard field.
+pub fn fill_standard(item: &mut RemoteItem, binding: &Binding, fields: &[FieldInfo]) {
+    use kubiq_proto::providers::{PriorityFact, StandardField};
+    for (key, held) in &binding.setup.fields {
+        let (Some(target), Some(value)) = (held.fills, item.facts.fields.get(key).cloned()) else {
+            continue;
+        };
+        if value.trim().is_empty() {
+            continue;
+        }
+        match target {
+            StandardField::Area => item.facts.area = Some(value),
+            StandardField::Estimate => item.facts.estimate = Some(value),
+            StandardField::Priority => {
+                // The rank is the place in the field's own list. A list goes from high to low.
+                let rank = fields
+                    .iter()
+                    .find(|field| field.key == *key)
+                    .and_then(|field| field.values.iter().position(|one| *one == value))
+                    .map_or(3, |at| (at + 1).min(9) as u8);
+                item.facts.priority = Some(PriorityFact { name: value, rank });
+            }
         }
     }
 }

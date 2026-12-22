@@ -74,6 +74,7 @@ fn trello() -> ProviderInfo {
             },
         ],
         connector: Some(kubiq_proto::connectors::ProviderId::Trello),
+        traits: Default::default(),
     }
 }
 
@@ -126,6 +127,7 @@ fn ado() -> ProviderInfo {
             },
         ],
         connector: Some(kubiq_proto::connectors::ProviderId::AzureDevops),
+        traits: Default::default(),
     }
 }
 
@@ -327,6 +329,8 @@ fn drifting(field: &str, settles: Option<DriftSide>) -> TaskLink {
         }],
         synced_at: Utc::now(),
         state: LinkState::Drifted,
+        way: kubiq_proto::providers::Way::Copy,
+        changed: false,
     }
 }
 

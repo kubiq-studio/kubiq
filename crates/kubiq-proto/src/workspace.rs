@@ -34,6 +34,10 @@ pub struct WorkspaceRecord {
     pub origin: WorkspaceOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binding: Option<WorkspaceBinding>,
+    /// The work item it was made for, at a project provider. Beside `binding`, because an item
+    /// can have a workspace and no Kubiq task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<crate::providers::ItemRef>,
 }
 
 /// Who made the worktree behind a workspace. Remove asks once more for an adopted one.
@@ -84,6 +88,10 @@ pub struct NewWorkspace {
     pub branch: BranchSpec,
     #[serde(default)]
     pub binding: Option<WorkspaceBinding>,
+    /// The work item it was made for, at a project provider. Beside `binding`, because an item
+    /// can have a workspace and no Kubiq task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<crate::providers::ItemRef>,
 }
 
 /// What Remove does with the workspace's branch (D251).
@@ -129,6 +137,10 @@ pub struct WorkspaceRow {
     pub kubiq_changed: bool,
     pub origin: WorkspaceOrigin,
     pub binding: Option<WorkspaceBinding>,
+    /// The work item it was made for, at a project provider. Beside `binding`, because an item
+    /// can have a workspace and no Kubiq task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<crate::providers::ItemRef>,
     /// Panes and conversations running there now.
     pub live: u32,
 }

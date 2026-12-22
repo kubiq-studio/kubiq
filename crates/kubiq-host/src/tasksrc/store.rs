@@ -52,6 +52,7 @@ const BINDING_FIELDS: &[&str] = &[
     "authority",
     "poll",
     "auto_import",
+    "setup",
 ];
 
 /// The same, for a link row. Keyed by `task` rather than `id`, because a link row *is* the pair
@@ -69,6 +70,8 @@ const LINK_FIELDS: &[&str] = &[
     "drift",
     "synced_at",
     "state",
+    "way",
+    "changed",
 ];
 
 /// The whole file: the binding, and the link table beneath it.
@@ -295,6 +298,8 @@ mod tests {
             drift: Vec::new(),
             synced_at: Utc::now(),
             state: LinkState::Linked,
+            way: kubiq_proto::providers::Way::Copy,
+            changed: false,
         };
         TasksrcFile {
             version: TASKSRC_VERSION,

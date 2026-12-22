@@ -10483,6 +10483,7 @@ impl Coordinator {
                 base,
             },
             binding: Some(binding),
+            item: None,
         };
         let client = provision.client;
         self.provisioning.insert(
@@ -15106,6 +15107,7 @@ mod tests {
                         base: None,
                     },
                     binding: Some(binding),
+                    item: None,
                 },
                 answer,
             })
@@ -15246,6 +15248,7 @@ mod tests {
                     base: None,
                 },
                 binding: Some(binding),
+                item: None,
             }),
             git::worktree::Then::Answer,
         );

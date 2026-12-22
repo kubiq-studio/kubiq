@@ -46,6 +46,8 @@
 //! - `stats`: one reading of the host, and the usage meter's buckets
 //! - `tasksrc`: a card on a board somewhere, as one type — the neutral half of the task-source
 //!   layer, with the provider trait and the binding in `crates/kubiq-host`
+//! - `providers`: the project providers of a project — their settings, the neutral work item and
+//!   pull request, the rights, and the message family
 //! - `notifications`: what a subsystem raises for the bell, and how it is silenced
 //! - `work`: a task as it is written down, and the sessions and agents doing it
 //! - `plan`: a plan's annotations — the block one anchors to, its thread, and its state
@@ -94,6 +96,7 @@ pub mod notifications;
 pub mod plan;
 pub mod policy;
 pub mod projects;
+pub mod providers;
 pub mod publish;
 pub mod quota;
 pub mod remote_tools;

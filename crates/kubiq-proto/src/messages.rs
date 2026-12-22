@@ -1006,6 +1006,18 @@ pub enum Message {
         connection: ConnectionId,
         status: LoginStatus,
     },
+    /// Try what a connection can reach: one read for each kind of thing that Kubiq uses. The end
+    /// of the connect page, and **Check again** on a row. Answered with
+    /// [`Message::ConnectionReach`].
+    CheckReach {
+        connection: ConnectionId,
+    },
+    /// What [`Message::CheckReach`] found, to the asker. The first row is the sign-in. An empty
+    /// list is a provider that this build has nothing to try with.
+    ConnectionReach {
+        connection: ConnectionId,
+        reach: Vec<crate::providers::Reach>,
+    },
     /// A flow stopped on a certificate that did not validate, and is waiting.
     ///
     /// The host never pins on its own, never pins a fingerprint the interface did not send back,
@@ -2467,6 +2479,25 @@ pub enum Message {
     TestsEvent {
         project_id: ProjectId,
         event: Box<crate::tests::TestsEvent>,
+    },
+
+    // ── Project provider family: UI → host ──────────────────────────
+    // The remote projects a project works with: their settings, their work items and their pull
+    // requests. Project-scoped like the test family, and carried the same way: one variant holds
+    // the request enum (`providers::ProvidersRequest`). The older task-source family stays for the
+    // copies that are kept in step.
+    /// Ask something of a project's providers. See [`crate::providers::ProvidersRequest`].
+    Providers {
+        project_id: ProjectId,
+        request: Box<crate::providers::ProvidersRequest>,
+    },
+
+    // ── Project provider family: host → UI ──────────────────────────
+    /// What the providers answered: configuration, drafts and changed items to every window, and
+    /// everything that carries an `ask` to the asker.
+    ProvidersEvent {
+        project_id: ProjectId,
+        event: Box<crate::providers::ProvidersEvent>,
     },
 
     // ── Discovery family: UI → host ─────────────────────────────────
@@ -5271,6 +5302,8 @@ impl Message {
             | Message::RunbookEvent { project_id, .. }
             | Message::Tests { project_id, .. }
             | Message::TestsEvent { project_id, .. }
+            | Message::Providers { project_id, .. }
+            | Message::ProvidersEvent { project_id, .. }
             | Message::Discovery { project_id, .. }
             | Message::DiscoveryEvent { project_id, .. }
             | Message::BrowserHistoryGet { project_id }

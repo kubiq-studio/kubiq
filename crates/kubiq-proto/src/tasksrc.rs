@@ -45,7 +45,9 @@ macro_rules! remote_id {
         ///
         /// Opaque and provider-scoped: two providers may mint the same string and mean different
         /// things, so an id is only ever compared against another from the same binding.
-        #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+        #[derive(
+            Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize,
+        )]
         #[serde(transparent)]
         pub struct $name(String);
 
@@ -232,6 +234,10 @@ pub struct RemoteItem {
     pub comments: Vec<RemoteComment>,
     /// What this read saw, to be handed back as a precondition or compared against the next read.
     pub revision: Revision,
+    /// The standard fields that no sync compares: the people with their ids, the cycle, the steps,
+    /// the custom fields (`crate::providers::Facts`).
+    #[serde(default)]
+    pub facts: crate::providers::Facts,
     /// When the remote last saw the item change, by the remote's clock. Never compared against a
     /// local clock to decide anything — the two are not the same clock — only shown, and used to
     /// order a listing.
@@ -244,7 +250,8 @@ pub struct RemoteItem {
 /// to mint and a draft carrying empty ones would be a type that lies about what it knows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteDraft {
-    /// Where it lands. Required: every tracker puts a new item somewhere, and the binding's lane
+    /// Where it lands. A provider refuses an empty one, because a guess puts somebody's card in the
+    /// wrong column of a shared board. Required: every tracker puts a new item somewhere, and the binding's lane
     /// map is what chooses.
     pub lane: RemoteLaneId,
     pub title: String,
@@ -253,15 +260,6 @@ pub struct RemoteDraft {
     pub labels: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assignees: Vec<String>,
-}
-
-impl Default for RemoteLaneId {
-    /// The empty lane, which is what a [`RemoteDraft`] holds before the lane map has chosen one.
-    /// Never sent: a provider refuses a draft whose lane is empty rather than guessing a default,
-    /// because guessing puts somebody's card in the wrong column of a shared board.
-    fn default() -> Self {
-        Self::new(String::new())
-    }
 }
 
 /// A change to an item: one `Option` per writable field.
@@ -524,6 +522,9 @@ pub struct ProviderInfo {
     /// honestly unconnectable until one exists.
     #[serde(default)]
     pub connector: Option<crate::connectors::ProviderId>,
+    /// What it is as a project provider: its words, its halves and its actions.
+    #[serde(default)]
+    pub traits: crate::providers::Traits,
 }
 
 /// [`ProviderInfo`]'s owned twin, on [`ConfigFieldWire`]'s terms.
@@ -535,6 +536,8 @@ struct ProviderInfoWire {
     config_schema: Vec<ConfigField>,
     #[serde(default)]
     connector: Option<crate::connectors::ProviderId>,
+    #[serde(default)]
+    traits: crate::providers::Traits,
 }
 
 impl<'de> Deserialize<'de> for ProviderInfo {
@@ -546,6 +549,7 @@ impl<'de> Deserialize<'de> for ProviderInfo {
             caps: wire.caps,
             config_schema: wire.config_schema,
             connector: wire.connector,
+            traits: wire.traits,
         })
     }
 }
@@ -675,6 +679,9 @@ pub struct Binding {
     /// (`R12`).
     #[serde(default)]
     pub auto_import: bool,
+    /// What makes this binding a project provider: its name, its two halves and its settings.
+    #[serde(default)]
+    pub setup: crate::providers::Setup,
 }
 
 fn default_poll() -> u64 {
@@ -701,6 +708,7 @@ impl Binding {
             authority: Authority::default(),
             poll: POLL_DEFAULT,
             auto_import: false,
+            setup: crate::providers::Setup::default(),
         }
     }
 
@@ -876,6 +884,18 @@ pub struct TaskLink {
     pub synced_at: DateTime<Utc>,
     #[serde(default)]
     pub state: LinkState,
+    /// Why the task has an item: it is a copy, or a mission that stands for a live item. A pass
+    /// touches copies only.
+    #[serde(default = "copy")]
+    pub way: crate::providers::Way,
+    /// The item of a mission changed after the plan was made, and nobody looked yet.
+    #[serde(default)]
+    pub changed: bool,
+}
+
+/// Every row from before [`TaskLink::way`] is a synced copy.
+fn copy() -> crate::providers::Way {
+    crate::providers::Way::Copy
 }
 
 /// Which way one field is settled — the two things a person can ask for, and the two a pass can do.
@@ -1024,6 +1044,7 @@ mod tests {
                 },
             ],
             connector: Some(crate::connectors::ProviderId::AzureDevops),
+            traits: Default::default(),
         };
         let json = serde_json::to_string(&info).expect("a schema serialises");
         let back: ProviderInfo = serde_json::from_str(&json).expect("and back");

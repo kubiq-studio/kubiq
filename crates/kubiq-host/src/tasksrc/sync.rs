@@ -682,6 +682,8 @@ impl Reconcile<'_> {
             drift: Vec::new(),
             synced_at: now,
             state: LinkState::Linked,
+            way: kubiq_proto::providers::Way::Copy,
+            changed: false,
         });
         row.binding = binding.id;
         row.item = seen.id.clone();

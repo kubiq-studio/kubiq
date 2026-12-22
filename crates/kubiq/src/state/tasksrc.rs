@@ -458,6 +458,7 @@ mod tests {
             caps,
             config_schema: schema,
             connector: None,
+            traits: Default::default(),
         }
     }
 

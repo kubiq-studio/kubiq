@@ -480,6 +480,13 @@ ulid_id! {
 }
 
 ulid_id! {
+    /// One entry of a review draft (`crate::providers`): a summary, a line comment or a reply.
+    /// Minted by whoever writes the entry — the **interface** for a person, the **host** for an
+    /// agent.
+    DraftEntryId
+}
+
+ulid_id! {
     /// One API source of a project: a request collection. Minted by the **interface**, as
     /// [`KbSourceId`] is: the source list is saved whole.
     ApiSourceId
