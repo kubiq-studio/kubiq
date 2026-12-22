@@ -1678,7 +1678,7 @@ agent definition form, the last start target, the project discovery and the onbo
 definition that already names a hidden entry keeps it ([`workbench-agents.md`](workbench-agents.md)).
 
 **The Registry tab lists the agents of the public ACP registry.** It has a `Check` button
-(`CheckAcpRegistry`) and the host's origin note (fresh, cached or bundled copy), then one row per
+(`CheckAcpRegistry`) and the host's origin note (fresh or cached copy, or why there is no list), then one row per
 registry agent this machine has something of — `Add` / `Remove` for an installed one (with an
 `Update to <version> available` label when the registry is ahead; nothing is ever upgraded on its own),
 `Install` for one that needs its adapter package, a note when `node` or `uv` is missing first. The rest

@@ -5492,6 +5492,8 @@ published last.
 
 ### D220 — The registry is refreshed at most once a day, and a bundled snapshot answers before any fetch
 
+**Superseded in part by `D301`.** The daily refresh stands. There is no bundled snapshot.
+
 `acp_registry::load` returns the cache, else the snapshot bundled at build time
 (`acp_registry_snapshot.json`), and never fails; the host fetches only when the cache is missing or
 older than `TTL` (24 hours), on a thread of its own, at boot (when an agent is added) and on every
@@ -7162,6 +7164,19 @@ draws Sign out disabled on its default entry. Hiding is a setting of the interfa
 shared with another machine. The command that starts a harness is still one per harness, so the page
 of each of its entries edits the same value. A rename on macOS still orphans the Keychain item
 (`D194`).
+
+### D301 — The ACP registry is read at run time only
+
+Kubiq ships no copy of the ACP registry. `acp_registry::load` returns the cache, or an empty registry
+(`Origin::Missing`). A cache that does not parse counts as missing, so a refresh is due. With no
+cache, `CheckAcpRegistry` is answered once, after the fetch, and `checking` stays on the screen until
+then. If the fetch fails, the list is empty and `note` says so. This replaces the snapshot of `D220`.
+
+**Why:** a compiled copy goes stale with each build. It offered agents that the registry had
+withdrawn, and nothing refreshed the file between releases.
+
+**Cost:** a first run with no network has no registry list. A registry agent that the user added is
+not offered until one fetch lands. The built-in harnesses do not depend on the registry.
 
 ## Related docs
 

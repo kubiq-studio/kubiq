@@ -361,8 +361,8 @@ native sibling and only swapping `structured_bridge` for `AcpBridge` over `claud
 `codex-acp`. **Any other ACP agent comes from the public registry, added by the user**
 (`D213`, `D214`): `crates/agent-manager/src/acp_registry.rs` fetches
 `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`, keeps a copy at
-`<config root>/cache/acp-registry.json` (`load` falls back to a bundled snapshot, and the embedder
-refreshes only past a 24-hour `TTL`, `D220`), and `detect` classifies each agent as installed
+`<config root>/cache/acp-registry.json` (`load` is empty without one, `D301`, and the embedder
+refreshes only when it is missing or past a 24-hour `TTL`, `D220`), and `detect` classifies each agent as installed
 (including a binary Kubiq downloaded under `<config root>/acp-agents/`, `D218`), downloadable, runnable
 through a pinned `npx`/`uvx` (`D219`), needing its adapter package, needing `node`/`uv` first, or absent,
 against the `PATH` the embedder passes (`kubiq-host`'s login-shell probe). A `PATH` hit counts only

@@ -5480,6 +5480,10 @@ fn acp_registry(app: &AppState, cx: &mut Context<AppState>) -> Vec<AnyElement> {
         ));
         return out;
     };
+    // No registry at all: the note says why, and "none installed" would be a false statement.
+    if agents.is_empty() {
+        return out;
+    }
     let more = agents
         .iter()
         .filter(|agent| acp_registry_hidden(agent))

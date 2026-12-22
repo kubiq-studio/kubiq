@@ -9848,17 +9848,26 @@ impl Coordinator {
             .name("acp-registry".to_string())
             .spawn(move || {
                 // The local copy answers at once; a stale one is refreshed afterwards, and the
-                // answer is sent again when the fetched copy landed.
+                // answer is sent again when the fetched copy landed. With no local copy the first
+                // answer waits for the fetch, so the asker keeps showing that a check runs.
                 let replies = match install {
                     Some((id, allow)) => crate::acp::install(&root, &id, allow, &commands),
-                    None => vec![crate::acp::check(&root, &commands)],
+                    None if crate::acp::has_copy(&root) => {
+                        vec![crate::acp::check(&root, &commands)]
+                    }
+                    None => Vec::new(),
                 };
+                let answered = !replies.is_empty();
                 voice.say(Message::ListAgentTypes);
                 for reply in replies {
                     mailbox.send(reply);
                 }
                 match crate::acp::refresh_if_stale(&root) {
-                    crate::acp::Refresh::NotDue => {}
+                    crate::acp::Refresh::NotDue if answered => {}
+                    // Another check fetched the copy in the meantime.
+                    crate::acp::Refresh::NotDue => {
+                        mailbox.send(crate::acp::check(&root, &commands));
+                    }
                     crate::acp::Refresh::Landed => {
                         voice.say(Message::ListAgentTypes);
                         mailbox.send(crate::acp::check(&root, &commands));
