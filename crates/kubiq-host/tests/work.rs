@@ -13,7 +13,6 @@ use std::fs;
 use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
-use tempfile::TempDir;
 use kubiq_host::reply::Reply;
 use kubiq_host::store::file::{FileTaskStore, TASKS_VERSION};
 use kubiq_host::store::memory::MemoryTaskStore;
@@ -25,6 +24,7 @@ use kubiq_proto::work::{
     Activity, AgentId, Attachment, Comment, CommentAuthor, Complexity, Kind, Label, Level,
     Priority, Shape, Speaker, Status, Step, StepState, TaskRecord, WorkAgent, WorkSession,
 };
+use tempfile::TempDir;
 
 // ── the store, against a real file ──────────────────────────────────
 
@@ -339,6 +339,23 @@ fn an_unknown_key_on_a_task_row_survives_a_load_modify_save_cycle() {
         Some("4711"),
         "an unknown key must survive the rewrite: {raw}"
     );
+}
+
+#[test]
+fn a_cleared_task_field_does_not_come_back_from_the_old_file() {
+    let dir = TempDir::new().unwrap();
+    let store = file_store(&dir);
+    let project = ProjectId::generate();
+    let now = Utc.with_ymd_and_hms(2026, 8, 14, 9, 12, 44).unwrap();
+    let plain = TaskRecord::new("first".to_string(), None, now);
+    let mut set = plain.clone();
+    set.approve = true;
+    set.review_of = Some(TaskId::generate());
+    set.worker = Some(AgentId::generate());
+    set.auto_fails = 2;
+    store.save(project, &[set]).unwrap();
+    store.save(project, std::slice::from_ref(&plain)).unwrap();
+    assert_eq!(store.load(project).unwrap(), Some(vec![plain]));
 }
 
 #[test]

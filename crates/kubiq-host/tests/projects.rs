@@ -10,7 +10,6 @@ use std::fs;
 use std::path::Path;
 
 use chrono::{TimeZone, Utc};
-use tempfile::TempDir;
 #[cfg(feature = "harness")]
 use kubiq_host::gc;
 use kubiq_host::health::probe;
@@ -24,6 +23,8 @@ use kubiq_proto::ids::{ProjectId, SshProfileId};
 use kubiq_proto::messages::Message;
 use kubiq_proto::projects::{DroneChange, DroneOrigin, ProjectHealth, ProjectRecord, StorageMode};
 use kubiq_proto::settings::DronePreset;
+use kubiq_proto::workspace::WorkspaceRecord;
+use tempfile::TempDir;
 
 fn record(name: &str, path: &str) -> ProjectRecord {
     ProjectRecord {
@@ -166,6 +167,55 @@ fn an_unknown_key_on_a_project_row_survives_a_load_modify_save_cycle() {
         Some("contoso"),
         "an unknown key must survive the rewrite: {raw}"
     );
+}
+
+#[test]
+fn a_removed_workspace_stays_removed_after_a_restart() {
+    let dir = TempDir::new().unwrap();
+    let open = || {
+        Projects::open(
+            dir.path().to_path_buf(),
+            Box::new(store(&dir)),
+            Box::new(MemoryPreferenceStore::new()),
+        )
+        .0
+    };
+    let owner = record("kubiq", "/dev/kubiq");
+    store(&dir).upsert(&owner).unwrap();
+    let workspace = WorkspaceRecord {
+        id: ProjectId::generate(),
+        name: "feat-x".to_string(),
+        path: "/dev/kubiq.worktrees/feat-x".to_string(),
+        branch: Some("feat/x".to_string()),
+        base: None,
+        origin: Default::default(),
+        binding: None,
+    };
+
+    let mut projects = open();
+    projects.add_workspace(owner.id, workspace.clone());
+    let mut projects = open();
+    assert!(projects.is_workspace(workspace.id), "recorded on disk");
+
+    // The last one: the record then writes no `workspaces` key at all.
+    projects.drop_workspace(owner.id, workspace.id);
+    let projects = open();
+    assert!(!projects.is_workspace(workspace.id));
+    assert!(projects.record(owner.id).unwrap().workspaces.is_empty());
+}
+
+#[test]
+fn a_cleared_project_setting_does_not_come_back_from_the_old_file() {
+    let dir = TempDir::new().unwrap();
+    let store = store(&dir);
+    let plain = record("kubiq", "/dev/kubiq");
+    let mut set = plain.clone();
+    set.tools_shell = Some("/bin/zsh".to_string());
+    set.tools_terminal_env = false;
+    set.harness_agents.show = true;
+    store.upsert(&set).unwrap();
+    store.upsert(&plain).unwrap();
+    assert_eq!(store.load().unwrap(), vec![plain]);
 }
 
 #[test]
@@ -1076,7 +1126,12 @@ fn a_project_with_a_pane_running_refuses_the_move() {
         StorageMode::KubiqManaged
     );
     assert!(
-        !folder.path().canonicalize().unwrap().join(".kubiq").exists(),
+        !folder
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join(".kubiq")
+            .exists(),
         "a refused move writes nothing at the destination"
     );
 
@@ -1094,7 +1149,8 @@ fn a_project_with_a_pane_running_refuses_the_move() {
 fn a_destination_that_already_holds_data_is_refused() {
     let (mut projects, id, config, folder) = added(StorageMode::KubiqManaged);
     seed(&project_dir::ProjectData::under_config(config.path(), id));
-    let theirs = project_dir::ProjectData::new(folder.path().canonicalize().unwrap().join(".kubiq"));
+    let theirs =
+        project_dir::ProjectData::new(folder.path().canonicalize().unwrap().join(".kubiq"));
     fs::create_dir_all(theirs.tasks().parent().unwrap()).unwrap();
     fs::write(theirs.tasks(), "theirs").unwrap();
 
@@ -1122,5 +1178,12 @@ fn asking_for_the_mode_a_project_is_already_in_moves_nothing() {
         storage_reply(projects.set_storage(id, StorageMode::KubiqManaged)),
         Message::ProjectStorageMoved { .. }
     ));
-    assert!(!folder.path().canonicalize().unwrap().join(".kubiq").exists());
+    assert!(
+        !folder
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join(".kubiq")
+            .exists()
+    );
 }

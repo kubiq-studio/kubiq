@@ -4117,18 +4117,17 @@ is not one of the record's own field names. A key neither store's typed struct k
 Studio field kept on the same row, or one a newer Kubiq wrote — survives an ordinary
 load/modify/save cycle instead of silently vanishing, which is what a bare `serde` round trip
 through a struct with no catch-all field had always done. `store/mission.rs`'s single-record merge is
-the precedent, generalised here from one record per file to a list of them keyed by `id`;
-`merge_unknown_fields`'s `known_fields` list is that generalisation's one manual-sync obligation, the
-same one `mission.rs`'s own probe carries for its record. Both stores refused to open a file whose
+the precedent, generalised here from one record per file to a list of them keyed by `id`.
+`known_fields()` reads the record's field names from its `derive(Deserialize)`, so no list is kept by
+hand. The first version had one, and it missed `workspaces`: a project's last removed workspace came
+back at the next start. Both stores refused to open a file whose
 `version` sits above `TASKS_VERSION` / `CATALOGUE_VERSION` before this (`StoreError::UnknownVersion`,
 left exactly as it was rather than overwritten) — this decision's addition is the unknown-field bag,
 not the version refusal, which predates it.
 
 **Cost:** the two stores no longer serialize their file straight from a `#[derive(Serialize)]`
-struct; `known_fields` is a second, hand-kept list of each record's field names that drifts from the
-struct exactly as easily as `mission.rs`'s probe does, and a forgotten update there resurrects a
-cleared `Option` field from the old file rather than losing a key — the same trade `mission.rs`
-makes.
+struct. `known_fields()` sees only what a derived struct states: a record with a `#[serde(flatten)]`
+field or a hand-written `Deserialize` would give it no list, and every cleared field would come back.
 
 ### D180 — The settings nav is one container with two instances, and both closed enums are gone
 
@@ -4219,8 +4218,8 @@ row is the pair and has no identity apart from it. Both the binding list and the
 **binding-keyed from the first row** even though the setup surface allows one per project, so a
 second board is a setup-surface change and not a file migration.
 
-**Cost:** `BINDING_FIELDS` and `LINK_FIELDS` are `D179`'s hand-kept lists again, with its exact
-drift risk. A second `Identity` type sits beside `repos::list::Identity` — deliberately, since
+**Cost:** `BINDING_FIELDS` and `LINK_FIELDS` are hand-kept lists, with the drift risk that `D179`
+no longer has. A second `Identity` type sits beside `repos::list::Identity` — deliberately, since
 that one is behind the `git` feature and a build that syncs a board need not compile version
 control, but it is two structs saying one thing and `G363` is the lift that would end it. And the
 trait is shaped by one implementation until a second arrives: Trello's weakness is what the first
