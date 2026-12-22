@@ -149,6 +149,7 @@ states the boundary once.
 
 | Document | What it is | Verified |
 |---|---|---|
+| [Agent figures — working notes](./wip/agent-figures.md) | The state of the agent figures work, the contract that its parts share, and the default choices made on the way. | — |
 | [Agent login note](./wip/agent-login-note.md) | Closed by D193 and D194. Why a conversation failed silently when the run directory had no Claude Code login, and the two ways considered for wiring account selection into the RunSpec — both answered by removing the capture and keying the config home by account. | 2026-09-27 |
 | [Wiring a real agent into the agent pane](./wip/agent-setup.md) | The protocol, the library work and the order of packages behind a real conversation with a composed harness — what has landed, and the honest inventory of what today's library cannot yet deliver. | 2026-10-02 |
 | [The conversation vocabulary, the chat surface and the login sandbox](./wip/agent-vocabulary.md) | What landed in the round that made a login reach its harness's runtime, gave a conversation its model, thinking level and mode, turned the IDE chat into editor-like tabs, and gave every conversation a lifecycle — and what of it is verified against a running binary rather than only against tests. | 2026-12-15 |
