@@ -73,6 +73,10 @@ pub fn render(
         }),
     );
     let mut body = Vec::new();
+    if let Some(reason) = &api.refusal {
+        body.push(status_line(Status::Error, reason));
+        return section_page("project-apis", bar, body);
+    }
     if !api.loaded {
         body.push(loading("project-apis-loading", Some("Loading\u{2026}")).into_any_element());
         return section_page("project-apis", bar, body);

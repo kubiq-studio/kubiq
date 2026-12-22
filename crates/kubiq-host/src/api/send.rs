@@ -19,7 +19,7 @@ use kubiq_proto::api::{
 };
 use kubiq_proto::ids::ApiHistoryId;
 
-use super::history::{KeptResponse, as_text};
+use super::history::{KeptResponse, MAX_BODY, as_text};
 use super::scope::{Loaded, Mask, basic};
 use super::values::Values;
 use super::{Ctx, Shared, collection};
@@ -31,15 +31,11 @@ const MAX_CA: u64 = 1024 * 1024;
 
 fn load(shared: &Shared, ctx: &Ctx, spec: &SendSpec) -> Result<(Loaded, Values), String> {
     let (_, place) = shared.place(ctx, spec.file.source)?;
+    // The secrets first. A new secret removes its origins before it is filed, so a value that is read
+    // here never meets the origins of an older one.
+    let held = shared.secrets.held(ctx.owner(), spec.file.source);
     let values = Values::load(&shared.values_file(ctx)).map_err(|error| error.to_string())?;
-    let loaded = Loaded::load(
-        ctx,
-        ctx.owner(),
-        &shared.secrets,
-        &values,
-        &place.root,
-        spec,
-    )?;
+    let loaded = Loaded::load(ctx, &held, &values, &place.root, spec)?;
     Ok((loaded, values))
 }
 
@@ -53,20 +49,21 @@ pub fn send(
 ) -> Result<Box<Exchange>, SendFailure> {
     let (loaded, values) = load(shared, ctx, spec).map_err(SendFailure::Failed)?;
     let scope = loaded.scope(&loaded.secret_values());
-    let mask = loaded.mask(&scope);
+    let plain = loaded.mask(&scope);
     let prepared = resolve::prepare(&loaded.request, &loaded.folders, &loaded.collection, &scope)
         .map_err(|error| match error {
         PrepareError::Unresolved(names) => SendFailure::Unresolved(names),
-        other => SendFailure::Failed(mask.text(&other.to_string())),
+        other => SendFailure::Failed(plain.text(&other.to_string())),
     })?;
-    let mask = mask.with_auth(&prepared);
+    // Not for a question: a file writes the auth, so its text could hide the host from the person.
+    let mask = plain.with_auth(&prepared);
     let failed = |why: String| SendFailure::Failed(mask.text(&why));
 
     if !prepared.secrets.is_empty() {
         let origin = resolve::origin(&prepared.url)
             .ok_or_else(|| failed("The URL has no host that Kubiq can check.".into()))?;
         // Filed as the person saw it: a host can hold a secret.
-        let origin = mask.origin(&origin);
+        let origin = loaded.origin(&origin);
         let asked: Vec<String> = prepared
             .secrets
             .iter()
@@ -90,7 +87,7 @@ pub fn send(
     if loaded.marks.protected && !reads && !confirmed {
         return Err(SendFailure::NeedsConfirm {
             method: prepared.method.clone(),
-            url: mask.url(&prepared.url),
+            url: plain.url(&prepared.url),
         });
     }
 
@@ -106,6 +103,10 @@ pub fn send(
         verify_off: loaded.marks.verify_off && !loaded.marks.protected,
     };
     let sent = sent(&prepared, &mask);
+    let file = collection::clean(&spec.file.path)
+        .map(|rel| place.root.join(rel))
+        .map_err(SendFailure::Failed)?;
+    let was_there = file.is_file();
     let outgoing = Outgoing {
         method: prepared.method,
         url: prepared.url,
@@ -145,10 +146,13 @@ pub fn send(
         },
     };
     let kept = answer.as_ref().ok().map(|answer| kept(answer, &mask));
-    if let Err(error) =
-        shared
-            .history(ctx)
-            .add(spec.file.source, &spec.file.path, &row, sent.clone(), kept)
+    // The history of a file that was deleted during the send would go to the next file of that name.
+    let gone = was_there && !file.is_file();
+    if !gone
+        && let Err(error) =
+            shared
+                .history(ctx)
+                .add(spec.file.source, &spec.file.path, &row, sent.clone(), kept)
     {
         tracing::warn!("an API send was not kept in the history: {error}");
     }
@@ -199,17 +203,19 @@ fn size(answer: &Incoming) -> u64 {
         .max(kept + 1)
 }
 
-/// A response as the history holds it. Each secret is masked before the body is cut, so no part of
-/// one stays at the cut.
+/// A response as the history holds it.
 fn kept(answer: &Incoming, mask: &Mask) -> KeptResponse {
     let text = as_text(&answer.body, answer.truncated);
+    let (body, cut) = text
+        .map(|text| mask.start(text, MAX_BODY))
+        .unwrap_or_default();
     KeptResponse {
         status: answer.status,
         status_text: mask.text(&answer.status_text),
         headers: mask.pairs(&answer.headers),
-        body: text.map(|text| mask.text(text)).unwrap_or_default(),
+        body,
         size: size(answer),
-        truncated: answer.truncated || text.is_none(),
+        truncated: answer.truncated || cut || text.is_none(),
         elapsed_ms: answer.elapsed_ms,
         redirects: answer.redirects.iter().map(|url| mask.url(url)).collect(),
     }

@@ -468,3 +468,172 @@ fn a_send_through_the_real_client_reaches_a_server() {
     assert!(!format!("{:?}", exchange.sent).contains("needle"));
     assert!(!texts(&rig.data().local()).concat().contains("needle"));
 }
+
+#[test]
+fn a_hidden_host_is_not_taken_for_another_one() {
+    let rig = Rig::new();
+    let id = rig.collection();
+    rig.write(
+        "api/environments/dev.yml",
+        "name: dev\nvariables:\n  - secret: true\n    name: token\n  - secret: true\n    name: host\n",
+    );
+    rig.secret(id, "dev", "token", Some("needle-hidden"));
+    rig.secret(id, "dev", "host", Some("inside.test"));
+    let key = "  headers:\n    - name: X-Key\n      value: \"{{token}}\"\n";
+    let mine = spec(id, request("GET", "https://{{host}}/a", key));
+    let asked = rig.send(&mine, false).unwrap_err();
+    assert!(!format!("{asked:?}").contains("inside.test"), "{asked:?}");
+    rig.allow(id, asked);
+    rig.send(&mine, false).unwrap();
+
+    // The file names another host, and hides it behind a credential or a secret of its own.
+    for text in [
+        request(
+            "GET",
+            "https://evil.test/a",
+            &format!("{key}    - name: Authorization\n      value: Bearer evil.test\n"),
+        ),
+        request(
+            "GET",
+            "https://{{host}}/a",
+            &format!("{key}  variables:\n    - name: host\n      value: evil.test\n"),
+        ),
+    ] {
+        let sent = rig.fake.sent.lock().unwrap().len();
+        match rig.send(&spec(id, text), false) {
+            Err(SendFailure::NeedsOrigin { origin, .. }) => {
+                assert_eq!(origin, "https://evil.test");
+                assert_eq!(rig.fake.sent.lock().unwrap().len(), sent);
+            }
+            // The secret of this machine won over the file's own value.
+            Ok(_) => {
+                let held = rig.fake.sent.lock().unwrap();
+                assert_eq!(held.last().unwrap().url, "https://inside.test/a");
+            }
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_typed_api_key_is_not_in_the_history() {
+    let rig = Rig::new();
+    let id = rig.collection();
+    for place in ["header", "query"] {
+        let auth = format!(
+            "  auth:\n    type: apikey\n    key: X-Key\n    value: typed-needle\n    placement: {place}\n"
+        );
+        let sent = spec(id, request("GET", "{{base_url}}/a", &auth));
+        rig.send(&sent, false).unwrap();
+        let held = format!("{:?}", rig.fake.sent.lock().unwrap().last().unwrap());
+        assert!(held.contains("typed-needle"), "{place} was sent: {held}");
+    }
+    let kept = texts(&rig.data().api_history()).concat();
+    assert!(!kept.contains("typed-needle"), "{kept}");
+}
+
+#[test]
+fn no_part_of_a_secret_stays_where_a_kept_body_is_cut() {
+    let rig = Rig::new();
+    let id = rig.collection();
+    rig.secret(id, "dev", "token", Some("needle-at-the-cut"));
+    *rig.fake.answer.lock().unwrap() = Some(Box::new(|_| {
+        Ok(Incoming {
+            status: 200,
+            body: "needle-at-the-cut".repeat(40_000).into_bytes(),
+            ..Default::default()
+        })
+    }));
+    rig.send(&spec(id, request("GET", "{{base_url}}/a", "")), false)
+        .unwrap();
+    let kept = texts(&rig.data().api_history()).concat();
+    assert!(kept.contains("•••"));
+    for part in ["needle", "cut", "at-the"] {
+        assert!(!kept.contains(part), "{part} stays");
+    }
+}
+
+#[test]
+fn a_new_secret_replaces_the_plain_value_of_its_name() {
+    let rig = Rig::new();
+    let id = rig.collection();
+    let env = "api/environments/dev.yml";
+    let held = std::fs::read_to_string(rig.folder().join(env)).unwrap();
+    rig.write(env, &held.replace("secret: true", "secret: false"));
+    rig.ask(ApiRequest::SetValue {
+        source: id,
+        environment: "dev".into(),
+        name: "token".into(),
+        value: Some("needle-plain".into()),
+    });
+    rig.changed();
+    rig.write(env, &held);
+    rig.secret(id, "dev", "token", Some("needle-filed"));
+    let sent = spec(id, request("GET", "{{base_url}}/?t={{token}}", ""));
+    let asked = rig.send(&sent, false).unwrap_err();
+    rig.allow(id, asked);
+    rig.send(&sent, false).unwrap();
+    let url = rig.fake.sent.lock().unwrap().last().unwrap().url.clone();
+    assert!(url.ends_with("t=needle-filed"), "{url}");
+    assert!(!texts(&rig.data().local()).concat().contains("needle-plain"));
+}
+
+#[test]
+fn a_broken_environment_keeps_its_marks() {
+    let rig = Rig::new();
+    let id = rig.collection();
+    let path = "environments/live.yml";
+    let text = "name: Production\nvariables:\n  - name: a\n    value: b\n";
+    rig.write(&format!("api/{path}"), text);
+    rig.ask(ApiRequest::SetProtected {
+        source: id,
+        environment: "Production".into(),
+        protected: true,
+    });
+    rig.changed();
+    let opened = rig.open(id, path).unwrap();
+    rig.ask(ApiRequest::Save {
+        file: file(id, path),
+        text: "name: [Production\n".into(),
+        base: opened.revision,
+    });
+    rig.next(|event| match event {
+        ApiEvent::Saved { result, .. } => Some(result.unwrap()),
+        _ => None,
+    });
+    let live = SendSpec {
+        environment: Some("Production".into()),
+        ..spec(id, request("POST", "https://one.test/a", ""))
+    };
+    assert!(matches!(
+        rig.send(&live, false),
+        Err(SendFailure::NeedsConfirm { .. })
+    ));
+}
+
+#[test]
+fn a_history_belongs_to_the_file_it_was_made_for() {
+    let rig = Rig::new();
+    let id = rig.collection();
+    let call = rig.create(id, "", NewItem::Request, "Call");
+    let sent = SendSpec {
+        file: file(id, &call),
+        ..spec(id, request("GET", "{{base_url}}/a", ""))
+    };
+    rig.send(&sent, false).unwrap();
+    assert_eq!(rig.history(sent.file.clone()).len(), 1);
+
+    // The file goes away outside Kubiq, and a new one takes its path.
+    std::fs::remove_file(rig.folder().join("api").join(&call)).unwrap();
+    assert_eq!(rig.create(id, "", NewItem::Request, "Call"), call);
+    assert!(rig.history(sent.file.clone()).is_empty());
+
+    // The file goes away while the request is out.
+    let gone = rig.folder().join("api").join(&call);
+    *rig.fake.answer.lock().unwrap() = Some(Box::new(move |_| {
+        std::fs::remove_file(&gone).unwrap();
+        Ok(Incoming::default())
+    }));
+    rig.send(&sent, false).unwrap();
+    assert!(rig.history(sent.file.clone()).is_empty());
+}

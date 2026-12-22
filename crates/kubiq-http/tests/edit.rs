@@ -632,3 +632,88 @@ examples:
     let out = apply(proposal, field(None, Field::Url("x".into())));
     assert_eq!(changed(proposal, &out).0.len(), 1);
 }
+
+#[test]
+fn a_file_part_becomes_text() {
+    let text = "http:\n  body:\n    type: multipart-form\n    data:\n      - name: f\n        type: file\n        value: [a.txt]\n";
+    let body = Body::Multipart(vec![Part {
+        name: "f".into(),
+        value: PartValue::Text("hello".into()),
+        content_type: None,
+        disabled: false,
+    }]);
+    let out = apply(text, field(None, Field::Body(body.clone())));
+    assert_eq!(read::request(&out).unwrap().body, body);
+}
+
+#[test]
+fn a_renamed_row_keeps_its_keys() {
+    let mut headers = read::request(REQUEST).unwrap().headers;
+    headers[0].name = "X-Accept".into();
+    let out = apply(REQUEST, field(None, Field::Headers(headers.clone())));
+    assert_eq!(
+        changed(REQUEST, &out),
+        (vec!["    - name: Accept"], vec!["    - name: X-Accept"])
+    );
+    // Two rows that go and two that come are no rename.
+    let headers = vec![Pair::new("A", "1"), Pair::new("B", "2")];
+    let out = apply(REQUEST, field(None, Field::Headers(headers)));
+    assert!(!out.contains("what we read"));
+}
+
+#[test]
+fn items_that_are_no_mapping_stay() {
+    let text = "http:\n  headers:\n    - first\n    - name: A\n      value: x\n    - middle\n    - name: B\n      value: y\n";
+    let out = apply(text, field(None, Field::Headers(vec![Pair::new("B", "z")])));
+    assert_eq!(
+        out,
+        "http:\n  headers:\n    - first\n    - middle\n    - name: B\n      value: z\n"
+    );
+    let out = apply(text, field(None, Field::Headers(Vec::new())));
+    assert_eq!(out, "http:\n  headers:\n    - first\n    - middle\n");
+}
+
+#[test]
+fn no_body_keeps_the_other_variants() {
+    let variants = "body:\n    - title: one\n      body: { type: text, data: one }\n    - title: two\n      selected: true\n      body: { type: text, data: two }\n";
+    let out = apply(
+        &format!("http:\n  {variants}"),
+        field(None, Field::Body(Body::None)),
+    );
+    assert_eq!(read::request(&out).unwrap().body, Body::None);
+    assert!(
+        out.contains("data: one") && !out.contains("data: two"),
+        "{out}"
+    );
+
+    let example = variants.replace("\n  ", "\n      ");
+    let out = apply(
+        &format!("http:\n  method: GET\nexamples:\n  - name: e\n    request:\n      {example}"),
+        field(Some(0), Field::Body(Body::None)),
+    );
+    let request = read::request(&out).unwrap();
+    assert_eq!(request.examples[0].body, Some(Body::None));
+    assert!(out.contains("data: one"), "{out}");
+}
+
+#[test]
+fn a_flow_value_leaves_no_text_in_a_comment() {
+    for (value, comment) in [
+        ("[{name: q, value: \"a #b\"}]", ""),
+        ("[{name: q, value: \"a #b\"}]", " # kept"),
+        ("&p [{name: q, value: 'a #b'}]", " # kept"),
+    ] {
+        let text = format!("http:\n  params: {value}{comment}\n");
+        let params = vec![Param {
+            kind: ParamKind::Query,
+            pair: Pair::new("q", "2"),
+        }];
+        let out = apply(&text, field(None, Field::Params(params.clone())));
+        assert_eq!(read::request(&out).unwrap().params, params);
+        assert!(
+            out.starts_with(&format!("http:\n  params:{comment}\n")),
+            "{out}"
+        );
+        assert!(!out.contains("#b"), "{out}");
+    }
+}

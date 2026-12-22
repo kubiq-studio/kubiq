@@ -7110,6 +7110,11 @@ it opens a connection. A send to an origin that is not on the list is refused wi
 the window asks the person. A redirect to another origin drops the headers that hold a secret. A
 body that holds a secret is not sent again to another origin.
 
+A host can hold a secret too. The question then hides that part, and shows a fingerprint of the real
+origin. The list holds the same text, so an answer for one hidden host does not allow another. Only a
+value that this machine holds is hidden there. A file can call any text a secret, and it must not
+hide its own host.
+
 **Why:** an environment file is a project file. A pull request or an agent can change `base_url`, and
 the next send would give another host the password. `D291` closes the same hole for Azure tokens.
 

@@ -108,6 +108,9 @@ fn set_text(map: &mut Mapping, key: &str, value: &str, order: &[&str]) {
                 .unwrap_or(0);
             if let Value::Mapping(variant) = &mut list[at] {
                 set_text(variant, "value", value, &["title", "selected", "value"]);
+            } else {
+                // A plain list, as the paths of a file part.
+                set(map, key, text(value), order);
             }
         }
         _ => set(map, key, text(value), order),
@@ -123,32 +126,59 @@ fn set_flag(map: &mut Mapping, key: &str, on: bool, order: &[&str]) {
     }
 }
 
-/// The new list, each entry built on the old entry of the same identity.
+/// The new list, each entry built on the old entry of the same identity. When one entry has no old
+/// one and the count is the same, it is the renamed entry of that place. An old item that is no
+/// mapping is not shown to the person, so it stays after the entry it followed.
 fn merge<T>(
     old: Option<&Value>,
     new: &[T],
     same: impl Fn(&Value, &T) -> bool,
     write: impl Fn(&mut Mapping, &T),
 ) -> Value {
-    let mut old: Vec<Option<&Mapping>> = old
+    let old = old
         .and_then(Value::as_sequence)
-        .map(|list| list.iter().map(Value::as_mapping).collect())
+        .map(Vec::as_slice)
         .unwrap_or_default();
-    let out = new
+    // The indexes into `old` of the entries that no new one has taken.
+    let entries: Vec<usize> = (0..old.len()).filter(|&at| old[at].is_mapping()).collect();
+    let mut free = entries.clone();
+    let mut from: Vec<Option<usize>> = new
         .iter()
         .map(|item| {
-            let found = old
-                .iter()
-                .position(|slot| slot.is_some_and(|map| same(&Value::Mapping(map.clone()), item)));
-            let mut map = found
-                .and_then(|at| old[at].take())
-                .cloned()
-                .unwrap_or_default();
-            write(&mut map, item);
-            Value::Mapping(map)
+            let found = free.iter().position(|&at| same(&old[at], item))?;
+            Some(free.remove(found))
         })
         .collect();
-    Value::Sequence(out)
+    if let [renamed] = free[..]
+        && entries.len() == new.len()
+        && let Some(place) = from.iter().position(Option::is_none)
+        && entries[place] == renamed
+    {
+        from[place] = Some(renamed);
+    }
+
+    let mut out: Vec<(Option<usize>, Value)> = Vec::new();
+    for (item, from) in new.iter().zip(from) {
+        let mut map = from
+            .and_then(|at| old[at].as_mapping())
+            .cloned()
+            .unwrap_or_default();
+        write(&mut map, item);
+        out.push((from, Value::Mapping(map)));
+    }
+    for (at, item) in old.iter().enumerate().filter(|(_, v)| !v.is_mapping()) {
+        let place = out
+            .iter()
+            .rposition(|(from, _)| from.is_some_and(|from| from < at))
+            .map_or(0, |before| before + 1);
+        out.insert(place, (Some(at), item.clone()));
+    }
+    Value::Sequence(out.into_iter().map(|(_, value)| value).collect())
+}
+
+/// `None` for an empty list: its key goes.
+pub(crate) fn filled(list: Value) -> Option<Value> {
+    Some(list).filter(|list| list.as_sequence().is_some_and(|list| !list.is_empty()))
 }
 
 pub(crate) fn pairs(old: Option<&Value>, new: &[Pair]) -> Value {
@@ -213,16 +243,13 @@ fn parts(old: Option<&Value>, new: &[Part]) -> Value {
 pub(crate) fn body(old: Option<&Value>, new: &Body) -> Option<Value> {
     // In a list of titled variants only the selected one changes.
     if let Some(Value::Sequence(variants)) = old {
-        if *new == Body::None {
-            return None;
-        }
         let mut variants = variants.clone();
         let at = variants
             .iter()
             .position(|v| v.get("selected").and_then(Value::as_bool) == Some(true))
             .unwrap_or(0);
         if let Some(Value::Mapping(variant)) = variants.get_mut(at) {
-            let value = body(variant.get("body"), new)?;
+            let value = example_body(variant.get("body"), new);
             set(variant, "body", value, &["title", "selected", "body"]);
             return Some(Value::Sequence(variants));
         }
@@ -283,7 +310,7 @@ pub(crate) fn body(old: Option<&Value>, new: &Body) -> Option<Value> {
     Some(Value::Mapping(map))
 }
 
-/// The body of an example, where a missing key means "the request's body".
+/// The body of an example, where a missing key means "the request's body", or of a titled variant.
 pub(crate) fn example_body(old: Option<&Value>, new: &Body) -> Value {
     body(old, new).unwrap_or_else(|| {
         let mut map = Mapping::new();

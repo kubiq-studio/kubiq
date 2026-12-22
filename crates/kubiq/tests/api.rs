@@ -12,16 +12,16 @@ use kubiq::state::api::body::{self, BodyKind};
 use kubiq::state::api::tab::{ApiTab, Doc, FileLoad, Outcome};
 use kubiq::state::api::widgets::Table;
 use kubiq::state::api::{
-    ApiDialog, ApiState, Node, api_key, file_from_key, moved_path, source_from,
+    ApiDialog, ApiState, MenuOwner, Node, api_key, file_from_key, moved_path, source_from,
 };
 use kubiq::state::dock::{PanelKind, Region};
 use kubiq::state::{RailMode, WindowRegistry, prefs};
 use kubiq_http::edit::{Edit, Field};
-use kubiq_http::model::{Auth, Pair, ParamKind};
+use kubiq_http::model::{Auth, Body, Pair, ParamKind, Part, PartValue};
 use kubiq_proto::api::{
     ApiEnvironment, ApiEvent, ApiFile, ApiNode, ApiRequest, ApiSource, ApiTree, CollectionPlace,
-    Exchange, ItemKind, Layer, OpenedFile, ResponseView, SaveRefusal, SendFailure, SentView,
-    VariableView,
+    Exchange, ItemKind, Layer, NewItem, OpenedFile, ResponseView, SaveRefusal, SendFailure,
+    SentView, VariableView,
 };
 use kubiq_proto::bus::{self, FromClient};
 use kubiq_proto::ids::{ApiSendId, ApiSourceId, ProjectId};
@@ -292,6 +292,97 @@ fn a_refusal_ends_every_request_that_waits() {
         Some(Outcome::Failed { failure: SendFailure::Failed(why), .. }) if why == "Not on a drone."
     ));
     assert!(matches!(api.tabs[1].load, FileLoad::Failed(_)));
+    assert_eq!(api.refusal.as_deref(), Some("Not on a drone."));
+}
+
+#[test]
+fn a_refusal_of_a_project_with_sources_ends_nothing() {
+    let mut tab = login();
+    let id = ApiSendId::generate();
+    tab.running = Some(kubiq::state::api::tab::Running {
+        id,
+        spec: tab.spec(None),
+        confirmed: false,
+        started: std::time::Instant::now(),
+    });
+    tab.saving = Some(tab.text.clone());
+    let mut api = ApiState {
+        tabs: vec![tab],
+        loaded: true,
+        ..Default::default()
+    };
+    api.refused("That name is taken.".to_string());
+    assert!(api.tab_sending(id).is_some());
+    assert!(api.tabs[0].saving.is_some());
+    assert_eq!(api.problem.as_deref(), Some("That name is taken."));
+    assert_eq!(api.refusal, None);
+}
+
+#[test]
+fn a_rename_reaches_a_tab_with_changes_and_is_no_conflict() {
+    let renamed = LOGIN.replace("Login", "Sign in");
+    let mut tab = login();
+    tab.edit(&tab.field(Field::Method("PUT".to_string())));
+    tab.opened(Ok(opened(&renamed, "2")));
+    assert!(tab.conflict.is_none() && tab.dirty());
+    assert_eq!(
+        (tab.saved.as_str(), tab.revision.as_str()),
+        (renamed.as_str(), "2")
+    );
+    assert_eq!(tab.title(), "Sign in");
+    assert_eq!(tab.request().unwrap().method, "PUT");
+
+    // The tab has a new name of its own.
+    let mut tab = login();
+    tab.set_text(LOGIN.replace("Login", "Mine"));
+    tab.opened(Ok(opened(&renamed, "2")));
+    assert!(tab.conflict.is_some());
+    assert_eq!(tab.title(), "Mine");
+}
+
+#[test]
+fn a_conflict_ends_when_the_file_goes_back() {
+    let mut tab = login();
+    tab.edit(&tab.field(Field::Method("PUT".to_string())));
+    tab.opened(Ok(opened(&LOGIN.replace("POST", "PATCH"), "2")));
+    assert!(tab.conflict.is_some());
+    tab.opened(Ok(opened(LOGIN, "1")));
+    assert!(tab.conflict.is_none() && tab.dirty());
+}
+
+#[test]
+fn the_rows_of_a_json_answer_follow_what_is_shut() {
+    let mut tab = login();
+    let mut answer = |body: &[u8], mime: &str| {
+        let mut exchange = exchange("");
+        exchange.response.headers = vec![Pair::new("content-type", mime)];
+        exchange.response.body = body.to_vec();
+        let id = ApiSendId::generate();
+        tab.running = Some(kubiq::state::api::tab::Running {
+            id,
+            spec: tab.spec(None),
+            confirmed: false,
+            started: std::time::Instant::now(),
+        });
+        let view = body::prepare(&exchange.response);
+        assert!(tab.done(id, Ok((exchange, view))));
+        let saves = tab.can_save_example();
+        assert_eq!(saves, tab.example_response().is_some(), "{mime}");
+        if mime == "application/json" {
+            assert_eq!(*tab.json_rows, [0, 1, 2, 3]);
+            tab.toggle_json(1);
+            assert_eq!(*tab.json_rows, [0, 1, 3]);
+            tab.toggle_json(1);
+            assert_eq!(tab.json_rows.len(), 4);
+        } else {
+            assert!(tab.json_rows.is_empty());
+        }
+        saves
+    };
+    assert!(answer(br#"{"a":[1],"b":2}"#, "application/json"));
+    assert!(answer(b"", "text/plain"));
+    assert!(!answer(&[b'a', 0xff, b'b'], "text/plain"));
+    assert!(!answer(&[0x89, 0x50], "image/png"));
 }
 
 #[test]
@@ -367,6 +458,33 @@ impl Fixture {
             },
         );
         cx.run_until_parked();
+    }
+
+    fn event_of(&self, project_id: ProjectId, event: ApiEvent, cx: &mut TestAppContext) {
+        self.host.send(
+            bus::To::Everyone,
+            Message::ApiEvent {
+                project_id,
+                event: Box::new(event),
+            },
+        );
+        cx.run_until_parked();
+    }
+
+    /// Change the open tab's method, and do not save it.
+    fn make_dirty(&self, key: &str, cx: &mut TestAppContext) {
+        let key = key.to_string();
+        self.act(cx, move |state, _, cx| {
+            state.set_api_field(&key, Field::Method("PUT".to_string()), cx)
+        });
+    }
+
+    /// Whether the tab is open, with its panel on screen.
+    fn shows(&self, key: &str, cx: &mut TestAppContext) -> bool {
+        self.state.read_with(cx, |state, cx| {
+            state.api(cx).unwrap().tab(key).is_some()
+                && state.kind_on_screen(&PanelKind::ApiRequest(key.to_string()), cx)
+        })
     }
 
     /// Every message the window sent since the last call.
@@ -977,4 +1095,345 @@ fn a_download_writes_the_bytes_of_the_answer(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     assert_eq!(waits(cx), 0);
+}
+
+fn creates(asked: Vec<ApiRequest>) -> Vec<(String, String)> {
+    asked
+        .into_iter()
+        .filter_map(|request| match request {
+            ApiRequest::Create { folder, text, .. } => Some((folder, text.unwrap_or_default())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn a_deleted_request_keeps_its_text_until_the_new_file_is_there(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let source = fx.with_login(cx).source;
+    let file = ApiFile {
+        source,
+        path: "old/order.yml".to_string(),
+    };
+    let key = api_key(&file);
+    let open = file.clone();
+    fx.act(cx, move |state, _, cx| state.open_api_file(open, cx));
+    let answer = ApiEvent::Opened {
+        file: file.clone(),
+        result: Ok(opened(LOGIN, "1")),
+    };
+    fx.event(answer, cx);
+    fx.make_dirty(&key, cx);
+    fx.event(
+        ApiEvent::Removed(ApiFile {
+            source,
+            path: "old".to_string(),
+        }),
+        cx,
+    );
+    assert!(fx.tab(&key, cx, |tab| tab.gone));
+    fx.asked();
+    let restore = |cx: &mut TestAppContext| {
+        let key = key.clone();
+        fx.act(cx, move |state, _, cx| {
+            state.restore_api_file(&key, cx);
+            state.restore_api_file(&key, cx);
+        });
+        let made = creates(fx.asked());
+        assert_eq!(made.len(), 1, "one file for two presses");
+        assert_eq!(made[0].0, "", "the folder is gone too");
+        assert!(made[0].1.contains("method: PUT"));
+    };
+    let created = |result, cx: &mut TestAppContext| {
+        fx.event(
+            ApiEvent::Created {
+                source,
+                item: NewItem::Request,
+                result,
+            },
+            cx,
+        )
+    };
+    restore(cx);
+    created(Err("The disk is full.".to_string()), cx);
+    fx.tab(&key, cx, |tab| {
+        assert!(tab.text.contains("method: PUT"));
+        assert_eq!(tab.error.as_deref(), Some("The disk is full."));
+    });
+    restore(cx);
+    let new = ApiFile {
+        source,
+        path: "order.yml".to_string(),
+    };
+    created(Ok(new.clone()), cx);
+    assert!(!fx.shows(&key, cx));
+    assert!(fx.shows(&api_key(&new), cx));
+}
+
+#[gpui::test]
+fn a_restored_file_with_the_same_path_keeps_its_tab(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let file = fx.with_login(cx);
+    let key = api_key(&file);
+    fx.make_dirty(&key, cx);
+    fx.event(ApiEvent::Removed(file.clone()), cx);
+    let k = key.clone();
+    fx.act(cx, move |state, _, cx| state.restore_api_file(&k, cx));
+    fx.asked();
+    fx.event(
+        ApiEvent::Created {
+            source: file.source,
+            item: NewItem::Request,
+            result: Ok(file.clone()),
+        },
+        cx,
+    );
+    assert!(fx.shows(&key, cx));
+    assert!(fx.asked().contains(&ApiRequest::Open(file)));
+    assert!(!fx.tab(&key, cx, |tab| tab.gone));
+}
+
+#[gpui::test]
+fn a_rename_that_keeps_the_path_keeps_the_tab(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let file = fx.with_login(cx);
+    let key = api_key(&file);
+    fx.event(
+        ApiEvent::Moved {
+            from: file.clone(),
+            to: file,
+        },
+        cx,
+    );
+    assert!(fx.shows(&key, cx));
+}
+
+#[gpui::test]
+fn the_answers_of_a_background_project_leave_the_dock_alone(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let file = fx.with_login(cx);
+    let key = api_key(&file);
+    // A second root holds the same source, as a linked workspace does.
+    let snapshot = a_project();
+    let other = snapshot.record.id;
+    cx.update(|cx| cx.global_mut::<WindowRegistry>().apply(snapshot));
+    fx.act(cx, move |state, _, cx| {
+        state.take_project(other, cx);
+        assert_eq!(state.project(cx), Some(other));
+    });
+    fx.act(cx, |state, _, cx| state.set_rail_mode(RailMode::API, cx));
+    let mut held = source("shop");
+    held.id = file.source;
+    fx.event_of(other, ApiEvent::Sources(vec![held]), cx);
+    let open = file.clone();
+    fx.act(cx, move |state, _, cx| state.open_api_file(open, cx));
+    fx.event_of(
+        other,
+        ApiEvent::Opened {
+            file: file.clone(),
+            result: Ok(opened(LOGIN, "1")),
+        },
+        cx,
+    );
+    assert!(fx.shows(&key, cx));
+
+    let to = ApiFile {
+        path: "sign-in.yml".to_string(),
+        ..file.clone()
+    };
+    let moved = api_key(&to);
+    fx.event(
+        ApiEvent::Moved {
+            from: file.clone(),
+            to: to.clone(),
+        },
+        cx,
+    );
+    assert!(fx.shows(&key, cx), "the tab on screen stays");
+    assert!(!fx.shows(&moved, cx), "and no other one opens");
+
+    // The first project comes back with the tab under its new path alone.
+    let first = fx.project;
+    fx.act(cx, move |state, _, cx| state.activate_project(first, cx));
+    cx.run_until_parked();
+    fx.state.read_with(cx, |state, cx| {
+        let keys: Vec<_> = state
+            .api(cx)
+            .unwrap()
+            .tabs
+            .iter()
+            .map(|tab| &tab.key)
+            .collect();
+        assert_eq!(keys, [&moved]);
+    });
+
+    fx.act(cx, move |state, _, cx| state.activate_project(other, cx));
+    fx.event(ApiEvent::Removed(to), cx);
+    fx.act(cx, move |state, _, cx| state.activate_project(first, cx));
+    cx.run_until_parked();
+    fx.state.read_with(cx, |state, cx| {
+        assert!(state.api(cx).unwrap().tabs.is_empty());
+    });
+}
+
+#[gpui::test]
+fn a_row_with_no_name_outlives_a_change_elsewhere(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let key = api_key(&fx.with_login(cx));
+    let k = key.clone();
+    fx.act(cx, move |state, window, cx| {
+        state.add_api_row(&k, Table::Headers, ParamKind::Query, false, window, cx)
+    });
+    let value = fx.tab(&key, cx, |tab| {
+        tab.widgets.as_ref().unwrap().rows(Table::Headers)[1]
+            .value
+            .clone()
+    });
+    fx.act(cx, move |_, window, cx| {
+        value.update(cx, |input, cx| input.insert("abc", window, cx))
+    });
+    fx.make_dirty(&key, cx);
+    let values = fx.state.read_with(cx, |state, cx| {
+        let tab = state.api(cx).unwrap().tab(&key).unwrap();
+        tab.widgets
+            .as_ref()
+            .unwrap()
+            .rows(Table::Headers)
+            .iter()
+            .map(|row| row.value.read(cx).value().to_string())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(values, ["application/json", "abc"]);
+}
+
+#[gpui::test]
+fn a_file_path_with_a_comma_stays_one_path(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let key = api_key(&fx.with_login(cx));
+    let part = |name: &str, value: PartValue| Part {
+        name: name.to_string(),
+        value,
+        content_type: None,
+        disabled: false,
+    };
+    let files = PartValue::Files(vec!["a,b.txt".to_string(), "c.txt".to_string()]);
+    let body = Body::Multipart(vec![
+        part("file", files.clone()),
+        part("note", PartValue::Text("x".to_string())),
+    ]);
+    let k = key.clone();
+    fx.act(cx, move |state, _, cx| {
+        state.set_api_field(&k, Field::Body(body), cx)
+    });
+    let id = fx.tab(&key, cx, |tab| {
+        tab.widgets.as_ref().unwrap().rows(Table::Parts)[1].id
+    });
+    let k = key.clone();
+    fx.act(cx, move |state, _, cx| {
+        state.toggle_api_row(&k, Table::Parts, id, cx)
+    });
+    let Body::Multipart(parts) = fx.tab(&key, cx, |tab| tab.request().unwrap().body.clone()) else {
+        panic!("the body is multipart");
+    };
+    assert_eq!(parts[0].value, files);
+    assert!(parts[1].disabled);
+}
+
+#[gpui::test]
+fn the_arrows_live_through_a_menu_that_gets_shorter(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let key = api_key(&fx.with_login(cx));
+    let k = key.clone();
+    fx.act(cx, move |state, window, cx| {
+        state.add_api_example(&k, cx);
+        state.open_api_menu(MenuOwner::Example(k.clone()), (0., 0.), cx);
+        assert!(state.api_menu_key("up", window, cx));
+        let tab = state.api_mut(cx).unwrap().tab_mut(&k).unwrap();
+        tab.set_text(LOGIN.to_string());
+        assert!(state.api_menu_key("up", window, cx));
+    });
+}
+
+#[gpui::test]
+fn save_and_close_with_the_caret_in_the_tab_are_for_the_tab(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let file = fx.with_login(cx);
+    let key = api_key(&file);
+    cx.update(kubiq::app::install_key_bindings);
+    fx.with_keys(&key, cx);
+    fx.make_dirty(&key, cx);
+    // A tab of another region came forward last.
+    fx.act(cx, |state, _, _| {
+        state.workbench.active_panel = Some(PanelKind::Logs)
+    });
+    fx.asked();
+    fx.keys("cmd-s", cx);
+    assert!(
+        fx.asked()
+            .iter()
+            .any(|request| matches!(request, ApiRequest::Save { .. }))
+    );
+    fx.keys("cmd-w", cx);
+    assert!(fx.shows(&key, cx), "a tab with changes asks first");
+    fx.state.read_with(cx, |state, _| {
+        assert!(state.workbench.file_dialog.is_some());
+    });
+    fx.act(cx, |state, _, _| state.workbench.file_dialog = None);
+    fx.event(
+        ApiEvent::Saved {
+            file,
+            result: Ok("2".to_string()),
+        },
+        cx,
+    );
+    fx.keys("cmd-w", cx);
+    assert!(!fx.shows(&key, cx));
+}
+
+#[gpui::test]
+fn the_window_sends_only_a_tab_that_is_in_view(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let file = fx.with_login(cx);
+    let key = api_key(&file);
+    fx.with_keys(&key, cx);
+    let running = |cx: &mut TestAppContext| fx.tab(&key, cx, |tab| tab.running.is_some());
+    fx.act(cx, move |state, window, cx| {
+        state.api_mut(cx).unwrap().dialog = Some(ApiDialog::Delete {
+            file,
+            label: "Login".to_string(),
+            folder: false,
+        });
+        assert!(!state.send_active_api(window, cx), "a question is open");
+    });
+    fx.keys("cmd-enter", cx);
+    assert!(!running(cx));
+    fx.act(cx, |state, _, cx| state.close_api_dialog(cx));
+    fx.act(cx, |state, _, cx| {
+        state.set_rail_mode(RailMode::CONTROL, cx)
+    });
+    let kind = PanelKind::ApiRequest(key.clone());
+    fx.act(cx, move |state, window, cx| {
+        state.workbench.active_panel = Some(kind);
+        assert!(!state.send_active_api(window, cx), "the tab is not in view");
+    });
+    assert!(!running(cx));
+}
+
+#[gpui::test]
+fn a_send_from_the_yaml_does_not_read_the_url_field(cx: &mut TestAppContext) {
+    let fx = Fixture::open(cx);
+    let key = api_key(&fx.with_login(cx));
+    let url = fx.tab(&key, cx, |tab| tab.widgets.as_ref().unwrap().url.clone());
+    let k = key.clone();
+    fx.act(cx, move |state, window, cx| {
+        url.update(cx, |url, cx| {
+            url.set_value("curl https://a.test", window, cx)
+        });
+        state.show_api_facet(&k, kubiq::state::api::tab::Facet::Yaml, cx);
+        state.send_api(&k, cx);
+    });
+    fx.tab(&key, cx, |tab| {
+        assert!(tab.running.is_some());
+        assert_eq!(tab.text, LOGIN);
+    });
 }

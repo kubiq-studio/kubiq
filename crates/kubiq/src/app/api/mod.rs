@@ -5,9 +5,10 @@
 //! the methods here and never reach `self.bus`.
 
 use super::*;
-use crate::state::api::tab::Viewing;
+use crate::state::api::tab::{FileLoad, Viewing};
 use crate::state::api::{
-    ApiAction, ApiDialog, ApiMenu, ApiState, MenuOwner, NameFor, Node, api_key, body, moved_path,
+    ApiAction, ApiDialog, ApiMenu, ApiState, MenuOwner, NameFor, Node, Restoring, api_key, body,
+    moved_path,
 };
 use crate::state::settings::Status;
 use gpui::ClipboardItem;
@@ -51,6 +52,19 @@ impl AppState {
             project_id: project,
             request: Box::new(request),
         });
+    }
+
+    /// Ask for a new item. `restoring` is the tab whose text it takes.
+    fn ask_api_create(
+        &mut self,
+        project: ProjectId,
+        request: ApiRequest,
+        restoring: Option<Restoring>,
+    ) {
+        if let Some(open) = self.projects.get_mut(&project) {
+            open.api.creating.push_back(restoring);
+        }
+        self.ask_api(project, request);
     }
 
     // ── Arrival ─────────────────────────────────────────────────────
@@ -220,7 +234,8 @@ impl AppState {
                 menu.cursor = (from..entries.len()).find(stop).or(menu.cursor);
             }
             "up" => {
-                let to = menu.cursor.unwrap_or(entries.len());
+                // The entries can be fewer than when the cursor was put.
+                let to = menu.cursor.unwrap_or(entries.len()).min(entries.len());
                 menu.cursor = (0..to).rev().find(stop).or(menu.cursor);
             }
             "enter" | "space" => {
@@ -308,6 +323,20 @@ impl AppState {
                 let Some(file) = node.file().cloned() else {
                     return;
                 };
+                // The host writes the name into the file, and the tab has other changes for it.
+                let dirty = matches!(node, Node::Environment(_))
+                    && self
+                        .api(cx)
+                        .and_then(|api| api.tab(&api_key(&file)))
+                        .is_some_and(|tab| tab.dirty());
+                if dirty {
+                    self.toast(
+                        Status::Warning,
+                        "Save the environment before you rename it.",
+                        cx,
+                    );
+                    return;
+                }
                 let label = self.api_label(&node, cx);
                 self.ask_api_name(NameFor::Rename(file), &label, window, cx);
             }
@@ -390,7 +419,7 @@ impl AppState {
             name: open.api.free_copy_name(&file, &name),
             text: Some(text),
         };
-        self.ask_api(project, request);
+        self.ask_api_create(project, request, None);
     }
 
     /// The name a row shows.
@@ -528,7 +557,7 @@ impl AppState {
                         folder,
                         item,
                         text,
-                    } => self.ask_api(
+                    } => self.ask_api_create(
                         project,
                         ApiRequest::Create {
                             source,
@@ -537,6 +566,7 @@ impl AppState {
                             name,
                             text,
                         },
+                        None,
                     ),
                     NameFor::Rename(file) => {
                         self.ask_api(project, ApiRequest::Rename { file, name })
@@ -602,7 +632,7 @@ impl AppState {
                     self.ask_api(project, ApiRequest::Find);
                 }
                 for file in gone {
-                    self.api_file_removed(project, &file);
+                    self.api_file_removed(project, &file, cx);
                 }
                 // Before the frame, because a tab with no state is not drawn. The panels are those
                 // of the project on screen.
@@ -658,30 +688,27 @@ impl AppState {
                     tab.save_answered(result);
                 }
             }
-            ApiEvent::Created { item, result, .. } => match result {
-                Ok(file) if item == NewItem::Folder => {
-                    api.reveal(&file);
-                    api.selected = Some(Node::Folder(file));
-                }
-                Ok(file) => {
-                    api.reveal(&file);
-                    if self.project(cx) == Some(project) {
-                        self.open_api_file(file, cx);
-                    }
-                }
-                Err(reason) => api.problem = Some(reason),
-            },
+            ApiEvent::Created { item, result, .. } => {
+                let restoring = api.creating.pop_front().flatten();
+                self.api_created(project, item, result, restoring, cx);
+            }
             ApiEvent::Moved { from, to } => {
                 let keys = api.moved(&from, &to);
+                let on_screen = self.project(cx) == Some(project);
                 for (old, new) in keys {
-                    self.pending_panels
-                        .push(PanelEdit::Close(PanelKind::ApiRequest(old)));
-                    self.pending_panels
-                        .push(PanelEdit::Open(PanelKind::ApiRequest(new.clone())));
+                    if on_screen {
+                        self.pending_panels
+                            .push(PanelEdit::Close(PanelKind::ApiRequest(old)));
+                        self.pending_panels
+                            .push(PanelEdit::Open(PanelKind::ApiRequest(new.clone())));
+                    } else if let Some(open) = self.projects.get_mut(&project) {
+                        open.api.left.remove(&new);
+                        open.api.left.insert(old);
+                    }
                     self.api_ask_variables_later(project, &new, cx);
                 }
             }
-            ApiEvent::Removed(file) => self.api_file_removed(project, &file),
+            ApiEvent::Removed(file) => self.api_file_removed(project, &file, cx),
             ApiEvent::Started(_) => {}
             ApiEvent::Done { id, result } => {
                 if api.tab_sending(id).is_none() {
@@ -766,15 +793,79 @@ impl AppState {
         }
     }
 
+    /// The host's answer about a new item. The tab whose text it took closes, unless its text
+    /// changed since.
+    fn api_created(
+        &mut self,
+        project: ProjectId,
+        item: NewItem,
+        result: Result<ApiFile, String>,
+        restoring: Option<Restoring>,
+        cx: &mut Context<Self>,
+    ) {
+        let on_screen = self.project(cx) == Some(project);
+        let Some(api) = self.projects.get_mut(&project).map(|open| &mut open.api) else {
+            return;
+        };
+        let held = restoring.and_then(|held| Some((api.tab_mut(&held.key)?, held.text)));
+        let file = match result {
+            Ok(file) => file,
+            Err(reason) => {
+                match held {
+                    Some((tab, _)) => tab.error = Some(reason),
+                    None => api.problem = Some(reason),
+                }
+                return;
+            }
+        };
+        if let Some((tab, text)) = held {
+            let (key, unchanged) = (tab.key.clone(), tab.text == text);
+            if tab.file == file {
+                // The new file has the old one's path, so the tab is its tab.
+                tab.gone = false;
+                tab.saved = text;
+                if unchanged {
+                    tab.load = FileLoad::Idle;
+                }
+            } else if unchanged {
+                self.end_api_tab(project, &key, on_screen);
+            }
+        }
+        let Some(api) = self.projects.get_mut(&project).map(|open| &mut open.api) else {
+            return;
+        };
+        api.reveal(&file);
+        if item == NewItem::Folder {
+            api.selected = Some(Node::Folder(file));
+        } else if on_screen {
+            self.open_api_file(file, cx);
+        }
+    }
+
+    /// Drop a tab with its panel. The panels are those of the project on screen, so another
+    /// project's is noted for its return.
+    fn end_api_tab(&mut self, project: ProjectId, key: &str, on_screen: bool) {
+        self.drop_api_tab(project, key);
+        if on_screen {
+            self.pending_panels
+                .push(PanelEdit::Close(PanelKind::ApiRequest(key.to_string())));
+        } else if let Some(open) = self.projects.get_mut(&project) {
+            open.api.left.insert(key.to_string());
+        }
+    }
+
     /// A file or a folder is gone: its clean tabs close.
-    fn api_file_removed(&mut self, project: ProjectId, file: &ApiFile) {
+    fn api_file_removed(&mut self, project: ProjectId, file: &ApiFile, cx: &App) {
+        let on_screen = self.project(cx) == Some(project);
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
         for key in open.api.removed(file) {
-            self.pending_panels
-                .push(PanelEdit::Close(PanelKind::ApiRequest(key)));
+            self.end_api_tab(project, &key, on_screen);
         }
+        let Some(open) = self.projects.get_mut(&project) else {
+            return;
+        };
         if open
             .api
             .selected
@@ -813,7 +904,8 @@ impl AppState {
         }
         for key in named {
             let file = crate::state::api::file_from_key(&key)
-                .filter(|file| open.api.source(file.source).is_some());
+                .filter(|file| open.api.source(file.source).is_some())
+                .filter(|_| !open.api.left.contains(&key));
             match file {
                 Some(file) => open.api.tabs.push(crate::state::api::ApiTab::new(file)),
                 None => self
@@ -839,6 +931,7 @@ impl AppState {
             return;
         };
         let key = api_key(&file);
+        api.left.remove(&key);
         api.reveal(&file);
         let new = api.tab(&key).is_none();
         if new {

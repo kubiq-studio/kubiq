@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::state::api::body::BodyView;
 use crate::state::api::tab::{Answer, Facet, FileLoad, Outcome, Pane, auth_of, body_as};
-use crate::state::api::{ValuePopover, folder_of};
+use crate::state::api::{Restoring, ValuePopover, folder_of};
 use kubiq_http::edit::Field;
 use kubiq_http::model::{Auth, Body};
 use kubiq_proto::api::{Exchange, SendFailure, SendSpec};
@@ -44,6 +44,35 @@ impl AppState {
         cx.notify();
     }
 
+    /// ⌘W with a request tab in front. A tab with changes asks first.
+    pub fn close_api_tab(&mut self, key: &str, cx: &mut Context<Self>) {
+        let dirty = self
+            .api(cx)
+            .and_then(|api| api.tab(key))
+            .is_some_and(|tab| tab.dirty());
+        let key = key.to_string();
+        match dirty {
+            true => self.workbench.file_dialog = Some(FileDialog::DiscardChanges { key }),
+            false => self
+                .pending_panels
+                .push(PanelEdit::Close(PanelKind::ApiRequest(key))),
+        }
+        cx.notify();
+    }
+
+    /// The request tab in front that a window's own shortcut is for. `None` when the caret is in
+    /// the text of a file, which can stand beside the tab.
+    pub(in crate::app) fn api_tab_in_front(&self, window: &Window, cx: &App) -> Option<String> {
+        use gpui::Focusable as _;
+        let kind = self.workbench.active_panel.as_ref()?;
+        let key = kind.api_key()?.to_string();
+        let in_file = self
+            .editor(cx)
+            .and_then(|editor| editor.active_file()?.buffer())
+            .is_some_and(|buffer| buffer.read(cx).focus_handle(cx).is_focused(window));
+        (!in_file && self.kind_on_screen(kind, cx)).then_some(key)
+    }
+
     /// Close a tab and lose its changes.
     pub fn discard_api_tab(&mut self, key: &str, cx: &mut Context<Self>) {
         if let Some(project) = self.project(cx) {
@@ -54,7 +83,7 @@ impl AppState {
         cx.notify();
     }
 
-    fn drop_api_tab(&mut self, project: ProjectId, key: &str) {
+    pub(super) fn drop_api_tab(&mut self, project: ProjectId, key: &str) {
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
@@ -313,23 +342,38 @@ impl AppState {
         self.api_text_changed(key, cx);
     }
 
-    /// Write the text of a tab whose file is gone into a new request.
+    /// Write the text of a tab whose file is gone into a new request. The tab stays until the host
+    /// says that the file is there. A folder that is gone too leaves the collection's own.
     pub fn restore_api_file(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(project) = self.project(cx) else {
             return;
         };
-        let Some(tab) = self.api_tab_mut(key, cx) else {
+        let Some(api) = self.api(cx) else {
             return;
         };
+        let Some(tab) = api.tab(key) else {
+            return;
+        };
+        // One press makes one file.
+        if api.creating.iter().flatten().any(|held| held.key == key) {
+            return;
+        }
+        let folder = folder_of(&tab.file.path);
         let request = ApiRequest::Create {
             source: tab.file.source,
-            folder: folder_of(&tab.file.path).to_string(),
+            folder: match api.has_folder(tab.file.source, folder) {
+                true => folder.to_string(),
+                false => String::new(),
+            },
             item: NewItem::Request,
             name: tab.title(),
             text: Some(tab.text.clone()),
         };
-        self.ask_api(project, request);
-        self.discard_api_tab(key, cx);
+        let restoring = Restoring {
+            key: tab.key.clone(),
+            text: tab.text.clone(),
+        };
+        self.ask_api_create(project, request, Some(restoring));
     }
 
     // ── Variables ───────────────────────────────────────────────────
@@ -587,10 +631,11 @@ impl AppState {
         if tab.running.is_some() || tab.request().is_none() {
             return;
         }
-        // A curl command that was typed and not pasted.
+        // A curl command that was typed and not pasted. The YAML view does not show that field.
         let url = tab
             .widgets
             .as_ref()
+            .filter(|_| tab.facet == Facet::Form)
             .map(|widgets| widgets.url.clone())
             .map(|url| url.read(cx).value().to_string());
         if url.is_some_and(|url| self.api_take_curl(key, &url, cx)) {
@@ -756,8 +801,8 @@ impl AppState {
     pub fn click_api_json(&mut self, key: &str, node: usize, folds: bool, cx: &mut Context<Self>) {
         if let Some(tab) = self.api_tab_mut(key, cx) {
             tab.json_selected = Some(node);
-            if folds && !tab.shut.remove(&node) {
-                tab.shut.insert(node);
+            if folds {
+                tab.toggle_json(node);
             }
         }
         cx.notify();
@@ -783,8 +828,9 @@ impl AppState {
         self.toast(Status::Ok, said, cx);
     }
 
-    /// Send the request of the tab in front. `false` when the tab in front is not a request, or when
-    /// the header's search field has the caret.
+    /// Send the request of the tab in front. `false` when the tab in front is not a request, when
+    /// it is not on screen, when something is open over the window, or when the header's search
+    /// field has the caret.
     pub fn send_active_api(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         use gpui::Focusable as _;
         if self
@@ -792,6 +838,7 @@ impl AppState {
             .read(cx)
             .focus_handle(cx)
             .is_focused(window)
+            || self.top_layer().is_some()
         {
             return false;
         }
@@ -799,6 +846,7 @@ impl AppState {
             .workbench
             .active_panel
             .as_ref()
+            .filter(|kind| self.kind_on_screen(kind, cx))
             .and_then(|kind| kind.api_key())
             .map(str::to_string)
         else {

@@ -37,7 +37,9 @@ collection opens with no import (`D297`).
   what it extends, the folders, the collection, then the built-in values. The first match wins. A
   send with an unresolved variable is refused before the network.
 - **A secret** is declared in the environment file and has no value there. The value is sealed on
-  this machine and never comes back to the window. The first send to a new origin asks (`D298`).
+  this machine and never comes back to the window. The first send to a new origin asks (`D298`). A
+  new secret removes the plain value that this machine has for the same name. The text of a secret is
+  sent as it is, and a `{{name}}` in it is not a variable.
 - **A protected environment** asks before a method other than GET, HEAD and OPTIONS. The mark is
   this machine's. Certificate checks cannot be off there.
 - **A send works on the text in the editor**, saved or not. Stop releases the tab at once.
@@ -45,8 +47,8 @@ collection opens with no import (`D297`).
   the body and of the auth are pickers in the subtab row. The form takes the height its rows need, up
   to a half. Only a text body has a line to drag between the form and the answer.
 - **Every control is a tab stop.** ⌘⏎ sends and `⌘.` stops, `Ctrl` off macOS. ⌘⏎ also sends from
-  elsewhere in the window when the request tab is in front, except from the header's search field. In
-  a table, Up and Down change the row, and Enter goes to the next cell and makes a row after the last.
+  elsewhere in the window when the request tab is in front, except from the header's search field and
+  except when a dialog or a menu is open. In a table, Up and Down change the row, and Enter goes to the next cell and makes a row after the last.
   In a menu, the arrows move, Enter picks and Escape closes.
 - **Clone** makes a copy beside the request and opens it. An open tab is copied with the changes that
   are not saved.
@@ -55,6 +57,8 @@ collection opens with no import (`D297`).
 - **The response** is a JSON tree, text, an image, or a size. The display stops at 5 MB. The host
   keeps at most 32 MiB of a body.
 - **The history** holds the last 50 sends of each request, masked, each body cut at 256 KB.
+  The mask covers each secret and each credential of the request, also one typed in the file. A
+  linked workspace with its own copy of the collection does not move or remove the history.
 - **Scripts do not run.** The request says so. Kubiq sends no auth, basic, bearer and API key. It
   refuses a request with another auth type.
 

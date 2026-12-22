@@ -33,7 +33,7 @@ pub struct Value {
 }
 
 /// Every variable in force, the first match already chosen. A value may name other variables:
-/// they are expanded on use, and a cycle counts as unresolved.
+/// they are expanded on use, and a cycle counts as unresolved. A sealed secret is literal text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Scope {
     pub values: BTreeMap<String, Value>,
@@ -130,12 +130,7 @@ impl Scope {
 
     /// The text with every name replaced. `Err` holds the names that have no value, each once.
     pub fn expand(&self, text: &str) -> Result<Expanded, Vec<String>> {
-        let mut walk = Walk {
-            scope: self,
-            stack: Vec::new(),
-            done: HashMap::new(),
-        };
-        let node = walk.text(text);
+        let (node, _) = self.walk(text);
         if node.missing.is_empty() {
             Ok(Expanded {
                 text: node.text,
@@ -145,9 +140,21 @@ impl Scope {
             Err(node.missing)
         }
     }
+
+    /// The text expanded, and whether it stopped at [`MAX_EXPANSION`].
+    fn walk(&self, text: &str) -> (Node, bool) {
+        let mut walk = Walk {
+            scope: self,
+            stack: Vec::new(),
+            done: HashMap::new(),
+            too_large: false,
+        };
+        let node = walk.text(text);
+        (node, walk.too_large)
+    }
 }
 
-/// The most one expansion can grow to. Values that double each other stop here.
+/// The most that values can add to one text. Values that double each other stop here.
 const MAX_EXPANSION: usize = 8 * 1024 * 1024;
 const MAX_NESTING: usize = 64;
 
@@ -170,19 +177,23 @@ struct Walk<'a> {
     scope: &'a Scope,
     stack: Vec<String>,
     done: HashMap<String, Node>,
+    too_large: bool,
 }
 
 impl Walk<'_> {
     fn text(&mut self, text: &str) -> Node {
         let mut out = Node::default();
         let mut at = 0;
+        let mut added = 0;
         for (range, name) in references(text) {
             out.text.push_str(&text[at..range.start]);
             at = range.end;
             let node = self.name(name);
             union(&mut out.secrets, &node.secrets);
             union(&mut out.missing, &node.missing);
-            if out.text.len() + node.text.len() > MAX_EXPANSION {
+            added += node.text.len();
+            if added > MAX_EXPANSION {
+                self.too_large = true;
                 union(&mut out.missing, &[name.to_string()]);
                 return out;
             }
@@ -204,9 +215,18 @@ impl Walk<'_> {
                 ..Node::default()
             };
         };
-        self.stack.push(name.to_string());
-        let mut node = self.text(&value.text);
-        self.stack.pop();
+        let mut node = if value.layer == Layer::Secret {
+            // A password can hold braces.
+            Node {
+                text: value.text.clone(),
+                ..Node::default()
+            }
+        } else {
+            self.stack.push(name.to_string());
+            let node = self.text(&value.text);
+            self.stack.pop();
+            node
+        };
         if value.secret {
             union(&mut node.secrets, &[name.to_string()]);
         }
@@ -341,6 +361,8 @@ pub struct Prepared {
     /// The indexes into `headers` whose value holds a secret, or carries auth. A redirect to
     /// another origin drops them.
     pub secret_headers: Vec<usize>,
+    /// The value of an API key that goes in the query.
+    pub query_key: Option<String>,
     /// Whether the body holds a secret.
     pub secret_body: bool,
     pub timeout_ms: u64,
@@ -352,6 +374,8 @@ pub struct Prepared {
 pub enum PrepareError {
     #[error("No value for {}.", .0.join(", "))]
     Unresolved(Vec<String>),
+    #[error("The values of the variables make the request too large.")]
+    TooLarge,
     #[error("The URL is not valid: {0}")]
     Url(String),
     #[error("Kubiq does not send {0} authentication yet.")]
@@ -365,20 +389,20 @@ struct Gather<'a> {
     scope: &'a Scope,
     secrets: Vec<String>,
     missing: Vec<String>,
+    too_large: bool,
 }
 
 impl Gather<'_> {
     /// The text, and whether a secret went into it.
     fn expand(&mut self, text: &str) -> (String, bool) {
-        match self.scope.expand(text) {
-            Ok(out) => {
-                union(&mut self.secrets, &out.secrets);
-                (out.text, !out.secrets.is_empty())
-            }
-            Err(missing) => {
-                union(&mut self.missing, &missing);
-                (String::new(), false)
-            }
+        let (node, too_large) = self.scope.walk(text);
+        self.too_large |= too_large;
+        if node.missing.is_empty() {
+            union(&mut self.secrets, &node.secrets);
+            (node.text, !node.secrets.is_empty())
+        } else {
+            union(&mut self.missing, &node.missing);
+            (String::new(), false)
         }
     }
 }
@@ -596,6 +620,7 @@ pub fn prepare(
         scope,
         secrets: Vec::new(),
         missing: Vec::new(),
+        too_large: false,
     };
 
     // A later level replaces a name of an earlier one. A name can repeat within one level.
@@ -757,6 +782,9 @@ pub fn prepare(
         }
     };
 
+    if gather.too_large {
+        return Err(PrepareError::TooLarge);
+    }
     if !gather.missing.is_empty() {
         return Err(PrepareError::Unresolved(gather.missing));
     }
@@ -798,6 +826,7 @@ pub fn prepare(
         headers: headers.into_iter().map(|h| (h.name, h.value)).collect(),
         body,
         secrets: gather.secrets,
+        query_key: api_key.map(|(_, value)| value),
         secret_body,
         timeout_ms: settings.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
         follow_redirects: settings.follow_redirects.unwrap_or(true),

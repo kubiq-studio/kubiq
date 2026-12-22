@@ -63,13 +63,18 @@ fn bash_words(text: &str) -> Result<Vec<String>, String> {
             '$' if chars.peek() == Some(&'\'') => {
                 chars.next();
                 let word = word.get_or_insert_default();
+                let mut bytes = Vec::new();
                 loop {
                     match chars.next().ok_or_else(open)? {
                         '\'' => break,
-                        '\\' => ansi_escape(&mut chars, word).ok_or_else(open)?,
-                        c => word.push(c),
+                        '\\' => ansi_escape(&mut chars, word, &mut bytes).ok_or_else(open)?,
+                        c => {
+                            flush(&mut bytes, word);
+                            word.push(c);
+                        }
                     }
                 }
+                flush(&mut bytes, word);
             }
             c if c.is_whitespace() => words.extend(word.take()),
             // The end of this command.
@@ -83,41 +88,85 @@ fn bash_words(text: &str) -> Result<Vec<String>, String> {
 
 type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
 
-/// One escape of a `$'…'` string, after its backslash.
-fn ansi_escape(chars: &mut Chars<'_>, out: &mut String) -> Option<()> {
-    let digits = |chars: &mut Chars<'_>, radix: u32, most: usize, first: Option<u32>| {
-        let mut n = first;
-        let mut left = most - usize::from(first.is_some());
-        while left > 0
-            && let Some(d) = chars.peek().and_then(|c| c.to_digit(radix))
-        {
-            n = Some(n.unwrap_or(0).saturating_mul(radix) + d);
-            chars.next();
-            left -= 1;
-        }
-        n
-    };
+/// Write the bytes that `\x` and octal escapes gave. Bytes that are no UTF-8 are characters, as
+/// Firefox writes them.
+fn flush(bytes: &mut Vec<u8>, out: &mut String) {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => out.push_str(text),
+        Err(_) => out.extend(bytes.iter().map(|&b| char::from(b))),
+    }
+    bytes.clear();
+}
+
+/// The digits that come next, `most` of them at the most.
+fn digits(chars: &mut Chars<'_>, radix: u32, most: usize) -> String {
+    let mut out = String::new();
+    while out.len() < most
+        && let Some(c) = chars.next_if(|c| c.is_digit(radix))
+    {
+        out.push(c);
+    }
+    out
+}
+
+/// The character of a `\u` escape. The second half of a UTF-16 pair is taken from `chars`.
+fn unicode(code: &str, chars: &mut Chars<'_>) -> Option<char> {
+    let code = u32::from_str_radix(code, 16).ok()?;
+    if !(0xd800..0xdc00).contains(&code) {
+        return char::from_u32(code);
+    }
+    let mut ahead = chars.clone();
+    if ahead.next() != Some('\\') || ahead.next() != Some('u') {
+        return None;
+    }
+    let low = u32::from_str_radix(&digits(&mut ahead, 16, 4), 16)
+        .ok()
+        .filter(|low| (0xdc00..0xe000).contains(low))?;
+    *chars = ahead;
+    char::from_u32(0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00))
+}
+
+/// One escape of a `$'…'` string, after its backslash. An escape of a byte goes to `bytes`.
+fn ansi_escape(chars: &mut Chars<'_>, out: &mut String, bytes: &mut Vec<u8>) -> Option<()> {
     let c = chars.next()?;
-    let code = match c {
-        'n' => Some('\n' as u32),
-        't' => Some('\t' as u32),
-        'r' => Some('\r' as u32),
-        'a' => Some(7),
-        'b' => Some(8),
-        'e' | 'E' => Some(27),
-        'f' => Some(12),
-        'v' => Some(11),
-        '\\' | '\'' | '"' | '?' => Some(c as u32),
-        'x' => digits(chars, 16, 2, None),
-        'u' => digits(chars, 16, 4, None),
-        'U' => digits(chars, 16, 8, None),
-        '0'..='7' => digits(chars, 8, 3, c.to_digit(8)),
+    let byte = match c {
+        'x' => u32::from_str_radix(&digits(chars, 16, 2), 16).ok(),
+        '0'..='7' => u32::from_str_radix(&format!("{c}{}", digits(chars, 8, 2)), 8).ok(),
         _ => None,
     };
-    match code.and_then(char::from_u32) {
-        Some(c) => out.push(c),
-        None => out.extend(['\\', c]),
+    if let Some(byte) = byte {
+        // Bash keeps the low eight bits of an octal escape.
+        bytes.push(byte as u8);
+        return Some(());
     }
+    flush(bytes, out);
+    let plain = match c {
+        'n' => '\n',
+        't' => '\t',
+        'r' => '\r',
+        'a' => '\u{7}',
+        'b' => '\u{8}',
+        'e' | 'E' => '\u{1b}',
+        'f' => '\u{c}',
+        'v' => '\u{b}',
+        '\\' | '\'' | '"' | '?' => c,
+        'u' | 'U' => {
+            let code = digits(chars, 16, if c == 'u' { 4 } else { 8 });
+            match unicode(&code, chars) {
+                Some(plain) => plain,
+                None => {
+                    out.extend(['\\', c]);
+                    out.push_str(&code);
+                    return Some(());
+                }
+            }
+        }
+        _ => {
+            out.extend(['\\', c]);
+            return Some(());
+        }
+    };
+    out.push(plain);
     Some(())
 }
 
@@ -270,6 +319,90 @@ fn takes_value(long: &str) -> bool {
             | "connect-timeout"
             | "retry"
             | "resolve"
+            | "abstract-unix-socket"
+            | "alt-svc"
+            | "aws-sigv4"
+            | "capath"
+            | "cert-type"
+            | "ciphers"
+            | "connect-to"
+            | "continue-at"
+            | "create-file-mode"
+            | "crlfile"
+            | "curves"
+            | "dns-interface"
+            | "dns-ipv4-addr"
+            | "dns-ipv6-addr"
+            | "dns-servers"
+            | "doh-url"
+            | "dump-header"
+            | "egd-file"
+            | "engine"
+            | "etag-compare"
+            | "etag-save"
+            | "expect100-timeout"
+            | "happy-eyeballs-timeout-ms"
+            | "haproxy-clientip"
+            | "hsts"
+            | "interface"
+            | "ip-tos"
+            | "ipfs-gateway"
+            | "keepalive-cnt"
+            | "keepalive-time"
+            | "key-type"
+            | "libcurl"
+            | "limit-rate"
+            | "local-port"
+            | "max-filesize"
+            | "netrc-file"
+            | "noproxy"
+            | "output-dir"
+            | "parallel-max"
+            | "pass"
+            | "pinnedpubkey"
+            | "preproxy"
+            | "proto"
+            | "proto-default"
+            | "proto-redir"
+            | "proxy-cacert"
+            | "proxy-capath"
+            | "proxy-cert"
+            | "proxy-cert-type"
+            | "proxy-ciphers"
+            | "proxy-crlfile"
+            | "proxy-header"
+            | "proxy-key"
+            | "proxy-key-type"
+            | "proxy-pass"
+            | "proxy-pinnedpubkey"
+            | "proxy-service-name"
+            | "proxy-tls13-ciphers"
+            | "proxy-user"
+            | "proxy1.0"
+            | "random-file"
+            | "range"
+            | "rate"
+            | "request-target"
+            | "retry-delay"
+            | "retry-max-time"
+            | "service-name"
+            | "socks4"
+            | "socks4a"
+            | "socks5"
+            | "socks5-hostname"
+            | "speed-limit"
+            | "speed-time"
+            | "stderr"
+            | "time-cond"
+            | "tls-max"
+            | "tls13-ciphers"
+            | "trace"
+            | "trace-ascii"
+            | "trace-config"
+            | "unix-socket"
+            | "url-query"
+            | "variable"
+            | "vlan-priority"
     )
 }
 
@@ -443,23 +576,19 @@ impl Command {
         let part = if literal {
             PartValue::Text(rest.to_string())
         } else {
-            let (rest, kind) = match rest.split_once(";type=") {
-                Some((rest, kind)) => (rest, Some(kind)),
-                None => (rest, None),
-            };
-            content_type = kind.map(|k| k.split(';').next().unwrap_or(k).to_string());
-            match rest.strip_prefix('@') {
-                Some(path) => {
-                    let path = path.split(";filename=").next().unwrap_or(path);
-                    PartValue::Files(vec![path.trim_matches('"').to_string()])
+            let path = rest.strip_prefix('@');
+            let (content, options) = form_content(path.unwrap_or(rest));
+            content_type = options
+                .split_once(";type=")
+                .map(|(_, kind)| kind.split(';').next().unwrap_or(kind).to_string());
+            if path.is_some() {
+                PartValue::Files(vec![content])
+            } else {
+                if rest.starts_with('<') {
+                    self.notes
+                        .push("Kubiq does not read a file into a form field.".to_string());
                 }
-                None => {
-                    if rest.starts_with('<') {
-                        self.notes
-                            .push("Kubiq does not read a file into a form field.".to_string());
-                    }
-                    PartValue::Text(rest.to_string())
-                }
+                PartValue::Text(content)
             }
         };
         self.form.push(Part {
@@ -528,14 +657,20 @@ impl Command {
                         .starts_with("multipart/form-data"))
             });
             Body::Multipart(std::mem::take(&mut self.form))
-        } else if let Some(path) = self.data_file.take().or_else(|| self.upload.take()) {
+        } else if let Some((path, default)) = self
+            .data_file
+            .take()
+            // curl says this type for data, also when it is from a file.
+            .map(|path| (path, "application/x-www-form-urlencoded"))
+            .or_else(|| self.upload.take().map(|path| (path, "")))
+        {
             if data.is_some() {
                 self.notes
                     .push("The command mixes data and a file. The data is left out.".to_string());
             }
             Body::File {
                 path,
-                content_type: content_type.unwrap_or_default(),
+                content_type: content_type.unwrap_or_else(|| default.to_string()),
             }
         } else {
             match data {
@@ -655,6 +790,39 @@ fn quote(text: &str) -> String {
     }
 }
 
+/// The content of a `--form` field, and the options after it.
+fn form_content(text: &str) -> (String, &str) {
+    if let Some(quoted) = text.strip_prefix('"') {
+        let mut out = String::new();
+        let mut chars = quoted.char_indices().peekable();
+        while let Some((at, c)) = chars.next() {
+            match c {
+                '"' => return (out, &quoted[at + 1..]),
+                '\\' => match chars.next_if(|(_, next)| matches!(next, '"' | '\\')) {
+                    Some((_, next)) => out.push(next),
+                    None => out.push(c),
+                },
+                c => out.push(c),
+            }
+        }
+    }
+    let end = [";type=", ";filename="]
+        .iter()
+        .filter_map(|option| text.find(option))
+        .min()
+        .unwrap_or(text.len());
+    (text[..end].to_string(), &text[end..])
+}
+
+/// The content of a `--form` field, in quotes when curl would read a part of it as something else.
+fn form_word(text: &str) -> String {
+    if text.starts_with(['@', '<', '(']) || text.contains([',', ';', '"']) || text.trim() != text {
+        format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        text.to_string()
+    }
+}
+
 /// One bash command, quoted. The caller masks or names the secrets first.
 pub fn write(request: &Prepared) -> String {
     let mut first = "curl".to_string();
@@ -709,13 +877,13 @@ pub fn write(request: &Prepared) -> String {
                     )),
                     PartValue::Text(text) => lines.push(format!(
                         "-F {}",
-                        quote(&format!("{}={text}{kind}", part.name))
+                        quote(&format!("{}={}{kind}", part.name, form_word(text)))
                     )),
                     PartValue::Files(files) => {
                         for file in files {
                             lines.push(format!(
                                 "-F {}",
-                                quote(&format!("{}=@{file}{kind}", part.name))
+                                quote(&format!("{}=@{}{kind}", part.name, form_word(file)))
                             ));
                         }
                     }

@@ -556,7 +556,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G627 | A request tab has a text of its own. The same file open in an IDE tab is a second buffer, and the revision check on save is what separates them. The proposal asks for one buffer. | [`features/workbench-api.md`](./features/workbench-api.md) |
 | G628 | No test sends an API request over HTTPS. A custom CA file, the *Do not verify* choice and the certificate messages are not tested. | [`features/workbench-api.md`](./features/workbench-api.md) |
 | G629 | A project that a drone serves cannot send API requests. The proposal puts the worker behind a `CAP_API` capability. | [`features/workbench-api.md`](./features/workbench-api.md) |
-| G630 | `ApiEvent::Refused` and `ApiEvent::Curl` name no request, so one refusal ends every API request that waits in that project. | [`features/workbench-api.md`](./features/workbench-api.md) |
+| G630 | `ApiEvent::Refused` and `ApiEvent::Curl` name no request, so the reason of a refused rename or value shows above the tree and not at its cause. | [`features/workbench-api.md`](./features/workbench-api.md) |
 | G631 | The secrets, values and history of a removed API source stay on disk. | [`features/workbench-api.md`](./features/workbench-api.md) |
 | G632 | The OpenCollection reader and writer were matched to Bruno's published source. No collection that Bruno wrote was opened, and Bruno opened no file that Kubiq wrote. | [`features/workbench-api.md`](./features/workbench-api.md) |
 

@@ -33,6 +33,8 @@ pub struct BodyView {
     pub text: Arc<str>,
     /// Whether `text` is not all of the body.
     pub cut: bool,
+    /// Whether `text` is the body's own characters, with none replaced.
+    pub utf8: bool,
     /// Whether a long line of `text` was broken.
     pub wrapped: bool,
     /// The highlighter's language for `text`.
@@ -131,6 +133,7 @@ pub fn prepare(response: &ResponseView) -> BodyView {
         kind: BodyKind::Empty,
         text: "".into(),
         cut: false,
+        utf8: true,
         wrapped: false,
         language: "text",
         shut: HashSet::new(),
@@ -161,7 +164,10 @@ pub fn prepare(response: &ResponseView) -> BodyView {
         Err(error) if error.error_len().is_none() => {
             String::from_utf8_lossy(&shown[..error.valid_up_to()]).into_owned()
         }
-        Err(_) if texty => String::from_utf8_lossy(shown).into_owned(),
+        Err(_) if texty => {
+            view.utf8 = false;
+            String::from_utf8_lossy(shown).into_owned()
+        }
         Err(_) => {
             view.kind = BodyKind::Binary;
             return view;

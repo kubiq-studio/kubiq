@@ -9,11 +9,11 @@ use kubiq_http::model::{Defaults, Environment, Request};
 use kubiq_http::resolve::{Layers, Prepared, Scope, origin};
 use kubiq_http::{model, read};
 use kubiq_proto::api::SendSpec;
-use kubiq_proto::ids::{ApiSourceId, ProjectId};
+use kubiq_proto::ids::ApiSourceId;
 
 use super::Ctx;
 use super::collection::{self, EnvFile};
-use super::secrets::{ApiSecrets, Held};
+use super::secrets::Held;
 use super::values::{EnvValues, Values};
 
 /// A secret in force, and the environment that holds its value. The environment is not always the
@@ -150,19 +150,18 @@ impl Loaded {
     /// Read all that `spec` names, from the collection at `root`.
     pub fn load(
         ctx: &Ctx,
-        owner: ProjectId,
-        secrets: &ApiSecrets,
+        held: &[Held],
         values: &Values,
         root: &Path,
         spec: &SendSpec,
     ) -> Result<Self, String> {
         let rel = collection::clean(&spec.file.path)?;
-        let held;
+        let opened;
         let text = match &spec.text {
             Some(text) => text,
             None => {
-                held = collection::open(root, &rel)?.text;
-                &held
+                opened = collection::open(root, &rel)?.text;
+                &opened
             }
         };
         let request = read::request(text).map_err(|error| error.to_string())?;
@@ -185,13 +184,7 @@ impl Loaded {
         let source = spec.file.source;
         let (env, marks) = match &spec.environment {
             Some(name) => (
-                Env::load(
-                    &collection::environments(root),
-                    source,
-                    values,
-                    &secrets.held(owner, source),
-                    name,
-                )?,
+                Env::load(&collection::environments(root), source, values, held, name)?,
                 values.of(source, name),
             ),
             None => (Env::default(), EnvValues::new(source, "")),
@@ -231,6 +224,30 @@ impl Loaded {
             }
         }
         Mask::new(hidden)
+    }
+
+    /// An origin as the person sees it and as it is filed. Only a value that this machine holds is
+    /// hidden, because a file can call any text a secret. Two hidden hosts look the same, so a
+    /// fingerprint of the real one follows: an answer for one must not allow another.
+    pub fn origin(&self, origin: &str) -> String {
+        let mut hidden = self.env.hidden.clone();
+        hidden.extend(
+            self.env
+                .machine
+                .iter()
+                .filter(|(name, _)| self.env.is_secret(name))
+                .map(|(_, value)| value.clone()),
+        );
+        let shown = Mask::new(hidden).origin(origin);
+        if shown == origin {
+            return shown;
+        }
+        let digest = ring::digest::digest(&ring::digest::SHA256, origin.as_bytes());
+        let mark: String = digest.as_ref()[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        format!("{shown} (host {mark})")
     }
 
     pub fn secret_values(&self) -> BTreeMap<String, String> {
@@ -297,12 +314,17 @@ impl Mask {
         }
     }
 
-    /// The mask with the credential of each `Authorization` header too. A basic one is
-    /// `user:password` in Base64, which no single secret matches.
-    pub fn with_auth(self, prepared: &Prepared) -> Self {
-        let mut values = self.values;
-        for (name, value) in &prepared.headers {
+    /// The mask with each credential of the request too, also one that is typed in the file. A basic
+    /// one is `user:password` in Base64, which no single secret matches.
+    pub fn with_auth(&self, prepared: &Prepared) -> Self {
+        let mut values = self.values.clone();
+        values.extend(prepared.query_key.clone());
+        for (at, (name, value)) in prepared.headers.iter().enumerate() {
             if !name.eq_ignore_ascii_case("authorization") {
+                // A value with a known secret in it is masked already, and the rest of it can show.
+                if prepared.secret_headers.contains(&at) && self.text(value) == *value {
+                    values.push(value.clone());
+                }
                 continue;
             }
             let credential = value
@@ -318,8 +340,24 @@ impl Mask {
         self.text.mask(text)
     }
 
-    /// An origin as the person sees it and as it is filed.
-    pub fn origin(&self, origin: &str) -> String {
+    /// The start of a long text, masked, and whether it was cut. `most` bytes at the most come back.
+    /// The cut can fall inside a secret, so the masked text loses its end too.
+    pub fn start(&self, text: &str, most: usize) -> (String, bool) {
+        // A byte of a value is at most 8 bytes in a text, and a mask can be longer than a value.
+        let longest = self.values.iter().map(String::len).max().unwrap_or(0);
+        let margin = 24 * longest + 64;
+        if text.len() <= most + margin {
+            let mut out = self.text(text);
+            let cut = out.len() > most;
+            out.truncate(out.floor_char_boundary(most));
+            return (out, cut);
+        }
+        let mut out = self.text(&text[..text.floor_char_boundary(most + margin)]);
+        out.truncate(out.floor_char_boundary(out.len().saturating_sub(margin).min(most)));
+        (out, true)
+    }
+
+    fn origin(&self, origin: &str) -> String {
         self.text.mask(&self.host.mask(origin))
     }
 

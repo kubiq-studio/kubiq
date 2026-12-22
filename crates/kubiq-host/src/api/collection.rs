@@ -281,6 +281,14 @@ pub fn environment_at(root: &Path, rel: &str) -> Option<String> {
         .map(|env| env.name)
 }
 
+/// As [`environment_at`], and only when the file parses.
+pub fn environment_named(root: &Path, rel: &str) -> Option<String> {
+    environments(root)
+        .into_iter()
+        .find(|env| env.path == rel && env.read.is_ok())
+        .map(|env| env.name)
+}
+
 /// The collections in a project's folder: `(name, path)`, with the project's own ignore rules.
 pub fn find(project: &Path) -> Result<Vec<ApiFound>, String> {
     let mut walk = crate::search::walk::builder(project, project, &[], &[])?;

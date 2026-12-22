@@ -14,7 +14,7 @@ use crate::state::api::{ApiState, MenuOwner, Node, Row};
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{
     Disclosure, KubiqIcon, RootStatus, Status, banner, elided_with, panel, primary_button,
-    root_status, section_loading, state_chip, tree_line,
+    root_status, section_loading, state_chip, status_line, tree_line,
 };
 use crate::ui::{choice_dropdown, empty};
 
@@ -58,6 +58,11 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
                 cx.listener(|this, _, _, cx| this.dismiss_api_problem(cx)),
             )),
         )));
+    }
+    if let Some(reason) = &api.refusal {
+        return body
+            .child(div().p_2().child(status_line(Status::Error, reason)))
+            .into_any_element();
     }
     if !api.loaded {
         return body

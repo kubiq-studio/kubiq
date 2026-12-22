@@ -78,13 +78,7 @@ fn opens(line: &str) -> State {
         parent = col;
         col = after;
     }
-    let mut value = line[col..].trim_start();
-    // Skip a tag or an anchor.
-    while value.starts_with(['!', '&']) {
-        value = value
-            .split_once(' ')
-            .map_or("", |(_, rest)| rest.trim_start());
-    }
+    let value = untagged(&line[col..]);
     match value.chars().next() {
         Some('|' | '>') => State::Literal { parent },
         Some(quote @ ('"' | '\'')) if closes(&value[1..], quote).is_none() => State::Quote(quote),
@@ -94,6 +88,17 @@ fn opens(line: &str) -> State {
         },
         _ => State::Normal,
     }
+}
+
+/// A value without the tag and the anchor before it.
+fn untagged(value: &str) -> &str {
+    let mut value = value.trim_start();
+    while value.starts_with(['!', '&']) {
+        value = value
+            .split_once(' ')
+            .map_or("", |(_, rest)| rest.trim_start());
+    }
+    value
 }
 
 /// The byte after the closing quote.
@@ -177,14 +182,21 @@ pub(crate) fn key(line: &str, col: usize) -> Option<(String, usize)> {
 /// The comment at the end of a line of code, with the spaces before it.
 pub(crate) fn trailing_comment(line: &str, from: usize) -> Option<&str> {
     let rest = line.get(from..)?;
-    let lead = rest.len() - rest.trim_start().len();
-    let value = &rest[lead..];
-    let search = match value.chars().next() {
-        Some(quote @ ('"' | '\'')) => lead + 1 + closes(&value[1..], quote)?,
-        Some('#') => return Some(rest),
-        _ => lead,
+    let value = untagged(rest);
+    let lead = rest.len() - value.len();
+    let hash = match value.chars().next() {
+        Some(quote @ ('"' | '\'')) => {
+            let search = lead + 1 + closes(&value[1..], quote)?;
+            search + rest[search..].find(" #")?
+        }
+        Some('#') => lead,
+        // A ` #` before the end of a flow value is text in one of its quotes.
+        Some('[' | '{') => value
+            .match_indices(" #")
+            .find(|(at, _)| flow(&value[..*at], 0, None).0 == 0)
+            .map(|(at, _)| lead + at)?,
+        _ => lead + value.find(" #")?,
     };
-    let hash = search + rest[search..].find(" #")?;
     let start = rest[..hash].trim_end().len();
     Some(&rest[start..])
 }

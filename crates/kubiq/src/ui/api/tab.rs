@@ -10,9 +10,10 @@ use gpui_component::input::Editor;
 use super::{
     ApiSend, ApiStop, CONTEXT, at, environment, menu, menu_keys, parts, request, response,
 };
-use crate::app::AppState;
+use crate::app::{AppState, CloseEditor, SaveFile};
 use crate::state::api::tab::{ApiTab, Doc, Facet, FileLoad};
 use crate::state::api::{MenuOwner, file_from_key, file_stem};
+use crate::state::overlay::Layer;
 use crate::theme::{self, Family, Role};
 use crate::ui::dock::TabInfo;
 use crate::ui::kit::{
@@ -74,13 +75,23 @@ pub fn render(
         FileLoad::Ready => {}
     }
     let (send, stop) = (key.to_string(), key.to_string());
+    let (save, close) = (key.to_string(), key.to_string());
     let mut body = menu_keys(div(), cx)
         .key_context(CONTEXT)
         .when_some(tab.widgets.as_ref(), |this, widgets| {
             this.track_focus(&widgets.focus)
         })
         .on_action(cx.listener(move |this, _: &ApiStop, _, cx| this.cancel_api_send(&stop, cx)))
-        .on_action(cx.listener(move |this, _: &ApiSend, _, cx| this.send_api(&send, cx)))
+        .on_action(cx.listener(move |this, _: &ApiSend, _, cx| {
+            // A question over the window comes first. An open menu is not one.
+            if this.top_layer().is_none_or(|top| top == Layer::Menu) {
+                this.send_api(&send, cx)
+            }
+        }))
+        // The window's own Save and Close follow the last tab that came forward in any region, and
+        // the keyboard is here.
+        .on_action(cx.listener(move |this, _: &SaveFile, _, cx| this.save_api_tab(&save, cx)))
+        .on_action(cx.listener(move |this, _: &CloseEditor, _, cx| this.close_api_tab(&close, cx)))
         .flex()
         .flex_col()
         .flex_1()

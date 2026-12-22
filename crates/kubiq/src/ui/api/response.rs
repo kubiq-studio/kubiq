@@ -183,7 +183,7 @@ fn actions(
     }
     if tab.viewing.is_none() {
         let k = key.to_string();
-        let ready = tab.example_response().is_some();
+        let ready = tab.can_save_example();
         strip = strip.item(
             StripItem::button(
                 "api-save-example",
@@ -396,8 +396,8 @@ fn raw(tab: &ApiTab) -> AnyElement {
 
 /// The JSON body as a tree. Only the rows on screen are built.
 fn json(tab: &ApiTab, tree: &Arc<JsonTree>, key: &str, cx: &mut Context<AppState>) -> AnyElement {
-    let rows = Arc::new(tree.rows(&tab.shut));
-    let (tree, shut, selected) = (tree.clone(), tab.shut.clone(), tab.json_selected);
+    let rows = tab.json_rows.clone();
+    let (tree, selected) = (tree.clone(), tab.json_selected);
     let (view, key) = (cx.entity(), key.to_string());
     let font = f32::from(theme::font(Family::Content, Role::Dense));
     uniform_list("api-json", rows.len(), move |range, _: &mut Window, _| {
@@ -407,7 +407,8 @@ fn json(tab: &ApiTab, tree: &Arc<JsonTree>, key: &str, cx: &mut Context<AppState
                 Some(json_line(
                     &tree,
                     at,
-                    !shut.contains(&at),
+                    // The first child of an open node is the next row.
+                    rows.get(ix + 1) == Some(&(at + 1)),
                     selected == Some(at),
                     font,
                     &view,

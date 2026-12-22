@@ -361,7 +361,11 @@ fn answer(shared: &Shared, ctx: &Ctx, request: ApiRequest) -> Result<(), String>
                 item,
                 result,
             });
-            if let Ok((source, place, _)) = made {
+            if let Ok((source, place, path)) = made {
+                // What is held for this path belongs to a file that went away outside Kubiq.
+                if !elsewhere(ctx, &place) {
+                    shared.history(ctx).remove(id, &path);
+                }
                 tell_tree(shared, ctx, &source, &place);
             }
         }
@@ -374,7 +378,10 @@ fn answer(shared: &Shared, ctx: &Ctx, request: ApiRequest) -> Result<(), String>
                 if let Some(old) = old {
                     environment_renamed(shared, ctx, &source, &place, &old, name.trim());
                 }
-                shared.history(ctx).moved(source.id, from, to);
+                // The history is the project's. The file of another workspace has its old path.
+                if !elsewhere(ctx, &place) {
+                    shared.history(ctx).moved(source.id, from, to);
+                }
                 let at = |path: &String| ApiFile {
                     source: source.id,
                     path: path.clone(),
@@ -397,7 +404,9 @@ fn answer(shared: &Shared, ctx: &Ctx, request: ApiRequest) -> Result<(), String>
             // Kubiq's data, and its files are removed outright, as a wiki page is.
             let trash = shared.trash && !place.internal;
             let path = collection::delete(&place.root, &file.path, trash)?;
-            shared.history(ctx).remove(source.id, &path);
+            if !elsewhere(ctx, &place) {
+                shared.history(ctx).remove(source.id, &path);
+            }
             if let Some(old) = old
                 && !elsewhere(ctx, &place)
                 && !collection::environments(&place.root)
@@ -456,7 +465,10 @@ fn answer(shared: &Shared, ctx: &Ctx, request: ApiRequest) -> Result<(), String>
             let (held, place) = shared.place(ctx, source)?;
             // The origins go first: a new value never has the old one's, whatever fails after.
             Values::edit(&shared.values_file(ctx), |values| {
-                values.entry(source, &environment).origins.remove(&name);
+                let entry = values.entry(source, &environment);
+                entry.origins.remove(&name);
+                // From when the name was a plain variable. It would win over the secret.
+                entry.values.remove(&name);
             })
             .map_err(|error| error.to_string())?;
             match value {
@@ -620,13 +632,14 @@ fn save(shared: &Shared, ctx: &Ctx, file: ApiFile, text: &str, base: &str) -> Re
         }
     };
     let path = collection::clean(&file.path).unwrap_or_default();
-    let old = collection::environment_at(&place.root, &path);
+    let old = collection::environment_named(&place.root, &path);
     let result = collection::save(&place.root, &file.path, text, base);
     let saved = result.is_ok();
     ctx.answer(ApiEvent::Saved { file, result });
     if saved {
-        // The editor can change the name in an environment's file.
-        let new = collection::environment_at(&place.root, &path);
+        // The editor can change the name in an environment's file. A file that does not parse has no
+        // name to compare, so what is filed under the old name stays there.
+        let new = collection::environment_named(&place.root, &path);
         if let (Some(old), Some(new)) = (old, new) {
             environment_renamed(shared, ctx, &source, &place, &old, &new);
         }
@@ -774,6 +787,8 @@ fn environment_renamed(
     let moved = Values::edit(&shared.values_file(ctx), |values| {
         let mut entry = values.of(source.id, old);
         entry.name = new.to_string();
+        entry.protected |= values.of(source.id, new).protected;
+        entry.verify_off &= !entry.protected;
         *values.entry(source.id, new) = entry;
     })
     .map_err(|error| error.to_string())

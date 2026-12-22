@@ -20,6 +20,7 @@ struct RowText {
     disabled: bool,
     kind: ParamKind,
     files: bool,
+    paths: Vec<String>,
     content_type: Option<String>,
     secret: bool,
     extra: Option<String>,
@@ -42,6 +43,34 @@ fn value_hint(files: bool) -> &'static str {
         true => "Paths in the collection's folder, with a comma between",
         false => "Value",
     }
+}
+
+/// The paths that a file part's field says. While it says what the text has, they are the text's
+/// own.
+fn part_paths(field: &str, held: &[String]) -> Vec<String> {
+    if field == held.join(PATHS) {
+        return held.to_vec();
+    }
+    field
+        .split(PATHS.trim())
+        .map(|path| path.trim().to_string())
+        .filter(|path| !path.is_empty())
+        .collect()
+}
+
+/// Whether a row on screen says what a row of the text says.
+fn same_row(row: &PairRow, text: &RowText, cx: &App) -> bool {
+    let value = row.value.read(cx).value();
+    let value = match row.files {
+        true => text.files && part_paths(&value, &row.paths) == text.paths,
+        false => !text.files && value == text.value,
+    };
+    value
+        && row.name.read(cx).value() == text.name
+        && row.disabled == text.disabled
+        && row.kind == text.kind
+        && row.content_type == text.content_type
+        && row.secret == text.secret
 }
 
 fn set_input(
@@ -387,14 +416,15 @@ impl AppState {
                 parts = list
                     .iter()
                     .map(|part| {
-                        let (value, files) = match &part.value {
-                            PartValue::Text(text) => (text.clone(), false),
-                            PartValue::Files(paths) => (paths.join(PATHS), true),
+                        let (value, files, paths) = match &part.value {
+                            PartValue::Text(text) => (text.clone(), false, Vec::new()),
+                            PartValue::Files(paths) => (paths.join(PATHS), true, paths.clone()),
                         };
                         RowText {
                             name: part.name.clone(),
                             value,
                             files,
+                            paths,
                             disabled: part.disabled,
                             content_type: part.content_type.clone(),
                             ..Default::default()
@@ -489,7 +519,8 @@ impl AppState {
     }
 
     /// Make a table's rows the given ones. A row that is there keeps its inputs, so the caret stays
-    /// where it is.
+    /// where it is. When the rows with a name are right already, nothing changes, so a change
+    /// elsewhere in the request keeps a row that has no name yet.
     fn fill_api_table(
         &mut self,
         key: &str,
@@ -498,6 +529,24 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let right = self
+            .api(cx)
+            .and_then(|api| api.tab(key)?.widgets.as_ref())
+            .is_some_and(|widgets| {
+                let named: Vec<&PairRow> = widgets
+                    .rows(table)
+                    .iter()
+                    .filter(|row| !row.name.read(cx).value().trim().is_empty())
+                    .collect();
+                named.len() == rows.len()
+                    && named
+                        .iter()
+                        .zip(&rows)
+                        .all(|(row, text)| same_row(row, text, cx))
+            });
+        if right {
+            return;
+        }
         let held: Vec<(Entity<InputState>, Entity<InputState>)> = self
             .api(cx)
             .and_then(|api| api.tab(key)?.widgets.as_ref())
@@ -522,6 +571,7 @@ impl AppState {
                 row.disabled = text.disabled;
                 row.kind = text.kind;
                 row.files = text.files;
+                row.paths = text.paths;
                 row.content_type = text.content_type;
                 row.secret = text.secret;
                 row.extra.clone()
@@ -614,6 +664,7 @@ impl AppState {
             disabled: text.disabled,
             kind: text.kind,
             files: text.files,
+            paths: text.paths,
             content_type: text.content_type,
             secret: text.secret,
             extra,
@@ -671,13 +722,7 @@ impl AppState {
                     .map(|(row, pair)| Part {
                         name: pair.name.clone(),
                         value: match row.files {
-                            true => PartValue::Files(
-                                pair.value
-                                    .split(PATHS.trim())
-                                    .map(|path| path.trim().to_string())
-                                    .filter(|path| !path.is_empty())
-                                    .collect(),
-                            ),
+                            true => PartValue::Files(part_paths(&pair.value, &row.paths)),
                             false => PartValue::Text(pair.value.clone()),
                         },
                         content_type: row.content_type.clone(),

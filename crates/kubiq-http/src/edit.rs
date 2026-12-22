@@ -58,7 +58,7 @@ pub enum Edit {
 }
 
 /// The text with the edit made. An unknown key of a pair that the edit keeps (a `description`)
-/// stays with the pair of the same name.
+/// stays with the pair of the same name, or with the one pair that the edit renames.
 pub fn apply(source: &str, edit: &Edit) -> Result<String, EditError> {
     let old = read::document(source)?;
     let mut new = old.clone();
@@ -142,11 +142,11 @@ fn change(doc: &mut Mapping, edit: &Edit) -> Result<(), EditError> {
                 }
                 Field::Url(url) => shape::set(http, "url", text(url.clone()), order),
                 Field::Headers(list) => {
-                    let value = (!list.is_empty()).then(|| shape::pairs(http.get("headers"), list));
+                    let value = shape::filled(shape::pairs(http.get("headers"), list));
                     shape::set_or_remove(http, "headers", value, order);
                 }
                 Field::Params(list) => {
-                    let value = (!list.is_empty()).then(|| shape::params(http.get("params"), list));
+                    let value = shape::filled(shape::params(http.get("params"), list));
                     shape::set_or_remove(http, "params", value, order);
                 }
                 Field::Body(body) => {
@@ -176,7 +176,12 @@ fn change(doc: &mut Mapping, edit: &Edit) -> Result<(), EditError> {
                     let value = shape::params(request.get("params"), list);
                     shape::set(request, "params", value, order);
                 }
-                Field::Body(body) if *body == Body::None && !request_body => {
+                Field::Body(body)
+                    if *body == Body::None
+                        && !request_body
+                        // A list of titled variants keeps the ones that are not selected.
+                        && !request.get("body").is_some_and(Value::is_sequence) =>
+                {
                     shape::remove(request, "body");
                 }
                 Field::Body(body) => {
@@ -236,7 +241,7 @@ fn change(doc: &mut Mapping, edit: &Edit) -> Result<(), EditError> {
             );
         }
         Edit::EnvironmentVariables(list) => {
-            let value = (!list.is_empty()).then(|| shape::variables(doc.get("variables"), list));
+            let value = shape::filled(shape::variables(doc.get("variables"), list));
             shape::set_or_remove(doc, "variables", value, shape::ENVIRONMENT);
         }
     }

@@ -9,6 +9,7 @@
 //! version they were filled from, so the one that is behind is filled again when it is on screen.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Instant;
 
 use kubiq_http::edit::{self, Edit, Field};
@@ -171,6 +172,8 @@ pub struct ApiTab {
     pub raw: bool,
     /// The JSON tree nodes that are shut.
     pub shut: HashSet<usize>,
+    /// The JSON tree nodes on screen. Kept, because a large body has many.
+    pub json_rows: Arc<Vec<usize>>,
     pub json_selected: Option<usize>,
     /// `None` until the host says.
     pub history: Option<Vec<HistoryRow>>,
@@ -213,6 +216,7 @@ impl ApiTab {
             answer: Answer::default(),
             raw: false,
             shut: HashSet::new(),
+            json_rows: Arc::default(),
             json_selected: None,
             history: None,
             viewing: None,
@@ -366,6 +370,12 @@ impl ApiTab {
                     self.take_file(opened);
                 } else if opened.text == self.saved {
                     self.revision = opened.revision;
+                    self.conflict = None;
+                } else if let Some(text) = self.renamed(&opened.text) {
+                    self.saved = opened.text;
+                    self.revision = opened.revision;
+                    self.conflict = None;
+                    self.set_text(text);
                 } else {
                     self.conflict = Some(opened);
                 }
@@ -373,6 +383,21 @@ impl ApiTab {
             Err(reason) if self.load == FileLoad::Ready => self.error = Some(reason),
             Err(reason) => self.load = FileLoad::Failed(reason),
         }
+    }
+
+    /// This tab's text with the name that the file has now, when the name is all that changed in the
+    /// file and the tab did not change it too. The host writes the name as part of a rename.
+    fn renamed(&self, file: &str) -> Option<String> {
+        if self.is_environment() {
+            return None;
+        }
+        let name = read::request(file).ok()?.name;
+        if read::request(&self.saved).ok()?.name != self.request()?.name {
+            return None;
+        }
+        let rename = Edit::Name(name);
+        (edit::apply(&self.saved, &rename).ok()? == file).then_some(())?;
+        edit::apply(&self.text, &rename).ok()
     }
 
     /// Show the file as it is, and lose what the tab held.
@@ -453,6 +478,22 @@ impl ApiTab {
             Some((_, body)) => body.shut.clone(),
             None => HashSet::new(),
         };
+        self.fill_json_rows();
+    }
+
+    fn fill_json_rows(&mut self) {
+        self.json_rows = Arc::new(match self.on_screen().map(|(_, body)| &body.kind) {
+            Some(BodyKind::Json(tree)) => tree.rows(&self.shut),
+            _ => Vec::new(),
+        });
+    }
+
+    /// Open or shut a container of the JSON tree.
+    pub fn toggle_json(&mut self, node: usize) {
+        if !self.shut.remove(&node) {
+            self.shut.insert(node);
+        }
+        self.fill_json_rows();
     }
 
     /// The exchange the response area draws, and its body.
@@ -543,12 +584,20 @@ impl ApiTab {
         done
     }
 
+    /// Whether an example can keep the last answer. Asked on each frame, so it copies nothing.
+    pub fn can_save_example(&self) -> bool {
+        matches!(&self.outcome, Some(Outcome::Answered { body, .. })
+            if !body.cut
+                && body.utf8
+                && !matches!(body.kind, BodyKind::Image(_) | BodyKind::Binary))
+    }
+
     /// The last answer as an example keeps it. `None` when the body is not text, or not all here.
     pub fn example_response(&self) -> Option<SavedResponse> {
         let Some(Outcome::Answered { exchange, body }) = &self.outcome else {
             return None;
         };
-        (!body.cut).then_some(())?;
+        self.can_save_example().then_some(())?;
         let response = &exchange.response;
         let body_type = match &body.kind {
             BodyKind::Json(_) => "json",

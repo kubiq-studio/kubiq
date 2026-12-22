@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use kubiq_http::mask::Masker;
 use kubiq_http::model::{
-    Auth, Body, Defaults, Environment, KeyPlace, Pair, Param, ParamKind, RawKind, Request, Variable,
+    Auth, Body, Defaults, Environment, KeyPlace, Pair, Param, ParamKind, Part, PartValue, RawKind,
+    Request, Variable,
 };
 use kubiq_http::resolve::{
     Layer, Layers, PrepareError, PreparedBody, Scope, names, names_in, origin, prepare,
@@ -375,4 +376,111 @@ fn curl_round_trip() {
     assert_eq!(parsed.headers[..2], r.headers[..]);
     let written = read::request(&edit::write_request(&parsed)).unwrap();
     assert_eq!(written.body, r.body);
+}
+
+#[test]
+fn a_secret_is_literal_text() {
+    let s = scope(
+        &[("h", "Bearer {{pw}}"), ("cd", "no")],
+        &[("pw", "ab{{cd}}{{x}}")],
+    );
+    let out = s.expand("{{h}}").unwrap();
+    assert_eq!(out.text, "Bearer ab{{cd}}{{x}}");
+    assert_eq!(out.secrets, ["pw"]);
+}
+
+#[test]
+fn large_bodies() {
+    let mut r = request("http://a.test");
+    let long = "x".repeat(9 * 1024 * 1024);
+    r.body = Body::Raw {
+        kind: RawKind::Text,
+        text: format!("{long}{{{{id}}}}"),
+    };
+    let s = scope(&[("id", "7")], &[]);
+    let sent = prepare(&r, &[], &Defaults::default(), &s).unwrap();
+    assert_eq!(sent.body, PreparedBody::Text(format!("{long}7")));
+
+    r.body = Body::Raw {
+        kind: RawKind::Text,
+        text: "{{id}}".into(),
+    };
+    assert_eq!(
+        prepare(&r, &[], &Defaults::default(), &scope(&[("id", &long)], &[])),
+        Err(PrepareError::TooLarge)
+    );
+}
+
+#[test]
+fn curl_escapes() {
+    let body = |escaped: &str| {
+        let text = format!("curl http://a.test -H 'Content-Type: text/plain' -d $'{escaped}'");
+        match curl::parse(&text).unwrap().body {
+            Body::Raw { text, .. } => text,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(body("a\\ud83d\\ude00b"), "a😀b");
+    assert_eq!(body("\\ud83dx\\udE00"), "\\ud83dx\\udE00");
+    assert_eq!(body("caf\\xc3\\xa9 \\303\\251"), "café é");
+    assert_eq!(body("caf\\xe9\\n\\u00e9\\xZ"), "café\né\\xZ");
+}
+
+#[test]
+fn curl_options_with_a_value() {
+    let r = curl::parse("curl --retry-delay 5 --proxy-user u:pass localhost:8080/x").unwrap();
+    assert_eq!(r.url, "localhost:8080/x");
+    assert_eq!(r.notes.len(), 2);
+    assert!(!r.notes.concat().contains("pass"));
+}
+
+#[test]
+fn curl_file_types() {
+    for (option, kind) in [
+        ("-d @f", "application/x-www-form-urlencoded"),
+        ("-d @f -H 'Content-Type: a/b'", "a/b"),
+        ("--json @f", "application/json"),
+        ("-T f", ""),
+    ] {
+        assert_eq!(
+            curl::parse(&format!("curl http://a.test {option}"))
+                .unwrap()
+                .body,
+            Body::File {
+                path: "f".into(),
+                content_type: kind.into()
+            },
+            "{option}"
+        );
+    }
+}
+
+#[test]
+fn curl_form_text_is_no_file() {
+    let part = |name: &str, value| Part {
+        name: name.into(),
+        value,
+        content_type: Some("text/plain".into()),
+        disabled: false,
+    };
+    let mut r = request("http://a.test");
+    r.method = "POST".into();
+    r.body = Body::Multipart(vec![
+        part("t", PartValue::Text("@/etc/hosts".into())),
+        part("u", PartValue::Text("<a\\b;type=\"x\"".into())),
+        part("f", PartValue::Files(vec!["a,b;c.txt".into()])),
+        part("g", PartValue::Files(vec!["plain.txt".into()])),
+    ]);
+    let prepared = prepare(&r, &[], &Defaults::default(), &Scope::default()).unwrap();
+    let text = curl::write(&prepared);
+    assert!(
+        text.contains("-F 't=\"@/etc/hosts\";type=text/plain'"),
+        "{text}"
+    );
+    assert!(
+        text.contains("-F 'f=@\"a,b;c.txt\";type=text/plain'"),
+        "{text}"
+    );
+    assert!(text.contains("-F 'g=@plain.txt;type=text/plain'"), "{text}");
+    assert_eq!(curl::parse(&text).unwrap().body, r.body);
 }

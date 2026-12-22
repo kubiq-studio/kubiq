@@ -30,6 +30,8 @@ pub struct PairRow {
     pub kind: ParamKind,
     /// The value is a list of file paths: a multipart part.
     pub files: bool,
+    /// The paths as the text has them. A path can hold the comma that separates them in the field.
+    pub paths: Vec<String>,
     /// A multipart part's own type, kept as the file has it.
     pub content_type: Option<String>,
     /// A variable's secret mark.

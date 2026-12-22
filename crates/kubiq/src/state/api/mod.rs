@@ -1,7 +1,7 @@
 //! A project's API sources as the window holds them: the trees, the request tabs, the one dialog
 //! and the source form. No rendering and no message: `app::api` sends, `ui::api` draws.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use gpui::Entity;
 use gpui_component::input::InputState;
@@ -400,6 +400,13 @@ pub struct EnvironmentChoice {
 
 // ── The state ───────────────────────────────────────────────────────
 
+/// The text of a deleted file on its way into a new one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Restoring {
+    pub key: String,
+    pub text: String,
+}
+
 #[derive(Default)]
 pub struct ApiState {
     /// The host has been asked for the sources.
@@ -420,6 +427,14 @@ pub struct ApiState {
     pub popover: Option<ValuePopover>,
     /// The request whose file is read to make a copy of it.
     pub cloning: Option<ApiFile>,
+    /// The new items that the host has not answered, in the order they were asked for. Its answers
+    /// come in that order. An entry holds the tab whose text goes into the new file.
+    pub creating: VecDeque<Option<Restoring>>,
+    /// The panels that ended while the project was in the background. A saved layout still names
+    /// them.
+    pub left: HashSet<String>,
+    /// Why the project has no sources to show: the first question was refused.
+    pub refusal: Option<String>,
     /// The paths of the bodies that the host writes now.
     pub downloads: HashSet<String>,
     /// What the host refused, shown over the section.
@@ -483,6 +498,20 @@ impl ApiState {
             .unwrap_or(stem)
     }
 
+    /// Whether a source has the folder. The collection's own folder has no row.
+    pub fn has_folder(&self, source: ApiSourceId, folder: &str) -> bool {
+        fn find(items: &[ApiNode], folder: &str) -> bool {
+            items.iter().any(|item| {
+                item.kind == ItemKind::Folder && item.path == folder || find(&item.children, folder)
+            })
+        }
+        folder.is_empty()
+            || self
+                .trees
+                .get(&source)
+                .is_some_and(|tree| find(&tree.items, folder))
+    }
+
     pub fn tab(&self, key: &str) -> Option<&ApiTab> {
         self.tabs.iter().find(|tab| tab.key == key)
     }
@@ -506,6 +535,7 @@ impl ApiState {
     /// is gone goes with it. Answers with the sources whose tree is not known.
     pub fn take_sources(&mut self, sources: Vec<ApiSource>) -> Vec<ApiSourceId> {
         self.loaded = true;
+        self.refusal = None;
         for source in &sources {
             if self.source(source.id).is_none() {
                 self.open.insert(Node::Source(source.id));
@@ -744,16 +774,24 @@ impl ApiState {
         for tab in &mut self.tabs {
             if let Some(file) = follow(&tab.file) {
                 let key = api_key(&file);
-                keys.push((std::mem::replace(&mut tab.key, key.clone()), key));
+                // A new name can leave the path as it was.
+                if key != tab.key {
+                    keys.push((std::mem::replace(&mut tab.key, key.clone()), key));
+                }
                 tab.file = file;
             }
         }
         keys
     }
 
-    /// The host refused a request and does not say which. A request that waits has no other answer,
-    /// so each one that does ends here.
+    /// The host refused a request and does not say which. With sources, a read, a save and a send
+    /// each get an answer of their own, so none of them is the one. With none the host does not
+    /// serve the project, and everything that waits ends here.
     pub fn refused(&mut self, reason: String) {
+        if self.loaded {
+            self.problem = Some(reason);
+            return;
+        }
         for tab in &mut self.tabs {
             tab.saving = None;
             if tab.load == FileLoad::Loading {
@@ -763,7 +801,7 @@ impl ApiState {
                 tab.done(id, Err(SendFailure::Failed(reason.clone())));
             }
         }
-        self.problem = Some(reason);
+        self.refusal = Some(reason);
     }
 
     /// An item is gone: a tab with changes stays and says so. Answers with the tabs to close.
