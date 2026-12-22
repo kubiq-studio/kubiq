@@ -1,0 +1,292 @@
+---
+id: inbox-online-tasks
+title: Proposal — online tasks, with the remote tracker as the main task handler
+kind: proposal
+status: proposal
+summary: The Tasks mode draws boards of two kinds — a Kubiq board and a remote board that reads and writes the tracker directly, with no copy to sync. An activity joins one work item, one branch, one workspace, one pull request and its agents, and it is derived from evidence rather than stored. Two provider traits, a tracker and a forge, hold Azure DevOps and GitHub and leave room for Jira with Bitbucket. Reviews are drafted locally by a person or an agent and published by a person.
+read_when: you are designing remote work items or issues in the Tasks mode, pull requests, reviews, or how a workspace relates to a remote item
+updated: 2026-12-22
+depends_on: [inbox-task-sources, feat-workbench, feat-connectors, tech-transport, tech-version-control, tech-decisions, inbox-editions]
+---
+
+# Proposal — online tasks, with the remote tracker as the main task handler
+
+A team that runs its work in Azure DevOps or GitHub has its task list there. For that team, Kubiq is
+the place where the work on those items happens. This proposal makes the remote tracker the source of
+truth, and makes the pull request a part of the same picture.
+
+Decisions are `O1` to `O12`. Each one has a recommendation and a cost.
+
+## 1. Three paths
+
+| Path | What it is | Who it is for |
+|---|---|---|
+| **A. Connections** | A sign-in that works for each provider, with the right address and scopes | Both paths below |
+| **B. Task sync** | The layer of [`task-sources-proposal`](./task-sources-proposal.md): a Kubiq task with a linked remote item | A person who wants the Kubiq board, missions and plans, and mirrors some items |
+| **C. Online** | This document: the remote item itself, on a board, with no Kubiq task | A person whose team lives in the tracker |
+
+Path C does not replace path B. The two share the connection, the provider clients and the settings.
+
+## 2. What exists
+
+| Piece | State |
+|---|---|
+| Tracker clients | `TaskProvider` has containers, lanes, facets, query, fetch, create, update and comment. Trello implements it in the base |
+| Boards | A project has a default board and named boards, each one a centre tab (`PanelKind::Board`) |
+| Workspaces | A worktree with a branch and a base. It has a binding to a task or a mission (`D249`, `D252`) |
+| Git writes | Fetch, push, checkout and merge run on the git worker (`GitWriteOp`) |
+| Diff | `DiffBase::Commits` compares two commits of one path |
+| Pull requests | `git::pr_url` builds the provider's page. Nothing reads a pull request |
+| Review | An agent review exists for missions (`submit_review`). It never leaves Kubiq |
+
+### What flow-manager teaches
+
+[`flow-manager`](https://github.com/mdnmdn/flow-manager) (`fm`) is a command line for the same
+workflow, over Azure DevOps and GitHub.
+
+| `fm` | Here |
+|---|---|
+| An **Activity** is a work item, its branch and its pull request, as one unit | Kept, and it gains a workspace and agents (`O3`) |
+| The current branch says which activity is active. A cache covers branches with another name | Kept as one kind of evidence of several (`O4`) |
+| Every command is idempotent and repairs what is missing | Kept: **Start** is also **Resume** (`O6`) |
+| `hold` stashes and switches back | Dropped: a worktree per activity needs no stash |
+| `context.md` in, `review.yaml` out, validate, then apply | Kept as a draft in the interface and MCP tools (`O9`) |
+| Neutral filter, string ids, capability flags | Kept: the task-source layer has the same three |
+| `IssueTracker` and `VCSProvider` are separate, so Jira and Bitbucket can pair | Kept (`O5`) |
+| `VCSProvider` also holds local git (checkout, stash, commit) | Not kept: local git is the git worker's |
+| A GitHub issue type is a `type:` label, and the state is only open or closed | A default of the GitHub provider, not a rule of the layer (`O2`) |
+
+## 3. The paradigm
+
+```text
+ tracker             forge                       this machine
+ ┌───────────┐       ┌──────────────┐            ┌───────────────────────┐
+ │ work item │───────│ pull request │────────────│ workspace = branch    │
+ │ state     │       │ checks       │            │   + folder            │
+ │ comments  │       │ threads      │            │ agents, terminals     │
+ └───────────┘       └──────────────┘            └───────────────────────┘
+       └───────────────────── one activity ─────────────────┘
+```
+
+### O1 — A remote board has no copy, so it has no sync
+
+A remote board shows `RemoteItem`s. The host keeps a **read cache** of the last answer for each board,
+and no `TaskRecord` exists. A write goes to the provider first, with the item's revision where the
+provider takes one. The card shows the new value with a pending mark, and goes back when the provider
+refuses.
+
+*Recommended.* There is no drift, no authority switch and no link table, because there is one truth.
+**Cost:** offline, the board is read-only and says how old it is. A provider with no conditional write
+can overwrite a change made in the same second.
+
+*The alternative* is path B with automatic import. It gives every remote item a task, and every item
+the conflict rules of a copy. A tracker with ten thousand items makes that a bad default.
+
+### O2 — The columns are the tracker's own states
+
+The seven Kubiq lanes do not apply to a remote board. The columns are what `lanes()` answers, in the
+provider's order. Each lane also carries a neutral **category**, and only the category drives
+behaviour, such as which action the footer offers:
+
+| Category | Azure DevOps state category | GitHub default |
+|---|---|---|
+| `Proposed` | Proposed | open, with no activity |
+| `Active` | In Progress | open, with an activity |
+| `Review` | Resolved | open, with an open pull request |
+| `Done` | Completed | closed as completed |
+| `Dropped` | Removed | closed as not planned |
+
+*Recommended.* A person sees the words their team uses. **Cost:** GitHub has no state between open and
+closed, so its middle columns are derived and a drag into them has no write. A card there moves
+because its pull request moved. A GitHub Projects status field gives real columns, and it is a later
+addition because it needs GraphQL.
+
+### O3 — The activity is the unit of work
+
+An **activity** is the join of one work item, one branch, zero or one workspace, zero or one open pull
+request, and the agents that run in that workspace. Each part is optional except one. A pull request
+with no work item is an activity, and so is a branch that nobody pushed.
+
+*Recommended*, with the word that `fm` uses. The glossary gains one term. **Cost:** `WorkAgent` has an
+`activity` field with another meaning, and that field needs another name first.
+
+### O4 — An activity is derived from evidence, and only a gap is stored
+
+The host computes the join. The first row that answers wins:
+
+1. The binding of the workspace, which Kubiq wrote.
+2. The provider's own link: an Azure DevOps artifact link, or a GitHub closing reference.
+3. The source branch of an open pull request.
+4. The branch name, through the project's branch pattern.
+5. A link that the user made by hand.
+
+*Recommended.* A branch or a pull request made in the browser, or by a colleague, appears with no
+import. `WorkspaceBinding` gains `Remote(RemoteRef)`, where the reference names the provider, the
+container and the item. The binding stays on the workspace, as `D252` says. **Cost:** the binding is
+no longer `Copy`. A branch pattern can match by accident, so a branch-name match is drawn as a guess
+until a stronger row confirms it.
+
+### O5 — Two provider traits: a tracker and a forge
+
+| Trait | Owns | Azure DevOps | GitHub | Atlassian |
+|---|---|---|---|---|
+| **Tracker** — `TaskProvider`, extended | Items, lanes, comments, hierarchy | Boards | Issues | Jira |
+| **Forge** — new | Pull requests, threads, reviewers, checks, merge | Repos, Pipelines | Pull requests, Actions | Bitbucket |
+
+A project binds one of each, and each one names its own connection. Usually both name the same one.
+The forge binding is filled from the git remote, so most users never set it.
+
+*Recommended.* The forge trait holds **no local git**: fetch, checkout and push stay with the git
+worker. Every write has a capability flag, and the interface disables what the provider cannot do.
+**Cost:** two registries. A forge is useful with no tracker at all, which is what makes it a trait of
+its own.
+
+```rust
+pub trait Forge: Send + Sync {
+    fn caps(&self) -> ForgeCaps; // drafts, thread_resolve, votes, merge strategies, auto_merge
+    fn list(&self, who: &Identity, repo: &RepoRef, filter: &PrFilter) -> Result<Page<PullRequest>>;
+    fn detail(&self, who: &Identity, pr: &PrRef) -> Result<PullRequestDetail>; // reviewers, items
+    fn checks(&self, who: &Identity, pr: &PrRef) -> Result<Vec<Check>>;
+    fn threads(&self, who: &Identity, pr: &PrRef) -> Result<Vec<Thread>>;
+    fn create(&self, who: &Identity, draft: &PrDraft) -> Result<PullRequest>;
+    fn update(&self, who: &Identity, pr: &PrRef, patch: &PrPatch) -> Result<PullRequest>;
+    fn publish_review(&self, who: &Identity, pr: &PrRef, review: &Review) -> Result<ReviewReceipt>;
+    fn merge(&self, who: &Identity, pr: &PrRef, how: &MergeRequest) -> Result<()>;
+}
+```
+
+The tracker side needs three additions: a page of results in place of a whole list, a `me` identity
+for the "assigned to me" filter, and a lane category. A thread anchor names a path, a side, a line and
+the commit it was made against, because each provider anchors to a different one.
+
+### O6 — Four verbs, and each one repairs
+
+| Verb | What it does |
+|---|---|
+| **Start** | Creates the branch and the workspace, binds it, and sets the item to an `Active` lane. If a branch or a workspace exists, it uses that one, so Start is also Resume |
+| **Open pull request** | Pushes, creates a draft pull request linked to the item, and fills the text from the item |
+| **Update** | Fetches the base and merges it into the branch, in the workspace |
+| **Finish** | After the merge: sets the item to `Done` if the provider did not, and offers to remove the workspace and the branch |
+
+*Recommended.* Each verb shows its steps before it writes to the provider, and each step is a setting
+of the project. There is no Hold: the user opens another workspace. **Cost:** the draft pull request
+starts at the first push, not at Start as in `fm`, because GitHub refuses a pull request with no
+commits.
+
+### O7 — An item becomes a Kubiq task only for local decomposition
+
+A workspace, an agent and a pull request need no `TaskRecord`. A **mission** does: its plan, its
+subtasks and its runner live on the default board. **Start a mission** on a remote item creates one
+Kubiq mission linked to the item through path B's link table. Its subtasks stay local.
+
+*Recommended.* This is the one bridge between paths B and C. The tracker keeps the item, and Kubiq
+keeps how agents split it. **Cost:** a mission's progress is not visible in the tracker, except for
+the comment that Kubiq offers to post.
+
+## 4. The interface
+
+### O8 — A board has a source, and the Tasks mode draws both
+
+No new rail mode. `boards.toml` gains a source for each board: Kubiq, or a tracker binding with a
+saved filter. A remote board is one more centre tab beside **Tasks**. A project setting says which
+board opens first. A project that works only online hides the default board.
+
+| Surface | Kubiq board | Remote board |
+|---|---|---|
+| Columns | Seven lanes | The tracker's states (`O2`) |
+| Views | Board | Board, and a list for long results |
+| Filter | Local | The provider's, saved per tab: *Mine*, *This iteration*, a query |
+| Card | Task marks | Type, key, state, assignee, then the activity line: branch, pull request, checks |
+| Detail | The task form | The item's fields, its comments, and its activity with the verbs of `O6` |
+
+**Pull requests** is another tab of the same mode, with the lists *Needs my review*, *Mine* and *All
+open*. A row opens a pull request tab: the description, the checks, the reviewers, the threads and the
+changed files.
+
+*Recommended.* **Cost:** the board view reads `TaskRecord` directly, so it needs a small card model
+that both sources fill. That refactor is the first slice, and it changes no behaviour.
+
+### O9 — A review is a local draft, and a person publishes it
+
+1. **Review** fetches the head of the pull request and opens it in a workspace of its own, detached.
+   The diff is local, so go-to-definition and tests work on it.
+2. The user, an agent, or both add to one **review draft**: a summary, replies, new line comments and a
+   proposed verdict. An agent writes through MCP tools, not through a file that must be parsed.
+3. The host checks each entry against the pull request: the thread exists, and the line is in the diff.
+4. The user edits, drops or accepts each entry, picks the verdict and presses **Publish**.
+
+The other direction is the same surface. **Address the threads** starts an agent in the activity's
+workspace with the open threads as its task. Its replies are a draft too.
+
+*Recommended.* **Cost:** an agent cannot approve or publish by itself. An automatic mode is a policy
+question, and not a part of this proposal. A provider that has no batch publish gets the entries one
+by one, so a failure in the middle leaves a part published. The draft marks what went out.
+
+### O10 — Agents read the remote, and propose writes
+
+One MCP server gives an agent the current activity: the item, its comments, the pull request, its
+threads and its failed checks. The write tools (comment, set state, open a pull request) ask the user,
+unless the agent definition allows them. The token never reaches the agent.
+
+*Recommended.* The text of an item or a thread comes from outside, so the server marks it as data and
+not as instructions. **Cost:** an agent that has its own `gh` or `az` sign-in can go around this. That
+is the isolation policy's matter.
+
+### O11 — Refresh by view, not by project
+
+The host refreshes what a window shows: the open board, the open pull request, and the activities that
+have a workspace. The interval is one minute for a view on screen and none for a hidden one. An action
+by Kubiq refreshes its own item at once.
+
+*Recommended.* It keeps the calls within a provider's rate limits with many projects open. **Cost:** a
+notification for a review request needs one slow poll per connection, which is off until the user
+turns it on.
+
+### O12 — The layer and GitHub are base work
+
+GitHub is the first provider of path C: the base has the sign-in, its API is open to every user, and
+one connection answers both traits. Azure DevOps then implements the same two traits through the
+registries, and tests the design with real states, a hierarchy and conditional writes.
+
+*Recommended.* Two unlike providers from the start keep the traits honest. **Cost:**
+[`editions-proposal`](./editions-proposal.md) §7 lists GitHub as an example of a paid task source, so
+the owner decides this row before slice 2.
+
+## 5. Staging
+
+| # | Slice | Path | Useful alone |
+|---|---|---|---|
+| 0 | Connections: an organization for each Azure DevOps flow (`G633`), Trello in the picker (`G441`), and the clone token sent only to its own host | A | Yes |
+| 1 | A card model between the board view and `TaskRecord`. A source on each board | C | No |
+| 2 | The GitHub tracker, and a read-only remote board with filters, a list and the detail | B, C | Yes. The same client gives path B its GitHub sync |
+| 3 | Writes on a remote board: state, assignee, comment and new item | C | Yes |
+| 4 | Activities: the evidence join, `WorkspaceBinding::Remote`, **Start** and **Finish** | C | Yes. This is the slice that makes the paradigm visible |
+| 5 | The forge trait with GitHub: the pull request lists, detail and checks, then **Open pull request** and merge | C | Yes |
+| 6 | Azure DevOps on both traits | C | Yes |
+| 7 | The review draft, publish, and **Address the threads** | C | Yes |
+| 8 | The MCP server and missions from an item (`O7`, `O10`) | C | Yes |
+
+Path B's own remainder runs beside these: the per-card **Sync now** and **Unlink**, comments and
+checklists, default lane maps, and an HTML body turned into markdown. Slice 2 needs the last one too.
+
+## 6. For the owner to decide
+
+1. **O1** — remote boards are live views with no Kubiq task behind them.
+2. **O12** — GitHub and the forge trait are in the base.
+3. **Order** — GitHub first as in §5, or Azure DevOps first because that is the daily tracker. Azure
+   DevOps first moves slice 6 before slice 2 and leaves the base with no user of the layer.
+4. **O6** — whether Start sets the item's state and assignee with no question.
+
+## Related docs
+
+- [`task-sources-proposal.md`](./task-sources-proposal.md) — path B, the trait that `O5` extends
+- [`features/workbench-tasks.md`](../features/workbench-tasks.md) — the board, its named boards and the
+  mission
+- [`features/connectors.md`](../features/connectors.md) — the identity that both traits use
+- [`features/workbench-git.md`](../features/workbench-git.md) — workspaces and the hand-off row
+- [`tech/decisions.md`](../tech/decisions.md) — `D249` to `D254`, the workspace model
+
+## Next steps
+
+- Settle §6, then cut slice 0 and slice 1 as cards
+- Check the evidence rows of `O4` against a real Azure DevOps project and a real GitHub repository
