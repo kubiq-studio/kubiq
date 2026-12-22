@@ -3534,6 +3534,13 @@ fn harness_scenes(fx: &mut Fx, tag: &str) {
     });
     fx.shot(&format!("{tag}-harnesses"));
 
+    // "Unload after" stands under the list.
+    for _ in 0..4 {
+        scroll(fx, -400.);
+    }
+    fx.shot(&format!("{tag}-harnesses-idle"));
+    scroll(fx, 4000.);
+
     update(fx, |s, _, cx| {
         s.ask_row_delete("app-settings-harness-signout-codex-".to_string(), cx)
     });
