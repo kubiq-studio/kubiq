@@ -154,6 +154,18 @@ pub(crate) struct ControlAgent {
     pub task: Option<String>,
     pub started_at: Option<i64>,
     pub tokens: Option<u64>,
+    /// How full the context window is, where the harness states a window.
+    pub context: Option<ContextReading>,
+    /// How many of its subagents still run. The rows read the subagents themselves.
+    pub subagents: usize,
+}
+
+/// One reading of a context window: the tokens in it, its size, and the ratio the ring draws.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ContextReading {
+    pub used: u64,
+    pub size: u64,
+    pub pct: u8,
 }
 
 /// What the screen calls an agent: its work record's title, or the harness name when the record
@@ -188,6 +200,7 @@ impl AppState {
                 let Some(state) = crate::state::stats::AgentState::of(conversation) else {
                     continue;
                 };
+                let subagents = conversation.working_subagent_ids().len();
                 rows.push(ControlAgent {
                     project,
                     agent: *agent,
@@ -198,12 +211,24 @@ impl AppState {
                     model: conversation.model.as_ref().map(|model| {
                         crate::state::conversation::short_model_label(&conversation.harness, model)
                     }),
-                    task: crate::state::stats::current_task(conversation).or_else(|| {
-                        (!conversation.launched && state == AgentState::Idle)
-                            .then(|| crate::state::stats::READY_TASK.to_string())
-                    }),
+                    task: match state {
+                        AgentState::Delegating => Some(match subagents {
+                            1 => "Waiting for 1 subagent".to_string(),
+                            n => format!("Waiting for {n} subagents"),
+                        }),
+                        _ => crate::state::stats::current_task(conversation).or_else(|| {
+                            (!conversation.launched && state == AgentState::Idle)
+                                .then(|| crate::state::stats::READY_TASK.to_string())
+                        }),
+                    },
                     started_at: conversation.started_at,
                     tokens: conversation.total_tokens(),
+                    context: conversation.context_pct().map(|pct| ContextReading {
+                        used: conversation.tokens(),
+                        size: conversation.usage.as_ref().map_or(0, |usage| usage.size),
+                        pct,
+                    }),
+                    subagents,
                 });
             }
             // A stable sort: agents in one state keep the order the project lists them in.
@@ -353,6 +378,26 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.navigate(Destination::new(project, View::Agents { agent }), cx);
+    }
+
+    /// Open one agent in the Agents mode, on the transcript of one of its subagents.
+    pub fn open_control_subagent(
+        &mut self,
+        project: ProjectId,
+        agent: AgentId,
+        subagent: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_control_agent(project, agent, cx);
+        self.view_conversation_agent(agent, Some(subagent), cx);
+    }
+
+    /// Open or close the subagent rows under one agent.
+    pub fn toggle_control_subagents(&mut self, agent: AgentId, cx: &mut Context<Self>) {
+        if !self.stats.expanded.remove(&agent) {
+            self.stats.expanded.insert(agent);
+        }
+        cx.notify();
     }
 
     /// Show one project in a rail mode: a project block's quick links.

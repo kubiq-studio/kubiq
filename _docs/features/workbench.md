@@ -1647,6 +1647,11 @@ default entry and any number of named ones. `WorkbenchState::harness_entries` is
 harness its default entry, then its named ones. A harness has a default entry when it is installed
 or has a command of its own. A second tab, **Registry**, holds the ACP registry.
 
+**Unload after** stands under the list (`ui::settings::idle_unload`). It is one choice for every
+harness: Never, 15 minutes, 1 hour, 4 hours or 1 day. It writes `HostSettings.unload_idle_minutes`.
+A time that the list does not have, set by hand in the file, leaves no option selected.
+[`sessions-and-workspaces.md`](./sessions-and-workspaces.md) has the rule for what is idle.
+
 **Every row has the same commands, in the same order, each one an icon with a tooltip**
 (`ui::settings::harness_verbs`):
 

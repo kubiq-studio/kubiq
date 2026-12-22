@@ -10,7 +10,7 @@
 //! yet, or nothing has come back", which is not a host using no memory and running no agents. The
 //! screen draws the two differently, because a zero that means "we have not asked" is a lie.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use kubiq_proto::conversation::StopReason;
 use kubiq_proto::ids::ProjectId;
@@ -18,6 +18,7 @@ use kubiq_proto::stats::HostStats;
 use kubiq_proto::work::AgentId;
 
 use crate::state::conversation::{ConvBlock, Conversation, Run};
+use crate::state::status::{Doing, Lifecycle, Status};
 
 /// One page of the Control screen.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -59,7 +60,7 @@ pub enum AgentFilter {
     All,
     /// Agents that wait for a permission answer, and agents that failed.
     NeedsYou,
-    /// Agents in a turn, and agents that are starting.
+    /// Agents in a turn, agents that wait for their subagents, and agents that are starting.
     Working,
     Idle,
 }
@@ -168,6 +169,8 @@ pub struct StatsState {
     pub feed: VecDeque<FeedItem>,
     /// The working count at each poll, oldest first, at most [`SAMPLES_KEPT`].
     pub working: VecDeque<usize>,
+    /// The agents whose subagent rows are open. Closed is the resting state.
+    pub expanded: HashSet<AgentId>,
     /// The agent the Stop confirm asks about, while it is up.
     pub confirm_stop: Option<(ProjectId, AgentId)>,
     /// The Token usage sums for the current reading and range. Kept here so a frame does not
@@ -258,6 +261,9 @@ pub enum AgentState {
     Starting,
     /// It is in a turn.
     Running,
+    /// Its own turn is over, and subagents it spawned still run. Their results start it again, so
+    /// it counts as working.
+    Delegating,
     /// It waits for a prompt.
     Idle,
 }
@@ -292,7 +298,25 @@ impl AgentState {
                 false => AgentState::Idle,
             });
         }
-        Some(AgentState::Idle)
+        Some(match conversation.working_subagent_ids().is_empty() {
+            true => AgentState::Idle,
+            false => AgentState::Delegating,
+        })
+    }
+
+    /// The pair the hexagon draws: the shared vocabulary every other agent surface uses. A
+    /// delegating agent has the outline of a working one and no core, because its own turn is
+    /// over.
+    pub fn status(self) -> Status {
+        match self {
+            AgentState::Waiting => Status::new(Lifecycle::Waiting, Doing::NeedsYou),
+            AgentState::Error => Status::new(Lifecycle::Ended, Doing::Failed),
+            AgentState::Starting => Status::new(Lifecycle::Starting, Doing::Unknown),
+            // The three ways of working have one colour, so any of them is the mark.
+            AgentState::Running => Status::new(Lifecycle::Working, Doing::Thinking),
+            AgentState::Delegating => Status::new(Lifecycle::Working, Doing::Unknown),
+            AgentState::Idle => Status::new(Lifecycle::Idle, Doing::Unknown),
+        }
     }
 
     /// The text beside the state mark. Always drawn, so colour is never the only cue.
@@ -302,13 +326,17 @@ impl AgentState {
             AgentState::Error => "Failed",
             AgentState::Starting => "Starting\u{2026}",
             AgentState::Running => "Working",
+            AgentState::Delegating => "Delegating",
             AgentState::Idle => "Idle",
         }
     }
 
-    /// Whether the agent counts as working: in a turn, or starting one.
+    /// Whether the agent counts as working: in a turn, starting one, or waiting for its subagents.
     pub fn working(self) -> bool {
-        matches!(self, AgentState::Running | AgentState::Starting)
+        matches!(
+            self,
+            AgentState::Running | AgentState::Delegating | AgentState::Starting
+        )
     }
 
     /// Whether the agent needs the user: a permission to answer, or a failure to look at.

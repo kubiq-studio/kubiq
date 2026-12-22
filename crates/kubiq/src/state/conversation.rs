@@ -23,8 +23,8 @@ use gpui_component::text::TextViewState;
 use kubiq_proto::canvas::{CanvasId, CanvasRecord};
 use kubiq_proto::conversation::{
     ConfigOption, ConfigValue, ConvContent, ConvUpdate, PermissionOption, PlanEntry,
-    RateLimitRecord, StopReason, Subagent, TokenSpend, ToolCallPatch, ToolCallRecord, ToolStatus,
-    UsageRecord,
+    RateLimitRecord, StopReason, Subagent, TokenSpend, ToolCallPatch, ToolCallRecord, ToolKind,
+    ToolStatus, UsageRecord,
 };
 use kubiq_proto::figure::{FigureBlock, FigureId, FigureRecord};
 use kubiq_proto::ids::AskId;
@@ -863,21 +863,62 @@ impl Conversation {
             if tabs.iter().any(|tab| tab.id == id) {
                 continue;
             }
-            tabs.push(SubagentTab {
-                id: id.to_string(),
-                name: self.subagent_name(id),
-                status: self.subagent_status(id),
-                kind: self.subagent_stamps(id).find_map(|who| who.kind.clone()),
-                model: self.subagent_stamps(id).find_map(|who| who.model.clone()),
-                thinking: self
-                    .subagent_stamps(id)
-                    .find_map(|who| who.thinking.clone()),
-                waiting: self.pending_count(Some(id)),
-                activity: self.subagent_activity(id),
-                doing: self.subagent_doing(id),
-            });
+            tabs.push(self.subagent_tab(id));
         }
         tabs
+    }
+
+    fn subagent_tab(&self, id: &str) -> SubagentTab {
+        SubagentTab {
+            id: id.to_string(),
+            name: self.subagent_name(id),
+            status: self.subagent_status(id),
+            kind: self.subagent_stamps(id).find_map(|who| who.kind.clone()),
+            model: self.subagent_stamps(id).find_map(|who| who.model.clone()),
+            thinking: self
+                .subagent_stamps(id)
+                .find_map(|who| who.thinking.clone()),
+            waiting: self.pending_count(Some(id)),
+            activity: self.subagent_activity(id),
+            doing: self.subagent_doing(id),
+        }
+    }
+
+    /// The ids of the subagents that still run, in the order they were spawned. The spawning call
+    /// is the evidence: it is open until the harness reports an end. A subagent that has not
+    /// spoken yet counts, because its call already says that it runs.
+    ///
+    /// One pass and no tab built, because the Dashboard asks this of every agent on each frame.
+    pub fn working_subagent_ids(&self) -> Vec<&str> {
+        // A harness that has gone, and a turn the user cancelled, leave open calls behind.
+        if self.run == Run::Ended
+            || !self.launched
+            || (self.run == Run::Idle && self.stop_reason == Some(StopReason::Cancelled))
+        {
+            return Vec::new();
+        }
+        let index = self.index();
+        self.blocks
+            .iter()
+            .filter_map(|block| match block {
+                ConvBlock::Tool { call, .. }
+                    if matches!(call.status, ToolStatus::Pending | ToolStatus::InProgress)
+                        && (call.kind == ToolKind::Delegate
+                            || index.subagents.contains(&call.id)) =>
+                {
+                    Some(call.id.as_str())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// [`Self::working_subagent_ids`], each with what its row draws.
+    pub fn working_subagents(&self) -> Vec<SubagentTab> {
+        self.working_subagent_ids()
+            .into_iter()
+            .map(|id| self.subagent_tab(id))
+            .collect()
     }
 
     /// What this delegate's own last line says it is doing — the running tool's title, or the

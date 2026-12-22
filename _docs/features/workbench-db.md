@@ -6,7 +6,7 @@ status: draft
 summary: The rail's opt-in DB mode — the project's saved database connections (PostgreSQL, MySQL/MariaDB, SQLite, SQL Server, Databricks, MongoDB, Azure Cosmos DB) and the Databases section that edits them, the explorer tree, table tabs that page, filter and edit rows, SQL tabs with a timer, Stop, Explain and a read-only guard enforced in three layers by the host, the DBML export, where `db.toml` and the sealed passwords live, and the `kubiq-db` engine and host sessions behind it.
 read_when: you are changing the DB mode — the explorer, a table or SQL tab, the connection form, the Databases settings section, the host's database sessions, how a password is kept, or the `kubiq-db` engine
 updated: 2026-12-17
-verified: 2026-12-16
+verified: 2026-12-22
 code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-db/src/doc.rs, crates/kubiq-db/src/driver/doc.rs, crates/kubiq-db/src/driver/mongo.rs, crates/kubiq-db/src/driver/cosmos.rs, crates/kubiq-db/src/conn/mongo.rs, crates/kubiq-db/src/conn/cosmos.rs, crates/kubiq-host/src/db/docs.rs, crates/kubiq-host/src/mcp/sql/docs.rs, crates/kubiq-host/src/mcp/store/mod.rs, crates/kubiq-host/src/mcp/store/confirm.rs, crates/kubiq-host/src/data/agent.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs, crates/kubiq-host/src/db/queries.rs, crates/kubiq/src/state/db/queries.rs, crates/kubiq/src/app/db/queries.rs, crates/kubiq/src/ui/db/queries.rs, crates/kubiq/tests/db_queries.rs, crates/kubiq/src/state/db/docs.rs, crates/kubiq/src/state/db/form.rs, crates/kubiq/src/app/db/docs.rs, crates/kubiq/src/app/db/explorer.rs, crates/kubiq/src/app/db/settings.rs, crates/kubiq/src/ui/db/docs.rs]
 depends_on: [feat-workbench, tech-transport, tech-ui, tech-architecture]
 review_cycle: monthly
@@ -184,6 +184,16 @@ toolbar's SQL preview toggle hides or shows it. It always shows the whole batch.
 copies that text, and **Open in SQL editor** opens it in a new SQL tab, to run there on its own.
 The edits stay pending in the table tab. A table with no primary key says so with a badge ("edits match on all columns"). Paging, refresh and filtering refuse while edits are pending.
 
+**The table tab has keys and a row menu.** The keys are cmd on macOS and ctrl elsewhere, and they
+also work while a field or a cell of the tab holds the caret. Cmd-R reads the page again, as
+Refresh does. On Structure and DDL it reads the properties again. Cmd-Enter is Apply. It first takes
+the value of the cell that is being edited, and an invalid value stops it. In the WHERE or ORDER BY
+field with nothing pending, it filters. Cmd-D duplicates the selected row: the new row is pending and
+holds the values shown. A computed column, an auto-increment column and a key with a default are left
+to the database. A right-click on a row selects it and opens a menu with **Duplicate row**, **Delete
+row** (**Keep row** on a row marked for deletion), **Undo changes to this row** and **Undo all pending
+changes**. A read-only tab has no row menu.
+
 **A close never drops pending changes silently.** `⌘W`, ×, *Close others*, *Close all* and a dock
 removal bring back an object tab with pending edits or a pending batch, an admin tab with a batch, or a document tab with an unsaved edit, and ask on the
 "Unsaved changes" confirm. Discard closes it. A query tab closes at once: a store file's text is
@@ -217,7 +227,7 @@ row height, the `Dense` text role, 6px cell padding. A read-only toggle sits in 
 icon-only button, yellow (`warning`) while on, locked on for a read-only connection; its tab takes
 a distinct ground and a READ-ONLY chip. A write statement asks before it runs. Syntax errors, and each statement the read-only check
 refuses, are editor diagnostics. Run is cmd/ctrl-Enter, Run all cmd/ctrl-shift-Enter, Stop
-cmd/ctrl-`.`, and F2 edits the selected table cell.
+cmd/ctrl-`.`. F2 edits the selected table cell.
 
 **A query is a file** (`inbox-unified-explorer` §7.2, §7.3). A query file opens as an item tab
 (`kubiq.item`). Its **Query** facet is the SQL tab above: the editor, Run, Run all, Stop, Explain

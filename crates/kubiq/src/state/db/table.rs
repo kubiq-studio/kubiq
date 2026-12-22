@@ -21,6 +21,7 @@ use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId};
 
 use super::changes::{PendingBatch, TabBatch, apply_failure};
 use super::ms_changes;
+use super::pending::RowMark;
 
 /// The page sizes the toolbar steps through; the first request uses [`DEFAULT_PAGE_SIZE`].
 pub const PAGE_SIZES: [u32; 5] = [50, 100, 200, 500, 1000];
@@ -269,6 +270,61 @@ impl PropsDialog {
             flags: [false; 3],
             privileges: [false; 10],
             error: None,
+        }
+    }
+}
+
+/// A table tab's right-click menu, on one row of its grid.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowMenu {
+    /// [`super::DbState::menu_epoch`] when it opened.
+    pub epoch: u64,
+    /// The tab's key.
+    pub key: String,
+    pub x: f32,
+    pub y: f32,
+    /// How the row is marked: it words the delete row and enables the undo of the row.
+    pub mark: RowMark,
+    /// Rows of the page with anything pending.
+    pub pending: usize,
+}
+
+/// One entry of a [`RowMenu`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowAction {
+    Duplicate,
+    Delete,
+    UndoRow,
+    UndoAll,
+    Separator,
+}
+
+impl RowMenu {
+    pub const ENTRIES: [RowAction; 5] = [
+        RowAction::Duplicate,
+        RowAction::Delete,
+        RowAction::Separator,
+        RowAction::UndoRow,
+        RowAction::UndoAll,
+    ];
+
+    pub fn label(&self, action: RowAction) -> &'static str {
+        match action {
+            RowAction::Duplicate => "Duplicate row",
+            RowAction::Delete if self.mark == RowMark::Deleted => "Keep row",
+            RowAction::Delete => "Delete row",
+            RowAction::UndoRow => "Undo changes to this row",
+            RowAction::UndoAll => "Undo all pending changes",
+            RowAction::Separator => "",
+        }
+    }
+
+    pub fn enabled(&self, action: RowAction) -> bool {
+        match action {
+            RowAction::Duplicate | RowAction::Delete => true,
+            RowAction::UndoRow => self.mark != RowMark::Clean,
+            RowAction::UndoAll => self.pending > 0,
+            RowAction::Separator => false,
         }
     }
 }
@@ -674,6 +730,26 @@ mod tests {
         );
         tab.show_form = false;
         assert!(!tab.form_visible(true));
+    }
+
+    #[test]
+    fn the_row_menu_words_and_enables_its_entries_by_what_is_pending() {
+        let mut menu = RowMenu {
+            epoch: 1,
+            key: "k".into(),
+            x: 0.,
+            y: 0.,
+            mark: RowMark::Clean,
+            pending: 0,
+        };
+        assert_eq!(menu.label(RowAction::Delete), "Delete row");
+        assert!(menu.enabled(RowAction::Duplicate));
+        assert!(!menu.enabled(RowAction::UndoRow) && !menu.enabled(RowAction::UndoAll));
+        menu.pending = 1;
+        assert!(!menu.enabled(RowAction::UndoRow) && menu.enabled(RowAction::UndoAll));
+        menu.mark = RowMark::Deleted;
+        assert_eq!(menu.label(RowAction::Delete), "Keep row");
+        assert!(menu.enabled(RowAction::UndoRow));
     }
 
     #[test]

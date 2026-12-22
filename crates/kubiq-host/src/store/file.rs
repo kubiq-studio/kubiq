@@ -67,31 +67,49 @@ struct CatalogueFile {
     projects: Vec<ProjectRecord>,
 }
 
-/// Every TOML key a `[[project]]` row can hold today — `ProjectRecord`'s own field names, after
-/// `#[serde(rename)]`. [`merge_unknown_fields`]'s `known_fields` for the catalogue: kept in step
-/// with `ProjectRecord` by hand.
-const PROJECT_RECORD_FIELDS: &[&str] = &[
-    "id",
-    "name",
-    "path",
-    "colour",
-    "custom_colour",
-    "temporary",
-    "created_at",
-    "last_opened_at",
-    "search_excludes",
-    "hidden",
-    "index",
-    "mission_term",
-    "managed_repos",
-    "tools",
-    "lanes",
-    "runs_on",
-    "initials",
-    "storage",
-    "definitions_use_global",
-    "definitions_allowed",
-];
+/// Every key a record of type `T` can hold: its field names, after `#[serde(rename)]`. This is
+/// [`merge_unknown_fields`]'s `known_fields`.
+///
+/// Read from the type, because a hand-kept list goes stale. A field missing from it is taken for
+/// somebody else's key, so a value this save cleared comes back from the old file. The last
+/// workspace of a project came back at each restart for that reason.
+///
+/// `derive(Deserialize)` hands its field list to `deserialize_struct`. The probe keeps the list and
+/// reads nothing.
+fn known_fields<'de, T: Deserialize<'de>>() -> &'static [&'static str] {
+    struct Probe<'a>(&'a mut &'static [&'static str]);
+
+    impl<'de> serde::Deserializer<'de> for Probe<'_> {
+        type Error = serde::de::value::Error;
+
+        fn deserialize_any<V: serde::de::Visitor<'de>>(
+            self,
+            _: V,
+        ) -> Result<V::Value, Self::Error> {
+            Err(serde::de::Error::custom("the probe holds no value"))
+        }
+
+        fn deserialize_struct<V: serde::de::Visitor<'de>>(
+            self,
+            _: &'static str,
+            fields: &'static [&'static str],
+            visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            *self.0 = fields;
+            self.deserialize_any(visitor)
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
+            option unit unit_struct newtype_struct seq tuple tuple_struct map enum identifier
+            ignored_any
+        }
+    }
+
+    let mut fields: &'static [&'static str] = &[];
+    let _ = T::deserialize(Probe(&mut fields));
+    fields
+}
 
 /// The `version` at the top of a file, before anything else about it is believed.
 ///
@@ -124,8 +142,8 @@ fn schema_of(raw: &str) -> Option<u32> {
 /// `D179`: a parsed store round-trips a field it does not itself know, rather than dropping it —
 /// for a list of records, keyed by `id`.
 ///
-/// `known_fields` is every TOML key this build's record type can itself emit (its field names,
-/// after `#[serde(rename)]`). A key in the old row that is **not** one of them is somebody else's —
+/// `known_fields` is every TOML key this build's record type can itself emit, from
+/// [`known_fields`]. A key in the old row that is **not** one of them is somebody else's —
 /// a newer Kubiq's, or a Studio sidecar's — and is copied onto the matching fresh row untouched. A
 /// key that **is** one of ours is never copied forward even if the fresh row omits it, because an
 /// omitted `Option` field is a value this save cleared, not one it forgot; copying it forward would
@@ -209,7 +227,12 @@ impl FileProjectStore {
         // Every project's own keys survive the read/modify/write cycle; anything else on its row —
         // a Studio key, or a field a newer Kubiq wrote — comes along for the ride (`D179`).
         if let Ok(existing_raw) = std::fs::read_to_string(&self.path) {
-            rows = merge_unknown_fields(rows, &existing_raw, "project", PROJECT_RECORD_FIELDS);
+            rows = merge_unknown_fields(
+                rows,
+                &existing_raw,
+                "project",
+                known_fields::<ProjectRecord>(),
+            );
         }
 
         let mut table = toml::Table::new();
@@ -327,35 +350,6 @@ struct TasksFile {
     #[serde(default, rename = "task", skip_serializing_if = "Vec::is_empty")]
     tasks: Vec<TaskRecord>,
 }
-
-/// Every TOML key a `[[task]]` row can hold today — `TaskRecord`'s own field names, after
-/// `#[serde(rename)]`. [`merge_unknown_fields`]'s `known_fields` for tasks; see
-/// [`PROJECT_RECORD_FIELDS`] for the same obligation on the catalogue side.
-const TASK_RECORD_FIELDS: &[&str] = &[
-    "id",
-    "session",
-    "status",
-    "priority",
-    "shape",
-    "kind",
-    "level",
-    "parent",
-    "reference",
-    "prerequisite",
-    "attachment",
-    "complexity",
-    "assigned_to",
-    "key",
-    "link",
-    "label",
-    "colour",
-    "title",
-    "description",
-    "step",
-    "comment",
-    "created_at",
-    "updated_at",
-];
 
 /// A project's tasks, one file per project under the config root.
 ///
@@ -479,7 +473,7 @@ impl TaskStore for FileTaskStore {
         // Every task's own keys survive the read/modify/write cycle; anything else on its row —
         // a Studio key, or a field a newer Kubiq wrote — comes along for the ride (`D179`).
         if let Ok(existing_raw) = std::fs::read_to_string(&path) {
-            rows = merge_unknown_fields(rows, &existing_raw, "task", TASK_RECORD_FIELDS);
+            rows = merge_unknown_fields(rows, &existing_raw, "task", known_fields::<TaskRecord>());
         }
 
         let mut table = toml::Table::new();

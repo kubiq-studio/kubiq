@@ -23,9 +23,9 @@ use std::collections::HashMap;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, Context, Div, Entity, EventEmitter, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    div, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::table::{Column, DataTable, TableDelegate, TableEvent, TableState};
 use gpui_component::tooltip::Tooltip;
@@ -35,8 +35,8 @@ use kubiq_proto::db::{ColumnMeta, DataType, ResultSet, RowEdit, Value};
 
 use super::cell_input::{CellInput, CellInputEvent};
 use super::json::json;
-use crate::state::db::pending::Pending;
 pub use crate::state::db::pending::RowMark;
+use crate::state::db::pending::{Pending, copied};
 use crate::theme::{self, Family, Role};
 
 /// Longest cell text drawn; the value itself is kept whole.
@@ -63,6 +63,8 @@ pub enum GridEvent {
     /// This cell is edited in the JSON dialog (a `json` column, a text one holding JSON, or the
     /// `{ }` button), editable grid or not: the owner opens it, read-only when the tab is.
     OpenJson { row: usize, col: usize },
+    /// A right-click on this row, which is now the selected one. The owner raises the row menu.
+    Menu { row: usize, at: gpui::Point<Pixels> },
 }
 
 /// The cell being edited inline, and its input.
@@ -345,6 +347,10 @@ impl ResultGrid {
                     this.select(Some(*row), cx);
                 }
                 TableEvent::DoubleClickedCell(row, col) => this.start_edit(*row, *col, window, cx),
+                TableEvent::RightClickedCell(row, col) => {
+                    this.right_click(*row, Some(*col), window, cx)
+                }
+                TableEvent::RightClickedRow(Some(row)) => this.right_click(*row, None, window, cx),
                 TableEvent::ClearSelection => {
                     // Escape that a dropdown or a date picker did not use (closed) reaches the
                     // table's own Cancel, which clears the selection: here that means "cancel
@@ -381,6 +387,29 @@ impl ResultGrid {
     fn select(&mut self, row: Option<usize>, cx: &mut Context<Self>) {
         self.selected = row;
         cx.emit(GridEvent::Selected(row));
+    }
+
+    /// Select the row under a right-click and say where the menu goes. `col` is `None` to the right
+    /// of the last column.
+    fn right_click(
+        &mut self,
+        row: usize,
+        col: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if row >= self.state.read(cx).delegate().rows.len() {
+            return;
+        }
+        let at = window.mouse_position();
+        self.settle_edit(col.map(|col| (row, col)), window, cx);
+        self.state.update(cx, |table, cx| {
+            // The library would raise a menu of its own for a right-clicked row.
+            table.set_right_clicked_row(None, cx);
+            table.set_selected_cell(row, col.unwrap_or(0), cx);
+        });
+        self.select(Some(row), cx);
+        cx.emit(GridEvent::Menu { row, at });
     }
 
     // ── Inline editing ──────────────────────────────────────────────
@@ -490,6 +519,12 @@ impl ResultGrid {
         }
     }
 
+    /// Take the open editor's value before an action that reads the pending rows. False = the
+    /// value is invalid, and the editor stays open with the message.
+    pub fn finish_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.commit_edit(window, cx)
+    }
+
     /// Put the keyboard back on the table (after a dialog closes).
     pub fn focus_table(&self, window: &mut Window, cx: &mut Context<Self>) {
         let handle = self.state.read(cx).focus_handle(cx);
@@ -549,6 +584,19 @@ impl ResultGrid {
             if let Some((row, col)) = next {
                 table.set_selected_cell(row, col, cx);
             }
+        });
+    }
+
+    /// The table library answers a right-click on a row, the header or the empty part with a menu of
+    /// its own. It has no entries, so it is not drawn, but it takes the keyboard. Take it back once
+    /// that has happened, which is one deferral after the library's own.
+    fn keep_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, |_, window, cx| {
+            cx.defer_in(window, |this, window, cx| {
+                if this.editing(cx).is_none() {
+                    this.focus_table(window, cx);
+                }
+            });
         });
     }
 
@@ -617,6 +665,61 @@ impl ResultGrid {
         });
         cx.notify();
         ix
+    }
+
+    /// Append a new row holding what `row` shows, without the columns the database fills
+    /// ([`copied`]), select it, and return its index.
+    pub fn duplicate_row(&mut self, row: usize, cx: &mut Context<Self>) -> Option<usize> {
+        let ix = self.state.update(cx, |table, cx| {
+            let d = table.delegate_mut();
+            let ix = d.rows.len();
+            if row >= ix {
+                return None;
+            }
+            // A NULL needs saying only where leaving the column out would write its default.
+            let cells: Vec<(usize, Value)> = d
+                .columns
+                .iter()
+                .enumerate()
+                .filter(|(_, meta)| copied(meta))
+                .map(|(col, meta)| (col, meta, d.cell(row, col).clone()))
+                .filter(|(_, meta, value)| !value.is_null() || meta.default.is_some())
+                .map(|(col, _, value)| (col, value))
+                .collect();
+            d.rows.push(vec![Value::Null; d.columns.len()]);
+            d.pending.add_copy(ix, cells);
+            let col = table.selected_cell().map_or(0, |(_, col)| col);
+            table.refresh(cx);
+            table.set_selected_cell(ix, col, cx);
+            Some(ix)
+        });
+        cx.notify();
+        ix
+    }
+
+    /// Drop what is pending on one row; a new row goes away. Returns whether it did.
+    pub fn revert_row(&mut self, row: usize, cx: &mut Context<Self>) -> bool {
+        self.edit_subscription = None;
+        let gone = self.state.update(cx, |table, cx| {
+            let d = table.delegate_mut();
+            d.editing = None;
+            d.errors.remove(&row);
+            let gone = d.pending.revert(row);
+            if gone {
+                d.rows.remove(row);
+                d.errors = d
+                    .errors
+                    .drain()
+                    .map(|(r, error)| (if r > row { r - 1 } else { r }, error))
+                    .collect();
+                table.clear_selection(cx);
+            }
+            table.refresh(cx);
+            cx.notify();
+            gone
+        });
+        cx.notify();
+        gone
     }
 
     /// Mark a row deleted, or take the mark back.
@@ -714,6 +817,11 @@ impl Render for ResultGrid {
             .flex_col()
             .size_full()
             .min_h(px(0.))
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                if event.button == MouseButton::Right {
+                    this.keep_focus(window, cx);
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.on_key_down(event, window, cx)
             }))

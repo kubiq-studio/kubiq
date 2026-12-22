@@ -6,7 +6,7 @@ status: draft
 summary: The rail's Git mode — the refs explorer of branches, remotes, tags, stashes and submodules with the repositories a project holds above them, the paged commit history with its painted lanes, the conflicted, staged and unstaged change lists with the commit box, the diff under them, and the strip of icon actions and the HEAD pill.
 read_when: you are changing the Git screen — its refs, history, change lists, commit box or diff — or the strip above it
 updated: 2026-12-13
-verified: 2026-10-25
+verified: 2026-12-22
 code_anchors: [crates/kubiq/src/state/git.rs, crates/kubiq/src/app/git.rs, crates/kubiq/src/ui/git/mod.rs, crates/kubiq/src/ui/git/refs.rs, crates/kubiq/src/ui/git/history.rs, crates/kubiq/src/ui/git/changes.rs, crates/kubiq/src/ui/git/diff.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/tests/git.rs]
 depends_on: [feat-workbench, tech-ui, tech-version-control]
 review_cycle: monthly
@@ -44,7 +44,7 @@ shelves the uncommitted changes, untracked files with them. Undo takes the last 
 index and is refused on a first commit. All three refuse while a merge or rebase is in progress, and
 the refusal reads as the screen's error. With no repository the buttons but refresh draw faint and
 take no click, and keep their tooltips. The pill beside them is the selected repository's branch,
-tracking counts and any in-progress operation. A refresh asks the host again. What is typed into the commit box is kept with the project, until the commit it
+tracking counts and any in-progress operation. A refresh asks the host again. Cmd-R (ctrl-R elsewhere than macOS) is the same refresh. A terminal that holds the keyboard keeps ctrl-R. What is typed into the commit box is kept with the project, until the commit it
 was written for succeeds: the working-tree reply that follows empties the box and drops the amend
 flag, rather than leaving a message on screen that is now history.
 

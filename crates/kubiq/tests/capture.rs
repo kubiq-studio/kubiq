@@ -24,6 +24,10 @@ use kubiq::state::new_agent::{NewAgentTab, OpenList, Target, WorkspacePick};
 use kubiq::state::{RailMode, WindowRegistry};
 use kubiq::theme::ThemeId;
 use kubiq_proto::bus::{self, To};
+use kubiq_proto::conversation::{
+    ConvUpdate, StopReason, Subagent, TokenSpend, ToolCallPatch, ToolCallRecord, ToolKind,
+    ToolStatus, UsageRecord,
+};
 use kubiq_proto::files::{DirEntry, DirListing, EntryKind};
 use kubiq_proto::git::{
     GitCommit, GitCounts, GitDecoration, GitDecorationKind, GitEntry, GitHead, GitNested,
@@ -535,6 +539,22 @@ fn capture() {
         crop(&img, &format!("{tag}-agents-sidebar"), 0, 0, 420, 700);
     }
 
+    // The Dashboard: context rings, and an agent that waits for the subagents it spawned.
+    let delegating = seed_dashboard(&mut fx);
+    for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        fx.mode(RailMode::CONTROL);
+        fx.shot(&format!("{tag}-dashboard"));
+        let state = fx.state.clone();
+        state.update(&mut fx.cx, |s, cx| {
+            s.toggle_control_subagents(delegating, cx)
+        });
+        fx.shot(&format!("{tag}-dashboard-subagents"));
+        state.update(&mut fx.cx, |s, cx| {
+            s.toggle_control_subagents(delegating, cx)
+        });
+    }
+
     // Workspaces (D254): one linked workspace and one unadopted worktree.
     let ws = seed_workspaces(&mut fx);
     for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
@@ -565,6 +585,129 @@ fn capture() {
         fx.theme(theme);
         code_nav_scenes(&mut fx, tag);
     }
+}
+
+/// Bring the seeded agents to life: one in a turn, one that asks permission, one idle, and one
+/// whose turn ended while two of its three subagents still run. Answers that last one.
+fn seed_dashboard(fx: &mut Fx) -> AgentId {
+    let state = fx.state.clone();
+    let mut ids: Vec<(String, AgentId)> = state.read_with(&fx.cx, |s, cx| {
+        s.work(cx)
+            .map(|work| work.agents.iter().map(|a| (a.name.clone(), a.id)).collect())
+            .unwrap_or_default()
+    });
+    ids.sort();
+    let id = |name: &str| ids.iter().find(|(n, _)| n == name).expect("seeded").1;
+    let (planner, reviewer) = (id("planner"), id("reviewer"));
+    let (auth, tests) = (id("auth-impl"), id("auth-tests"));
+
+    let started = || ConvUpdate::Started {
+        session_id: None,
+        model: Some("claude-opus".to_string()),
+        mode: None,
+        tools: Vec::new(),
+        agents: Vec::new(),
+        steers: false,
+    };
+    let usage = |used: u64, subagent_id: Option<&str>| {
+        ConvUpdate::Usage(UsageRecord {
+            used,
+            size: 200_000,
+            cost_usd: None,
+            model: None,
+            spend: Some(TokenSpend {
+                input: used,
+                ..Default::default()
+            }),
+            subagent: subagent_id.map(|_| "general-purpose".to_string()),
+            subagent_id: subagent_id.map(str::to_string),
+        })
+    };
+    let call = |id: &str, title: &str, kind: ToolKind, status: ToolStatus, by: Option<&str>| {
+        ConvUpdate::ToolCall(ToolCallRecord {
+            id: id.to_string(),
+            title: title.to_string(),
+            kind,
+            status,
+            content: Vec::new(),
+            locations: Vec::new(),
+            subagent: by.map(|by| Subagent {
+                id: by.to_string(),
+                kind: Some("general-purpose".to_string()),
+                model: Some("claude-haiku".to_string()),
+                ..Default::default()
+            }),
+        })
+    };
+    use ToolStatus::{Completed, InProgress};
+    let spawn = |id: &str, title: &str, status| call(id, title, ToolKind::Delegate, status, None);
+    let ended = || ConvUpdate::TurnEnded {
+        stop_reason: StopReason::EndTurn,
+        error: None,
+    };
+    let scripts = [
+        (
+            planner,
+            vec![
+                started(),
+                usage(62_000, None),
+                spawn("t1", "Map the session store", InProgress),
+                spawn("t2", "Audit the token refresh path", InProgress),
+                spawn("t3", "List the callers of login()", Completed),
+                call(
+                    "t1a",
+                    "rg -n SessionStore crates",
+                    ToolKind::Other,
+                    InProgress,
+                    Some("t1"),
+                ),
+                usage(18_400, Some("t1")),
+                ended(),
+            ],
+        ),
+        (
+            auth,
+            vec![
+                started(),
+                usage(158_000, None),
+                call(
+                    "b1",
+                    "cargo check -p auth",
+                    ToolKind::Other,
+                    InProgress,
+                    None,
+                ),
+            ],
+        ),
+        (
+            reviewer,
+            vec![
+                started(),
+                usage(186_000, None),
+                ConvUpdate::PermissionRequest {
+                    request_id: "r1".to_string(),
+                    tool_call: ToolCallPatch {
+                        id: "p1".to_string(),
+                        title: Some("git push".to_string()),
+                        ..Default::default()
+                    },
+                    options: Vec::new(),
+                },
+            ],
+        ),
+        (tests, vec![started(), ended()]),
+    ];
+    for (agent_id, updates) in scripts {
+        for (seq, update) in updates.into_iter().enumerate() {
+            fx.send(Message::ConversationUpdate {
+                agent_id,
+                seq: seq as u64 + 1,
+                update: Box::new(update),
+                raw: None,
+            });
+        }
+    }
+    planner
 }
 
 const NAV_PATH: &str = "src/geom.rs";
@@ -1994,6 +2137,109 @@ fn activity_round(n: i32, at: f64) -> Box<kubiq_db::pg::activity::PgActivity> {
     })
 }
 
+/// A table tab with a duplicated row, an edit and its row menu up. `KUBIQ_SHOTS` names the folder.
+#[test]
+#[ignore]
+fn db_table_capture() {
+    use kubiq::state::db::pending::RowMark;
+    use kubiq::state::db::table::RowMenu;
+    use kubiq::ui::db::table::TableWidgets;
+    use kubiq_proto::db::{
+        ColumnMeta, ConnectionConfig, DbConnection, DbKeystore, DbKind, DbPage, PasswordState,
+        ResultSet, TableRef, Value,
+    };
+    use kubiq_proto::ids::DbConnId;
+    let mut fx = open_sized(1440., 700.);
+    let conn = DbConnId::generate();
+    let table = TableRef::new(Some("shop"), Some("public"), "person");
+    let key = kubiq::state::db::db_table_key(conn, &table);
+    let mut config = ConnectionConfig::new(DbKind::Postgres);
+    config.name = "main".to_string();
+    fx.send(Message::DbConnectionsListed {
+        project_id: fx.project,
+        connections: vec![DbConnection {
+            id: conn,
+            config,
+            password: PasswordState::default(),
+            agent: Default::default(),
+            ssh: None,
+            advanced: false,
+        }],
+        keystore: DbKeystore::Ready,
+    });
+    fx.mode(RailMode::DB);
+    let state = fx.state.clone();
+    state.update(&mut fx.cx, |s, cx| s.open_db_table(conn, table, cx));
+    fx.cx.run_until_parked();
+    let mut id = ColumnMeta::new(DbKind::Postgres, "id", "integer");
+    id.is_pk = true;
+    id.auto_increment = true;
+    let columns = vec![
+        id,
+        ColumnMeta::new(DbKind::Postgres, "name", "text"),
+        ColumnMeta::new(DbKind::Postgres, "city", "text"),
+    ];
+    let (session, query) = state.update(&mut fx.cx, |s, cx| {
+        let tab = s.db_mut(cx).and_then(|db| db.table_tab_mut(&key));
+        let tab = tab.expect("the table tab");
+        (tab.session, tab.query.expect("a page was asked"))
+    });
+    let person = |id, name: &str, city: &str| {
+        vec![
+            Value::Int(id),
+            Value::Text(name.into()),
+            Value::Text(city.into()),
+        ]
+    };
+    fx.send(Message::DbTablePageResult {
+        project_id: fx.project,
+        session,
+        query,
+        result: Ok(Box::new(DbPage {
+            columns: columns.clone(),
+            rows: ResultSet {
+                columns,
+                rows: vec![
+                    person(1, "Ada", "London"),
+                    person(2, "Grace", "New York"),
+                    person(3, "Edsger", "Rotterdam"),
+                ],
+                truncated: false,
+            },
+            exact_count: Some(3),
+        })),
+        elapsed_ms: 4,
+    });
+    let grid = state.update(&mut fx.cx, |s, cx| {
+        let tab = s.db_mut(cx).and_then(|db| db.table_tab_mut(&key));
+        TableWidgets::of(tab.expect("the table tab"))
+            .expect("its widgets")
+            .grid
+            .clone()
+    });
+    grid.update(&mut fx.cx, |grid, cx| {
+        grid.duplicate_row(1, cx);
+    });
+    state.update(&mut fx.cx, |s, cx| {
+        let db = s.db_mut(cx).expect("a project");
+        let tab = db.table_tab_mut(&key).expect("the table tab");
+        tab.pending_rows = 1;
+        tab.show_sql = true;
+        db.row_menu = Some(RowMenu {
+            epoch: 1,
+            key: key.clone(),
+            x: 700.,
+            y: 260.,
+            mark: RowMark::Inserted,
+            pending: 1,
+        });
+        s.workbench.open_menu = Some(kubiq::state::MenuId::DbRow);
+        cx.notify();
+    });
+    fx.cx.run_until_parked();
+    fx.shot("db-table-row-menu");
+}
+
 /// The Activity page of an advanced connection's admin tab, seeded with rounds, at a wide, a mid
 /// and a narrow window, for PostgreSQL and SQL Server. `KUBIQ_SHOTS` names the folder.
 #[test]
@@ -2784,7 +3030,14 @@ fn canvas_capture() {
     let of = key.clone();
     update(&mut fx, |s, window, cx| {
         let message = "TypeError: rows is undefined (app.js:12)".into();
-        s.canvas_frame(&of, FromCanvas::Error { message, page: true }, cx);
+        s.canvas_frame(
+            &of,
+            FromCanvas::Error {
+                message,
+                page: true,
+            },
+            cx,
+        );
         s.canvas_frame(&of, FromCanvas::Hung, cx);
         s.canvas_frame(&of, FromCanvas::CommentMode { on: true }, cx);
         s.confirm_close_canvas(&of, true, cx);
@@ -3383,6 +3636,13 @@ fn harness_scenes(fx: &mut Fx, tag: &str) {
         s.toggle_harness_hidden("opencode".to_string(), String::new(), cx);
     });
     fx.shot(&format!("{tag}-harnesses"));
+
+    // "Unload after" stands under the list.
+    for _ in 0..4 {
+        scroll(fx, -400.);
+    }
+    fx.shot(&format!("{tag}-harnesses-idle"));
+    scroll(fx, 4000.);
 
     update(fx, |s, _, cx| {
         s.ask_row_delete("app-settings-harness-signout-codex-".to_string(), cx)

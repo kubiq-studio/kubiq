@@ -314,6 +314,16 @@ impl Missions {
         out
     }
 
+    /// Whether a mission that is still open has this agent. The mission decides then when the agent
+    /// stops: the runner reads a worker that goes on its own as *Worker gone*.
+    pub fn holds_agent(&self, project: ProjectId, agent: AgentId) -> bool {
+        let held = self.missions_of_agent(project, agent);
+        !held.is_empty()
+            && self.tasks(project).iter().any(|t| {
+                held.contains(&t.id) && !matches!(t.status, Status::Done | Status::Abandoned)
+            })
+    }
+
     /// Every agent the mission has launched, live or not — what the coordinator looks an owner
     /// window up from when no window has spoken for the mission yet.
     pub fn agents_of(&self, project: ProjectId, mission: TaskId) -> Vec<AgentId> {

@@ -32,6 +32,10 @@ went in, what the harness wrote, its reasoning, and anything else; **Total** add
 harness's own work reads `itself` under **Subagent**, and a model the harness did not name reads
 `unknown`.
 
+Each agent row shows a hexagon with the agent's state, and a ring with how full its context window
+is. An agent that waits for its subagents reads **Delegating** and counts as working. Click the
+subagent count on its row to list the subagents that still run, and click one to open its transcript.
+
 The **Limits** panel shows a ring for each harness entry you use, with how much of its plan limit is
 used. No agent has to run. Each agent row shows the ring of its own login, and agents that share one
 login share one reading. A reading is renewed about every ten minutes while the page is open. A harness that reports no limit shows no ring, and neither does an entry

@@ -99,7 +99,7 @@ fn tab_bindings() -> Vec<KeyBinding> {
 }
 
 /// A [`tab_bindings`] key as the `⋯` menu shows it: `rest` after ⌘, or after `Ctrl+` off macOS.
-fn shortcut(rest: &str) -> String {
+pub(crate) fn shortcut(rest: &str) -> String {
     match cfg!(target_os = "macos") {
         true => format!("\u{2318}{rest}"),
         false => format!("Ctrl+{}", rest.replace('\u{21e7}', "Shift+")),

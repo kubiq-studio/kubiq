@@ -15,8 +15,11 @@
 //! sends them as `RowEdit`s; the host renders them with the functions the preview used.
 
 use super::*;
+use crate::state::MenuId;
 use crate::state::db::changes::batch_failure;
-use crate::state::db::table::{DbTableTab, EditMode, TableNote, TableView, describe_failure};
+use crate::state::db::table::{
+    DbTableTab, EditMode, RowAction, RowMenu, TableNote, TableView, describe_failure,
+};
 use crate::state::db::{DbState, db_table_from_key, db_table_key};
 use crate::ui::db::table::cell_input::{CellInput, CellInputEvent};
 use crate::ui::db::table::grid::{GridEvent, ResultGrid};
@@ -587,6 +590,221 @@ impl AppState {
         self.populate_db_table_form(key, window, cx);
     }
 
+    /// ⌘D, the button and the row menu: a new row holding what the selected one shows.
+    pub(crate) fn db_table_duplicate_row(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.db_table_takes_edits(key, cx) || !self.db_table_finish_edit(key, window, cx) {
+            return;
+        }
+        let (Some(grid), Some(row)) = (
+            self.db_grid(key, cx),
+            self.db_tab_with_db(key, cx)
+                .and_then(|(_, tab)| tab.selected),
+        ) else {
+            return;
+        };
+        let Some(copy) = grid.update(cx, |grid, cx| grid.duplicate_row(row, cx)) else {
+            return;
+        };
+        if let Some(tab) = self.db_tab_mut(key, cx) {
+            tab.selected = Some(copy);
+        }
+        self.sync_db_table_pending(key, cx);
+        self.populate_db_table_form(key, window, cx);
+    }
+
+    /// Drop what is pending on the selected row only.
+    fn db_table_revert_row(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(grid), Some(row)) = (
+            self.db_grid(key, cx),
+            self.db_tab_with_db(key, cx)
+                .and_then(|(_, tab)| tab.selected),
+        ) else {
+            return;
+        };
+        let gone = grid.update(cx, |grid, cx| grid.revert_row(row, cx));
+        if let Some(tab) = self.db_tab_mut(key, cx) {
+            if gone {
+                tab.selected = None;
+            }
+            tab.note = None;
+        }
+        self.sync_db_table_pending(key, cx);
+        self.populate_db_table_form(key, window, cx);
+    }
+
+    /// Whether a key may change this tab's rows now: the Data view of a tab that can edit, with
+    /// nothing running and no JSON dialog over it.
+    fn db_table_takes_edits(&self, key: &str, cx: &App) -> bool {
+        !self.db_tab_read_only(key, cx)
+            && self.db_tab_with_db(key, cx).is_some_and(|(_, tab)| {
+                tab.view == TableView::Data
+                    && !tab.loading
+                    && !tab.applying
+                    && TableWidgets::of(tab).is_some_and(|widgets| widgets.json.is_none())
+            })
+    }
+
+    /// Take the value of a cell that is being edited in place. False = it is invalid, and the
+    /// editor stays open and says why.
+    fn db_table_finish_edit(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(grid) = self.db_grid(key, cx) else {
+            return false;
+        };
+        let done = grid.update(cx, |grid, cx| grid.finish_edit(window, cx));
+        self.sync_db_table_pending(key, cx);
+        done
+    }
+
+    // ── The keys ────────────────────────────────────────────────────
+
+    /// ⌘R: what the Refresh of the view on screen does.
+    pub(crate) fn db_table_reload_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((_, tab)) = self.db_tab_with_db(key, cx) else {
+            return;
+        };
+        if tab.view != TableView::Data {
+            if !tab.props_loading() {
+                self.db_table_props_reload(key, cx);
+            }
+            return;
+        }
+        if tab.loading
+            || tab.applying
+            || TableWidgets::of(tab).is_none_or(|widgets| widgets.json.is_some())
+        {
+            return;
+        }
+        if self.db_table_finish_edit(key, window, cx) {
+            self.db_table_refresh(key, cx);
+        }
+    }
+
+    /// ⌘⏎: Apply. In the WHERE or ORDER BY field with nothing pending it filters, as Enter does.
+    pub(crate) fn db_table_apply_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui::Focusable as _;
+        let Some((_, tab)) = self.db_tab_with_db(key, cx) else {
+            return;
+        };
+        let in_filter = TableWidgets::of(tab).is_some_and(|widgets| {
+            [&widgets.where_input, &widgets.order_input]
+                .iter()
+                .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
+        });
+        if in_filter && tab.pending_rows == 0 {
+            self.db_table_apply_fragments(key, cx);
+            return;
+        }
+        if !self.db_table_takes_edits(key, cx) {
+            return;
+        }
+        // Read before the editor closes: a taken edit fills the form again and clears these.
+        let invalid = self
+            .db_tab_with_db(key, cx)
+            .is_some_and(|(_, tab)| tab.field_errors.iter().any(Option::is_some));
+        if invalid {
+            if let Some(tab) = self.db_tab_mut(key, cx) {
+                tab.note = Some(TableNote::error("Cannot apply: a field is not valid."));
+            }
+            cx.notify();
+            return;
+        }
+        if self.db_table_finish_edit(key, window, cx) {
+            self.db_table_apply(key, cx);
+        }
+    }
+
+    // ── The row menu ────────────────────────────────────────────────
+
+    /// Raise the menu of the row that was right-clicked. A tab that takes no edits has none.
+    fn open_db_row_menu(
+        &mut self,
+        key: &str,
+        row: usize,
+        at: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.db_table_takes_edits(key, cx) {
+            return;
+        }
+        let Some(grid) = self.db_grid(key, cx) else {
+            return;
+        };
+        let (mark, pending) = {
+            let grid = grid.read(cx);
+            (grid.row_mark(row, cx), grid.pending_rows(cx))
+        };
+        let Some(db) = self.db_mut(cx) else {
+            return;
+        };
+        db.menu_epoch = db.menu_epoch.wrapping_add(1);
+        db.row_menu = Some(RowMenu {
+            epoch: db.menu_epoch,
+            key: key.to_string(),
+            x: at.x.into(),
+            y: at.y.into(),
+            mark,
+            pending,
+        });
+        self.workbench.open_menu = Some(MenuId::DbRow);
+        cx.notify();
+    }
+
+    /// The menu's own outside click. A dismiss for a menu already replaced does nothing.
+    pub(crate) fn dismiss_db_row_menu(&mut self, epoch: u64, cx: &mut Context<Self>) {
+        let current = self
+            .db_mut(cx)
+            .and_then(|db| db.row_menu.take_if(|menu| menu.epoch == epoch))
+            .is_some();
+        if current && self.workbench.open_menu == Some(MenuId::DbRow) {
+            self.workbench.open_menu = None;
+        }
+        cx.notify();
+    }
+
+    /// Act on the entry the menu drew at `index`, on the row the right-click selected.
+    pub fn pick_db_row_action(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let menu = self.db_mut(cx).and_then(|db| db.row_menu.take());
+        self.close_menu(cx);
+        let (Some(menu), Some(action)) = (menu, RowMenu::ENTRIES.get(index).copied()) else {
+            return;
+        };
+        if !menu.enabled(action) || !self.db_table_takes_edits(&menu.key, cx) {
+            return;
+        }
+        match action {
+            RowAction::Duplicate => self.db_table_duplicate_row(&menu.key, window, cx),
+            RowAction::Delete => self.db_table_delete_row(&menu.key, window, cx),
+            RowAction::UndoRow => self.db_table_revert_row(&menu.key, window, cx),
+            RowAction::UndoAll => self.db_table_discard(&menu.key, window, cx),
+            RowAction::Separator => {}
+        }
+    }
+
     /// F2: edit the selected cell in place.
     pub(crate) fn db_table_edit_cell(
         &mut self,
@@ -668,6 +886,20 @@ impl AppState {
         }) else {
             return;
         };
+        // The fields go with the page. The keyboard must not go with them, or no key of the tab
+        // works until the next click.
+        let held = self
+            .db_tab_with_db(key, cx)
+            .and_then(|(_, tab)| TableWidgets::of(tab))
+            .is_some_and(|widgets| {
+                widgets
+                    .fields
+                    .iter()
+                    .any(|field| field.input.read(cx).holds_focus(window, cx))
+            });
+        if held && let Some(grid) = self.db_grid(key, cx) {
+            grid.update(cx, |grid, cx| grid.focus_table(window, cx));
+        }
         let fields: Vec<FormField> = columns
             .iter()
             .enumerate()
@@ -813,6 +1045,7 @@ impl AppState {
                     self.populate_db_table_form(key, window, cx);
                 }
             }
+            GridEvent::Menu { row, at } => self.open_db_row_menu(key, row, at, cx),
             GridEvent::OpenJson { row, col } => self.db_table_open_json(key, row, col, window, cx),
         }
     }

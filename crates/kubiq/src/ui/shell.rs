@@ -105,6 +105,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             this.close_navigator(cx);
             this.submit_header_search(window, cx);
         }))
+        .on_action(cx.listener(AppState::refresh_screen))
         .on_action(cx.listener(|this, _: &FocusFileFilter, window, cx| {
             this.reveal_explorer_filter(window, cx)
         }))

@@ -26,6 +26,10 @@ gpui::actions!(
         DbStop,
         /// Edit the selected cell in place.
         DbEditCell,
+        DbTableReload,
+        DbTableApply,
+        DbTableDuplicate,
+        DbRowMenuDismiss,
         /// Plan analyzer: select the parent node (the row above in the table).
         DbPlanUp,
         /// Plan analyzer: select the first child (the row below in the table).
@@ -43,6 +47,14 @@ gpui::actions!(
 
 /// The keys the tabs answer to.
 pub fn key_bindings() -> Vec<KeyBinding> {
+    /// ⌘ on macOS and Ctrl elsewhere, on the table tab and in every field inside it.
+    fn table<A: gpui::Action + Clone>(key: &str, action: A) -> [KeyBinding; 2] {
+        let key = format!("secondary-{key}");
+        [
+            KeyBinding::new(&key, action.clone(), Some(TABLE_CONTEXT)),
+            KeyBinding::new(&key, action, Some("DbTable > Input")),
+        ]
+    }
     fn sql<A: gpui::Action + Clone>(key: &str, action: A) -> [KeyBinding; 2] {
         [
             KeyBinding::new(key, action.clone(), Some(SQL_CONTEXT)),
@@ -56,6 +68,16 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     binds.extend(sql("ctrl-shift-enter", DbRunAll));
     binds.extend(sql("cmd-.", DbStop));
     binds.extend(sql("ctrl-.", DbStop));
+    binds.extend(table("r", DbTableReload));
+    binds.extend(table("enter", DbTableApply));
+    binds.extend(table("d", DbTableDuplicate));
+    // The grid binds Escape one node deeper than the window does, to clear its selection. A row
+    // menu that is up is closed first.
+    binds.push(KeyBinding::new(
+        "escape",
+        DbRowMenuDismiss,
+        Some("DbTable > DataTable"),
+    ));
     binds.push(KeyBinding::new("f2", DbEditCell, Some(TABLE_CONTEXT)));
     binds.push(KeyBinding::new("up", DbPlanUp, Some(PLAN_CONTEXT)));
     binds.push(KeyBinding::new("down", DbPlanDown, Some(PLAN_CONTEXT)));

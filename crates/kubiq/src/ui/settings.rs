@@ -5167,10 +5167,54 @@ fn harnesses(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> Any
     let mut body = Vec::new();
     body.extend(harnesses_banner(app, cx));
     match tab {
-        HarnessTab::Configured => body.push(harness_list(app, cx)),
+        HarnessTab::Configured => {
+            body.push(harness_list(app, cx));
+            body.push(idle_unload(app, cx));
+        }
         HarnessTab::Registry => body.extend(acp_registry(app, cx)),
     }
     section_page("app-settings-harnesses", bar, body)
+}
+
+/// How long an agent may stay idle before the host stops its harness, in minutes. Zero is never.
+const IDLE_UNLOADS: [(u32, &str); 5] = [
+    (0, "Never"),
+    (15, "15 minutes"),
+    (60, "1 hour"),
+    (240, "4 hours"),
+    (1440, "1 day"),
+];
+
+/// When an idle agent is unloaded, for every harness alike. It stands under the list.
+fn idle_unload(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let current = app.workbench.settings.host.unload_idle_minutes;
+    let labels = IDLE_UNLOADS.map(|(_, label)| (label, None));
+    let choice = choice_group(
+        "app-settings-unload-idle",
+        &labels,
+        IDLE_UNLOADS
+            .iter()
+            .position(|(minutes, _)| *minutes == current)
+            // A time set by hand in the settings file: no option is it.
+            .unwrap_or(usize::MAX),
+        true,
+        crate::ui::indexed(&cx.entity(), |this, ix, _, cx| {
+            if let Some((minutes, _)) = IDLE_UNLOADS.get(ix) {
+                this.set_unload_idle_minutes(*minutes, cx);
+            }
+        }),
+    );
+    form_group(
+        "Idle agents",
+        vec![hint_row(
+            "app-settings-unload-idle-hint",
+            "Unload after",
+            "An agent that finished and stays idle for this time is stopped. Its conversation \
+             stays, and your next message starts it again. An agent that waits for a subagent or \
+             for your answer is not idle.",
+            choice.into_any_element(),
+        )],
+    )
 }
 
 /// One row per harness entry (`WorkbenchState::harness_entries`), default and named alike.

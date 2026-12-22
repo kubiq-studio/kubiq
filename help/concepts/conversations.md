@@ -33,6 +33,10 @@ The three-dots menu also holds the verbs for a conversation's life:
 A harness that stops by itself, through a crash or an error, leaves its conversation unloaded, so
 **Resume** and **Close** still work.
 
+Kubiq also unloads an agent that finished and stayed idle for an hour. Your next message starts it
+again where it left off. **Unload after** in [Harnesses](settings-harnesses) changes the time or turns
+it off.
+
 ## Why it works this way
 
 The conversation is the thing you care about, and a tab or a process is only how you see it. Keeping

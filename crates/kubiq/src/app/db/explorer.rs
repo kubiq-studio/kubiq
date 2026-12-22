@@ -247,6 +247,7 @@ impl AppState {
     pub(crate) fn drop_db_menu(&mut self, cx: &mut Context<Self>) {
         if let Some(db) = self.db_mut(cx) {
             db.menu = None;
+            db.row_menu = None;
         }
     }
 

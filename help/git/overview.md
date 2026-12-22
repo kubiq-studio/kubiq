@@ -30,7 +30,7 @@ moved, hidden or resized like any other, as [panels](workbench-panels) explain.
 | **New branch** ![New branch](../img/ui/git-branch-new.png) | Asks for a name, then **Create** makes the branch at HEAD and checks it out |
 | **Stash changes** ![Stash changes](../img/ui/git-stash.png) | Shelves the uncommitted changes, untracked files included |
 | **Undo last commit** | Takes the last commit back into the staged list; refused on a first commit |
-| **Refresh** | Reads the repository again |
+| **Refresh** | Reads the repository again; **⌘R** / **Ctrl+R** does the same |
 | The count and status words | How many paths changed, or what Kubiq is waiting on: **Staging…**, **Committing…**, **Loading history…** |
 
 ## What you can do here
