@@ -1169,7 +1169,7 @@ fn make_executable(p: &Path) {
 // ---- PATH lookup ----
 
 /// Find an executable called `name` in the `PATH`-style list `path`.
-fn which_in(name: &str, path: &OsStr) -> Option<PathBuf> {
+pub(crate) fn which_in(name: &str, path: &OsStr) -> Option<PathBuf> {
     if name.is_empty() {
         return None;
     }

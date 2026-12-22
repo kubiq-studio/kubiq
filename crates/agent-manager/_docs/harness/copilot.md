@@ -20,6 +20,7 @@ Vendor: GitHub / Microsoft
 | Global root    | VS Code: `~/Library/Application Support/Code/User/` (macOS), `~/.config/Code/User/` (Linux), `%APPDATA%\Code\User\` (Windows). CLI: `~/.copilot/`. Interop: `~/.claude/`. |
 | Project root   | `<project>/.github/` and `<project>/.vscode/`                                                                                                      |
 | Config format  | JSON, JSONC, Markdown with YAML frontmatter                                                                                                        |
+| CLI binary     | The first `copilot` on `PATH` that is not AWS Copilot (told apart by its `--version` line). Its directory goes first in the child's `PATH`. AWS-only is an error. |
 
 ## On-disk layout
 
@@ -1320,6 +1321,19 @@ A coordinator materialises skills into `<workdir>/.github/skills/<name>/SKILL.md
 18. **Pick the right file set per target front-end** (github.com /
     VS Code / Copilot CLI). A renderer should query the target at
     render time and emit accordingly.
+
+## Account quota
+
+`QuotaSource::Probe`. Kubiq starts `copilot --server --stdio` (with the account's `COPILOT_HOME`),
+sends one newline-delimited JSON-RPC request, `account.getQuota`, and kills the process. No
+handshake is sent. **Unverified against a binary**: the method and the reply shape come from
+github/copilot-cli issue #4504 (CLI 1.0.80). The reply holds one bucket per quota, such as
+`premium_interactions`, with `entitlementRequests`, `usedRequests`, `remainingPercentage` and
+`resetDate`. Each bucket with numbers becomes a gauge: a count against the ceiling, or the
+percentage when there is no ceiling. An unlimited bucket draws nothing.
+
+`resetDate` is not used, because the CLI returns the request time in it. The reset is 00:00 UTC on
+the 1st of the next month. A CLI with no such method, or no answer in 15 seconds, gives an error.
 
 ## Listing past sessions
 

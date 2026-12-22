@@ -17,6 +17,11 @@
 //! cloud agent aren't processes `am` can launch, so this impl targets only the
 //! `copilot` binary.
 //!
+//! **Binary resolution.** AWS Copilot installs a `copilot` too. Every launch uses
+//! [`github_copilot`], which walks `PATH`, skips the AWS binary by its `--version`
+//! line, and puts the chosen binary's directory first in the child's `PATH` (an
+//! nvm install needs its own `node`). AWS-only is an error that names the path.
+//!
 //! **Isolation lever — Class A, not Class C (verified, corrects an earlier
 //! draft of this file and of copilot.md).** `COPILOT_HOME` **does** relocate
 //! the CLI's entire config/state store — confirmed empirically: `COPILOT_HOME=
@@ -74,6 +79,10 @@
 //!   its value via `=`, not a separate argv token — it's an optional-value
 //!   option).
 //!
+//! **Account quota.** [`Harness::quota`] is a `Probe`: a short-lived `copilot --server --stdio`
+//! answers `account.getQuota` (`quota_via_server`). The method and reply shape are from
+//! github/copilot-cli issue #4504 and unverified against a binary. See `copilot.md`.
+//!
 //! **Shared home (`D194`).** Under `ConfigStrategy::Home` a run uses the
 //! account's `COPILOT_HOME` directly ([`Harness::provision_home`]): per-run
 //! MCP and instructions reach it by flag and env from the run's scratch dir,
@@ -91,6 +100,159 @@ use crate::config::{McpServer, McpTransport};
 use crate::spec::{McpRef, RunSpec};
 
 use super::{ConfigAnchor, Harness, Launch, Relocate};
+
+/// True when a `--version` first line is AWS Copilot's (`copilot version: v1.21.0`).
+/// Anything else counts as GitHub Copilot CLI.
+fn is_aws_copilot(version: &str) -> bool {
+    version.trim().to_ascii_lowercase().starts_with("copilot version: v")
+}
+
+/// The `copilot` that is GitHub Copilot CLI, resolved once per process.
+///
+/// Another tool, AWS Copilot, also installs a `copilot`. This walks every `copilot` on `PATH`
+/// in order, probes each with `--version` and skips the AWS one. The process `PATH` already
+/// holds the login shell's directories (`kubiq_host::shells::repair_path`, at startup). The
+/// error names the AWS binary when no GitHub one exists. A failed probe skips that candidate.
+fn github_copilot() -> Result<PathBuf> {
+    static RESOLVED: std::sync::OnceLock<std::result::Result<PathBuf, String>> =
+        std::sync::OnceLock::new();
+    RESOLVED
+        .get_or_init(resolve_github_copilot)
+        .clone()
+        .map_err(|e| anyhow::anyhow!(e))
+}
+
+fn resolve_github_copilot() -> std::result::Result<PathBuf, String> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut aws: Option<PathBuf> = None;
+    let mut seen: Vec<PathBuf> = Vec::new();
+    for dir in std::env::split_paths(&path) {
+        let Some(bin) = crate::acp_registry::which_in("copilot", dir.as_os_str()) else {
+            continue;
+        };
+        if seen.contains(&bin) {
+            continue;
+        }
+        seen.push(bin.clone());
+        let mut cmd = std::process::Command::new(&bin);
+        cmd.arg("--version");
+        cmd.env("PATH", path_with_dir_of(&bin));
+        cmd.current_dir(super::shared::probe_cwd());
+        #[cfg(windows)]
+        super::shared::no_window(&mut cmd);
+        let Ok(out) = cmd.output() else { continue };
+        let first = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        if is_aws_copilot(&first) {
+            aws.get_or_insert(bin);
+        } else if out.status.success() {
+            return Ok(bin);
+        }
+    }
+    match aws {
+        Some(p) => Err(format!(
+            "`copilot` on PATH is AWS Copilot, not GitHub Copilot CLI (found at {})",
+            p.display()
+        )),
+        // Nothing found: keep the bare name, so the spawn reports "not found" as before.
+        None => Ok(PathBuf::from("copilot")),
+    }
+}
+
+/// `PATH` with the directory of `bin` first. An npm install of Copilot is a script that runs
+/// `node` from the same directory (nvm), and that directory may not be on the child's `PATH`.
+fn path_with_dir_of(bin: &Path) -> std::ffi::OsString {
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = bin
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .into_iter()
+        .collect();
+    dirs.extend(std::env::split_paths(&current));
+    std::env::join_paths(dirs).unwrap_or(current)
+}
+
+/// The `PATH` entry every launch of the resolved binary carries.
+fn path_env(bin: &Path) -> (String, String) {
+    ("PATH".to_string(), path_with_dir_of(bin).to_string_lossy().into_owned())
+}
+
+/// How long the quota server may take to answer.
+const QUOTA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Ask a short-lived `copilot --server --stdio` for `account.getQuota`, on the login in `home`
+/// (`COPILOT_HOME`), or the user's own when `None`. Returns the reply's `result`.
+///
+/// Newline-delimited JSON-RPC 2.0. The method and the shape come from github/copilot-cli issue
+/// #4504 (CLI 1.0.80) and are unverified against a binary. No handshake is sent. If a version
+/// wants one, send it at the marked place. No token is read or returned. The child is killed
+/// when this returns.
+pub(crate) fn quota_via_server(home: Option<&Path>) -> Result<Value> {
+    use std::io::{BufRead, Write};
+    use std::process::{Command, Stdio};
+
+    let bin = github_copilot()?;
+    let mut cmd = Command::new(&bin);
+    cmd.args(["--server", "--stdio"])
+        .env("PATH", path_with_dir_of(&bin))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .current_dir(super::shared::probe_cwd());
+    if let Some(home) = home {
+        cmd.env("COPILOT_HOME", home);
+    }
+    #[cfg(windows)]
+    super::shared::no_window(&mut cmd);
+    let mut child = cmd.spawn().context("spawning `copilot --server --stdio`")?;
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        anyhow::bail!("copilot server's pipes were not opened");
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if let Ok(value) = serde_json::from_str::<Value>(&line)
+                && tx.send(value).is_err()
+            {
+                break;
+            }
+        }
+    });
+    let outcome = (|| {
+        // HANDSHAKE: if a Copilot version needs `initialize` first, send it here and wait for
+        // its reply before the request below.
+        let request = json!({"jsonrpc": "2.0", "id": 1, "method": "account.getQuota", "params": {}});
+        writeln!(stdin, "{request}").context("writing to the copilot server")?;
+        stdin.flush().context("writing to the copilot server")?;
+        let deadline = std::time::Instant::now() + QUOTA_TIMEOUT;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let reply = rx
+                .recv_timeout(left)
+                .map_err(|_| anyhow::anyhow!("the copilot server did not answer `account.getQuota`"))?;
+            if reply.get("method").is_some() || reply.get("id").and_then(Value::as_i64) != Some(1) {
+                continue;
+            }
+            if let Some(error) = reply.get("error") {
+                let message = error.get("message").and_then(Value::as_str).unwrap_or("unknown error");
+                anyhow::bail!("`account.getQuota` failed: {message}");
+            }
+            return Ok(reply.get("result").cloned().unwrap_or(Value::Null));
+        }
+    })();
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = reader.join();
+    outcome
+}
 
 /// The GitHub Copilot CLI harness provisioner.
 #[derive(Debug, Clone, Default)]
@@ -178,8 +340,10 @@ impl Copilot {
             }
         }
 
+        let bin = github_copilot()?;
+        env.push(path_env(&bin));
         Ok(Launch {
-            program: "copilot".to_string(),
+            program: bin.display().to_string(),
             args,
             env,
             env_remove: Vec::new(),
@@ -201,6 +365,8 @@ impl Harness for Copilot {
         structured: true,
         multi_turn: true,
         acp: true,
+        // A short-lived `copilot --server --stdio` answers `account.getQuota` (`quota_via_server`).
+        quota: crate::quota::QuotaSource::Probe,
     }
 
     /// Class A: `COPILOT_HOME` relocates the CLI's entire config/state tree —
@@ -213,12 +379,35 @@ impl Harness for Copilot {
         }
     }
 
+    /// The resolved GitHub binary's `--version`, first line (never AWS Copilot's).
+    fn version(&self) -> Result<String> {
+        let bin = github_copilot()?;
+        let mut cmd = std::process::Command::new(&bin);
+        cmd.env("PATH", path_with_dir_of(&bin));
+        cmd.arg("--version");
+        cmd.current_dir(super::shared::probe_cwd());
+        #[cfg(windows)]
+        super::shared::no_window(&mut cmd);
+        let output = cmd.output().with_context(|| "running `copilot --version`")?;
+        if !output.status.success() {
+            anyhow::bail!(
+                "`copilot --version` failed ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        Ok(stdout.lines().next().unwrap_or_default().trim().to_string())
+    }
+
     /// `copilot help config`'s `` `model`: `` settings entry is a stable,
     /// machine-parseable quoted bullet list (verified against 1.0.69) — shell
     /// out and scrape that one block rather than falling back to a curated
     /// static list. Needs no auth/network (shown in plain `--help` text).
     fn discover_models(&self) -> Result<Vec<super::ModelInfo>> {
-        let mut cmd = std::process::Command::new("copilot");
+        let bin = github_copilot()?;
+        let mut cmd = std::process::Command::new(&bin);
+        cmd.env("PATH", path_with_dir_of(&bin));
         cmd.args(["help", "config"]);
         cmd.current_dir(super::shared::probe_cwd());
         // Headless help-text scrape: nothing reads a window, and the app has already freed its own
@@ -372,14 +561,21 @@ impl Harness for Copilot {
         Ok(launch)
     }
 
+    /// Premium-request buckets, read by [`crate::quota::copilot`] from a short-lived
+    /// `copilot --server --stdio` on the account's home.
+    fn quota(&self, account: &str, home: Option<&Path>) -> Result<crate::quota::QuotaSnapshot> {
+        crate::quota::copilot(account, &self.id(), home)
+    }
+
     /// `copilot login` with `COPILOT_HOME=<home>`, and the real `HOME` left alone: the login
     /// lands in the home's `config.json` (or the OS credential store Copilot picks), where every
     /// run of the profile reads it, and Copilot refreshes it from then on. Nothing is captured.
     fn login_home(&self, home: &Path) -> Result<Launch> {
+        let bin = github_copilot()?;
         Ok(Launch {
-            program: "copilot".to_string(),
+            program: bin.display().to_string(),
             args: vec!["login".to_string()],
-            env: vec![("COPILOT_HOME".to_string(), home.display().to_string())],
+            env: vec![("COPILOT_HOME".to_string(), home.display().to_string()), path_env(&bin)],
             env_remove: Vec::new(),
             env_clear: false,
         })
@@ -685,6 +881,15 @@ mod tests {
     super::super::shared::harness_conformance_tests!(Copilot, "copilot");
 
     #[test]
+    fn aws_copilot_is_told_from_github_copilot() {
+        assert!(is_aws_copilot("copilot version: v1.21.0"));
+        assert!(is_aws_copilot("  Copilot version: v1.0.0 "));
+        assert!(!is_aws_copilot("GitHub Copilot CLI 1.0.37"));
+        assert!(!is_aws_copilot("1.0.37"));
+        assert!(!is_aws_copilot(""));
+    }
+
+    #[test]
     fn provision_writes_mcp_config_json_skills_and_launch_without_touching_home() {
         // Stand-in for the user's real `$HOME`. `provision()` never overrides
         // `HOME` at all for Copilot (Class A via `COPILOT_HOME`) and never
@@ -764,7 +969,7 @@ mod tests {
                 .any(|(k, v)| k == "COPILOT_HOME" && v == &config_dir.path().display().to_string())
         );
         assert!(!launch.env.iter().any(|(k, _)| k == "HOME"));
-        assert_eq!(launch.program, "copilot");
+        assert!(launch.program.ends_with("copilot"));
 
         // Invariant: nothing written under the stand-in home dir.
         let home_entries: Vec<_> = std::fs::read_dir(fake_home.path()).unwrap().collect();
@@ -1189,15 +1394,16 @@ mod tests {
         let home = tempfile::TempDir::new().unwrap();
         let launch = Copilot::new().login_home(home.path()).unwrap();
 
-        assert_eq!(launch.program, "copilot");
+        assert!(launch.program.ends_with("copilot"));
         assert_eq!(launch.args, vec!["login"]);
         assert_eq!(
-            launch.env,
-            vec![(
+            launch.env[0],
+            (
                 "COPILOT_HOME".to_string(),
                 home.path().display().to_string()
-            )]
+            )
         );
+        assert!(launch.env.iter().all(|(k, _)| k == "COPILOT_HOME" || k == "PATH"));
     }
 
     #[test]
