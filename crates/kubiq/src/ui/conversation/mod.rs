@@ -3371,12 +3371,7 @@ fn footer(
         // The ring and the count are one fact drawn twice — how full the window is right now — so
         // they say the same sentence on hover. A level, not a total: it falls when the harness
         // compacts, which is exactly what tells it apart from `tot` beside it.
-        let tip = format!(
-            "Context window \u{2014} {} of {} tokens in it right now, {pct}% full. \
-             A level, not a total: it falls when the conversation is compacted.",
-            format_tokens(used),
-            format_tokens(size)
-        );
+        let tip = context_tip(used, size, pct);
         let ring_tip = tip.clone();
         row = row
             .child(
@@ -4186,6 +4181,16 @@ fn activity_chip(
         chip = chip.child(popover(panel_id, px(240.), Some(panel_debug), None, rows));
     }
     chip.into_any_element()
+}
+
+/// What a context ring says on hover, on every surface that draws one.
+pub(crate) fn context_tip(used: u64, size: u64, pct: u8) -> String {
+    format!(
+        "Context window \u{2014} {} of {} tokens in it right now, {pct}% full. \
+         A level, not a total: it falls when the conversation is compacted.",
+        format_tokens(used),
+        format_tokens(size)
+    )
 }
 
 /// What the collapsed header says: how many delegates are still working, and — where some have

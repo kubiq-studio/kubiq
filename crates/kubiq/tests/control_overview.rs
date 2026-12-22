@@ -6,7 +6,9 @@ use kubiq::state::stats::{
     AgentFilter, AgentState, RetryPlan, StopPlan, elapsed, matches_query, relative_time,
     short_tokens,
 };
-use kubiq_proto::conversation::StopReason;
+use kubiq_proto::conversation::{
+    ConvUpdate, StopReason, ToolCallPatch, ToolCallRecord, ToolKind, ToolStatus,
+};
 use kubiq_proto::work::AgentId;
 
 fn conversation() -> Conversation {
@@ -47,6 +49,7 @@ fn a_conversation_reads_as_the_state_its_row_draws() {
 fn rows_order_what_needs_the_user_first() {
     let mut states = vec![
         AgentState::Idle,
+        AgentState::Delegating,
         AgentState::Running,
         AgentState::Starting,
         AgentState::Error,
@@ -60,6 +63,7 @@ fn rows_order_what_needs_the_user_first() {
             AgentState::Error,
             AgentState::Starting,
             AgentState::Running,
+            AgentState::Delegating,
             AgentState::Idle,
         ]
     );
@@ -72,6 +76,7 @@ fn the_filter_and_the_census_agree() {
         AgentState::Error,
         AgentState::Starting,
         AgentState::Running,
+        AgentState::Delegating,
         AgentState::Idle,
     ] {
         assert!(state.passes(AgentFilter::All));
@@ -190,4 +195,72 @@ fn retry_runs_again_only_what_failed() {
     // No harness: start it again.
     c.run = Run::Ended;
     assert_eq!(RetryPlan::of(&c), RetryPlan::Resume);
+}
+
+/// A `Delegate` call the parent made, as the wire states a spawn.
+fn spawn(c: &mut Conversation, seq: u64, id: &str) {
+    c.apply(
+        seq,
+        ConvUpdate::ToolCall(ToolCallRecord {
+            id: id.into(),
+            title: format!("Agent {id}"),
+            kind: ToolKind::Delegate,
+            status: ToolStatus::InProgress,
+            content: Vec::new(),
+            locations: Vec::new(),
+            subagent: None,
+        }),
+    );
+}
+
+fn end_turn(c: &mut Conversation, seq: u64, stop_reason: StopReason) {
+    c.apply(
+        seq,
+        ConvUpdate::TurnEnded {
+            stop_reason,
+            error: None,
+        },
+    );
+}
+
+#[test]
+fn an_agent_that_waits_for_its_subagents_counts_as_working() {
+    let mut c = conversation();
+    c.launched = true;
+    c.started_at = Some(1);
+    spawn(&mut c, 1, "a");
+    spawn(&mut c, 2, "b");
+    assert_eq!(AgentState::of(&c), Some(AgentState::Running));
+
+    // The parent's turn is over and both subagents still run, though neither has spoken.
+    end_turn(&mut c, 3, StopReason::EndTurn);
+    assert_eq!(c.run, Run::Idle);
+    assert_eq!(AgentState::of(&c), Some(AgentState::Delegating));
+    assert!(AgentState::Delegating.working());
+    let names: Vec<String> = c.working_subagents().into_iter().map(|t| t.name).collect();
+    assert_eq!(names, ["Agent a", "Agent b"]);
+
+    // One ends: the other keeps the agent working. Both end: idle.
+    for (seq, id, state) in [(4, "a", AgentState::Delegating), (5, "b", AgentState::Idle)] {
+        c.apply(
+            seq,
+            ConvUpdate::ToolCallUpdate(ToolCallPatch {
+                id: id.into(),
+                status: Some(ToolStatus::Completed),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(AgentState::of(&c), Some(state));
+    }
+}
+
+#[test]
+fn a_cancelled_turn_leaves_no_working_subagent() {
+    let mut c = conversation();
+    c.launched = true;
+    c.started_at = Some(1);
+    spawn(&mut c, 1, "a");
+    end_turn(&mut c, 2, StopReason::Cancelled);
+    assert!(c.working_subagents().is_empty());
+    assert_eq!(AgentState::of(&c), Some(AgentState::Idle));
 }

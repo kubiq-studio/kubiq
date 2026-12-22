@@ -4,7 +4,7 @@
 //! pulse line, the tiles, the list and the project blocks cannot disagree.
 
 use gpui::{
-    AnyElement, App, Context, Focusable, FontWeight, InteractiveElement, IntoElement,
+    AnyElement, App, Context, Entity, Focusable, FontWeight, InteractiveElement, IntoElement,
     ParentElement, PathBuilder, Rgba, SharedString, StatefulInteractiveElement, Styled, Window,
     canvas, div, point, px,
 };
@@ -14,14 +14,20 @@ use kubiq_proto::ids::ProjectId;
 
 use super::{UNKNOWN, count, humanise, plural, uptime};
 use crate::app::AppState;
-use crate::app::stats::ControlAgent;
+use crate::app::stats::{ContextReading, ControlAgent};
+use crate::state::conversation::{Conversation, SubagentTab};
 use crate::state::stats::{AgentFilter, AgentState, elapsed, matches_query, now_ms, short_tokens};
+use crate::state::status::{Doing, delegate_status};
 use crate::theme::{self, Family, Role};
+use crate::ui::conversation::context_tip;
+use crate::ui::eid2;
 use crate::ui::kit::{
-    KubiqIcon, choice_group, field, harness_icon, icon_button, mono, primary_button,
-    secondary_button, section_label,
+    KubiqIcon, choice_group, field, harness_icon, hex_mark, icon_button, mono, primary_button,
+    progress_ring_in, secondary_button, section_label,
 };
 use crate::ui::project_face::project_face;
+use crate::ui::teams::status::status_mark;
+use crate::ui::work::{doing_colour, lifecycle_colour};
 
 /// The width of the right column: open projects above the activity feed.
 const SIDE_WIDTH: f32 = 340.0;
@@ -110,6 +116,7 @@ fn tiles(
         .iter()
         .filter(|row| row.state == AgentState::Idle)
         .count();
+    let subagents: usize = rows.iter().map(|row| row.subagents).sum();
     let waiting = rows
         .iter()
         .filter(|row| row.state == AgentState::Waiting)
@@ -134,7 +141,13 @@ fn tiles(
                     AgentState::Running,
                     format!("{} working", census.working),
                 ))
-                .child(state_line(AgentState::Idle, format!("{idle} idle"))),
+                .child(state_line(AgentState::Idle, format!("{idle} idle")))
+                .children((subagents > 0).then(|| {
+                    meta_line(format!(
+                        "{subagents} {}",
+                        plural(subagents, "subagent", "subagents")
+                    ))
+                })),
         )
         .child(sparkline(
             app.stats.working.iter().copied().collect(),
@@ -359,7 +372,7 @@ fn sparkline(samples: Vec<usize>, now: usize) -> impl IntoElement {
                     fill.line_to(bounds.origin + point(px(w), px(h)));
                     fill.close();
                     if let Ok(path) = fill.build() {
-                        window.paint_path(path, theme::success_soft());
+                        window.paint_path(path, theme::info_soft());
                     }
 
                     let mut line = PathBuilder::stroke(px(1.5));
@@ -370,7 +383,7 @@ fn sparkline(samples: Vec<usize>, now: usize) -> impl IntoElement {
                         }
                     }
                     if let Ok(path) = line.build() {
-                        window.paint_path(path, theme::success());
+                        window.paint_path(path, theme::info());
                     }
                 },
             )
@@ -380,59 +393,23 @@ fn sparkline(samples: Vec<usize>, now: usize) -> impl IntoElement {
 
 // ── state marks ─────────────────────────────────────────────────────────
 
-/// The colour a state is reported in.
-fn state_colour(state: AgentState) -> Rgba {
-    match state {
-        AgentState::Waiting => theme::warning(),
-        AgentState::Error => theme::danger(),
-        AgentState::Running => theme::success(),
-        AgentState::Starting | AgentState::Idle => theme::text_faint(),
-    }
-}
+/// The side of the hexagon beside a row's state.
+const MARK: f32 = 12.;
+/// The width of a row's state column, and of its figures column.
+const STATE_WIDTH: f32 = 112.;
+const FIGURES_WIDTH: f32 = 96.;
 
-/// The state's mark. Each state has its own shape, so colour is never the only cue: a filled dot
-/// for working, a square for needs you, a hollow dot for idle and starting, a diamond for failed.
+/// The hexagon of a state at rest, for a tile. A row's own mark is [`status_mark`], which pulses.
 fn state_mark(state: AgentState) -> AnyElement {
-    let colour = state_colour(state);
-    let size = px(9.);
-    match state {
-        AgentState::Running => div()
-            .size(size)
-            .flex_none()
-            .rounded_full()
-            .bg(colour)
-            .into_any_element(),
-        AgentState::Waiting => div().size(size).flex_none().bg(colour).into_any_element(),
-        AgentState::Starting | AgentState::Idle => div()
-            .size(size)
-            .flex_none()
-            .rounded_full()
-            .border(px(1.5))
-            .border_color(colour)
-            .into_any_element(),
-        AgentState::Error => div()
-            .size(size)
-            .flex_none()
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| {
-                        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                        let mut path = PathBuilder::fill();
-                        path.move_to(bounds.origin + point(px(w / 2.), px(0.)));
-                        path.line_to(bounds.origin + point(px(w), px(h / 2.)));
-                        path.line_to(bounds.origin + point(px(w / 2.), px(h)));
-                        path.line_to(bounds.origin + point(px(0.), px(h / 2.)));
-                        path.close();
-                        if let Ok(path) = path.build() {
-                            window.paint_path(path, colour);
-                        }
-                    },
-                )
-                .size_full(),
-            )
-            .into_any_element(),
-    }
+    let status = state.status();
+    let core = (status.doing != Doing::Unknown).then(|| doing_colour(status.doing));
+    hex_mark(
+        "control-tile-mark",
+        lifecycle_colour(status.lifecycle),
+        core,
+        MARK,
+        false,
+    )
 }
 
 /// A state mark with its text.
@@ -727,9 +704,7 @@ fn agent_row(
             })
     };
 
-    let mark = div()
-        .w(px(96.))
-        .flex_none()
+    let label = div()
         .flex()
         .items_center()
         .gap_1p5()
@@ -738,10 +713,24 @@ fn agent_row(
             AgentState::Starting | AgentState::Idle => theme::text_muted(),
             _ => theme::text(),
         })
-        .child(state_mark(state))
+        .child(status_mark(
+            state.status(),
+            MARK,
+            ("control-mark", index),
+            cx,
+        ))
         .child(state.label());
+    let open = row.subagents > 0 && app.stats.expanded.contains(&agent);
+    let mark = div()
+        .w(px(STATE_WIDTH))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .child(label)
+        .children((row.subagents > 0).then(|| subagents_toggle(row, open, index, &view)));
 
-    let stats = mono(
+    let figures = mono(
         format!(
             "{} \u{b7} {}",
             row.started_at
@@ -753,10 +742,16 @@ fn agent_row(
         ),
         theme::text_faint(),
     )
-    .text_size(theme::font(Family::Chrome, Role::Meta))
-    .w(px(96.))
-    .flex_none()
-    .text_right();
+    .text_size(theme::font(Family::Chrome, Role::Meta));
+    let stats = div()
+        .w(px(FIGURES_WIDTH))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap_0p5()
+        .children(row.context.map(|context| context_ring(context, index)))
+        .child(figures);
 
     let mut actions = div().flex().items_center().gap_1().flex_none();
     match state {
@@ -825,9 +820,185 @@ fn agent_row(
         AgentState::Error => root.child(left_edge(theme::danger())),
         _ => root,
     };
-    root.child(main)
-        .child(mark)
-        .child(stats)
-        .child(actions)
+    let root = root.child(main).child(mark).child(stats).child(actions);
+    if !open {
+        return root.into_any_element();
+    }
+    let Some(conversation) = app
+        .held_project(project)
+        .and_then(|open| open.conversations.get(&agent))
+    else {
+        return root.into_any_element();
+    };
+    let subagents: Vec<AnyElement> = conversation
+        .working_subagents()
+        .iter()
+        .enumerate()
+        .map(|(ix, tab)| subagent_row(row, conversation, tab, ix, cx))
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .child(root)
+        .child(div().flex().flex_col().pb_1().children(subagents))
+        .into_any_element()
+}
+
+/// How full the agent's context window is: the ring and its percentage.
+fn context_ring(context: ContextReading, index: usize) -> AnyElement {
+    let tip = context_tip(context.used, context.size, context.pct);
+    div()
+        .id(("control-context", index))
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(progress_ring_in(
+            context.pct.min(100),
+            12.,
+            theme::usage_tone(context.pct),
+        ))
+        .child(
+            mono(format!("{}%", context.pct), theme::text_muted())
+                .text_size(theme::font(Family::Chrome, Role::Meta)),
+        )
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
+        .into_any_element()
+}
+
+/// The count of working subagents, which opens and closes their rows.
+fn subagents_toggle(
+    row: &ControlAgent,
+    open: bool,
+    index: usize,
+    view: &Entity<AppState>,
+) -> AnyElement {
+    let (view, agent) = (view.clone(), row.agent);
+    let tip = match open {
+        true => "Hide the working subagents",
+        false => "Show the working subagents",
+    };
+    div()
+        .id(("control-subagents", index))
+        .flex()
+        .items_center()
+        .gap_0p5()
+        .cursor_pointer()
+        .text_size(theme::font(Family::Chrome, Role::Meta))
+        .text_color(theme::text_muted())
+        .hover(|this| this.text_color(theme::text()))
+        .child(
+            Icon::new(match open {
+                true => IconName::ChevronDown,
+                false => IconName::ChevronRight,
+            })
+            .with_size(px(MARK)),
+        )
+        .child(format!(
+            "{} {}",
+            row.subagents,
+            plural(row.subagents, "subagent", "subagents")
+        ))
+        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
+        .on_click(move |_, _, cx| {
+            view.update(cx, |this, cx| this.toggle_control_subagents(agent, cx));
+        })
+        .into_any_element()
+}
+
+/// One working subagent under its agent, on the columns of the agent's row. A click opens its
+/// transcript. No context ring: no harness reports a subagent's own window (`G96`).
+fn subagent_row(
+    row: &ControlAgent,
+    conversation: &Conversation,
+    tab: &SubagentTab,
+    ix: usize,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let (project, agent, id) = (row.project, row.agent, tab.id.clone());
+    let status = delegate_status(tab);
+    let identity = tab.identity(&row.harness);
+    let detail = [Some(identity), tab.activity.clone()]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ");
+    let tip: SharedString = format!("Open {}, {}", tab.name, status.label()).into();
+    let meta = theme::font(Family::Chrome, Role::Meta);
+
+    div()
+        .id(eid2("control-subagent", agent, ix))
+        .flex()
+        .items_center()
+        .gap_3()
+        .pl_8()
+        .pr_3()
+        .py_1()
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::hover()))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(meta)
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(px(260.))
+                        .truncate()
+                        .text_color(theme::text())
+                        .child(tab.name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_color(theme::text_faint())
+                        .child(detail),
+                ),
+        )
+        .child(
+            div()
+                .w(px(STATE_WIDTH))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_size(meta)
+                .text_color(theme::text_muted())
+                .child(status_mark(
+                    status,
+                    MARK,
+                    eid2("control-subagent-mark", agent, ix),
+                    cx,
+                ))
+                .child(status.chip()),
+        )
+        .child(
+            mono(
+                conversation
+                    .delegate_tokens(&tab.id)
+                    .map_or_else(|| UNKNOWN.to_string(), |(total, _)| short_tokens(total)),
+                theme::text_faint(),
+            )
+            .text_size(meta)
+            .w(px(FIGURES_WIDTH))
+            .flex_none()
+            .text_right(),
+        )
+        // The room the agent row gives its Stop button, so the columns line up.
+        .child(div().w(px(30.)).flex_none())
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.open_control_subagent(project, agent, id.clone(), cx);
+        }))
         .into_any_element()
 }

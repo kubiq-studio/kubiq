@@ -24,6 +24,10 @@ use kubiq::state::new_agent::{NewAgentTab, OpenList, Target, WorkspacePick};
 use kubiq::state::{RailMode, WindowRegistry};
 use kubiq::theme::ThemeId;
 use kubiq_proto::bus::{self, To};
+use kubiq_proto::conversation::{
+    ConvUpdate, StopReason, Subagent, TokenSpend, ToolCallPatch, ToolCallRecord, ToolKind,
+    ToolStatus, UsageRecord,
+};
 use kubiq_proto::files::{DirEntry, DirListing, EntryKind};
 use kubiq_proto::git::{
     GitCommit, GitCounts, GitDecoration, GitDecorationKind, GitEntry, GitHead, GitNested,
@@ -535,6 +539,22 @@ fn capture() {
         crop(&img, &format!("{tag}-agents-sidebar"), 0, 0, 420, 700);
     }
 
+    // The Dashboard: context rings, and an agent that waits for the subagents it spawned.
+    let delegating = seed_dashboard(&mut fx);
+    for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        fx.mode(RailMode::CONTROL);
+        fx.shot(&format!("{tag}-dashboard"));
+        let state = fx.state.clone();
+        state.update(&mut fx.cx, |s, cx| {
+            s.toggle_control_subagents(delegating, cx)
+        });
+        fx.shot(&format!("{tag}-dashboard-subagents"));
+        state.update(&mut fx.cx, |s, cx| {
+            s.toggle_control_subagents(delegating, cx)
+        });
+    }
+
     // Workspaces (D254): one linked workspace and one unadopted worktree.
     let ws = seed_workspaces(&mut fx);
     for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
@@ -565,6 +585,129 @@ fn capture() {
         fx.theme(theme);
         code_nav_scenes(&mut fx, tag);
     }
+}
+
+/// Bring the seeded agents to life: one in a turn, one that asks permission, one idle, and one
+/// whose turn ended while two of its three subagents still run. Answers that last one.
+fn seed_dashboard(fx: &mut Fx) -> AgentId {
+    let state = fx.state.clone();
+    let mut ids: Vec<(String, AgentId)> = state.read_with(&fx.cx, |s, cx| {
+        s.work(cx)
+            .map(|work| work.agents.iter().map(|a| (a.name.clone(), a.id)).collect())
+            .unwrap_or_default()
+    });
+    ids.sort();
+    let id = |name: &str| ids.iter().find(|(n, _)| n == name).expect("seeded").1;
+    let (planner, reviewer) = (id("planner"), id("reviewer"));
+    let (auth, tests) = (id("auth-impl"), id("auth-tests"));
+
+    let started = || ConvUpdate::Started {
+        session_id: None,
+        model: Some("claude-opus".to_string()),
+        mode: None,
+        tools: Vec::new(),
+        agents: Vec::new(),
+        steers: false,
+    };
+    let usage = |used: u64, subagent_id: Option<&str>| {
+        ConvUpdate::Usage(UsageRecord {
+            used,
+            size: 200_000,
+            cost_usd: None,
+            model: None,
+            spend: Some(TokenSpend {
+                input: used,
+                ..Default::default()
+            }),
+            subagent: subagent_id.map(|_| "general-purpose".to_string()),
+            subagent_id: subagent_id.map(str::to_string),
+        })
+    };
+    let call = |id: &str, title: &str, kind: ToolKind, status: ToolStatus, by: Option<&str>| {
+        ConvUpdate::ToolCall(ToolCallRecord {
+            id: id.to_string(),
+            title: title.to_string(),
+            kind,
+            status,
+            content: Vec::new(),
+            locations: Vec::new(),
+            subagent: by.map(|by| Subagent {
+                id: by.to_string(),
+                kind: Some("general-purpose".to_string()),
+                model: Some("claude-haiku".to_string()),
+                ..Default::default()
+            }),
+        })
+    };
+    use ToolStatus::{Completed, InProgress};
+    let spawn = |id: &str, title: &str, status| call(id, title, ToolKind::Delegate, status, None);
+    let ended = || ConvUpdate::TurnEnded {
+        stop_reason: StopReason::EndTurn,
+        error: None,
+    };
+    let scripts = [
+        (
+            planner,
+            vec![
+                started(),
+                usage(62_000, None),
+                spawn("t1", "Map the session store", InProgress),
+                spawn("t2", "Audit the token refresh path", InProgress),
+                spawn("t3", "List the callers of login()", Completed),
+                call(
+                    "t1a",
+                    "rg -n SessionStore crates",
+                    ToolKind::Other,
+                    InProgress,
+                    Some("t1"),
+                ),
+                usage(18_400, Some("t1")),
+                ended(),
+            ],
+        ),
+        (
+            auth,
+            vec![
+                started(),
+                usage(158_000, None),
+                call(
+                    "b1",
+                    "cargo check -p auth",
+                    ToolKind::Other,
+                    InProgress,
+                    None,
+                ),
+            ],
+        ),
+        (
+            reviewer,
+            vec![
+                started(),
+                usage(186_000, None),
+                ConvUpdate::PermissionRequest {
+                    request_id: "r1".to_string(),
+                    tool_call: ToolCallPatch {
+                        id: "p1".to_string(),
+                        title: Some("git push".to_string()),
+                        ..Default::default()
+                    },
+                    options: Vec::new(),
+                },
+            ],
+        ),
+        (tests, vec![started(), ended()]),
+    ];
+    for (agent_id, updates) in scripts {
+        for (seq, update) in updates.into_iter().enumerate() {
+            fx.send(Message::ConversationUpdate {
+                agent_id,
+                seq: seq as u64 + 1,
+                update: Box::new(update),
+                raw: None,
+            });
+        }
+    }
+    planner
 }
 
 const NAV_PATH: &str = "src/geom.rs";
@@ -2784,7 +2927,14 @@ fn canvas_capture() {
     let of = key.clone();
     update(&mut fx, |s, window, cx| {
         let message = "TypeError: rows is undefined (app.js:12)".into();
-        s.canvas_frame(&of, FromCanvas::Error { message, page: true }, cx);
+        s.canvas_frame(
+            &of,
+            FromCanvas::Error {
+                message,
+                page: true,
+            },
+            cx,
+        );
         s.canvas_frame(&of, FromCanvas::Hung, cx);
         s.canvas_frame(&of, FromCanvas::CommentMode { on: true }, cx);
         s.confirm_close_canvas(&of, true, cx);

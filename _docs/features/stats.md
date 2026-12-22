@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The Dashboard — the window's dashboard across its open projects. Overview shows the live agents, what needs the user, the projects and an activity feed. Token usage charts what the agents spent.
 read_when: you are changing the Dashboard, the usage meter's schema or its buckets, or the one thing the interface polls the host for
-updated: 2026-12-12
+updated: 2026-12-22
 verified: 2026-12-15
 code_anchors: [crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-host/src/store/usage.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/state/stats.rs, crates/kubiq/src/state/token_usage.rs, crates/kubiq/src/ui/stats/mod.rs, crates/kubiq/src/ui/stats/overview.rs, crates/kubiq/src/ui/stats/overview_side.rs, crates/kubiq/src/ui/stats/tokens.rs, crates/kubiq/src/app/stats.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/tests/stats.rs, crates/kubiq/tests/control_overview.rs, crates/kubiq/tests/token_usage.rs, crates/kubiq-host/tests/usage.rs]
 depends_on: [tech-transport, feat-workbench, tech-structure]
@@ -50,16 +50,24 @@ project in the window, in rail order. The pulse line, the tiles, the list and th
 all count from it, so they agree. A conversation that ended cleanly or was stopped is not listed. A
 terminal agent pane is not listed, because a pane carries no state, model or spend.
 
-**The state of an agent is one of five, and each has a shape and a word.** Waiting (an open
-permission request) is an amber square, "Needs you". Error (a failed run or an error) is a red
-diamond, "Failed". Starting (a first prompt is on its way and the harness has not launched) reads "Starting…". Running (in a turn) is a filled
-green dot, "Working". Idle is a hollow grey dot, "Idle". A new agent with no first prompt is
+**The state of an agent is one of six, and each has a hexagon and a word.** The hexagon is the mark
+of the Teams cards and the agent tabs: the outline is the lifecycle and the core is the activity.
+Waiting (an open permission request) is amber, "Needs you". Error (a failed run or an error) has a
+red core, "Failed". Starting (a first prompt is on its way and the harness has not launched) reads
+"Starting…". Running (in a turn) is blue with a core that pulses, "Working". Delegating is a blue
+outline with no core, "Delegating". Idle is a green outline, "Idle". A new agent with no first prompt is
 Idle, and its task line reads "Ready — waiting for a first message": the host launches the harness
 only at the first prompt. The text is always shown, so colour is
 never the only cue. The same order sorts the rows inside a project group.
 
+**An agent that waits for its subagents is working, not idle.** Its own turn is over and the
+subagents it spawned in the background still run, so it is Delegating. It counts as working in the
+pulse line, the tiles and the *Working* filter, and its task line reads "Waiting for n subagents".
+A subagent runs while its spawning call is open. After a turn the user cancelled, an open call
+proves nothing, so the agent is Idle.
+
 **Overview has four tiles.** *Agents live* shows the live count, "of N this run", the working and
-idle split, and a sparkline of the working count over the last twenty polls. *Needs attention*
+idle split, the count of working subagents when there is one, and a sparkline of the working count over the last twenty polls. *Needs attention*
 counts permissions and failures, gets a warning top edge when it is above zero, and its **Show
 them** link sets the filter to *Needs you*. At zero it reads "All clear". *Open projects* shows the
 count, the colour dots and the names. *Host* shows memory, uptime and the agents spawned this run.
@@ -67,11 +75,20 @@ count, the colour dots and the names. *Host* shows memory, uptime and the agents
 **Running agents groups the rows by project.** A segmented filter (All, Needs you, Working, Idle)
 and a search field narrow the list. The search matches the name and the task text, case
 insensitive. A row shows the harness icon, the name, the model, the current task (the last tool
-call), the state, the time since the conversation started and the tokens it spent. A waiting row
+call), the state, the time since the conversation started and the tokens it spent. A context ring
+with its percentage shows how full the agent's context window is, in the usage tone. An agent whose
+harness states no window has no ring. A waiting row
 offers **Allow** and **Deny**, a failed row offers **Retry**, and every row has **Stop**. A waiting
 row has a soft warning background and a warning left edge. A failed row has a danger left edge.
 The name opens the agent in the Agents mode. An empty list offers New Agent. A filter with no
 match offers **Show all**, which clears the filter and the search.
+
+**A row opens to show its working subagents.** A row with working subagents shows their count under
+its state. A click on the count opens one row for each: the name, the type and the model, the last
+activity, the hexagon and its word, and the tokens. The rows are closed at first. A subagent that
+ends leaves the list. A click on a subagent row opens the agent in the Agents mode on that
+subagent's transcript. A subagent row has no context ring, because no harness reports the window of
+a subagent (`G96`).
 
 **Allow and Deny answer across projects.** They answer the oldest open request of that agent
 directly, so the agent's project does not need to be the active one.
@@ -191,7 +208,7 @@ mounts at the window root on its own overlay layer, `Layer::StopAgent`. `tokens.
 usage page: the chart is plain stacked elements, not a canvas, and the sparkline is a canvas path.
 
 `crates/kubiq/src/state/stats.rs` also holds the pure rules of the list: `AgentState::of()` reads a
-conversation's state, `passes()` applies the filter, `matches_query()` the search, and
+conversation's state, `AgentState::status()` gives the hexagon its pair, `passes()` applies the filter, `matches_query()` the search, and
 `relative_time()`, `elapsed()` and `short_tokens()` format the figures.
 `crates/kubiq/src/state/token_usage.rs` is the Token usage arithmetic: `aggregate_in()` cuts the
 hourly rows into local days for the range and the previous period, and `axis()`, `x_label()` and
@@ -200,7 +217,8 @@ hourly rows into local days for the range and the previous period, and `axis()`,
 `crates/kubiq/src/app/stats.rs` is the refresh loop and the screen's actions: `poll_stats()` spawns
 the loop, `set_stats_tab()` starts it too, and it exits when the window has gone, the state has
 gone, or the mode has changed. `control_agents()` is the one read behind every count.
-`control_answer()`, `control_retry()`, `ask_stop_agent()`/`confirm_stop_agent()` and
+`Conversation::working_subagents()` is the list behind a row's count and its subagent rows, and
+`StatsState::expanded` holds the open rows. `control_answer()`, `control_retry()`, `ask_stop_agent()`/`confirm_stop_agent()` and
 `open_control_agent()` are the row actions, and `log_agent_event()` writes a feed entry.
 `crates/kubiq/src/app/wire.rs` takes `Message::Stats`, replaces the reading whole and records a
 sparkline sample. It also logs the feed entries for the conversation updates.
