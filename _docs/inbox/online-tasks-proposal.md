@@ -3,7 +3,7 @@ id: inbox-online-tasks
 title: Proposal — online tasks, how a person works with remote items and pull requests
 kind: proposal
 status: proposal
-summary: One model for local and remote work, from two questions — where the item lives, and where its steps live. It gives four ways to work with one default for the project, and missions run unchanged. An activity joins one item, one branch, one workspace, one pull request and its agents, and it is derived from evidence. The Tasks mode has a Kubiq board, a work items panel and a pull requests panel, across every connected project, with a browser dialog to pick from. Reviews are drafted locally and published by a person. Holds the staging and the open decisions.
+summary: One model for local and remote work, from two questions — where the item lives, and where its steps live. It gives four ways to work with one default for the project, and missions run unchanged. An activity joins one item, one branch, one workspace, one pull request and its agents, and it is derived from evidence. The Tasks mode has a Kubiq board, a work items panel and a pull requests panel, across every connected project, with a browser dialog to pick from. Reviews are drafted locally and published by a person. Holds the staging and what the owner settled.
 read_when: you are designing how remote work items, issues, cards or pull requests appear in the Tasks mode, how missions use them, or the order in which this is built
 updated: 2026-12-22
 depends_on: [inbox-upstream-projects, inbox-task-sources, feat-workbench, tech-transport, tech-version-control, tech-decisions, inbox-editions]
@@ -225,12 +225,18 @@ the providers it touches.
 
 GitLab, Jira, Bitbucket and Gitea follow as rows of the same table, with no new screen.
 
-## 4. For the owner to decide
+## 4. What the owner settled
 
-1. **U3** — a group (an epic, a feature, a milestone) is only context, and never a task in Kubiq.
-2. **U8** — the connect page in two steps.
-3. **Edition** — the layer and GitHub are in the base. [`editions-proposal`](./editions-proposal.md) §7 lists GitHub
-   as an example of a paid task source, so this needs a yes before slice 2.
+| Subject | Settled |
+|---|---|
+| Order | GitHub and Azure DevOps come together, in each slice |
+| Default way to work (`O1`) | **Live with local steps** |
+| Steps (`O3`) | Disposable, unless the project says **Upstream** |
+| Writes upstream (`O5`) | A verb asks each time, in one dialog |
+| First view (`O6`, `U2`) | A searchable assignee filter that starts on *Me* and *Unassigned* |
+| Types that are tasks (`U3`) | A setting of each upstream. It starts with User Story, Bug and Product Backlog Item |
+| Connect page (`U8`) | Two steps |
+| Edition | The provider layer, GitHub and the pull requests are in the base |
 
 ## Related docs
 
@@ -242,5 +248,5 @@ GitLab, Jira, Bitbucket and Gitea follow as rows of the same table, with no new 
 
 ## Next steps
 
-- Settle §4, then cut slice 0 and slice 1 as cards
+- Cut slice 0 and slice 1 as cards
 - Check the evidence rows of `O5` on one real project of each of the first two providers

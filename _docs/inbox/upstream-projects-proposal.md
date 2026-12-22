@@ -12,7 +12,7 @@ depends_on: [inbox-online-tasks, inbox-task-sources, feat-connectors, tech-trans
 # Proposal — upstream projects, the common ground of the providers and how a project is configured
 
 [`online-tasks-proposal`](./online-tasks-proposal.md) says how a person works with a remote item, and holds the
-staging and the open decisions. This document says how a Kubiq project is connected to the places those items
+staging and what the owner settled. This document says how a Kubiq project is connected to the places those items
 come from, and what they have in common. Its decisions are `U1` to `U9`.
 
 ## 1. The common ground
@@ -73,7 +73,7 @@ through two upstreams of one container. The host knows it by connection, contain
 |---|---|---|
 | **Scope** | The container, a team where there are teams, the repositories for pull requests | The repository that the git remote names |
 | **Whose items** | A searchable list with several choices: *Me*, *Unassigned*, the team, any person, or everyone. It is where the assignee filter starts. And a change to another person's item: Ask, or Never | *Me* and *Unassigned*. Ask |
-| **Types** | The role of each type (`U3`) | From the provider |
+| **Types** | Which types are tasks, steps or groups (`U3`) | User Story, Bug and Product Backlog Item are tasks. The rest is from the provider |
 | **States** | The category of each state, the hidden ones, and the state to set at the start, on a pull request and at the end (`U4`) | From the provider |
 | **Filters** | The standard fields, the chosen custom ones, and a query in the provider's language where it has one | The current sprint or milestone, when there is one |
 | **Fields** | Which custom fields are on the card, in the filters, in the detail (`U6`) | None |
@@ -94,7 +94,7 @@ A closed group has its value in its title, so the page is readable with none ope
               [✓] Pull requests: 2 repos                      [✓] Pull requests
 
  42 items match · 6 are yours                    18 items match · 3 are yours
- ▸ Types · 2 are tasks, 2 are steps              ▸ Types · issue, sub-issue
+ ▸ Types · story, bug are tasks                  ▸ Types · issue, sub-issue
  ▸ States · 5 mapped                             ▸ States · open, closed
  ▸ Filters · current sprint                      ▸ Filters · open
  ▸ Work on this · assign, activate, branch       ▸ Work on this · assign, branch
@@ -112,8 +112,18 @@ settings are of this machine. A team shares them by an export, which is a later 
 | **Group** | Context: a breadcrumb and a filter |
 | **Hidden** | Never fetched |
 
-The provider proposes the role of each type, and the user can change it. A provider with no types has one, and
-it is a **Task**. What a step can do is one capability, in place of the `hierarchy` and `checklist` flags:
+**The user sets the role of each type in the settings of the upstream.** The page lists the types that the project
+really has, custom ones included, and any of them can be a **Task**, an Epic too. The start is:
+
+| Provider | Task | Step | Group |
+|---|---|---|---|
+| Azure DevOps | User Story, Product Backlog Item, Bug, and the main type of another process | Task | Epic, Feature |
+| Jira | Story, Task, Bug | Sub-task | Epic |
+| GitHub, GitLab | Issue | Sub-issue, Task | Milestone, Epic |
+| Trello | Card | Checklist entry | |
+
+A provider with no types has one, and it is a **Task**. When a task has a child that is also a task, such as an Epic
+and its Story, each one is an item of its own, and the parent shows the child as a link. What a step can do is one capability, in place of the `hierarchy` and `checklist` flags:
 
 | `steps` | A step has | Providers |
 |---|---|---|
@@ -121,7 +131,8 @@ it is a **Task**. What a step can do is one capability, in place of the `hierarc
 | `Checks` | A text and a tick | Trello, and a checklist in a description |
 | `None` | Nothing upstream. Local steps still work | |
 
-*Recommended.* Kubiq stays at two levels. **Cost:** the planning of groups is done in the tracker.
+*Settled.* A mission stays at two levels, the item and its steps. **Cost:** a type set as a task with many children,
+such as an Epic, does not bring them into its mission.
 
 ### U4 — Each state gets a category, and a provider says how a state changes
 
