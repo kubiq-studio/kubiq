@@ -6,7 +6,7 @@ status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
 updated: 2026-12-22
-verified: 2026-10-08
+verified: 2026-12-22
 depends_on: [tech-architecture]
 review_cycle: quarterly
 ---
@@ -7131,6 +7131,37 @@ itself, because each hop is checked against `D298`.
 
 **Cost:** HTTP/1.1 only. A blocked read cannot be stopped: *Cancel* releases the tab at once, and the
 thread ends at its timeout.
+
+### D300 — A harness is configured in one list of entries, default or named
+
+Settings → Harnesses drew the tools in one tab and the accounts in another (`D194`). One thing, "Codex
+as work", was in both, with different commands in each, and the user's own sign-in had almost none.
+The section is one list. An entry is a harness and a name. The **default** entry has no name and
+runs on the user's own config. A **named** entry has a home of its own. Every entry has the same
+commands: refresh, sign in, sign out, hide, edit. The word "identity" leaves the interface. The keys
+of `D194` do not change: a home is still keyed by account and harness, and no file moves.
+
+- **One default entry per harness.** It is listed when the harness is installed or has a command of
+  its own. It cannot be deleted, because it is the user's own config. It can be hidden.
+- **The default entry signs in and out from here.** `D194` kept Kubiq away from the user's own
+  login. Here the user asks for it, so the harness's own login and logout run on it, with no config
+  lever. Kubiq still reads, copies and writes no credential. The sign-out question says that the
+  terminal is signed out too.
+- **Rename, delete and sign out act on one entry**, not on every harness of an account. The
+  definitions that run on a renamed entry follow it. An account that names a key, or that has a home
+  for another harness, stays.
+- **Hiding is one filter.** `UiSettings::hidden_harnesses` is read through
+  `WorkbenchState::offered_entries`, and each surface a run begins from asks that function. The
+  pickers lose their `Configured` and `Default` headings, which amends `D59`.
+
+**Why:** two lists made the user learn which of them held a command. One list with one set of
+commands has nothing to learn, and a filter that each dialog applied for itself would drift.
+
+**Cost:** a harness with no sign-out command that runs without a terminal (opencode, Grok, Copilot)
+draws Sign out disabled on its default entry. Hiding is a setting of the interface, so it is not
+shared with another machine. The command that starts a harness is still one per harness, so the page
+of each of its entries edits the same value. A rename on macOS still orphans the Keychain item
+(`D194`).
 
 ## Related docs
 

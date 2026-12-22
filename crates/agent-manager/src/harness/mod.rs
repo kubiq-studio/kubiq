@@ -17,7 +17,7 @@ use crate::spec::{HarnessId, McpAsSkill, RunSpec};
 
 pub(crate) mod claude;
 pub(crate) mod codex;
-mod copilot;
+pub(crate) mod copilot;
 mod grok;
 mod opencode;
 mod registry;
@@ -30,6 +30,7 @@ pub use copilot::Copilot;
 pub use grok::Grok;
 pub use opencode::Opencode;
 pub use registry::{RegistryHarness, builtin_for, registry_harnesses, set_registry_harnesses};
+pub use shared::{Programs, with_programs};
 
 /// Render the `SKILL.md` body for one [`McpAsSkill`] pointer.
 ///
@@ -328,6 +329,13 @@ pub struct ConfigAnchor {
     pub requires_home_relocation: bool,
 }
 
+/// The one variable that points a harness at `home`, or nothing for its own default config.
+pub(crate) fn home_env(var: &str, home: Option<&Path>) -> Vec<(String, String)> {
+    home.map(|home| (var.to_string(), home.display().to_string()))
+        .into_iter()
+        .collect()
+}
+
 /// `$var` when the environment sets it, else `~/<default>` under the user's home: how a harness
 /// finds its own config when nothing relocates it ([`Harness::default_homes`]).
 pub(crate) fn env_dir_or_home(var: &str, default: &str) -> Option<PathBuf> {
@@ -614,12 +622,19 @@ pub trait Harness {
     }
     /// An interactive login performed directly into `home`, the account's shared config home
     /// (`D194`). The harness keeps the login there and owns its refresh; nothing is captured
-    /// or read back. Default: an error naming this harness.
-    fn login_home(&self, _home: &Path) -> Result<Launch> {
+    /// or read back. `None` signs in the harness's own default config: the launch names no home,
+    /// so it is what the user runs in a terminal. Default: an error naming this harness.
+    fn login_home(&self, _home: Option<&Path>) -> Result<Launch> {
         anyhow::bail!(
             "harness '{}' cannot log in into a shared config home",
             self.id()
         )
+    }
+    /// The harness's own sign-out of its **default** config, with nothing relocated. It must run
+    /// to its end with no terminal. An account's home needs none: its sign-out removes the home
+    /// ([`crate::home::HomeStore::sign_out`]). Default: `None`, the harness has no such command.
+    fn native_logout(&self) -> Option<Launch> {
+        None
     }
     /// Whether [`Self::begin_device_login`] can sign a home in with no terminal: a page to open
     /// and a code to type there. Read before anything is spawned, so a caller can offer it.
@@ -712,7 +727,7 @@ pub trait Harness {
     /// line, trimmed — the shape every harness in the table answers.
     /// Verified: claude → "2.1.261 (Claude Code)", codex → "codex-cli 0.142.5".
     fn version(&self) -> Result<String> {
-        let mut cmd = std::process::Command::new(self.command());
+        let mut cmd = shared::probe_command(self.command());
         cmd.arg("--version");
         cmd.current_dir(shared::probe_cwd());
         #[cfg(windows)]

@@ -475,6 +475,8 @@ fn controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                         RowAction::Terminal,
                         RowAction::Copy,
                         RowAction::Forget,
+                        RowAction::SignIn,
+                        RowAction::SignOut,
                         RowAction::Edit,
                         RowAction::Rename,
                         RowAction::Clone,
@@ -1617,9 +1619,9 @@ fn settings_box(width: f32, height: Option<f32>, child: AnyElement) -> AnyElemen
 fn settings_kit(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     use crate::state::settings::Status;
     use crate::ui::kit::{
-        ListHeader, NavGroup, banner, detail_footer, detail_page, form_group, list_row_with,
-        nav_item, record_list, requires_record, section_bar, setting_row_status, settings_search,
-        settings_split, status_line,
+        ListHeader, NavGroup, banner, detail_footer, detail_page, form_group, list_row_marked,
+        list_row_with, nav_item, record_list, requires_record, section_bar, setting_row_status,
+        settings_search, settings_split, status_line, type_tag,
     };
     // The specimen's detail page registers a Back for the window it is drawn in: name this one,
     // and the call at the end takes the Back away again.
@@ -1851,6 +1853,27 @@ fn settings_kit(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> 
                     Status::Error,
                     "Sign-in failed: the authorization server refused the redirect URI.",
                 )),
+            ),
+        ),
+    );
+
+    // list_row_marked: a glyph before the title, and what is under the row in line with the title.
+    let marked_row = labelled(
+        "list_row_marked · glyph + tag + state + status line",
+        settings_box(
+            520.,
+            None,
+            list_row_marked(
+                "sink-kit-marked-row",
+                Some(Icon::new(crate::ui::kit::harness_icon("codex")).text_color(theme::text())),
+                "Codex",
+                "Your own configuration",
+                vec![
+                    type_tag("Default"),
+                    state_chip("Signed in", theme::success(), 1.).into_any_element(),
+                ],
+                verbs("sink-kit-marked-row"),
+                Some(status_line(Status::Ok, "Saved.")),
             ),
         ),
     );
@@ -2114,7 +2137,7 @@ fn settings_kit(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> 
     );
 
     let mut children = bars;
-    children.push(row(vec![split, long_row, lines]));
+    children.push(row(vec![split, long_row, marked_row, lines]));
     children.extend(lists);
     children.push(row(vec![banners, committed]));
     children.push(row(vec![secrets]));

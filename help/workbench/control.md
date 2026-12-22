@@ -32,9 +32,10 @@ went in, what the harness wrote, its reasoning, and anything else; **Total** add
 harness's own work reads `itself` under **Subagent**, and a model the harness did not name reads
 `unknown`.
 
-Each agent row, and the **Limits** panel beside the list, shows a ring for how much of its plan
-limit the agent's login has used. Agents that share one login share one reading. A harness that
-reports no limit shows no ring.
+The **Limits** panel shows a ring for each harness entry you use, with how much of its plan limit is
+used. No agent has to run. Each agent row shows the ring of its own login, and agents that share one
+login share one reading. A reading is renewed about every ten minutes while the page is open. A harness that reports no limit shows no ring, and neither does an entry
+you hid in [Settings](settings-harnesses).
 
 A reading nobody has reported yet is drawn as an em dash, not as zero. The page refreshes each time
 you enter the mode.

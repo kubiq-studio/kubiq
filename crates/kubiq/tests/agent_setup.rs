@@ -104,6 +104,7 @@ fn harness(id: &str, available: bool, chat: bool) -> AgentTypeInfo {
         shares_home: false,
         steers: false,
         device_login: false,
+        native_logout: false,
         system_prompt: Default::default(),
     }
 }
@@ -186,6 +187,7 @@ fn the_step_picks_from_what_is_installed_and_confirms_on_finish(cx: &mut TestApp
             models: vec![model("sonnet")],
             last_model: String::new(),
             last_thinking: String::new(),
+            error: None,
         },
         cx,
     );
@@ -200,6 +202,7 @@ fn the_step_picks_from_what_is_installed_and_confirms_on_finish(cx: &mut TestApp
             models: vec![model("gpt-5-codex"), model("gpt-5")],
             last_model: String::new(),
             last_thinking: String::new(),
+            error: None,
         },
         cx,
     );

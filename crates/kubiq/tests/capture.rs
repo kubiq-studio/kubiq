@@ -1267,6 +1267,7 @@ fn seed_agent_workspaces(fx: &mut Fx, ws: ProjectId) {
             shares_home: false,
             steers: false,
             device_login: false,
+            native_logout: false,
             system_prompt: Default::default(),
         }],
     });
@@ -3219,4 +3220,254 @@ docs: Makes an order for a customer.
         },
     );
     fx.shot("api-environment");
+}
+
+// ---- Settings › Harnesses: the list, the add form and an entry's page ----
+
+/// Three harnesses, one of them not installed, with default and named entries in every state.
+fn seed_harnesses(fx: &mut Fx) {
+    use kubiq_proto::messages::{AccountInfo, LoginStatus};
+    use kubiq_proto::quota::{QuotaGauge, QuotaReading, QuotaSnapshot, QuotaSource};
+
+    let info = |id: &str, label: &str, available: bool| AgentTypeInfo {
+        id: id.to_string(),
+        label: label.to_string(),
+        command: id.to_string(),
+        available,
+        chat: true,
+        acp: id.ends_with("-acp"),
+        modes: Vec::new(),
+        unattended_mode: None,
+        keeps_sessions: true,
+        quota: if matches!(id, "claude-code" | "codex" | "copilot") {
+            QuotaSource::Probe
+        } else {
+            QuotaSource::None
+        },
+        shares_home: true,
+        steers: false,
+        device_login: id == "codex",
+        native_logout: id == "claude-code" || id == "codex",
+        system_prompt: Default::default(),
+    };
+    fx.send(Message::AgentTypes {
+        agent_types: vec![
+            info("claude-code", "Claude Code", true),
+            info("claude-code-acp", "Claude Code (ACP)", true),
+            info("codex", "Codex", true),
+            info("copilot", "GitHub Copilot CLI", true),
+            info("opencode", "OpenCode", true),
+            info("grok", "Grok", false),
+        ],
+    });
+    let account = |id: &str, signed: &[&str], all: &[&str]| AccountInfo {
+        id: id.to_string(),
+        logged_in: signed.iter().map(|it| it.to_string()).collect(),
+        harnesses: all.iter().map(|it| it.to_string()).collect(),
+    };
+    fx.send(Message::Accounts {
+        accounts: vec![
+            account("client-a", &["claude-code"], &["claude-code", "codex"]),
+            account("work", &["claude-code"], &["claude-code"]),
+        ],
+    });
+    let now = Utc::now().timestamp();
+    let day_ms = 86_400_000;
+    let expires = |days: i64| now * 1000 + days * day_ms;
+    for (harness, account, status) in [
+        ("claude-code", "", LoginStatus::Unread),
+        (
+            "claude-code",
+            "client-a",
+            LoginStatus::Expired {
+                expires_at_ms: expires(-2),
+            },
+        ),
+        (
+            "claude-code",
+            "work",
+            LoginStatus::Valid {
+                expires_at_ms: expires(12),
+            },
+        ),
+        ("codex", "", LoginStatus::Unknown),
+        ("codex", "client-a", LoginStatus::Missing),
+        ("copilot", "", LoginStatus::Unknown),
+        ("opencode", "", LoginStatus::Unknown),
+    ] {
+        fx.send(Message::HarnessLoginStatus {
+            agent_type: harness.to_string(),
+            account: account.to_string(),
+            status,
+        });
+    }
+    for (harness, error) in [
+        (
+            "grok",
+            "`grok --version` failed (exit status: 127): env: node: No such file or directory",
+        ),
+        (
+            "opencode",
+            "Model list not read: `opencode models` failed (exit status: 1): config is not valid JSON",
+        ),
+    ] {
+        fx.send(Message::HarnessCatalogue {
+            agent_type: harness.to_string(),
+            account: None,
+            models: Vec::new(),
+            last_model: String::new(),
+            last_thinking: String::new(),
+            error: Some(error.to_string()),
+        });
+    }
+    fx.send(Message::QuotaRead {
+        account: String::new(),
+        harness: "copilot".to_string(),
+        snapshot: Some(QuotaSnapshot {
+            account: String::new(),
+            harness: "copilot".to_string(),
+            plan: None,
+            email: None,
+            gauges: vec![QuotaGauge {
+                label: "Premium interactions".to_string(),
+                reading: QuotaReading::Count {
+                    used: 75,
+                    limit: Some(300),
+                },
+                resets_at: Some(now + 9 * 86_400),
+                window_secs: None,
+                detail: None,
+            }],
+            as_of: now - 60,
+        }),
+        error: None,
+    });
+    let gauge = |label: &str, used_pct: u8, hours: i64, window: u64| QuotaGauge {
+        label: label.to_string(),
+        reading: QuotaReading::Window { used_pct },
+        resets_at: Some(now + hours * 3600),
+        window_secs: Some(window),
+        detail: None,
+    };
+    for (harness, account, plan) in [("claude-code", "work", "max"), ("codex", "", "plus")] {
+        fx.send(Message::QuotaRead {
+            account: account.to_string(),
+            harness: harness.to_string(),
+            snapshot: Some(QuotaSnapshot {
+                account: account.to_string(),
+                harness: harness.to_string(),
+                plan: Some(plan.to_string()),
+                email: (harness == "codex").then(|| "dev@example.com".to_string()),
+                gauges: vec![
+                    gauge("5 hours", 42, 3, 18_000),
+                    gauge("Week", 81, 60, 604_800),
+                ],
+                as_of: now - 240,
+            }),
+            error: None,
+        });
+    }
+}
+
+fn harness_scenes(fx: &mut Fx, tag: &str) {
+    fx.mode(RailMode::CONTROL);
+    fx.shot(&format!("{tag}-dashboard-limits"));
+    fx.mode(RailMode::EXPLORER);
+
+    use kubiq::state::settings::{HarnessTab, SettingsSection};
+
+    update(fx, |s, _, cx| {
+        s.toggle_settings(cx);
+        s.set_settings_nav(SettingsSection(kubiq::ext::ids::HARNESSES), cx);
+        s.set_harness_tab(HarnessTab::Configured, cx);
+        s.toggle_harness_hidden("opencode".to_string(), String::new(), cx);
+    });
+    fx.shot(&format!("{tag}-harnesses"));
+
+    update(fx, |s, _, cx| {
+        s.ask_row_delete("app-settings-harness-signout-codex-".to_string(), cx)
+    });
+    fx.shot(&format!("{tag}-harnesses-sign-out"));
+
+    update(fx, |s, window, cx| {
+        s.keep_row(cx);
+        s.open_harness_add(window, cx);
+        s.pick_login_harness("claude-code".to_string(), window, cx);
+        s.login_account_input
+            .update(cx, |field, cx| field.set_value("client-b", window, cx));
+    });
+    fx.shot(&format!("{tag}-harnesses-add-named"));
+    update(fx, |s, window, cx| {
+        s.pick_login_harness("grok".to_string(), window, cx)
+    });
+    fx.shot(&format!("{tag}-harnesses-add-default"));
+    update(fx, |s, window, cx| {
+        s.close_harness_login(cx);
+        s.open_harness_entry("codex".to_string(), "client-a".to_string(), window, cx);
+    });
+    fx.shot(&format!("{tag}-harnesses-edit-named"));
+    update(fx, |s, window, cx| {
+        s.open_harness_entry("claude-code".to_string(), String::new(), window, cx);
+    });
+    fx.shot(&format!("{tag}-harnesses-edit-default"));
+    update(fx, |s, window, cx| {
+        s.close_harness_login(cx);
+        s.close_settings(cx);
+        s.open_new_agent(Default::default(), window, cx);
+        s.set_new_agent_tab(NewAgentTab::Harness, window, cx);
+        s.toggle_new_agent_list(OpenList::Target, window, cx);
+    });
+    fx.shot(&format!("{tag}-harnesses-new-agent"));
+    update(fx, |s, window, cx| {
+        let target = Target::Harness {
+            agent_type: "opencode".to_string(),
+            account: None,
+        };
+        s.pick_new_agent_target(target, window, cx);
+    });
+    fx.send(Message::HarnessCatalogue {
+        agent_type: "opencode".to_string(),
+        account: None,
+        models: Vec::new(),
+        last_model: String::new(),
+        last_thinking: String::new(),
+        error: Some("Model list not read: `opencode models` failed (exit status: 1): config is not valid JSON".to_string()),
+    });
+    fx.shot(&format!("{tag}-harnesses-new-agent-error"));
+    // The next pass starts from the same state.
+    update(fx, |s, _, cx| {
+        s.close_new_agent(cx);
+        s.toggle_harness_hidden("opencode".to_string(), String::new(), cx);
+    });
+
+    // Copilot's plan and the harnesses that cannot be read, on a list short enough to show them.
+    let mut all = Vec::new();
+    update(fx, |s, _, cx| {
+        all = s.workbench.agent_types.clone();
+        s.workbench
+            .agent_types
+            .retain(|it| matches!(it.id.as_str(), "copilot" | "opencode" | "grok"));
+        for it in &mut s.workbench.agent_types {
+            it.available = true;
+        }
+        s.toggle_settings(cx);
+    });
+    fx.shot(&format!("{tag}-harnesses-errors"));
+    update(fx, |s, _, cx| {
+        s.close_settings(cx);
+        s.workbench.agent_types = all;
+    });
+}
+
+#[test]
+#[ignore]
+fn harnesses_capture() {
+    for (w, h, size) in [(W, H, "wide"), (1024., 640., "small")] {
+        let mut fx = open_sized(w, h);
+        seed_harnesses(&mut fx);
+        for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+            fx.theme(theme);
+            harness_scenes(&mut fx, &format!("{size}-{tag}"));
+        }
+    }
 }

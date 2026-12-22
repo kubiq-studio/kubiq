@@ -6,7 +6,7 @@ status: draft
 summary: What the embedded harness-management library owns, what Kubiq owns, how the application consumes it, and the rule that keeps the two from growing into each other.
 read_when: you are about to write code that launches a harness, drives one as a conversation, names a harness config path, or touches accounts, skills or MCP servers
 updated: 2026-12-22
-verified: 2026-12-15
+verified: 2026-12-22
 code_anchors: [crates/agent-manager/src/harness_agents.rs, crates/kubiq-host/src/harness_agents.rs, crates/kubiq-host/src/catalog.rs, crates/agent-manager/src/harness/claude.rs, crates/agent-manager/src/harness/registry.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/agent.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/lib.rs, crates/agent-manager/src/main.rs, crates/agent-manager/src/session.rs, crates/agent-manager/src/harness/mod.rs, crates/agent-manager/src/quota.rs, crates/agent-manager/src/credentials/mod.rs, crates/agent-manager/src/provision.rs, crates/agent-manager/src/spec.rs, crates/agent-manager/src/resolve.rs, crates/agent-manager/src/profile.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/examples/confined_shell_probe.rs, crates/agent-manager/src/io/structured.rs, crates/kubiq-app/src/lib.rs, crates/agent-manager/src/io/mod.rs, crates/agent-manager/src/io/acp.rs, crates/agent-manager/src/io/acp_caps.rs, crates/agent-manager/src/io/acp_client.rs, crates/kubiq-host/src/mcp/mod.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/ask.rs, crates/agent-manager/src/policy.rs, crates/kubiq-host/src/policy.rs, crates/agent-manager/src/mcp/oauth/mod.rs, crates/agent-manager/src/mcp/oauth/bridge.rs, crates/agent-manager/src/mcp/oauth/relay.rs]
 depends_on: [tech-structure]
 review_cycle: monthly
@@ -86,6 +86,11 @@ has no path separator), and the rest is prepended to the arguments the library a
 entry for a harness resolves exactly as before, and `crates/agent-manager` is unchanged either way:
 which binary a harness is called is still the library's fact, an override is a fact about this
 machine.
+
+The library's own probes (version, model list, plan, sign-in by code) take the same overrides.
+`with_commands` in `agent.rs` hands them to `harness::with_programs` for the length of one probe, on
+that thread, keyed by the program that a harness names. So an ACP sibling whose probe runs `claude`
+uses the command set for Claude Code. `shared::probe_command` is what starts every probe.
 
 **A probe never runs in the caller's own folder.** Every version and discovery shell-out —
 `Harness::version`, `claude --help`, the `stream-json` model probe, `codex debug models`,
@@ -242,7 +247,16 @@ account therefore uses the login already on the machine, unseeded. The legacy `p
 per-run directory remains for a third-party harness that cannot share a home; it seeds no login.
 An account record is credential references only — environment-variable names, a base URL, a key
 helper — written by `Agents::record_account` the first time a sign-in as that name ends cleanly,
-and `AccountInfo` carries its id and which harnesses have a home under it, never the home itself.
+and `AccountInfo` carries its id and which harnesses it is an entry of, never the home itself.
+
+**The unit the interface manages is the entry, a harness and an account (`D300`).** `Agents::sign_out`
+empties one entry's home and keeps the entry (`HomeStore::sign_out`, listed by `HomeStore::listed`).
+`Agents::rename_harness` moves one home and points the global definitions that run on it at the new
+name (`retarget_account`; the coordinator does the same for each project's own).
+`Agents::delete_harness` removes one home. The account record goes when it names no credential and no
+harness has a home under it, because an account can run on a key with no sign-in. The empty
+account is the default entry: its login runs with no config lever (`Harness::login_home(None)`), and
+its sign-out is the harness's own command (`Harness::native_logout`, Claude Code and Codex).
 
 `archive` copies only a run's own session out of the shared home — `Harness::session_transcripts`
 for the harness session id `remember_session` wrote, recorded with the strategy on
@@ -251,7 +265,7 @@ under `Home` is the scratch beside the home, never the home. A confined run is g
 runs from read-write through `IsolateOptions::grant_config_home` — the account's under `Home`, the
 library's `Harness::default_homes` (`~/.claude` and `~/.claude.json`, `~/.codex`, …) under `Native`
 — and on macOS the Keychain layer, where Claude Code keeps a home's login in an item named by a
-hash of the home's path (`G381`). **A definition signs its home in** with `BeginHarnessLogin`:
+hash of the home's path (`G381`). **An entry is signed in** with `BeginHarnessLogin`:
 `Agents::begin_home_login` runs `provision::prepare_home`, then the library's `Harness::login_home`
 in a login pane, confined exactly when a run would be and under a `Home` run's policy, so the login
 lands where a run of that definition reads it; nothing is captured, and the outcome is the process's

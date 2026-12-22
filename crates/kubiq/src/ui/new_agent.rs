@@ -34,9 +34,9 @@ use crate::state::workspace::next_branch_name;
 use crate::theme;
 use crate::ui::kit::menu::{MENU_ANCHOR_UP, MODAL_MENU_LAYER};
 use crate::ui::kit::{
-    Picker, PickerStyle, check_box, choice_pill, elided, field, ghost_button, hint_row, label_hint,
-    loading, modal, modal_note, primary_button, prompt_modal, removable_tag, section_label, slab,
-    toggle_pill,
+    Picker, PickerStyle, Status, check_box, choice_pill, elided, field, ghost_button, hint_row,
+    label_hint, loading, modal, modal_note, primary_button, prompt_modal, removable_tag,
+    section_label, slab, status_line, toggle_pill,
 };
 use crate::ui::project_face::project_face;
 use crate::ui::{eid, handler, indexed};
@@ -967,6 +967,11 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
         cx,
         |this, model, window, cx| this.pick_new_agent_model(model, window, cx),
     ));
+    if !form.probing
+        && let Some(error) = app.workbench.settings.harness_errors.get(&form.agent_type)
+    {
+        engine = engine.child(status_line(Status::Error, error));
+    }
 
     // The reasoning level and the permission mode are **always drawn**, even where this model has
     // no levels or this harness advertises no modes. Both are questions of the harness, answered
@@ -1987,14 +1992,13 @@ fn flag_row(
         .into_any_element()
 }
 
-/// The first row's list: the harness-and-identity pairs this machine has signed in, then the
-/// harnesses nobody has signed into on their own default configuration, and — for a start — the
-/// setups already written down, under their own headings with a hairline between.
+/// The first row's list: on the Agents tab the setups already written down, else the harness
+/// entries on offer, default and named.
 ///
-/// [`crate::state::WorkbenchState::harness_choices`] is what groups them, so this list and every
-/// other harness list in the window read the same rows in the same order. A pair whose harness is
-/// not installed here is drawn disabled rather than dropped: "not installed" is worth saying, and
-/// installing it is the fix.
+/// [`crate::state::WorkbenchState::harness_choices`] is what lists the entries, so this list and
+/// every other harness list in the window read the same rows in the same order. An entry whose
+/// harness is not installed here is drawn disabled rather than dropped: "not installed" is worth
+/// saying, and installing it is the fix.
 pub fn target_rows(app: &AppState, form: &NewAgentForm, cx: &App) -> Vec<(String, Option<Target>)> {
     // Which project this start is aimed at — the Teams toolbar's override, else the window's
     // active project — because that is what decides which definitions exist for it. A project's own
@@ -2069,10 +2073,7 @@ pub fn target_rows(app: &AppState, form: &NewAgentForm, cx: &App) -> Vec<(String
                 });
                 Some((pair_label(harness, Some(&account)), target))
             }
-            // The harness on its own default configuration, no account: what it runs as when
-            // nothing else is answered, offered whether or not some account has signed into it —
-            // the account-less twin of the row above, the same `Target::Harness`, with
-            // `account: None`, which the pick already understands.
+            // The default entry: the harness on the user's own configuration, with no account.
             HarnessChoice::Harness(harness) => {
                 let harness = app.workbench.agent_types.get(harness)?;
                 let target = harness.available.then(|| Target::Harness {
@@ -2404,7 +2405,7 @@ fn project_row(
     )
 }
 
-/// How a harness-and-identity reads in a row, and on the trigger above it. One function because a
+/// How a harness entry reads in a row, and on the trigger above it. One function because a
 /// trigger that labelled the pair differently from the row it names would read as a second answer.
 fn pair_label(harness: &AgentTypeInfo, account: Option<&str>) -> String {
     match account {
@@ -2413,7 +2414,7 @@ fn pair_label(harness: &AgentTypeInfo, account: Option<&str>) -> String {
     }
 }
 
-/// The label for the harness-and-identity the form holds, whether or not any row will let you pick
+/// The label for the harness entry the form holds, whether or not any row will let you pick
 /// it. `None` where the harness is not one this build was told about — an answer nothing can name.
 fn held_harness_label(app: &AppState, form: &NewAgentForm) -> Option<String> {
     let harness = app.workbench.agent_type(&form.agent_type)?;
@@ -2468,8 +2469,7 @@ fn on_agents_tab(form: &NewAgentForm) -> bool {
     )
 }
 
-/// Every harness-and-identity this machine has signed in, labelled as the first row labels them —
-/// then every harness it has not, on its own default configuration.
+/// Every harness entry on offer, default and named, labelled as the first row labels them.
 ///
 /// The same rows, read the same way, so overriding a definition's harness is the same gesture as
 /// choosing one: a definition written against a bare harness is exactly what starting one is.

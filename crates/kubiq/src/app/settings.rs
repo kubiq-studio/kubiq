@@ -358,14 +358,14 @@ impl AppState {
         cx.notify();
     }
 
-    /// Ask what every logged-in harness has left, from the host's cache.
+    /// Ask what every signed-in harness entry on offer has left, from the host's cache.
     ///
-    /// Sent when the accounts page arrives at something to draw rather than on every render: the
+    /// Sent when the Harnesses page arrives at something to draw rather than on every render: the
     /// answer is a cache read, but the endpoint behind a miss is unofficial and rate-limited, so
-    /// nothing here asks for a fresh one. [`Self::refresh_quota`] is the control that does.
+    /// nothing here asks for a fresh one. [`Self::refresh_harness`] is the control that does.
     pub fn ask_quotas(&mut self) {
-        let asks: Vec<(String, String)> = self
-            .workbench
+        let workbench = &self.workbench;
+        let asks: Vec<(String, String)> = workbench
             .settings
             .accounts
             .iter()
@@ -375,6 +375,14 @@ impl AppState {
                     .iter()
                     .map(|agent_type| (agent_type.clone(), account.id.clone()))
             })
+            .chain(
+                workbench
+                    .agent_types
+                    .iter()
+                    .filter(|info| info.available && info.quota.probeable())
+                    .map(|info| (info.id.clone(), String::new())),
+            )
+            .filter(|(agent_type, account)| !workbench.entry_hidden(agent_type, account))
             .collect();
         for (harness, account) in asks {
             self.bus.send(Message::QueryQuota {
@@ -383,6 +391,58 @@ impl AppState {
                 fresh: false,
             });
         }
+    }
+
+    /// Ask the login status of every harness entry nobody has checked yet.
+    pub(super) fn ask_login_statuses(&mut self) {
+        let workbench = &self.workbench;
+        let unchecked: Vec<(String, String)> = workbench
+            .harness_entries()
+            .into_iter()
+            .map(|(index, account)| (&workbench.agent_types[index], account))
+            .filter(|(info, account)| !account.is_empty() || info.available)
+            .map(|(info, account)| (info.id.clone(), account))
+            .filter(|key| !workbench.settings.statuses.contains_key(key))
+            .collect();
+        for (agent_type, account) in unchecked {
+            self.bus.send(Message::CheckHarnessLogin {
+                agent_type,
+                account,
+            });
+        }
+    }
+
+    /// Ask the host to read every harness with an entry on offer, for what is wrong with it. The
+    /// answer is a [`Message::HarnessCatalogue`]: the host caches the model list and runs the
+    /// harness's version each time, so a binary that stopped working is found.
+    pub(super) fn ask_harness_errors(&mut self) {
+        let workbench = &self.workbench;
+        let harnesses: std::collections::BTreeSet<String> = workbench
+            .harness_entries()
+            .into_iter()
+            .map(|(index, account)| (&workbench.agent_types[index], account))
+            .filter(|(info, account)| info.available && !workbench.entry_hidden(&info.id, account))
+            .map(|(info, _)| info.id.clone())
+            .collect();
+        for agent_type in harnesses {
+            self.ask_harness_error(agent_type);
+        }
+    }
+
+    fn ask_harness_error(&mut self, agent_type: String) {
+        let probing = &mut self.workbench.settings.harness_probing;
+        if probing.insert(agent_type.clone()) {
+            self.bus.send(Message::ListHarnessCatalogue {
+                agent_type,
+                account: None,
+            });
+        }
+    }
+
+    /// Whether the Harnesses page is on screen, so an answer it draws from is worth following up.
+    pub(super) fn on_harnesses_page(&self) -> bool {
+        self.workbench.settings.open
+            && self.workbench.settings.nav == SettingsSection(crate::ext::ids::HARNESSES)
     }
 
     /// Ask what one ACP harness said it can do, unless that question has already been put.
@@ -427,17 +487,30 @@ impl AppState {
         }
     }
 
-    /// Ask the provider itself, rather than the host's cache — what the refresh control sends.
-    pub fn refresh_quota(&mut self, harness: String, account: String, cx: &mut Context<Self>) {
-        self.workbench
-            .settings
-            .quota_errors
-            .remove(&(harness.clone(), account.clone()));
-        self.bus.send(Message::QueryQuota {
-            account,
-            harness,
-            fresh: true,
+    /// Refresh one harness entry: read the harness again, check its login, and read its plan from
+    /// the provider itself rather than from the host's cache.
+    pub fn refresh_harness(&mut self, agent_type: String, account: String, cx: &mut Context<Self>) {
+        let key = (agent_type.clone(), account.clone());
+        let probeable = self
+            .workbench
+            .agent_type(&agent_type)
+            .is_some_and(|info| info.quota.probeable());
+        let settings = &mut self.workbench.settings;
+        settings.errors.clear();
+        settings.quota_errors.remove(&key);
+        settings.harness_refreshing.insert(key);
+        self.ask_harness_error(agent_type.clone());
+        self.bus.send(Message::CheckHarnessLogin {
+            agent_type: agent_type.clone(),
+            account: account.clone(),
         });
+        if probeable {
+            self.bus.send(Message::QueryQuota {
+                account,
+                harness: agent_type,
+                fresh: true,
+            });
+        }
         cx.notify();
     }
 
@@ -555,34 +628,8 @@ impl AppState {
     /// the host a map lookup.
     pub(crate) fn on_show_harnesses(&mut self, _cx: &mut Context<Self>) {
         self.ask_quotas();
-        // Statuses stay empty until a check, so ask once for every sign-in nobody has checked.
-        let unchecked: Vec<(String, String)> = self
-            .workbench
-            .settings
-            .accounts
-            .iter()
-            .flat_map(|account| {
-                account
-                    .logged_in
-                    .iter()
-                    .map(|agent_type| (agent_type.clone(), account.id.clone()))
-            })
-            .chain(
-                // The native login, account "", of every installed harness.
-                self.workbench
-                    .agent_types
-                    .iter()
-                    .filter(|info| info.available)
-                    .map(|info| (info.id.clone(), String::new())),
-            )
-            .filter(|key| !self.workbench.settings.statuses.contains_key(key))
-            .collect();
-        for (agent_type, account) in unchecked {
-            self.bus.send(Message::CheckHarnessLogin {
-                agent_type,
-                account,
-            });
-        }
+        self.ask_login_statuses();
+        self.ask_harness_errors();
         self.ask_acp_capabilities_all(true);
     }
 
@@ -734,8 +781,7 @@ impl AppState {
     /// `codex-acp` today, whichever pairs the library reports.
     ///
     /// Off by default (`D95`: the native wire is the better one), and off means the harness is in
-    /// no list a run is started from. Its row on the Harnesses list stays, because that list is
-    /// the inventory of what exists and is where this switch lives.
+    /// no list. The switch is on the native tool's edit page.
     pub fn toggle_acp_harness(&mut self, agent_type: String, cx: &mut Context<Self>) {
         let enabled = &mut self.workbench.settings.ui.acp_enabled;
         if !enabled.remove(&agent_type) {
@@ -743,6 +789,32 @@ impl AppState {
         }
         self.remember_settings();
         cx.notify();
+    }
+
+    /// Hide one harness entry from the agent dialogs, or offer it again. An empty `account` is the
+    /// default entry. Definitions and running agents on it do not change.
+    pub fn toggle_harness_hidden(
+        &mut self,
+        agent_type: String,
+        account: String,
+        cx: &mut Context<Self>,
+    ) {
+        let hidden = &mut self.workbench.settings.ui.hidden_harnesses;
+        let key = (agent_type, account);
+        if !hidden.remove(&key) {
+            hidden.insert(key);
+        }
+        self.remember_settings();
+        self.agent_setup_types_changed(cx);
+        cx.notify();
+    }
+
+    /// Drop an entry's hidden mark: it is added again, or it is gone.
+    fn forget_harness_hidden(&mut self, agent_type: &str, account: &str) {
+        let key = (agent_type.to_string(), account.to_string());
+        if self.workbench.settings.ui.hidden_harnesses.remove(&key) {
+            self.remember_settings();
+        }
     }
 
     /// Ask the host to refresh the ACP registry and classify it against this machine.
@@ -1577,65 +1649,100 @@ impl AppState {
 
     // ── Harness logins ──────────────────────────────────────────────
 
-    /// Raise the login modal, on the step where nothing has happened yet.
+    /// Open the page that adds a harness entry, on its form.
     ///
-    /// The name field is emptied here rather than left holding the last identity typed: two
-    /// logins in a row are two different accounts far more often than they are the same one,
-    /// and a prefilled name is how the second one silently overwrites the first.
-    pub fn open_harness_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The name field is emptied here rather than left holding the last name typed: two sign-ins in
+    /// a row are two different entries far more often than they are the same one, and a prefilled
+    /// name is how the second one silently overwrites the first.
+    pub fn open_harness_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_harness_form("", HarnessForm::Add { named: true }, None, window, cx);
+    }
+
+    /// Open the page of one listed entry. An empty `account` is the harness's default entry, and so
+    /// is a registry agent that was not found: its command is what makes it findable.
+    pub fn open_harness_entry(
+        &mut self,
+        agent_type: String,
+        account: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.workbench.settings.acp_asked.remove(&agent_type);
+        self.ask_acp_capabilities(agent_type.clone());
+        self.open_harness_form(&account, HarnessForm::Edit, Some(agent_type), window, cx);
+    }
+
+    fn open_harness_form(
+        &mut self,
+        account: &str,
+        form: HarnessForm,
+        agent_type: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.login_account_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
+            .update(cx, |state, cx| state.set_value(account, window, cx));
         self.workbench.settings.login = Some(LoginState {
-            account: String::new(),
+            account: account.to_string(),
             step: LoginStep::Choosing { agent_type: None },
             links: Vec::new(),
-            command_only: false,
-            command_open: false,
+            form,
             command_check: None,
         });
+        if let Some(agent_type) = agent_type {
+            self.pick_login_harness(agent_type, window, cx);
+        }
         self.workbench.settings.errors.clear();
+        self.workbench.settings.row_confirm = None;
+        // Taken once the harness's saved command is in the field: that seed is not a change.
         let snapshot = self.login_values(cx).unwrap_or_default();
         self.detail_begin(snapshot);
         cx.notify();
     }
 
-    /// Raise the harness command editor — the same modal on its `Choosing` step, minus the
-    /// sign-in half — on `agent_type` when the row that raised it names one.
-    ///
-    /// It shares the step rather than owning a modal of its own because it asks the same first
-    /// question, and the command it writes is the one the sign-in about to run would use.
-    pub fn open_harness_command(
-        &mut self,
-        agent_type: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.workbench.settings.login = Some(LoginState {
-            account: String::new(),
-            step: LoginStep::Choosing { agent_type: None },
-            links: Vec::new(),
-            command_only: true,
-            command_open: false,
-            command_check: None,
-        });
-        if let Some(agent_type) = agent_type {
-            // A registry agent that was not found is not in `agent_types` yet: it is what this
-            // command is meant to make findable, so the field is open from the start.
-            let unknown = !self
-                .workbench
-                .agent_types
-                .iter()
-                .any(|it| it.id == agent_type);
-            self.pick_login_harness(agent_type, window, cx);
-            if unknown && let Some(login) = &mut self.workbench.settings.login {
-                login.command_open = true;
-            }
+    /// Say which kind of entry the add form makes.
+    pub fn set_harness_named(&mut self, named: bool, cx: &mut Context<Self>) {
+        if let Some(login) = &mut self.workbench.settings.login {
+            login.form = HarnessForm::Add { named };
         }
-        self.workbench.settings.errors.clear();
-        // Taken once the harness's saved command is in the field: that seed is not a change.
-        let snapshot = self.login_values(cx).unwrap_or_default();
-        self.detail_begin(snapshot);
         cx.notify();
+    }
+
+    /// Why the form cannot be confirmed yet, or `None` when it can. The button's reason and the
+    /// check before the send are this one answer.
+    pub fn harness_form_problem(&self, cx: &App) -> Option<String> {
+        let login = self.workbench.settings.login.as_ref()?;
+        let Some(agent_type) = self.login_harness() else {
+            return Some("Pick a harness first.".to_string());
+        };
+        let info = self.workbench.agent_type(&agent_type);
+        let label = info.map_or(agent_type.as_str(), |info| info.label.as_str());
+        let named = match login.form {
+            HarnessForm::Add { named } => named,
+            HarnessForm::Edit => !login.account.is_empty(),
+        };
+        if !named {
+            if login.form == HarnessForm::Edit {
+                return None;
+            }
+            if info.is_some_and(|info| self.workbench.default_listed(info)) {
+                return Some(format!("{label} already has its default entry."));
+            }
+            let command = self.login_command_input.read(cx).value();
+            return command
+                .trim()
+                .is_empty()
+                .then(|| format!("Set the command that starts {label}."));
+        }
+        if login.form != HarnessForm::Edit && info.is_some_and(|info| !info.shares_home) {
+            return Some(format!("{label} has only its default entry."));
+        }
+        let name = self.login_account_input.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            return Some("Name the entry first.".to_string());
+        }
+        (name != login.account && self.workbench.settings.is_entry(&agent_type, &name))
+            .then(|| format!("{label} already has an entry named {name}."))
     }
 
     /// Ask the operating system which file the command is, and put its path in the field.
@@ -1676,18 +1783,65 @@ impl AppState {
         .detach();
     }
 
-    /// Write the picked harness's command and close the editor.
-    pub fn save_harness_command(&mut self, cx: &mut Context<Self>) {
+    /// Save the form without a sign-in: the command, and the new name of a renamed entry. A refusal
+    /// reads as the section's banner.
+    pub fn save_harness_entry(&mut self, cx: &mut Context<Self>) {
+        if self.harness_form_problem(cx).is_some() {
+            return;
+        }
+        let (Some(agent_type), Some(login)) =
+            (self.login_harness(), self.workbench.settings.login.as_ref())
+        else {
+            return;
+        };
+        let account = login.account.clone();
+        let adding = login.form != HarnessForm::Edit;
         self.commit_login_command(cx);
-        self.workbench.settings.login = None;
-        cx.notify();
+        if adding {
+            self.forget_harness_hidden(&agent_type, "");
+        }
+        let name = self.login_account_input.read(cx).value().trim().to_string();
+        if !account.is_empty() && name != account {
+            // The hidden mark follows the name. The old one stays until the entry is gone, since
+            // the host may refuse the rename. It matches nothing afterwards.
+            if self.workbench.entry_hidden(&agent_type, &account) {
+                let hidden = &mut self.workbench.settings.ui.hidden_harnesses;
+                hidden.insert((agent_type.clone(), name.clone()));
+                self.remember_settings();
+            }
+            self.bus.send(Message::RenameHarness {
+                agent_type,
+                account,
+                new_account: name,
+            });
+        }
+        self.close_harness_login(cx);
+    }
+
+    /// Delete the named entry the page is open on, and close the page.
+    pub fn delete_harness_entry(&mut self, cx: &mut Context<Self>) {
+        let (Some(agent_type), Some(login)) =
+            (self.login_harness(), self.workbench.settings.login.as_ref())
+        else {
+            return;
+        };
+        let account = login.account.clone();
+        if account.is_empty() {
+            return;
+        }
+        self.forget_harness_hidden(&agent_type, &account);
+        self.bus.send(Message::DeleteHarness {
+            agent_type,
+            account,
+        });
+        self.close_harness_login(cx);
     }
 
     /// Pick which harness the login is for. Re-picking before it starts is free.
     ///
-    /// Seeds the custom-command field with whatever override this machine already holds for that
-    /// harness, and shows the field unasked when there is one — an override the user cannot see
-    /// is an override they will not think to blame.
+    /// Seeds the command field with whatever override this machine already holds for that harness.
+    /// On the add form it also settles the kind: named, unless the default entry is still missing
+    /// or the harness cannot have another.
     pub fn pick_login_harness(
         &mut self,
         agent_type: String,
@@ -1708,6 +1862,10 @@ impl AppState {
             .find(|it| it.id == agent_type)
             .map(|it| it.command.clone())
             .unwrap_or_else(|| agent_type.clone());
+        let named = self
+            .workbench
+            .agent_type(&agent_type)
+            .is_some_and(|info| info.shares_home && self.workbench.default_listed(info));
 
         let Some(login) = &mut self.workbench.settings.login else {
             return;
@@ -1716,7 +1874,9 @@ impl AppState {
             return;
         };
         *chosen = Some(agent_type);
-        login.command_open = saved.is_some();
+        if login.form != HarnessForm::Edit {
+            login.form = HarnessForm::Add { named };
+        }
         login.command_check = None;
 
         self.login_command_input.update(cx, |state, cx| {
@@ -1732,19 +1892,6 @@ impl AppState {
             LoginStep::Choosing { agent_type } => agent_type.clone(),
             _ => None,
         }
-    }
-
-    /// Show or hide the custom-command field. Closing is what commits it, which is also how an
-    /// emptied field removes the override.
-    pub fn toggle_login_command(&mut self, cx: &mut Context<Self>) {
-        let Some(login) = &mut self.workbench.settings.login else {
-            return;
-        };
-        login.command_open = !login.command_open;
-        if !login.command_open {
-            self.commit_login_command(cx);
-        }
-        cx.notify();
     }
 
     /// Ask the host whether what is typed actually runs. Nothing is saved by asking — the answer
@@ -1827,42 +1974,19 @@ impl AppState {
     }
 
     fn begin_login(&mut self, by_code: bool, cx: &mut Context<Self>) {
+        if self.harness_form_problem(cx).is_some() {
+            return;
+        }
         // The command field is committed here too: signing in is the other moment its content
         // stops being a draft, and the flow about to start is what will run it.
         self.commit_login_command(cx);
         let account = self.login_account_input.read(cx).value().trim().to_string();
-        let Some(login) = &mut self.workbench.settings.login else {
+        let Some(agent_type) = self.login_harness() else {
             return;
         };
-        let LoginStep::Choosing {
-            agent_type: Some(agent_type),
-        } = &login.step
-        else {
-            return;
-        };
-        // Both are required and the button is disabled without them, so this is the
-        // belt-and-braces case rather than a path the user can reach.
-        if account.is_empty() {
-            return;
-        }
-
-        let agent_type = agent_type.clone();
-        login.account = account.clone();
-        login.step = LoginStep::Starting {
-            agent_type: agent_type.clone(),
-        };
-        self.bus.send(if by_code {
-            Message::BeginDeviceLogin {
-                agent_type,
-                account,
-            }
-        } else {
-            Message::BeginHarnessLogin {
-                agent_type,
-                account,
-            }
-        });
-        cx.notify();
+        // A name added again starts out on offer.
+        self.forget_harness_hidden(&agent_type, &account);
+        self.sign_in_harness(agent_type, account, by_code, cx);
     }
 
     /// The page and the code a device-code sign-in is waiting on. Drawn only by the modal that
@@ -2045,61 +2169,52 @@ impl AppState {
         cx.notify();
     }
 
-    /// Ask whether the login in an account's home for a harness is still good. No modal: the
-    /// status line updates in place when `HarnessLoginStatus` answers.
-    pub fn check_harness_login(
-        &mut self,
-        agent_type: String,
-        account: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.workbench.settings.errors.clear();
-        self.bus.send(Message::CheckHarnessLogin {
-            agent_type,
-            account,
-        });
-        cx.notify();
-    }
-
-    /// Re-authenticate a harness that already has a name: an ordinary login, skipping the
-    /// picker because both the harness and the identity are already known.
+    /// Sign one entry in, new or listed: the harness's own login, in a pane or by a code. An empty
+    /// `account` is the default entry.
     ///
-    /// `login` is set before the send, on the same reasoning `login_started` requires it —
-    /// an answer with no modal to draw it closes the pane instead. The harness may well say
-    /// it is already logged in; that is its own output for the user to read, not something
-    /// this method pre-empts.
-    pub fn reauthenticate_harness(
+    /// `login` is set before the send, on the same reasoning `login_started` requires it — an
+    /// answer with no page to draw it closes the pane instead. The harness may well say it is
+    /// already logged in. That is its own output for the user to read.
+    pub fn sign_in_harness(
         &mut self,
         agent_type: String,
         account: String,
+        by_code: bool,
         cx: &mut Context<Self>,
     ) {
         self.workbench.settings.errors.clear();
+        self.workbench.settings.row_confirm = None;
         self.workbench.settings.login = Some(LoginState {
             account: account.clone(),
             step: LoginStep::Starting {
                 agent_type: agent_type.clone(),
             },
             links: Vec::new(),
-            command_only: false,
-            command_open: false,
+            form: HarnessForm::Edit,
             command_check: None,
         });
-        self.bus.send(Message::BeginHarnessLogin {
-            agent_type,
-            account,
+        self.bus.send(if by_code {
+            Message::BeginDeviceLogin {
+                agent_type,
+                account,
+            }
+        } else {
+            Message::BeginHarnessLogin {
+                agent_type,
+                account,
+            }
         });
         cx.notify();
     }
 
-    /// Sign one harness out, leaving the account and its other harnesses alone. A refusal comes
-    /// back as `AccountError`, and `Accounts` redraws the list on success.
+    /// Sign one entry out, and keep it in the list. A refusal comes back as `AccountError`.
     pub fn sign_out(&mut self, agent_type: String, account: String, cx: &mut Context<Self>) {
-        self.bus.send(Message::DeleteHarnessLogin {
+        self.workbench.settings.errors.clear();
+        self.bus.send(Message::SignOutHarness {
             agent_type,
             account,
         });
-        cx.notify();
+        self.keep_row(cx);
     }
 
     /// Dismiss the last refusal the host reported for an account action.
@@ -2248,25 +2363,23 @@ impl AppState {
     /// is going to be refused is drawn unavailable with the reason on it, not left live to fail
     /// after the click.
     ///
-    /// **Available is not enough — the harness has to be one the picker will list.** A machine
-    /// whose only installed harness is a gated ACP sibling (its native twin listed but not
-    /// installed) answered yes here and opened a form whose harness picker was empty, with nothing
-    /// saying why. So this is the harness picker's own predicate, term for term — `chat` and
-    /// [`crate::state::WorkbenchState::harness_offered`], the `conversable` filter inside
-    /// `harness_choices`, plus `available`, which that list keeps as a disabled row and a form
-    /// cannot write against. Anything less lets a button open a form with nothing to pick.
+    /// **Available is not enough — the harness has to be one the picker will list**, or a button
+    /// opens a form with nothing to pick. So this asks the picker's own list
+    /// ([`crate::state::WorkbenchState::offered_entries`]), plus `available`, which that list keeps
+    /// as a disabled row and a form cannot write against.
     pub fn can_write_definition(&self) -> bool {
         self.workbench
-            .agent_types
+            .offered_entries(&self.workbench.settings.accounts)
             .iter()
-            .any(|it| it.chat && it.available && self.workbench.harness_offered(it))
+            .any(|(index, _)| self.workbench.agent_types[*index].available)
     }
 
     /// Why nothing can be picked, where nothing can — the tooltip on the `Add agent` that is not
-    /// offering itself, and the note under a harness picker with no rows. Three states, because
-    /// three different things are wrong and only two of them have a fix:
+    /// offering itself, and the note under a harness picker with no rows. Four states, because
+    /// four different things are wrong and only three of them have a fix:
     ///
     /// - nothing installed at all,
+    /// - installed and able, but every entry is hidden in Harnesses,
     /// - installed, but the only one is an ACP wire whose switch is off,
     /// - installed and switched on, but the only one has no structured bridge, so it cannot hold a
     ///   conversation at all. It still runs in a pane; nothing can be *started* from it, and there
@@ -2282,6 +2395,11 @@ impl AppState {
             .filter(|it| it.available)
             .collect();
         if available
+            .iter()
+            .any(|it| it.chat && self.workbench.harness_offered(it))
+        {
+            "Every harness is hidden. Show one in Harnesses."
+        } else if available
             .iter()
             .any(|it| !self.workbench.harness_offered(it))
         {
@@ -4156,92 +4274,6 @@ impl AppState {
     ) {
         self.workbench.settings.connector_tab = tab;
         self.workbench.settings.row_confirm = None;
-        cx.notify();
-    }
-
-    /// Open one identity's drill-in page, its name field seeded with the current id.
-    pub fn open_identity(&mut self, account: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.account_rename_input
-            .update(cx, |state, cx| state.set_value(&account, window, cx));
-        self.workbench.settings.errors.clear();
-        self.workbench.settings.row_confirm = None;
-        self.detail_begin(vec![account.clone()]);
-        self.workbench.settings.identity = Some(account);
-        cx.notify();
-    }
-
-    /// The identity page's values, for its leave guard.
-    pub fn identity_values(&self, cx: &App) -> Vec<String> {
-        vec![
-            self.account_rename_input
-                .read(cx)
-                .value()
-                .trim()
-                .to_string(),
-        ]
-    }
-
-    pub fn close_identity(&mut self, cx: &mut Context<Self>) {
-        self.workbench.settings.identity = None;
-        self.workbench.settings.row_confirm = None;
-        cx.notify();
-    }
-
-    /// Save the identity page: a changed name is sent as a rename. The page closes; a refusal
-    /// reads as the section's banner.
-    pub fn save_identity(&mut self, cx: &mut Context<Self>) {
-        let Some(account) = self.workbench.settings.identity.clone() else {
-            return;
-        };
-        let name = self
-            .account_rename_input
-            .read(cx)
-            .value()
-            .trim()
-            .to_string();
-        if name.is_empty() {
-            return;
-        }
-        if name != account {
-            self.bus.send(Message::RenameAccount {
-                account,
-                new_account: name,
-            });
-        }
-        self.close_identity(cx);
-    }
-
-    /// Delete the identity the page is open on, and close the page.
-    pub fn delete_identity(&mut self, cx: &mut Context<Self>) {
-        let Some(account) = self.workbench.settings.identity.clone() else {
-            return;
-        };
-        self.bus.send(Message::DeleteAccount { account });
-        self.close_identity(cx);
-    }
-
-    /// Sign an identity out of one harness, after its in-place question.
-    pub fn sign_out_identity(
-        &mut self,
-        agent_type: String,
-        account: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.sign_out(agent_type, account, cx);
-        self.keep_row(cx);
-    }
-
-    /// Open what an ACP harness said it can do, as a drill-in page of the Harnesses section.
-    pub fn open_harness_capabilities(&mut self, agent_type: String, cx: &mut Context<Self>) {
-        self.workbench.settings.acp_asked.remove(&agent_type);
-        self.ask_acp_capabilities(agent_type.clone());
-        self.detail_begin(Vec::new());
-        self.workbench.settings.harness_capabilities = Some(agent_type);
-        cx.notify();
-    }
-
-    pub fn close_harness_capabilities(&mut self, cx: &mut Context<Self>) {
-        self.workbench.settings.harness_capabilities = None;
         cx.notify();
     }
 

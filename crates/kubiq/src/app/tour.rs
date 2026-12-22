@@ -347,9 +347,16 @@ fn drill_ins() -> Vec<Step> {
             s.set_harness_tab(HarnessTab::Registry, cx);
             s.check_acp_registry(cx);
         }),
-        step("settings-harnesses-identities", |s, _, cx| {
+        step("settings-harnesses-add", |s, window, cx| {
             app_section(s, ids::HARNESSES, cx);
-            s.set_harness_tab(HarnessTab::Identities, cx);
+            s.open_harness_add(window, cx);
+        }),
+        step("settings-harnesses-edit", |s, window, cx| {
+            app_section(s, ids::HARNESSES, cx);
+            if let Some((index, account)) = s.workbench.harness_entries().into_iter().next() {
+                let agent_type = s.workbench.agent_types[index].id.clone();
+                s.open_harness_entry(agent_type, account, window, cx);
+            }
         }),
         step("settings-assist-provider", |s, window, cx| {
             app_section(s, ids::ASSIST, cx);

@@ -111,7 +111,7 @@ pub(super) fn cmd_login(id: &str, harness_key: &str) -> Result<()> {
     let (harness, home) = account_home(id, harness_key)?;
     let templates = crate::harness::FsTemplateStore::from_default();
     crate::provision::prepare_home(harness.as_ref(), &home, &templates)?;
-    let launch = harness.login_home(&home)?;
+    let launch = harness.login_home(Some(&home))?;
     let provisioned = crate::provision::Provisioned {
         dir: home.clone(),
         launch,

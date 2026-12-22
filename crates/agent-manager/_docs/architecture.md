@@ -234,7 +234,7 @@ pub trait Harness {
 
     /// How much of `account`'s plan is left, read from the login the harness keeps in
     /// `home` (the account's, or its own default for `None`). Default: an error naming this
-    /// harness — which for Copilot, opencode and Grok is the permanent and correct answer.
+    /// harness — which for opencode and Grok is the permanent and correct answer.
     fn quota(&self, account: &str, home: Option<&Path>) -> Result<QuotaSnapshot>;
 }
 

@@ -184,6 +184,10 @@ no-op here — a fidelity gap, not a user mistake").
 - [ ] For a harness that `shares_home`: the launch that logs the harness in
       straight into the account's home — the config lever pointed at `home`, the
       harness's own login command. Nothing is captured or read back (`D194`).
+      `None` is the harness's own default config: the same launch with no lever.
+
+- [ ] `native_logout()`: the harness's own sign-out of its default config, if it
+      has one that runs to its end with no terminal. Otherwise leave the default.
 
 - [ ] `login_files()`: the paths, **relative to that home**, in which this
       harness keeps its login (claude `.credentials.json`, codex `auth.json`,
@@ -233,7 +237,7 @@ no-op here — a fidelity gap, not a user mistake").
       variants exist for.
 - [ ] Declare `io_support().quota` truthfully. `QuotaSource::None` is the
       **correct and permanent** answer for a provider that publishes only a plan
-      ceiling as prose (Copilot, opencode, Grok) — the caller draws "this
+      ceiling as prose (opencode, Grok) — the caller draws "this
       provider states no limit" in place rather than hiding the control. Never
       declare `Probe` or `Bridge` for a method you have not implemented: the
       declaration is what a surface offers the question from, so a capability

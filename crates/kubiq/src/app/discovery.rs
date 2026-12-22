@@ -55,13 +55,12 @@ impl AppState {
         cx.notify();
     }
 
-    /// The agents a discovery may start, as `(harness id, label)`: installed, with a structured
-    /// conversation, because the view draws its chat panel.
+    /// The agents a discovery may start, as `(harness id, label)`. It names no entry, so each runs
+    /// on its default one.
     pub fn discovery_agents(&self) -> Vec<(String, String)> {
         self.workbench
-            .agent_types
-            .iter()
-            .filter(|info| info.chat && info.available)
+            .startable_defaults()
+            .into_iter()
             .map(|info| (info.id.clone(), info.label.clone()))
             .collect()
     }

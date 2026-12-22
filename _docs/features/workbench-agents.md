@@ -5,8 +5,8 @@ kind: feature
 status: draft
 summary: The rail's Agents mode — a row of parallel columns, each a transcript and a composer over one live conversation, tabs that group agents into a column, the bench of agents no column is showing, the sidebar that lists every conversation the window holds, the three-dots menu over a live agent, and the New agent form all three surfaces raise.
 read_when: you are changing the agents screen — its columns, its tabs, what a tab drag means, the bench, the sidebar, a column's composer or footer, or the New agent form
-updated: 2026-12-12
-verified: 2026-12-15
+updated: 2026-12-22
+verified: 2026-12-22
 code_anchors: [crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/state/new_agent.rs, crates/kubiq/src/app/new_agent.rs, crates/kubiq/src/ui/new_agent.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/tests/conversation.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/agents/sidebar.rs, crates/kubiq/src/ui/agents/column.rs, crates/kubiq/src/state/status.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/tests/agents.rs, crates/kubiq/src/app/mission.rs]
 depends_on: [feat-workbench, tech-ui, feat-chat]
 review_cycle: monthly
@@ -197,37 +197,36 @@ harness with no structured bridge (Grok) can draw a pane's screen but has nothin
 new-pane row at all** — that menu offers the terminals that are not agents, and starting one is
 this form's job.
 
-What survives is these groups, in this order. **`Configured`** is one row per harness-and-identity
-signed in — `HarnessChoice::Pair`, the pair the interface calls a harness — because a pairing the
-user set up is the first thing worth offering. **`Default`** is one row per every conversable,
-offered harness, signed in or not: `HarnessChoice::Harness`, which names no account, so the run
-uses the harness's own configuration in place — a login is the account's (`D194`), and "run it as
-whatever identity the harness would use itself" is a real and different answer from any pairing,
-not a fallback for harnesses no account has claimed. Without that group an installed harness
-nobody had signed into was offered nowhere at all, though it starts perfectly well (`T-276`); a
-harness that *is* signed into gets both — a `Configured` pairing and its own `Default` row, since
-the two groups no longer partition the list. A harness whose binary is not on this machine is
-still what a row draws disabled over in either group, so a list says a tool is missing rather than
-omitting it. The form asks the model, the level and the mode below whichever row is picked.
+What survives is one flat list of the harness entries (`D300`): for each harness its **default**
+entry, `HarnessChoice::Harness`, then each **named** one that is signed in, `HarnessChoice::Pair`,
+read `Codex · work`. A default entry names no account, so the run uses the user's own configuration
+in place (`D194`). A default entry whose binary is not on this machine is drawn disabled, so the
+list says that a tool is missing. The form asks the model, the level and the mode below whichever
+row is picked.
 
-**A harness with an ACP wire *and* a native one is in neither group unless its switch is on.**
+**An entry hidden in Settings → Harnesses is not in the list.** `WorkbenchState::offered_entries`
+is the one filter: the chat rule, the ACP switch below, and `UiSettings::hidden_harnesses`.
+`harness_choices`, the last start target, the definition form, the project discovery and the
+onboarding all read it, so a hidden entry is offered nowhere a run begins.
+
+**A harness with an ACP wire *and* a native one is not in the list unless its switch is on.**
 `claude-code-acp` and `codex-acp` are second ids onto tools that already have a native wire, and
-the native one is the better path (`D95`). So each such harness has a switch in
+the native one is the better path (`D95`). So each such tool has a switch on its page in
 Settings → Harnesses, **off by default** (`UiSettings::acp_enabled`), and while it is off the
 harness is offered by no surface a run begins: not here, not in the definition form's harness
-picker, not in the sign-in picker. `WorkbenchState::harness_offered` is the one question all of
+picker, not in the add form. `WorkbenchState::harness_offered` is the one question all of
 them ask, so the list a frame draws and the list a pick resolves against cannot disagree. The
 pairing is read off the harness list rather than written down here — an ACP harness whose id minus
 `-acp` names a harness that exists and is not itself ACP (`WorkbenchState::native_sibling`) — so a
 tool whose only wire is ACP has no switch and is never gated.
 
-**A form keeps showing the answer it already holds, gated or not — `Already chosen`.** Gating is
+**A form keeps showing the answer it already holds, gated, hidden or not — `Already chosen`.** Gating is
 about answers still being given; a definition written against `claude-code-acp` before the switch
 went off keeps running it, deliberately. But a picker resolves its trigger label by finding its
 value among the rows it drew, so an answer no row carried fell back to `Choose a harness…`: the
 form reported itself empty while `agent_type` still held the harness, and a user filling the
 apparently-empty row silently re-targeted the definition. So `harness_choices` takes the pair the
-form holds and, where no group already carries it, pins it last under an **`Already chosen`**
+form holds and, where no row already carries it, pins it last under an **`Already chosen`**
 heading — a heading rather than a bare row, so it does not read as an offer to a new definition.
 The pin is in `harness_choices` and not at each surface because a row list and the pick behind it
 are matched by position: one list, built once, is what keeps them from disagreeing.

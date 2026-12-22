@@ -2656,7 +2656,7 @@ impl AppState {
                 self.workbench.work_error = None;
                 // An identity may have no accounts-page row to ask for its plan, so the first
                 // conversation on it does — from the host's cache unless nothing is held.
-                self.ask_quota_once(&agent.harness, &agent.account);
+                self.ask_quota(&agent.harness, &agent.account);
                 // The host names the root the agent runs in. It lands in the root this window
                 // shows for that project, with the agents screen, and the sidebar draws it under
                 // its workspace's heading (D250).
@@ -3197,10 +3197,11 @@ impl AppState {
                 // Which harnesses speak ACP is a fact this list carries, so it is the earliest
                 // moment the capabilities question can be put at all — and the Harnesses page
                 // draws a block per harness that wants the answer. Asked once per harness.
-                if self.workbench.settings.open
-                    && self.workbench.settings.nav == SettingsSection(ext_ids::HARNESSES)
-                {
+                // The default entries come from this list too, and each wants its login status.
+                if self.on_harnesses_page() {
                     self.ask_acp_capabilities_all(false);
+                    self.ask_login_statuses();
+                    self.ask_harness_errors();
                 }
                 cx.notify();
             }
@@ -3251,7 +3252,21 @@ impl AppState {
                 models,
                 last_model,
                 last_thinking,
+                error,
             } => {
+                // Why the harness could not be read is a fact of the harness, whoever asked.
+                let settings = &mut self.workbench.settings;
+                settings.harness_probing.remove(&agent_type);
+                match &error {
+                    Some(error) => {
+                        settings
+                            .harness_errors
+                            .insert(agent_type.clone(), error.clone());
+                    }
+                    None => {
+                        settings.harness_errors.remove(&agent_type);
+                    }
+                }
                 // The onboarding's Default agent step asks with no account; it takes its own.
                 self.workbench.agent_setup.apply_catalogue(
                     &agent_type,
@@ -3357,51 +3372,36 @@ impl AppState {
     ) -> Option<Message> {
         match message {
             Message::Accounts { accounts } => {
-                // Prune whatever `statuses` and `dialog` named that this answer no longer
-                // carries, so a renamed or deleted account cannot leak an entry forever.
-                self.workbench
-                    .settings
-                    .statuses
-                    .retain(|(agent_type, account), _| {
-                        accounts.iter().any(|info| {
-                            info.id == *account && info.logged_in.iter().any(|id| id == agent_type)
-                        })
-                    });
-                // The quota maps are keyed the same way and go stale the same way, so they are
-                // pruned against the same answer.
-                self.workbench
-                    .settings
-                    .quotas
-                    .retain(|(agent_type, account), _| {
-                        // The default identity (empty account) is no catalogue entry, and
-                        // survives every answer.
-                        account.is_empty()
-                            || accounts.iter().any(|info| {
-                                info.id == *account
-                                    && info.logged_in.iter().any(|id| id == agent_type)
-                            })
-                    });
-                self.workbench
-                    .settings
-                    .quota_errors
-                    .retain(|(agent_type, account), _| {
-                        // The default identity (empty account) is no catalogue entry, and
-                        // survives every answer.
-                        account.is_empty()
-                            || accounts.iter().any(|info| {
-                                info.id == *account
-                                    && info.logged_in.iter().any(|id| id == agent_type)
-                            })
-                    });
                 self.workbench.settings.accounts = accounts;
-                // The accounts page is what the answer was asked for: it arrives after the page
+                // What was known about an entry this answer no longer carries goes with it, so a
+                // renamed or deleted one cannot leak a reading forever. The default entries are in
+                // no catalogue, and `is_entry` keeps them. A status that disagrees with the list
+                // goes too: another window signed the entry in or out, and the status went there.
+                // So does the plan of an entry that is signed out.
+                let settings = &mut self.workbench.settings;
+                let mut statuses = std::mem::take(&mut settings.statuses);
+                let mut quotas = std::mem::take(&mut settings.quotas);
+                let mut quota_errors = std::mem::take(&mut settings.quota_errors);
+                statuses.retain(|(agent_type, account), status| {
+                    let out = *status == kubiq_proto::messages::LoginStatus::Missing;
+                    settings.is_entry(agent_type, account)
+                        && (account.is_empty() || settings.is_logged_in(agent_type, account) != out)
+                });
+                let has_plan = |agent_type: &str, account: &str| {
+                    account.is_empty() || settings.is_logged_in(agent_type, account)
+                };
+                quotas.retain(|(agent_type, account), _| has_plan(agent_type, account));
+                quota_errors.retain(|(agent_type, account), _| has_plan(agent_type, account));
+                settings.statuses = statuses;
+                settings.quotas = quotas;
+                settings.quota_errors = quota_errors;
+                // The Harnesses page is what the answer was asked for: it arrives after the page
                 // is already open, so this is where the readouts are filled rather than in the
-                // open handler, which had no list to walk yet. Cached answers only — a fresh
-                // read is what the refresh control is for.
-                if self.workbench.settings.open
-                    && self.workbench.settings.nav == SettingsSection(ext_ids::HARNESSES)
-                {
+                // open handler, which had no list to walk yet. Cached plans only — a fresh read is
+                // what the refresh control is for.
+                if self.on_harnesses_page() {
                     self.ask_quotas();
+                    self.ask_login_statuses();
                 }
                 cx.notify();
             }
@@ -3417,6 +3417,7 @@ impl AppState {
             } => {
                 let key = (harness, account);
                 self.workbench.settings.quota_asked.remove(&key);
+                self.workbench.settings.harness_refreshing.remove(&key);
                 match snapshot {
                     Some(snapshot) => {
                         self.workbench.settings.quotas.insert(key.clone(), snapshot);
@@ -3519,7 +3520,10 @@ impl AppState {
                 agent_type,
                 account,
             } => {
-                self.login_ended(true, format!("{account} is signed in to {agent_type}."), cx);
+                let title = self.workbench.harness_title(&agent_type, &account);
+                self.login_ended(true, format!("{title} is signed in."), cx);
+                // The status on screen is from before the sign-in, and so is the plan.
+                self.refresh_harness(agent_type, account, cx);
             }
             Message::HarnessLoginFailed {
                 agent_type,
@@ -3545,14 +3549,26 @@ impl AppState {
                 account,
                 status,
             } => {
-                self.workbench
-                    .settings
-                    .statuses
-                    .insert((agent_type, account), status);
+                let probeable = self
+                    .workbench
+                    .agent_type(&agent_type)
+                    .is_some_and(|info| info.quota.probeable());
+                let settings = &mut self.workbench.settings;
+                let key = (agent_type, account);
+                // A plan reading belongs to the login that was read.
+                if status == kubiq_proto::messages::LoginStatus::Missing {
+                    settings.quotas.remove(&key);
+                    settings.quota_errors.remove(&key);
+                }
+                // With a plan to read, the refresh ends on that slower answer.
+                if !probeable {
+                    settings.harness_refreshing.remove(&key);
+                }
+                settings.statuses.insert(key, status);
                 cx.notify();
             }
             Message::AccountError { error } => {
-                // Identities are shown on the harness and both definition pages.
+                // Harness entries are shown on the harness and both definition pages.
                 for section in [
                     SettingsSection(ext_ids::HARNESSES),
                     SettingsSection(ext_ids::AGENT_DEFINITIONS),
@@ -3567,6 +3583,8 @@ impl AppState {
                 // install with this, so neither may be left reading as in flight.
                 self.workbench.settings.acp_registry.checking = false;
                 self.workbench.settings.acp_registry.installing.clear();
+                self.workbench.settings.harness_refreshing.clear();
+                self.workbench.settings.harness_probing.clear();
                 cx.notify();
             }
 

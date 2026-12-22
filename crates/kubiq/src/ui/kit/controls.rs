@@ -431,8 +431,10 @@ pub enum RowAction {
     Copy,
     /// Open what the row names (a published URL).
     Open,
-    /// Sign in to what the row names (an MCP server that asks for it).
+    /// Sign in to what the row names (an MCP server that asks for it, a harness).
     SignIn,
+    /// End the row's sign-in. The row stays.
+    SignOut,
 }
 
 impl RowAction {
@@ -458,6 +460,7 @@ impl RowAction {
             RowAction::Copy => IconName::Copy.into(),
             RowAction::Open => IconName::ExternalLink.into(),
             RowAction::SignIn => IconName::CircleUser.into(),
+            RowAction::SignOut => super::KubiqIcon::ActionSignOut.into(),
         }
     }
 
@@ -484,6 +487,7 @@ impl RowAction {
             RowAction::Copy => "Copy",
             RowAction::Open => "Open",
             RowAction::SignIn => "Sign in",
+            RowAction::SignOut => "Sign out",
         }
     }
 }

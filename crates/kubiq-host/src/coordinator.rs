@@ -4,7 +4,7 @@
 //! [`kubiq_proto::bus`]. It renders nothing and has no opinion about layout or colour — everything here
 //! is a pane ID, a pseudo-terminal and a process.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -25,7 +25,7 @@ use kubiq_proto::ids::{
     SuggestId, ToolId,
 };
 use kubiq_proto::messages::{
-    AgentPicks, CatalogueModel, Message, Secret, TaskField, WorkspaceInfo,
+    AgentPicks, CatalogueModel, LoginStatus, Message, Secret, TaskField, WorkspaceInfo,
 };
 use kubiq_proto::notifications::{Family, NotificationRequest};
 use kubiq_proto::projects::{IndexLevel, ProjectHealth, Scope, TrustKind};
@@ -863,12 +863,70 @@ pub(crate) fn now_ms() -> i64 {
 fn probe_catalogue(
     agent_type: &str,
     account: &str,
+    commands: &BTreeMap<String, String>,
     cache: &FileHarnessCache,
 ) -> anyhow::Result<Vec<CachedModel>> {
     let harness = agent_manager::harness::resolve(agent_type)
         .ok_or_else(|| anyhow::anyhow!("unknown agent type '{agent_type}'"))?;
+    crate::agent::with_commands(commands, || {
+        let version = harness.version().ok();
+        probe_models(harness.as_ref(), account, version, cache)
+    })
+}
 
-    let version = harness.version().ok().filter(|v| !v.is_empty());
+/// The same probe, plus why the harness cannot be read, as one line for the user: the command
+/// that starts it does not run, or its model list failed. `commands` are the user's own, and the
+/// one for this harness is then the one that has to run.
+fn probe_harness(
+    agent_type: &str,
+    account: &str,
+    commands: &BTreeMap<String, String>,
+    cache: &FileHarnessCache,
+) -> (Vec<CachedModel>, Option<String>) {
+    let Some(harness) = agent_manager::harness::resolve(agent_type) else {
+        return (Vec::new(), Some(format!("Unknown harness: {agent_type}")));
+    };
+    let version = crate::agent::with_commands(commands, || harness.version());
+    let broken = match commands.get(agent_type) {
+        Some(command) => crate::agent::command_problem(command),
+        None => version.as_ref().err().map(|error| format!("{error:#}")),
+    };
+    // A harness that does not run is not asked for its models: that repeats the failure.
+    if let Some(broken) = &broken {
+        return (Vec::new(), Some(one_line(broken)));
+    }
+    let models = crate::agent::with_commands(commands, || {
+        probe_models(harness.as_ref(), account, version.ok(), cache)
+    });
+    match models {
+        Ok(models) => (models, None),
+        Err(error) => {
+            let error = format!("Model list not read: {error:#}");
+            (Vec::new(), Some(one_line(&error)))
+        }
+    }
+}
+
+/// `text` on one line and short enough for a settings row. A harness that fails can print a page.
+fn one_line(text: &str) -> String {
+    const MAX: usize = 300;
+    let mut line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((end, _)) = line.char_indices().nth(MAX) {
+        line.truncate(end);
+        line.push('\u{2026}');
+    }
+    line
+}
+
+/// [`probe_catalogue`] once the version is known.
+fn probe_models(
+    harness: &dyn agent_manager::harness::Harness,
+    account: &str,
+    version: Option<String>,
+    cache: &FileHarnessCache,
+) -> anyhow::Result<Vec<CachedModel>> {
+    let agent_type = &harness.id();
+    let version = version.filter(|v| !v.is_empty());
     if let Some(version) = &version
         && let Some(hit) = cache.get(agent_type, account, version)
     {
@@ -3189,22 +3247,46 @@ impl Coordinator {
                     },
                 );
             }
-            Message::DeleteHarnessLogin {
+            Message::SignOutHarness {
                 agent_type,
                 account,
-            } => match self.agents.delete_harness_login(&agent_type, &account) {
-                Ok(()) => self.send_accounts(client),
-                Err(error) => self.account_error(client, format!("{error:#}")),
-            },
-            Message::RenameAccount {
+            } => self.sign_out_harness(client, agent_type, account),
+            Message::RenameHarness {
+                agent_type,
                 account,
                 new_account,
-            } => {
-                self.rename_account(client, account, new_account);
-            }
-            Message::DeleteAccount { account } => {
-                self.delete_account(client, account);
-            }
+            } => match self
+                .agents
+                .rename_harness(&agent_type, &account, &new_account)
+            {
+                Ok(()) => {
+                    let projects: Vec<ProjectId> =
+                        self.projects.records().iter().map(|it| it.id).collect();
+                    for project in projects {
+                        self.agents.retarget_account(
+                            Some(project),
+                            &agent_type,
+                            &account,
+                            &new_account,
+                        );
+                    }
+                    self.forget_quota(&agent_type, &account);
+                    self.forget_quota(&agent_type, &new_account);
+                    self.broadcast_accounts();
+                    self.send_definitions(client);
+                }
+                Err(error) => self.account_error(client, format!("{error:#}")),
+            },
+            Message::DeleteHarness {
+                agent_type,
+                account,
+            } => match self.agents.delete_harness(&agent_type, &account) {
+                Ok(()) => {
+                    self.forget_quota(&agent_type, &account);
+                    self.broadcast_accounts();
+                }
+                Err(error) => self.account_error(client, format!("{error:#}")),
+            },
 
             // ── the feedback family ─────────────────────────────────
             // Every one of these is a command to the feedback worker: the keychain, the POST and
@@ -4918,9 +5000,13 @@ impl Coordinator {
                         // wrote the cache before it ever sent the `ConfigOptions` that made this
                         // pick possible.
                         let account_key = pending.account.clone().unwrap_or_default();
-                        let catalogue =
-                            probe_catalogue(&pending.agent_type, &account_key, &self.catalogue)
-                                .unwrap_or_default();
+                        let catalogue = probe_catalogue(
+                            &pending.agent_type,
+                            &account_key,
+                            self.agents.commands(),
+                            &self.catalogue,
+                        )
+                        .unwrap_or_default();
                         // The thinking picker the window is *already* showing, rebuilt from the
                         // same inputs that produced it: the previous pick, or — before any pick —
                         // the remembered-or-default resolution the discovery thread used.
@@ -6329,11 +6415,12 @@ impl Coordinator {
         // every other window while it runs. `Arc` clone: the thread cannot borrow `&self`.
         let discovery_mailbox = mailbox;
         let cache = self.catalogue.clone();
+        let commands = self.agents.commands().clone();
         thread::Builder::new()
             .name(format!("discover-models-{agent_id}"))
             .spawn(move || {
-                let models =
-                    probe_catalogue(&agent_type, &account_key, &cache).unwrap_or_else(|error| {
+                let models = probe_catalogue(&agent_type, &account_key, &commands, &cache)
+                    .unwrap_or_else(|error| {
                         // `error:#` is anyhow's full chain — the spawn's own `with_context` names
                         // the binary and asks "is it on PATH?" — plus the resolved `PATH` itself,
                         // so a discovery failure reads as a cause (this binary, this PATH) rather
@@ -9715,9 +9802,17 @@ impl Coordinator {
         self.quota.submit(crate::quota::Job {
             account,
             harness,
+            commands: self.agents.commands().clone(),
             reply_to: self.host.mailbox(To::Client(client)),
             voice: self.host.voice(),
         });
+    }
+
+    /// Drop what was read about a login that has changed: signed in, signed out, renamed or
+    /// deleted. The next ask reaches the provider, also within a minute of the last one.
+    fn forget_quota(&mut self, agent_type: &str, account: &str) {
+        self.quotas.forget(account, agent_type);
+        self.quota.forget(account, agent_type);
     }
 
     /// Try a typed command line on its own thread, so a hung or slow binary cannot stall the
@@ -9779,8 +9874,8 @@ impl Coordinator {
     /// Answer [`Message::ListHarnessCatalogue`] on a one-off thread — same shape as the
     /// discovery thread inside [`Self::start_conversation`], because the same probe backs both:
     /// probing shells out and the coordinator must keep answering every other window while it
-    /// runs. A probe failure sends an empty `models` list rather than nothing: an unanswerable
-    /// harness offers "whatever it defaults to" rather than leaving the asker waiting forever.
+    /// runs. A probe failure sends its `error` with an empty `models` list rather than nothing: an
+    /// unanswerable harness offers "whatever it defaults to" and says why.
     fn list_harness_catalogue_job(
         &self,
         client: ClientId,
@@ -9789,19 +9884,19 @@ impl Coordinator {
     ) {
         let mailbox = self.host.mailbox(To::Client(client));
         let cache = self.catalogue.clone();
+        let commands = self.agents.commands().clone();
         thread::Builder::new()
             .name(format!("harness-catalogue-{agent_type}"))
             .spawn(move || {
                 let account_key = account.clone().unwrap_or_default();
-                let models =
-                    probe_catalogue(&agent_type, &account_key, &cache).unwrap_or_else(|error| {
-                        tracing::warn!(
-                            harness = %agent_type,
-                            path = %std::env::var("PATH").unwrap_or_default(),
-                            "harness catalogue probe failed: {error:#}"
-                        );
-                        Vec::new()
-                    });
+                let (models, error) = probe_harness(&agent_type, &account_key, &commands, &cache);
+                if let Some(error) = &error {
+                    tracing::warn!(
+                        harness = %agent_type,
+                        path = %std::env::var("PATH").unwrap_or_default(),
+                        "harness probe failed: {error}"
+                    );
+                }
                 let (last_model, last_thinking) = cache.last_used(&agent_type).unwrap_or_default();
                 let models = models
                     .into_iter()
@@ -9828,6 +9923,7 @@ impl Coordinator {
                     models,
                     last_model,
                     last_thinking,
+                    error,
                 });
             })
             .ok();
@@ -11881,9 +11977,9 @@ impl Coordinator {
         });
     }
 
-    /// A sign-in pane has ended: say whether it signed the account's home in. Nothing is
-    /// captured or read back — the harness either finished its own login there, or it did not,
-    /// and how the process exited is the answer.
+    /// A sign-in pane has ended: say whether it signed the entry in. Nothing is captured. A clean
+    /// exit is a sign-in. So is a login that is there now and was not, or changed, while the pane
+    /// ran.
     ///
     /// A clean exit is also the one thing that makes an account (`D194`): the record is written
     /// if it is not there yet, so the name the dialog took becomes an identity definitions can
@@ -11895,9 +11991,17 @@ impl Coordinator {
         };
         let agent_type = pending.agent_type.clone();
         let account = pending.account.clone();
+        // A harness whose login is its ordinary screen (grok) never exits by itself: the user ends
+        // it. So a sign-in that did not exit cleanly still counts when the login changed under it.
+        let signed_in = pending.exit_code() == Some(0) || {
+            let after = self.agents.check_login(&agent_type, &account, now_ms());
+            after != *pending.before()
+                && matches!(after, LoginStatus::Valid { .. } | LoginStatus::Unknown)
+        };
         match pending.exit_code() {
-            Some(0) => {
+            _ if signed_in => {
                 tracing::info!(harness = %agent_type, account = %account, "home signed in");
+                self.forget_quota(&agent_type, &account);
                 if let Err(error) = self.agents.record_sign_in(&agent_type, &account) {
                     // The login is in the home either way; only Kubiq's note of it is missing, and
                     // saying so is more use than turning a finished sign-in into a failure.
@@ -11959,12 +12063,15 @@ impl Coordinator {
             .insert((agent_type.clone(), account.clone()), client);
         let asker = self.host.mailbox(To::Client(client));
         let voice = self.host.voice();
+        let commands = self.agents.commands().clone();
         let started = thread::Builder::new()
             .name("kubiq-device-login".to_string())
             .spawn(move || {
                 let outcome = agent_manager::harness::resolve(&agent_type)
                     .ok_or_else(|| anyhow::anyhow!("unknown agent type '{agent_type}'"))
-                    .and_then(|harness| harness.begin_device_login(&home))
+                    .and_then(|harness| {
+                        crate::agent::with_commands(&commands, || harness.begin_device_login(&home))
+                    })
                     .and_then(|login| {
                         asker.send(Message::HarnessDeviceCode {
                             agent_type: agent_type.clone(),
@@ -12003,6 +12110,7 @@ impl Coordinator {
         match error {
             None => {
                 tracing::info!(harness = %agent_type, account = %account, "home signed in by code");
+                self.forget_quota(&agent_type, &account);
                 if let Err(error) = self.agents.record_sign_in(&agent_type, &account) {
                     tracing::warn!(
                         harness = %agent_type,
@@ -12040,17 +12148,61 @@ impl Coordinator {
             .send(To::Client(client), Message::AccountError { error });
     }
 
-    fn rename_account(&mut self, client: ClientId, account: String, new_account: String) {
-        match self.agents.rename_account(&account, &new_account) {
-            Ok(()) => self.send_accounts(client),
-            Err(error) => self.account_error(client, format!("{error:#}")),
+    /// Sign one harness entry out. A named one is a change on disk. The default one runs the
+    /// harness's own command, which can ask the network, so it has a thread of its own. The
+    /// default entry is in no account list, so every window hears that it is signed out.
+    fn sign_out_harness(&mut self, client: ClientId, agent_type: String, account: String) {
+        self.forget_quota(&agent_type, &account);
+        if !account.is_empty() {
+            match self.agents.sign_out(&agent_type, &account) {
+                Ok(()) => {
+                    self.broadcast_accounts();
+                    self.host.send(
+                        To::Client(client),
+                        Message::HarnessLoginStatus {
+                            agent_type,
+                            account,
+                            status: LoginStatus::Missing,
+                        },
+                    );
+                }
+                // The login can be gone although its folder could not be emptied.
+                Err(error) => {
+                    self.broadcast_accounts();
+                    self.account_error(client, format!("{error:#}"));
+                }
+            }
+            return;
         }
-    }
-
-    fn delete_account(&mut self, client: ClientId, account: String) {
-        match self.agents.delete_account(&account) {
-            Ok(()) => self.send_accounts(client),
-            Err(error) => self.account_error(client, format!("{error:#}")),
+        let launch = match self.agents.native_logout(&agent_type) {
+            Ok(launch) => launch,
+            Err(error) => return self.account_error(client, format!("{error:#}")),
+        };
+        let mailbox = self.host.mailbox(To::Client(client));
+        let everyone = self.host.mailbox(To::Everyone);
+        let started = thread::Builder::new()
+            .name("kubiq-native-logout".to_string())
+            .spawn(move || {
+                // A command that worked is the answer. The files cannot say it: the config folder
+                // stays, and then no login in it reads as `Unread`.
+                let (to, status) = match crate::agent::run_to_end(&launch) {
+                    Ok(()) => (everyone, LoginStatus::Missing),
+                    Err(error) => {
+                        mailbox.send(Message::AccountError {
+                            error: format!("Sign-out of {agent_type} failed: {error:#}"),
+                        });
+                        let status = crate::agent::native_status(&agent_type, now_ms());
+                        (mailbox, status)
+                    }
+                };
+                to.send(Message::HarnessLoginStatus {
+                    agent_type,
+                    account,
+                    status,
+                });
+            });
+        if let Err(error) = started {
+            tracing::warn!("no sign-out thread: {error}");
         }
     }
 
@@ -12183,6 +12335,31 @@ mod tests {
             "claude 2"
         );
         assert_eq!(unique_name("claude", &["codex".to_string()]), "claude");
+    }
+
+    /// The user's own command is what the version and the model list come from.
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_runs_the_users_own_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("fake");
+        std::fs::write(
+            &script,
+            "case \"$1\" in\n--version) echo 9.9 ;;\nmodels) echo from/fake ;;\nesac\n",
+        )
+        .unwrap();
+        let cache = FileHarnessCache::new(dir.path().join("cache"));
+        let commands = |line: String| BTreeMap::from([("opencode".to_string(), line)]);
+
+        let works = commands(format!("sh {}", script.display()));
+        let (models, error) = probe_harness("opencode", "", &works, &cache);
+        assert_eq!(error, None);
+        assert_eq!(models[0].id, "from/fake");
+
+        let broken = commands(dir.path().join("none").display().to_string());
+        let (models, error) = probe_harness("opencode", "", &broken, &cache);
+        assert!(models.is_empty());
+        assert!(error.unwrap().contains("not found"));
     }
 
     fn model_with_levels(id: &str, default: bool) -> CachedModel {
@@ -14261,10 +14438,40 @@ mod tests {
         assert!(coordinator.device_logins.is_empty());
     }
 
-    /// Signing one harness out shortens the account's `logged_in` and leaves the identity: the
-    /// answer is the refreshed list, which is what the settings screen redraws from.
+    /// A harness whose login is its ordinary screen never exits by itself: the user closes its pane.
+    /// The login that appeared while the pane ran is what says the sign-in worked.
     #[test]
-    fn deleting_a_harness_login_shortens_logged_in_and_keeps_the_account() {
+    fn a_sign_in_closed_by_hand_counts_when_the_login_is_there() {
+        let (mut coordinator, client) = test_coordinator();
+        let harness = agent_manager::harness::resolve("grok").expect("grok");
+        let pane_id = PaneId::generate();
+        coordinator
+            .logins
+            .insert(pane_id, PendingLogin::for_home_test("grok", "work", None));
+        let home = coordinator
+            .agents
+            .home_store()
+            .home("work", &harness.id())
+            .unwrap();
+        let login = home.join(harness.login_files().first().expect("a login file"));
+        std::fs::create_dir_all(login.parent().unwrap()).unwrap();
+        std::fs::write(&login, b"{}").unwrap();
+
+        coordinator.login_gone(client.id(), pane_id);
+
+        assert!(matches!(
+            &drain_all(&client)[..],
+            [
+                Message::HarnessHomeSignedIn { .. },
+                Message::Accounts { .. }
+            ]
+        ));
+    }
+
+    /// Signing an entry out shortens the account's `logged_in` and keeps the entry: the answer is
+    /// the refreshed list, which is what the settings screen redraws from, and its new status.
+    #[test]
+    fn signing_an_entry_out_keeps_it_listed() {
         let (mut coordinator, client) = test_coordinator();
         let harness = agent_manager::harness::resolve("claude-code").expect("claude-code");
         coordinator.agents.record_account("work").unwrap();
@@ -14283,22 +14490,26 @@ mod tests {
 
         coordinator.dispatch(
             client.id(),
-            Message::DeleteHarnessLogin {
+            Message::SignOutHarness {
                 agent_type: "claude-code".to_string(),
                 account: "work".to_string(),
             },
         );
 
         let messages = drain_all(&client);
-        match messages.last() {
-            Some(Message::Accounts { accounts }) => {
+        match &messages[..] {
+            [
+                Message::Accounts { accounts },
+                Message::HarnessLoginStatus { .. },
+            ] => {
                 assert_eq!(accounts.len(), 1, "the account survives");
                 assert_eq!(accounts[0].id, "work");
                 assert!(accounts[0].logged_in.is_empty(), "its login is gone");
+                assert_eq!(accounts[0].harnesses, ["claude-code"], "the entry stays");
             }
             other => panic!("expected the refreshed accounts, got {other:?}"),
         }
-        assert!(!home.exists());
+        assert!(!login.exists());
     }
 
     // ── the registered dialogs (`D175`) ─────────────────────────────

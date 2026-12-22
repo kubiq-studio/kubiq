@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuotaSource {
-    /// The provider publishes no limit anybody can read. Not a Kubiq gap: Copilot, opencode and
+    /// The provider publishes no limit anybody can read. Not a Kubiq gap: opencode and
     /// Gemini state a plan ceiling as prose and nothing queryable behind it.
     #[default]
     None,

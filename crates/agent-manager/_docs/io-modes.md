@@ -300,7 +300,7 @@ spawned:
 
 | `QuotaSource` | Means | Who |
 |---|---|---|
-| `None` | The provider publishes no queryable limit | Copilot, opencode, Grok, Codex |
+| `None` | The provider publishes no queryable limit | opencode, Grok |
 | `Push` | It arrives unasked while a turn runs; there is no way to ask | — |
 | `Probe` | A stored credential and one request; no process | Claude Code |
 | `Bridge` | Askable, but only down a bridge already running | — |

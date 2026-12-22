@@ -369,6 +369,9 @@ categories:
     action-delete:
       goal: remove the row — a bin, for delete, remove, forget and disconnect alike
       keywords: [delete, remove, trash, bin, forget, disconnect, discard]
+    action-sign-out:
+      goal: end the row's sign-in and keep the row — an arrow that leaves a door
+      keywords: [sign out, log out, logout, leave, exit]
     action-share:
       goal: this row is sent out to other people — three nodes joined, one source and two receivers
       keywords: [share, send, wormhole, publish, nodes, link]

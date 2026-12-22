@@ -23,12 +23,6 @@ pub struct AgentSetup {
 }
 
 impl AgentSetup {
-    /// The harnesses the step offers: installed (or given a command) and able to hold a
-    /// conversation, since the seeded definitions start conversations.
-    pub fn installed(types: &[AgentTypeInfo]) -> impl Iterator<Item = &AgentTypeInfo> {
-        types.iter().filter(|it| it.available && it.chat)
-    }
-
     /// Pick `harness`. `true` when it changed — its models are then unknown and the caller asks.
     pub fn pick_harness(&mut self, harness: &str) -> bool {
         if self.harness.as_deref() == Some(harness) {
@@ -41,17 +35,17 @@ impl AgentSetup {
         true
     }
 
-    /// Pick the first installed harness when none is picked yet, or the picked one is gone.
-    /// `true` when that changed the pick.
-    pub fn preselect(&mut self, types: &[AgentTypeInfo]) -> bool {
+    /// Pick the first of `offered` ([`crate::state::WorkbenchState::startable_defaults`]) when none
+    /// is picked yet, or the picked one is gone. `true` when that changed the pick.
+    pub fn preselect(&mut self, offered: &[&AgentTypeInfo]) -> bool {
         let still = self
             .harness
             .as_deref()
-            .is_some_and(|id| Self::installed(types).any(|it| it.id == id));
+            .is_some_and(|id| offered.iter().any(|it| it.id == id));
         if still {
             return false;
         }
-        match Self::installed(types).next() {
+        match offered.first() {
             Some(first) => {
                 let id = first.id.clone();
                 self.pick_harness(&id)

@@ -23,7 +23,7 @@ What belongs to one project, such as its name, colour and task board, is in
 |---|---|
 | **Appearance**, **Size** | Theme, accent, text brightness, window and text size; see [Appearance and size](settings-appearance) |
 | **File explorer**, **Editor**, **Search** | How files open, how tabs close, what searches skip; see [File explorer, editor and search](settings-files-and-search) |
-| **Harnesses**, **Isolation** | The harnesses on this machine, the identities they sign in as, and confining agents; see [Harnesses and isolation](settings-harnesses) |
+| **Harnesses**, **Isolation** | The harnesses you use, the accounts they sign in as, and confining agents; see [Harnesses and isolation](settings-harnesses) |
 | **Agent definitions** | Saved setups an agent starts from; see [Agent definitions](agents-definitions) |
 | **Skills**, **MCP servers** | The skills and tool servers an agent definition or a start can give an agent; see [Skills](settings-skills) and [MCP servers](settings-mcp-servers) |
 | **Assistance** | The model that names conversations and drafts short text; see [Assistance](settings-assist) |

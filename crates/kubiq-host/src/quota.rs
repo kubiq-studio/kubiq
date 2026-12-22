@@ -17,14 +17,16 @@
 //! rate-limited, and a window arriving at the accounts page asks about every login at once — so
 //! the worker holds each job back until [`SPACING`] has passed since the last probe, and holds the
 //! first one back by [`GRACE`] so a start that opens on a cold cache does not begin with a burst,
-//! and drops an ask about a login already probed within [`REPEAT`].
+//! and drops an ask about a login that already answered within [`REPEAT`]. A probe that failed
+//! does not count, so a login that was repaired is read at once.
 //! Delaying costs nothing a caller can see: a reading is filed when it lands, and every surface
 //! that draws one already redraws on `QuotaChanged`.
 //!
 //! Nothing here is credential material. A snapshot is percentages, a plan name and a timestamp.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -62,6 +64,12 @@ impl Quotas {
     /// What this account last read under this harness, if anything has been read at all.
     pub fn get(&self, account: &str, harness: &str) -> Option<&QuotaSnapshot> {
         self.held.get(&(account.to_string(), harness.to_string()))
+    }
+
+    /// Drop the reading of a login that has changed.
+    pub fn forget(&mut self, account: &str, harness: &str) {
+        self.held
+            .remove(&(account.to_string(), harness.to_string()));
     }
 
     /// File a snapshot, and say whether it told the host anything new.
@@ -102,11 +110,29 @@ pub struct Job {
     pub account: String,
     /// The agent type that answers. One account can serve several.
     pub harness: String,
+    /// The user's own command per agent type, which the probe then runs.
+    pub commands: BTreeMap<String, String>,
     /// The window that asked. It gets [`Message::QuotaRead`] whether the ask worked or not.
     pub reply_to: Mailbox,
     /// The way back into the host's own inbox, so a reading that worked reaches the cache every
     /// window reads from rather than only the window that asked.
     pub voice: Voice,
+}
+
+/// When each login last answered a probe. Shared with the coordinator, which forgets a login that
+/// has changed.
+#[derive(Clone, Default)]
+struct Answered(Arc<Mutex<HashMap<(String, String), Instant>>>);
+
+impl Answered {
+    fn held(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), Instant>> {
+        self.0.lock().unwrap_or_else(|held| held.into_inner())
+    }
+
+    /// Whether this login answered within [`REPEAT`].
+    fn recently(&self, key: &(String, String)) -> bool {
+        self.held().get(key).is_some_and(|at| at.elapsed() < REPEAT)
+    }
 }
 
 /// The thread that asks a provider what is left.
@@ -124,6 +150,7 @@ pub struct Job {
 /// so nothing that submits a job ever blocks on it.
 pub struct Quota {
     jobs: flume::Sender<Job>,
+    answered: Answered,
 }
 
 impl Quota {
@@ -135,18 +162,19 @@ impl Quota {
     /// what keeps a login captured elsewhere visible without a restart.
     pub fn start(root: PathBuf) -> Self {
         let (jobs, queue) = flume::unbounded::<Job>();
+        let answered = Answered::default();
+        let probed = answered.clone();
         thread::Builder::new()
             .name("kubiq-quota".to_string())
             .spawn(move || {
                 let mut due = Instant::now() + GRACE;
-                let mut probed: HashMap<(String, String), Instant> = HashMap::new();
                 while let Ok(job) = queue.recv() {
                     // Two windows on the accounts page, or one arriving twice, ask about the same
                     // login before either answer has landed — and a cache miss is what put both
                     // asks here. The second is dropped rather than probed: the first files
                     // `QuotaChanged`, which every window draws, so nothing is left unanswered.
                     let key = (job.account.clone(), job.harness.clone());
-                    if probed.get(&key).is_some_and(|at| at.elapsed() < REPEAT) {
+                    if probed.recently(&key) {
                         job.reply_to.send(Message::QuotaRead {
                             account: job.account,
                             harness: job.harness,
@@ -160,14 +188,23 @@ impl Quota {
                     if let Some(wait) = due.checked_duration_since(Instant::now()) {
                         thread::sleep(wait);
                     }
-                    answer(&root, job);
+                    let worked = answer(&root, job);
                     let now = Instant::now();
                     due = now + SPACING;
-                    probed.insert(key, now);
+                    if worked {
+                        probed.held().insert(key, now);
+                    }
                 }
             })
             .expect("the quota thread");
-        Self { jobs }
+        Self { jobs, answered }
+    }
+
+    /// Forget when this login last answered, so that the next ask about it is probed.
+    pub fn forget(&self, account: &str, harness: &str) {
+        self.answered
+            .held()
+            .remove(&(account.to_string(), harness.to_string()));
     }
 
     /// Queue an ask. Never blocks — the queue is unbounded, on the bus's own rule.
@@ -178,9 +215,12 @@ impl Quota {
     }
 }
 
-/// Ask once, tell the window that asked, and file what came back.
-fn answer(root: &std::path::Path, job: Job) {
-    let (snapshot, error) = match crate::agent::quota_of(root, &job.account, &job.harness) {
+/// Ask once, tell the window that asked, and file what came back. Answers whether it worked.
+fn answer(root: &std::path::Path, job: Job) -> bool {
+    let asked = crate::agent::with_commands(&job.commands, || {
+        crate::agent::quota_of(root, &job.account, &job.harness)
+    });
+    let (snapshot, error) = match asked {
         Ok(snapshot) => (Some(snapshot), None),
         // The sentence the user reads. `anyhow`'s chain names what was being done and what
         // failed; nothing token-shaped ever reaches it.
@@ -197,6 +237,7 @@ fn answer(root: &std::path::Path, job: Job) {
         });
     }
 
+    let worked = snapshot.is_some();
     // A window that has gone is not an error: nothing is left to draw the answer.
     job.reply_to.send(Message::QuotaRead {
         account: job.account,
@@ -204,6 +245,7 @@ fn answer(root: &std::path::Path, job: Job) {
         snapshot,
         error,
     });
+    worked
 }
 
 #[cfg(test)]
@@ -252,6 +294,21 @@ mod tests {
             "the newer reading is still what is held"
         );
         assert!(quotas.put(snapshot(9, 300)), "a moved gauge is a change");
+    }
+
+    #[test]
+    fn a_login_that_changed_is_read_again() {
+        let mut quotas = Quotas::new();
+        quotas.put(snapshot(7, 100));
+        quotas.forget("work", "claude-code");
+        assert!(quotas.get("work", "claude-code").is_none());
+
+        let quota = Quota::start(PathBuf::new());
+        let key = ("work".to_string(), "claude-code".to_string());
+        quota.answered.held().insert(key.clone(), Instant::now());
+        assert!(quota.answered.recently(&key));
+        quota.forget("work", "claude-code");
+        assert!(!quota.answered.recently(&key));
     }
 
     #[test]

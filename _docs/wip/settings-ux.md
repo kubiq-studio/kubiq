@@ -5,8 +5,8 @@ kind: wip
 status: current
 summary: The plan that brings the application and project settings dialogs to one shell, two save models, one record pattern and one feedback model — the audit matrix, the defects to fix first, the kit primitives, the section-by-section migration, the message rewrites and the guardrails that keep it that way. Layout and controls change. What is stored and what is sent on the bus does not.
 read_when: you are restructuring a settings section, adding a kit primitive for settings, rewriting a settings message, or reviewing a settings screen with ux-shots
-updated: 2026-12-12
-verified: 2026-12-15
+updated: 2026-12-22
+verified: 2026-12-22
 code_anchors: [crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/src/ui/tools.rs, crates/kubiq/src/ui/policy.rs, crates/kubiq/src/ui/tasksrc.rs, crates/kubiq/src/app/projects.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly
@@ -423,7 +423,7 @@ The tour photographs the first scroll of each section only. New steps open a dri
 `settings-tools-edit`, `project-tools-edit`, `settings-agent-definitions-edit`,
 `settings-mcp-servers-edit`, `settings-skills-add`, `settings-policies-edit`,
 `settings-policies-import`, `settings-connectors-certificates`, `settings-connectors-apps`,
-`settings-harnesses-registry`, `settings-harnesses-identities`, `settings-assist-provider`,
+`settings-harnesses-registry`, `settings-harnesses-add`, `settings-harnesses-edit`, `settings-assist-provider`,
 `settings-remote-ssh-edit`, `settings-nav-bottom` (nav scrolled to the end),
 `settings-delete-confirm` (an `inline_confirm` open), `project-general-dirty` (changed name, discard
 prompt on close), `project-kb-edit`, `project-db-edit`, `project-task-sync-bound`,

@@ -87,7 +87,7 @@ did one of these.
 If the last block of the transcript is a user prompt with no answer after it, the turn failed, and
 Retry sends that prompt again. Otherwise the error came from another request, and Retry clears it.
 
-**Quota rings show what each login has left.** The store holds one quota reading for each harness and identity pair, shared by every agent that runs as that identity. Four agents on one login are one entry and one `QueryQuota`. An agent row draws a small `kit::quota_ring` beside its harness icon. The right column starts with a *Limits* block of one ring and label ("harness / identity", "Default" for the default identity) for each pair that has a reading and whose harness reports a quota. It is absent when no pair has one. The poll asks the host once for each pair that has no reading, no error and no question in flight, and only for harnesses that can be probed. `ConversationStarted` asks the same way for named identities.
+**Quota rings show what each login has left.** The store holds one quota reading for each harness and identity pair, shared by every agent that runs as that identity. Four agents on one login are one entry and one `QueryQuota`. An agent row draws a small `kit::quota_ring` beside its harness icon. The right column starts with a *Limits* block: one ring, the entry's name as Settings writes it, and the readings of the two windows the ring draws, the outer one first. `AppState::control_logins` is the list: each harness entry on offer (installed, not hidden, signed in where it is a named one), then any other login a listed agent runs on. An entry whose harness reports no quota or that has no reading has no line, and the block is absent when no line is left. The poll asks the host for each of these logins that has no reading and no question in flight, and only for harnesses that can be probed. The first ask takes the host's cached reading. A reading or an error that is ten minutes old asks the provider again (`StatsState::quota_due`), so the ring of an idle login moves too. `ConversationStarted` asks the same way for named identities.
 
 **The right column shows the projects and the activity.** A project block has the colour dot, the
 name, "x need you" or "n agents", the branch, the changed-file count or "clean", and links to the
@@ -110,8 +110,8 @@ agents run, because each poll returns the current hour.
 **Spend is what this screen reports; what is left is not on it.** The meter answers "what did the
 agents cost", which is a question about the past and the reason it is a database (`D78`). "How much
 of the plan is left before I start a long run" is the other direction, an **account** fact rather
-than a host one, and it is drawn where an account is — the Identities section of Settings →
-Harnesses, under the harness whose plan it is, and the
+than a host one, and it is drawn where an account is — the list of Settings →
+Harnesses, under the entry whose plan it is, and the
 ring in a conversation's own footer (`D110`). The two rules below govern it just as they govern this
 screen, because they are rules about reporting figures and not about this page.
 

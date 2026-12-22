@@ -191,26 +191,23 @@ impl RemoteTab {
     }
 }
 
-/// The Harnesses section's three tabs, in strip order.
+/// The Harnesses section's two tabs, in strip order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum HarnessTab {
-    /// The harnesses this machine has, with their commands and plans.
+    /// The harness entries, default and named: one list.
     #[default]
-    Installed,
+    Configured,
     /// The ACP agent registry.
     Registry,
-    /// The identities the harnesses sign in as.
-    Identities,
 }
 
 impl HarnessTab {
-    pub const ALL: &'static [Self] = &[Self::Installed, Self::Registry, Self::Identities];
+    pub const ALL: &'static [Self] = &[Self::Configured, Self::Registry];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Installed => "Installed",
+            Self::Configured => "Configured",
             Self::Registry => "Registry",
-            Self::Identities => "Identities",
         }
     }
 }
@@ -523,6 +520,11 @@ pub struct UiSettings {
     /// naming a harness this build no longer lists simply matches nothing.
     #[serde(default)]
     pub acp_enabled: BTreeSet<String>,
+    /// The harness entries no agent dialog offers, as `(harness id, entry name)`. An empty name is
+    /// the default entry. Every surface that offers a harness reads it through one filter,
+    /// [`crate::state::WorkbenchState::offered_entries`].
+    #[serde(default)]
+    pub hidden_harnesses: BTreeSet<(String, String)>,
     /// The theme each web editor wears, pinned per kind; `Auto` follows the window.
     #[serde(default)]
     pub excalidraw_theme: crate::state::web_panel::WebTheme,
@@ -596,6 +598,7 @@ impl Default for UiSettings {
             md_line_spacing_default: 1.0,
             md_paragraph_spacing_default: 1.0,
             acp_enabled: BTreeSet::new(),
+            hidden_harnesses: BTreeSet::new(),
             excalidraw_theme: Default::default(),
             drawio_theme: Default::default(),
             archify: Default::default(),
@@ -611,8 +614,8 @@ impl Default for UiSettings {
 /// leave any of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoginStep {
-    /// Pick a harness and name the identity — and, folded into the same step, the command Kubiq
-    /// starts that harness with. Nothing has been started, so leaving costs nothing.
+    /// The form of one harness entry ([`HarnessForm`]): which harness, its name, and the command
+    /// that starts it. Nothing has been started, so leaving costs nothing.
     Choosing {
         /// The harness id picked, or none while the user has not chosen.
         agent_type: Option<String>,
@@ -657,28 +660,30 @@ pub struct AcpRegistryView {
     pub show_more: bool,
 }
 
-/// The login modal: which account is signing which harness's home in (`D194`), and how far it
-/// has got — or, with [`Self::command_only`] set, the harness command editor, which shares the
-/// `Choosing` step because it asks the same first question.
+/// What the harness entry form is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HarnessForm {
+    /// Add an entry. `named` says which kind: one with a name and a configuration of its own, or
+    /// the harness's one default entry.
+    Add { named: bool },
+    /// Edit the entry [`LoginState::account`] names. The harness is fixed.
+    Edit,
+}
+
+/// The harness entry page: the form that adds or edits one entry, and the sign-in it starts, with
+/// how far that has got.
 #[derive(Clone, Debug)]
 pub struct LoginState {
-    /// The identity being signed in — the account whose config home the harness logs into.
-    /// Typed by the user before the flow starts, and kept afterwards so the outcome can name
-    /// it. Empty on the command editor, which signs nobody in.
+    /// The entry's name. Empty is the harness's default entry (`D300`). On an added entry it is
+    /// read from the field when the sign-in starts, and kept so the outcome can name it.
     pub account: String,
     pub step: LoginStep,
     /// URLs the running login's own output has printed, oldest first and capped at
     /// [`MAX_LOGIN_LINKS`]. Offered as buttons below the terminal, because a terminal is a
     /// poor place to click text — the bytes themselves are untouched.
     pub links: Vec<String>,
-    /// The modal was raised to edit a harness's command, not to sign anyone in: the `Choosing`
-    /// step draws without the name field and its footer saves instead of starting a login.
-    /// A flag rather than a second modal, because the question above it — which harness — and
-    /// the field below it are the same ones either way.
-    pub command_only: bool,
-    /// Whether the custom-command field is showing. Opened by the button, and opened on its own
-    /// when the picked harness already has an override to show.
-    pub command_open: bool,
+    /// What the form on the first step is for.
+    pub form: HarnessForm,
     /// What `CheckAgentCommand` last answered: whether it ran, and the line to print under the
     /// field. Cleared whenever the harness changes, because the answer was about the old one.
     pub command_check: Option<(bool, String)>,
@@ -1138,6 +1143,11 @@ pub struct SettingsState {
     /// Its own map rather than a field on the snapshot, so a failed refresh leaves the last good
     /// reading on screen beside the sentence saying the refresh failed.
     pub quota_errors: HashMap<(String, String), String>,
+    /// Why the host could not read a harness, keyed by harness id: its command does not run, or its
+    /// model list failed. A fact of the harness, so its entries share one.
+    pub harness_errors: HashMap<String, String>,
+    /// The harnesses the host is reading for [`Self::harness_errors`], so none is asked twice.
+    pub harness_probing: HashSet<String>,
     /// What each ACP harness said it can do, keyed by harness id alone: an agent states this once,
     /// in its `initialize` answer, and every conversation behind the same harness hears the same
     /// thing — so unlike [`Self::quotas`] it is not a fact about a login.
@@ -1169,10 +1179,8 @@ pub struct SettingsState {
     pub harness_tab: HarnessTab,
     /// Which tab the Connectors section shows.
     pub connector_tab: ConnectorTab,
-    /// The identity whose drill-in page is open on the Harnesses section, by its current id.
-    pub identity: Option<String>,
-    /// The harness whose capabilities drill-in page is open on the Harnesses section.
-    pub harness_capabilities: Option<String>,
+    /// The `(harness, entry)` pairs a Refresh was pressed for and has not answered yet.
+    pub harness_refreshing: HashSet<(String, String)>,
     /// Whether the Assistance section's Suggestions picker has its list down.
     pub assist_picker_open: bool,
     /// The last result of one field's blur commit or add, keyed by the field: "Saved", or why the
@@ -1259,8 +1267,26 @@ impl Default for DefinitionScope {
 }
 
 impl SettingsState {
-    /// The accounts that can run `agent_type`, for a picker that must not offer an identity
-    /// which would start the harness logged out.
+    /// Whether `account` names an entry of `agent_type` the host reported, signed in or not. The
+    /// default entry (an empty name) always is one.
+    pub fn is_entry(&self, agent_type: &str, account: &str) -> bool {
+        account.is_empty()
+            || self.accounts.iter().any(|info| {
+                info.id == account
+                    && (info.harnesses.iter().any(|id| id == agent_type)
+                        || info.logged_in.iter().any(|id| id == agent_type))
+            })
+    }
+
+    /// Whether the host lists the named entry `(agent_type, account)` as signed in.
+    pub fn is_logged_in(&self, agent_type: &str, account: &str) -> bool {
+        self.accounts
+            .iter()
+            .any(|info| info.id == account && info.logged_in.iter().any(|id| id == agent_type))
+    }
+
+    /// The accounts that can run `agent_type`, for a picker that must not offer an entry which
+    /// would start the harness logged out.
     pub fn accounts_for(&self, agent_type: &str) -> Vec<&AccountInfo> {
         self.accounts
             .iter()
@@ -1516,7 +1542,7 @@ pub fn magnitude(diff_ms: i64) -> String {
     }
 }
 
-/// How a [`LoginStatus`] reads in the accounts section, at `now_ms`: a status line, so a
+/// How a [`LoginStatus`] reads on a harness entry's page, at `now_ms`: a status line, so a
 /// sentence with a capital and a full stop.
 pub fn describe_status(status: &LoginStatus, now_ms: i64) -> String {
     match status {
@@ -1530,7 +1556,10 @@ pub fn describe_status(status: &LoginStatus, now_ms: i64) -> String {
             format!("Expired {} ago.", magnitude(now_ms - expires_at_ms))
         }
         LoginStatus::Unknown => "Signed in \u{b7} no expiry recorded.".to_string(),
-        LoginStatus::Missing => "No credential stored.".to_string(),
+        LoginStatus::Missing => "Not signed in.".to_string(),
+        LoginStatus::Unread => {
+            "No sign-in found in its files. It may be in the system keychain.".to_string()
+        }
     }
 }
 
@@ -1950,9 +1979,10 @@ mod tests {
             describe_status(&LoginStatus::Unknown, 0),
             "Signed in \u{b7} no expiry recorded."
         );
+        assert_eq!(describe_status(&LoginStatus::Missing, 0), "Not signed in.");
         assert_eq!(
-            describe_status(&LoginStatus::Missing, 0),
-            "No credential stored."
+            describe_status(&LoginStatus::Unread, 0),
+            "No sign-in found in its files. It may be in the system keychain."
         );
     }
 

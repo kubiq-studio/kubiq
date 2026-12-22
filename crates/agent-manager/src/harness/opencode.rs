@@ -76,7 +76,7 @@ impl Harness for Opencode {
     /// `opencode models`, one `provider/model-id` per line. We shell out to it
     /// (it uses the ambient login/config) and take each non-empty line as an id.
     fn discover_models(&self) -> Result<Vec<super::ModelInfo>> {
-        let mut cmd = std::process::Command::new("opencode");
+        let mut cmd = super::shared::probe_command("opencode");
         cmd.arg("models");
         cmd.current_dir(super::shared::probe_cwd());
         #[cfg(windows)]
@@ -111,7 +111,7 @@ impl Harness for Opencode {
     fn discover_thinking(
         &self,
     ) -> Result<std::collections::BTreeMap<String, super::ModelThinking>> {
-        let mut cmd = std::process::Command::new("opencode");
+        let mut cmd = super::shared::probe_command("opencode");
         cmd.args(["models", "--verbose"]);
         cmd.current_dir(super::shared::probe_cwd());
         // Both `opencode` probes above are headless: nothing reads a window, and the app has
@@ -206,11 +206,11 @@ impl Harness for Opencode {
 
     /// `opencode auth login` with `XDG_DATA_HOME=<home>`, and the real `HOME` left alone: the
     /// login lands in `<home>/opencode/auth.json`, where every run of the profile reads it.
-    fn login_home(&self, home: &Path) -> Result<Launch> {
+    fn login_home(&self, home: Option<&Path>) -> Result<Launch> {
         Ok(Launch {
             program: "opencode".to_string(),
             args: vec!["auth".to_string(), "login".to_string()],
-            env: vec![("XDG_DATA_HOME".to_string(), home.display().to_string())],
+            env: super::home_env("XDG_DATA_HOME", home),
             env_remove: Vec::new(),
             env_clear: false,
         })
@@ -1039,7 +1039,7 @@ mod tests {
     #[test]
     fn login_home_logs_in_through_the_data_home_and_leaves_home_alone() {
         let home = tempfile::TempDir::new().unwrap();
-        let launch = Opencode::new().login_home(home.path()).unwrap();
+        let launch = Opencode::new().login_home(Some(home.path())).unwrap();
 
         assert_eq!(launch.program, "opencode");
         assert_eq!(launch.args, vec!["auth", "login"]);

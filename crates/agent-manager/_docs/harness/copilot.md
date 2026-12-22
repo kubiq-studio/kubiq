@@ -1321,6 +1321,21 @@ A coordinator materialises skills into `<workdir>/.github/skills/<name>/SKILL.md
     VS Code / Copilot CLI). A renderer should query the target at
     render time and emit accordingly.
 
+## Account quota
+
+`QuotaSource::Probe`. The library starts `copilot --headless --no-auto-update --stdio` (with the
+account's `COPILOT_HOME`), sends one JSON-RPC request, `account.getQuota`, and kills the process.
+Each message has a `Content-Length` header. The server ignores a bare JSON line. No handshake is
+necessary. Verified against CLI 1.0.129: the server answers "Not authenticated" for a home with no
+login. The reply shape is `AccountGetQuotaResult` in GitHub's Copilot SDK, and no signed-in reply
+was tested. The reply holds one bucket per quota, such as
+`premium_interactions`, with `entitlementRequests`, `usedRequests`, `remainingPercentage` and
+`resetDate`. Each bucket with numbers becomes a gauge: a count against the ceiling, or the
+percentage when there is no ceiling. An unlimited bucket draws nothing.
+
+`resetDate` is not used, because the CLI returns the request time in it. The reset is 00:00 UTC on
+the 1st of the next month. A CLI with no such method, or no answer in 15 seconds, gives an error.
+
 ## Listing past sessions
 
 `Copilot::list_sessions(config_home, cwd)` reads `<home>/session-state/<id>/`. The home is

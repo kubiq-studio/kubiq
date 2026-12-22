@@ -31,8 +31,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuotaSource {
-    /// The provider states no limit anybody can read. Not a gap in this crate: Copilot, opencode
-    /// and Gemini publish a plan ceiling as prose and nothing queryable behind it.
+    /// The provider states no limit anybody can read. Not a gap in this crate: opencode and
+    /// Gemini publish a plan ceiling as prose and nothing queryable behind it.
     #[default]
     None,
     /// It arrives unasked on the structured stream while a turn runs, and there is no way to ask.
@@ -284,6 +284,120 @@ fn codex_gauge(window: &serde_json::Value) -> Option<QuotaGauge> {
         window_secs: mins.filter(|mins| *mins > 0).map(|mins| mins * 60),
         detail: None,
     })
+}
+
+/// Ask GitHub Copilot CLI what is left for `account`, through a short-lived
+/// `copilot --headless --stdio` on the login kept in `home` — the account's `COPILOT_HOME`, or the
+/// user's default when `None`.
+///
+/// The same harness-is-the-source rule as [`claude`]: the server holds the login and asks GitHub;
+/// `account.getQuota` answers per-bucket request counts. Each bucket with a number is a gauge.
+/// No token is read. A Copilot with no quota server fails with its error, never a zero.
+pub fn copilot(account: &str, harness: &str, home: Option<&Path>) -> Result<QuotaSnapshot> {
+    let result = crate::harness::copilot::quota_via_server(home)?;
+    Ok(copilot_snapshot(account, harness, &result, now()))
+}
+
+/// [`copilot`]'s reading of the `account.getQuota` result: one bucket per quota type under
+/// `quotaSnapshots`, or directly in the result.
+fn copilot_snapshot(
+    account: &str,
+    harness: &str,
+    result: &serde_json::Value,
+    as_of: i64,
+) -> QuotaSnapshot {
+    let buckets = result.get("quotaSnapshots").unwrap_or(result);
+    let mut gauges: Vec<QuotaGauge> = buckets
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, bucket)| copilot_gauge(key, bucket, as_of))
+        .collect();
+    // Premium requests first: they are the ceiling a reader watches.
+    gauges.sort_by_key(|g| {
+        if g.label == "Premium interactions" {
+            0
+        } else {
+            1
+        }
+    });
+    let plan = ["copilotPlan", "plan"]
+        .into_iter()
+        .find_map(|k| result.get(k).and_then(serde_json::Value::as_str))
+        .filter(|p| !p.is_empty())
+        .map(str::to_string);
+    QuotaSnapshot {
+        account: account.to_string(),
+        harness: harness.to_string(),
+        plan,
+        email: None,
+        gauges,
+        as_of,
+    }
+}
+
+/// One Copilot bucket: `{ entitlementRequests, usedRequests, remainingPercentage, resetDate }`.
+/// Counts against a ceiling where both exist, else the provider's own percentage. A bucket with
+/// no numbers, or an unlimited one (the enum has no unlimited reading), draws nothing.
+fn copilot_gauge(key: &str, bucket: &serde_json::Value, as_of: i64) -> Option<QuotaGauge> {
+    let num = |name: &str| bucket.get(name).and_then(serde_json::Value::as_f64);
+    let unlimited = ["isUnlimitedEntitlement", "unlimited"]
+        .into_iter()
+        .any(|k| bucket.get(k).and_then(serde_json::Value::as_bool) == Some(true));
+    let entitlement = num("entitlementRequests").filter(|n| *n > 0.0);
+    if unlimited && entitlement.is_none() {
+        return None;
+    }
+    let reading = match (num("usedRequests"), entitlement) {
+        (Some(used), Some(limit)) => QuotaReading::Count {
+            used: used.max(0.0).round() as u64,
+            limit: Some(limit.round() as u64),
+        },
+        _ => QuotaReading::Window {
+            used_pct: (100.0 - num("remainingPercentage")?)
+                .round()
+                .clamp(0.0, 100.0) as u8,
+        },
+    };
+    let mut label = key.replace('_', " ");
+    if let Some(first) = label.get(..1) {
+        label = first.to_uppercase() + &label[1..];
+    }
+    Some(QuotaGauge {
+        label,
+        reading,
+        // `resetDate` is not read: GitHub Copilot CLI returns the request time in it (a known
+        // bug), so a reader would see a reset "now". Premium requests reset monthly.
+        resets_at: Some(next_month_start(as_of)),
+        window_secs: None,
+        detail: None,
+    })
+}
+
+/// 00:00 UTC on the 1st of the month after `at` (unix seconds).
+fn next_month_start(at: i64) -> i64 {
+    let (year, month, _) = civil_from_days(at.div_euclid(86_400));
+    let (year, month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    days_from_civil(year, month, 1) * 86_400
+}
+
+/// The inverse of [`days_from_civil`] — Howard Hinnant's `civil_from_days`.
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let mp = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
 }
 
 /// Read whatever windows the report states.
@@ -581,6 +695,61 @@ mod tests {
             as_of: 0,
         };
         assert_eq!(snapshot.worst_pct(), Some(88));
+    }
+
+    /// `AccountGetQuotaResult` in GitHub's Copilot SDK (`generated/rpc.d.ts`).
+    const COPILOT_QUOTA: &str = r#"{
+        "copilotPlan": "pro",
+        "quotaSnapshots": {
+            "premium_interactions": {
+                "entitlementRequests": 300, "usedRequests": 75,
+                "remainingPercentage": 75.0, "resetDate": "2026-12-20T10:00:00Z"
+            },
+            "chat": { "isUnlimitedEntitlement": true, "entitlementRequests": -1, "remainingPercentage": 100 },
+            "empty": { "resetDate": "2026-12-20T10:00:00Z" }
+        }
+    }"#;
+
+    #[test]
+    fn copilot_buckets_become_gauges_and_skip_unlimited_and_empty() {
+        let result: serde_json::Value = serde_json::from_str(COPILOT_QUOTA).unwrap();
+        let as_of = 1_797_000_000; // 2026-12-11
+        let snapshot = copilot_snapshot("work", "copilot", &result, as_of);
+        assert_eq!(snapshot.plan.as_deref(), Some("pro"));
+        assert_eq!(snapshot.gauges.len(), 1);
+        let gauge = &snapshot.gauges[0];
+        assert_eq!(gauge.label, "Premium interactions");
+        assert_eq!(
+            gauge.reading,
+            QuotaReading::Count {
+                used: 75,
+                limit: Some(300)
+            }
+        );
+        // Never the stated `resetDate`: the first of next month, 00:00 UTC.
+        assert_eq!(gauge.resets_at, Some(days_from_civil(2027, 1, 1) * 86_400));
+    }
+
+    #[test]
+    fn copilot_reads_buckets_directly_in_the_result_and_falls_back_to_a_percentage() {
+        let result = serde_json::json!({
+            "premium_interactions": { "remainingPercentage": 40.0 }
+        });
+        let snapshot = copilot_snapshot("work", "copilot", &result, 0);
+        assert_eq!(
+            snapshot.gauges[0].reading,
+            QuotaReading::Window { used_pct: 60 }
+        );
+    }
+
+    #[test]
+    fn the_copilot_reset_is_the_first_of_next_month_and_rolls_the_year() {
+        let at = |y, m, d, h: i64| days_from_civil(y, m, d) * 86_400 + h * 3600;
+        assert_eq!(next_month_start(at(2026, 12, 31, 23)), at(2027, 1, 1, 0));
+        assert_eq!(next_month_start(at(2026, 12, 1, 0)), at(2027, 1, 1, 0));
+        assert_eq!(next_month_start(at(2026, 2, 28, 12)), at(2026, 3, 1, 0));
+        assert_eq!(next_month_start(at(2028, 1, 31, 0)), at(2028, 2, 1, 0));
+        assert_eq!(civil_from_days(days_from_civil(2024, 2, 29)), (2024, 2, 29));
     }
 
     #[test]

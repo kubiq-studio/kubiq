@@ -54,6 +54,7 @@ Plus the standing architecture rule: `crates/kubiq` does not depend on `crates/k
 | What a run is composed of — skills, MCPs, account, instructions, hooks | the library |
 | A harness's permission modes (`Harness::modes`), which one means "ask nothing" (`Harness::unattended_mode`), and how `Profile.mode` reaches a policy | the library |
 | Which accounts exist; how credentials are referenced | the library |
+| Which harness entries the settings list and the dialogs offer: a harness and an account, empty for the default one (`WorkbenchState::harness_entries`, and the one filter `offered_entries`; `D300`) | Kubiq |
 | Which files are a harness's own record, and its on-disk shape | the library |
 | How harness I/O becomes structured events, and what they are called | the library |
 | What a policy grants; which layers a confined run stacks | the library |

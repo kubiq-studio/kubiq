@@ -11,11 +11,11 @@ use gpui_component::{Icon, Sizable as _, Size};
 use crate::app::AppState;
 use crate::state::agent_setup::AgentSetup;
 use crate::theme::{self, Family, Role};
-use crate::ui::kit::{KubiqIcon, choice_pill, modal_note};
+use crate::ui::kit::{KubiqIcon, Status, choice_pill, modal_note, status_line};
 
 pub fn form(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let setup = &app.workbench.agent_setup;
-    let installed: Vec<_> = AgentSetup::installed(&app.workbench.agent_types).collect();
+    let installed = app.workbench.startable_defaults();
 
     let mut body = div().pt_3().flex().flex_col().gap_3();
     if installed.is_empty() {
@@ -67,7 +67,15 @@ pub fn form(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                     })),
             )
             .child(label("Model"))
-            .child(models(setup, cx));
+            .child(models(setup, cx))
+            .children(
+                setup
+                    .harness
+                    .as_ref()
+                    .filter(|_| !setup.probing)
+                    .and_then(|id| app.workbench.settings.harness_errors.get(id))
+                    .map(|error| status_line(Status::Error, error)),
+            );
     }
     body = body.child(change_later());
 

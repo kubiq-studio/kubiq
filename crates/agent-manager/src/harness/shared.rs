@@ -11,6 +11,8 @@
 /// bodies are otherwise identical. Invoke it as the first item inside
 /// `impl Harness for X`.
 ///
+/// `quota:` is an optional trailing field defaulting to `QuotaSource::None`.
+///
 /// `acp:` is an optional trailing field defaulting to `false` — the short form
 /// forwards to the long one with `acp: false`, so a harness that does not
 /// speak ACP says nothing about it.
@@ -45,6 +47,29 @@ macro_rules! harness_identity {
         multi_turn: $multi_turn:literal,
         acp: $acp:literal $(,)?
     ) => {
+        $crate::harness::shared::harness_identity! {
+            id: $id,
+            display_name: $display_name,
+            command: $command,
+            aliases: [$($alias),*],
+            passthrough: $passthrough,
+            structured: $structured,
+            multi_turn: $multi_turn,
+            acp: $acp,
+            quota: $crate::quota::QuotaSource::None,
+        }
+    };
+    (
+        id: $id:literal,
+        display_name: $display_name:literal,
+        command: $command:literal,
+        aliases: [$($alias:literal),* $(,)?],
+        passthrough: $passthrough:literal,
+        structured: $structured:literal,
+        multi_turn: $multi_turn:literal,
+        acp: $acp:literal,
+        quota: $quota:expr $(,)?
+    ) => {
         fn id(&self) -> $crate::spec::HarnessId {
             $id.to_string()
         }
@@ -68,11 +93,8 @@ macro_rules! harness_identity {
                 multi_turn: $multi_turn,
                 acp: $acp,
                 steer: false,
-                // Every harness that identifies itself through this macro — Copilot, opencode,
-                // Grok — has a provider that publishes a plan ceiling as prose and nothing
-                // queryable behind it. The macro grows a parameter when one of them gains a
-                // source; until then a literal is the honest declaration.
-                quota: $crate::quota::QuotaSource::None,
+                // `None` unless the harness names a source with the trailing `quota:` field.
+                quota: $quota,
             }
         }
     };
@@ -89,6 +111,40 @@ pub(crate) fn no_window(cmd: &mut std::process::Command) {
     use std::os::windows::process::CommandExt as _;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+/// The commands an embedder starts the harnesses with in place of their own binaries: the program
+/// a harness names ([`super::Harness::command`]) to the words that replace it.
+pub type Programs = std::collections::BTreeMap<String, Vec<String>>;
+
+thread_local! {
+    static PROGRAMS: std::cell::RefCell<Programs> = const { std::cell::RefCell::new(Programs::new()) };
+}
+
+/// Run `probe` with every version, model, quota and sign-in probe it makes on this thread started
+/// by `programs`. A launch is not affected: the embedder edits the [`super::Launch`] it is given.
+///
+/// Scoped to a thread and not a parameter, because a probe sits under trait methods that name no
+/// program. A harness whose probe runs another harness's binary (the ACP siblings) gets the
+/// command of that binary, because the key is the program and not the harness id.
+pub fn with_programs<T>(programs: &Programs, probe: impl FnOnce() -> T) -> T {
+    let before = PROGRAMS.with(|held| held.replace(programs.clone()));
+    let answer = probe();
+    PROGRAMS.with(|held| held.replace(before));
+    answer
+}
+
+/// The command a probe starts `program` with: the one [`with_programs`] names, or `program`.
+pub(crate) fn probe_command(program: &str) -> std::process::Command {
+    let words = PROGRAMS.with(|held| held.borrow().get(program).cloned());
+    match words.as_deref() {
+        Some([first, rest @ ..]) => {
+            let mut cmd = std::process::Command::new(first);
+            cmd.args(rest);
+            cmd
+        }
+        _ => std::process::Command::new(program),
+    }
 }
 
 /// Where a version/discovery probe's `cwd` sits: `~/.config/agent-manager/probe` — sibling to
@@ -218,6 +274,26 @@ macro_rules! harness_conformance_tests {
 }
 #[cfg(test)]
 pub(crate) use harness_conformance_tests;
+
+#[cfg(test)]
+mod programs_tests {
+    use super::{Programs, probe_command, with_programs};
+
+    #[test]
+    fn a_named_command_starts_the_probes_of_its_program_alone() {
+        let programs = Programs::from([(
+            "copilot".to_string(),
+            vec!["/opt/gh/copilot".to_string(), "--flag".to_string()],
+        )]);
+        with_programs(&programs, || {
+            let cmd = probe_command("copilot");
+            assert_eq!(cmd.get_program(), "/opt/gh/copilot");
+            assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["--flag"]);
+            assert_eq!(probe_command("claude").get_program(), "claude");
+        });
+        assert_eq!(probe_command("copilot").get_program(), "copilot");
+    }
+}
 
 #[cfg(test)]
 mod probe_cwd_tests {

@@ -634,11 +634,10 @@ pub struct HelpTargeting {
 /// the same reason `ui::menus` lays one out flat.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum HarnessChoice {
-    /// A harness with no identity to choose from, by its index in
-    /// [`WorkbenchState::agent_types`]. What it runs as is then the library's answer — a
-    /// definition, or the user's own home.
+    /// A harness's default entry, by its index in [`WorkbenchState::agent_types`]. It runs on the
+    /// user's own configuration.
     Harness(usize),
-    /// A harness and the identity to run it as: the pair the interface calls a harness.
+    /// A named entry of a harness, with a configuration of its own.
     Pair {
         /// Index into [`WorkbenchState::agent_types`].
         harness: usize,
@@ -1363,90 +1362,123 @@ impl WorkbenchState {
             .collect()
     }
 
-    /// What a harness menu offers: one row per identity signed into a harness, and one per saved
-    /// setup — grouped so both are legible, read by every surface that offers a list of them and
-    /// by the pick behind it.
+    /// The harness entries a run may start on, as `(index into agent_types, entry name)`, in the
+    /// order the host lists the harnesses: the default entry (`None`), then the named ones that are
+    /// signed in.
     ///
-    /// **Every conversable, offered harness gets a bare row too, signed-in or not.** Starting one
-    /// with nothing else answered is still what the New agent form is for — "run it with whatever
-    /// identity the harness would use itself" is a real and different answer from any account
-    /// pairing, not a fallback for harnesses no account has claimed. So the `Default` group is the
-    /// full offered-harness list, one [`HarnessChoice::Harness`] row each, under its own heading,
-    /// **after** `Configured`, because a signed-in pairing stays the first thing offered.
+    /// **This is the one filter behind every surface that offers a harness**: the agent dialogs,
+    /// the definition form, project discovery and the onboarding. It leaves out:
     ///
-    /// Unavailable harnesses are still what a row draws disabled over, so a list says a tool is
-    /// missing rather than silently omitting it.
+    /// - a harness with no structured bridge, which cannot hold a conversation,
+    /// - an ACP connection whose switch is off ([`Self::acp_sibling_gated`]),
+    /// - an entry hidden in Settings (`UiSettings::hidden_harnesses`).
     ///
-    /// **A harness that cannot converse is omitted entirely**, unavailable ones notwithstanding:
-    /// the two absences say different things. "Not installed" is worth drawing disabled, because
-    /// installing it is the fix; "has no structured bridge" is not something the reader can act
-    /// on, and the harness is not missing — it still runs perfectly well in a pane. Indices stay
-    /// indices into `agent_types`, gap and all.
+    /// An uninstalled harness stays in: a list draws it disabled, so the reader learns the tool is
+    /// missing. A caller that needs one that can start also asks `available`.
+    pub fn offered_entries(&self, accounts: &[AccountInfo]) -> Vec<(usize, Option<String>)> {
+        self.agent_types
+            .iter()
+            .enumerate()
+            .filter(|(_, harness)| harness.chat && self.harness_offered(harness))
+            .flat_map(|(index, harness)| {
+                let named = accounts
+                    .iter()
+                    .filter(|account| account.logged_in.contains(&harness.id))
+                    .map(|account| Some(account.id.clone()));
+                std::iter::once(None)
+                    .chain(named)
+                    .filter(|name| !self.entry_hidden(&harness.id, name.as_deref().unwrap_or("")))
+                    .map(move |name| (index, name))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// Whether the reader hid this entry in Settings. An empty `account` is the default entry.
+    pub fn entry_hidden(&self, agent_type: &str, account: &str) -> bool {
+        self.settings
+            .ui
+            .hidden_harnesses
+            .contains(&(agent_type.to_string(), account.to_string()))
+    }
+
+    /// The installed harnesses whose default entry is on offer, for a surface that names a harness
+    /// and no entry.
+    pub fn startable_defaults(&self) -> Vec<&AgentTypeInfo> {
+        self.offered_entries(&[])
+            .into_iter()
+            .map(|(index, _)| &self.agent_types[index])
+            .filter(|harness| harness.available)
+            .collect()
+    }
+
+    /// How one harness entry reads: "Claude Code", or "Claude Code · work" for a named one.
+    pub fn harness_title(&self, agent_type: &str, account: &str) -> String {
+        let label = self
+            .agent_type(agent_type)
+            .map_or(agent_type, |info| info.label.as_str());
+        if account.is_empty() {
+            label.to_string()
+        } else {
+            format!("{label} \u{b7} {account}")
+        }
+    }
+
+    /// Whether the default entry of `harness` is in the settings list: the harness is installed, or
+    /// it has a command of its own.
+    pub fn default_listed(&self, harness: &AgentTypeInfo) -> bool {
+        harness.available || self.settings.host.agent_commands.contains_key(&harness.id)
+    }
+
+    /// Every harness entry, as `(index into agent_types, entry name)`: what the settings list
+    /// draws, hidden and signed-out ones included. An empty name is the default entry.
+    pub fn harness_entries(&self) -> Vec<(usize, String)> {
+        self.agent_types
+            .iter()
+            .enumerate()
+            .filter(|(_, harness)| !self.acp_sibling_gated(harness))
+            .flat_map(|(index, harness)| {
+                let named = self
+                    .settings
+                    .accounts
+                    .iter()
+                    .filter(|account| self.settings.is_entry(&harness.id, &account.id))
+                    .map(|account| account.id.clone());
+                self.default_listed(harness)
+                    .then(String::new)
+                    .into_iter()
+                    .chain(named)
+                    .map(move |name| (index, name))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// What a harness menu offers: [`Self::offered_entries`] as rows, then one row per saved setup.
+    /// Read by every surface that offers a list of them and by the pick behind it.
     ///
-    /// **An ACP harness whose flag is off is omitted entirely too**, for the third reason:
-    /// [`Self::acp_sibling_gated`] — the native sibling is the row, and the second wire is not
-    /// something the reader is meant to act on here.
+    /// Indices stay indices into `agent_types`, gap and all.
     ///
     /// **`held` is the answer a form already holds, pinned on where the list does not otherwise
-    /// carry it.** Every omission above is right for an answer still being given and wrong for one
-    /// already given: a definition written against `claude-code-acp` keeps running it when the
-    /// switch goes off — that is deliberate — but a picker that cannot find its own value falls
-    /// back to its placeholder, so the form reads as empty while it is not, and a user filling the
-    /// apparently-empty row silently re-targets the definition. The pinned row goes last, under
-    /// `Already chosen`, which says it is what this form holds rather than something on offer.
-    /// Pinning here rather than at each surface is what keeps the list a frame draws and the list
-    /// a pick resolves against one list built once.
+    /// carry it.** An omission is right for an answer still being given and wrong for one already
+    /// given: a definition on a hidden entry keeps running it, but a picker that cannot find its
+    /// own value falls back to its placeholder, and a user filling the apparently-empty row
+    /// silently re-targets the definition. The pinned row goes last, under `Already chosen`, which
+    /// says it is what this form holds rather than something on offer.
     pub fn harness_choices(
         &self,
         accounts: &[AccountInfo],
         definitions: &[AgentDefinition],
         held: Option<(&str, Option<&str>)>,
     ) -> Vec<HarnessChoice> {
-        let conversable: Vec<usize> = self
-            .agent_types
-            .iter()
-            .enumerate()
-            .filter(|(_, harness)| harness.chat && self.harness_offered(harness))
-            .map(|(index, _)| index)
-            .collect();
-
-        let pairs: Vec<HarnessChoice> = conversable
-            .iter()
-            .map(|&index| (index, &self.agent_types[index]))
-            .flat_map(|(index, harness)| {
-                accounts
-                    .iter()
-                    .filter(move |account| account.logged_in.contains(&harness.id))
-                    .map(move |account| HarnessChoice::Pair {
-                        harness: index,
-                        account: account.id.clone(),
-                    })
+        let mut rows: Vec<HarnessChoice> = self
+            .offered_entries(accounts)
+            .into_iter()
+            .map(|(harness, account)| match account {
+                Some(account) => HarnessChoice::Pair { harness, account },
+                None => HarnessChoice::Harness(harness),
             })
             .collect();
-
-        // Every conversable, offered harness, signed-in or not. Its default configuration is what
-        // it runs on with nothing else answered, which is a real and working answer in its own
-        // right — not only the one left for a harness no account has claimed. Unavailable ones are
-        // kept for the same reason the pairs keep them: the row says the tool is missing rather
-        // than silently omitting it.
-        let bare: Vec<HarnessChoice> = conversable
-            .iter()
-            .copied()
-            .map(HarnessChoice::Harness)
-            .collect();
-
-        let mut rows: Vec<HarnessChoice> = Vec::new();
-        if !pairs.is_empty() {
-            rows.push(HarnessChoice::Label("Configured".into()));
-            rows.extend(pairs);
-        }
-        if !bare.is_empty() {
-            if !rows.is_empty() {
-                rows.push(HarnessChoice::Separator);
-            }
-            rows.push(HarnessChoice::Label("Default".into()));
-            rows.extend(bare);
-        }
         if !definitions.is_empty() {
             if !rows.is_empty() {
                 rows.push(HarnessChoice::Separator);
@@ -1507,23 +1539,23 @@ impl WorkbenchState {
     /// Whether this harness is an ACP second wire onto a tool that has a native one **and** its
     /// switch is off — the state in which it is offered for selection nowhere.
     ///
-    /// Gated is gated everywhere, the `Installed` inventory included: the harness draws no row
-    /// there either. What keeps it reachable is the `Enable <tool> ACP` switch at the end of the
-    /// Harnesses section, which is drawn from [`Self::acp_siblings`] and so stays whatever the
-    /// switch says — that switch, and nothing else, is what says the wire exists while it is off.
+    /// Gated is gated everywhere, the settings list included: the harness draws no row there
+    /// either. What keeps it reachable is the ACP switch on the native tool's edit page, which is
+    /// drawn from [`Self::acp_siblings`] and so stays whatever the switch says.
     pub fn acp_sibling_gated(&self, harness: &AgentTypeInfo) -> bool {
         self.native_sibling(harness).is_some()
             && !self.settings.ui.acp_enabled.contains(&harness.id)
     }
 
-    /// Whether any surface that offers a harness to *run* may list this one. The one question
-    /// every such surface asks, so that gating cannot desynchronise two readings of the list.
+    /// Whether this harness may be listed at all, whatever its entries: no ACP switch holds it
+    /// back. A surface that starts a run asks [`Self::offered_entries`], which also reads the
+    /// hidden entries.
     pub fn harness_offered(&self, harness: &AgentTypeInfo) -> bool {
         !self.acp_sibling_gated(harness)
     }
 
-    /// Every ACP harness with a native sibling, in the order the host lists them — the rows the
-    /// Harnesses section draws a switch for.
+    /// Every ACP harness with a native sibling, in the order the host lists them — the ones the
+    /// native tool's edit page draws a switch for.
     pub fn acp_siblings(&self) -> Vec<&AgentTypeInfo> {
         self.agent_types
             .iter()
@@ -1603,6 +1635,7 @@ mod tests {
             shares_home: false,
             steers: false,
             device_login: false,
+            native_logout: false,
             system_prompt: Default::default(),
         }
     }
@@ -1622,6 +1655,7 @@ mod tests {
         AccountInfo {
             id: id.to_string(),
             logged_in: logged_in.iter().map(|s| s.to_string()).collect(),
+            harnesses: logged_in.iter().map(|s| s.to_string()).collect(),
         }
     }
 
@@ -1660,16 +1694,12 @@ mod tests {
     /// With nothing signed in and nothing saved, the installed harnesses are still the list: each
     /// runs on its own default configuration, which is a real answer and the only one it has.
     #[test]
-    fn installed_harnesses_with_no_account_are_the_default_group() {
+    fn installed_harnesses_offer_their_default_entries() {
         let state = with(vec![harness("claude-code", true), harness("codex", true)]);
 
         assert_eq!(
             state.harness_choices(&[], &[], None),
-            vec![
-                HarnessChoice::Label("Default".into()),
-                HarnessChoice::Harness(0),
-                HarnessChoice::Harness(1),
-            ]
+            vec![HarnessChoice::Harness(0), HarnessChoice::Harness(1),]
         );
     }
 
@@ -1681,9 +1711,89 @@ mod tests {
 
         assert_eq!(
             state.harness_choices(&[], &[], None),
+            vec![HarnessChoice::Harness(0),]
+        );
+    }
+
+    /// A hidden entry leaves every surface a run starts from, and only that entry: the default one
+    /// and the named ones hide apart. The settings list keeps it, which is where it comes back.
+    #[test]
+    fn a_hidden_entry_is_offered_nowhere_and_stays_in_settings() {
+        let mut state = with(vec![harness("claude-code", true), harness("codex", true)]);
+        let accounts = vec![account("mdn", &["claude-code"])];
+        state.settings.accounts = accounts.clone();
+        let hide = |state: &mut WorkbenchState, name: &str| {
+            state
+                .settings
+                .ui
+                .hidden_harnesses
+                .insert(("claude-code".to_string(), name.to_string()));
+        };
+        let pair = HarnessChoice::Pair {
+            harness: 0,
+            account: "mdn".to_string(),
+        };
+
+        hide(&mut state, "");
+        assert_eq!(
+            state.harness_choices(&accounts, &[], None),
+            vec![pair.clone(), HarnessChoice::Harness(1)]
+        );
+        assert_eq!(
+            state
+                .startable_defaults()
+                .iter()
+                .map(|it| it.id.as_str())
+                .collect::<Vec<_>>(),
+            ["codex"],
+            "a surface that names no entry reads the same filter"
+        );
+
+        hide(&mut state, "mdn");
+        assert_eq!(
+            state.harness_choices(&accounts, &[], None),
+            vec![HarnessChoice::Harness(1)]
+        );
+        assert_eq!(
+            state.harness_entries(),
             vec![
-                HarnessChoice::Label("Default".into()),
-                HarnessChoice::Harness(0),
+                (0, String::new()),
+                (0, "mdn".to_string()),
+                (1, String::new())
+            ]
+        );
+        assert_eq!(
+            state
+                .harness_choices(&accounts, &[], Some(("claude-code", Some("mdn"))))
+                .last(),
+            Some(&pair),
+            "a form that already holds it still shows it"
+        );
+    }
+
+    /// The settings list has a default entry for a harness that is installed or has a command of
+    /// its own, and a named one whether or not it is signed in.
+    #[test]
+    fn the_settings_list_has_one_default_per_harness_and_every_named_entry() {
+        let mut state = with(vec![
+            harness("claude-code", true),
+            harness("codex", false),
+            harness("grok", false),
+        ]);
+        let mut signed_out = account("mdn", &[]);
+        signed_out.harnesses = vec!["codex".to_string()];
+        state.settings.accounts = vec![signed_out];
+        state
+            .settings
+            .host
+            .agent_commands
+            .insert("grok".to_string(), "/opt/grok".to_string());
+        assert_eq!(
+            state.harness_entries(),
+            vec![
+                (0, String::new()),
+                (1, "mdn".to_string()),
+                (2, String::new())
             ]
         );
     }
@@ -1694,10 +1804,9 @@ mod tests {
         assert_eq!(with(Vec::new()).harness_choices(&[], &[], None), Vec::new());
     }
 
-    /// Signing in is what puts a harness in `Configured` — it does not take it out of `Default`,
-    /// which is the full offered-harness list regardless of who has signed in.
+    /// A harness's named entries follow its default one, in one list.
     #[test]
-    fn accounts_are_the_configured_group() {
+    fn named_entries_follow_the_default_one() {
         let state = with(vec![harness("claude-code", true)]);
         let accounts = [
             account("mdn", &["claude-code"]),
@@ -1707,7 +1816,7 @@ mod tests {
         assert_eq!(
             state.harness_choices(&accounts, &[], None),
             vec![
-                HarnessChoice::Label("Configured".into()),
+                HarnessChoice::Harness(0),
                 HarnessChoice::Pair {
                     harness: 0,
                     account: "mdn".to_string()
@@ -1716,17 +1825,13 @@ mod tests {
                     harness: 0,
                     account: "syn".to_string()
                 },
-                HarnessChoice::Separator,
-                HarnessChoice::Label("Default".into()),
-                HarnessChoice::Harness(0),
             ]
         );
     }
 
     /// An account is only offered for the harnesses it actually has a login for. One account
-    /// serving two harnesses is normal, and an account that serves neither adds no pairing — but
-    /// every conversable harness, signed into or not, still gets its own `Default` row, after the
-    /// pairings and their own hairline.
+    /// serving two harnesses is normal, and an account that serves neither adds no pairing. Every
+    /// conversable harness keeps its default entry.
     #[test]
     fn an_account_is_only_offered_where_it_is_signed_in() {
         let state = with(vec![
@@ -1742,26 +1847,23 @@ mod tests {
         assert_eq!(
             state.harness_choices(&accounts, &[], None),
             vec![
-                HarnessChoice::Label("Configured".into()),
+                HarnessChoice::Harness(0),
                 HarnessChoice::Pair {
                     harness: 0,
                     account: "both".to_string()
                 },
+                HarnessChoice::Harness(1),
                 HarnessChoice::Pair {
                     harness: 1,
                     account: "both".to_string()
                 },
-                HarnessChoice::Separator,
-                HarnessChoice::Label("Default".into()),
-                HarnessChoice::Harness(0),
-                HarnessChoice::Harness(1),
                 HarnessChoice::Harness(2),
             ]
         );
     }
 
-    /// A saved setup adds a third, "Defined" group, after `Default` — and the harness it is
-    /// written against is still offered bare above it, since the two answer different questions.
+    /// A saved setup adds a "Defined" group after the entries, and the harness it is written
+    /// against is still offered above it, since the two answer different questions.
     #[test]
     fn definitions_add_a_defined_group_of_their_own() {
         let state = with(vec![harness("codex", true)]);
@@ -1773,7 +1875,6 @@ mod tests {
         assert_eq!(
             state.harness_choices(&[], &definitions, None),
             vec![
-                HarnessChoice::Label("Default".into()),
                 HarnessChoice::Harness(0),
                 HarnessChoice::Separator,
                 HarnessChoice::Label("Defined".into()),
@@ -1792,7 +1893,7 @@ mod tests {
 
         let rows = state.harness_choices(&accounts, &[], None);
         assert_eq!(
-            rows[1],
+            rows[2],
             HarnessChoice::Pair {
                 harness: 1,
                 account: "mdn".to_string()
@@ -1817,19 +1918,16 @@ mod tests {
         assert_eq!(
             state.harness_choices(&accounts, &[], None),
             vec![
-                HarnessChoice::Label("Configured".into()),
+                HarnessChoice::Harness(0),
                 HarnessChoice::Pair {
                     harness: 0,
                     account: "mdn".to_string()
                 },
+                HarnessChoice::Harness(2),
                 HarnessChoice::Pair {
                     harness: 2,
                     account: "mdn".to_string()
                 },
-                HarnessChoice::Separator,
-                HarnessChoice::Label("Default".into()),
-                HarnessChoice::Harness(0),
-                HarnessChoice::Harness(2),
             ],
             "the indices are still positions in `agent_types`, gap and all"
         );
@@ -1905,20 +2003,16 @@ mod tests {
         assert_eq!(
             state.harness_choices(&accounts, &[], None),
             vec![
-                HarnessChoice::Label("Configured".into()),
+                HarnessChoice::Harness(0),
                 HarnessChoice::Pair {
                     harness: 0,
                     account: "mdn".to_string()
                 },
-                HarnessChoice::Separator,
-                HarnessChoice::Label("Default".into()),
-                HarnessChoice::Harness(0),
             ]
         );
     }
 
-    /// On, it is a harness like any other — a pairing where it has one, and a `Default` row
-    /// regardless.
+    /// On, it is a harness like any other.
     #[test]
     fn an_acp_sibling_is_offered_like_any_other_with_its_flag_on() {
         let state = with_acp_on(
@@ -1931,14 +2025,11 @@ mod tests {
         assert_eq!(
             state.harness_choices(&accounts, &[], None),
             vec![
-                HarnessChoice::Label("Configured".into()),
+                HarnessChoice::Harness(0),
                 HarnessChoice::Pair {
                     harness: 0,
                     account: "mdn".to_string()
                 },
-                HarnessChoice::Separator,
-                HarnessChoice::Label("Default".into()),
-                HarnessChoice::Harness(0),
                 HarnessChoice::Harness(1),
             ]
         );
@@ -1953,10 +2044,7 @@ mod tests {
         assert!(!state.acp_sibling_gated(&state.agent_types[0]));
         assert_eq!(
             state.harness_choices(&[], &[], None),
-            vec![
-                HarnessChoice::Label("Default".into()),
-                HarnessChoice::Harness(0),
-            ]
+            vec![HarnessChoice::Harness(0),]
         );
     }
 }

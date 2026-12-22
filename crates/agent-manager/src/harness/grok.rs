@@ -272,7 +272,7 @@ impl Harness for Grok {
     /// [`parse_model_ids`], which reads the bulleted `Available models:` list and falls back to
     /// a token scan if that section is not there to read.
     fn discover_models(&self) -> Result<Vec<super::ModelInfo>> {
-        let mut cmd = std::process::Command::new(self.command());
+        let mut cmd = super::shared::probe_command(self.command());
         cmd.arg("models");
         cmd.current_dir(super::shared::probe_cwd());
         // Headless model-list probe: nothing reads a window, and the app has already freed its own
@@ -460,11 +460,11 @@ impl Harness for Grok {
     /// Bare `grok` with `HOME=<home>`: grok has no login verb (`G118`), and its TUI starts the
     /// OAuth flow on a first run that finds no `.grok/auth.json`, writing the login there, where
     /// every run of the profile reads it. Nothing is written first and nothing is read back.
-    fn login_home(&self, home: &Path) -> Result<Launch> {
+    fn login_home(&self, home: Option<&Path>) -> Result<Launch> {
         Ok(Launch {
             program: "grok".to_string(),
             args: Vec::new(),
-            env: vec![("HOME".to_string(), home.display().to_string())],
+            env: super::home_env("HOME", home),
             env_remove: Vec::new(),
             env_clear: false,
         })
@@ -1152,7 +1152,7 @@ mod tests {
     #[test]
     fn login_home_runs_bare_grok_under_the_home() {
         let home = tempfile::TempDir::new().unwrap();
-        let launch = Grok::new().login_home(home.path()).unwrap();
+        let launch = Grok::new().login_home(Some(home.path())).unwrap();
 
         assert_eq!(launch.program, "grok");
         assert!(launch.args.is_empty());

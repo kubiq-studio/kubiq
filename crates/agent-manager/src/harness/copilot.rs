@@ -74,6 +74,9 @@
 //!   its value via `=`, not a separate argv token — it's an optional-value
 //!   option).
 //!
+//! **Account quota.** [`Harness::quota`] is a `Probe`: a short-lived `copilot --headless --stdio`
+//! answers `account.getQuota` (`quota_via_server`). See `copilot.md`.
+//!
 //! **Shared home (`D194`).** Under `ConfigStrategy::Home` a run uses the
 //! account's `COPILOT_HOME` directly ([`Harness::provision_home`]): per-run
 //! MCP and instructions reach it by flag and env from the run's scratch dir,
@@ -91,6 +94,106 @@ use crate::config::{McpServer, McpTransport};
 use crate::spec::{McpRef, RunSpec};
 
 use super::{ConfigAnchor, Harness, Launch, Relocate};
+
+/// How long the quota server may take to answer.
+const QUOTA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Ask a short-lived `copilot --headless --stdio` for `account.getQuota`, on the login in `home`
+/// (`COPILOT_HOME`), or the user's own when `None`. Returns the reply's `result`.
+///
+/// JSON-RPC 2.0 with `Content-Length` headers: the server ignores a bare JSON line. The flags are
+/// the ones GitHub's own SDK starts it with, and no handshake is needed (verified: CLI 1.0.129).
+/// No token is read or returned. The child is killed when this returns. Its reader thread is not
+/// joined: the npm `copilot` is a launcher, and the child it started can hold stdout after it.
+pub(crate) fn quota_via_server(home: Option<&Path>) -> Result<Value> {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut cmd = super::shared::probe_command("copilot");
+    cmd.args(["--headless", "--no-auto-update", "--stdio"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .current_dir(super::shared::probe_cwd());
+    if let Some(home) = home {
+        cmd.env("COPILOT_HOME", home);
+    }
+    #[cfg(windows)]
+    super::shared::no_window(&mut cmd);
+    let mut child = cmd
+        .spawn()
+        .context("running `copilot --headless` (is it on PATH?)")?;
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        anyhow::bail!("copilot server's pipes were not opened");
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut stdout = std::io::BufReader::new(stdout);
+        while let Some(value) = read_framed(&mut stdout) {
+            if tx.send(value).is_err() {
+                break;
+            }
+        }
+    });
+    let outcome = (|| {
+        let request =
+            json!({"jsonrpc": "2.0", "id": 1, "method": "account.getQuota", "params": {}})
+                .to_string();
+        write!(stdin, "Content-Length: {}\r\n\r\n{request}", request.len())
+            .context("writing to the copilot server")?;
+        stdin.flush().context("writing to the copilot server")?;
+        let deadline = std::time::Instant::now() + QUOTA_TIMEOUT;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let reply = rx.recv_timeout(left).map_err(|_| {
+                anyhow::anyhow!("the copilot server did not answer `account.getQuota`")
+            })?;
+            if reply.get("method").is_some() || reply.get("id").and_then(Value::as_i64) != Some(1) {
+                continue;
+            }
+            if let Some(error) = reply.get("error") {
+                let message = error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown error");
+                anyhow::bail!("`account.getQuota` failed: {message}");
+            }
+            return Ok(reply.get("result").cloned().unwrap_or(Value::Null));
+        }
+    })();
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    outcome
+}
+
+/// The next `Content-Length` framed JSON message, or `None` at the end of the stream or on a frame
+/// that cannot be read.
+fn read_framed(reader: &mut impl std::io::BufRead) -> Option<Value> {
+    use std::io::Read as _;
+
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let line = line.trim();
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = Some(value.trim().parse::<u64>().ok()?);
+        } else if line.is_empty()
+            && let Some(length) = length
+        {
+            let mut body = Vec::new();
+            reader.by_ref().take(length).read_to_end(&mut body).ok()?;
+            return serde_json::from_slice(&body).ok();
+        }
+    }
+}
 
 /// The GitHub Copilot CLI harness provisioner.
 #[derive(Debug, Clone, Default)]
@@ -201,6 +304,8 @@ impl Harness for Copilot {
         structured: true,
         multi_turn: true,
         acp: true,
+        // A short-lived `copilot --headless --stdio` answers `account.getQuota` (`quota_via_server`).
+        quota: crate::quota::QuotaSource::Probe,
     }
 
     /// Class A: `COPILOT_HOME` relocates the CLI's entire config/state tree —
@@ -218,7 +323,7 @@ impl Harness for Copilot {
     /// out and scrape that one block rather than falling back to a curated
     /// static list. Needs no auth/network (shown in plain `--help` text).
     fn discover_models(&self) -> Result<Vec<super::ModelInfo>> {
-        let mut cmd = std::process::Command::new("copilot");
+        let mut cmd = super::shared::probe_command("copilot");
         cmd.args(["help", "config"]);
         cmd.current_dir(super::shared::probe_cwd());
         // Headless help-text scrape: nothing reads a window, and the app has already freed its own
@@ -372,14 +477,20 @@ impl Harness for Copilot {
         Ok(launch)
     }
 
+    /// Premium-request buckets, read by [`crate::quota::copilot`] from a short-lived
+    /// `copilot --headless --stdio` on the account's home.
+    fn quota(&self, account: &str, home: Option<&Path>) -> Result<crate::quota::QuotaSnapshot> {
+        crate::quota::copilot(account, &self.id(), home)
+    }
+
     /// `copilot login` with `COPILOT_HOME=<home>`, and the real `HOME` left alone: the login
     /// lands in the home's `config.json` (or the OS credential store Copilot picks), where every
     /// run of the profile reads it, and Copilot refreshes it from then on. Nothing is captured.
-    fn login_home(&self, home: &Path) -> Result<Launch> {
+    fn login_home(&self, home: Option<&Path>) -> Result<Launch> {
         Ok(Launch {
             program: "copilot".to_string(),
             args: vec!["login".to_string()],
-            env: vec![("COPILOT_HOME".to_string(), home.display().to_string())],
+            env: super::home_env("COPILOT_HOME", home),
             env_remove: Vec::new(),
             env_clear: false,
         })
@@ -683,6 +794,21 @@ mod tests {
     use std::path::PathBuf;
 
     super::super::shared::harness_conformance_tests!(Copilot, "copilot");
+
+    #[test]
+    fn the_quota_server_is_read_by_content_length_frames() {
+        let one = r#"{"method":"ping"}"#;
+        let two = r#"{"id":1,"result":{"plan":"pr\u00f2"}}"#;
+        let wire = format!(
+            "Content-Length: {}\r\n\r\n{one}content-length: {}\r\n\r\n{two}",
+            one.len(),
+            two.len()
+        );
+        let mut reader = std::io::BufReader::new(wire.as_bytes());
+        assert_eq!(read_framed(&mut reader).unwrap()["method"], "ping");
+        assert_eq!(read_framed(&mut reader).unwrap()["id"], 1);
+        assert!(read_framed(&mut reader).is_none());
+    }
 
     #[test]
     fn provision_writes_mcp_config_json_skills_and_launch_without_touching_home() {
@@ -1187,7 +1313,7 @@ mod tests {
     #[test]
     fn login_home_logs_in_through_copilot_home_and_leaves_home_alone() {
         let home = tempfile::TempDir::new().unwrap();
-        let launch = Copilot::new().login_home(home.path()).unwrap();
+        let launch = Copilot::new().login_home(Some(home.path())).unwrap();
 
         assert_eq!(launch.program, "copilot");
         assert_eq!(launch.args, vec!["login"]);

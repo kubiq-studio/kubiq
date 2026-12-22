@@ -76,7 +76,8 @@ message in `crates/kubiq-proto/src/messages.rs`. `just ui` enforces it.
   `kit::row_verb` ("Test", "Clone", "Disconnect", "Forget") and stands before the Edit. Delete of a
   record with a drill-in lives only in the drill-in footer (`delete_control`). A record with no
   drill-in (a scanned folder, a grant, a saved host, a certificate) keeps one row delete that
-  confirms in place. Anything else a row could do (Clone of a profile, Forget a secret) goes into
+  confirms in place. The Harnesses list is the exception (`D300`): every entry has the same five icon
+  verbs (refresh, sign in, sign out, hide, edit). Anything else a row could do (Clone of a profile, Forget a secret) goes into
   the drill-in. `RowAction` fixes the icon and tooltip of the other icon verbs: `.tip(..)` rewords
   one, `.enabled(false)` greys one out. A list's Add is an icon+label `primary_button` in the
   `section_bar`, or at the right of a `record_list` header. The verbs column keeps
@@ -111,7 +112,7 @@ check.
 | Section page | `section_page(id, bar, body: Vec<AnyElement>)` | the bar pinned, the body scrolling under it, sized to the dialog's body height |
 | Draft form page | `form_page(id, bar: Option<AnyElement>, body, footer)` with `draft_footer(id, save, ready, reason, on_cancel, on_save)` or `discard_confirm(id, on_discard, on_keep)` | a section that is one draft form (project General, project Remote, Task sync). Save is disabled with the reason while `ready` is false |
 | Records | `record_list(id, ListHeader { title, count, filter, add }, rows, empty)` | records: filter above `RECORD_LIST_FILTER_ABOVE` (7), rows in a scroller of their own. A section with one list (or one list per tab) uses `ListHeader::untitled(count, filter)` and puts the title and count on the `section_bar`. A titled header is a sub-heading, only when the section has two or more groups of the same records (own and "From the application") |
-| Row | `list_row(id, title, detail, chips, actions)`, `list_row_with(.., sub: Option<AnyElement>)` | one line, `SETTINGS_LIST_ROW` high, elided, one `row_verb` then the icon `row_action`s in a column of at least `SETTINGS_ROW_VERBS`. `sub` wraps under the row (a `status_line`) |
+| Row | `list_row(id, title, detail, chips, actions)`, `list_row_with(.., sub: Option<AnyElement>)`, `list_row_marked(id, mark: Option<Icon>, ..)` | one line, `SETTINGS_LIST_ROW` high, elided, one `row_verb` then the icon `row_action`s in a column of at least `SETTINGS_ROW_VERBS`. `sub` wraps under the row (a `status_line`). `mark` is a glyph before the title, for a list of several kinds (Harnesses) |
 | Drill-in editor | `detail_page(id, crumbs: &[&str], on_back, banner, body, footer)` with `detail_footer(id, ready, reason, delete, on_cancel, on_save)` and `form_group(label, rows)` | anything edited in a form: Add or Edit drills in, replacing the tab content. Never inline in a list, never a modal over settings. A page that uses `form_group` puts every row in a group, so every group has the same space and rule |
 | Row verb and tag | `row_verb(id, label, enabled, reason, on_click)`, `type_tag(text)`, `state_chip(label, colour, 1.0)` | the row's one labelled quick verb; a type tag; a state |
 | Confirm in place | `delete_control(id, what, confirming, on_ask, on_confirm, on_keep)`, `row_delete_confirm(id, what, on_yes, on_no)`, `inline_confirm(id, text, yes, no, danger, on_yes, on_no)` | Delete (footer, left), a row's delete, Back-with-changes. Every destructive verb answers in place |

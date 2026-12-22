@@ -41,11 +41,11 @@ The harness stopped before it could answer, often because it could not sign in. 
 
 The login an account points at has run out, or never finished.
 
-1. Open **Settings**, then **Harnesses**, and find the account under **Identities**.
-2. Press **Check** on the harness row to read the login's state.
-3. Press **Re-authenticate** and finish the harness's own sign-in in the terminal inside the dialog.
+1. Open **Settings**, then **Harnesses**, and find the harness and account in the list.
+2. Press **Refresh** on its row to read the login's state.
+3. Press **Sign in again** and finish the harness's own sign-in in the terminal inside the dialog.
 
-Closing the dialog during a sign-in abandons it; start again. On macOS, **Check** can say `missing` for a login kept in the keychain while the agent still works. See [Accounts](agents-accounts).
+Closing the dialog during a sign-in abandons it; start again. On macOS, a row can say **Not signed in** or **Not verified** for a login kept in the keychain while the agent still works. See [Accounts](agents-accounts).
 
 A GitHub or GitLab connection that says expired is a connector, not an account: disconnect it and connect again in [Connectors](settings-connectors).
 

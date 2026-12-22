@@ -484,8 +484,11 @@ pub struct PendingLogin {
     /// The account whose config home this login signs in. One home per `(account, harness)`,
     /// so this — not a definition — is what the sign-in is keyed by.
     pub account: String,
-    /// That home: where the login runs and where the harness keeps it.
+    /// Where the login runs: that home, or a scratch folder for the default entry.
     home: PathBuf,
+    /// What the login read as before this sign-in, so one closed by hand can be told apart from
+    /// one that changed nothing.
+    before: LoginStatus,
     /// The launch to spawn under a pseudo-terminal, confined when runs are.
     launch: Launch,
     /// The login process's exit code, written by the pane's reaper before the window hears the
@@ -497,6 +500,11 @@ impl PendingLogin {
     /// What to spawn.
     pub fn launch(&self) -> &Launch {
         &self.launch
+    }
+
+    /// What the login read as before this sign-in started.
+    pub fn before(&self) -> &LoginStatus {
+        &self.before
     }
 
     /// Where the login runs.
@@ -527,6 +535,7 @@ impl PendingLogin {
             agent_type: agent_type.into(),
             account: account.into(),
             home: PathBuf::new(),
+            before: LoginStatus::Missing,
             launch: Launch::default(),
             exit: Default::default(),
         };
@@ -658,6 +667,12 @@ impl Agents {
         self.commands = commands;
     }
 
+    /// The overrides [`Self::set_commands`] took, for a probe that runs on a thread of its own
+    /// ([`with_commands`]).
+    pub(crate) fn commands(&self) -> &BTreeMap<String, String> {
+        &self.commands
+    }
+
     /// Every agent type the library knows, in the order a menu offers them,
     /// each marked with whether its binary is actually on this machine.
     ///
@@ -704,6 +719,7 @@ impl Agents {
                     shares_home: harness.shares_home(),
                     steers: harness.io_support().multi_turn && harness.io_support().steer,
                     device_login: harness.shares_home() && harness.device_login(),
+                    native_logout: harness.native_logout().is_some(),
                     system_prompt: {
                         let support = harness
                             .system_prompt_support(&agent_manager::spec::IoModes::Structured);
@@ -770,8 +786,7 @@ impl Agents {
     pub fn discover_models(&self, agent_type: &str) -> Result<Vec<ModelInfo>> {
         let harness = harness::resolve(agent_type)
             .ok_or_else(|| anyhow!("unknown agent type '{agent_type}'"))?;
-        harness
-            .discover_models()
+        with_commands(&self.commands, || harness.discover_models())
             .with_context(|| format!("discovering {agent_type}'s models"))
     }
 
@@ -810,7 +825,7 @@ impl Agents {
         account: &str,
         agent_type: &str,
     ) -> Result<kubiq_proto::quota::QuotaSnapshot> {
-        quota_of(&self.root, account, agent_type)
+        with_commands(&self.commands, || quota_of(&self.root, account, agent_type))
     }
 
     /// Every account Kubiq knows, each with the harnesses it is actually signed in to.
@@ -836,6 +851,11 @@ impl Agents {
                     .filter(|harness| homes.signed_in(harness.as_ref(), &account.id))
                     .map(|harness| harness.id())
                     .collect(),
+                harnesses: harnesses
+                    .iter()
+                    .filter(|harness| homes.listed(harness.as_ref(), &account.id))
+                    .map(|harness| harness.id())
+                    .collect(),
                 id: account.id,
             })
             .collect())
@@ -848,7 +868,12 @@ impl Agents {
     /// is wherever the harness decided to keep it — on macOS, for Claude Code, the Keychain and
     /// not the home. Without it `accounts()` reports an account signed in to nothing, and every
     /// picker that offers a harness-and-identity pair has nothing to offer (`HomeStore::signed_in`).
+    ///
+    /// The default entry (empty `account`) records nothing: its login is the user's own config.
     pub fn record_sign_in(&self, agent_type: &str, account: &str) -> Result<()> {
+        if account.is_empty() {
+            return Ok(());
+        }
         let harness = harness::resolve(agent_type)
             .ok_or_else(|| anyhow!("unknown agent type '{agent_type}'"))?;
         self.home_store()
@@ -895,8 +920,8 @@ impl Agents {
     ///
     /// **An empty `account` is the native login**, the one in the user's own config
     /// (`ConfigStrategy::Native`, `D194`). It reads the harness's default homes. A native config
-    /// that exists but shows no readable login is `Unknown`, for the same Keychain reason. Only a
-    /// harness with no native config at all is `Missing`.
+    /// that exists but shows no readable login is `Unread`: the login can be in the keychain, and
+    /// nothing says a sign-in ever ran. Only a harness with no native config is `Missing`.
     ///
     /// The read is in place, in the home the harness owns: nothing is copied out and nothing is
     /// written (`G380`'s sibling, `G382`).
@@ -905,19 +930,7 @@ impl Agents {
             return LoginStatus::Missing;
         };
         if account.is_empty() {
-            let native_config_exists = harness.default_homes().iter().any(|dir| dir.exists());
-            return match native_login_validity(harness.as_ref(), now_ms) {
-                Validity::Valid {
-                    expires_at_ms: Some(expires_at_ms),
-                } => LoginStatus::Valid { expires_at_ms },
-                Validity::Valid {
-                    expires_at_ms: None,
-                }
-                | Validity::Unknown => LoginStatus::Unknown,
-                Validity::Expired { expires_at_ms } => LoginStatus::Expired { expires_at_ms },
-                Validity::Empty if native_config_exists => LoginStatus::Unknown,
-                Validity::Empty => LoginStatus::Missing,
-            };
+            return native_status(agent_type, now_ms);
         }
         let homes = self.home_store();
         let Some(home) = homes.home(account, &harness.id()) else {
@@ -939,18 +952,33 @@ impl Agents {
         }
     }
 
-    /// Sign one harness out of `account`: its home goes, and with it the login the harness kept
-    /// there. The account and its other harnesses' homes are untouched — that is what makes this
-    /// different from [`delete_account`](Self::delete_account).
+    /// Sign one named entry out: its home is emptied, and with it goes the login the harness kept
+    /// there. The entry stays listed, so it can be signed in again.
     ///
-    /// Kubiq names no credential file here: removing the home removes whatever the harness put in
+    /// Kubiq names no credential file here: emptying the home removes whatever the harness put in
     /// it, which is the only way to sign out without learning a harness's layout.
-    pub fn delete_harness_login(&self, agent_type: &str, account: &str) -> Result<()> {
+    pub fn sign_out(&self, agent_type: &str, account: &str) -> Result<()> {
         let harness = harness::resolve(agent_type)
             .ok_or_else(|| anyhow!("unknown agent type '{agent_type}'"))?;
         self.home_store()
-            .forget(account, &harness.id())
+            .sign_out(account, &harness.id())
             .with_context(|| format!("signing '{account}' out of {agent_type}"))
+    }
+
+    /// What signs the **default** entry out: the harness's own command, on the user's own config
+    /// (`D300`). Not confined, for the reason [`Self::device_login_home`] gives.
+    pub fn native_logout(&self, agent_type: &str) -> Result<Launch> {
+        let harness = harness::resolve(agent_type)
+            .ok_or_else(|| anyhow!("unknown agent type '{agent_type}'"))?;
+        let mut launch = harness.native_logout().ok_or_else(|| {
+            anyhow!(
+                "{} has no sign-out command. Sign out in the harness itself",
+                harness.display_name()
+            )
+        })?;
+        self.resolve_program(agent_type, &mut launch);
+        self.add_machine_env(&mut launch);
+        Ok(launch)
     }
 
     /// The global definition store, over Kubiq's own root. Built per call, for the same reason
@@ -1542,38 +1570,135 @@ impl Agents {
         Ok(())
     }
 
-    /// Rename an account, and move every harness home keyed by it (`D194`), so the logins stay
-    /// with the identity they were made for. The account store validates the new name; this only
-    /// forwards what it decides.
-    ///
-    /// The homes move **first**. A record renamed over homes that did not move is an account
-    /// whose logins have all silently vanished, and there is no second name to find them under;
-    /// a home moved under a record that then failed to rename is reported here, with both names
-    /// in the sentence, and is one `rename` back.
-    pub fn rename_account(&self, from: &str, to: &str) -> Result<()> {
+    /// Rename one named entry: its home moves with the login in it, and every **global** definition
+    /// that runs on it follows ([`Self::retarget_account`] is the same for a project's own). The
+    /// other harnesses of the same account keep their name.
+    pub fn rename_harness(&self, agent_type: &str, from: &str, to: &str) -> Result<()> {
+        let harness = harness::resolve(agent_type)
+            .ok_or_else(|| anyhow!("unknown agent type '{agent_type}'"))?;
         let homes = self.home_store();
-        homes
-            .rename(from, to)
-            .with_context(|| format!("moving the harness homes of '{from}' to '{to}'"))?;
-        if let Err(error) = self.account_store().rename_account(from, to) {
-            // Put the homes back, so the account and its logins still agree under one name.
-            let _ = homes.rename(to, from);
-            return Err(error);
+        if from == to {
+            return Ok(());
         }
+        if homes.home(to, &harness.id()).is_none() {
+            bail!("'{to}' is not a name a config home can be keyed by");
+        }
+        if homes.listed(harness.as_ref(), to) {
+            bail!(
+                "{} already has an entry named '{to}'",
+                harness.display_name()
+            );
+        }
+        let store = self.account_store();
+        let record = store
+            .account(from)?
+            .ok_or_else(|| anyhow!("no account named '{from}'"))?;
+        // A home that is not an entry can still be in use: an account runs on a key it names, with
+        // no sign-in. With no account of that name, it is what an unfinished sign-in left.
+        let new = store.account(to)?.is_none();
+        if new {
+            homes.forget(to, &harness.id())?;
+        } else if homes.home(to, &harness.id()).is_some_and(|it| it.exists()) {
+            bail!("{} already has a home named '{to}'", harness.display_name());
+        }
+        if new {
+            store.save(&Account {
+                id: to.to_string(),
+                ..record
+            })?;
+        }
+        if let Err(error) = homes.rename(&harness.id(), from, to) {
+            if new {
+                let _ = store.delete_account(to);
+            }
+            return Err(error)
+                .with_context(|| format!("moving the {agent_type} home of '{from}' to '{to}'"));
+        }
+        self.retarget_account(None, agent_type, from, to);
+        self.prune_account(from);
         Ok(())
     }
 
-    /// Delete an account, and with it every harness home keyed by it — the logins go where the
-    /// identity goes (`D194`).
+    /// Point the definitions in `scope`'s store that run `agent_type` as `old` at `new`. Best
+    /// effort: a definition left on the old name would run on the user's own login instead.
     ///
-    /// The record goes first: a record that will not delete leaves the homes where the account
-    /// that still names them can reach them, and homes that will not delete leave no record
-    /// pointing at them for the user to worry about.
-    pub fn delete_account(&self, id: &str) -> Result<()> {
-        self.account_store().delete_account(id)?;
+    /// What a definition runs is read with its `extends` chain folded in. One that takes its
+    /// account from a parent follows the parent, and is written only when that gives it the wrong
+    /// name: a parent of one harness says nothing about a child of another.
+    pub fn retarget_account(
+        &self,
+        scope: Option<ProjectId>,
+        agent_type: &str,
+        old: &str,
+        new: &str,
+    ) {
+        let store = match scope {
+            Some(project) => self.project_definition_store(project),
+            None => self.definition_store(),
+        };
+        let global = self.definition_store();
+        let chain = ScopedProfileStore::new(&global, scope.map(|_| &store as &dyn ProfileStore));
+        let mut wanted: Vec<(DefinitionRecord, Option<String>)> = store
+            .profiles()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|record| {
+                let flat = flattened(&chain, &record.id).unwrap_or_else(|| record.clone());
+                let moves = flat.harness.as_deref() == Some(agent_type)
+                    && flat.account.as_deref() == Some(old);
+                let account = match moves {
+                    true => Some(new.to_string()),
+                    false => flat.account,
+                };
+                (record, account)
+            })
+            .collect();
+        // The ones that name an account go first, so that the others are read after them.
+        wanted.sort_by_key(|(record, _)| record.account.is_none());
+        for (mut record, account) in wanted {
+            let runs_as = flattened(&chain, &record.id).and_then(|flat| flat.account);
+            if account.is_some() && runs_as != account {
+                record.account = account;
+                if let Err(error) = store.save_keeping_standing(&record) {
+                    tracing::warn!("'{}' still runs as '{old}': {error:#}", record.id);
+                }
+            }
+        }
+    }
+
+    /// Delete one named entry, and with it its home and its login (`D194`). The account record goes
+    /// with its last entry.
+    pub fn delete_harness(&self, agent_type: &str, account: &str) -> Result<()> {
+        let harness = harness::resolve(agent_type)
+            .ok_or_else(|| anyhow!("unknown agent type '{agent_type}'"))?;
         self.home_store()
-            .delete(id)
-            .with_context(|| format!("removing the harness homes of '{id}'"))
+            .forget(account, &harness.id())
+            .with_context(|| format!("removing the {agent_type} home of '{account}'"))?;
+        self.prune_account(account);
+        Ok(())
+    }
+
+    /// Remove an account record with nothing left to run on it: it names no credential, and no
+    /// harness has a home under it. A home that is not listed counts, because a run can have made
+    /// it with no sign-in and its conversations are there. Best effort: a record left behind is
+    /// listed nowhere.
+    fn prune_account(&self, account: &str) {
+        let store = self.account_store();
+        let bare = Account {
+            id: account.to_string(),
+            ..Default::default()
+        };
+        if !self.home_store().harnesses(account).is_empty()
+            || store.account(account).ok().flatten() != Some(bare)
+        {
+            return;
+        }
+        let removed = store
+            .delete_account(account)
+            .and_then(|()| self.home_store().delete(account));
+        if let Err(error) = removed {
+            tracing::warn!("the record of '{account}' stays: {error:#}");
+        }
     }
 
     /// Rewrite `launch`'s program to what `agent_type` should actually run.
@@ -1707,18 +1832,21 @@ impl Agents {
                 harness.display_name()
             );
         }
-        if account.trim().is_empty() {
-            bail!("a sign-in needs an account name: the home is keyed by it");
-        }
-        let home = self
-            .home_store()
-            .home(account, &harness.id())
-            .ok_or_else(|| anyhow!("'{account}' is not a name a config home can be keyed by"))?;
-        let templates = harness::FsTemplateStore::new(self.root.join("harness-templates"));
-        provision::prepare_home(harness.as_ref(), &home, &templates)
-            .with_context(|| format!("preparing the {agent_type} home of '{account}'"))?;
+        // The default entry signs in on the user's own config (`D300`). It has no home of Kubiq's
+        // to run in, so it runs in a scratch folder.
+        let named = !account.is_empty();
+        let home = match named {
+            true => self.prepared_home(harness.as_ref(), account)?,
+            false => {
+                let scratch = self.root.join("login-scratch");
+                std::fs::create_dir_all(&scratch)
+                    .with_context(|| format!("creating {}", scratch.display()))?;
+                scratch
+            }
+        };
+        let before = self.check_login(agent_type, account, chrono::Utc::now().timestamp_millis());
         let mut launch = harness
-            .login_home(&home)
+            .login_home(named.then_some(home.as_path()))
             .with_context(|| format!("asking {agent_type} how it signs in"))?;
         self.resolve_program(agent_type, &mut launch);
         self.add_machine_env(&mut launch);
@@ -1727,9 +1855,14 @@ impl Agents {
             let mut spec = agent_manager::spec::RunSpec::new(harness.id(), home.clone());
             spec.isolation = Isolation::Sandboxed(String::new());
             // A run from this home, not a per-run dir: its Keychain item is reachable.
-            spec.config = ConfigStrategy::Home {
-                home: home.clone(),
-                scratch: home.clone(),
+            spec.config = match named {
+                true => ConfigStrategy::Home {
+                    home: home.clone(),
+                    scratch: home.clone(),
+                },
+                false => ConfigStrategy::Native {
+                    scratch: home.clone(),
+                },
             };
             // Read-write on the home, exactly as an ordinary run from it gets — a login that
             // cannot write the home signs nobody in.
@@ -1748,9 +1881,22 @@ impl Agents {
             agent_type: agent_type.to_string(),
             account: account.to_string(),
             home,
+            before,
             launch,
             exit: Default::default(),
         })
+    }
+
+    /// `account`'s config home for `harness`, made ready to sign in to.
+    fn prepared_home(&self, harness: &dyn harness::Harness, account: &str) -> Result<PathBuf> {
+        let home = self
+            .home_store()
+            .home(account, &harness.id())
+            .ok_or_else(|| anyhow!("'{account}' is not a name a config home can be keyed by"))?;
+        let templates = harness::FsTemplateStore::new(self.root.join("harness-templates"));
+        provision::prepare_home(harness, &home, &templates)
+            .with_context(|| format!("preparing the {} home of '{account}'", harness.id()))?;
+        Ok(home)
     }
 
     /// The home a **device-code** sign-in of `account` into `agent_type` lands in, made ready —
@@ -1766,16 +1912,17 @@ impl Agents {
         if !harness.shares_home() || !harness.device_login() {
             bail!("{} has no sign-in by code", harness.display_name());
         }
-        if account.trim().is_empty() {
-            bail!("a sign-in needs an account name: the home is keyed by it");
+        if account.is_empty() {
+            let home =
+                harness.default_homes().into_iter().next().ok_or_else(|| {
+                    anyhow!("{} has no config of its own", harness.display_name())
+                })?;
+            // A harness that never ran has no folder yet, and refuses one that is not there.
+            std::fs::create_dir_all(&home)
+                .with_context(|| format!("creating {}", home.display()))?;
+            return Ok(home);
         }
-        let home = self
-            .home_store()
-            .home(account, &harness.id())
-            .ok_or_else(|| anyhow!("'{account}' is not a name a config home can be keyed by"))?;
-        let templates = harness::FsTemplateStore::new(self.root.join("harness-templates"));
-        provision::prepare_home(harness.as_ref(), &home, &templates)
-            .with_context(|| format!("preparing the {agent_type} home of '{account}'"))?;
+        let home = self.prepared_home(harness.as_ref(), account)?;
         Ok(home)
     }
 
@@ -2881,6 +3028,27 @@ pub(crate) fn resolve_bare(word: &str) -> String {
         .unwrap_or_else(|| word.to_string())
 }
 
+/// Run a library probe with the user's own `commands` (agent type to command line) in place of the
+/// binaries the harnesses name, so that a version, a model list and a plan come from the program
+/// the user's agents run. It can ask the login shell for a `PATH`, so call it off the coordinator's
+/// thread where the probe allows it.
+pub(crate) fn with_commands<T>(
+    commands: &BTreeMap<String, String>,
+    probe: impl FnOnce() -> T,
+) -> T {
+    let programs: harness::Programs = commands
+        .iter()
+        .filter_map(|(agent_type, command)| {
+            let mut words = split_command(command);
+            let program = words.first_mut()?;
+            *program = resolve_bare(program);
+            let harness = harness::resolve(agent_type)?;
+            Some((harness.command().to_string(), words))
+        })
+        .collect();
+    harness::with_programs(&programs, probe)
+}
+
 /// Try `command` as a way to start a harness: split it, resolve a bare program, and run it with
 /// `--version`. Used only for [`Message::CheckAgentCommand`][cac] — the user is typing the answer
 /// and wants to know before saving it, not after a pane fails to spawn.
@@ -2914,20 +3082,94 @@ pub(crate) fn check_command(command: &str) -> (bool, String) {
         Ok(child) => child,
         Err(_) => return (false, "not found on PATH".to_string()),
     };
+    match wait_or_kill(&mut child, std::time::Duration::from_secs(5)) {
+        Some(status) => command_outcome(child, status),
+        None => (false, TIMED_OUT.to_string()),
+    }
+}
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+/// [`check_command`]'s detail for a program that started and did not end.
+const TIMED_OUT: &str = "timed out";
+
+/// Why the user's own `command` for a harness does not run, if it does not. A program that starts
+/// and does not end is not a failure: an ACP adapter has no `--version` and waits for its stdin.
+pub(crate) fn command_problem(command: &str) -> Option<String> {
+    match check_command(command) {
+        (true, _) => None,
+        (false, detail) if detail == TIMED_OUT => None,
+        (false, detail) => Some(format!("Command `{command}` failed: {detail}")),
+    }
+}
+
+/// What the harness's **default** login reads as: the one in the user's own config. Free of
+/// [`Agents`], because the sign-out thread asks it too. See [`Agents::check_login`].
+pub(crate) fn native_status(agent_type: &str, now_ms: i64) -> LoginStatus {
+    let Some(harness) = harness::resolve(agent_type) else {
+        return LoginStatus::Missing;
+    };
+    let native_config_exists = harness.default_homes().iter().any(|dir| dir.exists());
+    match native_login_validity(harness.as_ref(), now_ms) {
+        Validity::Valid {
+            expires_at_ms: Some(expires_at_ms),
+        } => LoginStatus::Valid { expires_at_ms },
+        Validity::Valid {
+            expires_at_ms: None,
+        }
+        | Validity::Unknown => LoginStatus::Unknown,
+        Validity::Expired { expires_at_ms } => LoginStatus::Expired { expires_at_ms },
+        Validity::Empty if native_config_exists => LoginStatus::Unread,
+        Validity::Empty => LoginStatus::Missing,
+    }
+}
+
+/// Wait for `child`, and kill it once `limit` has passed. `None` is a child that was killed.
+fn wait_or_kill(
+    child: &mut std::process::Child,
+    limit: std::time::Duration,
+) -> Option<std::process::ExitStatus> {
+    let deadline = std::time::Instant::now() + limit;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return command_outcome(child, status),
+            Ok(Some(status)) => return Some(status),
             Ok(None) if std::time::Instant::now() < deadline => {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return (false, "timed out".to_string());
+                return None;
             }
         }
+    }
+}
+
+/// Run a harness's own command to its end with no terminal, for its exit code alone.
+pub(crate) fn run_to_end(launch: &Launch) -> Result<()> {
+    let mut cmd = std::process::Command::new(&launch.program);
+    if launch.env_clear {
+        cmd.env_clear();
+    }
+    for name in &launch.env_remove {
+        cmd.env_remove(name);
+    }
+    cmd.args(&launch.args)
+        .envs(launch.env.iter().map(|(name, value)| (name, value)))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("starting {}", launch.program))?;
+    match wait_or_kill(&mut child, std::time::Duration::from_secs(30)) {
+        Some(status) if status.success() => Ok(()),
+        Some(status) => bail!("the command ended with {status}"),
+        None => bail!("the command did not end within 30 s"),
     }
 }
 
@@ -2953,7 +3195,12 @@ fn command_outcome(
     if status.success() {
         (true, line)
     } else {
-        (false, format!("exited with status {status}"))
+        let said = if line.is_empty() {
+            line
+        } else {
+            format!(": {line}")
+        };
+        (false, format!("{status}{said}"))
     }
 }
 
@@ -4812,7 +5059,7 @@ mod tests {
             "the login is pointed at the home"
         );
         assert!(agents.begin_home_login("no-such-harness", "work").is_err());
-        for bad in ["", "  ", "..", "a/b"] {
+        for bad in ["  ", "..", "a/b"] {
             assert!(
                 agents.begin_home_login("claude-code", bad).is_err(),
                 "accepted {bad:?} as an account name"
@@ -4822,6 +5069,28 @@ mod tests {
             agents.accounts().unwrap().is_empty(),
             "a sign-in that has not finished records nothing"
         );
+    }
+
+    /// The default entry signs in and out on the user's own config: neither launch names a home of
+    /// Kubiq's, and a harness with no sign-out command says so.
+    #[test]
+    fn the_default_entry_signs_in_and_out_on_the_users_own_config() {
+        let root = tempfile::TempDir::new().unwrap();
+        let agents = with_a_harness(root.path());
+
+        let pending = agents.begin_home_login("claude-code", "").unwrap();
+        assert!(
+            pending
+                .launch()
+                .env
+                .iter()
+                .all(|(name, _)| name != "CLAUDE_CONFIG_DIR")
+        );
+        agents.record_sign_in("claude-code", "").unwrap();
+        assert!(agents.accounts().unwrap().is_empty(), "it is no account");
+
+        assert!(agents.native_logout("claude-code").is_ok());
+        assert!(agents.native_logout("grok").is_err());
     }
 
     /// A clean sign-in is the one thing that makes an account, and the homes are what say which
@@ -4853,10 +5122,14 @@ mod tests {
         agents.record_account("work").unwrap();
         assert_eq!(agents.accounts().unwrap().len(), 1);
 
-        agents.delete_harness_login("claude-code", "work").unwrap();
+        agents.sign_out("claude-code", "work").unwrap();
         let listed = agents.accounts().unwrap();
-        assert_eq!(listed.len(), 1, "the account survives its sign-out");
         assert!(listed[0].logged_in.is_empty());
+        assert_eq!(listed[0].harnesses, ["claude-code"], "the entry stays");
+        assert!(!login.exists());
+
+        agents.delete_harness("claude-code", "work").unwrap();
+        assert!(agents.accounts().unwrap().is_empty());
         assert!(!home.exists());
     }
 
@@ -4884,7 +5157,7 @@ mod tests {
             LoginStatus::Unknown
         ));
 
-        agents.delete_harness_login("claude-code", "work").unwrap();
+        agents.sign_out("claude-code", "work").unwrap();
         assert!(agents.accounts().unwrap()[0].logged_in.is_empty());
         assert!(matches!(
             agents.check_login("claude-code", "work", 0),
@@ -4892,20 +5165,104 @@ mod tests {
         ));
     }
 
-    /// A rename moves the homes with the identity, so the logins are still there under the new
-    /// name; a delete takes them. `check_login` reads the home the account keys, and a home with
-    /// nothing in it is `Missing` rather than an error.
+    /// An account can run a harness on a key it names, with no sign-in. A rename or a delete of its
+    /// one signed-in entry leaves the key and the other homes, and a home in use is not a free name.
     #[test]
-    fn renaming_an_account_moves_its_homes_and_deleting_takes_them() {
+    fn an_account_that_names_a_key_outlives_its_entries() {
+        let root = tempfile::TempDir::new().unwrap();
+        let agents = with_a_harness(root.path());
+        let homes = agents.home_store();
+        let gateway = Account {
+            id: "work".to_string(),
+            api_key_env: Some("WORK_KEY".to_string()),
+            ..Default::default()
+        };
+        agents.account_store().save(&gateway).unwrap();
+        let sessions = homes.home("work", "opencode").unwrap().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        agents.record_sign_in("claude-code", "work").unwrap();
+
+        agents
+            .rename_harness("claude-code", "work", "day-job")
+            .unwrap();
+        assert_eq!(
+            agents.account_store().account("work").unwrap(),
+            Some(gateway)
+        );
+        assert!(sessions.is_dir());
+
+        agents.record_sign_in("opencode", "home").unwrap();
+        assert!(agents.rename_harness("opencode", "home", "work").is_err());
+        assert!(sessions.is_dir(), "a refused name keeps its home");
+
+        // With no key, a home of another harness is enough to keep the record.
+        agents.record_sign_in("codex", "bare").unwrap();
+        std::fs::create_dir_all(homes.home("bare", "opencode").unwrap()).unwrap();
+        agents.delete_harness("codex", "bare").unwrap();
+        assert!(agents.account_store().account("bare").unwrap().is_some());
+        agents.delete_harness("opencode", "bare").unwrap();
+        assert!(agents.account_store().account("bare").unwrap().is_none());
+    }
+
+    /// A definition can take its harness or its account from a parent, and a rename reads both.
+    #[test]
+    fn a_rename_follows_definitions_through_extends() {
+        let root = tempfile::TempDir::new().unwrap();
+        let agents = with_a_harness(root.path());
+        for (id, extends, harness, account) in [
+            ("base", None, Some("claude-code"), None),
+            ("child", Some("base"), None, Some("work")),
+            ("heir", Some("child"), None, None),
+            ("other", Some("child"), Some("codex"), None),
+        ] {
+            agents
+                .definition_store()
+                .save(&DefinitionRecord {
+                    id: id.to_string(),
+                    extends: extends.map(str::to_string),
+                    harness: harness.map(str::to_string),
+                    account: account.map(str::to_string),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        agents.retarget_account(None, "claude-code", "work", "day-job");
+
+        let store = agents.definition_store();
+        let runs_as = |id: &str| flattened(&store, id).unwrap().account;
+        assert_eq!(runs_as("base"), None);
+        assert_eq!(runs_as("child").as_deref(), Some("day-job"));
+        assert_eq!(runs_as("heir").as_deref(), Some("day-job"));
+        assert_eq!(store.profile("heir").unwrap().unwrap().account, None);
+        assert_eq!(runs_as("other").as_deref(), Some("work"), "another entry");
+    }
+
+    /// A rename moves one entry with its login, and the definitions that run on it follow. The
+    /// other harnesses of the same name stay. A delete takes the entry, and the record goes with
+    /// the last one. A home with nothing in it is `Missing` rather than an error.
+    #[test]
+    fn renaming_an_entry_moves_its_home_alone_and_deleting_takes_it() {
         let root = tempfile::TempDir::new().unwrap();
         let agents = with_a_harness(root.path());
         let claude = harness::resolve("claude-code").unwrap();
         let login_file = claude.login_files().first().expect("a login file").clone();
 
         agents.record_account("work").unwrap();
+        agents.record_sign_in("codex", "work").unwrap();
         let home = agents.home_store().home("work", "claude-code").unwrap();
         std::fs::create_dir_all(home.join(&login_file).parent().unwrap()).unwrap();
         std::fs::write(home.join(&login_file), b"{}").unwrap();
+        for (id, harness) in [("mine", "claude-code"), ("other", "codex")] {
+            agents
+                .definition_store()
+                .save(&DefinitionRecord {
+                    id: id.to_string(),
+                    harness: Some(harness.to_string()),
+                    account: Some("work".to_string()),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
 
         assert_eq!(
             agents.check_login("claude-code", "nobody", 0),
@@ -4921,18 +5278,48 @@ mod tests {
             LoginStatus::Unknown
         );
 
-        agents.rename_account("work", "day-job").unwrap();
+        assert!(agents.rename_harness("claude-code", "work", "a/b").is_err());
+        agents
+            .rename_harness("claude-code", "work", "day-job")
+            .unwrap();
         let moved = agents.home_store().home("day-job", "claude-code").unwrap();
         assert!(moved.join(&login_file).is_file(), "the login moved too");
         assert!(!home.exists());
-        let listed = agents.accounts().unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, "day-job");
-        assert_eq!(listed[0].logged_in, ["claude-code"]);
+        let listed: Vec<_> = agents
+            .accounts()
+            .unwrap()
+            .into_iter()
+            .map(|it| (it.id, it.harnesses))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("day-job".to_string(), vec!["claude-code".to_string()]),
+                ("work".to_string(), vec!["codex".to_string()]),
+            ]
+        );
+        let account_of = |id: &str| {
+            let record = agents.definition_store().profile(id).unwrap().unwrap();
+            record.account.unwrap()
+        };
+        assert_eq!(account_of("mine"), "day-job");
+        assert_eq!(account_of("other"), "work");
 
-        agents.delete_account("day-job").unwrap();
-        assert!(agents.accounts().unwrap().is_empty());
-        assert!(!moved.exists(), "the homes go with the identity");
+        agents.record_sign_in("codex", "home").unwrap();
+        assert!(
+            agents.rename_harness("codex", "work", "home").is_err(),
+            "a taken name is refused"
+        );
+
+        agents.delete_harness("claude-code", "day-job").unwrap();
+        assert!(!moved.exists());
+        assert!(
+            agents
+                .accounts()
+                .unwrap()
+                .iter()
+                .all(|it| it.id != "day-job")
+        );
     }
 
     /// An account id nothing answers to used to fail the whole compose. It now degrades like
@@ -5323,5 +5710,17 @@ mod tests {
 
         assert!(kept.join("projects").join("store.jsonl").exists());
         assert!(!gone.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_custom_command_that_does_not_run_says_why() {
+        assert_eq!(command_problem("true"), None);
+        assert_eq!(
+            command_problem("kubiq-no-such-binary").as_deref(),
+            Some("Command `kubiq-no-such-binary` failed: not found on PATH")
+        );
+        let problem = command_problem("sh -c 'echo no node >&2; exit 3'").unwrap();
+        assert!(problem.ends_with("exit status: 3: no node"), "{problem}");
     }
 }
