@@ -503,7 +503,8 @@ goes directly after 1a.
 
 ## 15. Decisions by the owner
 
-The owner accepted these on 2026-12-22. The build has not started.
+The owner accepted these on 2026-12-22. Phase 1a is built
+([API mode](../features/workbench-api.md)). The other phases are not started.
 
 1. **Format:** OpenCollection YAML is the native request format.
 2. **Edition:** all of it is in the base. Runbooks and checks are in the base and need the engine.

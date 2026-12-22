@@ -87,7 +87,7 @@ impl AppState {
             self.set_rail_mode(mode, cx);
         }
         match &dest.view {
-            View::Control | View::Kb | View::Git | View::Db | View::Storage => {}
+            View::Control | View::Kb | View::Git | View::Db | View::Storage | View::Api => {}
             View::Ide { key } => self.reveal_ide(key, dest.locus.as_ref(), cx),
             View::Explorer { path } => self.reveal_explorer(path.clone(), cx),
             View::Query { path } => self.open_query_file(&path.clone(), cx),
@@ -343,6 +343,7 @@ pub fn rail_of(view: &View, from: RailMode) -> Option<RailMode> {
         View::Git => RailMode::GIT,
         View::Db | View::Query { .. } => RailMode::DB,
         View::Storage => RailMode::STORAGE,
+        View::Api => RailMode::API,
         View::Ide { .. } | View::Explorer { .. } => RailMode::IDE,
         // A teams link names the project of what it points at, but the span is not part of the
         // address: the same card is the same card on a canvas showing one project and on one

@@ -16,6 +16,7 @@ order = [
     "kb/",
     "db/",
     "storage/",
+    "api/",
     "tasks/",
     "teams/",
     "remote/",

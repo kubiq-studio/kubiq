@@ -29,6 +29,9 @@ kubiq-test = { path = "../kubiq-test" }
 # The figure model the figure records are made of (`figure.rs` re-exports it). Default features only:
 # drawing is the host's, so no layout engine enters the interface's graph through here.
 kubiq-figure = { path = "../kubiq-figure" }
+# The API model the API family's records are made of (`api.rs` re-exports it). Default features only:
+# the client is the host's, so the interface cannot send a request through here.
+kubiq-http = { path = "../kubiq-http" }
 serde ={ version = "1.0", features = ["derive"] }
 # ULID behind the contract's id newtypes: sorts by creation time, 26 characters
 ulid = { version = "3", features = ["serde"] }

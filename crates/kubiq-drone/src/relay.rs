@@ -1204,6 +1204,15 @@ fn refusal(message: &Message) -> Option<Message> {
             error: kubiq_proto::repos::CloneError::Refused(NOT_HERE.to_string()),
         },
 
+        // ── API requests ──
+        // The lean host has no HTTP client.
+        Api { project_id, .. } => ApiEvent {
+            project_id: *project_id,
+            event: Box::new(kubiq_proto::api::ApiEvent::Refused {
+                reason: NOT_HERE.to_string(),
+            }),
+        },
+
         // ── version control ──
         // A lean build links no git library at all, which is why the diff is out of the file
         // family too.

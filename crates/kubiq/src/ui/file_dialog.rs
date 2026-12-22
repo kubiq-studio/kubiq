@@ -485,7 +485,13 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         }
         Some(FileDialog::DiscardChanges { key }) => {
             let name = app.file(&key, cx).map_or_else(
-                || crate::state::db::db_tab_label(&key),
+                || match crate::state::api::file_from_key(&key) {
+                    Some(file) => app
+                        .api(cx)
+                        .and_then(|api| api.tab(&key))
+                        .map_or(file.path, |tab| tab.title()),
+                    None => crate::state::db::db_tab_label(&key),
+                },
                 |file| file.name.clone(),
             );
             let pending = crate::state::db::db_table_from_key(&key).is_some()

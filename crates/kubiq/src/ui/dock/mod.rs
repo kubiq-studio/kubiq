@@ -460,6 +460,7 @@ impl WorkbenchPanel {
             PanelKind::DbJobs => db::jobs::tab(app, cx),
             PanelKind::StoreListing(key) => crate::ui::store::listing::tab(app, key, cx),
             PanelKind::StorePreview(key) => crate::ui::store::preview::tab(app, key, cx),
+            PanelKind::ApiRequest(key) => crate::ui::api::tab::tab(app, key, cx),
             PanelKind::Browser(key) => browser::tab(app, key, cx),
             // One slot, two things in it: the tab says which, the way a file's tab says what it is
             // looking at.
@@ -688,6 +689,7 @@ impl BasePanel for WorkbenchPanel {
             && kind.kb_key().is_none()
             && kind.db_key().is_none()
             && kind.store_key().is_none()
+            && kind.api_key().is_none()
             && kind.browser_key().is_none()
             && kind.chat_id().is_none()
             && kind.ext_key().is_none()
@@ -749,6 +751,7 @@ impl BasePanel for WorkbenchPanel {
                 PanelKind::StoreListing(_) | PanelKind::StorePreview(_) => {
                     app.closed_store_panel(&kind, cx)
                 }
+                PanelKind::ApiRequest(_) => app.closed_api_panel(&kind, cx),
                 PanelKind::Browser(_) => app.closed_browser_panel(&kind, cx),
                 PanelKind::Extension(_) => app.closed_ext_panel(&kind, cx),
                 PanelKind::Chat(id) => {
@@ -790,6 +793,7 @@ impl BasePanel for WorkbenchPanel {
             })
             .or_else(|| self.kind.db_key())
             .or_else(|| self.kind.store_key())
+            .or_else(|| self.kind.api_key())
             .or_else(|| self.kind.board_key())
             .or_else(|| self.kind.ext_key())
             .or_else(|| self.kind.browser_key())
@@ -907,6 +911,7 @@ fn body(
         PanelKind::DbJobs => db::jobs::render(app, window, cx),
         PanelKind::StoreListing(key) => crate::ui::store::listing::render(app, key, window, cx),
         PanelKind::StorePreview(key) => crate::ui::store::preview::render(app, key, cx),
+        PanelKind::ApiRequest(key) => crate::ui::api::tab::render(app, key, window, cx),
         PanelKind::Browser(key) => browser::render(app, key, window, cx),
         PanelKind::Task => board::panel(app, window, cx),
         PanelKind::Board(_) => drop_target(centre(app, window, cx), cx),
@@ -1773,6 +1778,12 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
             return None;
         };
         return key_from_payload(payload).map(PanelKind::StorePreview);
+    }
+    if name == PanelKind::API_REQUEST {
+        let PanelInfo::Panel(payload) = &state.info else {
+            return None;
+        };
+        return key_from_payload(payload).map(PanelKind::ApiRequest);
     }
     if name == PanelKind::BROWSER {
         let PanelInfo::Panel(payload) = &state.info else {

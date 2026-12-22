@@ -30,6 +30,7 @@ vendored third-party crate, and everything else is documentation or tooling.
 | `crates/kubiq-host/` | the headless host: processes, pseudo-terminals, projects, the work |
 | `crates/kubiq-db/` | the database engine: model, SQL analysis, edit rendering, drivers behind a feature |
 | `crates/kubiq-store/` | the object-store engine: the driver spec and model, and behind a feature the S3, Azure Blob and SFTP drivers, a leaf |
+| `crates/kubiq-http/` | the HTTP request engine: OpenCollection files, variables, masking, curl, and behind a feature the blocking client, a leaf |
 | `crates/kubiq-md/` | the markdown engine: a source-ranged block table, a leaf with no GPUI |
 | `crates/kubiq-code/` | the code engine: tree-sitter symbols from text, nested, a leaf with no GPUI |
 | `crates/kubiq-test/` | the test engine: the test model, one adapter for each tool, the report parsers, a leaf |

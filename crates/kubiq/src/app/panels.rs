@@ -820,6 +820,17 @@ impl AppState {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
         }
+        let requests: Vec<String> = self
+            .projects
+            .get(&project)
+            .map(|open| open.api.tabs.iter().map(|tab| tab.key.clone()).collect())
+            .unwrap_or_default();
+        for key in requests {
+            let kind = PanelKind::ApiRequest(key);
+            if !self.panels.contains_key(&kind) {
+                self.pending_panels.push(PanelEdit::Open(kind));
+            }
+        }
     }
 
     /// Make the dock's named-board tabs the enabled boards of one project (`T-360`), the same
@@ -1435,6 +1446,10 @@ impl AppState {
                     None if kind.store_key().is_some() => kind.store_key().is_some_and(|key| {
                         self.open_project(cx)
                             .is_some_and(|open| open.store.holds_tab(key))
+                    }),
+                    None if kind.api_key().is_some() => kind.api_key().is_some_and(|key| {
+                        self.open_project(cx)
+                            .is_some_and(|open| open.api.tab(key).is_some())
                     }),
                     None if kind.browser_key().is_some() => browser_open,
                     // A query store file is open while its SQL tab is.

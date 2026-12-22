@@ -401,6 +401,8 @@ struct Coordinator {
     /// A project's object stores (`crate::data`): the same hand-over as `db`, for the `Store*`
     /// family.
     data: crate::data::Data,
+    /// A project's API collections (`crate::api`): the same hand-over, and one thread per send.
+    api: crate::api::Api,
     /// The thread that reads a project's repository. A status walk is seconds on a large tree, and
     /// seconds here would stall every pane behind it.
     git: Git,
@@ -1306,6 +1308,7 @@ impl Coordinator {
                 store: Arc::new(crate::connectors::store::Store::open(&root.path)),
             }),
         );
+        let api = crate::api::Api::new(root.path.clone());
         // The PostgreSQL tool folders per major version, read from the settings at each search.
         let tool_settings = settings.clone();
         crate::db::utility::set_tool_dirs(Arc::new(move || {
@@ -1683,6 +1686,7 @@ impl Coordinator {
             kb,
             db,
             data,
+            api,
             git: Git::start(),
             quota: crate::quota::Quota::start(quota_root),
             quotas: crate::quota::Quotas::new(),
@@ -5195,6 +5199,60 @@ impl Coordinator {
             }
             Message::RunbookEvent { .. } => {
                 tracing::warn!("the host was sent a runbook event, which only it may send");
+            }
+
+            // ── the API family ──────────────────────────────────────
+            // Rooted as a runbook is: the files are in the folder the window shows, and the list,
+            // the values and the secrets are the owner's. `Api` queues all of it, so nothing here
+            // blocks. A drone-served project has no local folder to read.
+            Message::Api {
+                project_id,
+                request,
+            } => {
+                let asker = self.host.mailbox(To::Client(client));
+                let owner = self.projects.owner_record(project_id);
+                match self.projects.record(project_id) {
+                    Some(record) if record.runs_on.is_none() => {
+                        let workspace = owner
+                            .and_then(|owner| owner.workspace(project_id))
+                            .map_or_else(|| record.name.clone(), |ws| ws.name.clone());
+                        let roots = owner.map_or_else(
+                            || vec![project_id],
+                            |owner| {
+                                std::iter::once(owner.id)
+                                    .chain(owner.workspaces.iter().map(|ws| ws.id))
+                                    .collect()
+                            },
+                        );
+                        self.api.handle(
+                            crate::api::Ctx {
+                                asker,
+                                everyone: self.host.mailbox(To::Everyone),
+                                project_id,
+                                project_path: PathBuf::from(&record.path),
+                                workspace,
+                                roots,
+                            },
+                            *request,
+                        );
+                    }
+                    found => {
+                        let reason = if found.is_some() {
+                            "This project runs on a drone. Kubiq cannot send its API requests yet."
+                        } else {
+                            "There is no such project."
+                        };
+                        asker.send(Message::ApiEvent {
+                            project_id,
+                            event: Box::new(kubiq_proto::api::ApiEvent::Refused {
+                                reason: reason.to_string(),
+                            }),
+                        });
+                    }
+                }
+            }
+            Message::ApiEvent { .. } => {
+                tracing::warn!("the host was sent an API event, which only it may send");
             }
 
             // ── the test family ─────────────────────────────────────

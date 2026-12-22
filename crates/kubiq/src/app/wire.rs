@@ -686,6 +686,9 @@ impl AppState {
         let Some(message) = self.receive_store(message, cx) else {
             return;
         };
+        let Some(message) = self.receive_api(message, cx) else {
+            return;
+        };
         let Some(message) = self.receive_ext(message, cx) else {
             return;
         };

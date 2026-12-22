@@ -8,6 +8,8 @@
 //! renders nothing and has no opinion about layout or colour.
 //!
 //! - `config`: where Kubiq's config root is, and how it is found
+//! - `api`: a project's API collections — the source list, the item files, the sealed secrets and
+//!   the origins they may reach, one thread for each send, and the masked history (behind `api`)
 //! - `connectors`: the identities Kubiq holds at external services, and the flows that obtain them
 //!   (behind `listener`)
 //! - `assist`: whether a suggestion can be asked for, and the backend that writes one (behind
@@ -95,6 +97,8 @@
 pub(crate) mod acp;
 #[cfg(feature = "harness")]
 pub mod agent;
+#[cfg(feature = "api")]
+pub mod api;
 #[cfg(feature = "harness")]
 pub mod archify;
 pub mod armed;

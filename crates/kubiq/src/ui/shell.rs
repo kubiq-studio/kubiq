@@ -222,6 +222,8 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .is_some_and(|db| db.create.is_some())
                 .then(|| crate::ui::db::object::create_prompt(app, window, cx)),
         )
+        // A question of the API mode, in `Layer`'s order after the new database's name.
+        .children(crate::ui::api::dialogs::render(app, window, cx))
         // The password a protected wiki asks for, in `Layer`'s order after the database's.
         .children(
             app.kb(cx)

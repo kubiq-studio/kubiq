@@ -2162,6 +2162,11 @@ impl AppState {
             self.save_foreign_item(&item, cx);
             return;
         }
+        // A request tab writes through its source, with the revision it read.
+        if let Some(PanelKind::ApiRequest(key)) = self.workbench.active_panel.clone() {
+            self.save_api_tab(&key, cx);
+            return;
+        }
         // A tab holding a plan or a mission document saves through the document's own path
         // (`SavePlan`, with its revision guard), not as a file.
         if let Some(key) = self

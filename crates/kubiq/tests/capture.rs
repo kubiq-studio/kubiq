@@ -2825,3 +2825,378 @@ fn canvas_capture() {
         fx.shot(&format!("canvas-settings-{name}"));
     }
 }
+
+/// API mode: the source tree, an open request with its variables, a JSON answer and the other
+/// states of the tab, in a dark and a light theme. `KUBIQ_SHOTS` names the folder.
+#[test]
+#[ignore]
+fn api_capture() {
+    use kubiq::state::api::tab::{Answer, Facet, Pane};
+    use kubiq::state::api::{Node, api_key};
+    use kubiq_proto::api::{
+        ApiEnvironment, ApiEvent, ApiFile, ApiFound, ApiNode, ApiRequest, ApiSource, ApiTree,
+        CollectionPlace, Exchange, HistoryOutcome, HistoryRow, ItemKind, Layer, OpenedFile, Pair,
+        ResponseView, SendFailure, SentView, VariableView,
+    };
+    use kubiq_proto::bus::FromClient;
+    use kubiq_proto::ids::{ApiHistoryId, ApiSourceId};
+
+    const REQUEST: &str = r#"info:
+  name: Create an order
+  type: http
+http:
+  method: POST
+  url: "{{base_url}}/v1/orders"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Trace
+      value: "{{$guid}}"
+      disabled: true
+  params:
+    - name: expand
+      value: customer
+      type: query
+    - name: dry_run
+      value: "1"
+      type: query
+      disabled: true
+  body:
+    type: json
+    data: |-
+      {
+        "customer": "{{customer}}",
+        "lines": [{ "sku": "KB-1", "quantity": 2 }]
+      }
+  auth:
+    type: bearer
+    token: "{{token}}"
+examples:
+  - name: empty order
+    request:
+      body: { type: json, data: '{ "lines": [] }' }
+  - name: unknown customer
+    request:
+      url: "{{base_url}}/v1/orders"
+docs: Makes an order for a customer.
+"#;
+    const ENVIRONMENT: &str = "name: staging\nvariables:\n  - name: base_url\n    value: https://staging.shop.test\n  - name: customer\n    value: \"\"\n  - secret: true\n    name: token\n  - secret: true\n    name: admin_token\n";
+    const ANSWER: &str = r#"{"id":"ord_48213","status":"pending","total":129.5,"paid":false,"customer":{"id":"cus_77","name":"Ada Lovelace","email":"ada@shop.test"},"lines":[{"sku":"KB-1","quantity":2,"price":49.75},{"sku":"SHIP","quantity":1,"price":30}],"note":null}"#;
+
+    let mut fx = open();
+    let project = fx.project;
+    let event = |fx: &mut Fx, event: ApiEvent| {
+        fx.send(Message::ApiEvent {
+            project_id: project,
+            event: Box::new(event),
+        })
+    };
+    let node = |path: &str, name: &str, method: Option<&str>, children: Vec<ApiNode>| ApiNode {
+        path: path.to_string(),
+        name: name.to_string(),
+        kind: match method {
+            Some(_) => ItemKind::Http,
+            None => ItemKind::Folder,
+        },
+        method: method.map(str::to_string),
+        problem: None,
+        children,
+    };
+    let environment = |name: &str, protected: bool, secrets: Vec<(&str, bool)>| ApiEnvironment {
+        name: name.to_string(),
+        path: format!("environments/{name}.yml"),
+        protected,
+        verify_off: false,
+        ca_file: None,
+        secrets: secrets
+            .into_iter()
+            .map(|(name, saved)| (name.to_string(), saved))
+            .collect(),
+        problem: None,
+    };
+
+    fx.state
+        .clone()
+        .update(&mut fx.cx, |s, cx| s.toggle_mode(RailMode::API, cx));
+    fx.mode(RailMode::API);
+    event(&mut fx, ApiEvent::Sources(Vec::new()));
+    event(
+        &mut fx,
+        ApiEvent::Found(vec![ApiFound {
+            name: "Shop API".to_string(),
+            path: "api/shop".to_string(),
+        }]),
+    );
+    fx.shot("api-empty");
+
+    let source = ApiSource {
+        id: ApiSourceId::generate(),
+        name: "Shop API".to_string(),
+        collection: CollectionPlace::Folder {
+            path: "api/shop".to_string(),
+        },
+    };
+    let source_id = source.id;
+    event(&mut fx, ApiEvent::Sources(vec![source]));
+    let mut broken = node("orders/refund.yml", "refund.yml", Some("POST"), Vec::new());
+    broken.method = None;
+    broken.problem = Some("Line 4: the mapping has no value.".to_string());
+    event(
+        &mut fx,
+        ApiEvent::Tree(ApiTree {
+            source: source_id,
+            items: vec![
+                node(
+                    "orders",
+                    "Orders",
+                    None,
+                    vec![
+                        node("orders/list.yml", "List orders", Some("GET"), Vec::new()),
+                        node(
+                            "orders/create.yml",
+                            "Create an order",
+                            Some("POST"),
+                            Vec::new(),
+                        ),
+                        node(
+                            "orders/replace.yml",
+                            "Replace an order",
+                            Some("PUT"),
+                            Vec::new(),
+                        ),
+                        node(
+                            "orders/change.yml",
+                            "Change an order",
+                            Some("PATCH"),
+                            Vec::new(),
+                        ),
+                        node(
+                            "orders/delete.yml",
+                            "Delete an order",
+                            Some("DELETE"),
+                            Vec::new(),
+                        ),
+                        broken,
+                    ],
+                ),
+                node("customers", "Customers", None, Vec::new()),
+                node("health.yml", "Health", Some("HEAD"), Vec::new()),
+            ],
+            environments: vec![
+                environment(
+                    "staging",
+                    false,
+                    vec![("token", true), ("admin_token", false)],
+                ),
+                environment("production", true, vec![("token", true)]),
+            ],
+            problem: None,
+        }),
+    );
+
+    let file = ApiFile {
+        source: source_id,
+        path: "orders/create.yml".to_string(),
+    };
+    let key = api_key(&file);
+    let state = fx.state.clone();
+    let open_file = file.clone();
+    state.update(&mut fx.cx, |s, cx| {
+        s.choose_api_environment(Some("staging".to_string()), cx);
+        s.toggle_api_node(Node::Environments(source_id), cx);
+        s.open_api_file(open_file, cx);
+    });
+    fx.cx.run_until_parked();
+    event(
+        &mut fx,
+        ApiEvent::Opened {
+            file: file.clone(),
+            result: Ok(OpenedFile {
+                text: REQUEST.to_string(),
+                revision: "1".to_string(),
+            }),
+        },
+    );
+    let variable = |name: &str, layer, secret, value: Option<&str>| VariableView {
+        name: name.to_string(),
+        layer,
+        secret,
+        value: value.map(str::to_string),
+    };
+    let k = key.clone();
+    state.update(&mut fx.cx, |s, cx| {
+        let tab = s.api_mut(cx).and_then(|api| api.tab_mut(&k)).expect("tab");
+        tab.variables = vec![
+            variable(
+                "base_url",
+                Some(Layer::Environment),
+                false,
+                Some("https://staging.shop.test"),
+            ),
+            variable("customer", None, false, None),
+            variable("token", Some(Layer::Secret), true, None),
+        ];
+        cx.notify();
+    });
+
+    // One send, answered the way the host answers it.
+    let send = |fx: &mut Fx| {
+        while fx
+            .host
+            .recv_timeout(std::time::Duration::from_millis(50))
+            .is_ok()
+        {}
+        let k = key.clone();
+        fx.state
+            .clone()
+            .update(&mut fx.cx, |s, cx| s.send_api(&k, cx));
+        fx.cx.run_until_parked();
+        loop {
+            let said = fx
+                .host
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("the send leaves");
+            if let FromClient::Said {
+                message: Message::Api { request, .. },
+                ..
+            } = said
+                && let ApiRequest::Send { id, .. } = *request
+            {
+                return id;
+            }
+        }
+    };
+    let id = send(&mut fx);
+    fx.shot("api-sending");
+    event(
+        &mut fx,
+        ApiEvent::Done {
+            id,
+            result: Err(SendFailure::NeedsOrigin {
+                origin: "https://staging.shop.test".to_string(),
+                secrets: vec!["token".to_string()],
+            }),
+        },
+    );
+    fx.shot("api-origin");
+    state.update(&mut fx.cx, |s, cx| s.close_api_dialog(cx));
+    fx.cx.run_until_parked();
+    fx.shot("api-origin-refused");
+
+    let id = send(&mut fx);
+    event(
+        &mut fx,
+        ApiEvent::Done {
+            id,
+            result: Ok(Box::new(Exchange {
+                sent: SentView {
+                    method: "POST".to_string(),
+                    url: "https://staging.shop.test/v1/orders?expand=customer".to_string(),
+                    headers: vec![
+                        Pair::new("Accept", "application/json"),
+                        Pair::new("Authorization", "Bearer \u{2022}\u{2022}\u{2022}"),
+                    ],
+                    body: "{\n  \"customer\": \"cus_77\"\n}".to_string(),
+                },
+                response: ResponseView {
+                    status: 201,
+                    status_text: "Created".to_string(),
+                    headers: vec![
+                        Pair::new("content-type", "application/json; charset=utf-8"),
+                        Pair::new("location", "/v1/orders/ord_48213"),
+                    ],
+                    body: ANSWER.as_bytes().to_vec(),
+                    size: ANSWER.len() as u64,
+                    truncated: false,
+                    elapsed_ms: 184,
+                    redirects: Vec::new(),
+                },
+            })),
+        },
+    );
+    fx.shot("api-dark");
+    fx.theme(ThemeId::LIGHT);
+    fx.shot("api-light");
+    fx.theme(ThemeId::DARK);
+
+    for (pane, name) in [
+        (Pane::Headers, "headers"),
+        (Pane::Body, "body"),
+        (Pane::Auth, "auth"),
+        (Pane::Docs, "docs"),
+    ] {
+        let k = key.clone();
+        state.update(&mut fx.cx, |s, cx| s.show_api_pane(&k, pane, cx));
+        fx.cx.run_until_parked();
+        fx.shot(&format!("api-pane-{name}"));
+    }
+    let k = key.clone();
+    state.update(&mut fx.cx, |s, cx| {
+        s.show_api_raw(&k, true, cx);
+        s.pick_api_example(&k, Some(0), cx);
+        s.show_api_pane(&k, Pane::Body, cx);
+    });
+    fx.cx.run_until_parked();
+    fx.shot("api-raw-example");
+    let k = key.clone();
+    state.update(&mut fx.cx, |s, cx| s.show_api_answer(&k, Answer::Sent, cx));
+    fx.cx.run_until_parked();
+    fx.shot("api-sent");
+    let k = key.clone();
+    state.update(&mut fx.cx, |s, cx| {
+        s.show_api_answer(&k, Answer::History, cx)
+    });
+    let past = |at: i64, status: Option<u16>| HistoryRow {
+        id: ApiHistoryId::generate(),
+        at,
+        environment: Some("staging".to_string()),
+        example: None,
+        method: "POST".to_string(),
+        url: "https://staging.shop.test/v1/orders?expand=customer".to_string(),
+        outcome: match status {
+            Some(status) => HistoryOutcome::Answered {
+                status,
+                elapsed_ms: 184,
+            },
+            None => HistoryOutcome::Failed("The connection was refused.".to_string()),
+        },
+    };
+    event(
+        &mut fx,
+        ApiEvent::History {
+            file: file.clone(),
+            rows: vec![
+                past(1_797_000_000_000, Some(201)),
+                past(1_796_999_000_000, Some(422)),
+                past(1_796_998_000_000, None),
+            ],
+        },
+    );
+    fx.shot("api-history");
+    let k = key.clone();
+    state.update(&mut fx.cx, |s, cx| {
+        s.pick_api_example(&k, None, cx);
+        s.show_api_facet(&k, Facet::Yaml, cx)
+    });
+    fx.cx.run_until_parked();
+    fx.shot("api-yaml");
+
+    let environment = ApiFile {
+        source: source_id,
+        path: "environments/staging.yml".to_string(),
+    };
+    let open_file = environment.clone();
+    state.update(&mut fx.cx, |s, cx| s.open_api_file(open_file, cx));
+    fx.cx.run_until_parked();
+    event(
+        &mut fx,
+        ApiEvent::Opened {
+            file: environment,
+            result: Ok(OpenedFile {
+                text: ENVIRONMENT.to_string(),
+                revision: "1".to_string(),
+            }),
+        },
+    );
+    fx.shot("api-environment");
+}

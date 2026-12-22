@@ -5660,6 +5660,7 @@ dependencies = [
  "kubiq-db",
  "kubiq-draw",
  "kubiq-figure",
+ "kubiq-http",
  "kubiq-md",
  "kubiq-notebook",
  "kubiq-proto",
@@ -5868,6 +5869,7 @@ dependencies = [
  "kubiq-code",
  "kubiq-db",
  "kubiq-figure",
+ "kubiq-http",
  "kubiq-notebook",
  "kubiq-proto",
  "kubiq-runbook",
@@ -5911,6 +5913,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kubiq-http"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror 2.0.21",
+ "ureq 3.4.2",
+ "url",
+]
+
+[[package]]
 name = "kubiq-md"
 version = "0.1.0"
 dependencies = [
@@ -5936,6 +5952,7 @@ dependencies = [
  "kubiq-cells",
  "kubiq-db",
  "kubiq-figure",
+ "kubiq-http",
  "kubiq-notebook",
  "kubiq-runbook",
  "kubiq-store",

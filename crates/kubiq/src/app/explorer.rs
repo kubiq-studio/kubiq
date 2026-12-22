@@ -1246,6 +1246,8 @@ impl AppState {
                     if let Some(project) = self.project(cx) {
                         self.discard_db_tab(project, &key, cx);
                     }
+                } else if crate::state::api::file_from_key(&key).is_some() {
+                    self.discard_api_tab(&key, cx);
                 } else {
                     self.force_close_tab(&key, cx);
                 }

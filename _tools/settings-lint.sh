@@ -40,9 +40,9 @@ check() {
 }
 
 # A dimmed look says nothing. Scanned over every file under ui/ that draws a settings page, and over
-# the kb and db folders, which hold settings forms too.
+# the kb, store and api folders, which hold settings forms too.
 check "dimmed button: use a disabled button that says why" \
-  '\.opacity\(0\.[1-6]' "${files[@]}" $ui/kb $ui/store
+  '\.opacity\(0\.[1-6]' "${files[@]}" $ui/kb $ui/store $ui/api
 check "px(52.) is the old fixed width" 'px\(52\.\)' "${files[@]}"
 # A literal false focus, also when the call spans lines.
 hits=$(rg -U -n --no-heading '\bfield\([^;]*?,\s*false,?\s*\)' "${files[@]}" 2>/dev/null \

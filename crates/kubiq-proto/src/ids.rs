@@ -478,3 +478,20 @@ ulid_id! {
     /// agent starts and one a window starts are named the same way.
     TestRunId
 }
+
+ulid_id! {
+    /// One API source of a project: a request collection. Minted by the **interface**, as
+    /// [`KbSourceId`] is: the source list is saved whole.
+    ApiSourceId
+}
+
+ulid_id! {
+    /// One send of an API request, from the `Send` that asks for it to the `Done` that ends it.
+    /// Minted by the **interface**, so an answer to a send the tab gave up on is dropped.
+    ApiSendId
+}
+
+ulid_id! {
+    /// One kept send in a request's history. Minted **host-side** when it is written.
+    ApiHistoryId
+}

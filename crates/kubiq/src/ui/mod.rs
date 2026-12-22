@@ -12,6 +12,7 @@ pub mod acp_capabilities;
 pub mod agent_definitions;
 pub mod agents;
 pub mod all_projects;
+pub mod api;
 pub mod archify;
 pub mod ask;
 pub mod board;

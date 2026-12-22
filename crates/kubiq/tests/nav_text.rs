@@ -29,6 +29,7 @@ fn views() -> Vec<View> {
         View::Git,
         View::Db,
         View::Storage,
+        View::Api,
         View::Logs,
         View::Ide {
             key: "crates/kubiq/src/app/nav.rs".into(),
@@ -244,6 +245,8 @@ fn a_file_is_a_node_address_with_a_preferred_lens() {
     assert_eq!((db.view, db.lens), (View::Db, None));
     let storage = Destination::from_str(&format!("kubiq://{id}/storage")).unwrap();
     assert_eq!((storage.view, storage.lens), (View::Storage, None));
+    let api = Destination::from_str(&format!("kubiq://{id}/api")).unwrap();
+    assert_eq!((api.view, api.lens), (View::Api, None));
     let db = Destination::from_str(&format!("kubiq://{id}/db?lens=all")).unwrap();
     assert_eq!(
         db.lens.as_deref(),

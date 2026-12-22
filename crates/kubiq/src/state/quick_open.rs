@@ -1,7 +1,8 @@
 //! Cross-source quick-open (`inbox-unified-explorer` §8.3): what the explorer's filter finds when
 //! it searches more than the project files.
 //!
-//! **A prefix chooses the sources.** `f:` searches files, `k:` KB documents, `t:` tables, `q:`
+//! **A prefix chooses the sources.** `f:` searches files, `k:` KB documents, `t:` tables, `a:` API
+//! requests, `q:`
 //! query store files, and `*` every source. With no prefix the filter searches the sources the
 //! explorer draws. The Explorer lens is the exception: there it searches the project files alone
 //! (`AppState::quick_scope`). When the scope is the project files alone, the filter stays the tree
@@ -55,6 +56,7 @@ pub fn scope(text: &str, shown: &[RootKind]) -> Scope {
         ("k:", RootKind::Kb),
         ("t:", RootKind::Data),
         ("q:", RootKind::Queries),
+        ("a:", RootKind::Apis),
     ] {
         if let Some(rest) = text.strip_prefix(prefix) {
             return prefixed(vec![root], rest);
@@ -78,6 +80,8 @@ pub enum Target {
     Table { conn: DbConnId, id: String },
     /// A file of the query store, by its path in the store.
     Query(String),
+    /// A request of an API source.
+    Api(kubiq_proto::api::ApiFile),
 }
 
 /// One line of the hit list.
@@ -115,6 +119,17 @@ pub struct Candidates {
     pub docs: Vec<DocEntry>,
     pub tables: Vec<TableEntry>,
     pub queries: Vec<String>,
+    pub requests: Vec<ApiEntry>,
+}
+
+/// A request that an API source has listed.
+#[derive(Clone, Debug)]
+pub struct ApiEntry {
+    pub file: kubiq_proto::api::ApiFile,
+    /// The method and the name, `POST Create order`.
+    pub name: String,
+    /// The source and the folder it sits in, as the hit's detail.
+    pub place: String,
 }
 
 /// The hits for a scope, source by source in the explorer's order. A needle shorter than `min`
@@ -187,6 +202,18 @@ pub fn hits(scope: &Scope, candidates: &Candidates, min: usize) -> Vec<Hit> {
                 .collect(),
             // The stores are listed on demand, so nothing of them is known to search.
             RootKind::Storage => Vec::new(),
+            RootKind::Apis => candidates
+                .requests
+                .iter()
+                .filter(|entry| matches(&entry.name))
+                .map(|entry| Hit {
+                    root,
+                    label: entry.name.clone(),
+                    detail: entry.place.clone(),
+                    target: Target::Api(entry.file.clone()),
+                })
+                .take(SOURCE_MAX)
+                .collect(),
         };
         out.extend(found);
     }
@@ -266,6 +293,7 @@ mod tests {
                 place: "main/shop/public".into(),
             }],
             queries: vec!["reports/orders.sql".into(), "other.sql".into()],
+            requests: Vec::new(),
         }
     }
 

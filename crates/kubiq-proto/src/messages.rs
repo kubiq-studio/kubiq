@@ -2423,6 +2423,25 @@ pub enum Message {
         event: Box<crate::runbook::RunbookEvent>,
     },
 
+    // ── API family: UI → host ───────────────────────────────────────
+    // A project's API sources, the requests in them and each send. Rooted as the runbook family is:
+    // a workspace's id reads that workspace's files, while the source list, the values and the
+    // secrets are its project's. One variant carries the request enum (`api::ApiRequest`), so the
+    // family stays in its own file.
+    /// Ask something of a project's APIs. See [`crate::api::ApiRequest`] for what answers each.
+    Api {
+        project_id: ProjectId,
+        request: Box<crate::api::ApiRequest>,
+    },
+
+    // ── API family: host → UI ───────────────────────────────────────
+    /// The answer to one [`Message::Api`]: a list, a tree and a change to every window, the rest
+    /// to the asker.
+    ApiEvent {
+        project_id: ProjectId,
+        event: Box<crate::api::ApiEvent>,
+    },
+
     // ── Test family: UI → host ──────────────────────────────────────
     // A project's tests: its configuration, its tree and its runs, all the host's. Project-scoped
     // like the runbook family, and for its reason: a run is no pane. One variant carries the
@@ -5238,6 +5257,8 @@ impl Message {
             | Message::ArchifyToolCall { project_id, .. }
             | Message::Notebook { project_id, .. }
             | Message::NotebookEvent { project_id, .. }
+            | Message::Api { project_id, .. }
+            | Message::ApiEvent { project_id, .. }
             | Message::Runbook { project_id, .. }
             | Message::RunbookEvent { project_id, .. }
             | Message::Tests { project_id, .. }

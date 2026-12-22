@@ -1,0 +1,28 @@
+[package]
+name = "kubiq-http"
+version = "0.1.0"
+edition = "2024"
+license-file = "../../LICENSE"
+description = "The HTTP request engine: OpenCollection files read and edited, variables resolved, secrets masked, curl in and out and, behind `client`, the blocking client. A leaf — no Kubiq crate, no GPUI."
+publish = false
+
+[features]
+default = []
+# The client: the host only. The interface builds without it, so it cannot send a request.
+client = ["dep:ureq", "dep:rustls-native-certs"]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1"
+# The OpenCollection files. Already in the lock through agent-manager.
+serde_yaml = "0.9"
+thiserror = "2"
+# Basic auth, and the encoded forms of a secret that the mask looks for.
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+# URL parsing, origins and query encoding. Already in the lock.
+url = "2"
+# `{{$uuid}}` and `{{$timestamp}}` are values the caller passes in, so the engine stays pure.
+# The build kubiq-store and kubiq-db already use: rustls, no tokio.
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"], optional = true }
+# The system's roots, for an environment that adds its own CA. Already in the lock.
+rustls-native-certs = { version = "0.8", optional = true }

@@ -202,6 +202,9 @@ categories:
     mode-db:
       goal: the project's databases — a stack of disks, the mark for a data store
       keywords: [database, db, sql, data, tables, query]
+    mode-api:
+      goal: the project's APIs — a request that goes out and the answer that comes back
+      keywords: [api, http, rest, request, response, endpoint, client]
     mode-storage:
       goal: the project's object stores and file servers — a bucket, the mark for stored files
       keywords: [storage, bucket, s3, blob, container, sftp, objects, files]

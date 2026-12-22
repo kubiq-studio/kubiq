@@ -7087,6 +7087,46 @@ Claude Code 2.1.354 offers `io.modelcontextprotocol/ui` only when the undocument
 
 **Cost:** a view from a third-party MCP server does not show in a Kubiq chat (`G612`).
 
+### D297 — A request is an OpenCollection file, and Kubiq edits it in place
+
+The API client's collections are OpenCollection YAML, the default format of Bruno. A Bruno
+collection opens with no import. `kubiq-http` reads a file leniently and edits its text: an edit
+rewrites only the block it changes, and the result must parse to the old value with exactly that
+change. An edit that cannot be made so is refused. A key, a script or an item that Kubiq does not
+know stays in the file. Kubiq does not run scripts and says so on the request.
+
+**Why:** requests are files in git, and a second tool can open them. The format has examples,
+captures, assertions and secret variables. A format of our own would be one more that no tool opens.
+
+**Cost:** Kubiq follows a 0.x specification that others own. A file with an unusual layout is
+edited as YAML only.
+
+### D298 — An API secret is sealed on this machine and bound to the origins a person allowed
+
+An environment file declares a secret and holds no value. The value is sealed as `D201` seals a
+database password, in `local/api-secrets.toml`. Each secret has a list of allowed origins (scheme,
+host and port) in `local/api-values.toml`. The host checks the final URL, after substitution, before
+it opens a connection. A send to an origin that is not on the list is refused with `NeedsOrigin`, and
+the window asks the person. A redirect to another origin drops the headers that hold a secret. A
+body that holds a secret is not sent again to another origin.
+
+**Why:** an environment file is a project file. A pull request or an agent can change `base_url`, and
+the next send would give another host the password. `D291` closes the same hole for Azure tokens.
+
+**Cost:** one question for each new origin, on each machine.
+
+### D299 — The host sends every API request, through a blocking client behind a trait
+
+`kubiq-http`'s `client` feature is the host's alone, so the interface cannot send a request. Each send
+has a thread of its own. The client is `ureq` 3 behind `Transport`, and Kubiq follows the redirects
+itself, because each hop is checked against `D298`.
+
+**Why:** the interface never assumes a local machine. `ureq` is in the tree and brings no
+`tokio`.
+
+**Cost:** HTTP/1.1 only. A blocked read cannot be stopped: *Cancel* releases the tab at once, and the
+thread ends at its timeout.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

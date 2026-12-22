@@ -58,6 +58,7 @@
 //! - `carrier`: what both pumps on a byte stream must agree on — the handshake and the heartbeat
 
 pub mod acp;
+pub mod api;
 pub mod ask;
 pub mod assist;
 pub mod blocks;

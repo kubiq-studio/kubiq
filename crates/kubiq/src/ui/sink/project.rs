@@ -570,6 +570,22 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
     add(
         ids::SETTINGS_PROJECT_CONTENT,
         SettingsSectionSpec {
+            gate: SectionGate::WithRecord,
+            // Asked on arrival, for the Databases section's reason.
+            on_show: Some(AppState::on_show_project_apis),
+            ..section(
+                ids::PROJECT_API,
+                "APIs",
+                &["api", "http", "rest", "request", "collection", "openapi"],
+                // The rail's own API mark.
+                || Icon::new(KubiqIcon::ModeApi),
+                |ctx, window, cx| crate::ui::api::settings::render(ctx.app, ctx.form, window, cx),
+            )
+        },
+    );
+    add(
+        ids::SETTINGS_PROJECT_CONTENT,
+        SettingsSectionSpec {
             gate: SectionGate::SinkOnly,
             ..section(
                 ids::PROJECT_DOCUMENTATION,

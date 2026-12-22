@@ -444,6 +444,7 @@ fn kind_of(view: &View) -> &'static str {
         View::Git => "Git",
         View::Db => "Databases",
         View::Storage => "Storage",
+        View::Api => "API",
         View::Logs => "Logs",
         View::Ide { .. } => "File",
         View::Explorer { .. } => "Folder",
