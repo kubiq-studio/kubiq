@@ -64,12 +64,12 @@ pub fn percent_decode(input: &str) -> String {
 pub const MAX_INFLATED: u64 = 32 * 1024 * 1024;
 
 /// Raw deflate (no zlib header), as draw.io's `pako.deflateRaw` writes it. `None` when the
-/// stream is corrupt or would inflate past [`MAX_INFLATED`].
-pub fn inflate_raw(bytes: &[u8]) -> Option<Vec<u8>> {
+/// stream is corrupt or would inflate past `most` bytes.
+pub fn inflate_raw(bytes: &[u8], most: u64) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     flate2::read::DeflateDecoder::new(bytes)
-        .take(MAX_INFLATED + 1)
+        .take(most + 1)
         .read_to_end(&mut out)
         .ok()?;
-    (out.len() as u64 <= MAX_INFLATED).then_some(out)
+    (out.len() as u64 <= most).then_some(out)
 }

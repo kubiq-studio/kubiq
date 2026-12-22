@@ -21,8 +21,8 @@ use kubiq_proto::conversation::{
 };
 use kubiq_proto::files::{FileError, FileVersion};
 use kubiq_proto::ids::{
-    AskId, KbSourceId, NavId, PaneId, ProjectId, SearchId, SessionId, SshProfileId, SuggestId,
-    ToolId,
+    AskId, BrowserReqId, KbSourceId, NavId, PaneId, ProjectId, SearchId, SessionId, SshProfileId,
+    SuggestId, ToolId,
 };
 use kubiq_proto::messages::{
     AgentPicks, CatalogueModel, Message, Secret, TaskField, WorkspaceInfo,
@@ -227,13 +227,17 @@ pub fn start(
         kubiq_test::adapter::Registry::with_defaults(),
         crate::discovery::Registry::with_defaults(),
         crate::data::Registry::with_defaults(),
+        crate::figures::Registry::with_defaults(),
+        false,
     )
 }
 
 /// [`start`], with the runbook providers an edition registered (templating and history,
 /// `crate::runbook`), its extension handlers (`crate::ext`, `D265`) and its MCP servers
-/// (`crate::mcp::ext`, `D268`), and its test adapters (`crate::tests`). The base binary hands in
-/// three empty registries and the base adapters.
+/// (`crate::mcp::ext`, `D268`), its test adapters (`crate::tests`), and its layout engines for agent
+/// figures (`crate::figures`). The base binary hands in three empty registries, the base adapters
+/// and the base engine. `html_figures` says that the interface of this process has an HTML engine,
+/// which the host cannot see: agents are offered the `html` figure format only then.
 #[allow(clippy::too_many_arguments)]
 pub fn start_with(
     host: HostEnd,
@@ -251,6 +255,8 @@ pub fn start_with(
     test_adapters: kubiq_test::adapter::Registry,
     discovery_sections: crate::discovery::Registry,
     data_drivers: crate::data::Registry,
+    layout_engines: crate::figures::Registry,
+    html_figures: bool,
 ) {
     // Before any handshake: a library that builds its rustls config from the process default
     // (agent-manager's `ureq`, `mysql`, `tiberius`) gets `aws-lc-rs` and its post-quantum
@@ -274,6 +280,8 @@ pub fn start_with(
                 test_adapters,
                 discovery_sections,
                 data_drivers,
+                layout_engines,
+                html_figures,
             );
             coordinator.exts = exts;
             coordinator.sync_drone_modes();
@@ -335,8 +343,8 @@ struct Coordinator {
     tasksrc_service: crate::tasksrc::service::TaskSrc,
     /// The vendor bundles a web panel needs, on disk in the shared workarea. Holds a row per fetch
     /// in flight and nothing else — the download is a thread of its own, for the same reason a
-    /// clone is.
-    web_assets: WebAssets,
+    /// clone is. A thread that saves a canvas asks it too, and nobody holds the lock while it waits.
+    web_assets: Arc<Mutex<WebAssets>>,
     /// Kubiq's own documentation: where the bundle this build ships was found, and the catalogue
     /// parsed out of it once. Answers every ask itself — no thread, no watcher list, unlike
     /// [`Self::web_assets`], for the reason [`crate::help`]'s module doc gives. `Arc` because the
@@ -352,6 +360,11 @@ struct Coordinator {
     /// Project discovery (`crate::discovery`): each project's draft and the sections. Shared with
     /// the MCP listener's `kubiq-discovery` server.
     discoveries: crate::discovery::Discoveries,
+    /// The figures each agent drew (`crate::figures`). Shared with the MCP listener's
+    /// `kubiq-figure` server and with every conversation's pump.
+    figures: crate::figures::Figures,
+    /// The canvases each agent opened (`crate::canvas`), on the same footing.
+    canvases: crate::canvas::Canvases,
     /// The extension handlers an edition registered (`D265`). Empty in the base.
     exts: crate::ext::Registry,
     /// The notebooks: one document and at most one kernel per open `.ipynb`, shared by every
@@ -1108,6 +1121,28 @@ fn build_config_options(
     options
 }
 
+/// A background agent that runs ([`Coordinator::launch_background`]).
+struct Launched {
+    bridge: Box<dyn agent_manager::io::IoBridge>,
+    /// The project folder of the conversation that asked.
+    folder: PathBuf,
+    usage: Option<UsageMeter>,
+}
+
+/// How an illustrator is launched ([`Coordinator::illustrator_picks`]).
+#[derive(Debug, PartialEq)]
+struct IllustratorPicks {
+    agent_type: String,
+    account: Option<String>,
+    model: Option<String>,
+    thinking: Option<String>,
+    /// The definition the picks come from, for its trust check.
+    definition: Option<String>,
+}
+
+/// Why a figure is not ready when its conversation went first.
+const CHAT_CLOSED: &str = "The conversation was closed before this was ready.";
+
 /// What model and thinking level a launch actually passes, given what the user picked and what
 /// this harness was last launched with.
 ///
@@ -1170,6 +1205,8 @@ impl Coordinator {
         test_adapters: kubiq_test::adapter::Registry,
         discovery_sections: crate::discovery::Registry,
         data_drivers: crate::data::Registry,
+        layout_engines: crate::figures::Registry,
+        html_figures: bool,
     ) -> Self {
         drones.bind(host.mailbox(To::Everyone));
         let runners = Arc::new(runners);
@@ -1307,6 +1344,29 @@ impl Coordinator {
             tests.clone(),
             host.mailbox(To::Everyone),
         );
+        // The figures, on the same footing: `kubiq-figure` files them and the pumps place them.
+        if html_figures {
+            crate::mcp::catalogue::offer_html();
+        }
+        let figures = crate::figures::Figures::new(
+            root.path.clone(),
+            layout_engines,
+            html_figures,
+            settings.clone(),
+            host.mailbox(To::Everyone),
+            host.voice(),
+        );
+        // One set of places for the calls that wait on a window: the browser's and the figures'.
+        let browser_reach = crate::mcp::BrowserReach::new(browser_commands.clone());
+        // The canvases: `kubiq-canvas` opens them, and the pumps place their cards.
+        let canvases = crate::canvas::Canvases::new(
+            root.path.clone(),
+            figures.clone(),
+            settings.clone(),
+            crate::mcp::FigureWindow::new(browser_reach.clone(), host.voice()),
+            host.voice(),
+            crate::canvas::runs::IDLE,
+        );
         // The agents' workspace tools reach the run loop through this channel (D252).
         let workspace_asks = flume::unbounded();
         // The agents' code navigation tools reach the run loop through this one.
@@ -1349,18 +1409,20 @@ impl Coordinator {
             Some(crate::mcp::ArchifyReach {
                 everyone: host.mailbox(To::Everyone),
             }),
-            Some(crate::mcp::BrowserReach::new(browser_commands.clone())),
+            Some(browser_reach.clone()),
             Some(crate::mcp::RemoteReach::new(remote_calls.clone())),
             [
                 crate::mcp::runbook_reach(runbooks.clone()),
                 crate::mcp::notebook_reach(notebooks.clone()),
                 crate::mcp::tests_reach(tests.clone()),
                 crate::mcp::discovery_reach(discoveries.clone()),
+                crate::mcp::figure_reach(figures.clone(), browser_reach, host.voice()),
                 crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
                 crate::mcp::code_reach(code_asks.0.clone(), host.voice()),
             ]
             .into_iter()
             .chain(store_mcp.services())
+            .chain(crate::mcp::canvas_reach(canvases.clone()))
             // An edition's servers (`D268`): into the catalogue, and served the same way.
             .chain(mcp_servers.services(crate::mcp::ext::Reach {
                 everyone: host.mailbox(To::Everyone),
@@ -1383,6 +1445,8 @@ impl Coordinator {
             agents.set_policy(host.agent_home.clone(), host.extra_grants.clone());
             agents.set_environment(crate::environment::Environment::load(&root.path));
             agents.set_commands(host.agent_commands.clone());
+            agents.set_figures(host.figures);
+            agents.set_canvas(host.canvas);
             crate::acp::install_harnesses(
                 &root.path,
                 &host.acp_agents,
@@ -1474,7 +1538,9 @@ impl Coordinator {
         // exist by then; kept under this name for every use from here on, the way `web_assets`
         // has always been told it.
         let shared_workarea = shared_workarea_path;
-        let web_assets = WebAssets::new(std::path::PathBuf::from(&shared_workarea));
+        let web_assets = Arc::new(Mutex::new(WebAssets::new(std::path::PathBuf::from(
+            &shared_workarea,
+        ))));
         // The provider family shares the connector family's keychain — one store, one probe of
         // whether this platform has one — and is built before the backend because it is what
         // lends `select` the key a backend is constructed with.
@@ -1605,6 +1671,8 @@ impl Coordinator {
             runbooks,
             tests,
             discoveries,
+            figures,
+            canvases,
             exts: crate::ext::Registry::new(),
             notebooks,
             shared_workarea,
@@ -1732,7 +1800,11 @@ impl Coordinator {
             // is live, taking the sooner of the two deadlines, or its run directory (credentials
             // seeded into it included) would outlive it until the next thing the user did.
             let due = self.projects.next_due(Instant::now());
-            let wait = if self.conversations.is_empty() && !self.repos.busy() {
+            let idle = self.conversations.is_empty()
+                && !self.repos.busy()
+                && !self.figures.illustrating()
+                && !self.canvases.working();
+            let wait = if idle {
                 due
             } else {
                 Some(due.map_or(CONVERSATION_POLL, |due| due.min(CONVERSATION_POLL)))
@@ -1768,6 +1840,8 @@ impl Coordinator {
             self.collect_workspaces();
             self.collect_workspace_asks();
             self.collect_code_asks();
+            self.start_illustrators();
+            self.start_canvas_agents();
             self.reap_navs();
             self.sync_tasks_due();
             self.remember_sessions();
@@ -1784,6 +1858,12 @@ impl Coordinator {
         }
         // Nothing is left to say it to, but what the user last did still belongs on disk.
         self.projects.flush();
+        self.figures
+            .stop_all(Some("Kubiq stopped before the figure was ready."));
+        self.canvases
+            .stop_all(Some("Kubiq stopped before the canvas agent finished."));
+        // A fork's copy can still be in the queue, and it is not made again.
+        self.figures.flush(Duration::from_secs(5));
         // Every publish stops with the host. Stopping is a flag: nothing here waits for a server.
         self.publishes.stop_where(|_, _| true);
         // Every share is deleted on its server, waiting a few seconds at most: nothing else is
@@ -2015,7 +2095,7 @@ impl Coordinator {
         // A bundle fetch is not cancelled with the window that asked: another window may be
         // waiting on the same one, and the bytes are worth having whoever wanted them. This only
         // stops it being told.
-        self.web_assets.client_gone(client);
+        self.web_assets.lock().unwrap().client_gone(client);
         // Its database sessions close, and what they were running is stopped.
         self.db.client_gone(client);
         // A browser command it was carrying out will never be answered.
@@ -2189,6 +2269,24 @@ impl Coordinator {
             .filter(|(_, watched)| *watched == project_id)
             .map(|(owner, _)| *owner)
             .min()
+    }
+
+    /// Send a command that waits in [`crate::browser::Commands`] to the one window that carries it
+    /// out, or end it when there is none.
+    fn ask_one_window(&mut self, project_id: ProjectId, req_id: BrowserReqId, message: Message) {
+        let Some(caller) = self.browser_commands.caller(req_id) else {
+            return;
+        };
+        match self.browser_target(&caller, project_id) {
+            Some(owner) => {
+                self.browser_commands.sent_to(req_id, owner);
+                self.host.send(To::Client(owner), message);
+            }
+            None => {
+                self.browser_commands
+                    .finish(req_id, Err(crate::browser::NO_WINDOW.to_string()));
+            }
+        }
     }
 
     /// Whether this window is the one that owns the pane. A message about somebody else's pane is
@@ -3380,7 +3478,8 @@ impl Coordinator {
             // touches no network: a bundle already on disk is answered from here.
             Message::EnsureWebBundle { app } => {
                 let (asker, _) = self.sinks(client);
-                self.web_assets.ensure(client, &app, asker);
+                let mut web_assets = self.web_assets.lock().unwrap();
+                web_assets.ensure(client, &app, asker);
             }
 
             // Kubiq's own documentation. Resolved and, if needed, unpacked inline — no thread and
@@ -3506,6 +3605,14 @@ impl Coordinator {
                 self.agents
                     .set_policy(host.agent_home.clone(), host.extra_grants.clone());
                 self.agents.set_commands(host.agent_commands.clone());
+                self.agents.set_figures(host.figures);
+                if !host.figures {
+                    self.figures.stop_all(None);
+                }
+                self.agents.set_canvas(host.canvas);
+                if !host.canvas {
+                    self.canvases.stop_all(None);
+                }
                 crate::acp::install_harnesses(
                     &self.root.path,
                     &host.acp_agents,
@@ -4884,9 +4991,15 @@ impl Coordinator {
                 // without the others: a row with no directory offers a resume that comes back
                 // empty, and a record with no row is a conversation nothing can name. The last two
                 // share one directory, so the second call takes both.
+                // The figures are in that shared directory too, and a call still in flight must not
+                // write one back. A fork that still copies them delays the delete.
                 self.agents.retire_agent(agent_id);
                 conversation_record::forget(&self.sessions(), agent_id);
-                let _ = std::fs::remove_dir_all(self.sessions().join(agent_id.to_string()));
+                let dir = self.sessions().join(agent_id.to_string());
+                self.canvases.forget(agent_id);
+                self.figures.forget(agent_id, move || {
+                    let _ = std::fs::remove_dir_all(dir);
+                });
                 // `end_conversation` says nothing on its own — `ConversationEnded` would say the
                 // transcript stays, which here is exactly wrong. Only the window that had it open
                 // has anything to drop.
@@ -5493,26 +5606,15 @@ impl Coordinator {
                     tracing::warn!("{client} sent a BrowserCommand, which only the host says");
                     return;
                 }
-                let Some(caller) = self.browser_commands.caller(req_id) else {
-                    return;
-                };
-                match self.browser_target(&caller, project_id) {
-                    Some(owner) => {
-                        self.browser_commands.sent_to(req_id, owner);
-                        self.host.send(
-                            To::Client(owner),
-                            Message::BrowserCommand {
-                                project_id,
-                                req_id,
-                                cmd,
-                            },
-                        );
-                    }
-                    None => {
-                        self.browser_commands
-                            .finish(req_id, Err(crate::browser::NO_WINDOW.to_string()));
-                    }
-                }
+                self.ask_one_window(
+                    project_id,
+                    req_id,
+                    Message::BrowserCommand {
+                        project_id,
+                        req_id,
+                        cmd,
+                    },
+                );
             }
             Message::BrowserReply {
                 project_id: _,
@@ -5520,6 +5622,100 @@ impl Coordinator {
                 result,
             } => {
                 self.browser_commands.reply(client, req_id, result);
+            }
+            // A figure only a window can draw, on the browser's own shape: said by a `kubiq-figure`
+            // call through the host's voice, addressed here, and waiting in the same table.
+            Message::FigureRender {
+                project_id,
+                req_id,
+                ask,
+            } => {
+                if !client.is_host_voice() {
+                    tracing::warn!("{client} sent a FigureRender, which only the host says");
+                    return;
+                }
+                self.ask_one_window(
+                    project_id,
+                    req_id,
+                    Message::FigureRender {
+                        project_id,
+                        req_id,
+                        ask,
+                    },
+                );
+            }
+            Message::FigureRendered {
+                project_id: _,
+                req_id,
+                result,
+            } => {
+                self.browser_commands
+                    .reply(client, req_id, crate::mcp::figure_answered(&result));
+            }
+            // A brief whose background agent failed. The run loop starts the next one.
+            Message::RetryFigure {
+                agent_id,
+                figure_id,
+            } => {
+                if !self.drives(client, agent_id) {
+                    return;
+                }
+                if let Some((_, project_id)) = self.conversation_owners.get(&agent_id).copied() {
+                    let project_id = self.projects.project_of(project_id);
+                    self.figures.retry(agent_id, project_id, &figure_id);
+                }
+            }
+            // Said through the host's voice when a background agent moves a figure on, and
+            // addressed here to the window that shows the conversation.
+            Message::FigureChanged { agent_id, figure } if client.is_host_voice() => {
+                if let Some((owner, _)) = self.conversation_owners.get(&agent_id).copied() {
+                    self.host.send(
+                        To::Client(owner),
+                        Message::FigureChanged { agent_id, figure },
+                    );
+                }
+            }
+            Message::Canvas {
+                agent_id,
+                canvas_id,
+                request,
+            } => {
+                if !self.drives(client, agent_id) {
+                    return;
+                }
+                let desk = self.canvas_desk(agent_id);
+                let at = crate::canvas::At {
+                    agent: agent_id,
+                    id: canvas_id,
+                };
+                self.canvases.request(at, *request, desk);
+            }
+            // Said through the host's voice, and addressed here as a figure is.
+            Message::CanvasEvent {
+                agent_id,
+                canvas_id,
+                event,
+            } if client.is_host_voice() => {
+                if let Some((owner, _)) = self.conversation_owners.get(&agent_id).copied() {
+                    self.host.send(
+                        To::Client(owner),
+                        Message::CanvasEvent {
+                            agent_id,
+                            canvas_id,
+                            event,
+                        },
+                    );
+                }
+            }
+            Message::CanvasEvent { .. } => {
+                tracing::warn!("{client} sent a CanvasEvent, which only the host says");
+            }
+            // A card that the user placed, such as a pinned canvas. It gets its number here.
+            Message::ConversationUpdate {
+                agent_id, update, ..
+            } if client.is_host_voice() => self.place_card(agent_id, *update),
+            Message::FigureChanged { .. } | Message::FigureShow { .. } => {
+                tracing::warn!("the host was sent a figure, which only it may send");
             }
             // Raised by a `kubiq-remote` tool call through the host's own voice, addressed here to
             // the one window that owns the calling agent — `BrowserCommand`'s shape. The window
@@ -6291,6 +6487,7 @@ impl Coordinator {
                     .as_ref()
                     .map(|binding| crate::mcp::remote::instructions(&binding.label)),
                 system_prompt: pending.system_prompt.as_ref().map(library_prompt),
+                only: None,
             },
         ) {
             Ok(started) => started,
@@ -6431,6 +6628,10 @@ impl Coordinator {
                 armed: self.armed.clone(),
                 voice: self.host.voice(),
             }),
+            Some(
+                crate::figures::placing::Cards::from(self.figures.feed(agent_id))
+                    .and(self.canvases.feed(agent_id)),
+            ),
         );
         self.conversations.insert(agent_id, conversation);
         if dump_path.is_some() {
@@ -6438,6 +6639,277 @@ impl Coordinator {
         }
         self.agents_this_run += 1;
         true
+    }
+
+    /// Start an illustrator for each brief that has a place, and stop the ones that run too long.
+    fn start_illustrators(&mut self) {
+        // Mostly there is no brief, and then this takes no lock.
+        if !self.figures.illustrating() {
+            return;
+        }
+        self.figures.stop_overdue(Instant::now());
+        while let Some(assigned) = self.figures.next_brief() {
+            let key = assigned.key;
+            if let Err(error) = self.start_illustrator(assigned) {
+                tracing::warn!(illustrator = %key, "an illustrator did not start: {error:#}");
+                self.agents.retiring_illustrator(key)();
+                self.figures.abandon(
+                    &key.to_string(),
+                    format!("The illustrator did not start: {error:#}"),
+                );
+            }
+        }
+    }
+
+    /// Start one illustrator, as the conversation that asked is set up (proposal, §6).
+    fn start_illustrator(
+        &mut self,
+        assigned: crate::figures::illustrator::Assigned,
+    ) -> anyhow::Result<()> {
+        let crate::figures::illustrator::Assigned { key, asker, stored } = assigned;
+        let detail = stored
+            .commission
+            .as_ref()
+            .map(|it| it.detail)
+            .unwrap_or_default();
+        let launched = self.launch_background(
+            asker,
+            key,
+            detail,
+            crate::mcp::catalogue::KUBIQ_FIGURE,
+            None,
+        )?;
+        self.figures
+            .illustrate(crate::figures::illustrator::Illustrator {
+                key,
+                bridge: launched.bridge,
+                stored,
+                root: launched.folder,
+                usage: launched.usage,
+                clean: Box::new(self.agents.retiring_illustrator(key)),
+            });
+        Ok(())
+    }
+
+    /// Start the canvas agents that wait for a process, and stop the turns that take too long.
+    fn start_canvas_agents(&mut self) {
+        if !self.canvases.working() {
+            return;
+        }
+        self.canvases.stop_overdue(Instant::now());
+        while let Some(crate::canvas::runs::Start { at, key, resume }) = self.canvases.next_start()
+        {
+            let launched = self.launch_background(
+                at.agent,
+                key,
+                crate::figures::store::Detail::Rich,
+                crate::mcp::catalogue::KUBIQ_CANVAS_PAGE,
+                resume,
+            );
+            let clean = Box::new(self.agents.retiring_illustrator(key));
+            match launched {
+                Ok(launched) => self.canvases.run(crate::canvas::runs::Started {
+                    at,
+                    bridge: launched.bridge,
+                    usage: launched.usage,
+                    clean,
+                }),
+                Err(error) => {
+                    tracing::warn!(canvas = %at.id, "a canvas agent did not start: {error:#}");
+                    clean();
+                    self.canvases
+                        .not_started(&at, format!("The canvas agent did not start: {error:#}"));
+                }
+            }
+        }
+    }
+
+    /// Launch a background agent whose only server is `only`, as the conversation that asked is set
+    /// up. `resume` is a session that the same key had before.
+    fn launch_background(
+        &self,
+        asker: AgentId,
+        key: AgentId,
+        detail: crate::figures::store::Detail,
+        only: &'static str,
+        resume: Option<String>,
+    ) -> anyhow::Result<Launched> {
+        let pending = self
+            .pending_conversations
+            .get(&asker)
+            .ok_or_else(|| anyhow::anyhow!("the conversation is closed"))?;
+        let picks = self.illustrator_picks(asker, pending, detail);
+        let project_id = pending.project_id;
+        let root = self.projects.root_holding(project_id, &pending.cwd);
+        self.agents.can_illustrate(&picks.agent_type)?;
+        let cwd = self.agents.illustrator_cwd()?;
+        let project = self.project_facts(root);
+        let folder = PathBuf::from(&project.path);
+        // Before the harness exists to ask, as `launch` does it.
+        self.agents.mcp_agents().register(crate::mcp::AgentFacts {
+            key: key.to_string(),
+            name: crate::figures::illustrator::ILLUSTRATOR.to_string(),
+            harness: picks.agent_type.clone(),
+            account: picks.account.clone(),
+            model: picks.model.clone(),
+            cwd: cwd.display().to_string(),
+            project,
+            ..Default::default()
+        });
+        let (_, bridge) = self.agents.converse(
+            key,
+            &picks.agent_type,
+            &cwd,
+            ConverseOptions {
+                account: picks.account.clone(),
+                model: picks.model,
+                thinking: picks.thinking,
+                definition: picks.definition,
+                project: Some(project_id),
+                project_root: self.project_root(root),
+                local_agents: self.local_agents(project_id),
+                resume,
+                only: Some(only),
+                ..Default::default()
+            },
+        )?;
+        let usage = self.usage.clone().map(|meter| UsageMeter {
+            meter,
+            project: project_id.to_string(),
+            harness: picks.agent_type,
+            account: picks.account.unwrap_or_default(),
+        });
+        Ok(Launched {
+            bridge,
+            folder,
+            usage,
+        })
+    }
+
+    /// Where a request of a canvas can write.
+    fn canvas_desk(&self, agent_id: AgentId) -> crate::canvas::Desk {
+        let owner = self.conversation_owners.get(&agent_id).map(|(_, it)| *it);
+        let pending = self.pending_conversations.get(&agent_id);
+        let root = pending
+            .map(|it| self.projects.root_holding(it.project_id, &it.cwd))
+            .or(owner);
+        let folder = match root {
+            _ if pending.is_some_and(|it| it.remote.is_some()) => {
+                Err("The agent works on a remote host, so there is no project folder here.".into())
+            }
+            Some(root) => self
+                .share_root(root)
+                .map_err(|_| "This project has no folder on this computer.".to_string()),
+            None => Err("This conversation has no project.".to_string()),
+        };
+        crate::canvas::Desk {
+            facts: crate::mcp::AgentFacts {
+                key: agent_id.to_string(),
+                project: root.map(|it| self.project_facts(it)).unwrap_or_default(),
+                ..Default::default()
+            },
+            folder,
+            packs: self.web_assets.clone(),
+        }
+    }
+
+    /// Put a card at the end of a transcript, in the sequence of its stream.
+    fn place_card(&mut self, agent_id: AgentId, update: ConvUpdate) {
+        if let Some(conversation) = self.conversations.get(&agent_id) {
+            conversation.say(update);
+            return;
+        }
+        // Nothing runs, so the next number is the coordinator's.
+        let Some((owner, _)) = self.conversation_owners.get(&agent_id).copied() else {
+            return;
+        };
+        let Some(pending) = self.pending_conversations.get_mut(&agent_id) else {
+            return;
+        };
+        pending.next_seq += 1;
+        let seq = pending.next_seq;
+        self.host.send(
+            To::Client(owner),
+            Message::ConversationUpdate {
+                agent_id,
+                seq,
+                update: Box::new(update),
+                raw: None,
+            },
+        );
+        self.remember_conversation(agent_id);
+    }
+
+    /// Who draws a brief of this conversation. The account is always the conversation's own. The
+    /// harness and the model are too, unless a definition named `illustrator` states others. A
+    /// `simple` brief takes the fast model of that definition, or else of the conversation's.
+    fn illustrator_picks(
+        &self,
+        asker: AgentId,
+        pending: &PendingConversation,
+        detail: crate::figures::store::Detail,
+    ) -> IllustratorPicks {
+        use crate::figures::illustrator::ILLUSTRATOR;
+        let project = Some(pending.project_id);
+        let filled = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
+        let theirs = self
+            .agents
+            .definition_record(pending.definition.as_deref().unwrap_or("default"), project)
+            // A definition for another harness lends a launch nothing, and none here either.
+            .filter(|it| {
+                let pinned = it.harness.as_deref();
+                pinned.is_none_or(|id| self.agents.same_harness(id, &pending.agent_type))
+            })
+            .unwrap_or_default();
+        let own = self
+            .agents
+            .definition_record(ILLUSTRATOR, project)
+            .filter(|own| own.harness.is_some());
+        let agent_type = own
+            .as_ref()
+            .and_then(|own| own.harness.clone())
+            .unwrap_or_else(|| pending.agent_type.clone());
+        // A model id means nothing to another harness.
+        let same = self.agents.same_harness(&agent_type, &pending.agent_type);
+        // What the conversation launched with, where nothing was picked since.
+        let launched = self.agents.mcp_agents().facts(&asker.to_string());
+        let model = own
+            .as_ref()
+            .and_then(|own| filled(&own.defaults.model))
+            .or_else(|| {
+                filled(&pending.chosen_model)
+                    .or_else(|| filled(&launched?.model))
+                    .or_else(|| filled(&theirs.defaults.model))
+                    .filter(|_| same)
+            });
+        let thinking = own
+            .as_ref()
+            .and_then(|own| filled(&own.defaults.thinking))
+            .or_else(|| {
+                filled(&pending.chosen_thinking)
+                    .or_else(|| filled(&theirs.defaults.thinking))
+                    // A level belongs to its model.
+                    .filter(|_| same && own.as_ref().is_none_or(|it| it.defaults.model.is_none()))
+            });
+        let fast = own
+            .as_ref()
+            .and_then(|own| filled(&own.fast_model))
+            .or_else(|| filled(&theirs.fast_model).filter(|_| same))
+            .filter(|_| detail == crate::figures::store::Detail::Simple);
+        let (model, thinking) = match fast {
+            Some(fast) => (Some(fast), None),
+            None => (model, thinking),
+        };
+        IllustratorPicks {
+            agent_type,
+            account: filled(&pending.account).or_else(|| filled(&theirs.account)),
+            model,
+            thinking,
+            definition: match own {
+                Some(_) => Some(ILLUSTRATOR.to_string()),
+                None => pending.definition.clone(),
+            },
+        }
     }
 
     /// Launch a pending agent now that its next prompt has arrived — the moment P3 draws the
@@ -6836,6 +7308,12 @@ impl Coordinator {
                 self.refuse_conversation(client, agent_id, format!("{error:#}"));
                 return;
             }
+            // The copied history names the source's figures, so the fork needs its own. A worker
+            // copies them, and the fork's first figure waits for it.
+            let canvases = self.canvases.clone();
+            self.figures.copy(source, agent_id, move |files| {
+                canvases.copy(files, source);
+            });
         }
 
         // Back to a project-relative path, so the start below validates the folder exactly as a
@@ -7058,6 +7536,8 @@ impl Coordinator {
         let Some(conversation) = self.conversations.remove(&agent_id) else {
             return;
         };
+        self.figures.stop_for(agent_id, CHAT_CLOSED);
+        self.canvases.stop_for(agent_id, CHAT_CLOSED);
         // The harness is about to go, so nothing can answer what it asked: release the parked
         // calls now rather than leaving a thread waiting out the hour on a dead conversation.
         self.close_asks(agent_id, AskClosed::Gone);
@@ -7100,6 +7580,8 @@ impl Coordinator {
         let Some(conversation) = self.conversations.remove(&agent_id) else {
             return;
         };
+        self.figures.stop_for(agent_id, CHAT_CLOSED);
+        self.canvases.stop_for(agent_id, CHAT_CLOSED);
         // As in `unload_conversation`: the harness is going, so its questions are closed here.
         self.close_asks(agent_id, AskClosed::Gone);
         // Always quiet, for the reason an unload is: `ConversationUnloaded` below is the one
@@ -7849,6 +8331,8 @@ impl Coordinator {
             tracing::info!("agent {agent_id} ending: {reason:?}");
             conversation.stop(false);
         }
+        self.figures.stop_for(agent_id, CHAT_CLOSED);
+        self.canvases.stop_for(agent_id, CHAT_CLOSED);
         // The last facts onto the harness history track, which outlives this conversation.
         self.track_conversation(agent_id);
         // A pending agent has no `Conversation` and no run directory yet — closed here, this
@@ -10498,6 +10982,7 @@ impl Coordinator {
             fork: false,
             instructions: None,
             system_prompt: None,
+            only: None,
         };
         // An agent type the library knows is composed — its skills, its throwaway configuration
         // and the policy it runs under all come from there. Anything else is a program name,
@@ -11926,6 +12411,8 @@ mod tests {
             kubiq_test::adapter::Registry::default(),
             crate::discovery::Registry::new(),
             crate::data::Registry::new(),
+            crate::figures::Registry::with_defaults(),
+            false,
         );
         let client = hub.connect();
         (coordinator, client)
@@ -12130,6 +12617,7 @@ mod tests {
                 armed: coordinator.armed.clone(),
                 voice: coordinator.host.voice(),
             }),
+            None,
         );
         coordinator.conversations.insert(agent_id, conversation);
 
@@ -12298,6 +12786,7 @@ mod tests {
             None,
             false,
             ConvFlags::new(agent, false, false),
+            None,
             None,
         );
         coordinator.conversations.insert(agent, conversation);
@@ -12691,6 +13180,342 @@ mod tests {
         assert!(
             !session_dir.exists(),
             "so do the row and the library's record beside it"
+        );
+    }
+
+    /// The figures are in the conversation's own directory: a delete takes them, and a fork gets a
+    /// copy, because the history it resumes names them.
+    #[test]
+    fn ending_a_conversation_takes_its_figures() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, _) = seed_live_conversation(&mut coordinator, &client, 0);
+        let attempt = || crate::figures::test_support::attempt(None);
+        coordinator
+            .figures
+            .accept(&agent_id.to_string(), attempt())
+            .unwrap();
+        let dir = coordinator.sessions().join(agent_id.to_string());
+        assert!(dir.join("figures").is_dir());
+
+        coordinator.dispatch(client.id(), Message::EndConversation { agent_id });
+        coordinator.figures.flush(Duration::from_secs(10));
+        assert!(!dir.exists());
+        assert!(
+            coordinator
+                .figures
+                .accept(&agent_id.to_string(), attempt())
+                .is_err(),
+            "a call still in flight does not bring the directory back"
+        );
+        assert!(!dir.exists());
+    }
+
+    fn a_brief(
+        coordinator: &mut Coordinator,
+        agent_id: AgentId,
+        project: ProjectId,
+    ) -> kubiq_proto::figure::FigureId {
+        let _feed = coordinator.figures.feed(agent_id);
+        let ask = crate::figures::illustrator::Brief {
+            title: Some("T".to_string()),
+            brief: "Show it.".to_string(),
+            commission: Default::default(),
+            replaces: None,
+            project,
+        };
+        coordinator
+            .figures
+            .brief(&agent_id.to_string(), ask)
+            .unwrap()
+    }
+
+    /// Hand everything said through the host's voice to the run loop, and answer the figure
+    /// changes that reached the window.
+    fn changes(
+        coordinator: &mut Coordinator,
+        client: &kubiq_proto::bus::Client,
+    ) -> Vec<kubiq_proto::figure::FigureState> {
+        coordinator.figures.flush(Duration::from_secs(10));
+        while let Ok(event) = coordinator.host.recv_timeout(Duration::from_millis(50)) {
+            if let FromClient::Said { client, message } = event {
+                coordinator.dispatch(client, message);
+            }
+        }
+        client
+            .from_host()
+            .try_iter()
+            .filter_map(|message| match message {
+                Message::FigureChanged { figure, .. } => Some(figure.state),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A brief whose illustrator cannot start fails in words, reaches the window that owns the
+    /// conversation, and is drawn again only for that window.
+    #[test]
+    fn an_illustrator_that_does_not_start_fails_its_figure_and_only_the_owner_retries() {
+        use kubiq_proto::figure::FigureState;
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, project_id) = seed_live_conversation(&mut coordinator, &client, 0);
+        let figure_id = a_brief(&mut coordinator, agent_id, project_id);
+        coordinator.start_illustrators();
+        let said = changes(&mut coordinator, &client);
+        assert!(
+            matches!(&said[..], [FigureState::Failed { reason }] if reason.contains("did not start")),
+            "{said:?}"
+        );
+
+        let retry = Message::RetryFigure {
+            agent_id,
+            figure_id,
+        };
+        coordinator.host.voice().say(retry.clone());
+        assert!(changes(&mut coordinator, &client).is_empty());
+        assert!(!coordinator.figures.illustrating());
+        coordinator.dispatch(client.id(), retry);
+        coordinator.figures.flush(Duration::from_secs(10));
+        assert!(coordinator.figures.illustrating());
+        assert_eq!(
+            changes(&mut coordinator, &client),
+            [FigureState::Drawing],
+            "the card says so at once"
+        );
+    }
+
+    /// An unload, an abort, an end and a delete each stop the illustrators of the conversation.
+    #[test]
+    fn closing_a_conversation_stops_its_illustrators() {
+        for close in [
+            (|agent_id| Message::UnloadConversation { agent_id }) as fn(AgentId) -> Message,
+            |agent_id| Message::AbortConversation { agent_id },
+            |agent_id| Message::EndConversation { agent_id },
+        ] {
+            let (mut coordinator, client) = test_coordinator();
+            let (agent_id, project_id) = seed_live_conversation(&mut coordinator, &client, 0);
+            a_brief(&mut coordinator, agent_id, project_id);
+            assert!(coordinator.figures.illustrating());
+            coordinator.dispatch(client.id(), close(agent_id));
+            assert!(!coordinator.figures.illustrating());
+        }
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, project_id) = seed_live_conversation(&mut coordinator, &client, 0);
+        a_brief(&mut coordinator, agent_id, project_id);
+        coordinator.client_gone(client.id());
+        assert!(!coordinator.figures.illustrating());
+    }
+
+    fn a_canvas(coordinator: &mut Coordinator, agent_id: AgentId) -> kubiq_proto::canvas::CanvasId {
+        coordinator
+            .settings
+            .update_host(|host| host.canvas = true)
+            .unwrap();
+        let _feed = coordinator.canvases.feed(agent_id);
+        coordinator
+            .canvases
+            .open(&agent_id.to_string(), "T", "Show it.", Vec::new())
+            .unwrap()
+    }
+
+    /// Everything a canvas said to the window, after the run loop had the host's voice.
+    fn canvas_events(
+        coordinator: &mut Coordinator,
+        client: &kubiq_proto::bus::Client,
+    ) -> Vec<kubiq_proto::canvas::CanvasEvent> {
+        // The canvases share the worker of the figures.
+        coordinator.figures.flush(Duration::from_secs(10));
+        while let Ok(event) = coordinator.host.recv_timeout(Duration::from_millis(50)) {
+            if let FromClient::Said { client, message } = event {
+                coordinator.dispatch(client, message);
+            }
+        }
+        client
+            .from_host()
+            .try_iter()
+            .filter_map(|message| match message {
+                Message::CanvasEvent { event, .. } => Some(*event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A canvas agent that cannot start fails its canvas in words. Only the window that owns the
+    /// conversation hears of it and drives it.
+    #[test]
+    fn only_the_owner_drives_a_canvas() {
+        use kubiq_proto::canvas::{CanvasEvent, CanvasRequest, CanvasState};
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, _) = seed_live_conversation(&mut coordinator, &client, 0);
+        let canvas_id = a_canvas(&mut coordinator, agent_id);
+        coordinator.start_canvas_agents();
+        let said = canvas_events(&mut coordinator, &client);
+        let failed = said.iter().any(|event| {
+            matches!(event, CanvasEvent::Changed(record)
+                if matches!(&record.state, CanvasState::Failed { reason } if reason.contains("did not start")))
+        });
+        assert!(failed, "{said:?}");
+        assert!(!coordinator.canvases.working());
+
+        let retry = Message::Canvas {
+            agent_id,
+            canvas_id: canvas_id.clone(),
+            request: Box::new(CanvasRequest::Retry),
+        };
+        // The host's voice stands for anything that is not the owner.
+        coordinator.host.voice().say(retry.clone());
+        assert!(canvas_events(&mut coordinator, &client).is_empty());
+        assert!(!coordinator.canvases.working());
+        // A window cannot say what a canvas did.
+        coordinator.dispatch(
+            client.id(),
+            Message::CanvasEvent {
+                agent_id,
+                canvas_id,
+                event: Box::new(CanvasEvent::Refused { reason: "x".into() }),
+            },
+        );
+        assert!(canvas_events(&mut coordinator, &client).is_empty());
+
+        coordinator.dispatch(client.id(), retry);
+        coordinator.figures.flush(Duration::from_secs(10));
+        assert!(coordinator.canvases.working());
+    }
+
+    #[test]
+    fn closing_a_conversation_stops_its_canvas_agents() {
+        for close in [
+            (|agent_id| Message::UnloadConversation { agent_id }) as fn(AgentId) -> Message,
+            |agent_id| Message::AbortConversation { agent_id },
+            |agent_id| Message::EndConversation { agent_id },
+        ] {
+            let (mut coordinator, client) = test_coordinator();
+            let (agent_id, _) = seed_live_conversation(&mut coordinator, &client, 0);
+            a_canvas(&mut coordinator, agent_id);
+            assert!(coordinator.canvases.working());
+            coordinator.dispatch(client.id(), close(agent_id));
+            assert!(!coordinator.canvases.working());
+        }
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, _) = seed_live_conversation(&mut coordinator, &client, 0);
+        a_canvas(&mut coordinator, agent_id);
+        coordinator.client_gone(client.id());
+        assert!(!coordinator.canvases.working());
+    }
+
+    /// The account is the conversation's. The model is too, until a brief is simple and a definition
+    /// names a fast one, or a definition named `illustrator` states others.
+    #[test]
+    fn an_illustrator_is_picked_from_the_conversation_and_the_definitions() {
+        use crate::figures::store::Detail;
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, _) = seed_live_conversation(&mut coordinator, &client, 0);
+        let write = |coordinator: &Coordinator, id: &str, body: &str| {
+            let dir = coordinator.root.path.join("agent-definitions").join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("profile.toml"), format!("id = \"{id}\"\n{body}")).unwrap();
+        };
+        let mut pending = coordinator.pending_conversations[&agent_id].clone();
+        pending.agent_type = "claude-code".to_string();
+        pending.definition = Some("writer".to_string());
+        pending.chosen_model = Some("big".to_string());
+        pending.chosen_thinking = Some("high".to_string());
+        let picks = |coordinator: &Coordinator, detail| {
+            let picks = coordinator.illustrator_picks(agent_id, &pending, detail);
+            (picks.agent_type, picks.account, picks.model, picks.thinking)
+        };
+        let some = |text: &str| Some(text.to_string());
+        let claude = || "claude-code".to_string();
+
+        write(
+            &coordinator,
+            "writer",
+            "harness = \"claude-code\"\naccount = \"work\"\n",
+        );
+        let big = (claude(), some("work"), some("big"), some("high"));
+        assert_eq!(picks(&coordinator, Detail::Rich), big);
+        assert_eq!(picks(&coordinator, Detail::Simple), big, "no fast model");
+
+        write(
+            &coordinator,
+            "writer",
+            "harness = \"claude-code\"\naccount = \"work\"\nfast_model = \"quick\"\n",
+        );
+        assert_eq!(picks(&coordinator, Detail::Rich), big);
+        let quick = (claude(), some("work"), some("quick"), None);
+        assert_eq!(picks(&coordinator, Detail::Simple), quick);
+
+        // On another harness the conversation's model and its fast one mean nothing.
+        write(
+            &coordinator,
+            "illustrator",
+            "harness = \"codex\"\naccount = \"other\"\n",
+        );
+        let codex = ("codex".to_string(), some("work"), None, None);
+        assert_eq!(picks(&coordinator, Detail::Rich), codex);
+        assert_eq!(picks(&coordinator, Detail::Simple), codex);
+    }
+
+    /// A render goes to the window that owns the calling agent, and that window's answer releases
+    /// the call. A window cannot ask for one.
+    #[test]
+    fn a_figure_render_goes_to_the_owner_and_its_answer_comes_back() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, project_id) = seed_live_conversation(&mut coordinator, &client, 0);
+        while client.from_host().try_recv().is_ok() {}
+        let render = |req_id| Message::FigureRender {
+            project_id,
+            req_id,
+            ask: Box::new(kubiq_proto::figure::FigureRenderAsk {
+                title: "T".to_string(),
+                drawn: kubiq_proto::figure::Drawn::source_only(
+                    kubiq_proto::figure::Format::Mermaid,
+                    "graph TD".to_string(),
+                ),
+                picture: false,
+            }),
+        };
+        // Say a message through the host's voice, and hand it to the run loop.
+        fn say_as_host(coordinator: &mut Coordinator, message: Message) {
+            coordinator.host.voice().say(message);
+            loop {
+                if let FromClient::Said { client, message } = coordinator
+                    .host
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("the voice reaches the run loop")
+                {
+                    return coordinator.dispatch(client, message);
+                }
+            }
+        }
+        let commands = coordinator.browser_commands.clone();
+        let (req_id, waiting) = commands.raise(&agent_id.to_string());
+
+        coordinator.dispatch(client.id(), render(req_id));
+        assert!(client.from_host().try_recv().is_err(), "a window said it");
+
+        say_as_host(&mut coordinator, render(req_id));
+        assert!(matches!(
+            client.from_host().try_recv(),
+            Ok(Message::FigureRender { req_id: asked, .. }) if asked == req_id
+        ));
+
+        coordinator.dispatch(
+            client.id(),
+            Message::FigureRendered {
+                project_id,
+                req_id,
+                result: Err("bad arrow".to_string()),
+            },
+        );
+        let outcome = commands.wait(req_id, &waiting, Duration::from_secs(1));
+        assert!(outcome.expect("a window answered").contains("bad arrow"));
+
+        // Nobody owns this caller and no window watches the project.
+        let (req_id, waiting) = commands.raise("nobody");
+        say_as_host(&mut coordinator, render(req_id));
+        assert_eq!(
+            commands.wait(req_id, &waiting, Duration::from_secs(1)),
+            Err(crate::browser::NO_WINDOW.to_string())
         );
     }
 

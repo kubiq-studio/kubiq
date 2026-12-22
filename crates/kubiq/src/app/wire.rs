@@ -662,6 +662,12 @@ impl AppState {
         let Some(message) = self.receive_browser(message, cx) else {
             return;
         };
+        let Some(message) = self.receive_figure(host, message, cx) else {
+            return;
+        };
+        let Some(message) = self.receive_canvas(message, cx) else {
+            return;
+        };
         let Some(message) = self.receive_publish(message, cx) else {
             return;
         };
@@ -1078,6 +1084,7 @@ impl AppState {
                 // A pasted picture's write landing is the optimistic chip proved right, so the
                 // row is forgotten and nothing else happens.
                 self.pasted_write_settled(project_id, &rel_path, None, cx);
+                self.figure_write_settled(project_id, &rel_path, None, cx);
                 // What the buffer holds now, not what was written: anything typed while the save
                 // was in flight is still unsaved, and the tab has to keep saying so.
                 let current = self
@@ -2629,6 +2636,7 @@ impl AppState {
             } => {
                 // Its follow-ups name no project: they go to the host that runs it.
                 self.bus.note_agent(agent.id, host);
+                self.rewatch_canvases(agent.id);
                 // A New agent form waiting on a new workspace for this start goes now (D252).
                 self.new_agent_conversation_started(agent.id);
                 self.workbench.work_error = None;
@@ -2757,6 +2765,11 @@ impl AppState {
                     update.as_ref(),
                     kubiq_proto::conversation::ConvUpdate::TurnEnded { .. }
                 );
+                // A redraw of the figure in the dialog reaches the dialog too.
+                if let kubiq_proto::conversation::ConvUpdate::Figure(block) = update.as_ref() {
+                    let home = crate::state::figures::Home::Agent(agent_id);
+                    self.refresh_figure_dialog(home, &block.figure);
+                }
                 // What the Control screen's activity feed files for this update, if anything.
                 let feed = match update.as_ref() {
                     kubiq_proto::conversation::ConvUpdate::Started { .. } => {
@@ -2899,6 +2912,7 @@ impl AppState {
                 agent_id,
                 stop_reason,
             } => {
+                self.rewatch_canvases(agent_id);
                 let open = self
                     .projects
                     .values_mut()
@@ -2913,6 +2927,7 @@ impl AppState {
             // to its pre-launch state: the pickers return, and the next prompt — or a resume —
             // starts a new process.
             Message::ConversationUnloaded { agent_id } => {
+                self.rewatch_canvases(agent_id);
                 let open = self
                     .projects
                     .values_mut()
@@ -2935,6 +2950,7 @@ impl AppState {
             // here: the dock panel has to leave the tree too, and the composer slot has to be
             // cleared before it is handed on.
             Message::ConversationDeleted { agent_id } => {
+                self.close_canvases_of(agent_id, cx);
                 // Gone for good, so nothing will be routed for it again. `ConversationEnded` keeps
                 // its entry: an ended conversation is still deleted or revived through its host.
                 self.bus.forget_agent(agent_id);
@@ -4141,6 +4157,7 @@ impl AppState {
         // up. Both are still worth telling the ordinary path about — a pasted picture can be open
         // in a tab too.
         self.pasted_write_settled(project, &rel_path, Some(&reason), cx);
+        self.figure_write_settled(project, &rel_path, Some(&reason), cx);
         self.fail_attachment_preview(project, &rel_path, &reason);
 
         let mut question = None;

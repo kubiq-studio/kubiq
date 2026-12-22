@@ -222,6 +222,22 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             window,
             cx,
         ),
+        // An agent's figure, on its way into the project as a file.
+        Some(FileDialog::SaveFigure { .. }) => prompt_modal(
+            "app-figure-save",
+            "Save the figure to the project",
+            Some("The path is relative to the project. A file that exists is not replaced."),
+            "Path",
+            &app.file_name,
+            "Save",
+            !typed.is_empty(),
+            crate::ui::handler(&view, |this, window, cx| {
+                this.confirm_file_dialog(window, cx)
+            }),
+            crate::ui::handler(&view, |this, _, cx| this.close_file_dialog(cx)),
+            window,
+            cx,
+        ),
         // The image Text tool's click, waiting on its string. Answered into the capture;
         // an empty string leaves the question up rather than annotating nothing.
         Some(FileDialog::ImageText { .. }) => prompt_modal(

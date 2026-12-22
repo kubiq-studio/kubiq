@@ -11,10 +11,13 @@ Decide first which shape you are building.
 - **A mirrored npm package** — the `excalidraw` shape: every step, and read
   `chrome-and-bundle.md` before step 5.
 
+This recipe is for a tenant that edits or shows a file with a component that Kubiq chose. A page that runs code of an
+agent needs the walls of the `canvas` tenant (`D295`). Read its part of `SKILL.md`, and do not build a second stage.
+
 ## 1. Name the tenant
 
 `crates/kubiq/src/web_export/bridge.rs` — a `pub const <TENANT>_APP: &str = "<tenant>";` beside
-`DEMO_APP`, `EXCALIDRAW_APP` and `DRAWIO_APP`. Lower case, one word, no version. This string is the route
+`DEMO_APP`, `EXCALIDRAW_APP`, `DRAWIO_APP` and `CANVAS_APP`. Lower case, one word, no version. This string is the route
 segment, the `app` the host is asked for a bundle under, and the `<app>` directory of the cache
 path; it is never composed from anything.
 
@@ -68,19 +71,20 @@ document needs something draw.io's does not.
 
 `_tools/webassets.py snapshot --tenant <name>` walks a mirror, hashes every file it keeps and
 writes a `@generated` manifest; `just web-assets-drawio` and `just web-assets` are the two `just`
-faces of it today, one per `--tenant`. **Two generating rules exist, one per tenant shape** —
+faces of it today, one per `--tenant`. **Three generating rules exist, one per tenant shape** —
 `snapshot_excalidraw` walks jsDelivr's package-file API for an npm package's `dist/prod` plus its
 `+esm` dependency closure; `snapshot_drawio` walks the GitHub tree API for a repository tag
-instead, because jsDelivr refuses to list a package over its size ceiling. **Reach for GitHub's
+instead, because jsDelivr refuses to list a package over its size ceiling. The rule of the canvas packs takes pinned files
+out of npm tarballs, for libraries with a ready module or script. **Reach for GitHub's
 tree API whenever your source is a large, non-npm site** rather than trying to force it through
 jsDelivr. A tenant whose shape fits an existing rule passes its own `--version` and `--out`; one
-that does not gets a third `snapshot_<tenant>` function beside the other two, and its manifest goes
+that does not gets its own `snapshot_<tenant>` function beside the others, and its manifest goes
 beside `manifest.rs`/`manifest_drawio.rs` as `manifest_<tenant>.rs`. `just web-assets-verify` and
 `just web-assets-verify-drawio` re-fetch every URL in their own committed manifest and report CDN
 or upstream drift; a new tenant needs its own `verify` invocation and its own `just` recipe.
 
 `crates/kubiq-host/src/web_assets/mod.rs` — a `pub const <TENANT>: Bundle` from that module's
-`APP`, `VERSION`, `FILES` and `IMPORT_MAP`, and its name added to the vec in `WebAssets::new`.
+`APP`, `VERSION`, `FILES` and `IMPORT_MAP`, with `own: &[]`, and its name added to the vec in `WebAssets::pinned`.
 That vec is the whole registration: `ensure` finds a bundle by the `app` string, answers
 `WebBundleFailed` for one it does not know, answers `WebBundleReady` immediately for a `.bundle`
 file that already exists, and joins a fetch already in flight rather than starting a second.

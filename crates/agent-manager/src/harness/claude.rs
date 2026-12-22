@@ -205,6 +205,12 @@ impl Claude {
             args.push("--disallowedTools".to_string());
             args.push("AskUserQuestion".to_string());
         }
+        // `--tools ""` is Claude Code's own "no built-in tool". The MCP tools stay (checked against
+        // 2.1.354: `init` lists the tools of `--mcp-config` and nothing else).
+        if spec.mcp_only {
+            args.push("--tools".to_string());
+            args.push(String::new());
+        }
         args.extend(spec.passthrough_args.iter().cloned());
 
         // Append prompt as trailing positional argument, passthrough mode
@@ -603,6 +609,11 @@ impl Harness for Claude {
     /// [`super::Harness::unattended_mode`].
     fn unattended_mode(&self) -> Option<&'static str> {
         Some("bypassPermissions")
+    }
+
+    /// The native `claude` only: the ACP adapter takes no argv, so `--tools` does not reach it.
+    fn mcp_only(&self) -> bool {
+        !self.acp
     }
 
     fn provision(&self, spec: &RunSpec, dir: &Path) -> Result<Launch> {
@@ -2101,6 +2112,24 @@ mod tests {
         // The prompt is delivered as NDJSON on stdin by the bridge, not
         // appended as a positional argument.
         assert!(!launch.args.contains(&"say hello world".to_string()));
+    }
+
+    #[test]
+    fn an_mcp_only_run_has_no_built_in_tool_and_only_native_claude_takes_one() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut spec = RunSpec::new("claude-code".to_string(), PathBuf::from("."));
+        spec.config = ConfigStrategy::Fixed(dir.path().to_path_buf());
+        spec.io = crate::spec::IoModes::Structured;
+        let templates = crate::harness::FsTemplateStore::new(dir.path().join("templates"));
+        let no_tools = |spec: &RunSpec| {
+            let made = crate::provision::provision(&Claude::new(), spec, &templates).unwrap();
+            made.launch.args.windows(2).any(|w| w == ["--tools", ""])
+        };
+        assert!(!no_tools(&spec));
+        spec.mcp_only = true;
+        assert!(no_tools(&spec));
+        let refused = crate::provision::provision(&Claude::new_acp(), &spec, &templates);
+        assert!(refused.unwrap_err().to_string().contains("built-in tools"));
     }
 
     #[test]

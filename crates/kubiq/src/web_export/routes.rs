@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd, html};
 use tiny_http::{Header, Request, Response};
 
+use kubiq_proto::canvas::Pack;
+
 use super::assets;
 use super::server::{ProjectEntry, SharedRegistry};
 
@@ -31,6 +33,11 @@ pub(super) fn handle(request: Request, registry: &SharedRegistry) {
 
     if segments.first().map(String::as_str) == Some("_web") {
         serve_web(request, registry, &segments[1..]);
+        return;
+    }
+
+    if segments.first().map(String::as_str) == Some("_stage") {
+        serve_stage(request, registry, &segments[1..]);
         return;
     }
 
@@ -450,6 +457,112 @@ const VENDOR_DOCUMENT_CSP: &str = "default-src 'self'; \
      img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; \
      worker-src 'self' blob:; frame-ancestors 'self'; base-uri 'none'; object-src 'none'";
 
+/// The chrome of a canvas (`D295`). It holds the token of the bridge, and it frames code that an
+/// agent wrote.
+///
+/// - `frame-src` names the exact address of this session's stage and no directory. So the stage
+///   cannot go to another address, not even to another page of this server.
+/// - Trusted Types refuse each text as markup. The chrome shows what a page sent, and it shows all
+///   of it as text. The one policy name is for the address of `watch.js`.
+fn canvas_csp(stage: &super::server::Stage) -> String {
+    format!(
+        "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; \
+         worker-src 'self'; frame-src {}; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; \
+         object-src 'none'; require-trusted-types-for 'script'; trusted-types kubiq-watch",
+        stage_url(stage)
+    )
+}
+
+/// The one address of a stage. It has no slash at the end, so a policy that names it permits it
+/// alone.
+fn stage_url(stage: &super::server::Stage) -> String {
+    format!("{}/_stage/{}/index.html", stage.origin, stage.id)
+}
+
+/// The policy of a stage, from the file that the probe also reads.
+fn stage_csp(stage: &super::server::Stage) -> String {
+    assets::CANVAS_STAGE_POLICY
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("; ")
+        .replace(
+            "{packs}",
+            &format!("{}/_stage/{}/pack/", stage.origin, stage.id),
+        )
+        .replace("{origin}", &stage.origin)
+}
+
+/// `/_stage/<stage id>/index.html` is the page of a canvas, and `/_stage/<stage id>/pack/<pack>/<file>` is a
+/// file of a library. The page can read its own address, so nothing here contains the token, and the
+/// id opens nothing else.
+///
+/// **The document of the agent is not in this page.** A parser reads the markup of a response
+/// without Trusted Types, so the document comes over the bridge and `prelude.js` checks it first.
+fn serve_stage(request: Request, registry: &SharedRegistry, tail: &[String]) {
+    let channel = tail
+        .first()
+        .and_then(|id| registry.lock().unwrap().lookup_stage(id));
+    let Some(stage) = channel.as_ref().and_then(|channel| channel.stage.as_ref()) else {
+        tracing::debug!("canvas: dropping a request for an unknown stage");
+        let _ = request.respond(not_found());
+        return;
+    };
+    let rest: Vec<&str> = tail[1..].iter().map(String::as_str).collect();
+    match rest.as_slice() {
+        ["index.html"] => {
+            // `<` as an escape, so that no name in a bundle can end the script element.
+            let map = stage.import_map().to_string().replace('<', "\\u003c");
+            let body = assets::CANVAS_STAGE_HTML
+                .replace("__KUBIQ_PRELUDE__", assets::CANVAS_PRELUDE_JS)
+                .replace("__KUBIQ_STAGE__", assets::CANVAS_STAGE_JS)
+                .replace("__KUBIQ_IMPORT_MAP__", &map);
+            let response = Response::from_string(body)
+                .with_header(content_type_header("text/html; charset=utf-8"))
+                .with_header(csp_header(&stage_csp(stage)))
+                .with_header(header("Referrer-Policy", "no-referrer"))
+                .with_header(header("X-Content-Type-Options", "nosniff"))
+                .with_header(header("Cache-Control", "no-store"))
+                // Without it the browser looks up the name of each link that the page writes.
+                .with_header(header("X-DNS-Prefetch-Control", "off"));
+            let _ = request.respond(response);
+        }
+        ["pack", pack, file @ ..] => {
+            let name = file.join("/");
+            let bytes = Pack::from_name(pack).and_then(|pack| stage.read_pack(pack, &name));
+            let Some(bytes) = bytes else {
+                let _ = request.respond(not_found());
+                return;
+            };
+            let response = Response::from_data(bytes)
+                .with_header(content_type_header(pack_mime(&name)))
+                .with_header(header("X-Content-Type-Options", "nosniff"))
+                // The origin of a sandboxed frame is `null`, and a module needs permission from
+                // another origin. These are public files. No other route of the server says this.
+                .with_header(header("Access-Control-Allow-Origin", "*"));
+            let _ = request.respond(response);
+        }
+        _ => {
+            let _ = request.respond(not_found());
+        }
+    }
+}
+
+/// A pack is libraries. Whatever is not a script, a style or data is text, so no file of a bundle
+/// can be a page.
+fn pack_mime(name: &str) -> &'static str {
+    match Path::new(name).extension().and_then(|e| e.to_str()) {
+        Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") => "application/json",
+        _ => "text/plain; charset=utf-8",
+    }
+}
+
+fn header(name: &str, value: &str) -> Header {
+    Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("a static header is valid")
+}
+
 fn serve_web(request: Request, registry: &SharedRegistry, tail: &[String]) {
     let (Some(app), Some(token)) = (tail.first(), tail.get(1)) else {
         tracing::debug!("web panel: request with no app/token pair");
@@ -467,7 +580,7 @@ fn serve_web(request: Request, registry: &SharedRegistry, tail: &[String]) {
 
     let rest: Vec<&str> = tail[2..].iter().map(String::as_str).collect();
     match rest.as_slice() {
-        [] | ["index.html"] => serve_chrome(request, channel.app),
+        [] | ["index.html"] => serve_chrome(request, &channel),
         ["bridge.js"] => respond_asset(request, assets::bridge_js(), Vec::new()),
         ["app.js"] => match chrome_module(channel.app) {
             Some(asset) => respond_asset(request, asset, Vec::new()),
@@ -475,6 +588,9 @@ fn serve_web(request: Request, registry: &SharedRegistry, tail: &[String]) {
                 let _ = request.respond(not_found());
             }
         },
+        ["watch.js"] if channel.stage.is_some() => {
+            respond_asset(request, assets::canvas_watch_js(), Vec::new());
+        }
         ["vendor", vendor_rest @ ..] => serve_vendor(request, &channel, vendor_rest),
         ["bridge"] => serve_bridge(request, channel, token),
         _ => {
@@ -486,8 +602,17 @@ fn serve_web(request: Request, registry: &SharedRegistry, tail: &[String]) {
 /// The chrome page, with the policy that governs it. Each tenant answers its own: the demo is
 /// static bytes under [`CHROME_CSP`], Excalidraw is a template with a nonce substituted into it
 /// and named in a widened policy in the same response.
-fn serve_chrome(request: Request, app: &str) {
-    match app {
+fn serve_chrome(request: Request, channel: &super::server::WebChannel) {
+    if let Some(stage) = &channel.stage {
+        let body = assets::CANVAS_INDEX_HTML.replace("__KUBIQ_STAGE_URL__", &stage_url(stage));
+        let response = Response::from_string(body)
+            .with_header(content_type_header("text/html; charset=utf-8"))
+            .with_header(csp_header(&canvas_csp(stage)))
+            .with_header(header("Referrer-Policy", "no-referrer"));
+        let _ = request.respond(response);
+        return;
+    }
+    match channel.app {
         super::bridge::DEMO_APP => respond_asset(
             request,
             assets::demo_index_html(),
@@ -526,6 +651,7 @@ fn chrome_module(app: &str) -> Option<assets::Asset> {
         super::bridge::DEMO_APP => Some(assets::demo_app_js()),
         super::bridge::EXCALIDRAW_APP => Some(assets::excalidraw_app_js()),
         super::bridge::DRAWIO_APP => Some(assets::drawio_app_js()),
+        super::bridge::CANVAS_APP => Some(assets::canvas_app_js()),
         _ => None,
     }
 }

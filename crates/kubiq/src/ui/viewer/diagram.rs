@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use gpui::{AnyElement, Context, ImageSource, IntoElement, ParentElement, Styled, div, img, px};
 
 use crate::app::{AppState, DiagramEntry};
+use crate::state::diagrams::Keyed;
 use crate::state::viewport::Content;
 use crate::state::zoom::ImageZoom;
 use crate::theme;
@@ -45,7 +46,7 @@ pub fn exported(app: &AppState, key: &str, source: &str, cx: &mut Context<AppSta
 }
 
 /// One picture on the shared camera: fitted to start, wheel to zoom, drag to pan.
-fn surface(
+pub(crate) fn surface(
     app: &AppState,
     key: &str,
     picture: crate::app::DiagramPicture,
@@ -101,8 +102,27 @@ pub fn drawn_bare(source: &str) -> (AnyElement, Option<ImageZoom>) {
 
 /// Resolve one fence against the window's cache, for the renderer that cannot reach it.
 pub fn publish(app: &AppState, source: &str) {
-    let entry = app.diagram(source);
-    RESOLVED.with_borrow_mut(|resolved| resolved.insert(source.to_string(), entry));
+    publish_keyed(app, &Keyed::new(source));
+}
+
+/// [`publish`] for a source that keeps its keys.
+pub(crate) fn publish_keyed(app: &AppState, source: &Keyed) {
+    let entry = app.diagram_of(source);
+    RESOLVED.with_borrow_mut(|resolved| resolved.insert(source.source.clone(), entry));
+}
+
+/// Drop what was handed over for a picture that left the window's cache.
+pub(crate) fn forget(image: &gpui::Image) {
+    RESOLVED.with_borrow_mut(|resolved| {
+        resolved.retain(|_, entry| {
+            !matches!(entry, DiagramEntry::Ready(picture) if picture.image.id() == image.id())
+        })
+    });
+}
+
+/// What [`publish`] handed over for a source, for a renderer that draws the states itself.
+pub(crate) fn resolved(source: &str) -> Option<DiagramEntry> {
+    RESOLVED.with_borrow(|resolved| resolved.get(source).cloned())
 }
 
 thread_local! {
@@ -160,13 +180,7 @@ fn draw(entry: DiagramEntry, source: &str) -> (AnyElement, Option<ImageZoom>) {
         DiagramEntry::Ready(picture) => {
             let (width, height) =
                 scale_to_measure(picture.width, picture.height, current_measure());
-            let target = ImageZoom {
-                key: source.to_string(),
-                title: "Diagram".to_string(),
-                image: picture.image.clone(),
-                width: picture.width,
-                height: picture.height,
-            };
+            let target = ImageZoom::diagram(source, &picture);
             let picture = img(ImageSource::Image(picture.image))
                 .flex_none()
                 .w(px(width))

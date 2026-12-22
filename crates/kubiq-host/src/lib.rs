@@ -76,6 +76,8 @@
 //! - `remote`, `links`: the rest of what `listener` gates
 //! - `discovery`: project discovery — the host-owned draft an agent fills through
 //!   `kubiq-discovery` and a person saves, and the section seam (`discovery::Registry`)
+//! - `figures`: agent figures — the store of what each agent drew through `kubiq-figure`, where each
+//!   figure goes in its transcript, and the layout-engine seam (`figures::Registry`)
 //! - `drone`: re-exports `kubiq_proto::drone` — resolving and caching a cross-built `kubiq-drone`
 //!   binary for deployment, hash-pinned against a generated manifest rather than signed (`G108`);
 //!   moved there so `crates/kubiq`'s deployer can reach it too (behind `listener`)
@@ -132,6 +134,12 @@ pub mod exec;
 pub mod ext;
 pub mod feedback;
 pub mod files;
+// It places a figure in a transcript and serves an MCP tool: both need the harness.
+#[cfg(feature = "harness")]
+pub mod figures;
+// The same for a canvas, which also runs an agent of its own.
+#[cfg(feature = "harness")]
+pub mod canvas;
 #[cfg(feature = "harness")]
 pub mod gc;
 #[cfg(feature = "git")]
@@ -177,6 +185,9 @@ pub mod runbook;
 pub mod runners;
 pub mod search;
 pub mod settings;
+// The files beside a conversation's record: figures and canvases.
+#[cfg(feature = "harness")]
+pub(crate) mod shelf;
 #[cfg(feature = "desktop")]
 pub mod shell_integration;
 pub mod shells;

@@ -674,7 +674,8 @@ pub(super) fn spawn_pump<R, W>(
     thread::Builder::new()
         .name("kubiq-remote-client-reader".to_string())
         .spawn(move || {
-            while let Ok(message) = wire::read_frame(&mut reader_stream) {
+            let mut skipped = wire::Skipped::default();
+            while let Ok(message) = wire::read_known_frame(&mut reader_stream, &mut skipped) {
                 let verdict = beat.lock().expect("the heartbeat").inbound(message);
                 match verdict {
                     Beat::Deliver(message) => {

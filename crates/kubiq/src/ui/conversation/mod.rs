@@ -16,6 +16,9 @@
 //! harness echoes it back — an interface that draws its own half of a conversation is inventing
 //! the other half too.
 
+pub mod canvas;
+mod fence;
+pub mod figure;
 pub mod find;
 pub mod info;
 
@@ -40,6 +43,7 @@ use gpui_component::{Icon, IconName, Sizable as _, Size};
 use kubiq_proto::conversation::{
     ConfigChoice, ConfigValue, PlanStatus, ToolContent, ToolKind, ToolStatus,
 };
+use kubiq_proto::figure::FigureState;
 use kubiq_proto::quota::QuotaSnapshot;
 use kubiq_proto::work::{Activity, AgentId};
 
@@ -48,6 +52,7 @@ use crate::state::conversation::{
     ActivityPanel, Attachment, ConvBlock, Conversation, Pending, QueuedMessage, Run, SubagentTab,
     TranscriptScroll, short_model_label,
 };
+use crate::state::figures::Home;
 use crate::state::file_picker::{SizeReading, size_label, size_reading};
 use crate::state::settings::snapshot_from_rate_limit;
 use crate::state::transcript_find::user_markdown;
@@ -756,6 +761,12 @@ fn tail_signature(conversation: &Conversation, visible: &[usize]) -> u64 {
         Some(ConvBlock::Tool { call, open }) => {
             call.title.len() + call.content.len() + usize::from(*open)
         }
+        // A redraw and a landed background figure both change the card.
+        Some(ConvBlock::Figure(block)) => {
+            1 + 2 * block.figure.revisions.len()
+                + usize::from(block.figure.state == FigureState::Drawing)
+        }
+        Some(ConvBlock::Canvas(record)) => record.saves as usize,
         // A divider never changes once drawn.
         Some(ConvBlock::Compacted) => 0,
         None => 0,
@@ -885,8 +896,44 @@ fn block_shape(block: &ConvBlock) -> (u64, Pixels) {
             )
         }
         ConvBlock::Compacted => (0, hashed("compacted")),
+        // `picture_shapes` answers for a figure, because its height is the picture's.
+        ConvBlock::Figure(_) => (0, 0),
+        ConvBlock::Canvas(record) => (0, hashed(canvas::shape(record))),
     };
     (sig, px(28. + 17. * (len / 80) as f32))
+}
+
+/// The shapes of the blocks that draw a picture: a figure, and prose with a closed Mermaid fence.
+/// A picture that lands moves the row's signature, so the row is measured again.
+fn picture_shapes(
+    app: &AppState,
+    conversation: &Conversation,
+    visible: &[usize],
+    width: f32,
+) -> HashMap<usize, (u64, Pixels)> {
+    visible
+        .iter()
+        .filter_map(|&ix| {
+            let block = &conversation.blocks[ix];
+            let shape = match block {
+                ConvBlock::Figure(held) => {
+                    let (shape, height) = figure::shape(app, held, width);
+                    (hashed(shape), height)
+                }
+                ConvBlock::Agent { body, .. } => {
+                    let fences = conversation.fences(ix, body);
+                    if fences.is_empty() {
+                        return None;
+                    }
+                    let (states, height) = fence::shape(app, &fences, width);
+                    let (prose, estimate) = block_shape(block);
+                    (hashed((prose, states)), estimate + height)
+                }
+                _ => return None,
+            };
+            Some((ix, shape))
+        })
+        .collect()
 }
 
 /// A row's content signature: what it is drawing, at the width and the type size it is drawing at.
@@ -925,11 +972,13 @@ fn row_for(rows: &[Row], block: usize) -> Option<usize> {
 ///
 /// Contiguity is judged over `visible`, not over `conversation.blocks`: what the reader sees is
 /// what groups, so a block belonging to another subagent — drawn nowhere — does not break a run.
+#[allow(clippy::too_many_arguments)]
 fn plan_rows(
     conversation: &Conversation,
     visible: &[usize],
     attached: &HashMap<usize, Vec<&Pending>>,
     adrift: &[usize],
+    pictures: &HashMap<usize, (u64, Pixels)>,
     tag: u64,
     width: Pixels,
     size: Pixels,
@@ -1057,7 +1106,10 @@ fn plan_rows(
         }
         // A prompt drawn under the call is part of the row: it arrives, is answered and changes
         // without the block moving, so it is in the signature, and in the estimate.
-        let (shape, estimate) = block_shape(block);
+        let (shape, estimate) = match pictures.get(&ix) {
+            Some(shape) => *shape,
+            None => block_shape(block),
+        };
         let shape = match attached.get(&ix) {
             Some(requests) => (
                 hashed((
@@ -1068,7 +1120,17 @@ fn plan_rows(
             ),
             None => (shape, estimate),
         };
-        rows.push(row(RowKind::Block(ix), Some(ix), (0, ix), shape));
+        // A subagent's figure stands in the main transcript at the call that spawned it, away from
+        // its own position in `blocks`. The rows around it are found by their anchors, so it has
+        // none.
+        let mirrored = matches!(block, ConvBlock::Figure(_))
+            && block.subagent_id() != conversation.viewing_subagent();
+        rows.push(row(
+            RowKind::Block(ix),
+            (!mirrored).then_some(ix),
+            (0, ix),
+            shape,
+        ));
         at += 1;
     }
 
@@ -1159,6 +1221,8 @@ fn row_reading(
                 call.content.len() + attached.get(ix).map_or(0, Vec::len),
             ),
             Some(ConvBlock::Compacted) => ("compacted", 0),
+            Some(ConvBlock::Figure(block)) => ("figure", block.figure.revisions.len()),
+            Some(ConvBlock::Canvas(record)) => ("canvas", record.revisions.len()),
             None => ("missing", 0),
         },
         RowKind::Group { hidden, .. } => ("group", *hidden),
@@ -1173,6 +1237,7 @@ fn row_reading(
 /// One row, drawn — and wrapped in the padding and the text style the transcript reads in.
 #[allow(clippy::too_many_arguments)]
 fn build_row(
+    app: &AppState,
     conversation: &Conversation,
     id: AgentId,
     row: &Row,
@@ -1186,6 +1251,7 @@ fn build_row(
     let inner = match &row.kind {
         RowKind::Block(ix) => match conversation.blocks.get(*ix) {
             Some(block) => one_block(
+                app,
                 conversation,
                 id,
                 *ix,
@@ -1243,6 +1309,15 @@ fn build_row(
         .into_any_element()
 }
 
+/// The width a row's content has in a transcript `width` wide. A transcript that is not measured
+/// yet has the width the figures are drawn for.
+fn column_width(width: Pixels) -> f32 {
+    match f32::from(width - GUTTER * 2.) {
+        measured if measured > 0. => measured,
+        _ => kubiq_proto::figure::CHAT_WIDTH as f32,
+    }
+}
+
 /// How many same-kind tool cards in a row it takes before the run is folded. Below this the fold
 /// would replace a card with a row of the same height, which is not a saving.
 const GROUP_MIN: usize = 3;
@@ -1251,6 +1326,7 @@ const GROUP_MIN: usize = 3;
 /// not fold away, and for the ones it unfolds.
 #[allow(clippy::too_many_arguments)]
 fn one_block(
+    app: &AppState,
     conversation: &Conversation,
     id: AgentId,
     ix: usize,
@@ -1278,6 +1354,10 @@ fn one_block(
             // The markdown state lives on the slot's height cache where there is one, so the
             // cache can tell a measurement taken before the body's parse landed (see
             // `TranscriptScroll::body_settling`).
+            let fences = conversation.fences(ix, body);
+            if !fences.is_empty() {
+                fence::publish(app, &fences);
+            }
             let markdown = match body_cache {
                 Some((scroll, key)) => {
                     let state = scroll.body(key, &text, cx);
@@ -1292,6 +1372,7 @@ fn one_block(
                 body,
                 *at,
                 code_copy(markdown, view, ix)
+                    .markdown_extensions(fence::extensions().clone())
                     .on_link_click(on_agent_link(root.clone(), id))
                     .into_any_element(),
             )
@@ -1326,6 +1407,23 @@ fn one_block(
             }
         }
         ConvBlock::Compacted => compacted(),
+        ConvBlock::Canvas(record) => canvas::card(id, record, &view.id, cx),
+        ConvBlock::Figure(held) => figure::card(
+            app,
+            held,
+            figure::Place {
+                id: &view.id,
+                home: Home::Agent(id),
+                width: crate::ui::viewer::diagram::current_measure()
+                    .unwrap_or(kubiq_proto::figure::CHAT_WIDTH as f32),
+                drawn_by: held
+                    .subagent
+                    .as_ref()
+                    .filter(|_| block.subagent_id() != conversation.viewing_subagent())
+                    .map(|subagent| subagent.kind.as_deref().unwrap_or("subagent")),
+            },
+            cx,
+        ),
     }
 }
 
@@ -1490,7 +1588,17 @@ fn transcript(
     let width = scroll.map_or(px(0.), |scroll| scroll.handle.bounds().size.width);
     let size = theme::font(theme::Family::Conversation, theme::Role::Body);
 
-    let rows = plan_rows(conversation, &visible, &attached, &adrift, tag, width, size);
+    let pictures = picture_shapes(app, conversation, &visible, column_width(width));
+    let rows = plan_rows(
+        conversation,
+        &visible,
+        &attached,
+        &adrift,
+        &pictures,
+        tag,
+        width,
+        size,
+    );
 
     if let Some(scroll) = scroll {
         // Any change to the rows marks the transcript for the next periodic forced relayout.
@@ -1562,6 +1670,8 @@ fn transcript(
                     attached.entry(block).or_default().push(request);
                 }
             }
+            // A block renderer is handed no width, so the pictures of this pass read it here.
+            crate::ui::viewer::diagram::publish_measure(Some(column_width(width)));
             let mut built = Vec::with_capacity(range.len());
             // Whether a row turned out to be a different height than it was drawn at. The list
             // was told the heights before it laid anything out, so a row measured for the first
@@ -1573,6 +1683,7 @@ fn transcript(
                 // frames, and the one place that knows which chip it hangs from is this state.
                 let preview = app.workbench.attachment_preview.as_ref();
                 let mut element = build_row(
+                    app,
                     conversation,
                     id,
                     row,
@@ -1634,6 +1745,9 @@ fn transcript(
             if forced && let Some(scroll) = scroll {
                 scroll.report_force_result(again);
             }
+            // The window starts the renders a frame asks for before this list is laid out, so a
+            // picture first asked for here waits for one more frame.
+            again |= app.diagrams_wanted();
             // Asked *after* the frame: a notify made while this frame is still drawing is dropped,
             // and the row would keep its first height until something unrelated redrew.
             if again {
@@ -4468,6 +4582,7 @@ mod tests {
             &visible,
             &HashMap::new(),
             &[],
+            &HashMap::new(),
             0,
             px(400.),
             px(13.),

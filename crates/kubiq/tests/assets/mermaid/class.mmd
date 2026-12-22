@@ -1,0 +1,24 @@
+classDiagram
+    class Harness {
+        <<interface>>
+        +String name
+        +launch(LaunchOptions options) Result~Child~
+        +stop()
+    }
+    class ClaudeCode {
+        -Bridge bridge
+        +launch(LaunchOptions options) Result~Child~
+    }
+    class Pane {
+        +PaneId id
+        +resize(u16 columns, u16 rows)
+    }
+    class Screen
+    class Workspace {
+        +Vec~Pane~ panes
+    }
+    Harness <|-- ClaudeCode : inherits
+    Workspace o-- Pane : aggregation
+    Pane *-- Screen : composition
+    Pane ..> Harness : uses
+    Workspace ..|> Closable

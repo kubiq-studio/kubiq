@@ -1570,6 +1570,7 @@ impl AppState {
         self.workbench.attachment_preview = None;
         self.workbench.teams_create_menu = None;
         self.sink.settings.menu = None;
+        self.figures.menu = None;
         self.drop_explorer_menu(cx);
         self.drop_kb_menu(cx);
         self.drop_db_menu(cx);
@@ -2071,6 +2072,7 @@ impl Render for AppState {
         // A web panel's edits go into the buffer `attach_arrived_files` made, so they follow it,
         // and the sessions and browsers they arrive through are settled first.
         self.settle_web_panels(window, cx);
+        self.settle_canvases(window, cx);
         self.apply_web_documents(window, cx);
         // The keyboard a file panel asked for waits for its buffer, which `attach_arrived_files`
         // may have just delivered in this same frame — so the editor is focused after it, not
@@ -2116,14 +2118,18 @@ impl Render for AppState {
         self.sync_catalog_fields(window, cx);
         self.sync_policy_fields(window, cx);
         self.skip_opens();
+        self.raise_waiting_figure(cx);
+        self.refresh_image_zoom(cx);
         // Made anonymous straight away so the frame stops borrowing the window: the queue below
         // is drained on the same `&mut self` the tree was built from.
         let tree = ui::shell::render(self, window, cx).into_any_element();
         // Diagrams a viewer found it needed while the tree was being built. Started here, where
         // the update the frame was built inside is done with `AppState` — never from inside one,
         // and never on this thread.
-        self.drain_diagram_asks(cx);
+        self.drain_diagram_asks(window, cx);
         self.drain_exported_asks(cx);
+        self.settle_figures(cx);
+        self.settle_image_zoom(window, cx);
         tree
     }
 }

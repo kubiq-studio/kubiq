@@ -133,6 +133,10 @@ pub struct Profile {
     /// inherits; a non-empty list replaces the parent's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub policies: Vec<String>,
+    /// A smaller, faster model of the same harness, for the simple work an embedder hands to an
+    /// agent of this profile. Recorded only, never read by the library.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast_model: Option<String>,
 }
 
 impl Profile {
@@ -734,6 +738,9 @@ pub fn flatten(chain: &[Profile]) -> Profile {
         }
         if !profile.policies.is_empty() {
             acc.policies = profile.policies.clone();
+        }
+        if profile.fast_model.is_some() {
+            acc.fast_model = profile.fast_model.clone();
         }
         acc.defaults.overlay(&profile.defaults);
     }

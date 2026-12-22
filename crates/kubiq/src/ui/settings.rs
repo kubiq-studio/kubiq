@@ -1684,6 +1684,38 @@ fn editor(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyEle
                         )
                         .into_any_element(),
                     ),
+                    hint_row(
+                        "app-settings-figures-hint",
+                        "Agents can draw figures",
+                        "Agents get a tool that draws a diagram or a chart into the \
+                         conversation. A change applies to agents started after it.",
+                        check_box(
+                            "app-settings-figures",
+                            app.workbench.settings.host.figures,
+                            cx.listener(|this, _, _, cx| this.toggle_figures(cx)),
+                        )
+                        .into_any_element(),
+                    ),
+                    hint_row(
+                        "app-settings-canvas-hint",
+                        "Agents can open a canvas",
+                        "Agents get a tool that keeps a live page beside the conversation. A \
+                         second agent writes the page, and its scripts run on this computer. \
+                         Kubiq gives the page no files and blocks its requests. A change applies to \
+                         agents started after it.",
+                        check_box(
+                            "app-settings-canvas",
+                            app.workbench.settings.host.canvas,
+                            cx.listener(|this, _, _, cx| this.toggle_canvas(cx)),
+                        )
+                        .into_any_element(),
+                    ),
+                    // In the open, not in the hint: the user must read it before the switch.
+                    status_line(
+                        Status::Warning,
+                        "A page can still send short texts out through name lookups. The other \
+                         walls are tested in Chromium only, not on macOS and Windows.",
+                    ),
                 ],
             ),
             form_group(

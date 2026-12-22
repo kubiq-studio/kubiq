@@ -83,7 +83,7 @@ pub fn render(app: &AppState, file: &OpenFile, _cx: &mut Context<AppState>) -> A
 /// download for all but the instant between the ask and the first report. The other states answer
 /// `None` and the bar sweeps instead: a component still mounting and a browser still starting take
 /// an unknown amount of time, and a sweep is the honest drawing for that.
-fn fetched(bundle: &BundleState) -> Option<f32> {
+pub fn fetched(bundle: &BundleState) -> Option<f32> {
     match bundle {
         BundleState::Fetching { done, total, .. } if *total > 0 => {
             Some(*done as f32 / *total as f32 * 100.)
@@ -97,7 +97,7 @@ fn fetched(bundle: &BundleState) -> Option<f32> {
 /// `value` fills the bar; `None` sweeps it. `detail` is the file the fetch last landed — the one
 /// line that tells a download still moving from one that has stopped, which is why it is drawn at
 /// all rather than left to the log console.
-fn loading(
+pub fn loading(
     text: impl Into<gpui::SharedString>,
     value: Option<f32>,
     detail: Option<String>,

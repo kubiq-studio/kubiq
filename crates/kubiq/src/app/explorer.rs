@@ -1457,6 +1457,12 @@ impl AppState {
                     rel_path: typed,
                 });
             }
+            FileDialog::SaveFigure { export } => {
+                if typed.is_empty() {
+                    return;
+                }
+                self.save_figure_as(typed, export, cx);
+            }
             FileDialog::PasteImage => {
                 // Re-read: the board may have changed under the question, and then the
                 // keystroke falls back to what it has always meant.

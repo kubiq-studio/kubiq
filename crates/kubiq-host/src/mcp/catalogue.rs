@@ -85,8 +85,32 @@ pub const KUBIQ_RUNBOOK: &str = "kubiq-runbook";
 
 /// The servers every hosted agent gets, whatever its definition names: binding an agent to a
 /// document decides who hears that document's events, not who may reach it. Code navigation only
-/// reads, so every agent gets it too.
-pub const ALWAYS_MCPS: &[&str] = &[KUBIQ_RUNBOOK, KUBIQ_NOTEBOOK, KUBIQ_NAV];
+/// reads, so every agent gets it too. [`KUBIQ_FIGURE`] draws into the agent's own conversation, and
+/// `HostSettings::figures` turns it off. [`KUBIQ_CANVAS`] needs `HostSettings::canvas` and a chat.
+pub const ALWAYS_MCPS: &[&str] = &[
+    KUBIQ_RUNBOOK,
+    KUBIQ_NOTEBOOK,
+    KUBIQ_NAV,
+    KUBIQ_FIGURE,
+    KUBIQ_CANVAS,
+];
+
+/// The slug of the figure server: one tool, [`DRAW_FIGURE`], that puts a picture into the agent's
+/// conversation (`crate::figures`). Served to every hosted agent ([`ALWAYS_MCPS`]).
+pub const KUBIQ_FIGURE: &str = "kubiq-figure";
+
+/// The figure server's one tool. The conversation's pump looks for this name in the title of a tool
+/// call (`crate::figures::placing`).
+pub const DRAW_FIGURE: &str = "draw_figure";
+
+/// The slug of the canvas server: one tool, `canvas`, that opens a live page beside the agent's
+/// conversation and sends messages to the agent that writes it (`crate::canvas`). The conversation's
+/// pump looks for this name in the title of a tool call.
+pub const KUBIQ_CANVAS: &str = "kubiq-canvas";
+
+/// The slug of the server that writes the page of one canvas. Not in a default set, and a definition
+/// that names it gets nothing: the host injects it only into the agent it starts for a canvas.
+pub const KUBIQ_CANVAS_PAGE: &str = "kubiq-canvas-page";
 
 /// The slug of the code navigation server: go to definition, find references and list symbols
 /// across the folder the agent works in, the window's own lookups (`crate::nav`). Served to every
@@ -2131,6 +2155,58 @@ pub const SERVERS: &[ServerSpec] = &[
         ],
     },
     ServerSpec {
+        name: KUBIQ_FIGURE,
+        title: "Figures",
+        description: "Draw a figure into the conversation, as a card the user can zoom: a diagram, a chart or a drawing. Use it when a picture explains better than text: how parts connect, a flow, a comparison of numbers.",
+        tools: &[ToolSpec {
+            name: DRAW_FIGURE,
+            description: "Draw a figure into the conversation. Formats, in the order to prefer them: `graph` (nodes and edges) or `chart` (named series of numbers); `archify` (an Archify document) for a full architecture or sequence diagram; `mermaid` for a kind of diagram that graph cannot say; `blocks` (A2UI display components) for cards, tables and columns; `svg` for a free drawing; `excalidraw` or `drawio` only for a source that exists or that the user will edit there. You state the meaning and Kubiq does the layout: give graph and chart no colour, font or position. Before your first figure of a format, call with format=help and source set to the name of that format: it answers the grammar, an example and the rules. The answer is one line with the figure's id. An error names what to correct: correct it and call again. The user sees the figure, so do not repeat its content in text. For a figure that is long to write or that somebody must look at to get right (a large svg, a picture with many parts), send `brief` in place of format and source: a background agent draws it from the brief and `files`, the answer comes at once, and the card shows the figure when it is ready.",
+            schema: r#"{"type": "object", "properties": {"title": {"type": "string", "description": "The caption. Required for a new figure."}, "format": {"type": "string", "enum": ["graph", "chart", "archify", "mermaid", "blocks", "svg", "excalidraw", "drawio", "help"]}, "source": {"description": "The figure: a JSON object for graph, chart, archify, blocks and excalidraw, text for mermaid, svg and drawio."}, "path": {"type": "string", "description": "In place of source: a file in the project that holds it."}, "replaces": {"type": "string", "description": "The id of a figure to change. The new one takes its place in the same card."}, "brief": {"type": "string", "description": "In place of format and source: what the figure must say, for a background agent that does not see this conversation. State every fact it needs."}, "files": {"type": "array", "items": {"type": "string"}, "maxItems": 10, "description": "With brief: files in the project for that agent to read."}, "detail": {"type": "string", "enum": ["simple", "rich"], "default": "rich", "description": "With brief: simple uses a faster model where one is set."}, "preview": {"type": "boolean", "default": false, "description": "Also return the picture, for you to look at. Not with brief."}}, "additionalProperties": false}"#,
+        }],
+    },
+    ServerSpec {
+        name: KUBIQ_CANVAS,
+        title: "Canvas",
+        description: "Open a canvas: a live page beside the conversation that changes while you work. A background agent writes the page, and you send it a brief and short messages. Use it for an animated flow, a chart that grows, or a diagram that gains a part in each turn. For one finished picture, use a figure.",
+        tools: &[ToolSpec {
+            name: "canvas",
+            description: "Open a live page beside the conversation, and tell the background agent that writes it what to show. `open` takes a `title` and a `brief`. That agent does not see this conversation, so state every fact it needs. `send` takes the `id` and a short `text` with what changed, such as \"the cache now sits before the store\". Both answer at once with the id, and the page follows in the background, so continue your work. `status` says how far it is, and `close` ends it. A conversation has three open canvases at most: prefer `send` to a second canvas. The user sees the page and can talk to its agent, so do not repeat its content in text.",
+            schema: r#"{"type": "object", "properties": {"action": {"type": "string", "enum": ["open", "send", "status", "close"]}, "id": {"type": "string", "description": "The canvas, for send, status and close."}, "title": {"type": "string", "description": "With open: a short name."}, "brief": {"type": "string", "description": "With open: what the page must show and what the user does with it, with every fact it needs."}, "packs": {"type": "array", "items": {"type": "string", "enum": ["core", "diagrams", "charts", "3d"]}, "description": "With open, optional: the libraries the page needs. core has D3, anime.js and Rough.js and is always there. diagrams has mermaid, Cytoscape and elk.js, charts has ECharts, 3d has Three.js."}, "text": {"type": "string", "description": "With send: the message."}}, "required": ["action"], "additionalProperties": false}"#,
+        }],
+    },
+    ServerSpec {
+        name: KUBIQ_CANVAS_PAGE,
+        title: "Canvas page",
+        description: "Write the page of one canvas. Kubiq gives it only to the background agent of that canvas.",
+        tools: &[
+            ToolSpec {
+                name: "canvas_write",
+                description: "Create or replace files of the page. `files` maps a relative path to the whole text of that file. Files that you do not name stay. `index.html` is the page and has to exist. `template` starts index.html from a template. Each call that changes a file is a revision. Use canvas_patch for a small change.",
+                schema: r#"{"type": "object", "properties": {"files": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Path to text. Allowed: html, css, js, mjs, json, svg, csv, md, txt."}, "template": {"type": "string", "description": "In place of files[\"index.html\"]: the name of a template."}, "remove": {"type": "array", "items": {"type": "string"}, "description": "Files to delete."}, "packs": {"type": "array", "items": {"type": "string", "enum": ["core", "diagrams", "charts", "3d"]}, "description": "The libraries of the page. They replace the ones before."}, "note": {"type": "string", "description": "What changed, in a few words. The user sees it in the list of revisions."}, "status": {"type": "string", "description": "One line for the card: what the page shows now."}}, "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "canvas_patch",
+                description: "Replace text in one file of the page. `old` has to be in the file exactly once, unless `all` is true.",
+                schema: r#"{"type": "object", "properties": {"file": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}, "all": {"type": "boolean", "default": false}, "note": {"type": "string", "description": "What changed, in a few words."}, "status": {"type": "string", "description": "One line for the card."}}, "required": ["file", "old", "new"], "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "canvas_data",
+                description: "Give the page new values without a change of code. The page gets them in kubiq.onData and does not start again. `data` replaces all the values before. Prefer this to a patch when only numbers or states change.",
+                schema: r#"{"type": "object", "properties": {"data": {"description": "Any JSON value."}, "status": {"type": "string", "description": "One line for the card."}}, "required": ["data"], "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "canvas_look",
+                description: "Look at the page as the user sees it: a picture where the page can draw itself, the script errors, and what the checks found. With `file`, read that file of the page instead.",
+                schema: r#"{"type": "object", "properties": {"file": {"type": "string", "description": "A file of the page to read."}}, "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "canvas_reply",
+                description: "Answer a comment that the user pinned to the page. Set `resolve` when the comment is done.",
+                schema: r#"{"type": "object", "properties": {"number": {"type": "integer", "minimum": 1}, "text": {"type": "string"}, "resolve": {"type": "boolean", "default": false}}, "required": ["number", "text"], "additionalProperties": false}"#,
+            },
+        ],
+    },
+    ServerSpec {
         name: KUBIQ_NAV,
         title: "Code navigation",
         description: "Navigate the code of the folder you work in as the user does in Kubiq's editor: go to a symbol's definition, find its references, and list the symbols whose name matches a query. Each answer comes from a parse of the code, so it tells a definition from a use, and a use from the same word in a comment or a string. Use these tools before grep or a text search when you look for where a function, a method, a type or a constant is defined or used. Use grep for any other text. Paths are relative to the folder, lines are one-based, and columns are byte offsets into the line. `partial` true means a size limit left some files unread, so a definition can be missing.",
@@ -2731,6 +2807,7 @@ pub fn server(name: &str) -> Option<&'static ServerSpec> {
     SERVERS
         .iter()
         .find(|spec| spec.name == name)
+        .map(offered)
         .or_else(|| extra().into_iter().find(|spec| spec.name == name))
 }
 
@@ -2759,6 +2836,56 @@ fn extra() -> Vec<&'static ServerSpec> {
         .clone()
 }
 
+/// The figure server where the interface draws `html`. Filled once, as the host starts.
+static FIGURE_WITH_HTML: std::sync::OnceLock<ServerSpec> = std::sync::OnceLock::new();
+
+/// Name `html` in the figure server's tool from now on. The coordinator says so where the binary
+/// has an interface with an HTML engine, because an agent must not read of a format that nothing
+/// draws.
+pub fn offer_html() {
+    FIGURE_WITH_HTML.get_or_init(figure_with_html);
+}
+
+/// [`KUBIQ_FIGURE`] with `html` as its last format.
+fn figure_with_html() -> ServerSpec {
+    let Some(spec) = SERVERS.iter().find(|spec| spec.name == KUBIQ_FIGURE) else {
+        unreachable!("the figure server is in the catalogue");
+    };
+    let [tool] = spec.tools else {
+        unreachable!("the figure server has one tool");
+    };
+    let description = tool.description.replacen(
+        ". You state the meaning",
+        "; `html` for a page of HTML and CSS, only when no other format can show it. You state the \
+         meaning",
+        1,
+    );
+    let schema = tool
+        .schema
+        .replacen(r#", "help"]"#, r#", "html", "help"]"#, 1)
+        .replacen("text for mermaid, svg and drawio", "text for mermaid, svg, drawio and html", 1);
+    // Leaked once for the process, as every other spec is a constant.
+    let tools = Box::leak(Box::new([ToolSpec {
+        name: tool.name,
+        description: description.leak(),
+        schema: schema.leak(),
+    }]));
+    ServerSpec {
+        name: spec.name,
+        title: spec.title,
+        description: spec.description,
+        tools,
+    }
+}
+
+/// A built-in spec, or the form of it that this process offers.
+fn offered(spec: &'static ServerSpec) -> &'static ServerSpec {
+    match FIGURE_WITH_HTML.get() {
+        Some(figure) if spec.name == KUBIQ_FIGURE => figure,
+        _ => spec,
+    }
+}
+
 /// Whether this build knows the slug. What [`crate::agent::Agents`] asks before injecting one.
 pub fn knows(name: &str) -> bool {
     server(name).is_some()
@@ -2768,6 +2895,7 @@ pub fn knows(name: &str) -> bool {
 pub fn catalogue() -> Vec<McpInfo> {
     SERVERS
         .iter()
+        .map(offered)
         .chain(extra())
         .map(|spec| McpInfo {
             name: spec.name.to_string(),
@@ -3011,6 +3139,24 @@ mod tests {
             crate::nav::MAX_REFERENCES as u64
         );
         assert_eq!(maximum("project_symbols"), crate::nav::MAX_SYMBOLS as u64);
+    }
+
+    /// `offer_html` itself changes the whole process, so this reads what it installs.
+    #[test]
+    fn the_figure_server_names_html_last_where_the_interface_draws_it() {
+        let base = SERVERS.iter().find(|spec| spec.name == KUBIQ_FIGURE).unwrap();
+        assert!(!base.tools[0].description.contains("html"));
+        assert!(!base.tools[0].schema.contains("html"));
+        let spec = figure_with_html();
+        let text = spec.tools[0].description;
+        let (html, drawio) = (text.find("`html`"), text.find("`drawio`"));
+        assert!(html > drawio && drawio.is_some(), "{text}");
+        assert!(text.contains(" can show it. You state the meaning"), "{text}");
+        let schema = &spec.tool_list()[0]["inputSchema"]["properties"];
+        let formats = schema["format"]["enum"].as_array().unwrap();
+        assert_eq!(formats[formats.len() - 2..], ["html", "help"]);
+        let source = schema["source"]["description"].as_str().unwrap();
+        assert!(source.contains("html"), "{source}");
     }
 
     #[test]

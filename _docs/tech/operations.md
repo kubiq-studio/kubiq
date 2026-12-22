@@ -5,9 +5,9 @@ kind: tech
 status: current
 summary: Prerequisites, the complete command reference, what a first build costs, the checks a change has to pass before it lands, and the runbook for a tool an agent cannot run.
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
-updated: 2026-12-15
+updated: 2026-12-22
 verified: 2026-12-16
-code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, _devops/scripts/bundle-version.ps1, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
+code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/canvas-walls.mjs, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, _devops/scripts/bundle-version.ps1, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
 review_cycle: monthly
 ---
@@ -157,6 +157,7 @@ naming `just drone-build`.
 | `just settings-lint` | `_tools/settings-lint.sh`: fails on a hit under `crates/kubiq/src/ui/` in the settings files — a dimmed button (`.opacity(0.4)` or `.opacity(0.5)`), `px(52.)`, a `field(..)` with a literal `false` focus, `confirm_modal(` or `modal(`, an id (`(A7)`, `Gnn`, `Dnn`) in a user-facing string, a `Settings › <label>` pointer that names no nav label, and `framed_active` outside `ui/sink/` |
 | `just verify` | `check`, `clippy`, `test`, `host`, `relay`, `ui`, `apple`, `docs-lint`, `help-check`, `slots-check`, `settings-lint` — what a change has to pass |
 | `just shots [args]` | Photograph the real window on a machine with no display. Runs the `#[ignore]`d `crates/kubiq/tests/capture.rs` and writes PNGs to `target/shots/` (or `$KUBIQ_SHOTS`), dark and light, at scale 2 |
+| `just mermaid-sheet` | Draw the Mermaid corpus (`crates/kubiq/tests/assets/mermaid/`) in light and dark for a person to review. Runs the `#[ignore]`d `mermaid_sheet` test of `crates/kubiq/tests/diagrams.rs`. Writes PNG and SVG files and `index.html` to `target/mermaid-sheet/` (or `$KUBIQ_MERMAID_SHEET`) |
 | `just ux-shots [args]` | UX review: the tour (`app/tour.rs`) on the real binary and host, against `target/ux-root` seeded from `_tools/ux/fixture/`, once per `--size`, narrowed by `--only`. Writes `target/ux-shots/<w>x<h>/*.png` and `index.html`. Headless on Linux (`xvfb-run`, lavapipe), a window on macOS and Windows. The tour also opens settings drill-in pages and states: `settings-tools-edit`, `project-tools-edit`, `settings-agent-definitions-edit`, `settings-mcp-servers-edit`, `settings-skills-add`, `settings-policies-edit`, `settings-policies-import`, `settings-connectors-certificates`, `settings-connectors-apps`, `settings-connectors-apps-new`, `settings-harnesses-registry`, `settings-harnesses-registry-checked`, `settings-harnesses-identities`, `settings-remote-ssh-edit`, `settings-nav-bottom`, `settings-delete-confirm`, `project-general-dirty`, `project-kb-edit`, `project-db-edit`, `project-task-sync-bound` and `project-create-tools`. `_tools/ux/README.md` is the how-to |
 
 **`just shots` is the screenshot loop for a headless Linux machine** — a cloud container, a CI runner,
@@ -336,14 +337,18 @@ What the check ids mean, and what to do about each, is in `_docs/_meta/librarian
 | `just web-assets-verify` | Re-fetch every file in that manifest and report CDN drift |
 | `just web-assets-drawio [args]` | Re-snapshot the draw.io mirror and rewrite its own hash manifest |
 | `just web-assets-verify-drawio` | The drift check, against the draw.io manifest |
+| `just web-assets-canvas [args]` | Rewrite the manifest of the four canvas packs from the npm tarballs |
+| `just web-assets-verify-canvas` | The drift check, against the manifest of the packs |
+| `just canvas-walls [args]` | Attack a canvas stage in the installed Playwright Chromium, and fail on a leak (`D295`). `just canvas-walls ""` prints an address to open in another browser |
 
-Both snapshots are taken when their tenant's pinned version changes, never at runtime, and downloads
+The snapshots are taken when the pinned version of a tenant changes, never at runtime, and downloads
 land in a scratch directory outside the tree. Excalidraw's manifest is generated by walking its
 `dist/prod` off jsDelivr; draw.io's has no npm package to walk — its webapp is mirrored from the
 `jgraph/drawio` GitHub repository's tree at a tag, because jsDelivr refuses to list a package that
 large, and its own hashes are taken at snapshot rather than read from the source, since GitHub
-publishes none either. `_tools/webassets.py snapshot --tenant {excalidraw,drawio}` is the one script
-behind every one of these four recipes; `verify` reads whichever manifest `--out` names and needs no
+publishes none either. The hashes of the canvas packs come from the npm tarballs, after each
+tarball matched the integrity value of the registry. So a pack lists no file that jsDelivr makes itself.
+`_tools/webassets.py snapshot --tenant {excalidraw,drawio,canvas}` is the one script behind these six recipes; `verify` reads whichever manifest `--out` names and needs no
 tenant of its own. `web-assets-verify` and `web-assets-verify-drawio` are the cheap check for the one
 event worth failing on: the upstream source changing a file at the pinned version or hash underneath
 the manifest the repository is committed to.
@@ -387,8 +392,8 @@ repository, homepage and authors. The output is sorted and carries no timestamp,
 `Cargo.lock` regenerates to a zero diff. The file is committed and the interface embeds it with
 `include_bytes!` for the About modal's Open source tab. `build`, `bundle` and `bundle-win` depend on
 `licenses`, so building regenerates it; `licenses-check` is the cheap staleness test and is not part
-of `just verify`. The web-panel vendor mirrors are not listed: their manifests carry hashes, not
-licences.
+of `just verify`. The web-panel vendor mirrors are not listed. The bundle of a canvas pack holds the licence
+text of each of its libraries.
 
 ### Reading the tree
 

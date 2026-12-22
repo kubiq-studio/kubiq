@@ -462,26 +462,63 @@ impl AppState {
     /// viewer is a pure function of bytes and reaches no mutable window. The render is queued
     /// rather than started, and [`AppState::drain_diagram_asks`] starts it once the frame is built.
     pub fn diagram(&self, source: &str) -> DiagramEntry {
-        let palette = self.diagram_palette();
-        let key = diagrams::key(source, palette);
-
-        let mut cache = self.diagrams.borrow_mut();
-        if let Some(entry) = cache.get(&key) {
-            return entry.clone();
-        }
-        cache.insert(key, DiagramEntry::Pending);
-        self.diagram_asks
-            .borrow_mut()
-            .push((source.to_string(), palette));
-        DiagramEntry::Pending
+        self.diagram_of(&Keyed::new(source))
     }
 
-    /// Which palette a diagram drawn now is drawn for. The renderer bakes its colours in, so this
-    /// is part of what is asked for and part of what it is filed under.
-    fn diagram_palette(&self) -> DiagramPalette {
-        match self.workbench.theme_id.mode() {
-            Mode::Dark => DiagramPalette::Dark,
-            Mode::Light => DiagramPalette::Light,
+    /// [`Self::diagram`] for a source that keeps its keys, so a frame hashes nothing.
+    pub fn diagram_of(&self, source: &Keyed) -> DiagramEntry {
+        let colours = DiagramColours::current();
+        let key = source.key(&colours);
+
+        let mut cache = self.diagrams.borrow_mut();
+        match cache.get(&key) {
+            Some(DiagramEntry::Pending) => {}
+            Some(entry) => return entry.clone(),
+            None => {
+                cache.insert(key.to_string(), DiagramEntry::Pending, 0);
+                self.diagram_asks
+                    .borrow_mut()
+                    .push((source.source.clone(), colours));
+            }
+        }
+        self.diagram_before(&cache, source)
+            .and_then(|before| cache.get(&before).cloned())
+            .unwrap_or(DiagramEntry::Pending)
+    }
+
+    /// The key of the picture of `source` in the colours before these, or of why it has none, for
+    /// the time until the new one is there.
+    fn diagram_before(
+        &self,
+        cache: &Pictures<DiagramEntry>,
+        source: &Keyed,
+    ) -> Option<std::rc::Rc<str>> {
+        [&self.diagram_colours.drawn, &self.diagram_colours.before]
+            .into_iter()
+            .flatten()
+            .map(|colours| source.key(colours))
+            .find(|key| {
+                cache
+                    .peek(key)
+                    .is_some_and(|entry| !matches!(entry, DiagramEntry::Pending))
+            })
+    }
+
+    /// What has been drawn for a source, without asking for a render.
+    pub fn diagram_peek(&self, source: &str) -> Option<DiagramEntry> {
+        self.diagram_peek_of(&Keyed::new(source))
+    }
+
+    /// [`Self::diagram_peek`] for a source that keeps its keys.
+    pub fn diagram_peek_of(&self, source: &Keyed) -> Option<DiagramEntry> {
+        let key = source.key(&DiagramColours::current());
+        let cache = self.diagrams.borrow();
+        match cache.peek(&key) {
+            None | Some(DiagramEntry::Pending) => {
+                let key = self.diagram_before(&cache, source).unwrap_or(key);
+                cache.peek(&key).cloned()
+            }
+            entry => entry.cloned(),
         }
     }
 
@@ -491,11 +528,41 @@ impl AppState {
     /// cannot be done from inside it. Each render goes to the background executor and comes back
     /// as an entity update — **the window keeps drawing and keeps taking keystrokes while it
     /// runs**, and the viewer shows a pending state until it lands.
-    pub(super) fn drain_diagram_asks(&mut self, cx: &mut Context<Self>) {
-        let asks = std::mem::take(&mut *self.diagram_asks.borrow_mut());
+    pub(super) fn drain_diagram_asks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.trim_pictures();
+        for image in std::mem::take(&mut self.diagram_colours.gone) {
+            crate::ui::viewer::diagram::forget(&image);
+            if let Some(drawn) = image.clone().get_render_image(window, cx) {
+                cx.drop_image(drawn, Some(window));
+            }
+            image.remove_asset(cx);
+        }
+        self.read_figures(cx);
+        let mut asks = std::mem::take(&mut self.diagram_colours.waiting);
+        asks.append(&mut self.diagram_asks.borrow_mut());
         if asks.is_empty() {
             return;
         }
+        let colours = DiagramColours::current();
+        // Nobody looks for a picture in colours that have passed.
+        asks.retain(|(source, asked)| {
+            if *asked != colours {
+                let key = diagrams::key(source, asked);
+                self.diagrams.borrow_mut().remove(&key);
+            }
+            *asked == colours
+        });
+        if asks.is_empty() {
+            self.diagram_colours.next = None;
+            return;
+        }
+        if self.diagram_colours.drawn.is_some_and(|it| it != colours) {
+            self.diagram_colours.waiting = asks;
+            self.rest_diagram_colours(colours, cx);
+            return;
+        }
+        self.diagram_colours.drawn = Some(colours);
+        self.diagram_colours.next = None;
 
         // The disk tier belongs to the project on screen. A window with no project yet renders
         // with the memory tier alone rather than not rendering.
@@ -503,10 +570,10 @@ impl AppState {
             .project_snapshot(cx)
             .map(|project| diagrams::cache_dir(&project.workarea));
 
-        for (source, palette) in asks {
+        for (source, colours) in asks {
             let dir = dir.clone();
             let drawing =
-                cx.background_spawn(async move { diagrams::resolve(&source, palette, dir) });
+                cx.background_spawn(async move { diagrams::resolve(&source, &colours, dir) });
             cx.spawn(async move |this: gpui::WeakEntity<Self>, cx| {
                 let answer = drawing.await;
                 // A window closed while its diagram was being drawn is not an error.
@@ -516,17 +583,82 @@ impl AppState {
         }
     }
 
+    /// Draw in `colours` when they have stood still. Newer ones take the place of the timer.
+    fn rest_diagram_colours(&mut self, colours: DiagramColours, cx: &mut Context<Self>) {
+        let next = self.diagram_colours.next.as_ref();
+        if next.is_some_and(|(held, _)| *held == colours) {
+            return;
+        }
+        let timer = cx.spawn(async move |this: gpui::WeakEntity<Self>, cx| {
+            cx.background_executor().timer(diagrams::COLOURS_REST).await;
+            let _ = this.update(cx, |this, cx| {
+                if DiagramColours::current() == colours {
+                    let held = &mut this.diagram_colours;
+                    held.before = held.drawn.replace(colours);
+                    this.drop_old_diagrams();
+                }
+                this.diagram_colours.next = None;
+                // The frame starts what waits, or drops it.
+                cx.notify();
+            });
+        });
+        self.diagram_colours.next = Some((colours, timer));
+    }
+
+    /// Forget the pictures of the colour sets that are not in use: the disk tier still has them.
+    fn drop_old_diagrams(&mut self) {
+        let colours = &self.diagram_colours;
+        let gone = self
+            .diagrams
+            .get_mut()
+            .drop_unless(|key| colours.keeps(key));
+        self.forget_diagrams(gone);
+    }
+
+    /// End the frame of both picture caches, and forget what is past their limits.
+    fn trim_pictures(&mut self) {
+        let gone = self.diagrams.get_mut().trim(COUNT_MAX, BYTES_MAX);
+        self.forget_diagrams(gone);
+        let gone = self.figures.pictures.get_mut().trim(COUNT_MAX, BYTES_MAX);
+        let images = gone.into_iter().filter_map(|picture| match picture {
+            crate::state::figures::Picture::Image(picture) => Some(picture.image),
+            _ => None,
+        });
+        self.diagram_colours.gone.extend(images);
+    }
+
+    fn forget_diagrams(&mut self, gone: Vec<DiagramEntry>) {
+        let images = gone.into_iter().filter_map(|entry| match entry {
+            DiagramEntry::Ready(picture) => Some(picture.image),
+            _ => None,
+        });
+        self.diagram_colours.gone.extend(images);
+    }
+
     /// One background render, landed.
     ///
     /// Keyed by the content key the render was filed under, so an answer finds its entry however
     /// long it took and whatever the window has done since — including a theme switch, which asks
     /// for a different key and leaves this one to be found again on the way back.
+    ///
+    /// An answer in colours that are no longer in use is dropped. The disk tier has it.
     fn diagram_drawn(&mut self, answer: DiagramAnswer, cx: &mut Context<Self>) {
-        let entry = match answer.result {
-            Ok(image) => DiagramEntry::Ready(diagram_picture(image)),
-            Err(reason) => DiagramEntry::Failed(reason),
+        if !self.diagram_colours.keeps(&answer.key) {
+            return;
+        }
+        let (entry, bytes) = match answer.result {
+            Ok(image) => {
+                let bytes = image.bytes.len() + raster_bytes(image.width, image.height);
+                (DiagramEntry::Ready(diagram_picture(image)), bytes)
+            }
+            Err(reason) => {
+                let bytes = 1 + reason.len();
+                (DiagramEntry::Failed(reason), bytes)
+            }
         };
-        self.diagrams.borrow_mut().insert(answer.key, entry);
+        self.diagrams
+            .get_mut()
+            .insert(answer.key, entry, bytes);
         // A markdown view measured its fence rows at the placeholder's height.
         let views: Vec<_> = self
             .projects

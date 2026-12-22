@@ -507,6 +507,8 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             (app.workbench.open_menu == Some(crate::state::MenuId::Workspace))
                 .then(|| crate::ui::workspace::menu_overlay(app, window, cx)),
         )
+        // The Copy and Save menus of an agent's figure, which its card and the dialog both open.
+        .children(crate::ui::conversation::figure::menu_overlay(app, cx))
         // The titlebar's remote-host chevron menu, painted here for the same reason.
         .children(
             (app.workbench.open_menu == Some(crate::state::MenuId::Remote))

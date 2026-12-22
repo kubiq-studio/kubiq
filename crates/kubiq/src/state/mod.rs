@@ -16,6 +16,7 @@ pub mod archify;
 pub mod ask;
 pub mod board;
 pub mod browser;
+pub mod canvas;
 pub mod catalog;
 pub mod cells;
 pub mod chat;
@@ -24,6 +25,7 @@ pub mod conversation;
 pub mod db;
 pub mod devtools;
 pub mod diagrams;
+pub mod html_engine;
 pub mod discovery;
 pub mod dock;
 pub mod document;
@@ -32,6 +34,7 @@ pub mod editor;
 pub mod exec;
 pub mod explorer;
 pub mod feedback;
+pub mod figures;
 pub mod file_picker;
 pub mod format;
 pub mod git;
@@ -51,6 +54,7 @@ pub mod notebook;
 pub mod notifications;
 pub mod onboarding;
 pub mod overlay;
+pub mod pictures;
 pub mod plan;
 pub mod policy;
 pub mod prefs;
@@ -94,7 +98,7 @@ pub use ask::{AskDialog, AskDraft, AskRecord, AskStage};
 pub use board::{BoardState, Field, TaskForm};
 pub use chat::{AttachChoices, ChatHost, ChatPick, ChatPicks, ChatTab, attach_choices, chat_picks};
 pub use conversation::{ConvBlock, Conversation, Pending, Run};
-pub use diagrams::{DiagramImage, DiagramPalette};
+pub use diagrams::{DiagramColours, DiagramImage, DiagramPalette};
 pub use dock::{ChatId, PanelClass, PanelKind, Region};
 pub use editor::{EditorPaneState, FileBody, FileLanguage, OpenFile, SaveState};
 pub use explorer::{
@@ -141,4 +145,4 @@ pub use workbench::{
     ProjectSettingsMode, RailMode, RowAction, SizePrompt, TeamsCreateMenu, TeamsCreateStage,
     ThemeEditor, ThemePrompt, UrlTarget, ViewerMenu, ViewerMenuRow, WorkbenchState,
 };
-pub use zoom::ImageZoom;
+pub use zoom::{ImageZoom, ZoomPicture};

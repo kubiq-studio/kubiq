@@ -1,0 +1,15 @@
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Running : start
+    Running --> Waiting : needs permission
+    Waiting --> Running : allowed
+    state Running {
+        [*] --> Reading
+        Reading --> Writing
+        Writing --> [*]
+    }
+    Running --> Done : exit 0
+    Running --> Failed : exit code is not zero
+    Failed --> Idle : retry
+    Done --> [*]
+    note right of Waiting : A person answers here

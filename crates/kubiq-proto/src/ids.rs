@@ -32,7 +32,7 @@ static IDS: Mutex<ulid::Generator> = Mutex::new(ulid::Generator::new());
 ///
 /// A generator overflows when it has minted 2^80 ids inside one millisecond. The recovery is to
 /// step into the next millisecond, which is what the caller wants and cannot be an error here.
-fn mint() -> Ulid {
+pub(crate) fn mint() -> Ulid {
     let mut generator = IDS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     generator
         .generate()

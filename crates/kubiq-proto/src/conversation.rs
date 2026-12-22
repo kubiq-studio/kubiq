@@ -514,6 +514,12 @@ pub enum ConvUpdate {
         options: Vec<PermissionOption>,
     },
 
+    /// A figure the agent drew (`crate::figure`). An **upsert**: the first one for an id places
+    /// the block, right after the tool call it names, and a later one replaces it in place.
+    Figure(Box<crate::figure::FigureBlock>),
+    /// A canvas of this conversation. An upsert: the first one for an id places the card.
+    Canvas(Box<crate::canvas::CanvasRecord>),
+
     /// The turn is over. The agent is still alive; `ConversationEnded` is
     /// what says otherwise.
     TurnEnded {

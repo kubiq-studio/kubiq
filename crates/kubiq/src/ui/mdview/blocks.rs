@@ -726,13 +726,14 @@ fn diagram_block(picture: fences::Picture, m: &Metrics, capped: bool, at: usize)
     if m.on_tool.is_some() {
         match (&picture.image, picture.format) {
             (Some(image), _) => {
-                let copied = image.image.clone();
-                tools.push(Tool::new(
-                    "md-tool-copy",
-                    IconName::Copy,
-                    "Copy image",
-                    move |_, cx| crate::app::copy_image(&copied, cx),
-                ));
+                if let Some(copied) = image.as_image().cloned() {
+                    tools.push(Tool::new(
+                        "md-tool-copy",
+                        IconName::Copy,
+                        "Copy image",
+                        move |_, cx| crate::app::copy_image(&copied, cx),
+                    ));
+                }
                 let target = image.clone();
                 tools.push(Tool::expand(move |window, cx| {
                     zoom_modal::open(target.clone(), window, cx)
@@ -757,8 +758,9 @@ fn image(dest: &str, alt: &str, m: &Metrics, capped: bool, at: usize) -> AnyElem
             IconName::Copy,
             "Copy image",
             move |_, cx| {
-                if let Some(picture) = markdown::loaded_image(&url, &name, cx) {
-                    crate::app::copy_image(&picture.image, cx);
+                let picture = markdown::loaded_image(&url, &name, cx);
+                if let Some(image) = picture.as_ref().and_then(|picture| picture.as_image()) {
+                    crate::app::copy_image(image, cx);
                 }
             },
         ));

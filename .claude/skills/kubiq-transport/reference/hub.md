@@ -87,6 +87,7 @@ framing only: no socket, no thread, no notion of a connection.
 | `MAX_FRAME` | 64 MiB. A prefix claiming more is refused **before the body is allocated**, so a corrupt or hostile header costs four bytes |
 | `encode` / `decode` | Body only, no prefix — for callers that frame differently, and for the size tests |
 | `write_frame` / `read_frame` | Prefix plus body |
+| `read_known_frame` | What both pumps read with: a body that does not decode is skipped and counted (`Skipped`), the log names its type where this build knows it, the sender gets no answer, and only an I/O error or a bad length ends the stream |
 | `WireError` | `Io`, `Encode`, `Decode`, `FrameTooLarge(u32)`, `Eof` |
 
 **`Eof` is its own variant on purpose**: a peer that closed cleanly *between* frames is how a

@@ -6,11 +6,15 @@ pub mod bridge;
 
 mod archive;
 mod assets;
+#[cfg(test)]
+mod canvas_tests;
 mod routes;
 mod server;
 
 pub use server::ensure_started_and_registered;
-pub use server::{WebSession, close_session, open_session, receive, send, set_vendor_root};
+pub use server::{
+    WebSession, close_session, open_session, receive, send, set_pack_root, set_vendor_root,
+};
 
 #[cfg(test)]
 mod tests {
@@ -18,7 +22,7 @@ mod tests {
     use std::fs;
 
     /// ureq 2's `Response::header`, which ureq 3's `http::Response` spells as a header-map lookup.
-    trait HeaderExt {
+    pub(super) trait HeaderExt {
         fn header(&self, name: &str) -> Option<&str>;
     }
 
@@ -190,7 +194,7 @@ mod tests {
     /// Builds a real vendor archive on disk, in the byte layout `archive.rs` reads back, so a
     /// test can exercise `set_vendor_root` and the vendor route without a directory of loose
     /// files — there is no such directory to fetch a bundle into any more.
-    fn write_vendor_archive(
+    pub(super) fn write_vendor_archive(
         dir: &std::path::Path,
         entries: &[(&str, &[u8])],
     ) -> std::path::PathBuf {

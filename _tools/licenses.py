@@ -19,6 +19,9 @@ downloaded.
 Output is deterministic — sorted by name then version, no timestamp — so regenerating on an
 unchanged `Cargo.lock` is a zero diff. Web-panel vendor bundles (Excalidraw, draw.io) are not
 included: their manifests under `crates/kubiq-host/src/web_assets/` carry hashes only, no licence.
+
+`OVERRIDES` corrects the entry of a package whose manifest does not state the licence that applies.
+Such an entry can carry a notice and the full licence text, which the About modal shows.
 """
 
 from __future__ import annotations
@@ -34,6 +37,25 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 OUT = REPO / "assets" / "third-party.json"
 SCHEMA = 1
+
+# `elkrs` declares Apache-2.0, but it is a port of the Eclipse Layout Kernel (`D294`).
+OVERRIDES: dict[str, dict] = {
+    "elkrs": {
+        "license": "EPL-2.0",
+        "license_file_url": None,
+        "notice": (
+            "elkrs is a Rust port of the Eclipse Layout Kernel (ELK). Kubiq uses it under the "
+            "Eclipse Public License 2.0 and does not change it.\n"
+            "Source code of this version: https://docs.rs/crate/elkrs/{version}/source/\n"
+            "Source code of elkrs: https://github.com/depetrol/elkrs\n"
+            "Source code of ELK: https://github.com/eclipse-elk/elk\n"
+            "The Kubiq licence does not limit the rights that the Eclipse Public License gives you "
+            "for this code.\n"
+            "The contributors to ELK give no warranty and accept no liability."
+        ),
+        "license_text_file": "assets/licenses/EPL-2.0.txt",
+    },
+}
 
 LICENSE_FILE_RE = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE|UNLICENSE)", re.IGNORECASE)
 # A real notice: "Copyright (c) 2020 Foo", "Copyright © Foo". Not the Apache appendix template.
@@ -173,7 +195,7 @@ def entry(pkg: dict) -> dict:
         elif kind == "git":
             file_url = git_file_url(pkg, chosen.name)
 
-    return {
+    out = {
         "name": pkg["name"],
         "version": pkg["version"],
         "license": license,
@@ -185,6 +207,14 @@ def entry(pkg: dict) -> dict:
         "copyright": copyright,
         "source": kind,
     }
+    if override := OVERRIDES.get(pkg["name"]):
+        override = dict(override)
+        text = REPO / override.pop("license_text_file")
+        out.update(override)
+        out["license_urls"] = spdx_urls(spdx_ids(out["license"]))
+        out["notice"] = out["notice"].format(version=pkg["version"])
+        out["license_text"] = text.read_text(encoding="utf-8")
+    return out
 
 
 def collect() -> list[dict]:

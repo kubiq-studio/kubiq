@@ -148,6 +148,8 @@ pub fn preview(
             if w < 8.0 || h < 8.0 {
                 return; // not measured yet; the surface asks for another frame once it is
             }
+            // A still picture painted before this one may have left its own preset.
+            theme::set_preset(painted.preset);
             let camera = camera_at.camera(content, w, h);
             let fit = Viewport::fit_scale(content, w, h);
             let frame = Frame {
@@ -254,6 +256,35 @@ pub fn preview(
         }))
         .child(body)
         .into_any_element()
+}
+
+/// `scene` at the size of the element, with no camera and no pointer: a figure's card in the
+/// transcript, which must leave the wheel to the page. Every text shows.
+pub fn still(scene: Arc<Scene>) -> gpui::Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            // The preset is read while painting, and another picture of the frame may have set its
+            // own.
+            theme::set_preset(scene.preset);
+            theme::begin_frame();
+            let frame = Frame {
+                panel: bounds,
+                camera: Camera {
+                    scale: f32::from(bounds.size.width) / (scene.view_box[0] as f32).max(1.0),
+                    offset_x: 0.0,
+                    offset_y: 0.0,
+                },
+                tier: Tier::Full,
+                fade: None,
+                mode: theme::chart_mode(),
+                alpha: Cell::new(1.0),
+                reveal: Cell::new(false),
+            };
+            grid(scene.preset, &frame, window);
+            paint_scene(&scene, None, &[], &Overlay::default(), &frame, window, cx);
+        },
+    )
 }
 
 /// The picture's rectangle for the camera: the scene's viewBox.
@@ -376,6 +407,12 @@ fn overlay(
                     Click::Relate { from, to } => animate::relate(this, &up_key, &from, &to, cx),
                     Click::Nothing => {}
                     Click::Focus(target) => {
+                        // A node of an agent's figure can name a project file.
+                        if let Some(node) = &target
+                            && this.figure_node_clicked(&up_key, node, cx)
+                        {
+                            return;
+                        }
                         animate::click_ends_interaction(&up_key, cx);
                         let view = ui(cx).view(&up_key);
                         if view.focus != target {

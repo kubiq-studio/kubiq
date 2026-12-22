@@ -398,6 +398,8 @@ impl AppState {
         target: crate::state::zoom::ImageZoom,
         cx: &mut Context<Self>,
     ) {
+        self.drop_sharp_zoom(cx);
+        self.figures.raising = None;
         self.workbench.image_zoom = Some(target);
         cx.notify();
     }
@@ -406,15 +408,156 @@ impl AppState {
     /// own key exactly as any other panel's is — reopening the same picture resumes where the
     /// reader left it, on the same terms a diagram panel does.
     pub fn close_image_zoom(&mut self, cx: &mut Context<Self>) {
+        self.drop_sharp_zoom(cx);
+        self.figures.raising = None;
         self.workbench.image_zoom = None;
         cx.notify();
     }
 
-    /// The zoom modal's own Copy button: the picture to the platform clipboard, an SVG diagram
-    /// rasterised to PNG first (`clipboard::copy_image`).
+    /// The open modal shows the picture of the theme on screen: a diagram and an agent's SVG hold
+    /// colours of the theme, so a theme change makes another picture of them. The camera stays.
+    ///
+    /// Run from `render`, before the tree. The old picture stays until the new one is drawn.
+    pub(super) fn refresh_image_zoom(&mut self, cx: &mut Context<Self>) {
+        use crate::app::DiagramEntry;
+        use crate::state::figures::Picture;
+
+        let Some(zoom) = &self.workbench.image_zoom else {
+            return;
+        };
+        let Some(shown) = zoom.as_image().map(|image| image.id()) else {
+            return;
+        };
+        let picture = match (&zoom.mermaid, self.figure_dialog()) {
+            (Some(source), _) => match self.diagram(source) {
+                DiagramEntry::Ready(picture) => picture,
+                _ => return,
+            },
+            (None, Some(dialog)) => {
+                match self.figure_picture(&dialog.record, dialog.revision) {
+                    Picture::Image(picture) => picture,
+                    _ => return,
+                }
+            }
+            (None, None) => return,
+        };
+        if picture.image.id() == shown {
+            return;
+        }
+        self.drop_sharp_zoom(cx);
+        if let Some(zoom) = &mut self.workbench.image_zoom {
+            zoom.picture = crate::state::ZoomPicture::Image {
+                image: picture.image,
+                width: picture.width,
+                height: picture.height,
+            };
+        }
+    }
+
+    /// Give back the texture of the sharp copy the modal drew. GPUI keeps one until it is told.
+    fn drop_sharp_zoom(&mut self, cx: &mut Context<Self>) {
+        let drawn = self.workbench.image_zoom.as_mut().and_then(|zoom| {
+            zoom.sharp.wanted = 0;
+            zoom.sharp.drawn.take()
+        });
+        if let Some(drawn) = drawn {
+            // The window drawing now is on GPUI's update stack, so the drop waits for it.
+            cx.defer(move |cx| cx.drop_image(drawn, None));
+        }
+    }
+
+    /// Draw the SVG in the zoom modal again when its scale on screen has changed and then stood
+    /// still ([`crate::state::zoom`]).
+    ///
+    /// Run from `render`, which is where a wheel, a pinch, a resize and a move to a screen of
+    /// another density all arrive. Each new size starts a timer, and only the timer of the newest
+    /// size goes on to rasterise, on the background executor. The copy on screen stays until the
+    /// next one lands.
+    pub(super) fn settle_image_zoom(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        let Some(zoom) = &self.workbench.image_zoom else {
+            return;
+        };
+        let camera_key = zoom.camera_key();
+        let viewport = self.viewport(&camera_key);
+        if !viewport.measured() {
+            return;
+        }
+        let (width, height) = zoom.size();
+        let content = Content::from_size(width, height);
+        let camera = viewport.camera(content, viewport.panel_w, viewport.panel_h);
+        let Some(side) = zoom.sharp_side(camera.scale * window.scale_factor()) else {
+            return;
+        };
+        if zoom.sharp.wanted == side {
+            return;
+        }
+        let Some(image) = zoom.as_image().cloned() else {
+            return;
+        };
+        let scale = side as f32 / width.max(height);
+        let size = gpui::size(
+            gpui::DevicePixels(((width * scale).round() as i32).max(1)),
+            gpui::DevicePixels(((height * scale).round() as i32).max(1)),
+        );
+        if let Some(zoom) = &mut self.workbench.image_zoom {
+            zoom.sharp.wanted = side;
+        }
+
+        let renderer = cx.svg_renderer();
+        cx.spawn(async move |this: gpui::WeakEntity<Self>, cx| {
+            cx.background_executor()
+                .timer(crate::state::zoom::SETTLE)
+                .await;
+            // The modal can show another image now, under the same key and at the same size.
+            let asked = image.id();
+            let current = |this: &Self| {
+                this.workbench.image_zoom.as_ref().is_some_and(|zoom| {
+                    zoom.sharp.wanted == side
+                        && zoom.camera_key() == camera_key
+                        && zoom.as_image().is_some_and(|image| image.id() == asked)
+                })
+            };
+            if !this.read_with(cx, |this, _| current(this)).unwrap_or(false) {
+                return;
+            }
+            let drawing = cx.background_executor().spawn(async move {
+                let parsed = renderer.parse_svg(&image.bytes)?;
+                renderer.render_parsed(&parsed, gpui::SvgSize::ExactSize(size))
+            });
+            // An SVG that does not parse has no sharp copy, and GPUI's own first one says so.
+            let Ok(drawn) = drawing.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if !current(this) {
+                    return;
+                }
+                let Some(zoom) = &mut this.workbench.image_zoom else {
+                    return;
+                };
+                if let Some(old) = zoom.sharp.drawn.replace(drawn) {
+                    cx.defer(move |cx| cx.drop_image(old, None));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The zoom modal's own Copy button: the picture to the platform clipboard, an SVG diagram or
+    /// a scene rasterised to PNG first (`clipboard::copy_image`).
     pub fn copy_zoomed_image(&mut self, cx: &mut Context<Self>) {
-        if let Some(zoom) = &self.workbench.image_zoom {
-            super::clipboard::copy_image(&zoom.image, cx);
+        use crate::state::ZoomPicture;
+
+        match self.workbench.image_zoom.as_ref().map(|z| &z.picture) {
+            Some(ZoomPicture::Image { image, .. }) => super::clipboard::copy_image(image, cx),
+            Some(ZoomPicture::Scene(scene)) => {
+                let svg = crate::ui::archify::viewer::scene_svg(scene);
+                let image = gpui::Image::from_bytes(gpui::ImageFormat::Svg, svg.into_bytes());
+                super::clipboard::copy_image(&image, cx);
+            }
+            // A figure has a Copy of its own, with the formats.
+            Some(ZoomPicture::Drawing(_) | ZoomPicture::Blocks(_)) | None => {}
         }
     }
 

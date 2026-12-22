@@ -48,6 +48,7 @@ use kubiq_proto::messages::Message;
 use kubiq_proto::stats::UsageRow;
 use kubiq_proto::work::AgentId;
 
+use crate::figures::placing::{Cards, Place};
 use crate::store::usage::Usage;
 
 /// Where this conversation's spend is filed, carried by the pump.
@@ -302,9 +303,9 @@ pub struct Conversation {
     /// `active_searches`'s own "is this over" flag — to reap a conversation whose harness quit
     /// without anybody asking it to.
     ended: Arc<AtomicBool>,
-    /// The pump's own sequence counter, published after every send, so an unload can hand the
-    /// coordinator the last `seq` it reached without racing the pump for it.
-    seq: Arc<AtomicU64>,
+    /// The stream to the window. The pump says nearly everything on it. An unload reads the last
+    /// `seq` from it without racing the pump.
+    stream: Stream,
     /// Set by `stop(true)` before the pump is asked to exit, or at [`Conversation::start`] for a
     /// harness that ends every turn by exiting. Read by the pump on its way out to decide whether
     /// to send the final `ConversationEnded` — an unload wants exactly one lifecycle message
@@ -401,6 +402,48 @@ impl Turns {
     }
 }
 
+/// The updates of one conversation, numbered. The lock is held over the send, which never waits, so
+/// the numbers arrive in order whoever says one.
+#[derive(Clone)]
+struct Stream {
+    id: AgentId,
+    out: Mailbox,
+    seq: Arc<Mutex<u64>>,
+    flags: Arc<ConvFlags>,
+}
+
+impl Stream {
+    fn seq(&self) -> u64 {
+        *self.seq.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `false` is a window that has gone.
+    fn say(&self, update: ConvUpdate, raw: Option<String>) -> bool {
+        let id = self.id;
+        let mut last = self.seq.lock().unwrap_or_else(|e| e.into_inner());
+        *last += 1;
+        let seq = *last;
+        match &update {
+            // A figure carries a whole scene.
+            ConvUpdate::Figure(block) => {
+                tracing::debug!(agent = %id, seq, figure = %block.figure.id, "conversation figure")
+            }
+            _ => tracing::debug!(agent = %id, seq, update = ?update, "conversation update"),
+        }
+        let message = Message::ConversationUpdate {
+            agent_id: id,
+            seq,
+            update: Box::new(update),
+            raw,
+        };
+        // The capture, when one is open: the update and the harness's own frame behind it, handed
+        // to a writer thread. Recorded before the send rather than after, so the file's order is
+        // the order the pump saw — and it costs a lock and a branch when nothing is recording.
+        self.flags.record(Direction::Outbound, &message);
+        self.out.send(message)
+    }
+}
+
 /// The agent's first message, while the pump is still gathering it.
 ///
 /// A message arrives as chunks that share a `message_id`, so "the first message" is an
@@ -431,6 +474,9 @@ impl Conversation {
     ///
     /// `quota` is where a reading this harness pushes mid-turn is filed. `None` for a run with no
     /// account behind it: a window belongs to an identity, and there is no identity to key one by.
+    ///
+    /// `cards` is where the pump reads the figures and the canvases of this agent, to place each one
+    /// in the stream ([`crate::figures::placing`]).
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         id: AgentId,
@@ -442,17 +488,23 @@ impl Conversation {
         quiet: bool,
         flags: Arc<ConvFlags>,
         fire: Option<AskFire>,
+        cards: Option<Cards>,
     ) -> Self {
         let input = bridge.input();
         let kill = bridge.killer();
         let steers = bridge.steers();
         let ended = Arc::new(AtomicBool::new(false));
-        let seq = Arc::new(AtomicU64::new(start_seq));
+        let stream = Stream {
+            id,
+            out,
+            seq: Arc::new(Mutex::new(start_seq)),
+            flags: flags.clone(),
+        };
         let quiet = Arc::new(AtomicBool::new(quiet));
         let outstanding = Arc::new(Mutex::new(Vec::new()));
         let session = Arc::new(Mutex::new(None));
         let pump_ended = ended.clone();
-        let pump_seq = seq.clone();
+        let pump_stream = stream.clone();
         let pump_quiet = quiet.clone();
         let pump_outstanding = outstanding.clone();
         let pump_session = session.clone();
@@ -472,10 +524,8 @@ impl Conversation {
                 pump(
                     id,
                     bridge,
-                    out,
-                    start_seq,
+                    pump_stream,
                     pump_ended,
-                    pump_seq,
                     pump_quiet,
                     pump_outstanding,
                     pump_session,
@@ -487,6 +537,7 @@ impl Conversation {
                     pump_input,
                     fire,
                     pump_turns,
+                    cards.unwrap_or_default(),
                 )
             })
             .ok();
@@ -497,7 +548,7 @@ impl Conversation {
             kill,
             pump,
             ended,
-            seq,
+            stream,
             quiet,
             outstanding,
             session,
@@ -666,6 +717,11 @@ impl Conversation {
         sink.send(input)
     }
 
+    /// Say an update that is not the harness's: a card that the user placed.
+    pub fn say(&self, update: ConvUpdate) {
+        self.stream.say(update, None);
+    }
+
     /// Stop the harness and wait for its pump to finish, returning the last `seq` it reached.
     ///
     /// [`AgentInput::Shutdown`] closes the child's input, which is what makes it exit; the
@@ -685,7 +741,7 @@ impl Conversation {
             let _ = pump.join();
         }
         tracing::debug!(agent = %self.id, "conversation stopped");
-        self.seq.load(Ordering::Relaxed)
+        self.stream.seq()
     }
 
     /// Kill the harness now and then reap it, returning the last `seq` its pump reached.
@@ -717,7 +773,7 @@ impl Conversation {
             let _ = pump.join();
         }
         tracing::debug!(agent = %self.id, "conversation aborted");
-        self.seq.load(Ordering::Relaxed)
+        self.stream.seq()
     }
 }
 
@@ -850,10 +906,8 @@ impl IoBridge for HeldHistory {
 fn pump(
     id: AgentId,
     mut bridge: Box<dyn IoBridge>,
-    out: Mailbox,
-    start_seq: u64,
+    stream: Stream,
     ended: Arc<AtomicBool>,
-    seq_counter: Arc<AtomicU64>,
     quiet: Arc<AtomicBool>,
     outstanding: Arc<Mutex<Vec<String>>>,
     session: Arc<Mutex<Option<String>>>,
@@ -865,9 +919,13 @@ fn pump(
     input: Option<Arc<dyn AgentInputSink>>,
     fire: Option<AskFire>,
     turns: Arc<Turns>,
+    mut cards: Cards,
 ) {
-    let mut seq = start_seq;
+    let out = stream.out.clone();
+    let say = |update, raw| stream.say(update, raw);
     let mut stop_reason = StopReason::EndTurn;
+    // Why the stream broke. Said after the last update, because an update clears a window's error.
+    let mut failure = None;
     // The opening reply, until the turn carrying it ends and it is published. `None` after that,
     // which is also what it is for every turn after the first: this pass runs once.
     let mut gathering: Option<Gathering> = None;
@@ -886,10 +944,7 @@ fn pump(
             Ok(None) => break,
             Err(error) => {
                 tracing::warn!(agent = %id, %error, "conversation stream failed");
-                out.send(Message::ConversationError {
-                    agent_id: id,
-                    error: error.to_string(),
-                });
+                failure = Some(error.to_string());
                 stop_reason = StopReason::Failed;
                 break;
             }
@@ -1022,6 +1077,8 @@ fn pump(
             }
         }
 
+        // The cards that go before this update.
+        let before = cards.before(&event, replaying);
         if matches!(event, AgentEvent::SessionStarted { .. }) {
             replaying = false;
         }
@@ -1049,20 +1106,14 @@ fn pump(
             *slot = Some(title.clone());
         }
 
-        seq += 1;
-        seq_counter.store(seq, Ordering::Relaxed);
-        tracing::debug!(agent = %id, seq, update = ?update, "conversation update");
-        let message = Message::ConversationUpdate {
-            agent_id: id,
-            seq,
-            update: Box::new(update),
-            raw,
-        };
-        // The capture, when one is open: the update and the harness's own frame behind it, handed
-        // to a writer thread. Recorded before the send rather than after, so the file's order is
-        // the order the pump saw — and it costs a lock and a branch when nothing is recording.
-        flags.record(Direction::Outbound, &message);
-        let listening = out.send(message);
+        let after = cards.after(&update);
+        for card in before {
+            say(card, None);
+        }
+        let mut listening = say(update, raw);
+        for card in after {
+            listening = say(card, None);
+        }
 
         // A meter that refuses is logged and dropped, on the same bargain `Usage::open` makes: a
         // read-only config root costs the user their token history, not their session.
@@ -1079,6 +1130,17 @@ fn pump(
             turns.end_all();
             return;
         }
+    }
+
+    // A stream that ends inside a turn says no `TurnEnded`, and the cards of that turn stay.
+    for card in cards.at_turn_end() {
+        say(card, None);
+    }
+    if let Some(error) = failure {
+        out.send(Message::ConversationError {
+            agent_id: id,
+            error,
+        });
     }
 
     // Set before the last send: the coordinator's reap and this send race harmlessly (removal
@@ -1127,6 +1189,20 @@ fn usage_row(meter: &UsageMeter, record: &UsageRecord) -> Option<UsageRow> {
         msgs_out: 0,
         tool_calls: 0,
     })
+}
+
+/// Count the spend of an agent that works for a conversation without being one, in the project and
+/// the account of `meter`. `name` is what its spend is filed under, as a subagent's type is.
+pub(crate) fn meter_delegate(meter: &UsageMeter, event: AgentEvent, name: &str) {
+    let Some(ConvUpdate::Usage(mut record)) = map_event(event) else {
+        return;
+    };
+    record.subagent.get_or_insert_with(|| name.to_string());
+    if let Some(row) = usage_row(meter, &record)
+        && let Err(error) = meter.meter.record(SystemTime::now(), &row)
+    {
+        tracing::warn!("the spend of {name} was not counted: {error:#}");
+    }
 }
 
 /// A pushed rate limit as the quota cache holds it: two windows re-expressed as gauges.
@@ -2087,7 +2163,12 @@ mod tests {
             pump: None,
             kill: None,
             ended: Arc::new(AtomicBool::new(false)),
-            seq: Arc::new(AtomicU64::new(0)),
+            stream: Stream {
+                id,
+                out: kubiq_proto::bus::hub().1.mailbox(kubiq_proto::bus::To::Everyone),
+                seq: Arc::default(),
+                flags: ConvFlags::new(id, false, false),
+            },
             quiet: Arc::new(AtomicBool::new(false)),
             outstanding: Arc::new(Mutex::new(Vec::new())),
             session: Arc::new(Mutex::new(None)),

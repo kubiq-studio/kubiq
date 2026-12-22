@@ -659,6 +659,13 @@ replays nothing, with a warning, and the resume goes ahead.
   default (often `medium`); current effort is reported on the `/model`
   status line (`Current model: … (effort: low)`), not on bare `/effort`.
 
+### No built-in tools (agent-manager)
+
+`RunSpec::mcp_only` launches the native `claude` with `--tools ""`. Checked against 2.1.354 in
+`stream-json` mode with `--mcp-config` and `--strict-mcp-config`: `init` lists the tools of the MCP server
+and no other, and a call to one still asks over `--permission-prompt-tool stdio`. `claude-code-acp` takes
+no argv, so it refuses such a run.
+
 ### System prompt at launch (agent-manager)
 
 `RunSpec::system_prompt` takes both modes in both I/O modes (`system_prompt_args` and

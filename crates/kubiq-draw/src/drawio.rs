@@ -24,6 +24,7 @@ use crate::model::{
     Rect, Shape, StrokeStyle, Style, TextAlign, TextBox, VAlign,
 };
 use crate::model::{MAX_COORD, MAX_FONT_SIZE};
+use crate::xml;
 
 /// draw.io's default label size.
 const FONT_SIZE: f32 = 12.0;
@@ -31,6 +32,9 @@ const FONT_SIZE: f32 = 12.0;
 const ARC_SIZE: f32 = 15.0;
 /// A parent chain longer than this is a malformed file, not a diagram.
 const MAX_DEPTH: usize = 64;
+
+/// The deepest nesting of XML elements. The preview in a `.drawio.svg` has the deepest honest one.
+const MAX_NESTING: usize = 80;
 /// The largest a compressed page body may be before it is decoded at all.
 const MAX_PACKED: usize = 16 * 1024 * 1024;
 
@@ -46,6 +50,11 @@ pub enum DrawioError {
     NoSuchPage(usize),
     /// A compressed page that would not inflate.
     Undecodable,
+    /// The document type has declarations. Entities can be in them, and a few bytes of those can
+    /// expand to very much text.
+    Entities,
+    /// The elements are nested too deep. The XML reader recurses, so they would end the process.
+    TooDeep,
 }
 
 impl std::fmt::Display for DrawioError {
@@ -56,6 +65,13 @@ impl std::fmt::Display for DrawioError {
             DrawioError::NotADiagram => write!(f, "this file holds no draw.io diagram"),
             DrawioError::NoSuchPage(n) => write!(f, "this diagram has no page {}", n + 1),
             DrawioError::Undecodable => write!(f, "this diagram's page could not be decompressed"),
+            DrawioError::Entities => {
+                write!(
+                    f,
+                    "this diagram's document type has declarations, such as entities"
+                )
+            }
+            DrawioError::TooDeep => write!(f, "this diagram nests its elements too deep"),
         }
     }
 }
@@ -76,8 +92,18 @@ pub fn parse(bytes: &[u8]) -> Result<Drawing, DrawioError> {
 
 /// Page `index` (from 0), drawn.
 pub fn parse_page(bytes: &[u8], index: usize) -> Result<Drawing, DrawioError> {
+    read_page(bytes, index, codec::MAX_INFLATED).map(|(drawing, _)| drawing)
+}
+
+/// [`parse_page`], where a compressed page expands to `most` bytes at most, with the ids of the
+/// edges that have no two ends to join.
+pub(crate) fn read_page(
+    bytes: &[u8],
+    index: usize,
+    most: u64,
+) -> Result<(Drawing, Vec<String>), DrawioError> {
     let file = mxfile_text(bytes)?;
-    let doc = xml(&file)?;
+    let doc = document(&file)?;
     let root = doc.root_element();
     let model = if root.has_tag_name("mxGraphModel") {
         if index != 0 {
@@ -102,7 +128,7 @@ pub fn parse_page(bytes: &[u8], index: usize) -> Result<Drawing, DrawioError> {
                     .filter(|n| n.is_text())
                     .filter_map(|n| n.text())
                     .collect();
-                decode_diagram(&packed).ok_or(DrawioError::Undecodable)?
+                unpack(&packed, most).ok_or(DrawioError::Undecodable)?
             }
         }
     };
@@ -112,7 +138,7 @@ pub fn parse_page(bytes: &[u8], index: usize) -> Result<Drawing, DrawioError> {
 /// The pages of a file, in order. A bare model is one unnamed page.
 pub fn pages(bytes: &[u8]) -> Result<Vec<Page>, DrawioError> {
     let file = mxfile_text(bytes)?;
-    let doc = xml(&file)?;
+    let doc = document(&file)?;
     let root = doc.root_element();
     if root.has_tag_name("mxGraphModel") {
         return Ok(vec![Page {
@@ -137,6 +163,10 @@ pub fn pages(bytes: &[u8]) -> Result<Vec<Page>, DrawioError> {
 /// A compressed page body back to its model XML: base64, then raw inflate, then URI-decode.
 /// `None` when any step fails.
 pub fn decode_diagram(packed: &str) -> Option<String> {
+    unpack(packed, codec::MAX_INFLATED)
+}
+
+fn unpack(packed: &str, most: u64) -> Option<String> {
     let packed = packed.trim();
     if packed.starts_with('<') {
         return Some(packed.to_string());
@@ -145,7 +175,7 @@ pub fn decode_diagram(packed: &str) -> Option<String> {
         return None;
     }
     let deflated = codec::base64(packed)?;
-    let inflated = codec::inflate_raw(&deflated)?;
+    let inflated = codec::inflate_raw(&deflated, most)?;
     let text = std::str::from_utf8(&inflated).ok()?;
     Some(codec::percent_decode(text))
 }
@@ -154,7 +184,7 @@ pub fn decode_diagram(packed: &str) -> Option<String> {
 fn mxfile_text(bytes: &[u8]) -> Result<String, DrawioError> {
     let text = std::str::from_utf8(bytes).map_err(|_| DrawioError::NotUtf8)?;
     let text = text.trim_start_matches('\u{feff}');
-    let doc = xml(text)?;
+    let doc = document(text)?;
     let root = doc.root_element();
     if root.has_tag_name("svg") {
         return root
@@ -165,7 +195,13 @@ fn mxfile_text(bytes: &[u8]) -> Result<String, DrawioError> {
     Ok(text.to_string())
 }
 
-fn xml(text: &str) -> Result<roxmltree::Document<'_>, DrawioError> {
+fn document(text: &str) -> Result<roxmltree::Document<'_>, DrawioError> {
+    match xml::depth(text) {
+        Ok(depth) if depth > MAX_NESTING => return Err(DrawioError::TooDeep),
+        Ok(_) => {}
+        Err(xml::Unclear::Declarations) => return Err(DrawioError::Entities),
+        Err(unclear) => return Err(DrawioError::Xml(unclear.to_string())),
+    }
     let options = roxmltree::ParsingOptions {
         allow_dtd: true,
         ..Default::default()
@@ -364,6 +400,8 @@ struct Graph {
     by_id: HashMap<String, usize>,
     children: HashMap<String, Vec<usize>>,
     images: HashMap<String, EmbeddedImage>,
+    /// The edges that had no two ends.
+    dropped: Vec<String>,
 }
 
 impl Graph {
@@ -396,8 +434,8 @@ impl Graph {
     }
 }
 
-fn convert_model(text: &str) -> Result<Drawing, DrawioError> {
-    let doc = xml(text)?;
+fn convert_model(text: &str) -> Result<(Drawing, Vec<String>), DrawioError> {
+    let doc = document(text)?;
     let model = doc
         .descendants()
         .find(|n| n.has_tag_name("mxGraphModel"))
@@ -428,6 +466,7 @@ fn convert_model(text: &str) -> Result<Drawing, DrawioError> {
         by_id,
         children,
         images: HashMap::new(),
+        dropped: Vec::new(),
     };
 
     let mut root = Group::default();
@@ -450,7 +489,7 @@ fn convert_model(text: &str) -> Result<Drawing, DrawioError> {
         Bounds::of(drawing.shapes().into_iter().flat_map(|shape| {
             std::iter::once(shape.frame).chain(shape.text.as_ref().map(|t| t.rect))
         }));
-    Ok(drawing)
+    Ok((drawing, graph.dropped))
 }
 
 /// The nodes under one cell, in its children's order. `visited` holds every cell index built so
@@ -559,10 +598,14 @@ fn vertex_shape(graph: &mut Graph, i: usize) -> Option<Shape> {
         let rect = label_rect(&text, cell.style.font_size(), at);
         return Some(Shape {
             id: cell.id.clone(),
-            geometry: Geometry::Text,
+            geometry: Geometry::Rect,
             frame: rect,
             rotation: 0.0,
-            style: ink(&cell.style, None, None),
+            style: Style {
+                stroke: None,
+                fill: label_ground(&cell.style, &text),
+                ..ink(&cell.style, None, None)
+            },
             text: text_box(&cell.style, text, rect, VAlign::Middle),
         });
     }
@@ -716,6 +759,7 @@ fn head(styles: &Styles, key: &str, fill_key: &str, default: &str) -> ArrowHead 
 fn edge_shape(graph: &mut Graph, i: usize) -> Option<Shape> {
     let points = edge_points(graph, i);
     if points.len() < 2 {
+        graph.dropped.push(graph.cells[i].id.clone());
         return None;
     }
     let cell = &graph.cells[i];
@@ -723,6 +767,7 @@ fn edge_shape(graph: &mut Graph, i: usize) -> Option<Shape> {
     let frame = rect_of(&points);
     let text = label_text(cell);
     let size = styles.font_size();
+    let ground = label_ground(styles, &text);
     let text = midpoint(&points).and_then(|at| {
         text_box(
             styles,
@@ -742,9 +787,20 @@ fn edge_shape(graph: &mut Graph, i: usize) -> Option<Shape> {
         }),
         frame,
         rotation: 0.0,
-        style: ink(styles, Some(Rgba8::BLACK), None),
+        style: Style {
+            fill: ground,
+            ..ink(styles, Some(Rgba8::BLACK), None)
+        },
         text,
     })
+}
+
+/// What hides the line under the label of an edge. White is the default of draw.io.
+fn label_ground(styles: &Styles, text: &str) -> Option<Rgba8> {
+    match text.is_empty() {
+        true => None,
+        false => styles.colour("labelBackgroundColor", Some(Rgba8::WHITE)),
+    }
 }
 
 /// The route an edge draws: its two ends, clipped to the shapes they join, through its
@@ -1026,7 +1082,9 @@ fn decode_entities(text: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let tail = &rest[amp..];
-        let decoded = tail.find(';').filter(|&end| end <= 10).and_then(|end| {
+        // An entity is short. A search of the whole tail makes a text of `&` quadratic.
+        let end = tail.bytes().take(11).position(|byte| byte == b';');
+        let decoded = end.and_then(|end| {
             let name = &tail[1..end];
             let c = match name {
                 "amp" => Some('&'),

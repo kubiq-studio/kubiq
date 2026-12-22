@@ -29,16 +29,30 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
+
+mod check;
+mod colours;
+mod style;
+mod text;
+pub(super) use text::no_files;
+#[cfg(feature = "html-figures")]
+pub(super) use text::system as fonts;
+
+pub use check::findings;
+pub use colours::DiagramColours;
 
 /// The renderer, as the cache key names it.
 ///
 /// **This string and the `=` pin on `merman` in `Cargo.toml` move together.** A renderer whose
 /// output changed while the key stayed the same would serve yesterday's picture forever, and the
 /// cache holds no other version marker — there is no bundle to hash, because there is no bundle.
-const RENDERER: &str = "merman 0.8.0";
+/// The part after the version is Kubiq's own: change it with each change to the site config, to the
+/// text measurement or to the CSS pass.
+const RENDERER: &str = "merman 0.8.0, kubiq 2";
 
 /// The shape of what is written down, so a change to it invalidates every entry at once.
 const CACHE_FORMAT: &str = "v1";
@@ -59,12 +73,13 @@ const SUBDIRECTORY: &str = "diagrams";
 /// style attribute passes through.
 const BACKGROUND: &str = "transparent";
 
-/// Which palette a diagram is drawn for.
+/// Which of the two modes a picture is drawn for.
 ///
-/// It is asked for rather than applied afterwards: merman bakes the colours into the markup, so a
-/// theme switch is a different render and a different cache entry, not a different way of drawing
-/// the same one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// It is asked for rather than applied afterwards: a renderer bakes the colours into the markup, so
+/// a theme switch is a different render and a different cache entry, not a different way of drawing
+/// the same one. A Mermaid diagram takes the whole [`DiagramColours`]. A web panel's export knows
+/// only this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DiagramPalette {
     Light,
     Dark,
@@ -102,56 +117,23 @@ fn next_diagram_id() -> String {
     format!("kubiq-diagram-{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
-/// The Mermaid site config one palette asks for.
-fn site_config(palette: DiagramPalette) -> merman::MermaidConfig {
-    let theme = match palette {
-        DiagramPalette::Light => "default",
-        DiagramPalette::Dark => "dark",
-    };
-    merman::MermaidConfig::from_value(serde_json::json!({ "theme": theme }))
-}
-
 /// Render one source, with no cache in front of it.
 ///
 /// The error is a sentence because that is what the viewer shows above the source, and what a
 /// person reading it needs: merman's parse errors already say which line and what it expected.
 /// **Nothing here panics on bad input** — a source that is not a diagram at all is an ordinary
 /// failure, not a bug.
-pub fn render(source: &str, palette: DiagramPalette) -> Result<DiagramImage, String> {
-    // `resvg_safe` is the terminal contract: it resolves `<foreignObject>` labels into real `<text>`
-    // and then strips them, which is what keeps label text from vanishing in a renderer that has no
-    // HTML in it. The two passes in front of it run before that contract is applied.
-    let pipeline = merman::svg::SvgPipeline::resvg_safe()
-        .with_postprocessor(merman::svg::CssOverridePostprocessor::strip_existing_important())
-        .with_postprocessor(merman::svg::RootBackgroundPostprocessor::new(BACKGROUND));
-
-    let request = merman::SvgRequest {
-        // Merman's built-in measurer rather than a font engine: no system library is opened, which
-        // is what keeps a Linux build a plain `cargo build`. The cost is in `D19`.
-        environment: merman::SvgEnvironment::deterministic(),
-        options: merman::svg::SvgRenderOptions {
-            diagram_id: Some(next_diagram_id()),
-            ..Default::default()
-        },
-        pipeline: Some(pipeline),
-        ..Default::default()
-    };
-    let rendered = merman::Renderer::new()
-        .with_engine(merman::Engine::new().with_site_config(site_config(palette)))
-        .render(merman::RenderRequest::svg(
-            source,
-            merman::OperationControl::new(),
-            request,
-        ));
-
-    // A real arm, not an impossibility: prose with no diagram in it renders nothing, and saying so
-    // is the answer.
-    const NO_DIAGRAM: &str = "no Mermaid diagram in this source";
-    let svg = match rendered {
-        Ok(merman::RenderOutput::Svg(Some(output))) => output.into_parts().0,
-        Ok(_) | Err(merman::RenderError::NoDiagram) => return Err(NO_DIAGRAM.to_string()),
-        Err(error) => return Err(error.to_string()),
-    };
+///
+/// **Pure, apart from the system fonts that it reads once.** The caller takes `colours` from the
+/// theme on the frame thread and calls this on another one.
+pub fn render(source: &str, colours: &DiagramColours) -> Result<DiagramImage, String> {
+    let mut svg = draw(source, colours, None)?;
+    // A Gantt chart has a fixed width, so a long time axis prints one date over the next. The
+    // first pass says how many dates there are and how wide each one is.
+    if let Some(width) = style::gantt_width(&svg) {
+        svg = draw(source, colours, Some(width))?;
+    }
+    let svg = style::finish(&svg, colours);
 
     let (width, height) = view_box(&svg)
         .ok_or_else(|| "the renderer produced a picture with no usable size".to_string())?;
@@ -161,6 +143,61 @@ pub fn render(source: &str, palette: DiagramPalette) -> Result<DiagramImage, Str
         width,
         height,
     })
+}
+
+/// One pass of merman over a source.
+fn draw(
+    source: &str,
+    colours: &DiagramColours,
+    gantt_width: Option<f32>,
+) -> Result<String, String> {
+    // `resvg_safe` is the terminal contract: it resolves `<foreignObject>` labels into real `<text>`
+    // and then strips them, which is what keeps label text from vanishing in a renderer that has no
+    // HTML in it. The pass in front of it runs before that contract is applied. **`!important` stays
+    // in the CSS**: the rule that empties a class marker wins only because of it.
+    let pipeline = merman::svg::SvgPipeline::resvg_safe()
+        .with_postprocessor(merman::svg::RootBackgroundPostprocessor::new(BACKGROUND));
+
+    let family = text::font_family();
+    let measurer = merman::svg::DeterministicTextMeasurer::default()
+        .with_width_callback(text::measure(source));
+    let identity = merman::svg::TextMeasurementProfileIdentity::new(
+        merman::svg::MeasurementProfileId::new("kubiq.usvg").map_err(|e| e.to_string())?,
+        family.clone(),
+    )
+    .map_err(|e| e.to_string())?;
+    let policy = merman::svg::TextMeasurementPolicy::uniform(
+        merman::svg::TextMeasurementProfile::new(identity, measurer),
+    );
+
+    let request = merman::SvgRequest {
+        environment: merman::SvgEnvironment::deterministic().with_text_measurement_policy(policy),
+        options: merman::svg::SvgRenderOptions {
+            diagram_id: Some(next_diagram_id()),
+            ..Default::default()
+        },
+        pipeline: Some(pipeline),
+        ..Default::default()
+    };
+    let config = colours::site_config(colours, &family, gantt_width);
+    let rendered = merman::Renderer::new()
+        .with_engine(merman::Engine::new().with_site_config(config))
+        .render(merman::RenderRequest::svg(
+            source,
+            merman::OperationControl::new(),
+            request,
+        ));
+
+    // A real arm, not an impossibility: prose with no diagram in it renders nothing, and saying so
+    // is the answer.
+    const NO_DIAGRAM: &str = "no Mermaid diagram in this source";
+    match rendered {
+        Ok(merman::RenderOutput::Svg(Some(output))) => {
+            Ok(style::resolve_id_suffixes(&output.into_parts().0))
+        }
+        Ok(_) | Err(merman::RenderError::NoDiagram) => Err(NO_DIAGRAM.to_string()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// The picture's size, taken from the root `<svg>`'s `viewBox`.
@@ -175,8 +212,11 @@ pub fn view_box(svg: &str) -> Option<(f32, f32)> {
     let after = &tag[tag.find("viewBox")? + "viewBox".len()..];
     let after = after.trim_start().strip_prefix('=')?.trim_start();
     let quote = after.chars().next().filter(|c| *c == '"' || *c == '\'')?;
-    let value = &after[1..][..after[1..].find(quote)?];
+    view_box_size(&after[1..][..after[1..].find(quote)?])
+}
 
+/// The width and the height in the value of a `viewBox`, where both are of use.
+pub fn view_box_size(value: &str) -> Option<(f32, f32)> {
     let mut numbers = value
         .split([' ', '\t', '\n', '\r', ','])
         .filter(|part| !part.is_empty())
@@ -191,16 +231,112 @@ pub fn view_box(svg: &str) -> Option<(f32, f32)> {
 
 // ── what a picture is filed under ───────────────────────────────────
 
-/// What one source, in one palette, is known by — in memory and on disk alike.
+/// What one source, in one set of colours, is known by — in memory and on disk alike.
 ///
-/// Hex, and a usable file name. **The palette is in the hash** because the renderer bakes its
-/// colours into the markup, so the same diagram in the two palettes is two entries rather than one
-/// drawn twice. The renderer is in it too, rather than in the path, so that upgrading merman
+/// The name of the colour set ([`colour_set`]), a dash and a hash. Hex, and a usable file name.
+/// **The set stands apart so that a cache can drop the pictures of a set that has passed.** **The token values are in the hash** because the renderer bakes its
+/// colours into the markup, so the same diagram in two themes is two entries rather than one drawn
+/// twice. The renderer is in it too, rather than in the path, so that upgrading merman
 /// orphans the old entries instead of overwriting them — and orphans in a disposable directory cost
 /// only space.
-pub fn key(source: &str, palette: DiagramPalette) -> String {
-    key_for(RENDERER, source, palette)
+pub fn key(source: &str, colours: &DiagramColours) -> String {
+    let renderer = format!("{RENDERER}, {}", colours.key_bytes());
+    let hash = key_for(&renderer, source, colours.palette);
+    format!("{}-{hash}", colour_set(colours))
 }
+
+/// The length of a [`colour_set`].
+const SET_LENGTH: usize = 16;
+
+/// The name of one set of colours, at the start of the key of each picture drawn in it.
+pub fn colour_set(colours: &DiagramColours) -> String {
+    let hash = Sha256::digest(colours.key_bytes().as_bytes());
+    let bytes = hash.iter().take(SET_LENGTH / 2);
+    bytes.map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The colour set in a key. `None` for the export of a web panel, which nothing here can draw
+/// again, so no cache may drop it.
+pub fn set_of(key: &str) -> Option<&str> {
+    let (set, _) = key.split_once('-')?;
+    (set.len() == SET_LENGTH).then_some(set)
+}
+
+/// What a colour edit does to the diagrams on screen.
+///
+/// A colour drag gives a new set of colours for each value on its way. So a new set has to stand
+/// still for [`COLOURS_REST`] before anything is drawn in it, and until then a diagram shows in the
+/// set before it.
+#[derive(Default)]
+pub struct Colours {
+    /// The set the window draws in.
+    pub drawn: Option<DiagramColours>,
+    /// The set before that one. Its pictures stay, for the time until the new ones are there.
+    pub before: Option<DiagramColours>,
+    /// The set that has to stand still first, with the task that waits for it.
+    pub next: Option<(DiagramColours, gpui::Task<()>)>,
+    /// What was asked for in that set.
+    pub waiting: Vec<(String, DiagramColours)>,
+    /// The pictures the window forgot. The next frame gives back their textures.
+    pub gone: Vec<Arc<gpui::Image>>,
+}
+
+impl Colours {
+    /// Whether the window keeps a picture in memory: it is of a set in use, or an export.
+    pub fn keeps(&self, key: &str) -> bool {
+        let Some(set) = set_of(key) else {
+            return true;
+        };
+        let used = [&self.drawn, &self.before];
+        used.into_iter()
+            .flatten()
+            .any(|colours| colour_set(colours) == set)
+    }
+}
+
+/// How long a set of colours has to stand still.
+pub const COLOURS_REST: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// How many colour sets one source keeps its key for: the set on screen, the one before it, and one
+/// that has to stand still first.
+const KEYS_MAX: usize = 4;
+
+/// A source with its keys kept beside it, for a caller that asks in each frame. A [`key`] is a hash
+/// of the whole source.
+#[derive(Debug, Default)]
+pub struct Keyed {
+    pub source: String,
+    /// The size of the picture that a frame saw last. A row stays about as tall as its picture when
+    /// the picture has left the memory.
+    pub size: std::cell::Cell<Option<(f32, f32)>>,
+    keys: std::cell::RefCell<Vec<(DiagramColours, std::rc::Rc<str>)>>,
+}
+
+impl Keyed {
+    pub fn new(source: impl Into<String>) -> Self {
+        Self {
+            source: source.into(),
+            ..Self::default()
+        }
+    }
+
+    /// [`key`], made one time for each set of colours.
+    pub fn key(&self, colours: &DiagramColours) -> std::rc::Rc<str> {
+        let mut keys = self.keys.borrow_mut();
+        if let Some((_, key)) = keys.iter().find(|(of, _)| of == colours) {
+            return key.clone();
+        }
+        if keys.len() >= KEYS_MAX {
+            keys.clear();
+        }
+        let made: std::rc::Rc<str> = key(&self.source, colours).into();
+        keys.push((*colours, made.clone()));
+        made
+    }
+}
+
+/// The most drawn diagrams that one project's directory holds.
+pub const DISK_MAX: usize = 400;
 
 /// The same key, for a picture something other than merman drew — a web panel's export, which is
 /// filed beside the renders because it is the same kind of thing and lives in the same directory.
@@ -271,6 +407,34 @@ impl Disk {
         }
     }
 
+    /// Delete drawn pictures until `most` are left: those of another set than `set` first, and the
+    /// oldest of them first. An export of a web panel is never counted or deleted.
+    pub fn prune(&self, set: &str, most: usize) {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        let mut drawn: Vec<_> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let of = set_of(name.strip_suffix(".svg")?)?;
+                Some((
+                    of == set,
+                    entry.metadata().ok()?.modified().ok()?,
+                    entry.path(),
+                ))
+            })
+            .collect();
+        let extra = drawn.len().saturating_sub(most);
+        if extra == 0 {
+            return;
+        }
+        drawn.sort();
+        for (_, _, path) in drawn.into_iter().take(extra) {
+            let _ = fs::remove_file(path);
+        }
+    }
+
     fn write_atomic(&self, key: &str, bytes: &[u8]) -> io::Result<()> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -301,21 +465,32 @@ impl Disk {
 /// both the panel and a Markdown fence: one renderer, one cache, two places that ask. A project
 /// with no workarea yet — the frames before the catalogue has arrived — renders without a disk
 /// tier rather than not rendering.
-pub fn resolve(source: &str, palette: DiagramPalette, dir: Option<PathBuf>) -> DiagramAnswer {
-    let key = key(source, palette);
+///
+/// An entry whose boxes were measured in another font is a miss. The key cannot hold the font,
+/// because the frame thread computes the key and must not wait for the system fonts.
+pub fn resolve(source: &str, colours: &DiagramColours, dir: Option<PathBuf>) -> DiagramAnswer {
+    let key = key(source, colours);
+    // A page draws in milliseconds, so it has no disk tier.
+    if let Some(page) = super::html_engine::unqueued(source) {
+        let result = super::html_engine::render(page, colours);
+        return DiagramAnswer { key, result };
+    }
     let disk = dir.map(Disk::new);
 
-    if let Some(image) = disk.as_ref().and_then(|disk| disk.read(&key)) {
+    let kept = disk.as_ref().and_then(|disk| disk.read(&key));
+    if let Some(image) = kept.filter(|image| style::names_font(&image.bytes, &text::font_family()))
+    {
         return DiagramAnswer {
             key,
             result: Ok(image),
         };
     }
 
-    let result = render(source, palette);
+    let result = render(source, colours);
     // Only a picture is written down. A failure is re-tried next time it is asked for.
     if let (Some(disk), Ok(image)) = (disk.as_ref(), result.as_ref()) {
         disk.write(&key, image);
+        disk.prune(&colour_set(colours), DISK_MAX);
     }
     DiagramAnswer { key, result }
 }

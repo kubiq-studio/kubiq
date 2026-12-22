@@ -310,13 +310,18 @@ fn source_of(app: &AppState, key: &str, cx: &App) -> Option<(String, String)> {
 /// The tab's scene drawn as SVG in the active chart theme, on the chart's own ground.
 fn svg_of(key: &str, cx: &App) -> Option<String> {
     let scene = state::peek(cx)?.tabs.get(key)?.scene.clone()?;
+    Some(scene_svg(&scene))
+}
+
+/// `scene` as SVG in the active chart theme, on the chart's own ground.
+pub(crate) fn scene_svg(scene: &kubiq_archify::scene::Scene) -> String {
     let palette = crate::ui::archify::theme::chart_palette(scene.preset);
     let ground = crate::ui::archify::theme::css(palette.resolve(Token::Bg));
-    Some(kubiq_archify::svg::scene_to_svg(
-        &scene,
+    kubiq_archify::svg::scene_to_svg(
+        scene,
         &|t| crate::ui::archify::theme::css(palette.resolve(t)),
         Some(&ground),
-    ))
+    )
 }
 
 /// Render `svg` to the bytes of `kind`; PNG rasterisation is the slow part, so callers run this

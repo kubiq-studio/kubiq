@@ -25,6 +25,8 @@ Three sections of [Settings](settings) govern working with files. **File explore
 | **Vim mode** | Modal editing in the code editor and in every multi-line box, such as the chat composer and a task description |
 | **Terminal tab**, **Agent terminal tab**, **Agent chat tab** | Under **Closing a tab** in **Editor**, what the **×** does on each: **Hide** keeps it running, **Close** ends it after a confirm; shells and agent terminals start on **Close**, chat tabs on **Hide** |
 | **Restore conversations** | Brings back chats that were open when Kubiq stopped, loading each one's conversation again where the harness can |
+| **Agents can draw figures** | Gives agents a tool that draws a diagram or a chart into the conversation; a change applies to agents you start after it |
+| **Agents can open a canvas** | Gives agents a tool that keeps a live page beside the conversation; off at first, because a page can still send short texts out, and its isolation is tested in Chromium only; a change applies to agents you start after it |
 | **Mission term** | The word the board uses for a task that can have children and a plan, such as mission or epic; a project can override it |
 | **Excluded paths** | Comma-separated patterns every project search skips, on top of the project's own ignore rules |
 | **Keep an index** | **Off** reads every file on every search; **Full text** reads only files that could match; **Full text + symbols** also records what each file defines, which jumping to a definition needs |

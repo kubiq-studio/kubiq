@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Layered diagram</title>
+<!-- Layers from top to bottom, with parts in each one and links between them. A press on a part lights
+     what it touches, and tells you with the event `part`. Change `sample`, or send the same shape
+     with canvas_data. -->
+<style>
+  main { padding: 24px; }
+  h1 { font-size: var(--font-heading-md-size); font-weight: 600; margin: 0 0 4px; }
+  #about { margin: 0 0 16px; min-height: 1.5em; color: var(--color-text-secondary); }
+  svg { display: block; width: 100%; }
+  .band { fill: var(--color-background-secondary); }
+  .layer { fill: var(--color-text-secondary); font-size: 12px; font-weight: 600; }
+  .part { cursor: pointer; }
+  .part rect { fill: var(--color-background-primary); stroke: var(--color-border-primary); }
+  .part text { fill: var(--color-text-primary); font-size: 14px; text-anchor: middle; }
+  .part:focus-visible { outline: none; }
+  .part:focus-visible rect, .part.on rect { stroke: var(--kubiq-accent); stroke-width: 2; }
+  .link { fill: none; stroke: var(--color-text-tertiary); stroke-width: 1.5; }
+  .link.on { stroke: var(--kubiq-accent); stroke-width: 2.5; }
+  .dim { opacity: 0.35; }
+  .part, .link { transition: opacity 150ms; }
+  @media (prefers-reduced-motion: reduce) { .part, .link { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title"></h1>
+  <p id="about" aria-live="polite"></p>
+  <svg role="group" aria-labelledby="title"></svg>
+</main>
+<script type="module">
+import * as d3 from "d3";
+
+const sample = {
+  title: "Name of the system",
+  layers: [
+    { name: "Top layer", parts: [{ id: "a", name: "Part A", about: "What part A does." }, { id: "b", name: "Part B", about: "What part B does." }] },
+    { name: "Middle layer", parts: [{ id: "c", name: "Part C", about: "What part C does." }, { id: "d", name: "Part D", about: "What part D does." }, { id: "e", name: "Part E", about: "What part E does." }] },
+    { name: "Bottom layer", parts: [{ id: "f", name: "Part F", about: "What part F does." }] },
+  ],
+  links: [["a", "c"], ["a", "d"], ["b", "e"], ["c", "f"], ["d", "f"]],
+};
+const HINT = "Press a part to see what it touches.";
+
+const svg = d3.select("svg");
+const LABEL = 28, PART = 44, PAD = 16, GAP = 40, SPACE = 24;
+let system = sample;
+let chosen = null;
+
+function draw() {
+  const width = svg.node().clientWidth;
+  if (!width) return;
+  d3.select("#title").text(system.title);
+  svg.selectAll("*").remove();
+  const bands = svg.append("g"), links = svg.append("g"), parts = svg.append("g");
+  const at = new Map();
+  let y = 0;
+
+  for (const layer of system.layers) {
+    // A part is as wide as its name. A layer that is full goes on in a new row.
+    const rows = [[]];
+    let used = 0;
+    for (const part of layer.parts) {
+      const probe = parts.append("g").attr("class", "part");
+      probe.append("text").text(part.name);
+      const w = Math.min(width - 2 * PAD, Math.max(112, probe.select("text").node().getComputedTextLength() + 32));
+      probe.remove();
+      if (used && used + SPACE + w > width - 2 * PAD) { rows.push([]); used = 0; }
+      rows.at(-1).push({ part, w });
+      used += (used ? SPACE : 0) + w;
+    }
+    const height = LABEL + rows.length * PART + (rows.length - 1) * SPACE + PAD;
+    bands.append("rect").attr("class", "band").attr("y", y).attr("width", width).attr("height", height).attr("rx", 8);
+    bands.append("text").attr("class", "layer").attr("x", PAD).attr("y", y + 19).text(layer.name);
+    rows.forEach((row, r) => {
+      const total = d3.sum(row, (p) => p.w);
+      const space = (width - 2 * PAD - total) / (row.length + 1);
+      let x = PAD + space;
+      for (const { part, w } of row) {
+        at.set(part.id, { x: x + w / 2, top: y + LABEL + r * (PART + SPACE), w, part });
+        x += w + space;
+      }
+    });
+    y += height + GAP;
+  }
+  svg.attr("height", y - GAP);
+
+  links.selectAll("path").data(system.links.filter(([a, b]) => at.has(a) && at.has(b))).join("path").attr("class", "link").attr("d", ([a, b]) => {
+    let from = at.get(a), to = at.get(b);
+    if (from.top > to.top) [from, to] = [to, from];
+    if (from.top === to.top) {
+      const s = Math.sign(to.x - from.x), h = from.top + PART / 2;
+      return `M${from.x + (s * from.w) / 2} ${h}L${to.x - (s * to.w) / 2} ${h}`;
+    }
+    const y1 = from.top + PART, y2 = to.top, m = (y1 + y2) / 2;
+    return `M${from.x} ${y1}C${from.x} ${m} ${to.x} ${m} ${to.x} ${y2}`;
+  });
+
+  const part = parts.selectAll("g").data([...at.values()]).join("g").attr("class", "part").attr("data-id", (p) => p.part.id)
+    .attr("transform", (p) => `translate(${p.x},${p.top})`)
+    .attr("tabindex", 0).attr("role", "button").attr("aria-label", (p) => p.part.name)
+    .on("click", (_, p) => choose(p.part.id))
+    .on("keydown", (event, p) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); choose(p.part.id); } });
+  part.append("rect").attr("x", (p) => -p.w / 2).attr("width", (p) => p.w).attr("height", PART).attr("rx", 6);
+  part.append("text").attr("y", PART / 2 + 5).text((p) => p.part.name);
+  light();
+}
+
+function choose(id) {
+  chosen = chosen === id ? null : id;
+  if (chosen) kubiq.emit("part", { id: chosen });
+  light();
+}
+
+function light() {
+  const near = new Set([chosen]);
+  system.links.forEach(([a, b]) => { if (a === chosen) near.add(b); if (b === chosen) near.add(a); });
+  svg.selectAll(".part").classed("on", (p) => p.part.id === chosen).classed("dim", (p) => chosen && !near.has(p.part.id));
+  svg.selectAll(".link").classed("on", (l) => l.includes(chosen)).classed("dim", (l) => chosen && !l.includes(chosen));
+  const part = system.layers.flatMap((l) => l.parts).find((p) => p.id === chosen);
+  d3.select("#about").text(part ? part.about ?? part.name : HINT);
+}
+
+kubiq.onData((data) => { system = data; chosen = null; draw(); });
+new ResizeObserver(draw).observe(document.querySelector("main"));
+</script>
+</body>
+</html>

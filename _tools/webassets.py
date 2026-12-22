@@ -5,8 +5,8 @@
 # ///
 """Web-panel vendor bundle snapshotter — mirrors a tenant's vendor tree from jsDelivr and emits its manifest.
 
-Run it through `just`: `just web-assets` / `web-assets-drawio` (snapshot), `web-assets-verify` /
-`web-assets-verify-drawio` (drift check). `--tenant` picks which one `snapshot` walks; `verify` reads
+Run it through `just`: `just web-assets` / `web-assets-drawio` / `web-assets-canvas` (snapshot), and
+`web-assets-verify` with the same endings (drift check). `--tenant` picks which one `snapshot` walks; `verify` reads
 whatever manifest `--out` points at and needs no tenant of its own.
 
 Two tenants, two generating rules. `excalidraw` walks Excalidraw's own `dist/prod`, enumerated from
@@ -16,7 +16,12 @@ walks `src/main/webapp/` off the GitHub tree API — draw.io's webapp is not on 
 kept file from jsDelivr's GitHub CDN mirror; it has no import map to build and no font check to run,
 because it loads through classic `<script>` tags rather than ES modules.
 
-Both write into a scratch directory outside the repo and never rewrite a downloaded byte: the cache
+`canvas` is four small bundles, one for each pack of a companion canvas. Its hashes come from the npm
+tarballs, checked against the registry's own integrity value, and not from the CDN. jsDelivr serves a
+file that is in the tarball unchanged, so the host still downloads from there. `pack` fills those
+bundles from the same tarballs, for a test on a machine that cannot reach the CDN.
+
+The first two write into a scratch directory outside the repo and never rewrite a downloaded byte: the cache
 path mirrors the URL path (or, for `drawio`, the webapp-relative path) exactly, so nothing here has
 to rewrite an import for the mirror to work.
 """
@@ -26,17 +31,21 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import io
 import json
 import os
 import re
 import sys
+import tarfile
 import tempfile
 import threading
 import time
+import zlib
 import concurrent.futures as cf
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urljoin
 
 import httpx
@@ -58,6 +67,9 @@ DRAWIO_REPO = "jgraph/drawio"
 DRAWIO_DEFAULT_VERSION = "32.8.8"
 DRAWIO_MANIFEST = REPO / "crates/kubiq-host/src/web_assets/manifest_drawio.rs"
 DRAWIO_WEBAPP_PREFIX = "src/main/webapp/"
+
+CANVAS_MANIFEST = REPO / "crates/kubiq-host/src/web_assets/manifest_canvas.rs"
+NPM_REGISTRY = "https://registry.npmjs.org"
 
 DATA_API = "https://data.jsdelivr.com/v1/packages/npm"
 GITHUB_API = "https://api.github.com"
@@ -664,6 +676,287 @@ def run_snapshot_drawio(version: str, out: Path, refetch: bool) -> int:
     return 0
 
 
+# ── the packs of a canvas ──────────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class Library:
+    """One npm package of a pack: the names a page imports it by, and the files it needs.
+
+    `entries` maps an import name to a file. The files that an entry imports by a relative path come along by themselves. `files` are
+    more files, and the licence of each library is one of them.
+
+    A library that has no module, or only one that loads its parts by address, is a classic script
+    that sets the global `global_name`. The bundle then gets a small module of Kubiq's own, so that a
+    page can write `import name from "package"` for each library.
+    """
+
+    package: str
+    version: str
+    licence: str
+    entries: dict[str, str]
+    files: tuple[str, ...] = ("LICENSE",)
+    global_name: str = ""
+
+
+def d3_part(package: str, version: str) -> Library:
+    licence = "BSD-3-Clause" if package == "d3-ease" else "ISC"
+    return Library(package, version, licence, {package: f"dist/{package}.min.mjs"})
+
+
+# D3 publishes its module as a list of its parts, so each part is a library of its own here.
+D3_PARTS = {
+    "d3-array": "3.2.5",
+    "d3-axis": "3.0.1",
+    "d3-brush": "3.0.1",
+    "d3-chord": "3.0.2",
+    "d3-color": "3.1.1",
+    "d3-contour": "4.0.3",
+    "d3-delaunay": "6.0.6",
+    "d3-dispatch": "3.0.2",
+    "d3-drag": "3.0.1",
+    "d3-dsv": "3.0.2",
+    "d3-ease": "3.0.2",
+    "d3-fetch": "3.0.2",
+    "d3-force": "3.0.1",
+    "d3-format": "3.1.3",
+    "d3-geo": "3.1.2",
+    "d3-hierarchy": "3.1.3",
+    "d3-interpolate": "3.0.2",
+    "d3-path": "3.1.1",
+    "d3-polygon": "3.0.2",
+    "d3-quadtree": "3.0.2",
+    "d3-random": "3.0.2",
+    "d3-scale": "4.0.3",
+    "d3-scale-chromatic": "3.1.1",
+    "d3-selection": "3.0.1",
+    "d3-shape": "3.2.1",
+    "d3-time": "3.1.1",
+    "d3-time-format": "4.1.1",
+    "d3-timer": "3.0.2",
+    "d3-transition": "3.0.2",
+    "d3-zoom": "3.0.1",
+}
+
+# The app of each pack is `kubiq_proto::canvas::Pack::app`.
+CANVAS_PACKS: dict[str, list[Library]] = {
+    "canvas-core": [
+        Library("d3", "7.9.2", "ISC", {"d3": "dist/d3.min.mjs"}),
+        *(d3_part(package, version) for package, version in D3_PARTS.items()),
+        Library("internmap", "2.0.3", "ISC", {"internmap": "src/index.js"}),
+        Library("delaunator", "5.1.0", "ISC", {"delaunator": "index.js"}),
+        Library("robust-predicates", "3.0.3", "Unlicense", {"robust-predicates": "index.js"}),
+        Library("animejs", "5.1.0", "MIT", {"animejs": "dist/bundles/anime.esm.min.js"}, ("LICENSE.md",)),
+        Library("roughjs", "4.6.6", "MIT", {"roughjs": "bundled/rough.esm.js"}),
+    ],
+    "canvas-diagrams": [
+        # Its module loads each diagram by address, which a saved page cannot do.
+        Library(
+            "mermaid",
+            "13.0.0",
+            "MIT",
+            {"mermaid": "dist/mermaid.min.js"},
+            ("LICENSE", "THIRD_PARTY_NOTICES"),
+            "mermaid",
+        ),
+        Library("cytoscape", "3.35.1", "MIT", {"cytoscape": "dist/cytoscape.esm.min.mjs"}),
+        # Offered under EPL-2.0 or GPL-3.0-or-later. Kubiq takes it under EPL-2.0. `package.json`
+        # goes with it because it names the place of the source code, which that licence asks for.
+        Library("elkjs", "0.12.2", "EPL-2.0", {"elkjs": "lib/elk.bundled.js"}, ("LICENSE.md", "package.json"), "ELK"),
+    ],
+    "canvas-charts": [
+        Library(
+            "echarts",
+            "6.1.0",
+            "Apache-2.0",
+            {"echarts": "dist/echarts.esm.min.mjs"},
+            ("LICENSE", "NOTICE", "licenses/LICENSE-d3"),
+        ),
+    ],
+    "canvas-3d": [
+        Library(
+            "three",
+            "0.188.0",
+            "MIT",
+            {
+                "three": "build/three.module.js",
+                "three/addons/controls/OrbitControls.js": "examples/jsm/controls/OrbitControls.js",
+                "three/addons/renderers/CSS2DRenderer.js": "examples/jsm/renderers/CSS2DRenderer.js",
+            },
+        ),
+    ],
+}
+
+# A relative module that a script imports, also in minified code: `from"./x.js"`, `import("./x.js")`.
+RELATIVE_IMPORT_RE = re.compile(r"""(?:\bfrom|\bimport)\s*\(?\s*["'](\.{1,2}/[^"']+)["']""")
+
+class Pack(NamedTuple):
+    bodies: dict[str, bytes]
+    """The files of the libraries, by bundle path."""
+    imports: dict[str, str]
+    own: dict[str, str]
+    """The small modules that Kubiq adds, by bundle path."""
+
+
+def npm_tarball(http: httpx.Client, library: Library, refetch: bool) -> dict[str, bytes]:
+    """Every file of one npm release, after its tarball matched the registry's integrity value."""
+    name = f"{library.package.replace('/', '+')}-{library.version}"
+    folder = scratch_root() / "npm"
+    folder.mkdir(parents=True, exist_ok=True)
+    meta_path, tar_path = folder / f"{name}.json", folder / f"{name}.tgz"
+    if refetch or not (meta_path.is_file() and tar_path.is_file()):
+        meta = http.get(f"{NPM_REGISTRY}/{library.package}/{library.version}")
+        meta.raise_for_status()
+        body = http.get(meta.json()["dist"]["tarball"])
+        body.raise_for_status()
+        tar_path.write_bytes(body.content)
+        meta_path.write_bytes(meta.content)
+    meta = json.loads(meta_path.read_text())
+    tarball = tar_path.read_bytes()
+    algorithm, _, expected = meta["dist"]["integrity"].partition("-")
+    if base64.b64encode(hashlib.new(algorithm, tarball).digest()).decode() != expected:
+        die(f"{name}: the tarball does not match the registry's integrity value")
+    if library.licence not in str(meta.get("license")):
+        die(f"{name}: the registry says {meta.get('license')!r} and the tool says {library.licence!r}")
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as tar:
+        for member in tar.getmembers():
+            if member.isfile():
+                # The first folder is `package/` by convention, but a few packages use another name.
+                files[member.name.partition("/")[2]] = tar.extractfile(member).read()
+    return files
+
+
+def collect_pack(http: httpx.Client, libraries: list[Library], refetch: bool) -> Pack:
+    """One pack, from the tarballs of its libraries."""
+    bodies: dict[str, bytes] = {}
+    imports: dict[str, str] = {}
+    own: dict[str, str] = {}
+    for library in libraries:
+        tarball = npm_tarball(http, library, refetch)
+        root = f"npm/{library.package}@{library.version}/"
+        queue = [*library.entries.values()] + list(library.files)
+        while queue:
+            path = queue.pop()
+            if root + path in bodies:
+                continue
+            if path not in tarball:
+                die(f"{library.package}@{library.version} has no file {path}")
+            bodies[root + path] = tarball[path]
+            if Path(path).suffix in SCRIPT_SUFFIXES:
+                found = RELATIVE_IMPORT_RE.findall(tarball[path].decode())
+                queue += [os.path.normpath(os.path.join(os.path.dirname(path), one)) for one in found]
+        for name, path in library.entries.items():
+            imports[name] = f"./{root}{path}"
+            if library.global_name:
+                shim = f"kubiq/{name}.mjs"
+                own[shim] = f'import "../{root}{path}";\nexport default globalThis.{library.global_name};\n'
+                imports[name] = f"./{shim}"
+    return Pack(dict(sorted(bodies.items())), dict(sorted(imports.items())), own)
+
+
+def pack_version(pack: Pack) -> str:
+    """A digest over the files and the names. A pack has several libraries, so no release names it."""
+    lines = [f"{path} {hashlib.sha256(body).hexdigest()}" for path, body in pack.bodies.items()]
+    return hashlib.sha256("\n".join([*lines, json.dumps([pack.imports, pack.own])]).encode()).hexdigest()[:16]
+
+
+def render_manifest_canvas(packs: dict[str, Pack]) -> str:
+    lines = [
+        "//! The libraries that a page of a companion canvas can import: one bundle for each pack.",
+        "//!",
+        "//! **The hashes come from npm.** The tool takes each file out of the npm tarball, after the",
+        "//! tarball matched the integrity value of the registry. The host downloads the same files from",
+        "//! jsDelivr, which serves a file of the tarball unchanged. So the list has no `+esm` file and no",
+        "//! file that jsDelivr minified itself: those are not in the tarball.",
+        "//!",
+        "//! Each bundle has the licence text of each of its libraries. elkjs is offered under EPL-2.0 or",
+        "//! GPL-3.0-or-later, and Kubiq takes it under EPL-2.0.",
+        "//!",
+        "//! `own` is the small modules that give a classic script a default export. Kubiq wrote them.",
+        "//!",
+        "//! The values of an import map are relative to the bundle. The interface puts the route of the",
+        "//! pack in front.",
+        "//!",
+        "//! @generated by `_tools/webassets.py` — do not edit by hand.",
+        "//! Regenerate with `just web-assets-canvas`; check for CDN drift with",
+        "//! `just web-assets-verify-canvas`.",
+        "",
+        "use super::Bundle;",
+        "use super::manifest::Entry;",
+        "",
+    ]
+    for app, pack in packs.items():
+        bodies, imports, own = pack
+        name = app.removeprefix("canvas-").upper().replace("3D", "THREE_D")
+        total = sum(map(len, bodies.values()))
+        lines.append(f"/// {len(bodies)} files, {total:,} bytes:")
+        lines.append("///")
+        for library in CANVAS_PACKS[app]:
+            if library.package not in D3_PARTS:
+                lines.append(f"/// - {library.package} {library.version}, {library.licence}")
+        if app == "canvas-core":
+            lines.append(f"/// - the {len(D3_PARTS)} parts of D3, ISC, and BSD-3-Clause for d3-ease")
+        lines += [
+            "#[rustfmt::skip]",
+            f"pub const {name}: Bundle = Bundle {{",
+            f'    app: "{app}",',
+            f'    version: "{pack_version(pack)}",',
+            "    files: &[",
+        ]
+        for path, body in bodies.items():
+            lines.append(
+                f'        Entry {{ path: "{rust_escape(path)}", url: "{CDN}/{rust_escape(path)}", '
+                f'sha256: "{hashlib.sha256(body).hexdigest()}", len: {len(body)} }},'
+            )
+        lines += [
+            "    ],",
+            '    import_map: r#"' + json.dumps({"imports": imports}, indent=2) + '"#,',
+            "    own: &[",
+            *(f"        ({json.dumps(path)}, {json.dumps(text)})," for path, text in own.items()),
+            "    ],",
+            "};",
+            "",
+        ]
+    return "\n".join(lines)
+
+
+def collect_canvas(refetch: bool) -> dict[str, Pack]:
+    with client() as http:
+        return {app: collect_pack(http, libraries, refetch) for app, libraries in CANVAS_PACKS.items()}
+
+
+def run_snapshot_canvas(out: Path, refetch: bool) -> int:
+    packs = collect_canvas(refetch)
+    out.write_text(render_manifest_canvas(packs))
+    table = Table(show_header=False, box=None, pad_edge=False)
+    for app, pack in packs.items():
+        table.add_row(app, f"{len(pack.bodies)} files", f"{sum(map(len, pack.bodies.values())) / 2**20:.1f} MiB", pack_version(pack))
+    table.add_row("written", rel_to_repo(out))
+    console.print(table)
+    return 0
+
+
+def run_pack_canvas(folder: Path) -> int:
+    """Writes the four bundles as the host does (`web_assets/archive.rs`), from npm alone."""
+    for app, pack in collect_canvas(False).items():
+        bodies, imports, own = pack
+        target = folder / app / f"{pack_version(pack)}.bundle"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        archive, index = bytearray(), []
+        entries = {**bodies, **{path: text.encode() for path, text in own.items()}, "importmap.json": json.dumps({"imports": imports}, indent=2).encode()}
+        for path, body in entries.items():
+            deflate = zlib.compressobj(1, zlib.DEFLATED, -15)
+            packed = deflate.compress(body) + deflate.flush()
+            index.append([path, len(archive), len(packed), len(body)])
+            archive += packed
+        offset = len(archive)
+        archive += json.dumps(index).encode() + offset.to_bytes(8, "little") + b"KUBQBND1"
+        target.write_bytes(archive)
+        print(target)
+    return 0
+
+
 # ── emitting ───────────────────────────────────────────────────────────────────────────────────
 
 
@@ -893,9 +1186,9 @@ def run_verify(out: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["snapshot", "verify"])
+    parser.add_argument("action", choices=["snapshot", "verify", "pack"])
     parser.add_argument(
-        "--tenant", choices=["excalidraw", "drawio"], default="excalidraw", help="which bundle to snapshot"
+        "--tenant", choices=["excalidraw", "drawio", "canvas"], default="excalidraw", help="which bundle to snapshot"
     )
     parser.add_argument("--version", help="upstream release to mirror (defaults per tenant)")
     parser.add_argument("--react", help="pin React explicitly instead of resolving the latest (excalidraw only)")
@@ -903,7 +1196,11 @@ def main() -> int:
     parser.add_argument("--refetch", action="store_true", help="ignore the scratch cache")
     args = parser.parse_args()
 
-    if args.tenant == "excalidraw":
+    if args.action == "pack" and (args.tenant != "canvas" or not args.out):
+        die("pack writes the bundles of --tenant canvas into the folder --out")
+    if args.tenant == "canvas":
+        version, out = "", args.out or CANVAS_MANIFEST
+    elif args.tenant == "excalidraw":
         version = args.version or DEFAULT_VERSION
         out = args.out or MANIFEST
     else:
@@ -912,7 +1209,11 @@ def main() -> int:
 
     try:
         match args.action:
+            case "pack":
+                return run_pack_canvas(out)
             case "snapshot":
+                if args.tenant == "canvas":
+                    return run_snapshot_canvas(out, args.refetch)
                 if args.tenant == "excalidraw":
                     return run_snapshot(version, out, args.react, args.refetch)
                 return run_snapshot_drawio(version, out, args.refetch)

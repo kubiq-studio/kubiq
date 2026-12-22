@@ -123,6 +123,12 @@ pub fn provision(
     spec: &RunSpec,
     templates: &dyn TemplateStore,
 ) -> Result<Provisioned> {
+    if spec.mcp_only && !harness.mcp_only() {
+        anyhow::bail!(
+            "{} cannot run an agent without its built-in tools",
+            harness.display_name()
+        );
+    }
     let spec = supported_system_prompt(harness, spec);
     let mut provisioned = provision_launch(harness, &spec, templates)?;
     provisioned.launch.bypass_proxy_for_loopback();

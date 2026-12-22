@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-16
+updated: 2026-12-22
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -6997,6 +6997,95 @@ the machine's ids.
 cannot use a token: it needs a key, a SAS or a PAT. The database family's ambient choice
 (`params["auth"] = "azure_cli"`) stays in `db.toml` and relies on the allowlist alone. Confirming
 a custom endpoint on this machine is `G605`.
+
+### D292 — A figure states meaning, and one MCP server draws it for every agent
+
+`kubiq-figure` is in `ALWAYS_MCPS`. Its one tool, `draw_figure`, takes a source and a format. The agent
+gives no colour, no font and no position for the native formats. Kubiq computes the layout, uses the
+theme's tokens and answers with what is wrong. The figure is a `ConvUpdate::Figure` block, an upsert by
+id, and it goes where the id in the tool result says. The figures of a conversation stay with it, and a
+fork copies them. One switch in the settings turns the server off.
+
+**Why:** a text answer cannot show a structure, and an agent that places boxes by hand places them
+wrongly. A picture that keeps its source can follow the theme, be corrected, and be copied as text.
+
+**Cost:** the tool description is in the context of every agent. A figure that the checks fault waits
+for one correction, so it can appear late. It then appears as it is, because a check can be wrong.
+
+### D293 — The illustrator can only draw
+
+A `brief` starts a background agent on the account of the agent that asked. It has no built-in tool, and
+its one MCP server is `kubiq-figure`, without `brief`. The host reads the `files` of the brief and puts
+them in the prompt. A harness that cannot start with this limit is refused (`Harness::mcp_only`).
+
+**Why:** the brief holds text from files and from another model. An agent that reads such text with no
+person watching must have nothing to misuse.
+
+**Cost:** only native Claude Code can illustrate (`G606`). The illustrator cannot look for a fact
+that the brief left out.
+
+### D294 — A layout engine or an HTML engine with weight or duties is a feature behind a registry
+
+`dagre` (`dugong`) lays out graphs in every build. ELK (`elkrs`) is the Cargo feature `elk`, on by
+default in `kubiq-app`, and gives the `tree` and `radial` layouts. `takumi` draws `html` behind the
+feature `html-figures`, on by default. Each registers through a list that an edition can add to, and
+the tool offers only what is registered.
+
+**Why:** the code that `elkrs` ports is under EPL-2.0, although the crate declares Apache-2.0. The
+user chose to ship it. So `_tools/licenses.py` corrects the entry of `elkrs`, and adds the text of
+EPL-2.0 and a notice that says where the source code is. The About modal shows both. The feature
+stays, so a build can leave ELK out. A webview could draw HTML, but only macOS can take its picture
+(`G483`).
+
+**Cost:** an edition that takes `kubiq-app` without its default features must turn `elk` on itself. A
+headless build with `--no-default-features` has no ELK. The `elk` engine does not do the `layered`
+layout, so nothing takes over a graph on which `dugong` fails (`G610`). `elkrs` carries no notice
+file of ELK, so Kubiq ships none (`G616`).
+
+### D295 — A canvas runs behind Trusted Types, and is off by default
+
+This extends `D105`. A canvas is a page that an agent writes, so its scripts are untrusted code on the
+user's computer. The page must reach neither the bridge nor the network. The walls are these:
+
+- **The stage is a frame inside the chrome**, with `sandbox="allow-scripts"` and an origin of its own. The chrome
+  holds the bridge token. The address of the stage has another id, so the page cannot learn the token.
+- **The content policy of the stage permits no address** except the exact route of the packs. This closes requests,
+  forms, workers and remote scripts. The `frame-src` of the chrome names the one address of the stage, so the
+  stage cannot go to another one.
+- **The prelude removes WebRTC**, which no policy stops.
+- **A Trusted Types policy refuses markup that can hold a frame.** A `srcdoc` or a `javascript:` frame gives a new
+  `RTCPeerConnection`, and `frame-src 'none'` does not stop it. An engine that does not enforce Trusted Types
+  starts no stage.
+- **The page arrives as data.** A parser reads the markup of a response without Trusted Types, so the server never
+  puts the agent's HTML in a response. The prelude parses it inert, refuses each forbidden element, also
+  inside a `template`, and only then adopts the nodes.
+- **The chrome trusts nothing from the stage.** It checks the source, the method, the size and the rate of
+  each message. It draws the comments itself, above the frame. An event of the page never approves anything.
+
+`_tools/canvas-walls.mjs` attacks the files that ship, and its control run must leak. `just canvas-walls` runs it.
+
+**Why:** the proposal stops the canvas until the walls hold on macOS and Windows. The user chose to build it
+before that proof, because no such computer was available. So `HostSettings::canvas` is off, and the
+settings row says what is not proven. A sandbox alone is not enough, as the control run shows. The first version of the
+policy fell to a stage that replaced `RegExp.prototype.test`, so the prelude keeps its own references.
+
+**Cost:** a page can still send short texts out, as the names of a DNS lookup (`G625`). When the stage and the
+chrome share one thread, each navigation of the page does it. With separate threads, a navigation from a
+full call stack does it. The browser looks the name up before the policy refuses the load, and no script can prevent
+that for sure. Only a block of names in the embedded browser can. The other walls are proven in Chromium only (`G611`). In WebKitGTK 2.52 the frames hold, and WebRTC is
+not proven. A macOS without Trusted Types has no canvas. A page cannot use `document.write`, and its own
+modules cannot import each other. A library that writes frames as text cannot run in a stage.
+`canvas/save.rs` in the host embeds four files of the stage from `crates/kubiq/assets/web/canvas/`, so a saved page has
+the same walls. The host does not depend on the crate, but it does not build without that folder.
+
+### D296 — Kubiq does not host MCP Apps
+
+Claude Code 2.1.354 offers `io.modelcontextprotocol/ui` only when the undocumented
+`CLAUDE_CODE_MCP_APPS_HOST` is set. Kubiq does not set it.
+
+**Why:** a private switch can change in any release, and no other harness is known to ship the feature.
+
+**Cost:** a view from a third-party MCP server does not show in a Kubiq chat (`G612`).
 
 ## Related docs
 

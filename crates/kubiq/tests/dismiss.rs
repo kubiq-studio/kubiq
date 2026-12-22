@@ -810,13 +810,13 @@ fn escape_peels_the_image_zoom_modal(cx: &mut gpui::TestAppContext) {
         .expect("an in-memory encode succeeds");
 
     state.update(cx, |state, _| {
-        state.workbench.image_zoom = Some(ImageZoom {
-            key: "zoom-test".to_string(),
-            title: "figure".to_string(),
-            image: std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)),
-            width: 4.0,
-            height: 4.0,
-        });
+        state.workbench.image_zoom = Some(ImageZoom::image(
+            "zoom-test",
+            "figure",
+            std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)),
+            4.0,
+            4.0,
+        ));
         state.workbench.file_dialog = Some(FileDialog::New {
             parent: String::new(),
             dir: false,
@@ -1090,4 +1090,82 @@ fn the_instant_help_button_toggles_the_mode(cx: &mut gpui::TestAppContext) {
             "the second click on the button turned the mode off"
         );
     });
+}
+
+/// The zoom modal draws an SVG again when the camera has settled, at the scale on screen and no
+/// larger than the limit. A scene opens in the same modal and is never rasterised.
+#[gpui::test]
+fn the_zoom_modal_sharpens_an_svg_and_draws_a_scene(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    use kubiq::state::ImageZoom;
+    use kubiq::state::zoom::{SETTLE, SHARP_MAX};
+
+    let (hub, _host) = kubiq_proto::bus::hub();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        kubiq::theme::set_mode(kubiq::app::boot_theme(), cx);
+        BusHub::install(hub, cx);
+        WindowRegistry::install(cx);
+        kubiq::app::install_key_bindings(cx);
+    });
+    let held: std::rc::Rc<std::cell::RefCell<Option<gpui::Entity<AppState>>>> = Default::default();
+    let taken = held.clone();
+    cx.add_window(move |window, cx| {
+        let state = cx.new(|cx| AppState::for_project(None, 'A', window, cx));
+        *taken.borrow_mut() = Some(state.clone());
+        gpui_component::Root::new(state, window, cx)
+    });
+    cx.run_until_parked();
+    let state = held.borrow_mut().take().expect("the window's state");
+
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100" width="400" height="100"><path d="M0 0H400V100Z"/></svg>"#;
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Svg, svg.as_bytes().to_vec());
+    let target = ImageZoom::image("svg", "figure", std::sync::Arc::new(image), 400.0, 100.0);
+    let key = target.camera_key();
+    state.update(cx, |state, cx| state.open_image_zoom(target, cx));
+    let settle = |cx: &mut gpui::TestAppContext| {
+        cx.run_until_parked();
+        cx.executor().advance_clock(SETTLE * 2);
+        cx.run_until_parked();
+    };
+    let sharp_width = |cx: &mut gpui::TestAppContext| {
+        state.read_with(cx, |state, _| {
+            let zoom = state.workbench.image_zoom.as_ref().expect("the modal");
+            zoom.sharp_copy().map(|copy| copy.size(0).width.0)
+        })
+    };
+    // Another image under the same key, while the copy of the first one waits: it gets its own.
+    cx.run_until_parked();
+    let other = svg.replace("M0 0H400V100Z", "M0 0H9V9Z");
+    let other = gpui::Image::from_bytes(gpui::ImageFormat::Svg, other.into_bytes());
+    let target = ImageZoom::image("svg", "figure", std::sync::Arc::new(other), 400.0, 100.0);
+    assert_eq!(target.camera_key(), key);
+    state.update(cx, |state, cx| state.open_image_zoom(target, cx));
+    settle(cx);
+    state.read_with(cx, |state, _| {
+        let zoom = state.workbench.image_zoom.as_ref().expect("the modal");
+        let copy = zoom.sharp_copy().expect("a copy of the second image");
+        let bytes = copy.as_bytes(0).expect("one frame");
+        // The first image is black in its upper right corner. The second one is empty there.
+        let right = copy.size(0).width.0 as usize * 4 * 2 - 1;
+        assert_eq!(
+            bytes[right], 0,
+            "the modal shows the copy of the first image"
+        );
+    });
+    let fitted = sharp_width(cx).expect("a copy at the fitted scale");
+    assert!(fitted > 400, "{fitted}");
+
+    // Zoomed far in: the copy follows, and stops at the limit.
+    state.update(cx, |state, cx| {
+        state.zoom_viewport(&key, 50.0, gpui::point(gpui::px(0.), gpui::px(0.)), cx)
+    });
+    settle(cx);
+    assert_eq!(sharp_width(cx), Some(SHARP_MAX as i32));
+
+    let scene = kubiq_archify::scene::SceneBuilder::new(300.0, 120.0).build();
+    let target = ImageZoom::scene("scene", "figure", std::sync::Arc::new(scene));
+    state.update(cx, |state, cx| state.open_image_zoom(target, cx));
+    settle(cx);
+    assert_eq!(sharp_width(cx), None);
 }

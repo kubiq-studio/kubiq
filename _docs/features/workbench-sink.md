@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's Sink mode — the application's own test bench, twelve pages of fixtures with nothing behind them — a buffer, one page per special viewer, the style reference, the file picker in each shape a screen can ask for, the two settings layouts, a live conversation beside its bus traffic, the A2UI surface, the script scratchpad and the teamsim testbed.
 read_when: you are changing the kitchen sink's pages or fixtures, the A2UI renderer, the script scratchpad, the teamsim testbed, or looking for a surface to try a primitive on
-updated: 2026-12-12
+updated: 2026-12-22
 verified: 2026-12-15
 code_anchors: [crates/kubiq/src/state/sink.rs, crates/kubiq/src/app/sink.rs, crates/kubiq/src/ui/sink/mod.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/sink/docs.rs, crates/kubiq/src/ui/sink/style.rs, crates/kubiq/src/ui/sink/files.rs, crates/kubiq/src/ui/sink/settings.rs, crates/kubiq/src/ui/sink/script.rs, crates/kubiq/src/ui/sink/teamsim.rs, crates/kubiq/src/ui/sink/a2ui.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq/src/state/script.rs, crates/kubiq/src/state/teamsim.rs, crates/kubiq/src/state/a2ui.rs, crates/kubiq/src/state/a2ui/value.rs, crates/kubiq/src/state/a2ui/eval.rs, crates/kubiq/src/state/a2ui/action.rs, crates/kubiq/src/state/a2ui/live.rs, crates/kubiq/src/state/a2ui/svg.rs, crates/kubiq/src/state/a2ui/path.rs, crates/kubiq/src/state/a2ui/kubiq-catalog.json, crates/kubiq/src/ui/a2ui.rs, crates/kubiq/src/ui/a2ui/registry.rs, crates/kubiq/src/ui/a2ui/svg.rs, crates/kubiq/src/ui/a2ui/path.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/kit/menu.rs, _tools/teamsim/FORMAT.md, crates/kubiq/tests/a2ui.rs, crates/kubiq/tests/script.rs, crates/kubiq/tests/sink.rs]
 depends_on: [feat-workbench, tech-ui]
@@ -112,10 +112,12 @@ registry against name for name. `D114` is why there are two sources of truth and
 them.
 
 **Two routes draw vector art, and which one a payload takes is a security question.** `Svg` carries
-markup, so `state/a2ui/svg.rs` runs an allow-list scanner over it before anything is drawn —
-refusing script, foreign objects, references out of the document, any event attribute, external
-`url()`, data URIs, doctypes and entities, anything over the size or element ceiling, and anything
-with no usable `viewBox` — and what survives is handed to GPUI as an image sized from that
+markup, so `state/a2ui/svg.rs` checks it against an allow-list before anything is drawn. It checks the
+tree of `roxmltree`, the parser that the rasteriser uses, so the two cannot disagree about where a comment
+ends. `kubiq_draw::xml::depth` bounds the nesting before that parse. The check refuses script, foreign objects, references out of the document, any event attribute, external
+`url()`, data URIs, doctypes, entities and processing instructions, two elements with one `id`, a marker reference that is not `none` or a local `url(#name)`, anything over the size or element ceiling, anything that
+multiplies or costs too much to draw (`state/a2ui/svg/cost.rs`: markers, patterns, dashes, opacity layers), and anything
+with no usable `viewBox`. What survives is handed to GPUI as an image sized from that
 `viewBox`, with `currentColor` taking the text token. A refusal is **drawn**, never blank, and the
 Kubiq-catalog example carries one on purpose so a reader sees what a refusal looks like. The basic
 catalog's `Icon` takes the other route: `state/a2ui/path.rs` parses its `svgPath` and

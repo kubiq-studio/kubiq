@@ -41,6 +41,8 @@ pub struct AboutState {
     /// What every channel offers, one entry per `UpdateChannel::ALL`. `None` while the question is
     /// out — asked each time the modal opens, because a feed changes while the app runs.
     pub releases: Option<Vec<ChannelRelease>>,
+    /// The package in [`third_party`] whose licence text the Open source tab shows.
+    pub reading: Option<usize>,
 }
 
 /// One third-party package, as `_tools/licenses.py` wrote it.
@@ -60,6 +62,10 @@ pub struct ThirdParty {
     pub authors: Vec<String>,
     /// The copyright line from the package's licence file.
     pub copyright: Option<String>,
+    /// What the licence asks Kubiq to state, for the source code too.
+    pub notice: Option<String>,
+    /// The full text, where the licence asks Kubiq to ship it.
+    pub license_text: Option<String>,
 }
 
 impl ThirdParty {
@@ -116,5 +122,17 @@ mod tests {
         let packages = third_party();
         assert!(!packages.is_empty());
         assert!(packages.iter().all(|p| !p.name.is_empty()));
+    }
+
+    /// The licence of `elkrs` asks for its text and for where the source code is.
+    #[test]
+    fn the_elk_engine_ships_the_text_of_its_licence() {
+        let elk = third_party().iter().find(|p| p.name == "elkrs");
+        let elk = elk.expect("elkrs is in the manifest");
+        assert_eq!(elk.license_label(), "EPL-2.0");
+        let text = elk.license_text.as_deref().unwrap_or_default();
+        assert!(text.starts_with("Eclipse Public License - v 2.0"));
+        let notice = elk.notice.as_deref().unwrap_or_default();
+        assert!(notice.contains("Source code of ELK: https://"));
     }
 }

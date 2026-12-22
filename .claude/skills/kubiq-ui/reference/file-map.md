@@ -19,7 +19,11 @@ Re-exports live in `state/mod.rs`; the work's own records are **not** re-exporte
 | `chat.rs` | One entry per open chat tab (`ChatTab`, `ChatPick`, `ChatPicks`, `attach_choices`, `StartOffer`) |
 | `clone.rs` | Cloning a project, as held while the modal is up |
 | `conversation.rs` | One live agent's conversation (`Conversation`, `ConvBlock`, `Pending`, `Run`) — the largest state module |
-| `diagrams.rs` | Mermaid: source in, picture out, plus the disk tier that stops it being drawn twice |
+| `figures.rs` | Agents' figures: the shared record (`Shared`), the pictures of a revision, the dialog and its steps, the Copy and Save menu, `fit`, `closed_mermaid`, the composer texts |
+| `canvas.rs` | Agents' canvases: one `Tab` for each open canvas (its session, comments, looks, prompt), and the limits on what a page sends |
+| `html_engine.rs`, `html_engine/` | An agent's `html` figure: the `HtmlEngine` seam and its `Registry`, `render` (check, thread, time limit), `takumi.rs` (the engine and its fonts, feature `html-figures`), `raster.rs` (what the SVG costs to rasterise) |
+| `diagrams.rs` | Mermaid: source in, picture out, plus the disk tier that stops it being drawn twice. `Keyed` is a source that keeps its cache keys |
+| `pictures.rs` | `Pictures`: the memory cache of the diagrams and of the figures, limited by count and by bytes, oldest out first |
 | `document.rs` | The annotated-document surface's state (`DocumentEditor`: the handle, body, revision/stale/dirty, threads, highlights, composer, focused thread, and `md`, its `Entity<MdView>`), and the join from host `PlanBlock`s to `kubiq_md` rows — `RowMap`/`row_map`, `RowDecor`/`row_decor`, `target_block`, `ordered`, `follow_target`, `mark_target`, `resolve_target`, `addressed` |
 | `dock.rs` | What a panel is and where it may sit (`PanelKind`, `PanelClass`, `Region`, `ChatId`, `Visibility`) |
 | `editor.rs` | The files open in the centre pane (`OpenFile`, `FileBody`, `FileLanguage`, `SaveState`, `EditorPaneState`). Allowed a component-library type, because the widget's state *is* the model — the same licence `search.rs` and `a2ui/live.rs` hold |
@@ -80,6 +84,8 @@ this far: a pane is an ID, a title, and an emulator reading one end of the bus.
 | `onboarding.rs` | The wizard's behaviour: `open_onboarding`, `onboarding_start_sub`, `onboarding_next`/`_back`, `skip_onboarding`, `check_onboarding`, the process-wide `AUTO_STARTED` |
 | `agent_setup.rs` | The onboarding's Default agent step: `default_agent_configured`, the harness/model picks, the catalogue ask, `SetDefaultAgent` on passing the step |
 | `agents.rs` | The agents screen's behaviour: columns, bench, composers |
+| `figures.rs` | Agents' figures: `picture_of` (the one format `match`), the dialog, the playback, exports, `FigureRender`/`FigureShow` |
+| `canvas.rs` | Agents' canvases: the tab's life (`advance_canvas`), the packs, the requests of the toolbar, and the frames of the page (`canvas_frame`) |
 | `chat.rs`, `panels.rs` | Chat tabs, and the dock's panels |
 | `place.rs` | The return to a project and rail mode: the displayed tab of each group, and the keyboard |
 | `present.rs` | The browser's full screen presentation: enter, leave, double Escape, the window's full screen |
@@ -147,6 +153,8 @@ process, a path on disk or a file descriptor.
 | `terminal.rs` | One pane's terminal. `config()` builds the emulator palette — the only place in the UI that converts a token into anything but a GPUI colour |
 | `chat/` | `mod.rs` the panel, `sidebar.rs` the tab's head |
 | `conversation/mod.rs` | One live agent's conversation, drawn once for every surface that shows one. `ConversationView` carries `header`/`footer`/`composer` flags; `lifecycle` and `lifecycle_menu_enabled` are read in exactly one place regardless of caller |
+| `conversation/figure.rs`, `conversation/fence.rs` | An agent's figure (card, dialog controls, tab, menus), and a closed Mermaid fence in an agent's prose |
+| `conversation/canvas.rs` | An agent's canvas: the card, and the tab with its toolbar, page, state and prompt line |
 | `logs.rs` | The log console, a dock panel like any other |
 | `search.rs` | The project search panel. `hit_line`/`nav_hit_line` draw a hit line for the References panel too |
 | `references.rs` | The References panel (`PanelKind::References`): one name's occurrences grouped by file, the role filters, the status line |

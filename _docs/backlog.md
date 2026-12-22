@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every open question, known gap and deferred item across the project, in one register.
 read_when: you are planning the next piece of work, or you hit something unresolved and need somewhere to put it
-updated: 2026-12-16
+updated: 2026-12-22
 verified: 2026-12-15
 review_cycle: monthly
 ---
@@ -532,6 +532,26 @@ change what Kubiq does (here), or where a document lives (there)?
 | G603 | The document grid does not right-align numbers. | [`features/workbench-db.md`](./features/workbench-db.md) |
 | G604 | The MongoDB form edits no URI option one by one. The options stay in one line. | [`features/workbench-db.md`](./features/workbench-db.md) |
 | G605 | A custom endpoint (a private link alias, a proxy, an unlisted sovereign cloud) cannot receive a Microsoft Entra or Azure CLI token (`D291`). A confirmation of that endpoint, recorded in this machine's `data-local.toml` or `db-agents.toml`, would let it. | [`tech/decisions.md`](./tech/decisions.md) |
+| G606 | Only native Claude Code can be the illustrator (`D293`). Another harness needs a way to start with no built-in tool. | [`features/chat.md`](./features/chat.md) |
+| G607 | The use of an illustrator is in the token meter of the project and the account, but not in the usage line of the chat. The agent that asked does not hear of a failure. | [`features/chat.md`](./features/chat.md) |
+| G608 | No form sets `Profile.fast_model`, which a `simple` brief uses. No control sets `figure_layout`. | [`features/chat.md`](./features/chat.md) |
+| G609 | An agent in a terminal pane cannot send a brief. It can draw a figure itself. | [`features/chat.md`](./features/chat.md) |
+| G610 | `dugong` 0.8.0 loses a node on some very large graphs with groups. The agent gets an error, and the panic text goes to stderr. The `elk` engine does only `tree` and `radial`, so no other engine does the `layered` layout. | [`wip/agent-figures.md`](./wip/agent-figures.md) |
+| G611 | The walls of the canvas are proven in Chromium only (`D295`). Open the address that `just canvas-walls ""` prints in a web panel on macOS and on Windows. If they hold and `G625` is closed, turn `HostSettings::canvas` on by default and remove the warning in the settings. | [`tech/decisions.md`](./tech/decisions.md) |
+| G612 | MCP Apps views do not show in the chat (`D296`). | [`wip/agent-figures.md`](./wip/agent-figures.md) |
+| G613 | No embedded font: a Mermaid figure and an `html` figure use the fonts of the computer, so their size differs between computers. | [`wip/agent-figures.md`](./wip/agent-figures.md) |
+| G614 | An `svg` figure with many shapes, each as large as the picture, is slow to draw: 1200 of them took 22 seconds at 1200 pixels. | [`wip/agent-figures.md`](./wip/agent-figures.md) |
+| G615 | Mermaid: the label of a return edge, the label of a gitgraph and the number over a self-message can touch another mark. The colours of `journey` and `timeline` are not all tokens. | [`wip/agent-figures.md`](./wip/agent-figures.md) |
+| G616 | The About modal shows the text of EPL-2.0 and a notice for `elkrs`, but not the original notices of ELK, because the crate carries none. | [`wip/agent-figures.md`](./wip/agent-figures.md) |
+| G617 | No real model has driven a canvas. The tests use a harness that is no process, so the prompt of the canvas agent and its resume are not proven. | [`features/chat.md`](./features/chat.md) |
+| G618 | No test runs a canvas in a live webview of macOS or Windows. The hang of a page, the keyboard and the picture of a page are not proven there. | [`features/chat.md`](./features/chat.md) |
+| G619 | No test runs a canvas whose conversation is on a remote host: the embedded webview, and packs that the local host fetches for it. | [`features/chat.md`](./features/chat.md) |
+| G620 | `EnsureWebBundle` for Excalidraw and draw.io goes to the active host, also when that host is remote. The answer is a path on the other machine, which this window cannot open. A canvas asks the local host. | [`tech/transport-contract.md`](./tech/transport-contract.md) |
+| G621 | `just web-assets-verify-canvas` did not run, because the CDN was not reachable. The hashes of the packs come from the npm tarballs. | [`tech/operations.md`](./tech/operations.md) |
+| G622 | A canvas tab does not come back after a restart. The card in the transcript opens it again. | [`features/chat.md`](./features/chat.md) |
+| G623 | Only native Claude Code can be the canvas agent, for the reason of `G606`. | [`features/chat.md`](./features/chat.md) |
+| G624 | *Pin to chat* refuses a page that draws pixels, because the checks of an SVG figure refuse an image. | [`features/chat.md`](./features/chat.md) |
+| G625 | A canvas page can leak short texts through a DNS lookup, and sometimes a connection, when it navigates (`D295`). In Chromium, `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1` stops it. WebView2 takes that argument, but it needs a data folder apart from the browser tab's. For macOS, try a proxy setting that goes nowhere. The external browser on Linux keeps the leak. | [`tech/decisions.md`](./tech/decisions.md) |
 
 
 ## Related docs

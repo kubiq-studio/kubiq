@@ -232,6 +232,7 @@ fn what_the_harness_says_reaches_the_bus_in_order() {
         false,
         flags(),
         None,
+        None,
     );
     let messages = drain(&client, 4);
 
@@ -330,6 +331,7 @@ fn an_acp_replay_is_undated_and_what_follows_it_is_dated() {
         false,
         flags(),
         None,
+        None,
     );
     let ats: Vec<Option<i64>> = drain(&client, 3)
         .into_iter()
@@ -373,6 +375,7 @@ fn a_tool_call_and_its_completion_keep_the_same_id() {
         false,
         flags(),
         None,
+        None,
     );
     let messages = drain(&client, 3);
 
@@ -415,6 +418,7 @@ fn a_prompt_reaches_a_bridge_the_pump_thread_owns() {
         false,
         flags(),
         None,
+        None,
     );
     assert!(conversation.accepts_input());
 
@@ -441,6 +445,7 @@ fn a_one_shot_harness_refuses_a_second_turn() {
         None,
         false,
         flags(),
+        None,
         None,
     );
 
@@ -469,6 +474,7 @@ fn two_conversations_share_one_bus_without_interleaving() {
         false,
         flags(),
         None,
+        None,
     );
     let b = Conversation::start(
         second,
@@ -479,6 +485,7 @@ fn two_conversations_share_one_bus_without_interleaving() {
         None,
         false,
         flags(),
+        None,
         None,
     );
 
@@ -519,6 +526,7 @@ fn a_pump_continues_from_its_start_seq() {
         false,
         flags(),
         None,
+        None,
     );
     let messages = drain(&client, 1);
 
@@ -547,6 +555,7 @@ fn a_quiet_stop_sends_no_conversation_ended_and_returns_the_last_seq() {
         None,
         false,
         flags(),
+        None,
         None,
     );
 
@@ -593,6 +602,7 @@ fn a_stop_that_is_not_quiet_still_sends_conversation_ended() {
         false,
         flags(),
         None,
+        None,
     );
     conversation.stop(false);
 
@@ -619,6 +629,7 @@ fn a_relaunch_after_an_unload_continues_the_conversations_own_sequence() {
         false,
         flags(),
         None,
+        None,
     );
     tx.send(Some(text("hello"))).unwrap();
     drain(&client, 1);
@@ -635,6 +646,7 @@ fn a_relaunch_after_an_unload_continues_the_conversations_own_sequence() {
         None,
         false,
         flags(),
+        None,
         None,
     );
     let messages = drain(&client, 1);
@@ -672,6 +684,7 @@ fn the_opening_reply_is_gathered_whole_and_published_when_the_turn_ends() {
         false,
         flags(),
         None,
+        None,
     );
     // Draining past the turn's own update means the pump has already published: the publish
     // happens before the send that carries `TurnEnded` onto the bus.
@@ -701,6 +714,7 @@ fn a_turn_of_only_subagent_prose_publishes_no_opening_reply() {
         None,
         false,
         flags(),
+        None,
         None,
     );
     drain(&client, 3);
@@ -753,6 +767,7 @@ fn accept_all_answers_the_permission_and_emits_nothing() {
         None,
         false,
         ConvFlags::new(id, true, false),
+        None,
         None,
     );
     // Two events in, one update out: the permission is answered here and never sent.
@@ -809,6 +824,7 @@ fn accept_all_shows_a_request_it_has_no_allowing_answer_for() {
         false,
         ConvFlags::new(id, true, false),
         None,
+        None,
     );
     let messages = drain(&client, 1);
     assert!(
@@ -841,6 +857,7 @@ fn the_capture_writes_the_conversation_to_a_file() {
         false,
         ConvFlags::new(id, false, true),
         None,
+        None,
     );
     let path = kubiq_host::conversation::ConvFlags::dump_path_for(id);
     assert_eq!(
@@ -849,11 +866,16 @@ fn the_capture_writes_the_conversation_to_a_file() {
         "the open capture should name the file it is writing",
     );
     drain(&client, 2);
-    // Closing the capture drops the sender, which is what ends the writer thread — so the file is
-    // whole once this returns.
+    // Closing the capture drops the sender, which ends the writer thread. Nobody joins that thread,
+    // so wait for its first whole line.
     conversation.flags().set_debug_dump(false);
 
-    let written = std::fs::read_to_string(&path).expect("the capture file");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut written = String::new();
+    while !written.contains('\n') && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        written = std::fs::read_to_string(&path).expect("the capture file");
+    }
     let _ = std::fs::remove_file(&path);
     let line = written.lines().next().expect("one line at least");
     let parsed: serde_json::Value = serde_json::from_str(line).expect("one JSON object per line");
@@ -911,6 +933,7 @@ fn a_turn_ending_raises_the_dialogs_that_turn_registered() {
             armed: Arc::clone(&armed),
             voice: host_end.voice(),
         }),
+        None,
     );
 
     let raised = loop {
@@ -970,6 +993,7 @@ fn a_failed_turn_drops_the_dialogs_it_registered() {
             armed: Arc::clone(&armed),
             voice: host_end.voice(),
         }),
+        None,
     );
 
     // The turn's own update still goes to the window; no question is said on the host's voice.
@@ -984,4 +1008,274 @@ fn a_failed_turn_drops_the_dialogs_it_registered() {
         }
     }
     assert!(armed.is_empty(), "and forgets what it armed");
+}
+
+// ── figures ─────────────────────────────────────────────────────────
+
+use agent_manager::io::{Origin, ToolContent};
+use kubiq_host::figures::{Attempt, Figures, Filed, Registry};
+use kubiq_host::settings::Settings;
+use kubiq_host::store::memory::MemorySettingsStore;
+use kubiq_proto::figure::{Drawn, FigureBlock, FigureId, Format};
+
+/// A figure service over a temporary root, and the agent whose pump the tests run.
+struct Drawing {
+    figures: Figures,
+    agent: AgentId,
+    _root: tempfile::TempDir,
+}
+
+impl Drawing {
+    fn new(host: &HostEnd) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        Self {
+            figures: Figures::new(
+                root.path().to_path_buf(),
+                Registry::with_defaults(),
+                false,
+                Arc::new(Settings::open(Box::new(MemorySettingsStore::new()))),
+                host.mailbox(To::Everyone),
+                host.voice(),
+            ),
+            agent: AgentId::generate(),
+            _root: root,
+        }
+    }
+
+    /// What a `draw_figure` call files.
+    fn draw(&self, replaces: Option<&FigureId>, findings: &[&str]) -> FigureId {
+        let mut drawn = Drawn::source_only(Format::Mermaid, "graph TD".to_string());
+        drawn.findings = findings.iter().map(|it| it.to_string()).collect();
+        let filed = self
+            .figures
+            .accept(
+                &self.agent.to_string(),
+                Attempt {
+                    // The same title would say that the second figure corrects a held one.
+                    title: Some(if findings.is_empty() { "T" } else { "Flawed" }.to_string()),
+                    drawn,
+                    replaces: replaces.cloned(),
+                    project: None,
+                },
+            )
+            .unwrap();
+        match filed {
+            Filed::Shown { id, .. } | Filed::Held { id, .. } => id,
+        }
+    }
+
+    /// Run a pump over `bridge` to its end, and answer its updates.
+    fn run(&self, host: &HostEnd, client: &Client, bridge: Box<dyn IoBridge>) -> Vec<ConvUpdate> {
+        let conversation = Conversation::start(
+            self.agent,
+            bridge,
+            host.mailbox(To::Client(client.id())),
+            0,
+            None,
+            None,
+            false,
+            flags(),
+            None,
+            Some(self.figures.feed(self.agent).into()),
+        );
+        let mut updates = Vec::new();
+        loop {
+            match client.from_host().recv_timeout(PATIENCE).unwrap() {
+                Message::ConversationUpdate { seq, update, .. } => {
+                    updates.push(*update);
+                    assert_eq!(seq, updates.len() as u64, "one unbroken sequence");
+                }
+                Message::ConversationEnded { .. } => break,
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        conversation.stop(false);
+        updates
+    }
+}
+
+const DRAW: &str = "mcp__kubiq-figure__draw_figure";
+
+fn called(id: &str, title: &str, kind: ToolKind, parent: Option<&str>) -> AgentEvent {
+    let mut call = ToolCall::new(id, title);
+    call.kind = kind;
+    call.origin = Origin {
+        parent_tool_use_id: parent.map(str::to_string),
+        ..Origin::default()
+    };
+    AgentEvent::ToolCall { call }
+}
+
+fn answered(id: &str, text: &str) -> AgentEvent {
+    AgentEvent::ToolCallUpdate {
+        update: ToolCallUpdate {
+            content: Some(vec![ToolContent::Content {
+                content: Content::text(text),
+            }]),
+            ..ToolCallUpdate::finished(id, ToolStatus::Completed)
+        },
+    }
+}
+
+/// Each figure with its index in the stream.
+fn placed(updates: &[ConvUpdate]) -> Vec<(usize, &FigureBlock)> {
+    updates
+        .iter()
+        .enumerate()
+        .filter_map(|(at, update)| match update {
+            ConvUpdate::Figure(block) => Some((at, &**block)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A result places its figure right after itself, once, with its own call. What quotes the id later
+/// moves nothing, and what another tool prints first claims nothing.
+#[test]
+fn a_figure_follows_the_call_that_drew_it() {
+    let (_hub, host, client) = bus_pair();
+    let drawing = Drawing::new(&host);
+    let id = drawing.draw(None, &[]);
+    let stranger = FigureId::generate();
+    let (bridge, _) = Scripted::new(vec![
+        called("read", "Read log.txt", ToolKind::Read, None),
+        answered("read", &format!("an old line: {id}")),
+        called("draw", DRAW, ToolKind::Other, None),
+        answered(
+            "draw",
+            &format!("figure {id} drawn, 4 nodes. See {stranger}"),
+        ),
+        called("task", "Look again", ToolKind::Delegate, None),
+        answered("task", &format!("I saw {id}")),
+        turn_ended(),
+    ]);
+    let updates = drawing.run(&host, &client, Box::new(bridge));
+    let placed = placed(&updates);
+    assert_eq!(placed.len(), 1);
+    let (at, block) = placed[0];
+    assert_eq!(at, 4);
+    assert_eq!(block.figure.id, id);
+    assert_eq!(block.tool_call.as_deref(), Some("draw"));
+    assert_eq!(block.subagent, None);
+}
+
+/// A patch does not say whose call it is, so the pump remembers. Codex states an MCP result only in
+/// its raw item, which places a figure too.
+#[test]
+fn a_subagents_figure_names_the_subagent_and_a_raw_result_is_read() {
+    let (_hub, host, client) = bus_pair();
+    let drawing = Drawing::new(&host);
+    let id = drawing.draw(None, &[]);
+    let (bridge, _) = Scripted::new(vec![
+        called("draw", DRAW, ToolKind::Other, Some("task")),
+        AgentEvent::ToolCallUpdate {
+            update: ToolCallUpdate {
+                raw_output: Some(serde_json::json!({
+                    "arguments": {"replaces": FigureId::generate().as_str()},
+                    "result": {"content": [{"type": "text", "text": format!("figure {id} drawn")}]},
+                })),
+                ..ToolCallUpdate::finished("draw", ToolStatus::Completed)
+            },
+        },
+    ]);
+    let updates = drawing.run(&host, &client, Box::new(bridge));
+    let placed = placed(&updates);
+    assert_eq!(placed.len(), 1);
+    assert_eq!(placed[0].1.tool_call.as_deref(), Some("draw"));
+    assert_eq!(placed[0].1.subagent.as_ref().unwrap().id, "task");
+}
+
+/// A harness that shows no result text still shows its figure, before the turn ends.
+#[test]
+fn an_unclaimed_figure_goes_to_the_end_of_its_turn() {
+    let (_hub, host, client) = bus_pair();
+    let drawing = Drawing::new(&host);
+    // The feed is what says that this agent has a transcript, and the coordinator takes it before
+    // the harness can call.
+    let _feed = drawing.figures.feed(drawing.agent);
+    let id = drawing.draw(None, &[]);
+    let (bridge, _) = Scripted::new(vec![text("done"), turn_ended(), text("more"), turn_ended()]);
+    let updates = drawing.run(&host, &client, Box::new(bridge));
+    let placed = placed(&updates);
+    assert_eq!(placed.len(), 1);
+    assert_eq!(placed[0].0, 1);
+    assert_eq!(placed[0].1.figure.id, id);
+    assert_eq!(placed[0].1.tool_call, None);
+    assert!(matches!(updates[2], ConvUpdate::TurnEnded { .. }));
+}
+
+/// A held-back figure reaches no window before the end. A new revision is sent again, at the first
+/// one's place.
+#[test]
+fn a_held_figure_waits_for_the_end_and_a_revision_is_sent_again() {
+    let (_hub, host, client) = bus_pair();
+    let drawing = Drawing::new(&host);
+    let _feed = drawing.figures.feed(drawing.agent);
+    let held = drawing.draw(None, &["\"A\" overlaps \"B\""]);
+    let id = drawing.draw(None, &[]);
+    let (bridge, tx) = Cancellable::new();
+    let events = [
+        called("one", DRAW, ToolKind::Other, None),
+        answered(
+            "one",
+            &format!("figure {held} is not shown yet, {id} drawn"),
+        ),
+    ];
+    for event in events {
+        tx.send(Some(event)).unwrap();
+    }
+    let updates = std::thread::scope(|scope| {
+        let later = scope.spawn(|| {
+            // After the pump has read the first result.
+            std::thread::sleep(Duration::from_millis(300));
+            drawing.draw(Some(&id), &[]);
+            tx.send(Some(called("two", DRAW, ToolKind::Other, None)))
+                .unwrap();
+            for _ in 0..2 {
+                tx.send(Some(answered("two", &format!("figure {id} drawn"))))
+                    .unwrap();
+            }
+            tx.send(None).unwrap();
+        });
+        let updates = drawing.run(&host, &client, Box::new(bridge));
+        later.join().unwrap();
+        updates
+    });
+    let mut placed = placed(&updates);
+    // Nothing replaced the held one, so it comes at the end.
+    let last = placed.pop().unwrap().1;
+    assert_eq!((&last.figure.id, &last.tool_call), (&held, &None));
+    assert_eq!(placed.len(), 2, "one for each revision");
+    assert!(placed.iter().all(|(_, block)| block.figure.id == id));
+    assert_eq!(placed[0].1.figure.revisions.len(), 1);
+    assert_eq!(placed[1].1.figure.revisions.len(), 2);
+    assert_eq!(placed[1].1.tool_call.as_deref(), Some("one"));
+}
+
+/// A resume replays the history through the same pump, so the figures come back in their places. One
+/// that the history does not name comes at its end.
+#[test]
+fn a_replayed_history_brings_its_figures_back() {
+    let (_hub, host, client) = bus_pair();
+    let drawing = Drawing::new(&host);
+    let named = drawing.draw(None, &[]);
+    let unnamed = drawing.draw(None, &[]);
+    let (bridge, _) = Scripted::new(vec![
+        called("draw", DRAW, ToolKind::Other, None),
+        answered("draw", &format!("figure {named} drawn")),
+        AgentEvent::SessionStarted {
+            session_id: Some("s1".to_string()),
+            model: None,
+            mode: None,
+            tools: Vec::new(),
+            agents: Vec::new(),
+        },
+    ]);
+    let updates = drawing.run(&host, &client, Box::new(AcpScripted(bridge)));
+    let placed = placed(&updates);
+    assert_eq!(placed.len(), 2);
+    assert_eq!((placed[0].0, &placed[0].1.figure.id), (2, &named));
+    assert_eq!(placed[0].1.tool_call.as_deref(), Some("draw"));
+    assert_eq!((placed[1].0, &placed[1].1.figure.id), (3, &unnamed));
+    assert_eq!(placed[1].1.tool_call, None);
 }

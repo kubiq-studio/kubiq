@@ -171,7 +171,7 @@ fn content_of(drawing: &Drawing) -> Content {
 }
 
 /// The file's canvas colour, or the format's white paper when it named none.
-fn ground_of(drawing: &Drawing) -> Rgba {
+pub(crate) fn ground_of(drawing: &Drawing) -> Rgba {
     tint(drawing.background.unwrap_or(Rgba8::DEFAULT_BACKGROUND), 1.0)
 }
 
@@ -233,6 +233,38 @@ pub(crate) fn live_with_overlay(
 ) -> AnyElement {
     // The scene under edit changes between frames, so it is converted each frame — no parse.
     live_drawing(app, key, Arc::new(scene.to_drawing()), overlay, cx)
+}
+
+/// A drawing that the caller read, in a panel the user can pan and zoom.
+pub(crate) fn drawing_live(
+    app: &AppState,
+    key: &str,
+    drawing: Arc<Drawing>,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    live_drawing(app, key, drawing, div().into_any_element(), cx)
+}
+
+/// A drawing over the whole of the box that the caller sizes, with no camera and no margin. An
+/// embedded image is a placeholder.
+pub(crate) fn drawing_still(drawing: Arc<Drawing>) -> gpui::Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let b = drawing.bounds;
+            let scale = f32::from(bounds.size.width) / b.width().max(1.0);
+            let view = View {
+                origin: bounds.origin,
+                scale,
+                offset_x: -b.min_x * scale,
+                offset_y: -b.min_y * scale,
+            };
+            let none = HashMap::new();
+            for shape in drawing.shapes() {
+                paint(shape, &none, &view, window, cx);
+            }
+        },
+    )
 }
 
 fn live_drawing(
@@ -401,6 +433,15 @@ fn paint(
         Geometry::Connector(connector) => {
             let points: Vec<(f32, f32)> = connector.points.iter().map(|p| (p.x, p.y)).collect();
             line(shape, &points, connector.start, connector.end, view, window);
+            // The fill of a connector is the ground of its label.
+            if let (Some(colour), Some(text)) = (shape.style.fill, &shape.text) {
+                let r = text.rect;
+                let extent = size(px(view.len(r.w)), px(view.len(r.h)));
+                window.paint_quad(fill(
+                    Bounds::new(view.at(r.x, r.y), extent),
+                    tint(colour, shape.style.opacity),
+                ));
+            }
         }
         Geometry::Text => {}
         Geometry::Image { image } => {

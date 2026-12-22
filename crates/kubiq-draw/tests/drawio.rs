@@ -205,6 +205,20 @@ fn nothing_a_file_can_be_panics() {
     );
 }
 
+/// The line does not go through the label of an edge, as in draw.io.
+#[test]
+fn a_label_of_an_edge_hides_the_line() {
+    let page = |style: &str| {
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="sends" style="{style}" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="0" y="0" as="sourcePoint"/><mxPoint x="200" y="0" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#
+        );
+        let drawing = drawio::parse(xml.as_bytes()).unwrap();
+        drawing.shapes()[0].style.fill
+    };
+    assert_eq!(page("html=1;"), Some(kubiq_draw::Rgba8::WHITE));
+    assert_eq!(page("labelBackgroundColor=none;"), None);
+}
+
 #[test]
 fn html_labels_strip_to_text() {
     assert_eq!(

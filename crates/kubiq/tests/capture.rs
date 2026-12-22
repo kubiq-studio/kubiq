@@ -2176,3 +2176,652 @@ fn chat_find_capture() {
     });
     fx.shot("chat-find-prev");
 }
+
+/// A window with one agent whose conversation is empty.
+fn open_agent(w: f32, h: f32) -> (Fx, AgentId) {
+    let mut fx = open_sized(w, h);
+    let p = fx.project;
+    let session = WorkSession {
+        id: SessionId::generate(),
+        name: "kubiq".to_string(),
+        branch: "main".to_string(),
+        worktree: false,
+    };
+    let a = agent(
+        "planner",
+        session.id,
+        "main",
+        Activity::Writing,
+        "Claude Code",
+    );
+    let id = a.id;
+    fx.send(Message::ConversationStarted {
+        project_id: p,
+        agent: Box::new(a.clone()),
+        session: session.clone(),
+        accepts_input: true,
+    });
+    fx.send(Message::WorkList {
+        project_id: p,
+        sessions: vec![session],
+        agents: vec![a],
+        tasks: Vec::new(),
+    });
+    (fx, id)
+}
+
+/// Draw frames until the pictures that render in the background have landed.
+fn settle(fx: &mut Fx) {
+    for _ in 0..30 {
+        // New colours have to stand still on the clock of the test before a diagram is drawn.
+        fx.cx.advance_clock(kubiq::state::diagrams::COLOURS_REST);
+        fx.cx
+            .update_window(fx.window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        fx.cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+}
+
+/// The figures of the formats `blocks`, `excalidraw`, `drawio` and `archify`, drawn from the example
+/// in the help of each: the cards, the dialog and the tab. Dark and light.
+#[test]
+#[ignore]
+fn figure_formats_capture() {
+    use kubiq::state::figures::Home;
+    use kubiq_proto::conversation::ConvUpdate;
+    use kubiq_proto::figure::{FigureBlock, FigureId, FigureRecord, FigureState, Format};
+    use serde_json::json;
+
+    let draw = |format, source: serde_json::Value| {
+        kubiq_figure::draw(format, &source, &Default::default()).expect("the figure draws")
+    };
+    let example = |format| {
+        let help = kubiq_figure::help(format);
+        let (_, rest) = help.split_once("## Example").expect("an example");
+        let (language, rest) = rest.split_once("```").unwrap().1.split_once('\n').unwrap();
+        let source = rest.split("```").next().unwrap();
+        draw(
+            format,
+            match language {
+                "json" => serde_json::from_str(source).expect("the example is JSON"),
+                _ => source.into(),
+            },
+        )
+    };
+    let rows: Vec<_> = (1..=24)
+        .map(|n| json!({"name": format!("crates/part-{n}"), "lines": format!("{}", n * 317)}))
+        .collect();
+    let long = draw(
+        Format::Blocks,
+        json!({"components": [
+            {"id": "root", "component": "Column", "children": ["cards", "list"]},
+            {"id": "cards", "component": "Row", "children": ["a", "b"]},
+            {"id": "a", "component": "Card", "child": "at", "weight": 1},
+            {"id": "at", "component": "Text", "text": "**Before**\n\nThe host waits for each write."},
+            {"id": "b", "component": "Card", "child": "bt", "weight": 1},
+            {"id": "bt", "component": "Text", "text": "**After**\n\nThe host queues the writes, and one thread does them in order."},
+            {"id": "list", "component": "List", "children": {"path": "/rows", "componentId": "row"}},
+            {"id": "row", "component": "Row", "children": ["name", "lines"]},
+            {"id": "name", "component": "Text", "text": {"path": "name"}, "weight": 3},
+            {"id": "lines", "component": "Text", "text": {"path": "lines"}, "weight": 1}
+        ], "dataModel": {"rows": rows}}),
+    );
+    let figure = |title: &str, drawn| FigureRecord {
+        id: FigureId::generate(),
+        title: title.to_string(),
+        state: FigureState::Ready,
+        revisions: vec![drawn],
+        brief: None,
+        model: None,
+        dropped: 0,
+        saves: 0,
+    };
+    let figures = [
+        (
+            "blocks",
+            figure("Checks of the release", example(Format::Blocks)),
+        ),
+        ("blocks-long", figure("What changed", long)),
+        ("excalidraw", figure("The bus", example(Format::Excalidraw))),
+        ("drawio", figure("Two halves", example(Format::Drawio))),
+        (
+            "archify",
+            figure("A cached report", example(Format::Archify)),
+        ),
+    ];
+
+    let (mut fx, id) = open_agent(1100., 2150.);
+    for (n, (_, record)) in figures.iter().enumerate() {
+        fx.send(Message::ConversationUpdate {
+            agent_id: id,
+            seq: n as u64 + 1,
+            update: Box::new(ConvUpdate::Figure(Box::new(FigureBlock {
+                figure: record.clone(),
+                tool_call: None,
+                subagent: None,
+            }))),
+            raw: None,
+        });
+    }
+    fx.mode(RailMode::AGENTS);
+    update(&mut fx, |s, _, cx| s.reveal_agent(id, cx));
+    for (theme, name) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        settle(&mut fx);
+        fx.shot(&format!("formats-{name}"));
+    }
+
+    let (mut fx, id) = open_agent(1280., 800.);
+    for (theme, name) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        for (format, record) in &figures {
+            let record = record.clone();
+            update(&mut fx, move |s, _, cx| {
+                s.open_figure(Home::Agent(id), record, 0, None, cx)
+            });
+            fx.shot(&format!("formats-dialog-{format}-{name}"));
+            update(&mut fx, |s, _, cx| s.close_image_zoom(cx));
+        }
+    }
+    fx.mode(RailMode::IDE);
+    for (format, record) in figures {
+        fx.send(Message::FigureShow {
+            project_id: fx.project,
+            figure: Box::new(record),
+        });
+        fx.shot(&format!("formats-tab-{format}-light"));
+    }
+}
+
+/// An `html` figure: the example of its help, a larger page and a page that is refused. The cards
+/// and the dialog, dark and light.
+#[test]
+#[ignore]
+fn html_figure_capture() {
+    use kubiq::state::figures::Home;
+    use kubiq_proto::conversation::ConvUpdate;
+    use kubiq_proto::figure::{Drawn, FigureBlock, FigureId, FigureRecord, FigureState, Format};
+
+    let help = kubiq_figure::help(Format::Html);
+    let example = help.split("```html\n").nth(1).unwrap();
+    let example = example.split("```").next().unwrap();
+    let page = r#"<style>
+h1{font-size:20px;margin:0 0 12px} .row{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.k{color:var(--muted);font-size:12px} .v{font-size:26px;font-weight:700;color:var(--accent)}
+.bar{height:8px;border-radius:4px;background:linear-gradient(90deg,var(--c1),var(--c2));margin-top:8px}
+table{width:100%;border-collapse:collapse;margin-top:16px} th,td{text-align:left;padding:8px;border-bottom:1px solid var(--border)}
+.ok{color:var(--success)} .no{color:var(--danger)} .tag{background:var(--accent-soft);border-radius:4px;padding:2px 6px}
+</style><h1>Release <em>overview</em></h1>
+<div class=row><div class=card><div class=k>Builds</div><div class=v>128</div><div class=bar style="width:80%"></div></div>
+<div class=card><div class=k>Failures</div><div class=v>3</div><div class=bar style="width:12%"></div></div>
+<div class=card><div class=k>Median</div><div class=v>6m 12s</div></div></div>
+<table><tr><th>Crate<th>Tests<th>State</tr><tr><td><code>kubiq-proto</code><td>161<td class=ok>✓ pass</tr>
+<tr><td><code>kubiq-host</code> <span class=tag>slow</span><td>1204<td class=no>✗ fail</tr></table>
+<ul><li>First point → second<li>Second <b>point</b></ul>"#;
+    let figure = |title: &str, source: &str| FigureRecord {
+        id: FigureId::generate(),
+        title: title.to_string(),
+        state: FigureState::Ready,
+        revisions: vec![Drawn::source_only(Format::Html, source.to_string())],
+        brief: None,
+        model: None,
+        dropped: 0,
+        saves: 0,
+    };
+    let main = figure("The release", page);
+    let refused = "<p onclick=\"go()\">Go</p>";
+    let (mut fx, id) = open_agent(1100., 1150.);
+    for (n, record) in [
+        figure("Two cards", example),
+        main.clone(),
+        figure("A page that acts", refused),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fx.send(Message::ConversationUpdate {
+            agent_id: id,
+            seq: n as u64 + 1,
+            update: Box::new(ConvUpdate::Figure(Box::new(FigureBlock {
+                figure: record,
+                tool_call: None,
+                subagent: None,
+            }))),
+            raw: None,
+        });
+    }
+    fx.mode(RailMode::AGENTS);
+    update(&mut fx, |s, _, cx| s.reveal_agent(id, cx));
+    for (theme, name) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        settle(&mut fx);
+        fx.shot(&format!("html-{name}"));
+    }
+    update(&mut fx, |s, _, cx| {
+        s.open_figure(Home::Agent(id), main, 0, None, cx)
+    });
+    for (theme, name) in [(ThemeId::LIGHT, "light"), (ThemeId::DARK, "dark")] {
+        fx.theme(theme);
+        settle(&mut fx);
+        fx.shot(&format!("html-dialog-{name}"));
+    }
+}
+
+/// Agents' figures in a transcript: a Mermaid fence, a graph, a chart, an SVG, and the states with
+/// no picture. Then the zoom dialog on the graph, with its steps. Dark and light.
+#[test]
+#[ignore]
+fn figures_capture() {
+    use kubiq::state::figures::{Home, Menu, MenuAct};
+    use kubiq_proto::conversation::{ConvContent, ConvUpdate};
+    use kubiq_proto::figure::{Drawn, FigureBlock, FigureId, FigureRecord, FigureState, Format};
+    use serde_json::json;
+
+    let draw = |format, source: serde_json::Value| {
+        kubiq_figure::draw(format, &source, &Default::default()).expect("the figure draws")
+    };
+    let graph = |nodes: serde_json::Value| {
+        draw(
+            Format::Graph,
+            json!({
+                "nodes": nodes,
+                "groups": {"Kubiq": ["ui", "bus", "host"]},
+                "edges": ["ui -> bus: PromptAgent", "bus -> host", "host -> cli: stdin",
+                    "cli -> host: stream-json", "host -> store: transcript"],
+                "steps": [
+                    {"show": ["ui -> bus"], "caption": "The composer sends the prompt to the bus."},
+                    {"show": ["bus -> host", "host -> cli"],
+                        "caption": "The coordinator writes the prompt to the harness."},
+                    {"show": ["cli -> host", "host -> store"],
+                        "caption": "The answer streams back, and the host keeps it."}
+                ]
+            }),
+        )
+    };
+    let first = graph(json!({
+        "ui": {"label": "Interface", "kind": "frontend", "path": "crates/kubiq"},
+        "bus": {"label": "Bus", "kind": "messagebus"},
+        "host": {"label": "Coordinator", "kind": "backend"},
+        "cli": {"label": "Harness", "kind": "external"},
+        "store": {"label": "Store", "kind": "database"}
+    }));
+    let second = graph(json!({
+        "ui": {"label": "Interface", "sublabel": "GPUI window", "kind": "frontend", "path": "crates/kubiq"},
+        "bus": {"label": "Bus", "sublabel": "flume channels", "kind": "messagebus",
+            "note": "Every message goes through the bus."},
+        "host": {"label": "Coordinator", "sublabel": "one run loop", "kind": "backend"},
+        "cli": {"label": "Harness", "sublabel": "Claude Code", "kind": "external"},
+        "store": {"label": "Store", "sublabel": "config root", "kind": "database"}
+    }));
+    let chart = draw(
+        Format::Chart,
+        json!({"type": "bar", "unit": "ms", "x": ["Cold", "Warm", "Hot"],
+            "series": {"Before": [840, 310, 120], "After": [420, 95, 60]}}),
+    );
+    let svg = Drawn::source_only(
+        Format::Svg,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 120">
+<defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#4c8dff"/></marker></defs>
+<rect x="10" y="35" width="120" height="50" rx="8" fill="none" stroke="#4c8dff" stroke-width="2"/>
+<text x="70" y="65" text-anchor="middle" font-size="15" fill="currentColor">Write</text>
+<path d="M132 60 L286 60" stroke="#4c8dff" stroke-width="2" marker-end="url(#tip)"/>
+<rect x="290" y="35" width="120" height="50" rx="8" fill="none" stroke="#3fb68b" stroke-width="2"/>
+<text x="350" y="65" text-anchor="middle" font-size="15" fill="currentColor">Read back</text>
+</svg>"##
+            .into(),
+    );
+
+    let (mut fx, id) = open_agent(1100., 1720.);
+    let mut seq = 0;
+    let mut say = |fx: &mut Fx, update: ConvUpdate| {
+        seq += 1;
+        fx.send(Message::ConversationUpdate {
+            agent_id: id,
+            seq,
+            update: Box::new(update),
+            raw: None,
+        });
+    };
+    let prose = |n: usize, text: &str| ConvUpdate::AgentChunk {
+        content: ConvContent::Text(text.to_string()),
+        message_id: Some(format!("m{n}")),
+        subagent: None,
+        at: None,
+    };
+    let record = |title: &str, state: FigureState, revisions: Vec<Drawn>| FigureRecord {
+        id: FigureId::generate(),
+        title: title.to_string(),
+        state,
+        revisions,
+        brief: None,
+        model: None,
+        dropped: 0,
+        saves: 0,
+    };
+    let block = |figure: FigureRecord| {
+        ConvUpdate::Figure(Box::new(FigureBlock {
+            figure,
+            tool_call: None,
+            subagent: None,
+        }))
+    };
+    say(
+        &mut fx,
+        ConvUpdate::UserChunk {
+            content: ConvContent::Text("How does a prompt get to the harness?".into()),
+            message_id: Some("u0".into()),
+            at: None,
+        },
+    );
+    say(
+        &mut fx,
+        prose(
+            1,
+            "A prompt takes three steps:\n\n```mermaid\nflowchart LR\n  A[Composer] --> B{Bus}\n  \
+             B -->|local| C[Coordinator]\n  B -->|remote| D[Tunnel]\n  D --> C\n  C --> \
+             E[(Harness)]\n```\n\nThe figure below has the parts.",
+        ),
+    );
+    let main = record(
+        "How a prompt gets to the harness",
+        FigureState::Ready,
+        vec![first, second],
+    );
+    say(&mut fx, block(main.clone()));
+    say(&mut fx, prose(2, "The change halves the start time."));
+    say(
+        &mut fx,
+        block(record("Start time", FigureState::Ready, vec![chart])),
+    );
+    say(
+        &mut fx,
+        block(record(
+            "Write, then read back",
+            FigureState::Ready,
+            vec![svg],
+        )),
+    );
+    let mut drawing = record("The order of a turn", FigureState::Drawing, Vec::new());
+    drawing.brief = Some(
+        "Draw the messages of one turn, from the prompt to the end of the turn, as a sequence."
+            .into(),
+    );
+    drawing.model = Some("claude-haiku".into());
+    say(&mut fx, block(drawing));
+    let failed = FigureState::Failed {
+        reason: "the agent gave no figure after 3 tries".into(),
+    };
+    say(
+        &mut fx,
+        block(record("The states of a pane", failed, Vec::new())),
+    );
+    let broken = Drawn::source_only(Format::Mermaid, "flowchart LR\n  A[Open --> B".into());
+    say(
+        &mut fx,
+        block(record("A broken flow", FigureState::Ready, vec![broken])),
+    );
+
+    fx.mode(RailMode::AGENTS);
+    update(&mut fx, |s, _, cx| s.reveal_agent(id, cx));
+    for (theme, name) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        settle(&mut fx);
+        fx.shot(&format!("figures-{name}"));
+    }
+
+    let (mut fx, id) = open_agent(1280., 800.);
+    for (theme, name) in [(ThemeId::LIGHT, "light"), (ThemeId::DARK, "dark")] {
+        fx.theme(theme);
+        let main = main.clone();
+        update(&mut fx, move |s, _, cx| {
+            s.open_figure(Home::Agent(id), main, 1, None, cx)
+        });
+        fx.shot(&format!("figure-dialog-{name}"));
+        update(&mut fx, |s, _, cx| {
+            s.step_figure(true, cx);
+            s.step_figure(true, cx);
+        });
+        fx.shot(&format!("figure-dialog-step-{name}"));
+    }
+    update(&mut fx, |s, _, cx| {
+        let menu = Menu {
+            act: MenuAct::Copy,
+            at: (1120., 690.),
+            title: main.title.clone(),
+            home: Home::Agent(id),
+            drawn: main.revisions[1].clone().into(),
+            pictured: true,
+        };
+        s.open_figure_menu(menu, cx)
+    });
+    fx.shot("figure-dialog-menu-dark");
+
+    // A tall figure in a chat beside the editor, and the tab of a terminal agent's figure.
+    update(&mut fx, |s, _, cx| {
+        s.close_menu(cx);
+        s.close_image_zoom(cx);
+    });
+    let steps = ["Read", "Plan", "Edit", "Build", "Test", "Review", "Commit"];
+    let edges: Vec<String> = steps.windows(2).map(|w| w.join(" -> ")).collect();
+    let nodes: serde_json::Map<String, serde_json::Value> = steps
+        .iter()
+        .map(|name| (name.to_string(), json!({"label": name})))
+        .collect();
+    let tall = draw(
+        Format::Graph,
+        json!({"direction": "down", "nodes": nodes, "edges": edges}),
+    );
+    fx.mode(RailMode::IDE);
+    fx.send(Message::ConversationUpdate {
+        agent_id: id,
+        seq: 1,
+        update: Box::new(block(record("One change", FigureState::Ready, vec![tall]))),
+        raw: None,
+    });
+    update(&mut fx, |s, _, cx| {
+        if let Some(tab) = s.open_chat_tab_now(cx) {
+            s.attach_chat(tab, Some(id), cx);
+        }
+    });
+    fx.send(Message::FigureShow {
+        project_id: fx.project,
+        figure: Box::new(main),
+    });
+    fx.shot("figure-tab-dark");
+}
+
+/// Agents' canvases: the card in each state, the tab in each of its states with its toolbar and
+/// prompt line, the toolbar in a narrow tab, and the settings row. Dark and light.
+#[test]
+#[ignore]
+fn canvas_capture() {
+    use kubiq::state::canvas::panel_key;
+    use kubiq::web_export::bridge::FromCanvas;
+    use kubiq_proto::canvas::{
+        CanvasDoc, CanvasEvent, CanvasId, CanvasRecord, CanvasState, Pack, RevisionInfo,
+    };
+    use kubiq_proto::conversation::ConvUpdate;
+
+    let record = |title: &str, state, status: &str, revisions: u64, waiting| CanvasRecord {
+        id: CanvasId::generate(),
+        title: title.into(),
+        state,
+        status: status.into(),
+        revisions: (1..=revisions)
+            .map(|number| RevisionInfo {
+                number,
+                at: 0,
+                note: String::new(),
+            })
+            .collect(),
+        current: revisions.min(2),
+        packs: Vec::new(),
+        waiting,
+        model: None,
+        saves: 1,
+    };
+    let reason = "The account has no credit left for this model.".to_string();
+    let records = [
+        record("How the bus works", CanvasState::Working, "", 0, 0),
+        record(
+            "Traffic of the last hour",
+            CanvasState::Working,
+            "I add a filter for each host",
+            3,
+            2,
+        ),
+        record(
+            "The three layers of a request, from the window to the harness and back again",
+            CanvasState::Idle,
+            "The page is complete",
+            4,
+            0,
+        ),
+        record(
+            "Release plan",
+            CanvasState::Failed { reason },
+            "I move the dates",
+            1,
+            1,
+        ),
+        record(
+            "An old draft",
+            CanvasState::Closed,
+            "The page is complete",
+            2,
+            0,
+        ),
+    ];
+    let update_of = |record: &CanvasRecord, seq, agent_id| Message::ConversationUpdate {
+        agent_id,
+        seq,
+        update: Box::new(ConvUpdate::Canvas(Box::new(record.clone()))),
+        raw: None,
+    };
+    let themes = [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")];
+
+    let (mut fx, id) = open_agent(1000., 900.);
+    for (n, record) in records.iter().enumerate() {
+        fx.send(update_of(record, n as u64 + 1, id));
+    }
+    fx.mode(RailMode::AGENTS);
+    update(&mut fx, |s, _, cx| s.reveal_agent(id, cx));
+    for (theme, name) in themes {
+        fx.theme(theme);
+        fx.shot(&format!("canvas-cards-{name}"));
+    }
+
+    let archive = out_dir().join("canvas-pack.bin");
+    let mut bytes = b"[]".to_vec();
+    bytes.extend_from_slice(&0u64.to_le_bytes());
+    bytes.extend_from_slice(b"KUBQBND1");
+    std::fs::write(&archive, bytes).unwrap();
+    let open = |w: f32, h: f32, record: &CanvasRecord| {
+        let (mut fx, id) = open_agent(w, h);
+        fx.send(update_of(record, 1, id));
+        fx.mode(RailMode::IDE);
+        let canvas = record.id.clone();
+        update(&mut fx, |s, _, cx| s.open_canvas(id, &canvas, cx));
+        (fx, id)
+    };
+    let doc = |fx: &mut Fx, agent_id, record: &CanvasRecord| {
+        fx.send(Message::CanvasEvent {
+            agent_id,
+            canvas_id: record.id.clone(),
+            event: Box::new(CanvasEvent::Doc(Box::new(CanvasDoc {
+                revision: 2,
+                files: [("index.html".into(), "<p>page</p>".into())].into(),
+                ..CanvasDoc::default()
+            }))),
+        });
+    };
+    let packed = |fx: &mut Fx| {
+        fx.send(Message::WebBundleReady {
+            app: Pack::Core.app().into(),
+            version: "1".into(),
+            path: archive.display().to_string(),
+        });
+    };
+    let both = |fx: &mut Fx, name: &str| {
+        for (theme, tone) in themes {
+            fx.theme(theme);
+            fx.shot(&format!("canvas-tab-{name}-{tone}"));
+        }
+    };
+
+    // No page yet, then the packs on their way, then a pack that failed.
+    let (mut fx, id) = open(1280., 800., &records[0]);
+    both(&mut fx, "writes");
+    let (mut fx, id2) = open(1280., 800., &records[1]);
+    doc(&mut fx, id2, &records[1]);
+    fx.send(Message::WebBundlePending {
+        app: Pack::Core.app().into(),
+        done: 2,
+        total: 5,
+        file: "npm/d3@7/dist/d3.min.js".into(),
+    });
+    both(&mut fx, "fetches");
+    fx.send(Message::WebBundleFailed {
+        app: Pack::Core.app().into(),
+        error: "The download failed. Check the network.".into(),
+    });
+    both(&mut fx, "no-pack");
+    let _ = id;
+
+    // The page is open: every button works, and the question before a close.
+    let (mut fx, id) = open(1280., 800., &records[1]);
+    doc(&mut fx, id, &records[1]);
+    packed(&mut fx);
+    let key = panel_key(id, &records[1].id);
+    let of = key.clone();
+    update(&mut fx, |s, _, cx| {
+        s.canvas_frame(&of, FromCanvas::Ready, cx)
+    });
+    both(&mut fx, "live");
+    let of = key.clone();
+    update(&mut fx, |s, window, cx| {
+        let message = "TypeError: rows is undefined (app.js:12)".into();
+        s.canvas_frame(&of, FromCanvas::Error { message, page: true }, cx);
+        s.canvas_frame(&of, FromCanvas::Hung, cx);
+        s.canvas_frame(&of, FromCanvas::CommentMode { on: true }, cx);
+        s.confirm_close_canvas(&of, true, cx);
+        let input = s.canvases.tabs[&of].prompt.as_ref().unwrap().input.clone();
+        input.update(cx, |input, cx| {
+            input.set_value("Show the errors in red", window, cx)
+        });
+    });
+    both(&mut fx, "trouble");
+
+    for (record, name) in [(&records[3], "failed"), (&records[4], "closed")] {
+        let (mut fx, id) = open(1280., 800., record);
+        doc(&mut fx, id, record);
+        packed(&mut fx);
+        both(&mut fx, name);
+    }
+
+    // A narrow tab hides a part of the toolbar behind More.
+    let (mut fx, id) = open(980., 700., &records[1]);
+    doc(&mut fx, id, &records[1]);
+    packed(&mut fx);
+    let of = panel_key(id, &records[1].id);
+    update(&mut fx, |s, _, cx| {
+        s.canvases.menu = Some((of, (540., 80.)));
+        s.open_menu(kubiq::state::MenuId::Canvas, cx);
+    });
+    both(&mut fx, "narrow");
+
+    let mut fx = open_sized(1280., 1000.);
+    update(&mut fx, |s, _, cx| {
+        s.toggle_settings(cx);
+        s.set_settings_nav(
+            kubiq::state::settings::SettingsSection(kubiq::ext::ids::EDITOR),
+            cx,
+        );
+    });
+    for (theme, name) in themes {
+        fx.theme(theme);
+        fx.shot(&format!("canvas-settings-{name}"));
+    }
+}

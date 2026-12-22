@@ -452,6 +452,10 @@ pub enum MenuId {
     /// for it — remote connect, web export, window capture and settings. Where it opened is
     /// `WorkbenchState::overflow_menu`.
     Overflow,
+    /// The Copy or the Save menu of an agent's figure. What it is for is `Figures::menu`.
+    Figure,
+    /// The More panel of a canvas tab's toolbar. Where it opened is `Canvases::menu`.
+    Canvas,
     /// The titlebar's remote-host chevron, beside the connect button: the host manager and whatever
     /// a second edition adds. Where it opened is `WorkbenchState::remote_menu`.
     Remote,
@@ -767,6 +771,10 @@ pub enum FileDialog {
     /// one-shot action, never a continuous mirror. Raised from the plan modal, over it, on
     /// `SaveAs`'s own terms: `rel_path` is resolved and refused the way a save-as's is.
     ExportPlan { task_id: TaskId },
+    /// Where in the project an agent's figure goes. Which figure is `Figures::saving`.
+    SaveFigure {
+        export: crate::state::figures::Export,
+    },
 }
 
 /// The brand mark's spin, on whichever empty page is drawing the mark.

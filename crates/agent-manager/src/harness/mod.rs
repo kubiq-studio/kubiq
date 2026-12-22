@@ -772,6 +772,12 @@ pub trait Harness {
     fn unattended_mode(&self) -> Option<&'static str> {
         None
     }
+    /// Whether a run of this harness can lose every built-in tool and keep its MCP servers
+    /// ([`RunSpec::mcp_only`]). Answer `true` only where the harness itself removes the tools. A
+    /// sandbox mode that still gives a shell is not enough. Default `false`.
+    fn mcp_only(&self) -> bool {
+        false
+    }
     /// Whether this harness would understand `mode` as a permission mode — the question
     /// [`crate::resolve::resolve`] asks before letting a profile's (or a caller's) mode reach
     /// `spec.policy`, so a stale spelling is dropped with a warning instead of failing inside

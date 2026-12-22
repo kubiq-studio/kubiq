@@ -236,6 +236,11 @@ ux-shots *ARGS:
 diagram SOURCE:
     uv run _tools/excalidraw.py to-image -i {{SOURCE}} -o {{without_extension(SOURCE)}}.png --scale 2
 
+# Draw the Mermaid corpus (`crates/kubiq/tests/assets/mermaid/`) in light and dark, for a person to
+# review: PNG and SVG files and `index.html` in target/mermaid-sheet/ (or $KUBIQ_MERMAID_SHEET)
+mermaid-sheet:
+    cargo test -p kubiq --test diagrams mermaid_sheet -- --ignored --nocapture
+
 # ── icons ──────────────────────────────────────────────────────────
 
 # The icon set's mechanical rules — registry, spec, ink. I01-I11
@@ -283,6 +288,18 @@ web-assets-drawio *ARGS:
 # Re-fetch every file in the drawio manifest and report CDN drift
 web-assets-verify-drawio:
     uv run _tools/webassets.py verify --out crates/kubiq-host/src/web_assets/manifest_drawio.rs
+
+# Rewrite the manifest of the canvas packs from the npm tarballs
+web-assets-canvas *ARGS:
+    uv run _tools/webassets.py snapshot --tenant canvas {{ARGS}}
+
+# Re-fetch every file of the canvas packs from the CDN and report drift
+web-assets-verify-canvas:
+    uv run _tools/webassets.py verify --out crates/kubiq-host/src/web_assets/manifest_canvas.rs
+
+# Attack a canvas stage in Chromium and fail on a leak. Without --chromium it prints an address to open
+canvas-walls *ARGS="--chromium":
+    node _tools/canvas-walls.mjs {{ARGS}}
 
 # ── help ───────────────────────────────────────────────────────────
 

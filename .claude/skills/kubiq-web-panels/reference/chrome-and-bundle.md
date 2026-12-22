@@ -67,6 +67,10 @@ on `script-src` for the webapp's inline bootstrap and mxGraph's runtime-built sh
 functions, `data:`/`blob:` where an embedded image, font or export travels, and
 `frame-ancestors 'self'` because the chrome frames it. It still names no remote origin.
 
+The canvas has two policies. `canvas_csp` is for its chrome: `frame-src` names the one address of the stage, and Trusted
+Types refuse each text as markup. `stage_csp` reads `stage-policy.txt`, which `_tools/canvas-walls.mjs` reads too. Only the
+pack route answers with `Access-Control-Allow-Origin: *`, because a sandboxed frame has the origin `null`.
+
 No remote origin ever appears in a policy. If the page fails to find a font or a chunk, the
 failure must be loud — a CSP that permits the CDN turns a missing mirror file into a silent
 network fetch, which is the supply-chain hole the whole mirror exists to close.
@@ -106,13 +110,13 @@ that last landed.
 
 ## The manifest generator
 
-`_tools/webassets.py`, run through four recipes: `just web-assets` / `web-assets-drawio`
-(snapshot, one per tenant) and `just web-assets-verify` / `web-assets-verify-drawio` (re-fetch
-everything in that tenant's committed manifest and report drift). `--tenant {excalidraw,drawio}`
+`_tools/webassets.py`, run through six recipes: `just web-assets` / `web-assets-drawio` / `web-assets-canvas`
+(snapshot, one per tenant) and `just web-assets-verify` / `web-assets-verify-drawio` / `web-assets-verify-canvas` (re-fetch
+everything in that tenant's committed manifest and report drift). `--tenant {excalidraw,drawio,canvas}`
 picks which `snapshot` walks; `verify` reads whatever manifest `--out` names and needs no tenant
 of its own.
 
-**Two generating rules, one per tenant shape.** `excalidraw`'s walks jsDelivr's package-file API
+**Three generating rules, one per tenant shape.** `excalidraw`'s walks jsDelivr's package-file API
 for the npm package's `dist/prod`, checking jsDelivr's own published per-file digest; walks the
 `+esm` dependency closure by scanning the bytes for bare specifiers and hashing those itself,
 because jsDelivr says not to SRI-pin `+esm` output; builds an import map of one `/npm/` prefix rule
@@ -129,13 +133,18 @@ committed manifest is 265 files, 35.5 MiB, `VERSION = "32.8.8-ba66b10dbd34"`. It
 `"{}"`: draw.io loads through classic `<script>` tags, so there is nothing to route through one.
 The `Entry` type itself is shared with Excalidraw's manifest rather than redeclared.
 
+`canvas`'s takes named files out of npm tarballs, checks each tarball against the integrity value of the
+registry, and writes the four packs to `manifest_canvas.rs`. jsDelivr serves a tarball file unchanged, so no `+esm` file and no
+file that jsDelivr minified is on the list. Each pack holds the licence text of each library, and an import map with
+short names. `Bundle::own` holds the small modules that Kubiq wrote.
+
 **One deliberate exception to "the cache path mirrors the URL path exactly."** Excalidraw's entries
 keep the jsDelivr path (`npm/@excalidraw/…`) because one import-map prefix rule has to resolve
 against it. draw.io has no import map — it is a whole site whose every reference is relative to the
 directory its own `index.html` sits in — so its mirror root **is** the webapp root: `Entry::path` is
 relative to `src/main/webapp/`, and the chrome frames `vendor/index.html` naming no version at all.
 
-Reach for the tenant's own generating rule — `snapshot_excalidraw` or `snapshot_drawio` — rather
-than editing either's literals for a new tenant; add a third beside them, and its own
-`manifest_<tenant>.rs`, for a shape neither fits. Both write a header saying which tool wrote the
+Reach for the tenant's own generating rule rather
+than editing another's literals for a new tenant. Add one beside them, and its own
+`manifest_<tenant>.rs`, for a shape that none of them fits. Each one writes a header saying which tool wrote the
 file and how to regenerate it.

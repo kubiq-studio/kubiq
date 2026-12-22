@@ -33,7 +33,9 @@ use crate::state::chat::{
     free_chat_slot,
 };
 use crate::state::conversation::{Conversation, Run, TranscriptScroll};
-use crate::state::diagrams::{self, DiagramAnswer, DiagramImage, DiagramPalette};
+use crate::state::diagrams::{
+    self, DiagramAnswer, DiagramColours, DiagramImage, DiagramPalette, Keyed,
+};
 use crate::state::dock::Visibility;
 use crate::state::editor::{Subject, ViewLayout, ViewerKind, from_tab_key, tab_key};
 use crate::state::file_picker::{
@@ -52,6 +54,7 @@ use crate::state::nav::{
 };
 use crate::state::navigator::NavigatorState;
 use crate::state::notifications::{BLINK, FLASH, MutePick, NotificationsState};
+use crate::state::pictures::{BYTES_MAX, COUNT_MAX, Pictures, raster_bytes};
 use crate::state::settings::{
     self as ui_settings, AiProviderForm, AiTest, AppForm, AssistInfo, CertPrompt, CliShortcut,
     ConnectApp, ConnectState, ConnectStep, LoginState, LoginStep, MAX_LOGIN_LINKS, MarkdownOpen,
@@ -77,7 +80,7 @@ use crate::state::{
     RailMode, Region, SearchState, TeamsCreateMenu, TeamsCreateStage, Toggle, UrlTarget,
     WindowRegistry, WorkbenchState, kb_parent_path, prefs,
 };
-use crate::theme::{self, Mode, ThemeId};
+use crate::theme::{self, ThemeId};
 use crate::ui;
 use crate::ui::dock::{self as dock, WorkbenchPanel};
 use gpui::{
@@ -1039,12 +1042,18 @@ pub struct AppState {
     /// Every diagram this window has drawn, by content key — the cache's memory tier. **Behind a
     /// cell because a viewer meets it mid-frame**: the element tree is built from `&AppState`, and
     /// a diagram is found to be missing exactly there.
-    diagrams: RefCell<HashMap<String, DiagramEntry>>,
-    /// The diagrams a frame turned out to need: the source and the palette. A render cannot be
+    diagrams: RefCell<Pictures<DiagramEntry>>,
+    /// The diagrams a frame turned out to need: the source and the colours. A render cannot be
     /// started from inside one — `AppState` is mid-update, and the work belongs on another thread
     /// anyway — so they queue here and are handed to the background executor once the frame is
     /// built.
-    diagram_asks: RefCell<Vec<(String, DiagramPalette)>>,
+    diagram_asks: RefCell<Vec<(String, DiagramColours)>>,
+    /// The colours that the diagrams are drawn in, and the ones that have to stand still first.
+    diagram_colours: diagrams::Colours,
+    /// What this window holds of the figures agents draw. The records are the conversations'.
+    pub figures: crate::state::figures::Figures,
+    /// The canvases that are open in this window. The records are the conversations'.
+    pub canvases: crate::state::canvas::Canvases,
     /// The same, for a picture a web panel exported rather than one this window can draw: the
     /// document and the palette it was asked for. The ask only ever reads the disk tier; it is the
     /// fallback for a `.drawio` file the native converter cannot read.
@@ -1615,6 +1624,7 @@ mod ask;
 mod board;
 mod boot;
 pub mod browser;
+pub mod canvas;
 mod capture;
 mod catalog;
 mod chat;
@@ -1624,6 +1634,7 @@ mod code_nav;
 mod editor;
 mod explorer;
 mod feedback;
+pub mod figures;
 mod updates;
 pub use catalog::CatalogInputs;
 pub use clipboard::copy_image;
