@@ -19,6 +19,7 @@ with its footer.
 | Header | The three-dots menu at the left and, at the right, a chip naming what the agent is doing |
 | Transcript | Messages, thinking and tool calls; follows the end while you are there, and a **Go to last message** button appears when you scroll away |
 | Tool call | A card with a verb, its target and a status; click to see its output or diff |
+| Figure | A diagram or a chart the agent drew; click it to open it large |
 | **N earlier calls** | Three or more tool calls of one kind fold into this row; click to open them |
 | **THINKING** box | A run of reasoning in one box, open while the agent is still thinking |
 | Permission prompt | On the tool call it concerns, with one button per answer the harness offers |
@@ -42,6 +43,22 @@ with its footer.
 - Click the subagent chip to read a subagent's own transcript; its first row returns to the main agent. The todo
   chip lists the plan.
 - Answer a structured question the agent raises in its dialog; typing in the composer instead closes it.
+
+## Figures
+
+An agent can draw a diagram or a chart into its conversation. A Mermaid block in a reply draws as a picture too.
+
+- Click a figure to open it large, where you can pan and zoom. The arrows go through its revisions, and the play
+  button goes through its steps if it has any.
+- Click a part that names a file or a folder to go there.
+- Point at the card to copy the figure or save it to the project, as PNG, SVG or its source.
+- **Ask about this** puts the figure and the selected part into the composer, ready for your question.
+- **Retry** draws a failed figure again. **Ask the agent to correct it** writes the request for you to send.
+
+An agent in a terminal shows its figure in a tab instead. To stop agents from drawing, switch off **Agents can draw
+figures** under **Settings**, then **Editor**.
+
+## The three-dots menu
 
 The three-dots menu has three groups. Each item is dimmed, never removed, when it does not apply.
 
