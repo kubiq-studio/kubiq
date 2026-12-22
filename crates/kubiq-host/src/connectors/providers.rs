@@ -104,9 +104,12 @@ const AZURE_DEVOPS: Provider = Provider {
     cloud_api: "https://dev.azure.com",
     cloud_web: "https://app.vssps.visualstudio.com",
     api_base: "/_apis",
-    scopes: "vso.definition vso.code",
-    whoami: "/definition/definitions/me?api-version=7.0",
-    account_keys: &["displayName", "emailAddress"],
+    scopes: "vso.profile vso.code",
+    // Asked of an organization or a collection. It answers for a token of any scope, and it takes
+    // no `api-version`: the resource is a preview one, which refuses a plain `7.0`.
+    whoami: "/connectionData",
+    // The first key is `connectionData`'s. The others are the profile service's.
+    account_keys: &["providerDisplayName", "displayName", "emailAddress"],
     secret_prompt: "Personal access token",
     authorize: "/oauth2/authorize",
     token: "/oauth2/token",
@@ -132,7 +135,7 @@ const GOOGLE: Provider = Provider {
     cloud_api: "https://www.googleapis.com",
     cloud_web: "https://accounts.google.com",
     api_base: "",
-    scopes: "openid email definition",
+    scopes: "openid email profile",
     whoami: "/oauth2/v3/userinfo",
     account_keys: &["email"],
     secret_prompt: "Access token",
@@ -288,8 +291,12 @@ pub fn instance_origin(
 /// The provider's own display name for the identity, out of a whoami body.
 ///
 /// `None` means the body is not this product's: every row names at least one key, so a body that
-/// has none of them answered something else.
+/// has none of them answered something else. Azure DevOps nests the identity one level down.
 pub fn account_name(provider: ProviderId, body: &Value) -> Option<String> {
+    let body = match provider {
+        ProviderId::AzureDevops => body.get("authenticatedUser").unwrap_or(body),
+        _ => body,
+    };
     of(provider)
         .account_keys
         .iter()

@@ -225,6 +225,11 @@ fn pin(job: &Job, origin: &str) -> Option<String> {
 
 /// A pasted personal access token: ask, check it against the instance, write it down.
 fn token(job: &Job) -> Result<(), Failure> {
+    // Azure DevOps has no address that serves every organization: the token is checked, and later
+    // used, under the one the instance names. Refused before a token is asked for.
+    if job.provider == ProviderId::AzureDevops && job.instance.is_none() {
+        return Err(ConnectError::BadInstance.into());
+    }
     let prompt = providers::of(job.provider).secret_prompt.to_string();
     let Some(Answer::Secret(secret)) = ask(job, ConnectStage::NeedSecret { prompt }, deadline())
     else {
@@ -519,11 +524,21 @@ fn probed(job: &Job, id: ConnectionId) -> Result<(), Failure> {
 ///
 /// A body with none of the provider's account keys is [`ConnectError::BadInstance`]: it answered,
 /// but it is not this product — a Gitea URL typed into a GitLab connection fails here.
+///
+/// Azure DevOps is two cases. With an instance the token is a personal access token, sent as basic
+/// auth. With none it is a browser flow's bearer token, and the profile service answers.
 fn whoami(job: &Job, token: &str) -> Result<String, Failure> {
+    let devops = job.provider == ProviderId::AzureDevops;
+    if devops && job.instance.is_none() {
+        return devops_profile(job, token);
+    }
     let row = providers::of(job.provider);
     let url = providers::api_url(job.provider, job.instance.as_deref(), row.whoami)?;
     let origin = providers::instance_origin(job.provider, job.instance.as_deref())?;
-    let body = with_trust(job, &origin, |pin| http::get_json(pin, &url, Some(token)))?;
+    let body = with_trust(job, &origin, |pin| match devops {
+        true => http::get_json_basic(pin, &url, token),
+        false => http::get_json(pin, &url, Some(token)),
+    })?;
     providers::account_name(job.provider, &body).ok_or(ConnectError::BadInstance.into())
 }
 
