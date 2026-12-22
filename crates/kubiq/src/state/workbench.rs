@@ -79,6 +79,8 @@ impl RailMode {
     pub const DB: RailMode = RailMode(ids::RAIL_DB);
     /// The object stores and file servers: opt-in, after DB in the PROJECT group.
     pub const STORAGE: RailMode = RailMode(ids::RAIL_STORAGE);
+    /// The HTTP requests: opt-in, after Storage in the PROJECT group.
+    pub const API: RailMode = RailMode(ids::RAIL_API);
     pub const TASKS: RailMode = RailMode(ids::RAIL_TASKS);
     /// The kitchen sink: the application's own test bench. The one mode with no project behind it
     /// at all — see [`super::sink`].
@@ -422,6 +424,8 @@ pub enum MenuId {
     Db,
     /// The Storage explorer's right-click menu. Which row is on `StoreState::menu`.
     Store,
+    /// A menu of the API section or of a request tab. Which one is on `ApiState::menu`.
+    Api,
     /// An outline row's right-click menu. Which definition is on `AppState::outline_menu`.
     OutlineRow,
     /// A SQL tab's connection or database picker. Which tab and which picker is on its

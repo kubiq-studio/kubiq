@@ -820,6 +820,17 @@ impl AppState {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
         }
+        let requests: Vec<String> = self
+            .projects
+            .get(&project)
+            .map(|open| open.api.tabs.iter().map(|tab| tab.key.clone()).collect())
+            .unwrap_or_default();
+        for key in requests {
+            let kind = PanelKind::ApiRequest(key);
+            if !self.panels.contains_key(&kind) {
+                self.pending_panels.push(PanelEdit::Open(kind));
+            }
+        }
     }
 
     /// Make the dock's named-board tabs the enabled boards of one project (`T-360`), the same
@@ -1436,6 +1447,10 @@ impl AppState {
                         self.open_project(cx)
                             .is_some_and(|open| open.store.holds_tab(key))
                     }),
+                    None if kind.api_key().is_some() => kind.api_key().is_some_and(|key| {
+                        self.open_project(cx)
+                            .is_some_and(|open| open.api.tab(key).is_some())
+                    }),
                     None if kind.browser_key().is_some() => browser_open,
                     // A query store file is open while its SQL tab is.
                     None if kind.item_key().is_some_and(|item| item.is_store_query()) => kind
@@ -1473,7 +1488,13 @@ impl AppState {
             let terminal_focus = kind
                 .pane()
                 .and_then(|pane_id| self.terminals.get(&pane_id))
-                .map(|terminal| terminal.view.read(cx).focus_handle().clone());
+                .map(|terminal| terminal.view.read(cx).focus_handle().clone())
+                // A request tab's own handle is below its key context, so its shortcuts work when
+                // the panel comes forward.
+                .or_else(|| {
+                    let tab = self.api(cx)?.tab(kind.api_key()?)?;
+                    Some(tab.widgets.as_ref()?.focus.clone())
+                });
             changed |= panel.update(cx, |panel, _| {
                 panel.set_terminal_focus(terminal_focus);
                 let visible = panel.set_visible(drawn);

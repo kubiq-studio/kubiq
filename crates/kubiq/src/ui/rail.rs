@@ -310,6 +310,31 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             lens: Some(lens::storage()),
         },
     );
+    // Directly after Storage, and opt-in under the same rule.
+    register(
+        reg,
+        RailModeSpec {
+            id: ids::RAIL_API,
+            group: ids::RAIL_PROJECT,
+            label: "API",
+            note: "Send the project's HTTP requests and read the responses.",
+            slug: "api",
+            icon: || Icon::new(KubiqIcon::ModeApi),
+            ui_id: uid::RAIL_MODE_API,
+            availability: Availability::OptIn,
+            has_pane_region: true,
+            needs_project: true,
+            opens_left: true,
+            opens_right: false,
+            centre: Some(crate::ui::api::centre),
+            default_layout: Some(crate::ui::dock::default_db_layout),
+            destination: Some(|_app, _project, _cx| Some(View::Api)),
+            furniture: Some(AppState::queue_db_furniture),
+            side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
+            on_enter: Some(AppState::ask_api_on_arrival),
+            lens: Some(lens::api()),
+        },
+    );
     register(
         reg,
         RailModeSpec {
@@ -820,6 +845,16 @@ mod lens {
                 )
             },
             roots: &[RootKind::Files, RootKind::Storage],
+            home_for: &[],
+            leaves: crate::ext::rail::every_leaf,
+        }
+    }
+
+    /// The API sources: their explorer section and the request tabs, beside the project files.
+    pub fn api() -> LensSpec {
+        LensSpec {
+            admits: |kind| matches!(kind, PanelKind::Explorer | PanelKind::ApiRequest(_)),
+            roots: &[RootKind::Files, RootKind::Apis],
             home_for: &[],
             leaves: crate::ext::rail::every_leaf,
         }

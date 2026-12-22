@@ -5,7 +5,9 @@ each. This file covers the ones this skill owns. `agent.rs` and `conversation.rs
 **kubiq-agents**; `remote.rs` to the hub/communication skill; `files/`, `search/`, `index/`, `nav/`,
 `connectors/`, `git/`, `repos/` and `assist/` to their own. `db/` (behind the `db` feature) is the
 database service: `mod.rs` `Db`, `store.rs`, `secrets.rs`, `session.rs`, `jobs.rs` — see
-`_docs/features/workbench-db.md`.
+`_docs/features/workbench-db.md`. `api/` (behind the `api` feature) is the HTTP request service:
+`mod.rs` `Api`, `store.rs`, `values.rs`, `secrets.rs`, `collection.rs`, `scope.rs`, `send.rs`,
+`history.rs` — see `_docs/features/workbench-api.md`.
 
 ## `coordinator.rs` — the run loop (~3600 lines, the centre)
 

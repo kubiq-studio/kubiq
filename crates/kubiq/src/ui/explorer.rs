@@ -37,8 +37,8 @@ use crate::ui::store::listing::DraggedObjects;
 ///
 /// Each section follows its setting (`UiSettings::explorer_sections`). On `Auto`, the databases'
 /// and the queries' sections show only while the project draws the DB mode, which is opt-in, and
-/// the storage section only while it draws the Storage mode. `Show` drops that condition and
-/// `Hide` removes the section.
+/// the storage and API sections only while it draws the Storage and the API mode. `Show` drops
+/// that condition and `Hide` removes the section.
 ///
 /// The KB lens draws the project files only when the project holds a KB folder, because the leaf
 /// filter leaves nothing else under the project row.
@@ -50,6 +50,7 @@ pub fn roots(app: &AppState, cx: &App) -> Vec<RootKind> {
         let mode_on = match root {
             RootKind::Data | RootKind::Queries => app.mode_enabled(RailMode::DB, cx),
             RootKind::Storage => app.mode_enabled(RailMode::STORAGE, cx),
+            RootKind::Apis => app.mode_enabled(RailMode::API, cx),
             RootKind::Files | RootKind::Kb => true,
         };
         app.workbench
@@ -125,6 +126,7 @@ pub fn title(app: &AppState, cx: &App) -> &'static str {
         [RootKind::Kb] => "Documents",
         [RootKind::Data] => "Databases",
         [RootKind::Storage] => "Storage",
+        [RootKind::Apis] => "APIs",
         _ => "Explorer",
     }
 }
@@ -274,6 +276,7 @@ fn section(
         RootKind::Data => crate::ui::db::explorer::render(app, cx),
         RootKind::Queries => crate::ui::db::queries::render(app, cx),
         RootKind::Storage => crate::ui::store::explorer::render(app, cx),
+        RootKind::Apis => crate::ui::api::explorer::render(app, window, cx),
     }
 }
 
@@ -338,6 +341,7 @@ fn quick_list(
             RootKind::Kb => Icon::new(KubiqIcon::ModeKb),
             RootKind::Data => Icon::new(IconName::LayoutDashboard),
             RootKind::Storage => Icon::new(KubiqIcon::ModeStorage),
+            RootKind::Apis => Icon::new(KubiqIcon::ModeApi),
         };
         let name = div()
             .flex_1()

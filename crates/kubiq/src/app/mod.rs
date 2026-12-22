@@ -365,6 +365,9 @@ pub struct OpenProject {
     /// The project's object stores: the drivers, the saved connections, the Storage explorer's
     /// tree, the listing tabs and the transfers. See [`crate::state::store`].
     pub store: crate::state::store::StoreState,
+    /// The project's API sources: their trees, the request tabs and the sends that run. See
+    /// [`crate::state::api`].
+    pub api: crate::state::api::ApiState,
     /// The project's internal-browser tabs and the pages they have visited.
     pub browser: crate::state::browser::BrowserState,
     /// The host's work for this project, as this window last heard it. Empty rather than absent
@@ -555,6 +558,7 @@ impl OpenProject {
             search: SearchState::default(),
             db: crate::state::db::DbState::default(),
             store: crate::state::store::StoreState::default(),
+            api: crate::state::api::ApiState::default(),
             browser: crate::state::browser::BrowserState::default(),
             work: WorkProjection::empty(),
             agents: AgentsView::default(),
@@ -1620,6 +1624,7 @@ pub struct AppState {
 mod about;
 mod agent_setup;
 mod agents;
+mod api;
 mod ask;
 mod board;
 mod boot;
@@ -1963,6 +1968,7 @@ pub fn install_key_bindings(cx: &mut App) {
     cx.bind_keys(crate::ui::ask::key_bindings());
     cx.bind_keys(crate::ui::db::keys::key_bindings());
     cx.bind_keys(crate::ui::db::explorer::key_bindings());
+    cx.bind_keys(crate::ui::api::key_bindings());
     cx.bind_keys(crate::ui::kb::password::key_bindings());
     cx.bind_keys(crate::ui::mdview::outline::key_bindings());
     cx.bind_keys(crate::ui::mdview::search::key_bindings());

@@ -39,16 +39,19 @@ pub enum RootKind {
     Queries,
     /// The object stores and file servers.
     Storage,
+    /// The API sources: request collections and their environments.
+    Apis,
 }
 
 impl RootKind {
     /// Every kind, in the order the explorer draws its sections.
-    pub const ALL: [RootKind; 5] = [
+    pub const ALL: [RootKind; 6] = [
         RootKind::Files,
         RootKind::Kb,
         RootKind::Data,
         RootKind::Queries,
         RootKind::Storage,
+        RootKind::Apis,
     ];
 
     /// The section's heading.
@@ -59,6 +62,7 @@ impl RootKind {
             RootKind::Data => "Databases",
             RootKind::Queries => "Queries",
             RootKind::Storage => "Storage",
+            RootKind::Apis => "APIs",
         }
     }
 }

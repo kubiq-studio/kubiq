@@ -96,8 +96,12 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .on_action(cx.listener(AppState::reject_permission))
         // ⌘⇧⏎ puts the chat panel holding the keyboard in focus mode, or takes it out.
         .on_action(cx.listener(AppState::toggle_chat_focus_key))
-        // ⌘⏎ is the search itself, whether the navigator is up or not.
+        // ⌘⏎ is the search itself, whether the navigator is up or not. With a request tab in front
+        // and the keyboard outside the search field, it is that tab's Send.
         .on_action(cx.listener(|this, _: &SubmitSearch, window, cx| {
+            if this.send_active_api(window, cx) {
+                return;
+            }
             this.close_navigator(cx);
             this.submit_header_search(window, cx);
         }))
@@ -222,6 +226,8 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .is_some_and(|db| db.create.is_some())
                 .then(|| crate::ui::db::object::create_prompt(app, window, cx)),
         )
+        // A question of the API mode, in `Layer`'s order after the new database's name.
+        .children(crate::ui::api::dialogs::render(app, window, cx))
         // The password a protected wiki asks for, in `Layer`'s order after the database's.
         .children(
             app.kb(cx)

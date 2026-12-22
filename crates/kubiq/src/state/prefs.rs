@@ -514,6 +514,9 @@ pub struct ViewPrefs {
     /// field added after the first release, so no schema bump.
     #[serde(default)]
     pub db_sql_drafts: Vec<DbSqlDraft>,
+    /// The environment the project's API requests use, by name. `None` is no environment.
+    #[serde(default)]
+    pub api_environment: Option<String>,
     /// Every key in the blob this build does not know, kept as it was found and written back out.
     ///
     /// Serde drops what a struct does not name, so without this a blob carrying more than this
@@ -559,6 +562,7 @@ impl Default for ViewPrefs {
             board_mission: None,
             teams_hide_done: false,
             db_sql_drafts: Vec::new(),
+            api_environment: None,
             rest: Default::default(),
         }
     }

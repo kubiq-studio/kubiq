@@ -5,7 +5,7 @@ kind: help
 status: draft
 summary: The living table of every interface area, the help page that covers it, its context key and its state.
 read_when: you are choosing which help page to write next, or recording that one is written
-updated: 2026-12-15
+updated: 2026-12-22
 verified: 2026-12-15
 code_anchors: [help/manifest.toml, _tools/helpbundle.py, crates/kubiq/src/state/ui_id.rs]
 depends_on: [wip-help]
@@ -161,6 +161,7 @@ This table is also the screenshot-rot index: when an interface area changes, its
 | rail.mode.explorer | §4.1 (rail) | workbench/modes | rail.explorer | done | — |
 | rail.mode.ide | §4.1 (rail; not in §4) | workbench/modes | rail.ide | done | — |
 | rail.mode.db | §4.1 (rail; not in §4) | db/overview | rail.db | done | guides/query-a-database |
+| rail.mode.api | §4.1 (rail; not in §4) | api/overview | rail.api | done | — |
 | rail.mode.git | §4.1 (rail) | git/overview | rail.git | done | — |
 | rail.mode.kb | §4.1 (rail) | kb/overview | rail.kb | done | — |
 | rail.mode.agents | §4.1 (rail) | agents/starting | rail.agents | done | — |
@@ -171,7 +172,7 @@ This table is also the screenshot-rot index: when an interface area changes, its
 
 The kitchen sink (Sink mode, its pages and style blocks) is out of scope: it is not user-visible, so it has no help page and no rows here. Teams has no inspector: `teams/inspector` covers selecting a card and the tasks drawer, so the earlier `graph.*` rows (the orchestration screen Teams replaced) are gone and the two inspector rows are named for what the user sees. A page's rows read `done` when the page's frontmatter carries no `status: planned` or `draft` and the page names the area; The capabilities dialog is a section of `agents/conversation`, and the clone dialog has its own how-to. The `index` screenshot (`help/img/start/index-1.png`) is the one full-window capture outside a guide.
 
-**Count: 0 missing / 0 planned / 0 stub / 142 done** (142 rows).
+**Count: 0 missing / 0 planned / 0 stub / 143 done** (143 rows).
 
 ## Related docs
 

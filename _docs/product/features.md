@@ -8,7 +8,7 @@ read_when: you want the list of what Kubiq does, or you are checking whether a c
 updated: 2026-11-14
 verified: 2026-10-09
 review_cycle: quarterly
-depends_on: [prod-overview, feat-workbench, feat-chat, feat-panes, feat-sessions, feat-workbench-agents, feat-workbench-ide, feat-workbench-git, feat-workbench-db, feat-workbench-tasks, feat-workbench-teams, feat-drone, feat-connectors, feat-notifications, feat-logs, feat-stats]
+depends_on: [prod-overview, feat-workbench, feat-chat, feat-panes, feat-sessions, feat-workbench-agents, feat-workbench-ide, feat-workbench-git, feat-workbench-db, feat-workbench-api, feat-workbench-tasks, feat-workbench-teams, feat-drone, feat-connectors, feat-notifications, feat-logs, feat-stats]
 ---
 
 # Kubiq features
@@ -132,6 +132,17 @@ Owned by [DB mode](../features/workbench-db.md).
 - **Read-only guard.** A read-only connection cannot write, enforced by the host.
 - **DBML export.** Export a schema as DBML.
 - **Agent SQL.** Agents query through a SQL tool server and the result opens in a tab.
+
+## API requests
+
+Owned by [API mode](../features/workbench-api.md).
+
+- **Request files.** Keep HTTP requests in the project as OpenCollection files, and edit each as a form or as YAML.
+- **Environments.** Choose one environment name for the project; variables resolve from it.
+- **Sealed secrets.** A secret stays on this machine, and Kubiq asks before it goes to a new address.
+- **Protected environments.** Kubiq asks before a request that can change data.
+- **Responses and history.** Read a response as a tree, as text or as an image, and open the last sends with secrets hidden.
+- **curl.** Paste a curl command as a request, or copy a request as curl.
 
 ## Tasks and planning
 

@@ -832,6 +832,56 @@ fn tape_value(message: &Message) -> Option<serde_json::Value> {
             }
             _ => {}
         },
+        // An API file can hold a credential a person typed in place, and a response is what a login
+        // answered: neither is taped. `sent`, the URLs and the history are masked by the host.
+        Message::Api { request, .. } => {
+            use crate::api::ApiRequest;
+            let (at, text) = match request.as_ref() {
+                ApiRequest::Save { text, .. } => ("/request/Save/text", Some(text)),
+                ApiRequest::Create { text, .. } => ("/request/Create/text", text.as_ref()),
+                ApiRequest::Send { spec, .. } => ("/request/Send/spec/text", spec.text.as_ref()),
+                ApiRequest::Variables(spec) => ("/request/Variables/text", spec.text.as_ref()),
+                ApiRequest::Curl(spec) => ("/request/Curl/text", spec.text.as_ref()),
+                _ => ("", None),
+            };
+            if let Some(text) = text {
+                bodies.push((at.into(), text.len()));
+            }
+        }
+        Message::ApiEvent { event, .. } => {
+            use crate::api::{ApiEvent, SaveRefusal};
+            match event.as_ref() {
+                ApiEvent::Opened {
+                    result: Ok(file), ..
+                } => bodies.push(("/event/Opened/result/Ok/text".into(), file.text.len())),
+                ApiEvent::Saved {
+                    result: Err(SaveRefusal::Changed(file)),
+                    ..
+                } => bodies.push((
+                    "/event/Saved/result/Err/Changed/text".into(),
+                    file.text.len(),
+                )),
+                ApiEvent::Done {
+                    result: Ok(exchange),
+                    ..
+                } => {
+                    let response = "/event/Done/result/Ok/response";
+                    let answer = &exchange.response;
+                    bodies.push((format!("{response}/body"), answer.body.len()));
+                    let headers = answer.headers.iter().map(|h| h.value.len()).sum();
+                    bodies.push((format!("{response}/headers"), headers));
+                    let redirects = answer.redirects.iter().map(String::len).sum();
+                    bodies.push((format!("{response}/redirects"), redirects));
+                }
+                ApiEvent::Variables { spec, .. } => {
+                    if let Some(text) = &spec.text {
+                        bodies.push(("/event/Variables/spec/text".into(), text.len()));
+                    }
+                }
+                ApiEvent::Curl(Ok(text)) => bodies.push(("/event/Curl/Ok".into(), text.len())),
+                _ => {}
+            }
+        }
         _ => {}
     }
     for (pointer, len) in bodies {
@@ -1134,6 +1184,100 @@ mod tests {
 
     /// A database password in a plain field never reaches the tape: a login or role password in
     /// an advanced-mode batch, and a connection definition's password and secret parameters.
+    #[test]
+    fn the_tape_holds_no_api_text_and_no_response() {
+        use crate::api::*;
+        use crate::ids::{ApiSendId, ApiSourceId, ProjectId};
+        use crate::messages::Secret;
+
+        let project_id = ProjectId::generate();
+        let file = ApiFile {
+            source: ApiSourceId::generate(),
+            path: "auth/login.yml".into(),
+        };
+        let spec = SendSpec {
+            file: file.clone(),
+            text: Some("token: hunter2-text".into()),
+            example: None,
+            environment: Some("dev".into()),
+        };
+        let opened = OpenedFile {
+            text: "token: hunter2-file".into(),
+            revision: "r1".into(),
+        };
+        let ask = |request| Message::Api {
+            project_id,
+            request: Box::new(request),
+        };
+        let say = |event| Message::ApiEvent {
+            project_id,
+            event: Box::new(event),
+        };
+        let messages = [
+            ask(ApiRequest::Save {
+                file: file.clone(),
+                text: "hunter2-save".into(),
+                base: "r0".into(),
+            }),
+            ask(ApiRequest::Create {
+                source: file.source,
+                folder: String::new(),
+                item: NewItem::Request,
+                name: "Login".into(),
+                text: Some("hunter2-create".into()),
+            }),
+            ask(ApiRequest::Send {
+                id: ApiSendId::generate(),
+                spec: spec.clone(),
+                confirmed: false,
+            }),
+            ask(ApiRequest::Variables(spec.clone())),
+            ask(ApiRequest::Curl(spec.clone())),
+            ask(ApiRequest::SetSecret {
+                source: file.source,
+                environment: "dev".into(),
+                name: "password".into(),
+                value: Some(Secret::new("hunter2-secret")),
+            }),
+            say(ApiEvent::Opened {
+                file: file.clone(),
+                result: Ok(opened.clone()),
+            }),
+            say(ApiEvent::Saved {
+                file: file.clone(),
+                result: Err(SaveRefusal::Changed(opened)),
+            }),
+            say(ApiEvent::Variables {
+                spec: Box::new(spec),
+                result: Ok(Vec::new()),
+            }),
+            say(ApiEvent::Curl(Ok("curl -H hunter2-curl".into()))),
+            say(ApiEvent::Done {
+                id: ApiSendId::generate(),
+                result: Ok(Box::new(Exchange {
+                    sent: SentView::default(),
+                    response: ResponseView {
+                        headers: vec![Pair::new("Set-Cookie", "hunter2-cookie")],
+                        body: b"hunter2-body".to_vec(),
+                        redirects: vec!["https://a.test/?token=hunter2-redirect".into()],
+                        ..Default::default()
+                    },
+                })),
+            }),
+        ];
+        // `hunter2-body` as the byte list a JSON encoder would write.
+        let bytes = "104,117,110,116,101,114,50";
+        for message in &messages {
+            let taped = tape_value(message).unwrap().to_string();
+            assert!(!taped.contains("hunter2"), "{taped}");
+            assert!(!taped.contains(bytes), "{taped}");
+            assert!(
+                taped.contains("not taped") || taped.contains("***"),
+                "{taped}"
+            );
+        }
+    }
+
     #[test]
     fn the_tape_holds_no_database_password() {
         use crate::ids::{DbConnId, DbQueryId, ProjectId};

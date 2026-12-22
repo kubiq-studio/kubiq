@@ -77,7 +77,7 @@ pub const GITIGNORE: &str = "\
 # Kubiq keeps this project's own data here.
 #
 # Committed, and meant to be: everything not listed below — project.toml,
-# tasks/, kb.toml, db.toml, tests.toml, plans/, missions/, wiki/, wikis/, agent-definitions/, catalog/,
+# tasks/, kb.toml, db.toml, apis.toml, apis/, tests.toml, plans/, missions/, wiki/, wikis/, agent-definitions/, catalog/,
 # studio.toml and tasksrc.toml. The project's settings, tasks and configuration, shared with
 # whoever clones it. An edition's own sidecar file (studio.toml) and a sync
 # provider's binding (tasksrc.toml) pass the same test as everything else here —
@@ -120,6 +120,8 @@ pub const FOLLOWS: &[&str] = &[
     "studio.toml",
     DB_CONNECTIONS,
     KB_SOURCES,
+    API_SOURCES,
+    API_COLLECTIONS,
     TESTS_CONFIG,
     PLANS,
     MISSIONS,
@@ -131,6 +133,12 @@ pub const FOLLOWS: &[&str] = &[
 
 /// The knowledge base's source list.
 pub const KB_SOURCES: &str = "kb.toml";
+
+/// The API source list (`crate::api`). It names no secret and no machine value.
+pub const API_SOURCES: &str = "apis.toml";
+
+/// The internal API collections, one directory per source.
+pub const API_COLLECTIONS: &str = "apis";
 
 /// The test configuration (`crate::tests`).
 pub const TESTS_CONFIG: &str = "tests.toml";
@@ -602,6 +610,16 @@ impl ProjectData {
         self.dir.join(crate::tasksrc::store::TASKSRC_FILE)
     }
 
+    /// The API source list.
+    pub fn api_sources(&self) -> PathBuf {
+        self.dir.join(API_SOURCES)
+    }
+
+    /// One internal API collection: its request files, in a directory keyed on the source's id.
+    pub fn api_collection(&self, source: kubiq_proto::ids::ApiSourceId) -> PathBuf {
+        self.dir.join(API_COLLECTIONS).join(source.to_string())
+    }
+
     /// The test configuration: the project's suites (`crate::tests`). Project discovery writes it.
     pub fn tests_config(&self) -> PathBuf {
         self.dir.join(TESTS_CONFIG)
@@ -665,6 +683,23 @@ impl ProjectData {
     /// accepted items to each section's own store.
     pub fn discovery(&self) -> PathBuf {
         self.local().join("discovery.json")
+    }
+
+    /// This machine's values for the API environments: overrides, the protected marks, the
+    /// certificate choices and the origins each secret may reach. Composed from
+    /// [`ProjectData::under_config`], as the next two are, so a shared folder cannot set them.
+    pub fn api_values(&self) -> PathBuf {
+        self.local().join("api-values.toml")
+    }
+
+    /// The sealed API secrets.
+    pub fn api_secrets(&self) -> PathBuf {
+        self.local().join("api-secrets.toml")
+    }
+
+    /// The masked sends of each API request, one directory per request file.
+    pub fn api_history(&self) -> PathBuf {
+        self.local().join("api").join("history")
     }
 
     /// The query store (`crate::db::queries`): this person's private query files. On this side

@@ -86,6 +86,7 @@ impl Destination {
             View::Git => "Git".into(),
             View::Db => "Databases".into(),
             View::Storage => "Storage".into(),
+            View::Api => "API".into(),
             View::Logs => "Logs".into(),
             View::Ide { key } => crate::state::editor::from_tab_key(key).0,
             View::Explorer { path } | View::Query { path } => path.clone(),
@@ -112,6 +113,8 @@ pub enum View {
     Db,
     /// The Storage mode. Names no connection: a listing tab is a panel, not a place.
     Storage,
+    /// The API mode. Names no request: a request tab is a panel, not a place.
+    Api,
     Logs,
     Ide {
         key: String,

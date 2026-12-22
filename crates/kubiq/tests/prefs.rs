@@ -67,6 +67,7 @@ fn a_blob_survives_the_round_trip() {
         board_mission: Some(TaskId::generate().to_string()),
         teams_hide_done: true,
         db_sql_drafts: Vec::new(),
+        api_environment: Some("staging".to_string()),
         rest: Default::default(),
     };
 

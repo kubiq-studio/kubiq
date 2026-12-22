@@ -242,6 +242,10 @@ pub enum PanelKind {
     /// in a listing changes the object it shows, not its key. A bottom panel. A restored one
     /// rebuilds from the key and reads its object again.
     StorePreview(String),
+    /// One tab over a file of an API source — a request or an environment (`state/api`) — named by
+    /// the key it opened with, `api:<source>:<path>`. A centre tab, several at once. A restored one
+    /// rebuilds from the key and reads its file again.
+    ApiRequest(String),
     /// One internal-browser tab, named by its key — `state/browser`'s `browser:<n>`. A centre tab,
     /// several at once, in every rail mode. The key rides a saved layout, which gives the tab its
     /// place back on a mode or project switch. A layout never opens a page: after a restart the
@@ -286,6 +290,8 @@ impl PanelKind {
     /// The name every storage listing tab answers, on [`Self::DB_ITEM`]'s terms.
     pub const STORE_LISTING: &'static str = "kubiq.store.listing";
     pub const STORE_PREVIEW: &'static str = "kubiq.store.preview";
+    /// The name every API request tab answers, on [`Self::DB_ITEM`]'s terms.
+    pub const API_REQUEST: &'static str = "kubiq.api.request";
     /// What a saved layout from before the object tab named a table tab and an object panel. Each
     /// restores as the object tab of its key (`ui::dock::leaf`): a table on Data, an object on
     /// Structure.
@@ -363,6 +369,7 @@ impl PanelKind {
             | PanelKind::DbItem(_)
             | PanelKind::DbDocs(_)
             | PanelKind::StoreListing(_)
+            | PanelKind::ApiRequest(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
             | PanelKind::Discovery
@@ -401,6 +408,7 @@ impl PanelKind {
             | PanelKind::DbItem(_)
             | PanelKind::DbDocs(_)
             | PanelKind::StoreListing(_)
+            | PanelKind::ApiRequest(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
             | PanelKind::Discovery
@@ -471,6 +479,7 @@ impl PanelKind {
             PanelKind::DbJobs => "kubiq.db.jobs",
             PanelKind::StoreListing(_) => Self::STORE_LISTING,
             PanelKind::StorePreview(_) => Self::STORE_PREVIEW,
+            PanelKind::ApiRequest(_) => Self::API_REQUEST,
             PanelKind::Browser(_) => Self::BROWSER,
             PanelKind::Board(_) => Self::BOARD,
             PanelKind::Task => "kubiq.task",
@@ -580,6 +589,14 @@ impl PanelKind {
     pub fn store_key(&self) -> Option<&str> {
         match self {
             PanelKind::StoreListing(key) | PanelKind::StorePreview(key) => Some(key.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The API request tab this panel is, if it is one — its key.
+    pub fn api_key(&self) -> Option<&str> {
+        match self {
+            PanelKind::ApiRequest(key) => Some(key.as_str()),
             _ => None,
         }
     }
@@ -697,7 +714,8 @@ impl PanelKind {
             | PanelKind::DbPlan(_)
             | PanelKind::DbDocs(_)
             | PanelKind::StoreListing(_)
-            | PanelKind::StorePreview(_) => at.has_project && at.file_open && self.lens_admits(at),
+            | PanelKind::StorePreview(_)
+            | PanelKind::ApiRequest(_) => at.has_project && at.file_open && self.lens_admits(at),
             // A browser tab is drawn in every mode, while the project still holds it
             // (`file_open` carries that, as for a database tab).
             PanelKind::Browser(_) => at.has_project && at.file_open,
@@ -744,6 +762,7 @@ impl PanelKind {
                 | PanelKind::Outline
                 | PanelKind::StoreListing(_)
                 | PanelKind::StorePreview(_)
+                | PanelKind::ApiRequest(_)
         ) || self.db_key().is_some()
     }
 
@@ -785,6 +804,7 @@ impl PanelKind {
                     | PanelKind::DbDocs(_)
                     | PanelKind::StoreListing(_)
                     | PanelKind::StorePreview(_)
+                    | PanelKind::ApiRequest(_)
                     | PanelKind::Board(_)
                     | PanelKind::Task
                     | PanelKind::AgentsExplorer
@@ -808,6 +828,7 @@ impl PanelKind {
                 | PanelKind::DbJobs
                 | PanelKind::StoreListing(_)
                 | PanelKind::StorePreview(_)
+                | PanelKind::ApiRequest(_)
                 | PanelKind::Browser(_)
                 | PanelKind::Logs
                 | PanelKind::Search

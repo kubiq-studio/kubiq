@@ -961,6 +961,8 @@ pub struct ContextItem {
     /// A faint secondary text after the label, truncated before it. Not a second label: the
     /// qualifier a row can do without, such as an agent's identity.
     pub detail: Option<SharedString>,
+    /// The row the arrow keys are on, in a menu whose owner answers them.
+    pub cursor: bool,
 }
 
 impl ContextItem {
@@ -972,6 +974,7 @@ impl ContextItem {
             icon: None,
             tooltip: None,
             detail: None,
+            cursor: false,
         }
     }
 
@@ -1002,6 +1005,12 @@ impl ContextItem {
         self
     }
 
+    /// Draw the row as the one the arrow keys are on.
+    pub fn cursor(mut self, on: bool) -> Self {
+        self.cursor = on;
+        self
+    }
+
     /// The line between two groups of rows — what tells "start this" from "show me that".
     pub fn separator() -> Self {
         Self {
@@ -1011,6 +1020,7 @@ impl ContextItem {
             icon: None,
             tooltip: None,
             detail: None,
+            cursor: false,
         }
     }
 }
@@ -1099,6 +1109,9 @@ pub fn context_panel(
                 );
             }
             row = row.child(label_cell(item.label, item.detail));
+            if item.cursor {
+                row = row.bg(theme::hover());
+            }
 
             // Hung on the row itself rather than on the label, so hovering anywhere across the
             // full width — including the dead part left of a short verb — answers it. The row

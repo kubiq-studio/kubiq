@@ -121,6 +121,10 @@ kubiq-db = { path = "../kubiq-db", features = ["drivers"], optional = true }
 # The object-store engine. The model is always here, so the driver registry (`data::registry`)
 # compiles in every build; `data` turns on its drivers (S3, Azure Blob, SFTP).
 kubiq-store = { path = "../kubiq-store" }
+# The HTTP request engine behind `api/`, with its blocking client: the host sends every request.
+# Optional as a whole, so the lean host links neither the engine's client nor its `ureq`. Behind
+# `api`.
+kubiq-http = { path = "../kubiq-http", features = ["client"], optional = true }
 # Sealing a saved database password: AES-256-GCM, a fresh nonce per write, the connection's identity
 # as associated data (`D201`). Already in the build graph through `rustls`. Behind `db`.
 ring = { version = "0.17", optional = true }
@@ -243,6 +247,9 @@ db = [
 # database family's key (`db::secrets`) and redeems a Kubiq connection through the connector
 # family, which is why it names `db`. Without it the driver registry is empty.
 data = ["kubiq-store/drivers", "db"]
+# The API lens: `api/` (the collections, the sealed secrets, each send). It seals its secrets under
+# the database family's key (`db::secrets`), which is why it names `db`.
+api = ["dep:kubiq-http", "db"]
 # Share via wormhole: `share/`. It reaches the server through the connector family's TLS
 # (`connectors::tls`), which is why it names the `harness` + `listener` pair, `db`'s way. `ring`
 # is the Send protocol's HKDF and AES-GCM, and `base64` its URL-safe keys.
@@ -259,7 +266,7 @@ share = [
 elk = ["kubiq-figure?/elk"]
 # Everything above, together — what the coordinator needs, and what `default` turns on. Not a
 # lean embedder's feature; it exists so `coordinator` has one name to gate on instead of five.
-full = ["git", "index", "harness", "listener", "desktop", "db", "share", "data"]
+full = ["git", "index", "harness", "listener", "desktop", "db", "share", "data", "api"]
 # The on-device assist backend. Off, `assist::select` answers with the stub backend, which reports
 # assistance unavailable — a complete build, and the only one possible on a machine without a
 # Swift toolchain and the macOS 26 SDK. Not a default here: `kubiq-app` turns it on, so switching it

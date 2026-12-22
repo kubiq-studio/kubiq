@@ -686,6 +686,9 @@ impl AppState {
         let Some(message) = self.receive_store(message, cx) else {
             return;
         };
+        let Some(message) = self.receive_api(message, cx) else {
+            return;
+        };
         let Some(message) = self.receive_ext(message, cx) else {
             return;
         };
@@ -1224,6 +1227,14 @@ impl AppState {
                     crate::ui::archify::viewer::say(self, &format!("Export failed: {reason}"), cx);
                     return None;
                 }
+                if self.api_downloaded(&path) {
+                    self.toast(
+                        crate::ui::kit::Status::Error,
+                        &format!("The download failed: {reason}"),
+                        cx,
+                    );
+                    return None;
+                }
                 tracing::warn!("guest file {path}: {reason}");
                 // Only a write this tab actually had in flight is worth a modal, on
                 // `file_failed`'s own reasoning — there is no `FileDialog::OverwriteFile` here,
@@ -1704,6 +1715,9 @@ impl AppState {
             Message::HostFileExported { path } => {
                 if archify(cx).exports.remove(&path) {
                     crate::ui::archify::viewer::say(self, &format!("Saved {path}."), cx);
+                }
+                if self.api_downloaded(&path) {
+                    self.toast(crate::ui::kit::Status::Ok, &format!("Saved {path}."), cx);
                 }
             }
             other => return Some(other),

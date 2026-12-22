@@ -2101,9 +2101,13 @@ impl AppState {
     pub fn close_active_editor(
         &mut self,
         _: &CloseEditor,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(key) = self.api_tab_in_front(window, cx) {
+            self.close_api_tab(&key, cx);
+            return;
+        }
         // A displayed SQL or table tab is the one ⌘W means, ahead of a file tab behind it.
         if self.close_active_db_tab(cx) || self.close_active_browser_tab(cx) {
             return;
@@ -2160,6 +2164,11 @@ impl AppState {
             && item.is_foreign()
         {
             self.save_foreign_item(&item, cx);
+            return;
+        }
+        // A request tab writes through its source, with the revision it read.
+        if let Some(key) = self.api_tab_in_front(window, cx) {
+            self.save_api_tab(&key, cx);
             return;
         }
         // A tab holding a plan or a mission document saves through the document's own path

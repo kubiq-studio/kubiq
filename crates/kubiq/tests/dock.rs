@@ -33,6 +33,7 @@ fn every_kind() -> Vec<PanelKind> {
         PanelKind::StoreListing("store:01J0:bucket:logs/".to_string()),
         PanelKind::StorePreview("storeobj:01J0:bucket:logs/a.log".to_string()),
         PanelKind::DbDocs("dbdoc:01J0:shop:orders".to_string()),
+        PanelKind::ApiRequest("api:01J0:users/list.yml".to_string()),
         PanelKind::Task,
         PanelKind::AgentsExplorer,
     ]
@@ -97,6 +98,7 @@ fn a_centre_panel_takes_only_the_centre() {
         PanelKind::DbSql("dbsql:01J0".to_string()),
         PanelKind::StoreListing("store:01J0:bucket:".to_string()),
         PanelKind::DbDocs("dbdoc:01J0:shop:orders".to_string()),
+        PanelKind::ApiRequest("api:01J0:users/list.yml".to_string()),
     ] {
         assert!(kind.class().allows(Region::Centre), "{kind:?}");
         for region in [Region::Left, Region::Right, Region::Bottom] {
@@ -295,6 +297,7 @@ fn every_name_but_a_terminal_a_file_and_a_chat_rebuilds() {
             | PanelKind::StoreListing(_)
             | PanelKind::StorePreview(_)
             | PanelKind::DbDocs(_)
+            | PanelKind::ApiRequest(_)
             | PanelKind::Chat(_) => {
                 assert_eq!(PanelKind::from_name(kind.name()), None, "{kind:?}")
             }
@@ -325,6 +328,7 @@ fn a_pane_a_file_a_chat_tab_and_the_console_close_and_nothing_else_does() {
             || kind.kb_key().is_some()
             || kind.db_key().is_some()
             || kind.store_key().is_some()
+            || kind.api_key().is_some()
             || kind.chat_id().is_some();
         assert_eq!(kind.closable(), closes, "{kind:?}");
     }
@@ -558,6 +562,7 @@ fn a_mode_s_own_panels_say_so() {
                 | PanelKind::StoreListing(_)
                 | PanelKind::StorePreview(_)
                 | PanelKind::DbDocs(_)
+                | PanelKind::ApiRequest(_)
                 | PanelKind::Task
                 | PanelKind::AgentsExplorer
         );

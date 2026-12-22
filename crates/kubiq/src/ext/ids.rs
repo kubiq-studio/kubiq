@@ -84,6 +84,7 @@ pub const PROJECT_REMOTE: SlotId = SlotId::new("kubiq.project.remote");
 pub const PROJECT_KB: SlotId = SlotId::new("kubiq.project.kb");
 pub const PROJECT_DB: SlotId = SlotId::new("kubiq.project.db");
 pub const PROJECT_STORAGE: SlotId = SlotId::new("kubiq.project.storage");
+pub const PROJECT_API: SlotId = SlotId::new("kubiq.project.api");
 pub const PROJECT_DOCUMENTATION: SlotId = SlotId::new("kubiq.project.documentation");
 pub const PROJECT_INTEGRATIONS: SlotId = SlotId::new("kubiq.project.integrations");
 /// Task sync (`D187`): the provider, the board, the **rendered** `ConfigField` filter and the
@@ -124,6 +125,7 @@ pub const RAIL_TEAMS_ALL: SlotId = SlotId::new("kubiq.rail.teams-all");
 pub const RAIL_KB: SlotId = SlotId::new("kubiq.rail.kb");
 pub const RAIL_DB: SlotId = SlotId::new("kubiq.rail.db");
 pub const RAIL_STORAGE: SlotId = SlotId::new("kubiq.rail.storage");
+pub const RAIL_API: SlotId = SlotId::new("kubiq.rail.api");
 pub const RAIL_TASKS: SlotId = SlotId::new("kubiq.rail.tasks");
 pub const RAIL_SINK: SlotId = SlotId::new("kubiq.rail.sink");
 

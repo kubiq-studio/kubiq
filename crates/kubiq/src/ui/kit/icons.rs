@@ -92,6 +92,8 @@ pub enum KubiqIcon {
     Isolation,
     /// the columns of agent conversations, no harness named
     ModeAgents,
+    /// the project's APIs — a request that goes out and the answer that comes back
+    ModeApi,
     /// the application's own dashboard
     ModeControl,
     /// the project's databases — a stack of disks, the mark for a data store
@@ -246,6 +248,7 @@ impl IconNamed for KubiqIcon {
             Self::HostRemote => "icons/host-remote.svg",
             Self::Isolation => "icons/isolation.svg",
             Self::ModeAgents => "icons/mode-agents.svg",
+            Self::ModeApi => "icons/mode-api.svg",
             Self::ModeControl => "icons/mode-control.svg",
             Self::ModeDb => "icons/mode-db.svg",
             Self::ModeExplorer => "icons/mode-explorer.svg",
@@ -346,6 +349,7 @@ pub const ALL: &[KubiqIcon] = &[
     KubiqIcon::HostRemote,
     KubiqIcon::Isolation,
     KubiqIcon::ModeAgents,
+    KubiqIcon::ModeApi,
     KubiqIcon::ModeControl,
     KubiqIcon::ModeDb,
     KubiqIcon::ModeExplorer,
@@ -456,6 +460,7 @@ pub fn bytes(path: &str) -> Option<&'static [u8]> {
         "icons/host-remote.svg" => ours!("host-remote"),
         "icons/isolation.svg" => ours!("isolation"),
         "icons/mode-agents.svg" => ours!("mode-agents"),
+        "icons/mode-api.svg" => ours!("mode-api"),
         "icons/mode-control.svg" => ours!("mode-control"),
         "icons/mode-db.svg" => ours!("mode-db"),
         "icons/mode-explorer.svg" => ours!("mode-explorer"),

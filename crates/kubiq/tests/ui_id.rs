@@ -146,6 +146,7 @@ fn every_rail_mode_has_a_catalogued_name() {
         RailMode::KB,
         RailMode::DB,
         RailMode::STORAGE,
+        RailMode::API,
         RailMode::TASKS,
         RailMode::SINK,
     ] {

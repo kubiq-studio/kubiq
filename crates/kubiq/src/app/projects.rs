@@ -84,7 +84,8 @@ impl AppState {
             };
         };
         Holds {
-            files: open.editor.open.iter().filter(|file| file.dirty()).count(),
+            files: open.editor.open.iter().filter(|file| file.dirty()).count()
+                + open.api.tabs.iter().filter(|tab| tab.dirty()).count(),
             panes: open.panes.len(),
             agents: open
                 .conversations
@@ -1785,7 +1786,7 @@ impl AppState {
                     // home regions, and `settle_mode` opens the two edges onto them.
                     let saved = view
                         .modes
-                        .get(&view.rail_mode)
+                        .get(&view.rail_mode.layout_slot())
                         .cloned()
                         .unwrap_or_else(|| prefs::ModeLayout::default_for(view.rail_mode));
                     self.pending_layout = saved.layout.clone();

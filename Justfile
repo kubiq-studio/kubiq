@@ -102,11 +102,11 @@ ui:
     cargo build -p kubiq --all-targets
     @! cargo tree -p kubiq -e no-dev --prefix none | grep -q '^kubiq-host' \
         || { echo "the interface names the host"; exit 1; }
-    # The interface opens no connection: `kubiq-db`'s `drivers` feature is the host's alone, so no
-    # engine crate may reach `-p kubiq`'s tree.
+    # The interface opens no connection: `kubiq-db`'s `drivers` and `kubiq-http`'s `client` features
+    # are the host's alone, so no engine crate and no HTTP client may reach `-p kubiq`'s tree.
     @! cargo tree -p kubiq -e no-dev --prefix none | awk '{print $1}' \
-        | grep -qxE 'rusqlite|mysql|tiberius|sqlx-core' \
-        || { echo "the interface links a database driver"; exit 1; }
+        | grep -qxE 'rusqlite|mysql|tiberius|sqlx-core|ureq' \
+        || { echo "the interface links a database driver or an HTTP client"; exit 1; }
     # `theme.rs` is the one file allowed to name a size. `text_size(px(font))`, where the size is
     # computed from the project's zoom, is legitimate — hence the digit.
     @! grep -rqE 'text_size\(px\([0-9]' crates/kubiq/src \

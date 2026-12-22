@@ -25,6 +25,11 @@ kubiq-proto = { path = "../kubiq-proto" }
 # crate reaches this tree.
 kubiq-db = { path = "../kubiq-db" }
 
+# The HTTP request engine's pure half — the request files, their edits, curl — for the request tab.
+# Default features only: the `client` feature is the host's alone, and `just ui` checks that no
+# HTTP client reaches this tree.
+kubiq-http = { path = "../kubiq-http" }
+
 # The window's half of forwarded ports (`D227`): the listeners and the mux over a saved SSH host's
 # tunnel channel (`app/tunnels.rs`). A leaf over `kubiq-proto` — no GPUI, no host.
 kubiq-tunnel = { path = "../kubiq-tunnel" }

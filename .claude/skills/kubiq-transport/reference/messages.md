@@ -337,6 +337,14 @@ machine. Answered by `crates/kubiq-host/src/tests/`, `discovery/` and `exec/`. T
 `crates/kubiq-host/src/canvas/`. Only the window that drives the conversation can ask. It gets the document only between
 `Watch` and `Leave`. The card arrives in the stream, as `ConvUpdate::Canvas`. What the page says is untrusted data (`D295`).
 
+### 20. API — a project's HTTP requests
+
+`Api(ApiRequest)` and `ApiEvent` (`crates/kubiq-proto/src/api.rs`, the model re-exported from
+`kubiq-http`). Rooted as Runbook is: a workspace's id reads that workspace's files, and the sources,
+values and secrets are the project's. A send ends with exactly one `Done`. `NeedsOrigin` and
+`NeedsConfirm` are failures that the window answers by sending the same `SendSpec` again. Answered
+by `crates/kubiq-host/src/api/`, never by a drone. The rows are in `_docs/tech/transport-contract.md`.
+
 ## The records
 
 Thirty-five records travel inside payloads; the transport contract lists every field. The

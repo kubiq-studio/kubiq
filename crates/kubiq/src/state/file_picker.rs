@@ -152,6 +152,9 @@ pub enum PickerOwner {
     /// The project folder a storage listing tab downloads its selection into: one `StoreGet` for
     /// each selected object. The tab is `StoreState::picking`.
     StoreDownload,
+    /// The project folder an API source reads its files from, chosen on the host's machine like
+    /// [`Self::KbFolder`]. The answer goes into the source form.
+    ApiFolder,
 }
 
 /// Everything a caller says when it raises a picker.

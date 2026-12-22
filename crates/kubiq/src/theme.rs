@@ -775,6 +775,12 @@ pub struct StatusColors {
     /// with `agent_controlled_soft` behind the chip.
     pub agent_controlled: Rgba,
     pub agent_controlled_soft: Rgba,
+    /// The ink of a request's method (`ui/api/`), one hue for each of the five common methods.
+    pub api_get: Rgba,
+    pub api_post: Rgba,
+    pub api_put: Rgba,
+    pub api_patch: Rgba,
+    pub api_delete: Rgba,
 }
 
 /// Colours the terminal emulator paints that are not ANSI — selection and links.
@@ -2165,6 +2171,20 @@ pub fn agent_controlled_soft() -> Rgba {
     Theme::current().palette.status.agent_controlled_soft
 }
 
+/// The ink of an HTTP method in the API tree and the request tab. A method with no hue of its own
+/// is quiet.
+pub fn api_method(method: &str) -> Rgba {
+    let s = &Theme::current().palette.status;
+    match method.to_ascii_uppercase().as_str() {
+        "GET" => s.api_get,
+        "POST" => s.api_post,
+        "PUT" => s.api_put,
+        "PATCH" => s.api_patch,
+        "DELETE" => s.api_delete,
+        _ => text_muted(),
+    }
+}
+
 /// The badge ink of an agent definition's `coordinator` role tag. Derived from [`accent`], so it
 /// has a value in every palette.
 pub fn role_coordinator() -> Rgba {
@@ -2487,6 +2507,11 @@ const DARK: Palette = Palette {
         db_read_only_soft: rgba_hex(0x33291a),
         agent_controlled: rgba_hex(0xb890e8),
         agent_controlled_soft: rgba_hex(0x2a2238),
+        api_get: rgba_hex(0x5fbf85),
+        api_post: rgba_hex(0xe0a94a),
+        api_put: rgba_hex(0x6ba6f0),
+        api_patch: rgba_hex(0xb890e8),
+        api_delete: rgba_hex(0xe57373),
         db_plan_hot: rgba_hex(0x472826),
         db_chart_1: rgba_hex(0x5b9bf0),
         db_chart_2: rgba_hex(0x4fbf85),
@@ -2576,6 +2601,11 @@ const LIGHT: Palette = Palette {
         db_read_only_soft: rgba_hex(0xf6ecd4),
         agent_controlled: rgba_hex(0x6b3fb0),
         agent_controlled_soft: rgba_hex(0xece4f8),
+        api_get: rgba_hex(0x1b7a48),
+        api_post: rgba_hex(0x8f5a00),
+        api_put: rgba_hex(0x1a62bd),
+        api_patch: rgba_hex(0x7337b8),
+        api_delete: rgba_hex(0xb8322a),
         db_plan_hot: rgba_hex(0xf8dcd6),
         db_chart_1: rgba_hex(0x1f6fd1),
         db_chart_2: rgba_hex(0x1e8a5a),
@@ -2723,6 +2753,11 @@ const EMBER_DARK: Palette = Palette {
         db_read_only_soft: rgba_hex(0x352a1a),
         agent_controlled: rgba_hex(0xb890e8),
         agent_controlled_soft: rgba_hex(0x2a2238),
+        api_get: rgba_hex(0x5fbf85),
+        api_post: rgba_hex(0xe0a94a),
+        api_put: rgba_hex(0x6ba6f0),
+        api_patch: rgba_hex(0xb890e8),
+        api_delete: rgba_hex(0xe57373),
         db_plan_hot: rgba_hex(0x4a2b25),
         db_chart_1: rgba_hex(0x5b9bf0),
         db_chart_2: rgba_hex(0x4fbf85),
@@ -2792,6 +2827,11 @@ const EMBER_LIGHT: Palette = Palette {
         db_read_only_soft: rgba_hex(0xf3e8d0),
         agent_controlled: rgba_hex(0x6b3fb0),
         agent_controlled_soft: rgba_hex(0xece4f8),
+        api_get: rgba_hex(0x1b7a48),
+        api_post: rgba_hex(0x8f5a00),
+        api_put: rgba_hex(0x1a62bd),
+        api_patch: rgba_hex(0x7337b8),
+        api_delete: rgba_hex(0xb8322a),
         db_plan_hot: rgba_hex(0xf5d9d0),
         db_chart_1: rgba_hex(0x1f6fd1),
         db_chart_2: rgba_hex(0x1e8a5a),
@@ -2864,6 +2904,11 @@ const CONTRAST_DARK: Palette = Palette {
         db_read_only_soft: rgba_hex(0x3d3200),
         agent_controlled: rgba_hex(0xd7b0ff),
         agent_controlled_soft: rgba_hex(0x2e1f4d),
+        api_get: rgba_hex(0x7dffaf),
+        api_post: rgba_hex(0xffcf66),
+        api_put: rgba_hex(0x8fc7ff),
+        api_patch: rgba_hex(0xd7b0ff),
+        api_delete: rgba_hex(0xff9a9a),
         db_plan_hot: rgba_hex(0x661a1a),
         db_chart_1: rgba_hex(0x5b9bf0),
         db_chart_2: rgba_hex(0x4fbf85),
@@ -2934,6 +2979,11 @@ const CONTRAST_LIGHT: Palette = Palette {
         db_read_only_soft: rgba_hex(0xffe9b0),
         agent_controlled: rgba_hex(0x4b1d8f),
         agent_controlled_soft: rgba_hex(0xe6d8ff),
+        api_get: rgba_hex(0x005a2b),
+        api_post: rgba_hex(0x6b4100),
+        api_put: rgba_hex(0x003f94),
+        api_patch: rgba_hex(0x4b1d8f),
+        api_delete: rgba_hex(0x960d0d),
         db_plan_hot: rgba_hex(0xffc8c0),
         db_chart_1: rgba_hex(0x1f6fd1),
         db_chart_2: rgba_hex(0x1e8a5a),
@@ -3004,6 +3054,11 @@ const NAVY_DARK: Palette = Palette {
         db_read_only_soft: rgba_hex(0x33291a),
         agent_controlled: rgba_hex(0xb890e8),
         agent_controlled_soft: rgba_hex(0x2a2238),
+        api_get: rgba_hex(0x5fbf85),
+        api_post: rgba_hex(0xe0a94a),
+        api_put: rgba_hex(0x6ba6f0),
+        api_patch: rgba_hex(0xb890e8),
+        api_delete: rgba_hex(0xe57373),
         db_plan_hot: rgba_hex(0x472826),
         db_chart_1: rgba_hex(0x5b9bf0),
         db_chart_2: rgba_hex(0x4fbf85),
@@ -3073,6 +3128,11 @@ const NAVY_LIGHT: Palette = Palette {
         db_read_only_soft: rgba_hex(0xf6ecd4),
         agent_controlled: rgba_hex(0x6b3fb0),
         agent_controlled_soft: rgba_hex(0xece4f8),
+        api_get: rgba_hex(0x1b7a48),
+        api_post: rgba_hex(0x8f5a00),
+        api_put: rgba_hex(0x1a62bd),
+        api_patch: rgba_hex(0x7337b8),
+        api_delete: rgba_hex(0xb8322a),
         db_plan_hot: rgba_hex(0xf8dcd6),
         db_chart_1: rgba_hex(0x1f6fd1),
         db_chart_2: rgba_hex(0x1e8a5a),
@@ -3143,6 +3203,11 @@ const VIOLET_DARK: Palette = Palette {
         db_read_only_soft: rgba_hex(0x33291a),
         agent_controlled: rgba_hex(0xb890e8),
         agent_controlled_soft: rgba_hex(0x2a2238),
+        api_get: rgba_hex(0x5fbf85),
+        api_post: rgba_hex(0xe0a94a),
+        api_put: rgba_hex(0x6ba6f0),
+        api_patch: rgba_hex(0xb890e8),
+        api_delete: rgba_hex(0xe57373),
         db_plan_hot: rgba_hex(0x472826),
         db_chart_1: rgba_hex(0x5b9bf0),
         db_chart_2: rgba_hex(0x4fbf85),
@@ -3212,6 +3277,11 @@ const VIOLET_LIGHT: Palette = Palette {
         db_read_only_soft: rgba_hex(0xf6ecd4),
         agent_controlled: rgba_hex(0x6b3fb0),
         agent_controlled_soft: rgba_hex(0xece4f8),
+        api_get: rgba_hex(0x1b7a48),
+        api_post: rgba_hex(0x8f5a00),
+        api_put: rgba_hex(0x1a62bd),
+        api_patch: rgba_hex(0x7337b8),
+        api_delete: rgba_hex(0xb8322a),
         db_plan_hot: rgba_hex(0xf8dcd6),
         db_chart_1: rgba_hex(0x1f6fd1),
         db_chart_2: rgba_hex(0x1e8a5a),

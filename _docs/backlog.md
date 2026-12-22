@@ -552,6 +552,13 @@ change what Kubiq does (here), or where a document lives (there)?
 | G623 | Only native Claude Code can be the canvas agent, for the reason of `G606`. | [`features/chat.md`](./features/chat.md) |
 | G624 | *Pin to chat* refuses a page that draws pixels, because the checks of an SVG figure refuse an image. | [`features/chat.md`](./features/chat.md) |
 | G625 | A canvas page can leak short texts through a DNS lookup, and sometimes a connection, when it navigates (`D295`). In Chromium, `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1` stops it. WebView2 takes that argument, but it needs a data folder apart from the browser tab's. For macOS, try a proxy setting that goes nowhere. The external browser on Linux keeps the leak. | [`tech/decisions.md`](./tech/decisions.md) |
+| G626 | API mode has no captures, no agent access, no importer except a pasted curl command, and no OpenAPI support. They are phases 1b to 4 of the proposal. | [`features/workbench-api.md`](./features/workbench-api.md) |
+| G627 | A request tab has a text of its own. The same file open in an IDE tab is a second buffer, and the revision check on save is what separates them. The proposal asks for one buffer. | [`features/workbench-api.md`](./features/workbench-api.md) |
+| G628 | No test sends an API request over HTTPS. A custom CA file, the *Do not verify* choice and the certificate messages are not tested. | [`features/workbench-api.md`](./features/workbench-api.md) |
+| G629 | A project that a drone serves cannot send API requests. The proposal puts the worker behind a `CAP_API` capability. | [`features/workbench-api.md`](./features/workbench-api.md) |
+| G630 | `ApiEvent::Refused` and `ApiEvent::Curl` name no request, so the reason of a refused rename or value shows above the tree and not at its cause. | [`features/workbench-api.md`](./features/workbench-api.md) |
+| G631 | The secrets, values and history of a removed API source stay on disk. | [`features/workbench-api.md`](./features/workbench-api.md) |
+| G632 | The OpenCollection reader and writer were matched to Bruno's published source. No collection that Bruno wrote was opened, and Bruno opened no file that Kubiq wrote. | [`features/workbench-api.md`](./features/workbench-api.md) |
 
 
 ## Related docs

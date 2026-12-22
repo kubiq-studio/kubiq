@@ -453,6 +453,7 @@ impl AppState {
         if db {
             self.ask_db_connections(root);
         }
+        self.refresh_api(root);
     }
 
     /// The hand-off row's **Open in main**: the main workspace's Git screen.

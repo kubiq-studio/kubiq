@@ -40,6 +40,8 @@ pub enum Layer {
     DbPlanDialog,
     /// The name question of a new database or schema of an advanced PostgreSQL connection.
     DbCreate,
+    /// A question of the API mode: a secret for a new host, a protected send, a name, a delete.
+    ApiDialog,
     /// The password a protected wiki asks for (`D206`), over the explorer or the settings page.
     KbPassword,
     /// The application settings page.

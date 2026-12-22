@@ -12,6 +12,7 @@ pub mod a2ui;
 pub mod about;
 pub mod agent_setup;
 pub mod agents;
+pub mod api;
 pub mod archify;
 pub mod ask;
 pub mod board;

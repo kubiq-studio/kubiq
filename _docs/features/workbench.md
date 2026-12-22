@@ -3,7 +3,7 @@ id: feat-workbench
 title: The workbench
 kind: feature
 status: draft
-summary: The window's shell — the activity rail and the twelve modes it selects between, the dock of movable panels the user arranges around the centre, the titlebar and its navigator, the projects a window holds and the empty state one with none shows, the picker that adds, clones and opens them, project and application settings, the Tools dialog, the file picker any screen raises, and the status bar that reports on all of it. Each mode's own screen has a document of its own.
+summary: The window's shell — the activity rail and the thirteen modes it selects between, the dock of movable panels the user arranges around the centre, the titlebar and its navigator, the projects a window holds and the empty state one with none shows, the picker that adds, clones and opens them, project and application settings, the Tools dialog, the file picker any screen raises, and the status bar that reports on all of it. Each mode's own screen has a document of its own.
 read_when: you are changing the window layout, the rail, the dock, where a panel may sit or when it is drawn, the titlebar, the navigator, the project picker, cloning a project, project or application settings, the Tools dialog, remote hosts, the file picker, vim mode, or the status bar
 updated: 2026-12-22
 verified: 2026-12-17
@@ -55,7 +55,7 @@ note, its `UiId`, the screen it draws, the arrangement it opens on and the panel
 furniture are all fields on one `RailModeSpec`, and the two groups below are the container's
 declared order rather than a split written into the enum. A mode is offered `Always` — on the rail
 unless the project hid it, which nine of the base's own ten are — or by `OptIn`, where the project
-has to ask for it first (`DB` and `Storage`, the base's two, ticked in project settings > General > Modes and kept in
+has to ask for it first (`DB`, `Storage` and `API`, the base's three, ticked in project settings > General > Modes and kept in
 `ViewPrefs::opted_in_modes`), or by a `When` predicate the contribution owns. The predicate is
 answered from interface state, so a contributed mode costs no message. The kitchen sink's own demo
 mode (`kubiq.rail.ext-demo`, M4, `X11`) is the twelfth registration and the first `When` —
@@ -299,6 +299,7 @@ rail selects between, in rail order:
 | `IDE` | The project's files: the explorer, one editor tab per open file, and a viewer per kind | [IDE mode](./workbench-ide.md) |
 | `Git` | What version control knows, whole — refs, history, change lists and a diff | [Git mode](./workbench-git.md) |
 | `DB` | The project's databases: a connection explorer, table and SQL tabs | DB mode |
+| `API` | The project's HTTP requests: a section of collections, and a tab for each request | [API mode](./workbench-api.md) |
 | `Agents` | A row of columns, each a transcript and a composer over one live conversation | [Agents mode](./workbench-agents.md) |
 | `Teams` | The graph, scoped by a window span, drawing its cards' conversations in the dock | [The Teams graph modes](./workbench-teams.md) |
 | `KB` | A knowledge-base document, over the sources explorer described above | [`../wip/kb.md`](../wip/kb.md) |
@@ -2292,7 +2293,7 @@ note, slug, icon and `UiId`, its `Availability`, whether it needs a project, whi
 first visit opens, and `fn` pointers for the centre screen, the default layout, the destination,
 the furniture and the on-arrival ask. What used to be "an arm in `ui::dock`'s `centre()`, and for a
 mode under `APP` an arm that answers before the no-project case" is now two fields, `centre` and
-`needs_project`. The base's own twelve are registered in `ui::rail::modes`; a second edition's are
+`needs_project`. The base's own thirteen are registered in `ui::rail::modes`; a second edition's are
 registered on `Boot.contributions.rail_modes`, which arrives seeded with the base's.
 
 ## What a window owns
@@ -2592,14 +2593,14 @@ that mode's blob to `pending_layout` and, for a mode never arranged, its `defaul
 `pending_regions` and Git's own panels to `queue_git_furniture()` — a project left in Git opens on
 Git's screen, side panels and all, rather than wearing the IDE's regions.
 
-**The Explorer, IDE, KB and DB modes are lenses of one arrangement** (`inbox-unified-explorer` §5). A lens is
+**The Explorer, IDE, KB, DB, Storage and API modes are lenses of one arrangement** (`inbox-unified-explorer` §5). A lens is
 a rail mode whose `RailModeSpec::lens` is `Some(LensSpec)` (`ext/rail.rs`): an `admits` filter over
-panel kinds and the node kinds it is home for. The base's four are in `ui/rail.rs`'s `lens`
+panel kinds and the node kinds it is home for. The base's six are in `ui/rail.rs`'s `lens`
 module. Explorer admits every kind a lens governs. It is first in the rail's PROJECT group (`ctrl-1`)
 and the mode a new project opens in (`ViewPrefs::default`). It was called All once. The saved id `kubiq.rail.all` (`RENAMED_IDS` in `ext/rail.rs`) and the link slug `?lens=all` (`parse_lens`) still read as Explorer. Its centre is the editor's, like IDE's
 (`RailMode::is_editor`). IDE admits the file explorer, the outline, search, references and every item and database
 tab. KB admits its explorer, the outline and documents. DB admits its explorer, the jobs, its tabs
-and query files (`ItemKey::is_query_file`). Every lens writes its arrangement under the IDE's entry
+and query files (`ItemKey::is_query_file`). API admits its explorer and its request tabs. Every lens writes its arrangement under the IDE's entry
 (`RailMode::layout_slot`), so a switch between two lenses rebuilds nothing. `enter_rail_mode()`
 skips the restore and calls `arrive_in_lens()`, which queues the lens's left furniture when the
 window holds none. The tab the lens displayed comes back as in every other place
@@ -2627,7 +2628,7 @@ them by path. A pick calls `open_in_home_lens()`: `home_lens()` chooses the enab
 (§8.2). The window moves to that lens and reveals the tab.
 
 **One explorer draws every root a lens shows** (§6.1). `LensSpec::roots` names the root kinds
-(`state/node.rs`'s `RootKind`: `Files`, `Kb`, `Data`, `Queries`, `Storage`). `ui::explorer::render_sections` draws one
+(`state/node.rs`'s `RootKind`: `Files`, `Kb`, `Data`, `Queries`, `Storage`, `Apis`). `ui::explorer::render_sections` draws one
 section per kind. A setting per section decides whether it shows (`UiSettings::explorer_sections`,
 `state/explorer/sections.rs`'s `SectionShow`). The settings page lists one row per section under
 File explorer, each with `Auto`, `Show` and `Hide`. `Auto` is the default: the Databases and

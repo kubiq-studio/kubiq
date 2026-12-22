@@ -260,6 +260,8 @@ must always offer a way out — the onboarding dialog is the one caller.
 - **Row detail**: `Picker::details(opts)`, `ContextItem::detail(text)` and `MenuEntry::detail(text)`
   draw faint secondary text after a row's own, same line, truncated first (`label_cell` in
   `ui/kit/menu.rs`). Specimen: the `context_menu` one on the style reference.
+- **The arrow keys' row**: `ContextItem::cursor(on)` draws a row as the one the keys are on. The menu
+  takes no focus, so its owner answers the keys: `AppState::api_menu_key` is the one caller.
 
 ### `popover.rs` — the anchored panel that is not a list
 

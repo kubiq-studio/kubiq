@@ -185,6 +185,11 @@ impl AppState {
                 let folder = picked.into_iter().next().unwrap_or_default();
                 self.store_download_into(&folder, cx);
             }
+            PickerOwner::ApiFolder => {
+                if let Some(path) = picked.into_iter().next() {
+                    self.accept_api_folder(path, window, cx);
+                }
+            }
             PickerOwner::KbFolder => {
                 if let Some(path) = picked.into_iter().next() {
                     self.accept_kb_source_folder(path, window, cx);
@@ -973,7 +978,8 @@ impl AppState {
             | PickerOwner::NewMissionAttachment
             | PickerOwner::NewMissionPlan
             | PickerOwner::StoreUpload
-            | PickerOwner::StoreDownload => {}
+            | PickerOwner::StoreDownload
+            | PickerOwner::ApiFolder => {}
         }
         self.close_host_browse();
         cx.notify();

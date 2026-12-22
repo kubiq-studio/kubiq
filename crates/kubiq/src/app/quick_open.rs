@@ -69,6 +69,9 @@ impl AppState {
         if scope.roots.contains(&RootKind::Queries) {
             out.queries = open.db.queries.files.clone();
         }
+        if scope.roots.contains(&RootKind::Apis) {
+            out.requests = open.api.quick_entries();
+        }
         out
     }
 
@@ -133,6 +136,11 @@ impl AppState {
                 let kind = PanelKind::item(crate::state::item::query_tab_key(&path));
                 self.land_for(RootKind::Queries, &kind, cx);
                 self.open_query_file(&path, cx);
+            }
+            Target::Api(file) => {
+                let kind = PanelKind::ApiRequest(crate::state::api::api_key(&file));
+                self.land_for(RootKind::Apis, &kind, cx);
+                self.open_api_file(file, cx);
             }
         }
         cx.notify();

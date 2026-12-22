@@ -1108,6 +1108,12 @@ impl AppState {
                     .is_some_and(|open| open.db.create.is_some()),
             ),
             (
+                Layer::ApiDialog,
+                self.active_seen
+                    .and_then(|id| self.projects.get(&id))
+                    .is_some_and(|open| open.api.dialog.is_some()),
+            ),
+            (
                 Layer::KbPassword,
                 self.active_seen
                     .and_then(|id| self.projects.get(&id))
@@ -1486,6 +1492,8 @@ impl AppState {
                 .is_some_and(|dialog| self.kb_password_is_modal(dialog))
         }) {
             self.cancel_kb_password(cx);
+        } else if self.api(cx).is_some_and(|api| api.dialog.is_some()) {
+            self.close_api_dialog(cx);
         } else if self.db(cx).is_some_and(|db| db.plan_dialog.is_some()) {
             // Painted after the Backup or Restore dialog, so peeled before it.
             self.close_db_plan_dialog(cx);
@@ -1526,6 +1534,11 @@ impl AppState {
             // The storage connection page is a drill-in of the Storage section, as above.
             if !self.run_detail_back(window, cx) {
                 self.close_store_form(cx);
+            }
+        } else if self.api(cx).is_some_and(|api| api.form.is_some()) {
+            // The API source page is a drill-in of the APIs section, as above.
+            if !self.run_detail_back(window, cx) {
+                self.close_api_form(cx);
             }
         } else if self.workbench.project_settings.is_some() {
             // The leave guard: a drill-in page's Back first, then the discard question.
@@ -1576,6 +1589,7 @@ impl AppState {
         self.drop_db_menu(cx);
         self.drop_query_menu(cx);
         self.drop_store_menu(cx);
+        self.drop_api_menu(cx);
         self.logs.menu = None;
         cx.notify();
     }
@@ -2061,6 +2075,7 @@ impl Render for AppState {
         self.attach_kb_docs(window, cx);
         self.build_db_widgets(window, cx);
         self.build_store_widgets(window, cx);
+        self.build_api_widgets(window, cx);
         self.settle_browser(window, cx);
         // Which document the annotation surface is pointed at follows the editor's active tab, so
         // it is settled before the buffer that document is read into.
