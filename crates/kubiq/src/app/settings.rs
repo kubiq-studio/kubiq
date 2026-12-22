@@ -1005,6 +1005,13 @@ impl AppState {
         cx.notify();
     }
 
+    /// How long an agent may stay idle before the host unloads it, in minutes. Zero is never.
+    pub fn set_unload_idle_minutes(&mut self, minutes: u32, cx: &mut Context<Self>) {
+        self.workbench.settings.host.unload_idle_minutes = minutes;
+        self.remember_host_settings();
+        cx.notify();
+    }
+
     /// Whether an agent that starts from now on gets the figure tool. Host-owned: the host gives
     /// the agent its servers.
     pub fn toggle_figures(&mut self, cx: &mut Context<Self>) {

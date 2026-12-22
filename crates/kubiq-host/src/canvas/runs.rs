@@ -219,6 +219,13 @@ impl Canvases {
         self.inner.working.load(Ordering::SeqCst) > 0
     }
 
+    /// Whether a canvas agent works for this conversation, or will.
+    pub fn works_for(&self, agent: AgentId) -> bool {
+        let state = self.lock();
+        let mut runs = state.board.runs.iter();
+        runs.any(|(at, run)| at.agent == agent && run.busy())
+    }
+
     fn count(&self, state: &State) {
         let working = state.board.runs.values().filter(|run| run.busy()).count();
         self.inner.working.store(working, Ordering::SeqCst);

@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: A session is a named piece of work that owns a folder and outlives the agents inside it; a workspace is one running agent within it, and the two have separate lifecycles.
 read_when: you are changing how sessions are created, attached to, persisted, or how an agent is spawned into one
-updated: 2026-11-28
+updated: 2026-12-22
 verified: 2026-11-07
 code_anchors: [crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/agent.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/history.rs, crates/agent-manager/src/session.rs]
 depends_on: [tech-transport]
@@ -168,6 +168,22 @@ turn finishing — back as unloaded, so Unload, Resume and Close keep working fr
 and waits for it to; `AbortConversation` kills its process and reaps it afterwards, for the harness
 that does not act on the ask. The two are the same unload otherwise, down to the
 `ConversationUnloaded` that answers both, and the interface reads them identically.
+
+**An idle agent is unloaded by the host.** `HostSettings.unload_idle_minutes` is the time, sixty by
+default, and `0` never unloads one. The coordinator looks every fifteen seconds (`unload_idle`) and
+takes one conversation per pass, because an unload waits on its thread. It is an ordinary unload, so
+the next `PromptAgent` starts the harness again on the same session. The time counts from the last
+prompt, or the last event of the harness that is not a rate-limit gauge (`Conversation::idle_for`).
+A conversation stays up while one of these is true:
+
+- A turn, a subagent or a permission request is open. A subagent can outlive the turn that started it.
+- A dialog, a held answer or a queued document waits, or a figure or a canvas is being made for it.
+- Its harness cannot load the session again: there is no session id, or the ACP agent does not
+  advertise `loadSession`.
+- A mission that is open holds it. The mission runner stops its own agents.
+
+The host does not see a shell command that a harness runs in the background after its turn. An idle
+unload stops such a command with the harness.
 
 **An agent runs confined unless the settings say otherwise.** The policy grants the project's folder
 and that run's own directory and denies the rest of the machine. `$HOME` is the user's own, and the

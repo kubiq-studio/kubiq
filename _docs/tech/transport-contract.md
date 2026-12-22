@@ -1146,7 +1146,7 @@ revision. The proto file and `canvas/mod.rs` hold the limits. The important ones
 
 A window ignores a record that `CanvasRecord::is_older` finds older. `HostSettings::canvas` is off by default,
 and gives the `kubiq-canvas` server to the agents in a chat that start after it. An agent in a terminal pane
-never gets it. `HOST_SETTINGS_SCHEMA` is 29 for the field: an older build drops it on its next write, and the
+never gets it. `HOST_SETTINGS_SCHEMA` went to 29 for the field: an older build drops it on its next write, and the
 canvas is off again.
 
 ## The notebook family
@@ -2649,6 +2649,9 @@ transcript stays, which here is exactly wrong. The window drops its own copy of 
 the agent record, and detaches — rather than closes — any chat tab that was attached to it; see
 [`../features/chat.md`](../features/chat.md).
 
+**The host also sends `ConversationUnloaded` with no request**, for a harness that exited on its own
+and for a conversation that was idle for `HostSettings::unload_idle_minutes`.
+
 **`AbortConversation` is an unload that does not ask.** An unload asks the harness to shut down
 and waits for it to; a harness that does not act on the ask is what makes that wait long, and the
 wait is the coordinator's own thread (`G121`). An abort kills the process first and reaps it
@@ -2905,7 +2908,10 @@ until a user picks a provider. `retain_conversations_days` is how many days a co
 marked persistent is kept before its record is collected — thirty when nothing says, and `0` never
 collects, which is a real answer rather than a degenerate one. A conversation marked persistent is
 exempt whatever it reads: marking one is the user saying keep it, and a timer must not overrule
-that, so such a conversation goes only by an explicit unmark or delete. All three pass through
+that, so such a conversation goes only by an explicit unmark or delete. `unload_idle_minutes` is how
+long a conversation may stay idle before the host unloads it — sixty when nothing says, and `0` never
+does; [`../features/sessions-and-workspaces.md`](../features/sessions-and-workspaces.md) has the rule.
+All four pass through
 `Settings::set`
 unchanged like the interface's own fields above — unlike `ai_providers`, the records it may point
 at, which the host overwrites from disk for the reason the connector fields are overwritten and one

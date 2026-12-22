@@ -27,12 +27,13 @@
 //! whoever is multiplexing. Here that is the `agent_id` this module stamps on
 //! every message — the same role a `sessionId` plays in ACP, one layer up.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use agent_manager::io::{
     AgentEvent, AgentInput, AgentInputSink, AgentKill, Content, IoBridge, PermissionOutcome,
@@ -353,6 +354,8 @@ pub struct Conversation {
     /// How many turns were prompted and how many have ended — what the doc queue (`D207`) waits
     /// on before delivering, so a prompt never lands mid-turn. See [`Turns`].
     turns: Arc<Turns>,
+    /// See [`Work`], and [`Conversation::idle_for`] for what reads it.
+    work: Arc<Mutex<Work>>,
     /// Whether a prompt sent mid-turn steers that turn on this run — [`IoBridge::steers`], read
     /// once at start: the bridge's handshake is already over by then (`D234`).
     steers: bool,
@@ -399,6 +402,64 @@ impl Turns {
 
     pub fn busy(&self) -> bool {
         self.ended.load(Ordering::SeqCst) < self.prompted.load(Ordering::SeqCst)
+    }
+}
+
+/// What the pump and the senders know about whether a conversation still has work to do. The
+/// coordinator reads it to unload one that has been idle for long.
+///
+/// **[`Turns`] alone does not say it.** A turn can end while its background subagents still run,
+/// and a harness can open a turn that nobody prompted when one of them answers.
+pub struct Work {
+    /// The last time something was sent to the harness, or the harness said something.
+    last: Instant,
+    /// The tool calls with no result yet, and whether each one is a subagent.
+    open: HashMap<String, bool>,
+}
+
+impl Work {
+    fn new() -> Self {
+        Self {
+            last: Instant::now(),
+            open: HashMap::new(),
+        }
+    }
+
+    fn see(&mut self, event: &AgentEvent) {
+        use agent_manager::io::{StopReason, ToolKind, ToolStatus};
+        let runs = |status| matches!(status, ToolStatus::Pending | ToolStatus::InProgress);
+        match event {
+            // A gauge of the account, which a harness can push while the agent does nothing.
+            AgentEvent::RateLimitUpdate { .. } => return,
+            // What came before is history: none of its calls still runs.
+            AgentEvent::SessionStarted { .. } => self.open.clear(),
+            AgentEvent::ToolCall { call } => {
+                self.set(&call.id, runs(call.status), call.kind == ToolKind::Delegate);
+            }
+            AgentEvent::ToolCallUpdate { update } => {
+                let delegate = update.kind == Some(ToolKind::Delegate);
+                if let Some(status) = update.status {
+                    self.set(&update.id, runs(status), delegate);
+                } else if delegate && let Some(held) = self.open.get_mut(&update.id) {
+                    *held = true;
+                }
+            }
+            // Only a subagent outlives the turn that started it, and a cancel stops those too.
+            AgentEvent::TurnEnded { stop_reason, .. } => {
+                let cancelled = matches!(stop_reason, StopReason::Cancelled);
+                self.open.retain(|_, delegate| *delegate && !cancelled);
+            }
+            _ => {}
+        }
+        self.last = Instant::now();
+    }
+
+    fn set(&mut self, id: &str, runs: bool, delegate: bool) {
+        if runs {
+            *self.open.entry(id.to_string()).or_default() |= delegate;
+        } else {
+            self.open.remove(id);
+        }
     }
 }
 
@@ -515,6 +576,8 @@ impl Conversation {
         let pump_flags = flags.clone();
         let turns = Arc::new(Turns::default());
         let pump_turns = turns.clone();
+        let work = Arc::new(Mutex::new(Work::new()));
+        let pump_work = work.clone();
         // The pump answers a permission itself when `accept_all` is on, and the way in is the
         // same detached sink a prompt takes — the bridge it is reading cannot also be written to.
         let pump_input = input.clone();
@@ -537,6 +600,7 @@ impl Conversation {
                     pump_input,
                     fire,
                     pump_turns,
+                    pump_work,
                     cards.unwrap_or_default(),
                 )
             })
@@ -556,8 +620,37 @@ impl Conversation {
             harness_title,
             flags,
             turns,
+            work,
             steers,
         }
+    }
+
+    /// How long this conversation has had nothing to do, or `None` while it has something: a turn
+    /// in flight, a subagent that still runs, or a permission that waits for the user.
+    pub fn idle_for(&self) -> Option<Duration> {
+        if self.busy()
+            || self
+                .outstanding
+                .lock()
+                .map_or(true, |held| !held.is_empty())
+        {
+            return None;
+        }
+        let work = self.work.lock().ok()?;
+        work.open.is_empty().then(|| work.last.elapsed())
+    }
+
+    /// Let `by` pass since the last sign of work, for a test that cannot wait.
+    #[cfg(test)]
+    pub(crate) fn age_for_test(&self, by: Duration) {
+        let mut work = self.work.lock().unwrap();
+        work.last = work.last.checked_sub(by).unwrap();
+    }
+
+    /// What the pump does with one event, for a test whose bridge says none.
+    #[cfg(test)]
+    pub(crate) fn see_for_test(&self, event: &AgentEvent) {
+        self.work.lock().unwrap().see(event);
     }
 
     /// What the pump does on a `TurnEnded`, for a test whose bridge says none.
@@ -714,6 +807,9 @@ impl Conversation {
             .input
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("this harness takes no input after it is launched"))?;
+        if let Ok(mut work) = self.work.lock() {
+            work.last = Instant::now();
+        }
         sink.send(input)
     }
 
@@ -919,6 +1015,7 @@ fn pump(
     input: Option<Arc<dyn AgentInputSink>>,
     fire: Option<AskFire>,
     turns: Arc<Turns>,
+    work: Arc<Mutex<Work>>,
     mut cards: Cards,
 ) {
     let out = stream.out.clone();
@@ -949,6 +1046,10 @@ fn pump(
                 break;
             }
         };
+
+        if let Ok(mut work) = work.lock() {
+            work.see(&event);
+        }
 
         // The last turn's reason is the conversation's, since a harness that
         // ends after a failed turn ended because of it.
@@ -2165,7 +2266,9 @@ mod tests {
             ended: Arc::new(AtomicBool::new(false)),
             stream: Stream {
                 id,
-                out: kubiq_proto::bus::hub().1.mailbox(kubiq_proto::bus::To::Everyone),
+                out: kubiq_proto::bus::hub()
+                    .1
+                    .mailbox(kubiq_proto::bus::To::Everyone),
                 seq: Arc::default(),
                 flags: ConvFlags::new(id, false, false),
             },
@@ -2176,6 +2279,7 @@ mod tests {
             harness_title: Arc::new(Mutex::new(None)),
             flags: ConvFlags::new(id, false, false),
             turns: Arc::new(Turns::default()),
+            work: Arc::new(Mutex::new(Work::new())),
             steers: false,
         };
         (conversation, seen)
@@ -2214,6 +2318,50 @@ mod tests {
     /// Upstream makes this the cancelling client's obligation, and it is not a courtesy: a
     /// harness holding an unanswered request has no timeout to fall back on, so the turn it
     /// belongs to would never end.
+    /// A background subagent outlives the turn that started it. The conversation is idle only when
+    /// it has answered, or when the user cancelled the turn.
+    #[test]
+    fn a_conversation_is_not_idle_while_a_subagent_runs() {
+        use agent_manager::io::StopReason as LibReason;
+        let started = |id: &str, kind| AgentEvent::ToolCall {
+            call: LibCall {
+                id: id.to_string(),
+                title: String::new(),
+                kind,
+                status: LibStatus::InProgress,
+                content: Vec::new(),
+                locations: Vec::new(),
+                raw_input: None,
+                raw_output: None,
+                origin: Default::default(),
+            },
+        };
+        let ended = |stop_reason| AgentEvent::TurnEnded {
+            stop_reason,
+            error: None,
+        };
+        let (conversation, _) = recording();
+        assert!(conversation.idle_for().is_some());
+
+        conversation.see_for_test(&started("read", LibKind::Read));
+        conversation.see_for_test(&started("task", LibKind::Delegate));
+        conversation.see_for_test(&ended(LibReason::EndTurn));
+        assert!(conversation.idle_for().is_none(), "the subagent runs");
+
+        conversation.see_for_test(&AgentEvent::ToolCallUpdate {
+            update: agent_manager::io::ToolCallUpdate {
+                id: "task".to_string(),
+                status: Some(LibStatus::Completed),
+                ..Default::default()
+            },
+        });
+        assert!(conversation.idle_for().is_some(), "it answered");
+
+        conversation.see_for_test(&started("task2", LibKind::Delegate));
+        conversation.see_for_test(&ended(LibReason::Cancelled));
+        assert!(conversation.idle_for().is_some(), "the user cancelled it");
+    }
+
     #[test]
     fn a_cancel_answers_every_outstanding_permission_first() {
         let (conversation, seen) = recording();

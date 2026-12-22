@@ -22,6 +22,7 @@ decides what an agent may reach. Both are sections of [Settings](settings). What
 | **Command** | On an entry's page: the command Kubiq starts that harness with. All the entries of the harness use it |
 | **ACP connection** | On the page of a tool that has a native and an ACP version; off, only the native one is offered, which states more about context and spend |
 | **Capabilities** | On the page of a harness that speaks ACP: what it reported it supports. [Inside a conversation](agents-conversation) describes it |
+| **Unload after** | At the bottom of the list: how long an agent that finished may stay idle before Kubiq stops it. **1 hour** unless you change it, and **Never** turns it off. The conversation stays, and your next message starts the agent again |
 | **Registry** | A second tab that finds more harnesses from the Agent Client Protocol registry; **Check** looks for them on this machine, **Locate…** points Kubiq at one's command, **Download**, **Install** and **Update** fetch it, and **Show … more** lists those not found |
 | **Confine agents to their project** | An agent reads and writes only its project's folder plus a throwaway configuration of its own; off, it can reach the whole machine |
 | **The agent's home** | Which home folder a confined agent runs with: **Your home**, **A fresh one each run**, or **A named home** kept between runs |

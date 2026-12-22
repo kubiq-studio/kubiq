@@ -359,6 +359,11 @@ impl Armed {
         open
     }
 
+    /// Whether a dialog of this conversation still waits, for the end of the turn or for the user.
+    pub fn waits_for(&self, agent: AgentId) -> bool {
+        self.lock().rows.iter().any(|row| row.agent == agent)
+    }
+
     /// How many dialogs are registered, raised or not, settled or not. For the tests and for a
     /// log line.
     pub fn len(&self) -> usize {
@@ -379,7 +384,11 @@ impl Armed {
     /// coordinator checks it against the conversation an answer names, so a client cannot settle
     /// another conversation's row.
     pub fn owner(&self, ask_id: AskId) -> Option<AgentId> {
-        self.lock().rows.iter().find(|row| row.ask_id == ask_id).map(|row| row.agent)
+        self.lock()
+            .rows
+            .iter()
+            .find(|row| row.ask_id == ask_id)
+            .map(|row| row.agent)
     }
 
     /// Poisoned means a thread panicked holding it, and the table is a list of questions rather

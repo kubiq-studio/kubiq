@@ -300,6 +300,18 @@ impl Figures {
         self.inner.briefs.load(Ordering::SeqCst) > 0
     }
 
+    /// Whether an illustrator draws for this conversation, or will.
+    pub fn draws_for(&self, asker: AgentId) -> bool {
+        let state = self.lock();
+        let board = &state.board;
+        board
+            .queue
+            .iter()
+            .chain(board.running.values().map(|run| &run.job))
+            .any(|job| job.asker == asker)
+            || board.ending.iter().any(|(by, _)| *by == asker)
+    }
+
     /// Take the oldest brief whose project has a place for one more illustrator.
     pub fn next_brief(&self) -> Option<Assigned> {
         let mut state = self.lock();

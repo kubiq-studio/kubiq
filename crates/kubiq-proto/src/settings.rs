@@ -78,6 +78,14 @@ pub struct HostSettings {
     /// remembered; off, the chat tab still comes back but waits for the user to restore it.
     #[serde(default = "restore_conversations_default")]
     pub restore_conversations: bool,
+    /// How many minutes a conversation may stay idle before the host unloads it: its harness
+    /// stops, the transcript stays, and the next message starts the harness again on the same
+    /// session. Sixty by default. `0` never unloads one.
+    ///
+    /// Only a conversation that has nothing left to do and that its harness can load again is
+    /// unloaded. The coordinator owns that test.
+    #[serde(default = "unload_idle_minutes_default")]
+    pub unload_idle_minutes: u32,
     /// Which `$HOME` a confined agent runs with.
     ///
     /// [`AgentHome::Inherit`] by default, and that is not a soft default: a replaced home aims
@@ -1022,7 +1030,10 @@ pub enum RemoteScheme {
 ///
 /// Twenty-nine adds [`HostSettings::canvas`]. An older build drops it on its next write, and the
 /// canvas is off again.
-pub const HOST_SETTINGS_SCHEMA: u32 = 29;
+///
+/// Thirty adds [`HostSettings::unload_idle_minutes`]. An older build drops it on its next write,
+/// and a user who had set another time, or never, goes back to one hour.
+pub const HOST_SETTINGS_SCHEMA: u32 = 30;
 
 fn figures_default() -> bool {
     true
@@ -1038,6 +1049,10 @@ fn auto_name_conversations_default() -> bool {
 
 fn restore_conversations_default() -> bool {
     true
+}
+
+fn unload_idle_minutes_default() -> u32 {
+    60
 }
 
 fn retain_conversations_days_default() -> u32 {
@@ -1143,6 +1158,7 @@ impl Default for HostSettings {
             figure_layout: None,
             canvas: false,
             restore_conversations: restore_conversations_default(),
+            unload_idle_minutes: unload_idle_minutes_default(),
             agent_home: AgentHome::default(),
             extra_grants: Vec::new(),
             agent_commands: BTreeMap::new(),

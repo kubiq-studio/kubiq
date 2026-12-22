@@ -88,6 +88,9 @@ const SUGGEST_DEADLINE: Duration = Duration::from_secs(60);
 /// reaches a window that already has the board open.
 const TASK_SYNC_EVERY: Duration = Duration::from_secs(2);
 
+/// How often the conversations are looked at for one to unload because it is idle.
+const IDLE_CHECK_EVERY: Duration = Duration::from_secs(15);
+
 /// How old a project's discovered runner targets may be before an ask for its tools starts another
 /// scan. The ask is still answered at once from what is held; this only paces the re-reads.
 const RUNNER_FRESH: Duration = Duration::from_secs(3);
@@ -609,6 +612,9 @@ struct Coordinator {
     /// When the loaded task files were last compared to disk, which is what paces
     /// [`Self::sync_tasks_due`].
     tasks_synced: Instant,
+    /// When the conversations were last looked at for an idle one, which is what paces
+    /// [`Self::unload_idle`].
+    idle_checked: Instant,
     /// Every conversation started since this run began, including the ones that have since ended.
     /// A counter rather than a length, because what it counts is gone. A relaunch of the same
     /// agent counts again, deliberately: it is a second harness process on a second pump thread,
@@ -1801,6 +1807,7 @@ impl Coordinator {
             device_logins: HashMap::new(),
             started: Instant::now(),
             tasks_synced: Instant::now(),
+            idle_checked: Instant::now(),
             agents_this_run: 0,
             usage,
             meta,
@@ -1914,6 +1921,8 @@ impl Coordinator {
             self.collect_settled_writes();
             self.flush_held_answers();
             self.flush_mission_feedback();
+            // After every delivery above, so an agent that something waits for has it by now.
+            self.unload_idle_due();
             self.register_clones();
             self.release_idle_git();
             self.projects.flush_due(Instant::now());
@@ -7703,6 +7712,64 @@ impl Coordinator {
         self.wake_runner_after(agent_id);
     }
 
+    /// Look for an idle conversation every [`IDLE_CHECK_EVERY`].
+    fn unload_idle_due(&mut self) {
+        if self.idle_checked.elapsed() >= IDLE_CHECK_EVERY {
+            self.idle_checked = Instant::now();
+            self.unload_idle();
+        }
+    }
+
+    /// Unload one conversation that has been idle for longer than
+    /// [`HostSettings::unload_idle_minutes`](kubiq_proto::settings::HostSettings::unload_idle_minutes).
+    /// It is the unload that a window can ask for, so the next prompt starts the harness again.
+    ///
+    /// **One per pass**, because an unload waits for the harness to stop on this thread.
+    fn unload_idle(&mut self) {
+        let minutes = self.settings.host().unload_idle_minutes;
+        if minutes == 0 {
+            return;
+        }
+        let limit = Duration::from_secs(u64::from(minutes) * 60);
+        let idle = self
+            .conversations
+            .iter()
+            .filter(|(_, conversation)| conversation.idle_for().is_some_and(|idle| idle >= limit))
+            .map(|(agent_id, _)| *agent_id)
+            .find(|agent_id| self.can_unload_idle(*agent_id));
+        let Some((agent_id, client)) = idle.and_then(|agent_id| {
+            let (client, _) = self.conversation_owners.get(&agent_id)?;
+            Some((agent_id, *client))
+        }) else {
+            return;
+        };
+        tracing::info!(agent = %agent_id, minutes, "unloading an idle conversation");
+        self.unload_conversation(client, agent_id);
+    }
+
+    /// Whether an idle conversation can go and lose nothing: its harness can load the session
+    /// again, and nothing outside the harness waits on it.
+    fn can_unload_idle(&self, agent_id: AgentId) -> bool {
+        let Some(pending) = self.pending_conversations.get(&agent_id) else {
+            return false;
+        };
+        // An ACP agent says whether it can load a session. A harness with its own bridge can.
+        let returns = pending.resume.is_some()
+            && self.agents.multi_turn(&pending.agent_type)
+            && (!self.agents.speaks_acp(&pending.agent_type)
+                || self.loads_sessions(&pending.agent_type));
+        returns
+            && !self.armed.waits_for(agent_id)
+            && !self.held_answers.contains_key(&agent_id)
+            && !self.doc_queue.has(agent_id)
+            && !self.figures.draws_for(agent_id)
+            && !self.canvases.works_for(agent_id)
+            && !self
+                .missions
+                .lock()
+                .holds_agent(pending.project_id, agent_id)
+    }
+
     /// Wake the runner for a conversation that has just left the pump map, whatever took it.
     fn wake_runner_after(&mut self, agent_id: AgentId) {
         if let Some((_, project_id)) = self.conversation_owners.get(&agent_id).copied() {
@@ -13159,6 +13226,98 @@ mod tests {
             &messages[0],
             Message::ConversationUnloaded { agent_id: id } if *id == agent_id
         ));
+    }
+
+    /// A live conversation that `Coordinator::unload_idle` may take: a harness with a bridge of its
+    /// own, and a session to resume.
+    fn seed_resumable(
+        coordinator: &mut Coordinator,
+        client: &kubiq_proto::bus::Client,
+    ) -> (AgentId, ProjectId) {
+        let (agent_id, project_id) = seed_live_conversation(coordinator, client, 5);
+        let pending = coordinator
+            .pending_conversations
+            .get_mut(&agent_id)
+            .unwrap();
+        pending.agent_type = "claude-code".to_string();
+        pending.resume = Some("session".to_string());
+        (agent_id, project_id)
+    }
+
+    #[test]
+    fn a_conversation_idle_for_longer_than_the_setting_is_unloaded() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, _) = seed_resumable(&mut coordinator, &client);
+
+        coordinator.conversations[&agent_id].age_for_test(Duration::from_secs(59 * 60));
+        coordinator.unload_idle();
+        assert!(coordinator.conversations.contains_key(&agent_id), "59 min");
+
+        coordinator.conversations[&agent_id].age_for_test(Duration::from_secs(2 * 60));
+        coordinator.unload_idle();
+        assert!(!coordinator.conversations.contains_key(&agent_id));
+        assert!(
+            coordinator.pending_conversations[&agent_id]
+                .resume
+                .is_some(),
+            "the next prompt continues the same session"
+        );
+        assert!(drain_all(&client).iter().any(|message| matches!(
+            message,
+            Message::ConversationUnloaded { agent_id: id } if *id == agent_id
+        )));
+    }
+
+    #[test]
+    fn zero_minutes_never_unloads_an_idle_conversation() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, _) = seed_resumable(&mut coordinator, &client);
+        coordinator
+            .settings
+            .update_host(|host| host.unload_idle_minutes = 0)
+            .unwrap();
+        coordinator.conversations[&agent_id].age_for_test(Duration::from_secs(10 * 3600));
+        coordinator.unload_idle();
+        assert!(coordinator.conversations.contains_key(&agent_id));
+    }
+
+    /// Everything that keeps an idle conversation up: a turn, a dialog that waits for the user, and
+    /// no session to come back to.
+    #[test]
+    fn a_conversation_that_something_waits_on_is_not_unloaded() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, _) = seed_resumable(&mut coordinator, &client);
+        let day = Duration::from_secs(24 * 3600);
+        let stays = |coordinator: &mut Coordinator, why: &str| {
+            coordinator.conversations[&agent_id].age_for_test(day);
+            coordinator.unload_idle();
+            assert!(coordinator.conversations.contains_key(&agent_id), "{why}");
+        };
+
+        coordinator.conversations[&agent_id]
+            .prompt("work".to_string())
+            .unwrap();
+        stays(&mut coordinator, "a turn is in flight");
+        coordinator.conversations[&agent_id].end_turn_for_test();
+
+        coordinator.armed.arm(agent_id, Vec::new());
+        stays(&mut coordinator, "a dialog waits for the user");
+        coordinator.armed.close_for_agent(agent_id);
+
+        let pending = coordinator
+            .pending_conversations
+            .get_mut(&agent_id)
+            .unwrap();
+        let session = pending.resume.take();
+        stays(&mut coordinator, "there is no session to resume");
+
+        coordinator
+            .pending_conversations
+            .get_mut(&agent_id)
+            .unwrap()
+            .resume = session;
+        coordinator.unload_idle();
+        assert!(!coordinator.conversations.contains_key(&agent_id));
     }
 
     #[test]
