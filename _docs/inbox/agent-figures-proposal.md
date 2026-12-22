@@ -1,10 +1,10 @@
 ---
 id: inbox-agent-figures
-title: Proposal — agent figures, a picture an agent draws in the chat
+title: Proposal — agent figures and the companion canvas
 kind: proposal
 status: proposal
-summary: One MCP tool, `draw_figure`, that puts a diagram, a chart, an SVG picture or a rendered HTML page into the agent chat as a card with a zoom dialog. The agent states meaning and Kubiq computes the layout. The first version uses only the engines already in the tree, and a host registry lets a later build add ELK for layout or an HTML renderer. An optional brief hands the drawing to a background agent.
-read_when: you are deciding how an agent shows a picture in a transcript, adding a figure format, choosing a graph layout engine, or choosing how HTML becomes an image
+summary: One MCP tool, `draw_figure`, that puts a diagram, a chart, an SVG picture or a rendered HTML page into the agent chat as a card with a zoom dialog. The agent states meaning and Kubiq computes the layout. The first version uses only the engines already in the tree, and a host registry lets a later build add ELK for layout or an HTML renderer. An optional brief hands the drawing to a background agent. It also lists the tested fixes for the Mermaid render, and it adds a companion web canvas, a live page that a dedicated agent keeps drawing beside the chat.
+read_when: you are deciding how an agent shows a picture in a transcript, adding a figure format, choosing a graph layout engine, choosing how HTML becomes an image, improving the Mermaid render, or designing a live web canvas for an agent
 updated: 2026-12-22
 depends_on: [feat-chat, tech-ui, tech-transport, tech-architecture, tech-decisions, inbox-a2ui]
 ---
@@ -15,7 +15,8 @@ An agent explains a system with prose, and the reader builds the picture in thei
 lets the agent show the picture. A **figure** is one static picture that an agent draws into its
 conversation. The chat shows it as a card, and a click opens it in a large dialog with pan and zoom.
 
-Figures are not interactive in this proposal. §9 says what the design keeps open for that.
+Figures are not interactive in this proposal. §9 says what the design keeps open for that. A second,
+parallel part adds a **canvas**: a live web page that a dedicated agent keeps drawing (§11).
 
 ## 1. Recommendation
 
@@ -26,8 +27,9 @@ Figures are not interactive in this proposal. §9 says what the design keeps ope
    engine registry, so that a stronger library is an addition and not a rewrite (§4, §5).
 5. Let the agent send a `brief` instead of a source. A background agent then draws the figure,
    and the main turn does not wait (§6).
-
-Most of the parts exist. The new work is the layout call, the charts, the figure block and the store.
+6. **Correct the Mermaid render before the chat shows it** (§10). Today a class diagram can state the wrong
+   relation. The pinned version can draw all of it well with other settings.
+7. Build the companion canvas as a separate track (§11). It shares the illustrator and nothing else.
 
 ## 2. What the tree has today
 
@@ -200,8 +202,7 @@ pub trait HtmlEngine: Send + Sync {
 | **`takumi` 2.23** | First choice. A Rust library, MIT or Apache-2.0. HTML and CSS to SVG or raster, with flex, grid and tables. No browser |
 | `blitz` 0.3 beta | Second choice. More complete CSS, but beta and a large dependency tree |
 | Webview snapshot | macOS only today (`G483`). The page can run scripts |
-| Headless Chrome or Edge | A large process with an unknown version |
-| Servo | Too large for a still picture ([`servo-engine.md`](../references/servo-engine.md)) |
+| Headless Chrome, Edge or Servo | Too large for a still picture ([`servo-engine.md`](../references/servo-engine.md)) |
 
 An engine that returns SVG shares the zoom route of §8. The palette reaches the page as CSS variables
 (`--bg`, `--text`, `--accent`). When an engine is registered, the tool lists `html`.
@@ -248,8 +249,7 @@ These limits apply:
 - Two illustrators run at the same time in one project. Others wait.
 - Its token use counts on the conversation that asked, as a delegate's use does. The card shows the model.
 - The main agent receives no picture. It knows the id and the brief, and can send `replaces` later.
-
-A harness subagent can also call `draw_figure` itself. That needs no extra work.
+- A harness subagent can also call `draw_figure` itself. That needs no extra work.
 
 ## 7. How a figure travels
 
@@ -333,22 +333,165 @@ This proposal builds none of these. It avoids choices that prevent them:
 - `blocks` is A2UI, which has actions. [`a2ui-proposal.md`](./a2ui-proposal.md) covers the return path.
 - A figure has an id and revisions. "Change the figure" is a new revision, not a new kind of object.
 
-## 10. Phases
+## 10. Mermaid: make the current render good
+
+A comparison drew six diagrams (flowchart, state, ER, class, sequence, Gantt) in light and dark. One side
+was `crates/kubiq/src/state/diagrams.rs` as it is. The other was mermaid.js 11.17.2 in Chromium.
+
+**The renderer is not the problem. The way that Kubiq calls it is.** The pinned `merman` 0.8.0 comes close to
+mermaid.js after the changes below. Each change ran in a test program, not yet in Kubiq.
+
+| Defect today | Cause | Fix | Result |
+|---|---|---|---|
+| Text overflows its box, and class and ER rows do not align | Widths are estimates. The painted font is another one | Measure with the font that GPUI paints: `DeterministicTextMeasurer::with_width_callback`, and the same `fontFamily` in the config | Fixed |
+| **Class diagrams state the wrong relation.** Aggregation shows as composition, and the inheritance triangle is filled | The CSS parser of `resvg` does not support `[id$=…]`, so it drops the rule that empties the marker | A postprocessor removes those selectors and keeps the class selector beside them. Do not strip `!important` | Fixed |
+| Dark borders fade to nothing, and class divider lines are missing | The dark theme strokes boxes with a gradient | Theme `base`, `look: classic`, and `themeVariables` from Kubiq tokens | Fixed |
+| State boxes are almost twice too wide, and flowchart labels wrap early | The defaults of `merman` 0.8.0: `minNodeWidth` and `wrappingWidth` are 120 | `minNodeWidth: 0` for both, and `wrappingWidth: 200` for flowcharts | Fixed |
+| Gantt dates overlap | The width is fixed at 800 px | `gantt.useWidth`, from the length of the time axis | Fixed at 1200 px |
+| A label on a return edge sits near the end of the edge | The layout in `merman` | None in Kubiq. Report it to the project | Open |
+
+Two more rules apply:
+
+- **The colours come from tokens**, so a diagram matches the window and not the purple default theme.
+- `RENDERER` in `diagrams.rs` is part of the cache key. Each step that changes the output changes that string.
+  The token values enter the key too.
+
+**A corpus stops regressions.** Keep the six sources and more families under the test assets. A test checks
+facts in the SVG: no text is wider than its box, aggregation markers are hollow, and no stroke is a gradient.
+A `just` recipe draws the side-by-side sheet for a person to review.
+
+**The upgrade is a separate step.** `merman` 0.13.1 has native themes, a line-width callback and its own `layout-shoal`.
+It was not compared: with default features it refused five of the six diagrams, and it needs `parity-svg` or
+another configuration. Upgrade only if the corpus is better than the tuned 0.8.0.
+
+The test used `resvg` and the fonts of a Linux container. GPUI uses its own copy of the renderer, so the first
+step in Kubiq is to repeat the sheet there.
+
+## 11. The companion canvas
+
+A figure is one finished picture in the transcript. A **canvas** is a live page beside the chat that changes
+while the work continues: an animated flow, a chart that grows, a diagram that gains a part in each turn.
+
+**The two run in parallel.** They have separate servers and separate stores, and neither one needs the other.
+They meet in one place: *Pin to chat* turns the current view of a canvas into a figure.
+
+| | Figure | Canvas |
+|---|---|---|
+| Where | A card in the transcript | A tab, or a window of its own |
+| Life | One picture, with revisions | Open until the user closes it |
+| Drawn by | Kubiq's native engines | JavaScript libraries in a web page |
+| Author | The main agent or an illustrator | A canvas agent that stays available |
+
+### The open channel
+
+```text
+main agent -- canvas(open | send | status | close) --> host -- message --> canvas agent
+                                               ^                      |
+                                               |          canvas_write, canvas_patch,
+                                               |          canvas_data, canvas_look
+                                               |                      v
+user <---- tab or window <---- bridge <---- interface <-------- canvas store
+  |                                                                   ^
+  +-- types in the canvas, clicks an element ---> canvas agent -------+
+```
+
+The server `kubiq-canvas` gives each side only its own tools.
+
+- **The main agent gets one tool, `canvas`.** `open` takes a title and a brief. `send` takes one short message,
+  such as "the cache now sits before the store". Both answer at once with the canvas id. The main agent
+  never sees page code.
+- **The canvas agent gets four tools.** `canvas_write` creates files. `canvas_patch` replaces text in one file.
+  `canvas_data` sends new values to the page without a change of code. `canvas_look` returns a picture and
+  the console errors.
+- **The user has a prompt line under the canvas.** It goes to the canvas agent, so the main conversation
+  does not stop and does not grow.
+
+The canvas agent is an illustrator (§6) that lives longer. The same rules give its account, its model and its token count.
+The host queues messages and joins those that wait. After ten idle minutes it stops the process and keeps the
+harness session. The next message resumes it. One conversation has at most three canvases, and one agent for each.
+
+`send` is one-way. When the canvas agent finishes, the card in the chat shows one status line. The main agent
+reads that line with `canvas(status)` when it needs it.
+
+### The page and its libraries
+
+The canvas is a new web panel tenant, `canvas`. It uses the loopback origin, the panel token, the typed frames and the
+hash-verified bundles that Excalidraw and draw.io use (`D105`, `D106`). It is not a `kubiq-browser` page, because
+that browser opens any site and has no document of its own.
+
+The libraries come in **packs**. A pack downloads once, on its first use, and then works offline. The page
+declares its packs, and an import map gives them short names. No page loads a library from the network.
+
+| Pack | Libraries | Licence |
+|---|---|---|
+| `core`, always present | D3, anime.js, Rough.js | ISC, MIT, MIT |
+| `diagrams` | mermaid.js, Cytoscape.js, elk.js | MIT, MIT, EPL-2.0 |
+| `charts` | ECharts | Apache-2.0 |
+| `3d` | Three.js | MIT |
+| Later: `flow`, `math` | React Flow with React, KaTeX | MIT |
+
+- elk.js is offered under EPL-2.0 or GPL-3.0. Kubiq chooses EPL-2.0, with the duties of §4.
+- **GSAP is not in a pack.** It has its own free licence and not an open-source one, so somebody must read its terms
+  first. anime.js covers the same need. p5.js is LGPL-2.1 and stays out for now.
+- `core` includes a small Kubiq helper: theme variables, `kubiq.onData`, `kubiq.emit`, `kubiq.snapshot`, and
+  steps with *Back* and *Next*. Four templates (animated flow, live chart, layered diagram, timeline) start a
+  page from a few lines, which saves most of the tokens.
+
+**The canvas also gives real mermaid.js.** A diagram that the native renderer draws badly can open there.
+
+### Isolation
+
+The agent writes the JavaScript, so the page is untrusted code. The existing tenants run code that Kubiq chose.
+This difference needs three walls:
+
+1. **The page runs in an inner frame, the stage**, with `sandbox="allow-scripts"` and no `allow-same-origin`. The
+   outer chrome page holds the bridge token. The stage cannot read it.
+2. **The stage has no network.** Its policy has `connect-src 'none'` and `form-action 'none'`, and it loads scripts only from
+   the pack routes. The policy of the chrome limits `frame-src` to the stage route, so the stage cannot leave
+   for another address. `unsafe-eval` is permitted in the stage only.
+3. **The stage and the chrome exchange five messages**: `scene`, `data`, `event`, `snapshot`, `error`. The chrome
+   checks the type and the size of each one, and limits the rate.
+
+**This needs a decision that extends `D105`.** `D105` says that frames are documents, not commands. The canvas keeps that:
+the agent changes files in the store, and the page receives the new document or the new values. The new part
+is a document that contains code, and the walls above are the condition for it. The page gets no path, no file and
+no tool.
+
+An `event` from the page is data for the canvas agent and never an approval. The page cannot start a turn of the main
+agent. A page that stops answering for five seconds gets a *Reload* button, and the last good revision stays available.
+
+### Look, keep, share
+
+- **`canvas_look` uses a picture that the page makes of itself**, from its SVG or its `<canvas>`. So it works without the
+  webview snapshot, which only macOS has. A page built from plain HTML gives only the console errors elsewhere.
+- The store is `<kubiq root>/sessions/<agent id>/canvas/<id>/`: the files, the data and the revisions. Each
+  `canvas_write` and `canvas_patch` is a revision, and the user can go back.
+- *Save to project* writes the folder and one HTML file with its libraries inside.
+- **On Linux the canvas opens in the external browser**, as the other web panels do. The channel is the same.
+
+## 12. Phases
 
 | Phase | Content | New library |
 |---|---|---|
-| **1. Fences** | Closed Mermaid fences draw in the transcript, with the zoom button. Sharp SVG zoom | None |
+| **1. Fences** | The Mermaid fixes and the corpus (§10). Then closed Mermaid fences draw in the transcript, with the zoom button. Sharp SVG zoom | None |
 | **2. Figures** | `kubiq-figure`, the server, the store, the card, the dialog, *Copy* and *Save*. Formats `graph`, `chart`, `mermaid`, `svg`. The engine registry, with `dagre` | None. `dugong` becomes a direct dependency |
 | **3. Illustrator** | `brief`, the placeholder, `preview`, the model choice | None |
 | **4. More formats** | `blocks`, `archify`, `excalidraw`, `drawio` | None |
 | **5. Added engines** | A spike and then an engine for each: `elk` and `html` | `elkrs`, `takumi` |
+| **C1. Canvas spike** | The stage, its walls, and the `core` pack, on macOS, Windows and a Linux browser | D3, anime.js, Rough.js |
+| **C2. Canvas** | `kubiq-canvas`, the canvas agent, the store, the tab, the prompt line, *Pin to chat* | None |
+| **C3. Packs** | `diagrams`, `charts`, `3d`, the templates, the saved HTML file | The rest of §11 |
 
-Phase 1 is useful alone. Phases 3, 4 and 5 depend on phase 2 and not on each other. The phase 5 spikes
-measure build time, binary size, layout time at 30, 100 and 200 nodes, and panics on bad input.
+Phase 1 is useful alone. The C phases run in parallel with the others. C2 needs the illustrator of phase 3, or
+builds that part first, and *Pin to chat* needs phase 2. The C1 spike must prove that the stage cannot reach the
+bridge or the network, including through WebRTC and navigation. If it can, the canvas stops there.
+Phases 3, 4 and 5 depend on phase 2 and not on each other. The phase 5 spikes measure build time, binary size, layout time at 30, 100 and 200 nodes, and panics on bad input.
 
-## 11. Settled by the user
+## 13. Settled by the user
 
 1. The first version uses what the tree has. Advanced libraries come later, through the engine registries.
 2. Every agent gets the tool. `kubiq-figure` is in `ALWAYS_MCPS`, with one switch in the settings.
 3. The illustrator uses the account of the agent that asked, with the model that fits the figure.
 4. A figure stays with its conversation. The card offers *Save to project* and *Copy*.
+5. The Mermaid render improves as part of this work.
+6. The canvas is a companion to the embedded figures. It runs in parallel and does not replace them.
