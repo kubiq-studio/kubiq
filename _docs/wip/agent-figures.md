@@ -25,3 +25,50 @@ The design is [the proposal](../inbox/agent-figures-proposal.md). These notes ho
 
 - `replaces` keeps the id. The proposal says that a revision goes in the same card, so a second id adds nothing.
 - The host checks the `path` of a node when it draws the figure. The window opens it as any project file.
+
+## Spike: ELK (`elkrs` 0.1.1)
+
+Good. The release build added about 4 MB and built in 90 seconds on two jobs. It has three dependencies.
+
+| Graph | Release | Debug |
+|---|---|---|
+| 30 nodes, 4 groups | 12 ms | 44 ms |
+| 100 nodes, 8 groups | 89 ms | 202 ms |
+| 200 nodes, 12 groups, 400 edges | 242 ms | 1.2 s |
+
+`mrtree` and `radial` take 2 ms for 100 nodes. `stress` takes 315 ms. No bad input caused a panic: an unknown
+target, an unknown algorithm and text that is not JSON are errors. ELK also places the large grouped graphs that
+`dugong` 0.8.0 loses a node on. It is a Cargo feature that is off by default, because of the duties of EPL-2.0.
+
+## Spike: HTML (`takumi` 2.23.2, `from-html` and `svg-backend`)
+
+Good. A page with a grid, a table, a gradient and shadows took 44 ms in a debug build, and looks like Chromium's
+picture of it. It has 96 packages in its lock file. It loads no image, no file and no script.
+
+- The source must be parsed as a document, or the styles of `body` have no effect.
+- It loads no system font. Register the fonts, a monospace one included.
+- A page can ask for a height of 33 million pixels. The engine must limit the height of the answer.
+- A nesting depth of more than 512 is an error, not a panic.
+
+## Spike: the walls of the canvas (C1)
+
+`node _tools/canvas-walls.mjs` serves a hostile stage and counts every contact with local HTTP, UDP and TCP
+listeners. A control run without the prelude must leak. If it does not, the probe says that it proves nothing.
+
+| Engine | Result |
+|---|---|
+| Chromium 159 | Held. The control run leaked through WebRTC, and 16 frames ran their own code. |
+| WebKitGTK 2.52 | No frame ran its own code. WebRTC is not proven, because this build has none. |
+| WKWebView on macOS, WebView2 on Windows | Not run. This work had no such computer. |
+
+The sandbox and the content policy are not enough. They stop each request and each navigation, but not WebRTC:
+
+- Chromium does not know the `webrtc 'block'` directive.
+- The prelude can remove `RTCPeerConnection`, but a `srcdoc` frame or a `javascript:` frame gives a new one.
+- `frame-src 'none'` does not stop these two kinds of frame.
+
+What closes it is Trusted Types, with a default policy that refuses markup that can hold a frame. The prelude must
+keep its own references to the built-ins. The first version used `RegExp.prototype.test`, and the stage replaced it
+and got out. An engine without Trusted Types must not start a stage. That excludes older macOS versions.
+
+Before the canvas is on by default, open the address that the tool prints in a web panel on macOS and on Windows.
