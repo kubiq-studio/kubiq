@@ -2,8 +2,7 @@
 //!
 //! The registry is the public JSON document at [`REGISTRY_URL`]. This module parses it (leniently:
 //! unknown fields are ignored, optional and `null` ones default), keeps a local copy with a
-//! [`TTL`], falls back to the snapshot bundled at build time ([`bundled`]) when there is none, and
-//! classifies every agent against the user's `PATH` and Kubiq's own install directory — see
+//! [`TTL`], and classifies every agent against the user's `PATH` and Kubiq's own install directory — see
 //! [`detect`]. Packages are never installed here: [`install_command`] only *names* the command,
 //! and the embedder runs it. A prebuilt binary is the one thing this module installs, through
 //! [`install_binary`], into `<install dir>/<id>/<version>/`.
@@ -32,9 +31,6 @@ pub const CACHE_FILE: &str = "acp-registry.json";
 
 /// How long a cached copy counts as current ([`is_stale`]).
 pub const TTL: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// The registry as it stood when this crate was built: what a first run with no network shows.
-pub const SNAPSHOT: &str = include_str!("acp_registry_snapshot.json");
 
 /// The directory, under the embedder's config root, prebuilt binaries are installed into.
 pub const INSTALLS_DIR: &str = "acp-agents";
@@ -154,11 +150,6 @@ pub fn parse(json: &str) -> Result<Registry> {
     serde_json::from_str(json).context("ACP registry: malformed JSON")
 }
 
-/// The bundled snapshot ([`SNAPSHOT`]), parsed.
-pub fn bundled() -> Registry {
-    parse(SNAPSHOT).unwrap_or_default()
-}
-
 /// Download the registry, returning the raw body (not yet validated).
 #[cfg(feature = "remote")]
 fn fetch_raw() -> Result<String> {
@@ -195,9 +186,10 @@ fn cache_age(dir: &Path) -> Option<Duration> {
     Some(modified.elapsed().unwrap_or_default())
 }
 
-/// Whether the cache in `dir` is missing or older than `ttl` — whether a refresh is due.
+/// Whether the cache in `dir` is missing, unparsable or older than `ttl` — whether a refresh is
+/// due.
 pub fn is_stale(dir: &Path, ttl: Duration) -> bool {
-    cache_age(dir).is_none_or(|age| age >= ttl)
+    cache_age(dir).is_none_or(|age| age >= ttl) || load_cached(dir).is_none()
 }
 
 /// Where a [`load`]ed registry came from.
@@ -210,12 +202,12 @@ pub enum Origin {
         /// How old it is.
         age: Duration,
     },
-    /// No usable cache: the snapshot bundled at build time.
-    Bundled,
+    /// No usable cache: the registry is empty until a refresh lands.
+    Missing,
 }
 
-/// The registry to show without touching the network: the cache in `dir` when it parses, else the
-/// bundled snapshot. Never fails.
+/// The registry to show without touching the network: the cache in `dir` when it parses, else an
+/// empty one. Never fails.
 pub fn load(dir: &Path) -> (Registry, Origin) {
     match load_cached(dir) {
         Some(registry) => {
@@ -223,7 +215,7 @@ pub fn load(dir: &Path) -> (Registry, Origin) {
             let origin = if age < TTL { Origin::Fresh } else { Origin::Cached { age } };
             (registry, origin)
         }
-        None => (bundled(), Origin::Bundled),
+        None => (Registry::default(), Origin::Missing),
     }
 }
 
@@ -247,8 +239,7 @@ pub struct Refreshed {
 
 /// Fetch the registry and write it to `<dir>/acp-registry.json` atomically (temp file, then
 /// rename). When the fetch fails, fall back to the cached copy and say so in
-/// [`Refreshed::source`]; with no cache either, the fetch's error is returned (and [`load`] is
-/// what still has an answer).
+/// [`Refreshed::source`]; with no cache either, the fetch's error is returned.
 #[cfg(feature = "remote")]
 pub fn refresh(dir: &Path) -> Result<Refreshed> {
     let fetched = fetch_raw().and_then(|body| parse(&body).map(|r| (body, r)));
@@ -1270,19 +1261,15 @@ mod tests {
     }
 
     #[test]
-    fn the_bundled_snapshot_parses() {
-        let r = bundled();
-        assert!(r.agents.len() > 10, "{}", r.agents.len());
-        assert!(r.agents.iter().any(|a| a.id == "mistral-vibe"));
-    }
-
-    #[test]
-    fn load_falls_back_to_the_snapshot_and_ages_the_cache() {
+    fn load_is_empty_without_a_cache_and_ages_one() {
         let dir = tempfile::tempdir().unwrap();
         assert!(is_stale(dir.path(), TTL));
         let (r, origin) = load(dir.path());
-        assert_eq!(origin, Origin::Bundled);
-        assert!(!r.agents.is_empty());
+        assert_eq!(origin, Origin::Missing);
+        assert!(r.agents.is_empty());
+        std::fs::write(dir.path().join(CACHE_FILE), "not json").unwrap();
+        assert!(is_stale(dir.path(), TTL));
+        assert_eq!(load(dir.path()).1, Origin::Missing);
         std::fs::write(dir.path().join(CACHE_FILE), FIXTURE).unwrap();
         assert!(!is_stale(dir.path(), TTL));
         assert!(is_stale(dir.path(), Duration::ZERO));

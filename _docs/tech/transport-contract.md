@@ -3922,9 +3922,10 @@ order, each `id`, `name`, `version`, `description`, an `AcpRegistryStatus` (`ins
 composed into anything, `builtin?` naming the built-in harness it is (`copilot`, `grok`, `opencode`),
 which is never added a second time, `verified` (a `downloadable` agent's archive has a published
 checksum, `D218`) and `update?` (the registry's newer version of an installed binary, shown and never
-acted on, `D221`). `note` says which copy the list is: fetched within 24 hours, cached and how old, or
-the bundled snapshot (`D220`); a stale cache is refreshed in the background and the check is sent again
-when the fetch lands. `InstallAcpAdapter { id }` downloads a `downloadable` agent's binary, or runs the
+acted on, `D221`). `note` says which copy the list is: fetched within 24 hours, or cached and
+how old (`D220`); a stale cache is refreshed in the background and the check is sent again
+when the fetch lands. With no cache the one answer waits for the fetch, and if it fails `agents` is empty
+and `note` says why (`D301`). `InstallAcpAdapter { id }` downloads a `downloadable` agent's binary, or runs the
 validated package install, and is answered with `AcpAdapterInstalled`, then a fresh check. Both requests
 run on threads of their own and a drone refuses them. `HostSettings.acp_agents` is the registry ids the
 user added, resolved at start from the cached registry with no network call; `HOST_SETTINGS_SCHEMA` is 22
