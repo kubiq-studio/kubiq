@@ -375,11 +375,11 @@ impl Harness for Copilot {
     /// `copilot login` with `COPILOT_HOME=<home>`, and the real `HOME` left alone: the login
     /// lands in the home's `config.json` (or the OS credential store Copilot picks), where every
     /// run of the profile reads it, and Copilot refreshes it from then on. Nothing is captured.
-    fn login_home(&self, home: &Path) -> Result<Launch> {
+    fn login_home(&self, home: Option<&Path>) -> Result<Launch> {
         Ok(Launch {
             program: "copilot".to_string(),
             args: vec!["login".to_string()],
-            env: vec![("COPILOT_HOME".to_string(), home.display().to_string())],
+            env: super::home_env("COPILOT_HOME", home),
             env_remove: Vec::new(),
             env_clear: false,
         })
@@ -1187,7 +1187,7 @@ mod tests {
     #[test]
     fn login_home_logs_in_through_copilot_home_and_leaves_home_alone() {
         let home = tempfile::TempDir::new().unwrap();
-        let launch = Copilot::new().login_home(home.path()).unwrap();
+        let launch = Copilot::new().login_home(Some(home.path())).unwrap();
 
         assert_eq!(launch.program, "copilot");
         assert_eq!(launch.args, vec!["login"]);

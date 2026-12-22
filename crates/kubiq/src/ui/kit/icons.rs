@@ -24,6 +24,8 @@ pub enum KubiqIcon {
     ActionRename,
     /// this row is sent out to other people — three nodes joined, one source and two receivers
     ActionShare,
+    /// end the row's sign-in and keep the row — an arrow that leaves a door
+    ActionSignOut,
     /// stop the test the row is running
     ActionStop,
     /// draw an arrow that points at something in the picture
@@ -214,6 +216,7 @@ impl IconNamed for KubiqIcon {
             Self::ActionEdit => "icons/action-edit.svg",
             Self::ActionRename => "icons/action-rename.svg",
             Self::ActionShare => "icons/action-share.svg",
+            Self::ActionSignOut => "icons/action-sign-out.svg",
             Self::ActionStop => "icons/action-stop.svg",
             Self::AnnotateArrow => "icons/annotate-arrow.svg",
             Self::AnnotateCrop => "icons/annotate-crop.svg",
@@ -315,6 +318,7 @@ pub const ALL: &[KubiqIcon] = &[
     KubiqIcon::ActionEdit,
     KubiqIcon::ActionRename,
     KubiqIcon::ActionShare,
+    KubiqIcon::ActionSignOut,
     KubiqIcon::ActionStop,
     KubiqIcon::AnnotateArrow,
     KubiqIcon::AnnotateCrop,
@@ -426,6 +430,7 @@ pub fn bytes(path: &str) -> Option<&'static [u8]> {
         "icons/action-edit.svg" => ours!("action-edit"),
         "icons/action-rename.svg" => ours!("action-rename"),
         "icons/action-share.svg" => ours!("action-share"),
+        "icons/action-sign-out.svg" => ours!("action-sign-out"),
         "icons/action-stop.svg" => ours!("action-stop"),
         "icons/annotate-arrow.svg" => ours!("annotate-arrow"),
         "icons/annotate-crop.svg" => ours!("annotate-crop"),

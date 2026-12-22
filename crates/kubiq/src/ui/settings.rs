@@ -19,7 +19,7 @@ use kubiq_proto::connectors::{
 };
 use kubiq_proto::ids::{ConnectionId, PaneId, ProjectId};
 use kubiq_proto::messages::{
-    AccountInfo, AcpRegistryStatus, CliShortcutAction, LoginStatus, ShellIntegrationAction,
+    AcpRegistryStatus, CliShortcutAction, LoginStatus, ShellIntegrationAction,
 };
 use kubiq_proto::projects::IndexLevel;
 use kubiq_proto::settings::{AgentHome, RemoteCarrier, SshAuth, SshProfile};
@@ -36,7 +36,9 @@ use crate::state::settings::{
     MarkdownOpen, SettingsSection, SshMethod, TabClose, ToolEditScope, connect_error_note,
     describe_status, drone_uptime, drone_version_skew, magnitude,
 };
-use crate::state::settings::{ConnectorTab, FIELD_AGENT_HOME, FIELD_GRANT_PATH, HarnessTab};
+use crate::state::settings::{
+    ConnectorTab, FIELD_AGENT_HOME, FIELD_GRANT_PATH, HarnessForm, HarnessTab,
+};
 use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::choice_dropdown;
@@ -50,8 +52,9 @@ use crate::ui::kit::{
 };
 use crate::ui::kit::{
     ListHeader, Status, Width, banner, check_box_if, choice_group, discard_confirm,
-    ghost_button_if, list_row_with, loading, primary_button_if, record_list, row_verb, section_bar,
-    section_page, setting_row_status, state_chip, status_line, text_field, type_tag,
+    ghost_button_if, list_row_marked, list_row_with, loading, primary_button_if, record_list,
+    row_verb, section_bar, section_page, setting_row_status, state_chip, status_line, text_field,
+    toggle_pill_if, type_tag,
 };
 use crate::ui::sink::project::Form;
 use crate::ui::size;
@@ -334,17 +337,8 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                 ids::HARNESSES,
                 "Harnesses",
                 &[
-                    "claude",
-                    "codex",
-                    "gemini",
-                    "opencode",
-                    "copilot",
-                    "acp",
-                    "registry",
-                    "identities",
-                    "accounts",
-                    "login",
-                    "quota",
+                    "claude", "codex", "gemini", "opencode", "copilot", "acp", "registry",
+                    "accounts", "login", "sign in", "hide", "command", "quota",
                 ],
                 || KubiqIcon::HarnessAny.into(),
                 |ctx, window, cx| harnesses(ctx.app, window, cx),
@@ -2331,98 +2325,22 @@ fn harness_label<'a>(app: &'a AppState, agent_type: &'a str) -> &'a str {
         .unwrap_or(agent_type)
 }
 
-/// Which section a quota block is drawn in. Two things turn on it, and both are why this is a
-/// parameter rather than something the block could work out for itself.
-///
-/// **Element ids.** `Installed` and `Accounts` are two sections of one page, drawn in one frame
-/// with no id-bearing element between them, and the same `(account, harness)` pair reaches both —
-/// the harness row shows its first signed-in identity's reading. Two blocks built from the same
-/// id are one `GlobalElementId`, and the two `Refresh` buttons then share hover and press state.
-///
-/// **Whose figures these are.** Under `Accounts` the block sits inside the account's own header,
-/// so naming the identity again would be saying it twice. Under `Installed` the row is the
-/// harness, which runs as nobody, and an unattributed gauge there reads as the harness's own
-/// total rather than as one login's.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum QuotaScope {
-    /// A harness row under `Installed`, drawn on its first signed-in identity.
-    Harness,
-    /// One login under the account it belongs to.
-    Account,
-}
-
-impl QuotaScope {
-    fn tag(self) -> &'static str {
-        match self {
-            Self::Harness => "harness",
-            Self::Account => "account",
-        }
-    }
-
-    /// The identity the figures belong to, where the section around them has not already said it.
-    fn whose(self, account: &str) -> String {
-        match self {
-            Self::Harness if account.is_empty() => String::new(),
-            Self::Harness => format!("{account} \u{b7} "),
-            Self::Account => String::new(),
-        }
-    }
-}
-
-/// How much of one login's plan is left: a row per window the provider states, then the plan,
-/// the age of the reading and a refresh.
-///
-/// This is the surface that works when nothing is running, which is why every negative answer is
-/// drawn in place rather than hidden — except the two that the foot line already says (asked and
-/// nothing named, not asked yet) and a harness that states no limit, which draws nothing.
-///
-/// `account` is `None` where the surface has no identity in hand — a **harness** row under
-/// `Installed` that nobody has signed into. Then what is drawn is one sentence saying so and
-/// nothing else: no gauges, because a gauge is a reading of one login, and no `Refresh`, because
-/// there is no login to ask.
+/// How much of one harness entry's plan is left: a row per window the provider states, then the
+/// plan, whose it is and the age of the reading. `None` when there is nothing to say: the harness
+/// states no limit, or nothing was read yet. The row's Refresh is what reads it again.
 fn harness_quota(
     app: &AppState,
-    account: Option<&str>,
+    account: &str,
     agent_type: &str,
     now_ms: i64,
-    scope: QuotaScope,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let note = |text: String, colour| {
-        div()
-            .text_size(theme::font(Family::Chrome, Role::Meta))
-            .text_color(colour)
-            .child(SharedString::from(text))
-            .into_any_element()
-    };
-
-    let source = app
-        .workbench
-        .agent_types
-        .iter()
-        .find(|info| info.id == agent_type)
-        .map(|info| info.quota)
-        .unwrap_or_default();
+) -> Option<AnyElement> {
+    let source = app.workbench.agent_type(agent_type)?.quota;
     if !source.reports() {
-        return div().into_any_element();
+        return None;
     }
-
-    // No identity: the harness reports a limit, but a limit is always somebody's. Say that, and
-    // stop. Not "Not read yet." — there is no `Refresh` on this block and nothing for one to ask,
-    // so a sentence implying a reading is pending is an invitation to do something impossible.
-    let Some(account) = account else {
-        return div()
-            .pl_2()
-            .pb_1()
-            .child(note(
-                "Nobody is signed in \u{2014} a plan is always some identity's.".to_string(),
-                theme::text_faint(),
-            ))
-            .into_any_element();
-    };
-
     let snapshot = app.workbench.settings.quota(agent_type, account);
-    let mut block = div().flex().flex_col().gap_1().pl_2().pb_1();
+    let error = app.workbench.settings.quota_error(agent_type, account);
+    let mut block = div().flex().flex_col().gap_1();
 
     match snapshot {
         Some(snapshot) if !snapshot.gauges.is_empty() => {
@@ -2430,11 +2348,7 @@ fn harness_quota(
             // tooltip the footer's ring carries. The rows beside it keep the words.
             let ring = kit_quota_ring(
                 ElementId::Name(
-                    format!(
-                        "app-settings-{}-{account}-{agent_type}-quota-ring",
-                        scope.tag()
-                    )
-                    .into(),
+                    format!("app-settings-harness-{agent_type}-{account}-quota-ring").into(),
                 ),
                 snapshot,
                 28.,
@@ -2465,70 +2379,35 @@ fn harness_quota(
                     .child(rows),
             );
         }
-        // Asked and nothing named, or not asked yet: the foot line below ("plan —", "read … ago")
-        // already says which, so no sentence is drawn.
         Some(_) => {}
-        None if source.probeable() => {}
         // A push-only harness has nothing to read while it is idle: the provider states its
         // window during a turn and offers no way to ask.
-        None => {
-            block = block.child(note(
-                "Read while a turn runs \u{2014} this harness states its window unasked and \
-                 offers no way to ask."
-                    .to_string(),
-                theme::text_faint(),
-            ));
+        None if !source.probeable() => {
+            block = block.child(faint("Its plan shows here after an agent runs a turn."));
         }
+        None if error.is_none() => return None,
+        None => {}
     }
 
     // The host's sentence, verbatim: it is written to be read. Drawn beside whatever reading is
     // already on screen rather than in place of it — a refresh that failed does not make the last
     // good reading untrue.
-    if let Some(error) = app.workbench.settings.quota_error(agent_type, account) {
-        block = block.child(note(error.to_string(), theme::danger()));
+    if let Some(error) = error {
+        block = block.child(status_line(Status::Error, error));
     }
-
-    let mut foot = div().flex().items_center().gap_2().child(
-        div()
-            .flex_1()
-            .min_w(px(0.))
-            .text_size(theme::font(Family::Chrome, Role::Meta))
-            .text_color(theme::text_faint())
-            .child(SharedString::from(match snapshot {
-                // Who the provider says the home is signed in as, where it says (Codex): the one
-                // way to tell two identities signed in to the same provider account apart.
-                Some(snapshot) => format!(
-                    "{}plan {}{} \u{b7} read {} ago",
-                    scope.whose(account),
-                    snapshot.plan.as_deref().unwrap_or("\u{2014}"),
-                    snapshot
-                        .email
-                        .as_deref()
-                        .map(|email| format!(" \u{b7} {email}"))
-                        .unwrap_or_default(),
-                    magnitude(now_ms - snapshot.as_of * 1000)
-                ),
-                None => format!("{}plan \u{2014}", scope.whose(account)),
-            })),
-    );
-    foot = foot.child(ghost_button(
-        ElementId::Name(
-            format!(
-                "app-settings-{}-{account}-{agent_type}-quota-refresh",
-                scope.tag()
-            )
-            .into(),
-        ),
-        None,
-        "Refresh",
-        cx.listener({
-            let account = account.to_string();
-            let agent_type = agent_type.to_string();
-            move |this, _, _, cx| this.refresh_quota(agent_type.clone(), account.clone(), cx)
-        }),
-    ));
-
-    block.child(foot).into_any_element()
+    if let Some(snapshot) = snapshot {
+        // Who the provider says the entry is signed in as, where it says (Codex): the one way to
+        // tell two entries signed in to the same provider account apart.
+        let mut parts: Vec<String> = Vec::new();
+        parts.extend(snapshot.plan.as_deref().map(|plan| format!("Plan {plan}")));
+        parts.extend(snapshot.email.clone());
+        parts.push(format!(
+            "Read {} ago",
+            magnitude(now_ms - snapshot.as_of * 1000)
+        ));
+        block = block.child(faint(&parts.join(" \u{b7} ")));
+    }
+    Some(block.into_any_element())
 }
 
 /// One window the provider states: what it calls it, how full it is, the reading in words, and
@@ -4538,8 +4417,8 @@ fn login_status_kind(status: &LoginStatus) -> Status {
     match status {
         LoginStatus::Valid { .. } => Status::Ok,
         LoginStatus::Expired { .. } => Status::Error,
-        LoginStatus::Missing => Status::Warning,
-        LoginStatus::Unknown => Status::Pending,
+        LoginStatus::Missing | LoginStatus::Unread => Status::Warning,
+        LoginStatus::Unknown => Status::Ok,
     }
 }
 
@@ -5209,9 +5088,6 @@ fn grant_row(
 
 // ── Harnesses ───────────────────────────────────────────────────────
 
-/// Harnesses: the tools this machine has, the ACP registry, and the identities they sign in as,
-/// one tab each. A command, a sign-in, a harness's capabilities and an identity each open a
-/// drill-in page in place of the tabs.
 /// The Harnesses section's refusal banner: over the tabs, and over each of its drill-in pages, so a
 /// refusal that lands while one is open is seen there.
 fn harnesses_banner(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
@@ -5223,21 +5099,12 @@ fn harnesses_banner(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyEle
     )
 }
 
+/// Harnesses: one list of entries, default and named, and the ACP registry, one tab each. Adding an
+/// entry, editing one and signing in each open a drill-in page in place of the tabs.
 fn harnesses(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let settings = &app.workbench.settings;
     if settings.login.is_some() {
         return login_detail(app, window, cx);
-    }
-    if let Some(agent_type) = settings.harness_capabilities.clone() {
-        return capabilities_detail(app, &agent_type, cx);
-    }
-    if let Some(account) = settings
-        .identity
-        .as_ref()
-        .and_then(|id| settings.accounts.iter().find(|it| it.id == *id))
-        .cloned()
-    {
-        return identity_detail(app, &account, window, cx);
     }
 
     let tab = settings.harness_tab;
@@ -5250,7 +5117,15 @@ fn harnesses(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> Any
         cx,
     );
     let primary = match tab {
-        HarnessTab::Installed => None,
+        HarnessTab::Configured => Some(
+            primary_button(
+                "app-settings-add-harness",
+                Some(IconName::Plus),
+                "Add harness",
+                cx.listener(|this, _, window, cx| this.open_harness_add(window, cx)),
+            )
+            .into_any_element(),
+        ),
         HarnessTab::Registry if settings.acp_registry.checking => Some(
             loading(
                 "app-settings-acp-registry-checking",
@@ -5273,27 +5148,11 @@ fn harnesses(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> Any
             })
             .into_any_element(),
         ),
-        HarnessTab::Identities => Some(
-            primary_button(
-                "app-settings-add-identity",
-                Some(IconName::Plus),
-                "Add identity",
-                cx.listener(|this, _, window, cx| this.open_harness_login(window, cx)),
-            )
-            .into_any_element(),
-        ),
     };
     // Each tab is one list: its count is on the bar, and the list has no sub-heading.
     let count = match tab {
-        HarnessTab::Installed => Some(
-            app.workbench
-                .agent_types
-                .iter()
-                .filter(|info| !app.workbench.acp_sibling_gated(info))
-                .count(),
-        ),
+        HarnessTab::Configured => Some(app.workbench.harness_entries().len()),
         HarnessTab::Registry => acp_registry_shown(&settings.acp_registry),
-        HarnessTab::Identities => Some(settings.accounts.len()),
     };
     let bar = section_bar(
         "app-settings-harnesses",
@@ -5307,159 +5166,257 @@ fn harnesses(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> Any
     let mut body = Vec::new();
     body.extend(harnesses_banner(app, cx));
     match tab {
-        HarnessTab::Installed => body.push(harness_list(app, cx)),
+        HarnessTab::Configured => body.push(harness_list(app, cx)),
         HarnessTab::Registry => body.extend(acp_registry(app, cx)),
-        HarnessTab::Identities => body.push(identity_list(app, cx)),
     }
     section_page("app-settings-harnesses", bar, body)
 }
 
-/// One row per harness the host lists: its name, its command, its ACP switch where it has an
-/// ACP sibling, its capabilities where it speaks ACP, and the plan of its first signed-in
-/// identity under it.
-///
-/// **An ACP harness with a native sibling and its switch off draws no row** — it is offered
-/// nowhere. Its switch is on the native tool's row, which is what brings it back.
+/// One row per harness entry (`WorkbenchState::harness_entries`), default and named alike.
 fn harness_list(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let infos: Vec<&kubiq_proto::messages::AgentTypeInfo> = app
-        .workbench
-        .agent_types
-        .iter()
-        .filter(|info| !app.workbench.acp_sibling_gated(info))
-        .collect();
-    if infos.is_empty() {
+    if app.workbench.agent_types.is_empty() {
         return loading(
             "app-settings-harnesses-loading",
             Some("Loading harnesses\u{2026}"),
         )
         .into_any_element();
     }
-    div()
-        .flex()
-        .flex_col()
-        .children(
-            infos
-                .iter()
-                .map(|info| installed_row(app, info, now_ms, cx)),
-        )
-        .into_any_element()
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let rows: Vec<AnyElement> = app
+        .workbench
+        .harness_entries()
+        .into_iter()
+        .map(|(index, account)| {
+            harness_row(app, &app.workbench.agent_types[index], &account, now_ms, cx)
+        })
+        .collect();
+    record_list(
+        "app-settings-harness-entries",
+        ListHeader::untitled(rows.len(), None),
+        rows,
+        faint("No harness is installed on this machine. Add one with its command."),
+    )
 }
 
-fn installed_row(
+/// One harness entry: its mark and name, its sign-in state, and the same verbs on every row —
+/// Refresh, Sign in, Sign out, Hide and Edit. Its plan is under it.
+fn harness_row(
     app: &AppState,
     info: &kubiq_proto::messages::AgentTypeInfo,
+    account: &str,
     now_ms: i64,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let id = info.id.clone();
-    let custom = app
-        .workbench
-        .settings
-        .host
-        .agent_commands
-        .contains_key(&info.id);
-    let detail = if !info.available {
-        "Not installed. Set its command to use it."
-    } else if custom {
-        "Custom command"
-    } else {
-        "Default command"
+    let settings = &app.workbench.settings;
+    let default = account.is_empty();
+    let title = app.workbench.harness_title(&info.id, account);
+    let hidden = app.workbench.entry_hidden(&info.id, account);
+    let pair = (info.id.clone(), account.to_string());
+    let status = settings.statuses.get(&pair);
+    let element = |verb: &str| {
+        ElementId::Name(format!("app-settings-harness-{}-{account}-{verb}", info.id).into())
     };
 
-    let mut actions = Vec::new();
-    // The ACP sibling's switch, named for the tool: the native row holds the tool's own name.
-    for sibling in app.workbench.acp_siblings() {
-        if app
-            .workbench
-            .native_sibling(sibling)
-            .is_none_or(|native| native.id != info.id)
-        {
-            continue;
+    let mut detail = vec![
+        if default {
+            "Your own configuration"
+        } else {
+            "Its own configuration"
         }
-        let sibling_id = sibling.id.clone();
-        let on = app.workbench.settings.ui.acp_enabled.contains(&sibling.id);
-        let tip = SharedString::from(format!(
-            "Adds {}'s ACP connection as a separate harness. The native connection reports more.",
-            info.label
-        ));
-        actions.push(
-            check_label(
-                ElementId::Name(format!("app-settings-acp-enable-{}", sibling.id).into()),
-                "ACP",
-                on,
-                true,
-                cx.listener(move |this, _, _, cx| this.toggle_acp_harness(sibling_id.clone(), cx)),
-            )
-            .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-            })
-            .into_any_element(),
-        );
-    }
-    if info.acp {
-        let caps = id.clone();
-        actions.push(
-            icon_button(
-                ElementId::Name(format!("app-settings-{}-capabilities", info.id).into()),
-                IconName::Info,
-                "Capabilities",
-                false,
-                cx.listener(move |this, _, _, cx| this.open_harness_capabilities(caps.clone(), cx)),
-            )
-            .into_any_element(),
-        );
-    }
-    actions.push(
-        row_action(
-            ElementId::Name(format!("app-settings-{}-command", info.id).into()),
-            RowAction::Edit,
-            cx.listener(move |this, _, window, cx| {
-                this.open_harness_command(Some(id.clone()), window, cx)
-            }),
-        )
-        .tip("Edit command")
-        .into_any_element(),
-    );
-
-    // One sign-in row per identity, the same ones the identity page draws. Each carries its own
-    // plan, so the harness-level block only speaks when nobody is signed in.
-    let accounts: Vec<String> = app
-        .workbench
-        .settings
-        .accounts_for(&info.id)
-        .iter()
-        .map(|it| it.id.clone())
-        .collect();
-    // The native row comes first for every installed harness: the default login, with Check only.
-    // It carries the harness-level plan, so the "nobody is signed in" sentence is never drawn.
-    let native = info
-        .available
-        .then(|| login_row(app, "", &info.id, true, now_ms, cx));
-    let quota = if native.is_none() && accounts.is_empty() {
-        harness_quota(app, None, &info.id, now_ms, QuotaScope::Harness, cx)
+        .to_string(),
+    ];
+    if !info.available {
+        detail = vec!["Not installed. Set its command to use it".to_string()];
     } else {
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .children(native)
-            .children(
-                accounts
-                    .iter()
-                    .map(|account| login_row(app, account, &info.id, false, now_ms, cx)),
-            )
-            .into_any_element()
+        if settings.host.agent_commands.contains_key(&info.id) {
+            detail.push("Custom command".to_string());
+        }
+        match status {
+            Some(LoginStatus::Valid { expires_at_ms }) => detail.push(format!(
+                "Sign-in expires in {}",
+                magnitude(expires_at_ms - now_ms)
+            )),
+            Some(LoginStatus::Expired { expires_at_ms }) => detail.push(format!(
+                "Sign-in expired {} ago",
+                magnitude(now_ms - expires_at_ms)
+            )),
+            _ => {}
+        }
+    }
+
+    let mut chips = Vec::new();
+    if default {
+        chips.push(type_tag("Default"));
+    }
+    if hidden {
+        chips.push(state_chip("Hidden", theme::text_faint(), 1.0).into_any_element());
+    }
+    if info.available {
+        let state = status.map(|status| match status {
+            LoginStatus::Valid { .. } | LoginStatus::Unknown => ("Signed in", theme::success()),
+            LoginStatus::Expired { .. } => ("Expired", theme::danger()),
+            LoginStatus::Missing => ("Not signed in", theme::warning()),
+            LoginStatus::Unread => ("Not verified", theme::text_faint()),
+        });
+        chips
+            .extend(state.map(|(label, colour)| state_chip(label, colour, 1.0).into_any_element()));
+    }
+
+    let confirm = format!("app-settings-harness-signout-{}-{account}", info.id);
+    let actions = if settings.row_confirm.as_deref() == Some(confirm.as_str()) {
+        // The question takes the chips' room, so the row still says which entry it is about.
+        chips.clear();
+        let (agent_type, account) = pair.clone();
+        let question = if default {
+            "Sign out? Your terminal is signed out too.".to_string()
+        } else {
+            format!("Sign out of {title}?")
+        };
+        vec![inline_confirm(
+            &confirm,
+            &question,
+            "Sign out",
+            "Keep",
+            true,
+            cx.listener(move |this, _, _, cx| {
+                this.sign_out(agent_type.clone(), account.clone(), cx)
+            }),
+            cx.listener(|this, _, _, cx| this.keep_row(cx)),
+        )]
+    } else {
+        harness_verbs(app, info, account, status, hidden, confirm, element, cx)
     };
-    let quota = Some(quota);
-    list_row_with(
-        ElementId::Name(format!("app-settings-harness-{}", info.id).into()),
-        &info.label,
-        detail,
-        Vec::new(),
+
+    let glyph = crate::ui::kit::harness_icon(&info.id);
+    let mark = Icon::new(glyph).text_color(if hidden || !info.available {
+        theme::text_faint()
+    } else {
+        theme::text()
+    });
+    let signed_out = matches!(status, Some(LoginStatus::Missing));
+    let quota = (info.available && !hidden && !signed_out)
+        .then(|| harness_quota(app, account, &info.id, now_ms))
+        .flatten();
+    list_row_marked(
+        element("row"),
+        Some(mark),
+        &title,
+        &detail.join(" \u{b7} "),
+        chips,
         actions,
         quota,
     )
+}
+
+/// The verbs of one harness entry, the same set in the same order on every row. One that cannot act
+/// is drawn disabled and says why.
+#[allow(clippy::too_many_arguments)]
+fn harness_verbs(
+    app: &AppState,
+    info: &kubiq_proto::messages::AgentTypeInfo,
+    account: &str,
+    status: Option<&LoginStatus>,
+    hidden: bool,
+    confirm: String,
+    element: impl Fn(&str) -> ElementId,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
+    let pair = (info.id.clone(), account.to_string());
+    let signed_in = matches!(
+        status,
+        Some(LoginStatus::Valid { .. } | LoginStatus::Unknown | LoginStatus::Expired { .. })
+    );
+    let refresh = if app.workbench.settings.harness_refreshing.contains(&pair) {
+        div()
+            .w(px(24.))
+            .flex()
+            .flex_none()
+            .justify_center()
+            .child(loading(element("refreshing"), None))
+            .into_any_element()
+    } else {
+        let (agent_type, account) = pair.clone();
+        row_action(
+            element("refresh"),
+            RowAction::Refresh,
+            cx.listener(move |this, _, _, cx| {
+                this.refresh_harness(agent_type.clone(), account.clone(), cx)
+            }),
+        )
+        .tip("Refresh sign-in and plan")
+        .enabled(info.available)
+        .into_any_element()
+    };
+
+    let (agent_type, name) = pair.clone();
+    let can_sign_in = info.available && info.shares_home;
+    let sign_in = row_action(
+        element("signin"),
+        RowAction::SignIn,
+        cx.listener(move |this, _, _, cx| {
+            this.sign_in_harness(agent_type.clone(), name.clone(), false, cx)
+        }),
+    )
+    .tip(if !info.available {
+        "Not installed".to_string()
+    } else if !info.shares_home {
+        format!("Sign in to {} in a terminal", info.label)
+    } else if signed_in {
+        "Sign in again".to_string()
+    } else {
+        "Sign in".to_string()
+    })
+    .enabled(can_sign_in)
+    .into_any_element();
+
+    // A named entry's sign-in is in its own configuration, so it can always go. The default one
+    // needs a sign-out command from the harness.
+    let has_logout = !account.is_empty() || info.native_logout;
+    let missing = matches!(status, Some(LoginStatus::Missing));
+    let sign_out = row_action(
+        element("signout"),
+        RowAction::SignOut,
+        cx.listener(move |this, _, _, cx| this.ask_row_delete(confirm.clone(), cx)),
+    )
+    .tip(if missing {
+        "Not signed in".to_string()
+    } else if !has_logout {
+        format!("Sign out of {} in a terminal", info.label)
+    } else {
+        "Sign out".to_string()
+    })
+    .enabled(has_logout && !missing && (info.available || !account.is_empty()))
+    .into_any_element();
+
+    let (agent_type, name) = pair.clone();
+    let hide = row_action(
+        element("hide"),
+        if hidden {
+            RowAction::Show
+        } else {
+            RowAction::Hide
+        },
+        cx.listener(move |this, _, _, cx| {
+            this.toggle_harness_hidden(agent_type.clone(), name.clone(), cx)
+        }),
+    )
+    .tip(if hidden {
+        "Show in the agent dialogs"
+    } else {
+        "Hide from the agent dialogs"
+    })
+    .into_any_element();
+
+    let (agent_type, name) = pair;
+    let edit = row_action(
+        element("edit"),
+        RowAction::Edit,
+        cx.listener(move |this, _, window, cx| {
+            this.open_harness_entry(agent_type.clone(), name.clone(), window, cx)
+        }),
+    )
+    .into_any_element();
+    vec![refresh, sign_in, sign_out, hide, edit]
 }
 
 /// The ACP registry: one row per registry agent this machine has something of. Agents not
@@ -5525,7 +5482,11 @@ fn acp_registry(app: &AppState, cx: &mut Context<AppState>) -> Vec<AnyElement> {
                 .gap_2()
                 .child(ghost_button(
                     "app-settings-acp-registry-more",
-                    None,
+                    Some(if view.show_more {
+                        IconName::ChevronUp
+                    } else {
+                        IconName::ChevronDown
+                    }),
                     if view.show_more {
                         "Show fewer".to_string()
                     } else {
@@ -5563,7 +5524,7 @@ fn registry_row(
             "Locate its command",
             false,
             cx.listener(move |this, _, window, cx| {
-                this.open_harness_command(Some(id.clone()), window, cx)
+                this.open_harness_entry(id.clone(), String::new(), window, cx)
             }),
         )
         .into_any_element()
@@ -5572,7 +5533,11 @@ fn registry_row(
         let id = id.clone();
         ghost_button(
             element("add"),
-            None,
+            Some(if added {
+                IconName::Close
+            } else {
+                IconName::Plus
+            }),
             if added { "Remove" } else { "Add" },
             cx.listener(move |this, _, _, cx| this.toggle_acp_agent(id.clone(), cx)),
         )
@@ -5710,300 +5675,7 @@ fn registry_row(
     )
 }
 
-/// The identities registered here, one row each: who, and which harnesses it is signed in to.
-fn identity_list(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let settings = &app.workbench.settings;
-    let rows = settings
-        .accounts
-        .iter()
-        .map(|account| {
-            let id = account.id.clone();
-            let signed = if account.logged_in.is_empty() {
-                "Not signed in".to_string()
-            } else {
-                account
-                    .logged_in
-                    .iter()
-                    .map(|agent_type| harness_label(app, agent_type))
-                    .collect::<Vec<_>>()
-                    .join(" \u{b7} ")
-            };
-            let expired: Vec<&str> = account
-                .logged_in
-                .iter()
-                .filter(|agent_type| {
-                    matches!(
-                        settings
-                            .statuses
-                            .get(&((*agent_type).clone(), account.id.clone())),
-                        Some(LoginStatus::Expired { .. })
-                    )
-                })
-                .map(|agent_type| harness_label(app, agent_type))
-                .collect();
-            let sub = (!expired.is_empty()).then(|| {
-                status_line(
-                    Status::Error,
-                    &format!("Sign-in expired: {}.", expired.join(", ")),
-                )
-            });
-            list_row_with(
-                ElementId::Name(format!("app-settings-account-{id}").into()),
-                &account.id,
-                &signed,
-                Vec::new(),
-                vec![
-                    row_action(
-                        ElementId::Name(format!("app-settings-account-{id}-edit").into()),
-                        RowAction::Edit,
-                        cx.listener(move |this, _, window, cx| {
-                            this.open_identity(id.clone(), window, cx)
-                        }),
-                    )
-                    .into_any_element(),
-                ],
-                sub,
-            )
-        })
-        .collect();
-    record_list(
-        "app-settings-identities",
-        ListHeader::untitled(settings.accounts.len(), None),
-        rows,
-        faint("No identities. Add one to sign in to a harness."),
-    )
-}
-
-/// One identity's page: its name, then one row per harness it is signed in to, with Check,
-/// Sign in again and Sign out. Delete, Cancel and Save in the footer.
-fn identity_detail(
-    app: &AppState,
-    account: &AccountInfo,
-    window: &Window,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let prefix = "app-settings-identity";
-    let view = cx.entity();
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let detail = &app.workbench.settings.detail;
-    let ready = !app.account_rename_input.read(cx).value().trim().is_empty();
-
-    let confirm = detail.confirm_back.then(|| {
-        discard_confirm(
-            prefix,
-            cx.listener(|this, _, _, cx| this.close_identity(cx)),
-            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
-        )
-    });
-    let banner = detail_banners([confirm, harnesses_banner(app, cx)]);
-    let delete = Some(delete_control(
-        prefix,
-        "this identity and its sign-ins",
-        detail.confirm_delete,
-        cx.listener(|this, _, _, cx| this.detail_ask_delete(cx)),
-        cx.listener(|this, _, _, cx| this.delete_identity(cx)),
-        cx.listener(|this, _, _, cx| this.detail_keep(cx)),
-    ));
-    let footer = detail_footer(
-        prefix,
-        ready,
-        "Name the identity first.",
-        delete,
-        cx.listener(|this, _, _, cx| this.close_identity(cx)),
-        cx.listener(|this, _, _, cx| this.save_identity(cx)),
-    );
-
-    let logins: Vec<AnyElement> = if account.logged_in.is_empty() {
-        vec![faint("Not signed in to any harness.")]
-    } else {
-        account
-            .logged_in
-            .iter()
-            .map(|agent_type| login_row(app, &account.id, agent_type, false, now_ms, cx))
-            .collect()
-    };
-    let body = vec![
-        form_group(
-            "Identity",
-            vec![labelled(
-                "Name",
-                "What to call this identity. Every harness signed in here keeps its login.",
-                text_field(
-                    format!("{prefix}-name"),
-                    &app.account_rename_input,
-                    Width::Fill,
-                    window,
-                    cx,
-                )
-                .into_any_element(),
-            )],
-        ),
-        form_group("Sign-ins", logins),
-    ];
-
-    detail_page(
-        prefix,
-        &["Identities", &account.id],
-        move |_, _, cx| {
-            view.update(cx, |this, cx| {
-                let values = this.identity_values(cx);
-                if this.detail_may_leave(values, cx) {
-                    this.close_identity(cx);
-                }
-            })
-        },
-        banner,
-        body,
-        footer,
-    )
-}
-
-/// One harness under one identity: its last-checked status and its plan under it, with Check,
-/// Sign in again and Sign out (which asks in place).
-///
-/// `native` draws the default login instead: the harness running from the user's own config,
-/// account `""` (`D194`). It has Check only. Kubiq never signs out of it or signs in to it,
-/// because both would touch the user's own config.
-fn login_row(
-    app: &AppState,
-    account: &str,
-    agent_type: &str,
-    native: bool,
-    now_ms: i64,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let label = if native {
-        "Default (your own sign-in)".to_string()
-    } else {
-        harness_label(app, agent_type).to_string()
-    };
-    let status = app
-        .workbench
-        .settings
-        .statuses
-        .get(&(agent_type.to_string(), account.to_string()));
-    let key = format!("app-settings-identity-signout-{account}-{agent_type}");
-    let element = |verb: &str| {
-        ElementId::Name(format!("app-settings-account-{account}-{agent_type}-{verb}").into())
-    };
-    let actions = if native {
-        let check = (agent_type.to_string(), account.to_string());
-        vec![
-            row_action(
-                element("check"),
-                RowAction::Check,
-                cx.listener(move |this, _, _, cx| {
-                    this.check_harness_login(check.0.clone(), check.1.clone(), cx)
-                }),
-            )
-            .tip("Check sign-in")
-            .into_any_element(),
-        ]
-    } else if app.workbench.settings.row_confirm.as_deref() == Some(key.as_str()) {
-        let (agent_type, account) = (agent_type.to_string(), account.to_string());
-        vec![inline_confirm(
-            &key,
-            &format!("Sign out of {label}?"),
-            "Sign out",
-            "Keep",
-            true,
-            cx.listener(move |this, _, _, cx| {
-                this.sign_out_identity(agent_type.clone(), account.clone(), cx)
-            }),
-            cx.listener(|this, _, _, cx| this.keep_row(cx)),
-        )]
-    } else {
-        let (check, reauth) = (
-            (agent_type.to_string(), account.to_string()),
-            (agent_type.to_string(), account.to_string()),
-        );
-        vec![
-            row_action(
-                element("check"),
-                RowAction::Check,
-                cx.listener(move |this, _, _, cx| {
-                    this.check_harness_login(check.0.clone(), check.1.clone(), cx)
-                }),
-            )
-            .tip("Check sign-in")
-            .into_any_element(),
-            icon_button(
-                element("reauth"),
-                IconName::Redo,
-                "Sign in again",
-                false,
-                cx.listener(move |this, _, _, cx| {
-                    this.reauthenticate_harness(reauth.0.clone(), reauth.1.clone(), cx)
-                }),
-            )
-            .into_any_element(),
-            row_action(
-                element("signout"),
-                RowAction::Disconnect,
-                cx.listener(move |this, _, _, cx| this.ask_row_delete(key.clone(), cx)),
-            )
-            .tip("Sign out")
-            .into_any_element(),
-        ]
-    };
-    let sub =
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .children(status.map(|status| {
-                status_line(login_status_kind(status), &describe_status(status, now_ms))
-            }))
-            .child(harness_quota(
-                app,
-                Some(account),
-                agent_type,
-                now_ms,
-                if native {
-                    QuotaScope::Harness
-                } else {
-                    QuotaScope::Account
-                },
-                cx,
-            ))
-            .into_any_element();
-    list_row_with(element("row"), &label, "", Vec::new(), actions, Some(sub))
-}
-
-/// What an ACP harness said it can do, as a drill-in page of the Installed tab.
-fn capabilities_detail(app: &AppState, agent_type: &str, cx: &mut Context<AppState>) -> AnyElement {
-    let info = app.workbench.agent_type(agent_type);
-    let acp = info.is_some_and(|info| info.acp);
-    let title = info
-        .map(|info| info.label.clone())
-        .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| agent_type.to_string());
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let view = cx.entity();
-    detail_page(
-        "app-settings-capabilities",
-        &["Installed", &title, "Capabilities"],
-        move |_, _, cx| view.update(cx, |this, cx| this.close_harness_capabilities(cx)),
-        harnesses_banner(app, cx),
-        vec![crate::ui::acp_capabilities::panel(
-            agent_type,
-            app.workbench.settings.acp_capabilities(agent_type),
-            acp,
-            now_ms,
-        )],
-        page_footer(vec![
-            ghost_button(
-                "app-settings-capabilities-close",
-                None,
-                "Close",
-                cx.listener(|this, _, _, cx| this.close_harness_capabilities(cx)),
-            )
-            .into_any_element(),
-        ]),
-    )
-}
-
-/// The sign-in flow and the harness command editor, as a drill-in page of the Harnesses section.
+/// The page of one harness entry: the form that adds or edits it, and the sign-in it starts.
 ///
 /// Every step can be left: Back abandons the step on screen, which is always safe. A running
 /// login is a full-screen harness in a real terminal, so that step gives the terminal a fixed
@@ -6034,40 +5706,42 @@ fn login_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> 
         ])
     };
 
-    let (crumb, body, footer): (&str, Vec<AnyElement>, AnyElement) = match &login.step {
-        LoginStep::Choosing { agent_type } => (
-            if login.command_only {
-                "Harness command"
-            } else {
-                "Add identity"
-            },
-            choosing(app, agent_type.as_deref(), login.command_only, window, cx),
-            choosing_footer(
-                app,
-                agent_type.is_some(),
-                login.command_only,
-                // A harness that can sign in by code offers that beside its pane sign-in.
-                agent_type.as_deref().is_some_and(|id| {
-                    app.workbench
-                        .agent_types
-                        .iter()
-                        .any(|info| info.id == id && info.device_login)
-                }),
-                cx,
+    let (crumb, body, footer): (String, Vec<AnyElement>, AnyElement) = match &login.step {
+        LoginStep::Choosing { agent_type } => match (login.form, agent_type) {
+            (HarnessForm::Edit, Some(agent_type)) => (
+                app.workbench.harness_title(agent_type, &login.account),
+                harness_edit(app, agent_type, &login.account, window, cx),
+                harness_edit_footer(app, prefix, &login.account, cx),
             ),
-        ),
+            (form, chosen) => (
+                "Add harness".to_string(),
+                harness_add(
+                    app,
+                    chosen.as_deref(),
+                    form == HarnessForm::Add { named: true },
+                    window,
+                    cx,
+                ),
+                harness_add_footer(
+                    app,
+                    chosen.as_deref(),
+                    form == HarnessForm::Add { named: true },
+                    cx,
+                ),
+            ),
+        },
         // The window a device code is good for is the host's wait, fifteen minutes.
         LoginStep::DeviceCode {
             verification_url,
             user_code,
             ..
         } => (
-            "Signing in",
+            "Signing in".to_string(),
             vec![device_code(user_code, verification_url, 15 * 60, cx)],
             cancel("app-settings-login-cancel-code", cx),
         ),
         LoginStep::Starting { agent_type } => (
-            "Signing in",
+            "Signing in".to_string(),
             vec![
                 loading(
                     "app-settings-login-starting",
@@ -6081,7 +5755,7 @@ fn login_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> 
             cancel("app-settings-login-cancel-starting", cx),
         ),
         LoginStep::Running { pane } => (
-            "Signing in",
+            "Signing in".to_string(),
             running(app, *pane, &login.links, cx),
             // Not "Abort": a harness whose login is its ordinary screen never ends by itself,
             // so this is how a finished sign-in gets reported. Back reports nothing.
@@ -6100,7 +5774,8 @@ fn login_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> 
                 "Signed in"
             } else {
                 "Not signed in"
-            },
+            }
+            .to_string(),
             vec![status_line(
                 if *signed_in {
                     Status::Ok
@@ -6112,7 +5787,7 @@ fn login_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> 
             page_footer(vec![
                 primary_button(
                     "app-settings-login-done",
-                    None,
+                    Some(IconName::Check),
                     "Close",
                     cx.listener(|this, _, _, cx| this.close_harness_login(cx)),
                 )
@@ -6123,14 +5798,7 @@ fn login_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> 
 
     detail_page(
         prefix,
-        &[
-            if login.command_only {
-                "Installed"
-            } else {
-                "Identities"
-            },
-            crumb,
-        ],
+        &["Harnesses", &crumb],
         move |_, _, cx| view.update(cx, |this, cx| this.login_back(cx)),
         detail_banners([confirm, harnesses_banner(app, cx)]),
         body,
@@ -6138,36 +5806,33 @@ fn login_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> 
     )
 }
 
-/// Step one: which harness, and what to call the identity — the command editor being the same
-/// step without the identity half.
-fn choosing(
+/// The form that adds an entry: which harness, which kind, then the name of a named one or the
+/// command of a default one.
+fn harness_add(
     app: &AppState,
     chosen: Option<&str>,
-    command_only: bool,
+    named: bool,
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> Vec<AnyElement> {
-    // Every harness for the command editor, installed or not: a missing one is exactly what a
-    // custom command fixes, so it stays pickable and its tooltip says why it is not installed.
-    // A sign-in offers only a harness that is offered somewhere a run begins and that runs
-    // from the identity's own config home (`D194`).
-    let mut pills: Vec<AnyElement> = app
+    // Installed or not: a missing harness is exactly what a command fixes, so it stays pickable
+    // and its tooltip says so.
+    let pills: Vec<AnyElement> = app
         .workbench
         .agent_types
         .iter()
-        .filter(|agent_type| command_only || app.workbench.harness_offered(agent_type))
-        .filter(|agent_type| command_only || agent_type.shares_home)
-        .map(|agent_type| {
-            let id = agent_type.id.clone();
+        .filter(|info| app.workbench.harness_offered(info))
+        .map(|info| {
+            let id = info.id.clone();
             let pill = choice_pill(
-                ElementId::Name(format!("app-settings-login-harness-{}", agent_type.id).into()),
-                &agent_type.label,
-                chosen == Some(agent_type.id.as_str()),
+                ElementId::Name(format!("app-settings-login-harness-{}", info.id).into()),
+                &info.label,
+                chosen == Some(info.id.as_str()),
                 cx.listener(move |this, _, window, cx| {
                     this.pick_login_harness(id.clone(), window, cx)
                 }),
             );
-            if agent_type.available {
+            if info.available {
                 pill.into_any_element()
             } else {
                 pill.tooltip(|window, cx| {
@@ -6180,136 +5845,89 @@ fn choosing(
             }
         })
         .collect();
-    // A registry agent that was not found is in no list yet: its pill names what the command
-    // is for.
-    if let Some(id) =
-        chosen.filter(|id| command_only && !app.workbench.agent_types.iter().any(|it| it.id == *id))
-    {
-        let name = app
-            .workbench
-            .settings
-            .acp_registry
-            .agents
-            .iter()
-            .flatten()
-            .find(|it| it.id == id)
-            .map_or(id, |it| it.name.as_str());
-        pills.push(
-            choice_pill(
-                ElementId::Name(format!("app-settings-login-harness-{id}").into()),
-                name,
-                true,
-                |_, _, _| {},
-            )
-            .into_any_element(),
-        );
-    }
-
     let mut rows = vec![labelled(
         "Harness",
-        if command_only {
-            "The tool this command starts. Empty runs the harness's own command."
-        } else {
-            "The tool this identity signs in to. The harness runs its own sign-in."
-        },
+        "The tool this entry runs.",
         pill_row(pills).into_any_element(),
     )];
-    if chosen.is_some() {
-        rows.push(login_command(app, window, cx));
-    }
-    if !command_only {
-        rows.push(labelled(
-            "Name",
-            "What to call this identity. One identity can sign in to several harnesses.",
-            text_field(
-                "app-settings-login-account",
-                &app.login_account_input,
-                Width::Fill,
-                window,
-                cx,
+    let Some(info) = chosen.and_then(|id| app.workbench.agent_type(id)) else {
+        return vec![form_group("Entry", rows)];
+    };
+
+    let listed = app.workbench.default_listed(info);
+    rows.push(labelled(
+        "Kind",
+        if named {
+            "A named entry has its own sign-in and configuration, apart from your terminal's."
+        } else {
+            "The default entry uses your own configuration, as in a terminal."
+        },
+        pill_row(vec![
+            toggle_pill_if(
+                "app-settings-login-kind-default",
+                "Default",
+                theme::accent(),
+                !named,
+                !listed,
+                format!("{} already has its default entry.", info.label),
+                cx.listener(|this, _, _, cx| this.set_harness_named(false, cx)),
             )
             .into_any_element(),
-        ));
+            toggle_pill_if(
+                "app-settings-login-kind-named",
+                "Named",
+                theme::accent(),
+                named,
+                info.shares_home,
+                format!("{} has only its default entry.", info.label),
+                cx.listener(|this, _, _, cx| this.set_harness_named(true, cx)),
+            )
+            .into_any_element(),
+        ])
+        .into_any_element(),
+    ));
+    if named {
+        rows.push(harness_name(app, window, cx));
     }
-    vec![form_group(
-        if command_only { "Command" } else { "Sign-in" },
-        rows,
-    )]
+    // The command is the harness's, not the entry's. It is asked here only while nothing starts it.
+    if !listed {
+        rows.push(login_command(app, window, cx));
+    }
+    vec![form_group("Entry", rows)]
 }
 
-/// The custom command for the picked harness: a toggle that opens the field, the field, and the
-/// answer of the last Check under it. Empty means the library's own command.
-fn login_command(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
-    let login = app.workbench.settings.login.as_ref();
-    let open = login.is_some_and(|it| it.command_open);
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(div().child(ghost_button(
-            "app-settings-login-command-toggle",
-            None,
-            if open {
-                "Hide command"
-            } else {
-                "Custom command"
-            },
-            cx.listener(|this, _, _, cx| this.toggle_login_command(cx)),
-        )))
-        .when(open, |body| {
-            body.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(text_field(
-                        "app-settings-login-command",
-                        &app.login_command_input,
-                        Width::Fill,
-                        window,
-                        cx,
-                    ))
-                    // A chooser opens on the machine the window runs on, so it is offered only
-                    // when that is the host the path is for.
-                    .when(matches!(app.active_host(), HostRef::Local), |row| {
-                        row.child(icon_button(
-                            "app-settings-login-command-browse",
-                            IconName::FolderOpen,
-                            "Choose file",
-                            false,
-                            cx.listener(|this, _, window, cx| {
-                                this.browse_harness_command(window, cx)
-                            }),
-                        ))
-                    })
-                    .child(ghost_button(
-                        "app-settings-login-command-check",
-                        None,
-                        "Check",
-                        cx.listener(|this, _, _, cx| this.check_login_command(cx)),
-                    )),
-            )
-            .children(
-                login
-                    .and_then(|it| it.command_check.as_ref())
-                    .map(|(ok, detail)| {
-                        status_line(if *ok { Status::Ok } else { Status::Error }, detail)
-                    }),
-            )
-        })
-        .into_any_element()
+/// The name field of a named entry.
+fn harness_name(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    labelled(
+        "Name",
+        "What to call this entry, for example \"work\".",
+        text_field(
+            "app-settings-login-account",
+            &app.login_account_input,
+            Width::Fill,
+            window,
+            cx,
+        )
+        .into_any_element(),
+    )
 }
 
-/// Step one's footer: Cancel, "Sign in with a code" where the harness offers it, and Sign in —
-/// or Save when the page only edits a command.
-fn choosing_footer(
+/// The add form's footer: Cancel, then Add for a default entry, or the sign-in that makes a named
+/// one.
+fn harness_add_footer(
     app: &AppState,
-    picked: bool,
-    command_only: bool,
-    by_code: bool,
+    chosen: Option<&str>,
+    named: bool,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let named = !app.login_account_input.read(cx).value().trim().is_empty();
+    let problem = app.harness_form_problem(cx);
+    let ready = problem.is_none();
+    let reason = problem.unwrap_or_default();
+    // A harness that can sign in by code offers that beside its pane sign-in.
+    let by_code = named
+        && chosen
+            .and_then(|id| app.workbench.agent_type(id))
+            .is_some_and(|info| info.device_login);
     let mut buttons = vec![
         ghost_button(
             "app-settings-login-cancel",
@@ -6319,46 +5937,249 @@ fn choosing_footer(
         )
         .into_any_element(),
     ];
-    if command_only {
+    if by_code {
         buttons.push(
-            primary_button_if(
-                "app-settings-login-save",
-                Some(IconName::Check),
-                "Save",
-                picked,
-                "Pick a harness first.",
-                cx.listener(|this, _, _, cx| this.save_harness_command(cx)),
-            )
-            .into_any_element(),
-        );
-    } else {
-        let ready = picked && named;
-        if by_code {
-            buttons.push(
-                ghost_button_if(
-                    "app-settings-login-start-code",
-                    None,
-                    "Sign in with a code",
-                    ready,
-                    "Pick a harness and name the identity first.",
-                    cx.listener(|this, _, _, cx| this.start_device_login(cx)),
-                )
-                .into_any_element(),
-            );
-        }
-        buttons.push(
-            primary_button_if(
-                "app-settings-login-start",
-                None,
-                "Sign in",
+            ghost_button_if(
+                "app-settings-login-start-code",
+                Some(IconName::ExternalLink),
+                "Sign in with a code",
                 ready,
-                "Pick a harness and name the identity first.",
-                cx.listener(|this, _, _, cx| this.start_harness_login(cx)),
+                reason.clone(),
+                cx.listener(|this, _, _, cx| this.start_device_login(cx)),
             )
             .into_any_element(),
         );
     }
+    buttons.push(if named {
+        primary_button_if(
+            "app-settings-login-start",
+            Some(IconName::CircleUser),
+            "Sign in",
+            ready,
+            reason,
+            cx.listener(|this, _, _, cx| this.start_harness_login(cx)),
+        )
+        .into_any_element()
+    } else {
+        primary_button_if(
+            "app-settings-login-add",
+            Some(IconName::Plus),
+            "Add",
+            ready,
+            reason,
+            cx.listener(|this, _, _, cx| this.save_harness_entry(cx)),
+        )
+        .into_any_element()
+    });
     page_footer(buttons)
+}
+
+/// The page of a listed entry: its name, its sign-in, the harness's command and its ACP side.
+fn harness_edit(
+    app: &AppState,
+    agent_type: &str,
+    account: &str,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let mut body = Vec::new();
+    if !account.is_empty() {
+        body.push(form_group("Entry", vec![harness_name(app, window, cx)]));
+    }
+    // A registry agent that was not found is no harness yet: its command is all there is to set.
+    let Some(info) = app.workbench.agent_type(agent_type) else {
+        body.push(form_group("Command", vec![login_command(app, window, cx)]));
+        return body;
+    };
+
+    if info.available && info.shares_home {
+        body.push(form_group(
+            "Sign-in",
+            vec![harness_sign_in(app, info, account, now_ms, cx)],
+        ));
+    }
+    body.push(form_group("Command", vec![login_command(app, window, cx)]));
+
+    // The ACP sibling's switch, on the native tool's page.
+    let sibling = app.workbench.acp_siblings().into_iter().find(|sibling| {
+        app.workbench
+            .native_sibling(sibling)
+            .is_some_and(|native| native.id == info.id)
+    });
+    if let Some(sibling) = sibling {
+        let id = sibling.id.clone();
+        body.push(form_group(
+            "ACP",
+            vec![setting_row(
+                "ACP connection",
+                &format!(
+                    "Adds {}'s ACP connection as a separate harness. The native connection \
+                     reports more.",
+                    info.label
+                ),
+                check_box(
+                    ElementId::Name(format!("app-settings-acp-enable-{id}").into()),
+                    app.workbench.settings.ui.acp_enabled.contains(&id),
+                    cx.listener(move |this, _, _, cx| this.toggle_acp_harness(id.clone(), cx)),
+                )
+                .into_any_element(),
+            )],
+        ));
+    }
+    if info.acp {
+        body.push(form_group(
+            "Capabilities",
+            vec![crate::ui::acp_capabilities::panel(
+                agent_type,
+                app.workbench.settings.acp_capabilities(agent_type),
+                true,
+                now_ms,
+            )],
+        ));
+    }
+    body
+}
+
+/// The sign-in of a listed entry on its own page: how it stands, and the ways to renew it.
+fn harness_sign_in(
+    app: &AppState,
+    info: &kubiq_proto::messages::AgentTypeInfo,
+    account: &str,
+    now_ms: i64,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let pair = (info.id.clone(), account.to_string());
+    let status = app.workbench.settings.statuses.get(&pair);
+    // A sign-in leaves the form, so it waits for the draft to be saved.
+    let clean = app
+        .login_values(cx)
+        .is_none_or(|values| values == app.workbench.settings.detail.snapshot);
+    let button = |by_code: bool, cx: &mut Context<AppState>| {
+        let (agent_type, account) = pair.clone();
+        ghost_button_if(
+            ElementId::Name(format!("app-settings-login-again-{by_code}").into()),
+            Some(if by_code {
+                IconName::ExternalLink
+            } else {
+                IconName::CircleUser
+            }),
+            if by_code {
+                "Sign in with a code"
+            } else {
+                "Sign in"
+            },
+            clean,
+            "Save the changes first.",
+            cx.listener(move |this, _, _, cx| {
+                this.sign_in_harness(agent_type.clone(), account.clone(), by_code, cx)
+            }),
+        )
+        .into_any_element()
+    };
+    let mut buttons = vec![button(false, cx)];
+    if info.device_login {
+        buttons.push(button(true, cx));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(note(
+            if account.is_empty() {
+                "This is the default entry. It uses your own configuration, as in a terminal."
+            } else {
+                "This entry has its own sign-in and configuration, apart from your terminal's."
+            },
+            theme::text_muted(),
+        ))
+        .children(
+            status.map(|status| {
+                status_line(login_status_kind(status), &describe_status(status, now_ms))
+            }),
+        )
+        .child(div().flex().items_center().gap_2().children(buttons))
+        .into_any_element()
+}
+
+/// The edit page's footer. The default entry has no Delete: hiding it is what takes it away.
+fn harness_edit_footer(
+    app: &AppState,
+    prefix: &str,
+    account: &str,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let problem = app.harness_form_problem(cx);
+    let delete = (!account.is_empty()).then(|| {
+        delete_control(
+            prefix,
+            "this entry, its sign-in and its configuration",
+            app.workbench.settings.detail.confirm_delete,
+            cx.listener(|this, _, _, cx| this.detail_ask_delete(cx)),
+            cx.listener(|this, _, _, cx| this.delete_harness_entry(cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        )
+    });
+    detail_footer(
+        prefix,
+        problem.is_none(),
+        problem.as_deref().unwrap_or_default(),
+        delete,
+        cx.listener(|this, _, _, cx| this.close_harness_login(cx)),
+        cx.listener(|this, _, _, cx| this.save_harness_entry(cx)),
+    )
+}
+
+/// The command that starts the picked harness, and the answer of the last Check under it. Empty
+/// means the library's own command.
+fn login_command(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let login = app.workbench.settings.login.as_ref();
+    let field = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(text_field(
+            "app-settings-login-command",
+            &app.login_command_input,
+            Width::Fill,
+            window,
+            cx,
+        ))
+        // A chooser opens on the machine the window runs on, so it is offered only when that is
+        // the host the path is for.
+        .when(matches!(app.active_host(), HostRef::Local), |row| {
+            row.child(icon_button(
+                "app-settings-login-command-browse",
+                IconName::FolderOpen,
+                "Choose file",
+                false,
+                cx.listener(|this, _, window, cx| this.browse_harness_command(window, cx)),
+            ))
+        })
+        .child(icon_button(
+            "app-settings-login-command-check",
+            IconName::CircleCheck,
+            "Check that it runs",
+            false,
+            cx.listener(|this, _, _, cx| this.check_login_command(cx)),
+        ));
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(labelled(
+            "Command",
+            "Every entry of this harness starts with it. Empty is the harness's own command.",
+            field.into_any_element(),
+        ))
+        .children(
+            login
+                .and_then(|it| it.command_check.as_ref())
+                .map(|(ok, detail)| {
+                    status_line(if *ok { Status::Ok } else { Status::Error }, detail)
+                }),
+        )
+        .into_any_element()
 }
 
 /// Step two: the harness's own login, in a real terminal.

@@ -842,6 +842,7 @@ fn a_harness(fixture: &Fixture, cx: &mut TestAppContext) {
                 shares_home: false,
                 steers: false,
                 device_login: false,
+                native_logout: false,
                 system_prompt: Default::default(),
             }],
         },

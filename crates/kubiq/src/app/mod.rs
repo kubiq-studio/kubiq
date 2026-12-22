@@ -57,8 +57,9 @@ use crate::state::notifications::{BLINK, FLASH, MutePick, NotificationsState};
 use crate::state::pictures::{BYTES_MAX, COUNT_MAX, Pictures, raster_bytes};
 use crate::state::settings::{
     self as ui_settings, AiProviderForm, AiTest, AppForm, AssistInfo, CertPrompt, CliShortcut,
-    ConnectApp, ConnectState, ConnectStep, LoginState, LoginStep, MAX_LOGIN_LINKS, MarkdownOpen,
-    PendingSecret, SettingsSection, SshMethod, SshProfileForm, TabClose, ToolEditScope, ToolEditor,
+    ConnectApp, ConnectState, ConnectStep, HarnessForm, LoginState, LoginStep, MAX_LOGIN_LINKS,
+    MarkdownOpen, PendingSecret, SettingsSection, SshMethod, SshProfileForm, TabClose,
+    ToolEditScope, ToolEditor,
 };
 use crate::state::sink::{
     ColourField, DroneField, ProjectNav, SettingsMenu, SettingsNav, SinkDoc, SinkModal,

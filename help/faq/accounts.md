@@ -25,7 +25,7 @@ An account says who an agent runs as; an agent definition says how it runs: harn
 
 ## My sign-in expired. What do I do?
 
-For a harness, open its row under **Identities** in **Settings**, then **Harnesses**, and press **Re-authenticate**. For a connector whose chip reads `expired`, disconnect it and connect again. See [Sign in a connector](how-to-sign-in-a-connector).
+For a harness, open **Settings**, then **Harnesses**, and press **Sign in again** on its row. For a connector whose chip reads `expired`, disconnect it and connect again. See [Sign in a connector](how-to-sign-in-a-connector).
 
 ## Can I use my company's own GitLab?
 

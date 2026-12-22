@@ -184,6 +184,10 @@ no-op here — a fidelity gap, not a user mistake").
 - [ ] For a harness that `shares_home`: the launch that logs the harness in
       straight into the account's home — the config lever pointed at `home`, the
       harness's own login command. Nothing is captured or read back (`D194`).
+      `None` is the harness's own default config: the same launch with no lever.
+
+- [ ] `native_logout()`: the harness's own sign-out of its default config, if it
+      has one that runs to its end with no terminal. Otherwise leave the default.
 
 - [ ] `login_files()`: the paths, **relative to that home**, in which this
       harness keeps its login (claude `.credentials.json`, codex `auth.json`,

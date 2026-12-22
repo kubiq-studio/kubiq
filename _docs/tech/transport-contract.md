@@ -6,7 +6,7 @@ status: draft
 summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, API, store, browser, figure, canvas, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
 updated: 2026-12-22
-verified: 2026-12-15
+verified: 2026-12-22
 code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/ext.rs, crates/kubiq-host/src/ext.rs, crates/kubiq-host/src/mcp/ext.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/exec.rs, crates/kubiq-host/src/exec/mod.rs, crates/kubiq-host/src/exec/store.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/figure.rs, crates/kubiq-host/src/figures/mod.rs, crates/kubiq-host/src/figures/placing.rs, crates/kubiq-host/src/figures/illustrator.rs, crates/kubiq-host/src/mcp/figure.rs, crates/kubiq-proto/src/canvas.rs, crates/kubiq-host/src/canvas/mod.rs, crates/kubiq-host/src/canvas/page.rs, crates/kubiq-host/src/canvas/runs.rs, crates/kubiq-host/src/canvas/store.rs, crates/kubiq-host/src/canvas/save.rs, crates/kubiq-host/src/mcp/canvas.rs, crates/kubiq-host/src/shelf.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-proto/src/publish.rs, crates/kubiq-host/src/publish.rs, crates/kubiq/src/app/publish.rs, crates/kubiq-proto/src/share.rs, crates/kubiq-host/src/share/mod.rs, crates/kubiq-host/src/share/send.rs, crates/kubiq-host/src/share/pack.rs, crates/kubiq/src/app/share.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/tests.rs, crates/kubiq-host/src/tests/mod.rs, crates/kubiq-host/src/mcp/testing.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs, crates/kubiq-proto/src/api.rs]
 depends_on: [tech-architecture]
 review_cycle: monthly
@@ -3181,6 +3181,11 @@ The ninth family. An **account** is a set of credential references a harness run
 environment-variable names, a base URL, a key helper — and this family is how the interface learns
 which exist, how one is made, and how an account's own config home is signed in (`D194`).
 
+**The unit of the family is the harness entry: an `agent_type` and an `account` (`D300`).** An empty
+`account` is the harness's default entry, which runs on the user's own config. A set one is a named
+entry. Every message that names the pair takes both kinds, except `RenameHarness` and
+`DeleteHarness`, which take a named entry only.
+
 | Message | Direction | Payload | Responds with |
 |---|---|---|---|
 | `ListAccounts` | UI → host | — | `Accounts` |
@@ -3194,13 +3199,13 @@ which exist, how one is made, and how an account's own config home is signed in 
 | `HarnessDeviceCode` | host → UI | `agent_type`, `account`, `verification_url`, `user_code` | — |
 | `CheckHarnessLogin` | UI → host | `agent_type`, `account` | `HarnessLoginStatus` |
 | `HarnessLoginStatus` | host → UI | `agent_type`, `account`, `status` | — |
-| `DeleteHarnessLogin` | UI → host | `agent_type`, `account` | `Accounts`, or `AccountError` |
-| `RenameAccount` | UI → host | `account`, `new_account` | `Accounts`, or `AccountError` |
-| `DeleteAccount` | UI → host | `account` | `Accounts`, or `AccountError` |
+| `SignOutHarness` | UI → host | `agent_type`, `account` | `Accounts` and `HarnessLoginStatus`, or `AccountError` |
+| `RenameHarness` | UI → host | `agent_type`, `account`, `new_account` | `Accounts`, or `AccountError` |
+| `DeleteHarness` | UI → host | `agent_type`, `account` | `Accounts`, or `AccountError` |
 | `AccountError` | host → UI | `error` | — |
 
-**References only, never material.** `AccountInfo` is an id and the harness ids that have a home
-under it. No credential and no path cross this family — that is the domain rule about accounts
+**References only, never material.** `AccountInfo` is an id, `harnesses` (the harness ids it is an
+entry of) and `logged_in` (the ones of them that are signed in). No credential and no path cross this family — that is the domain rule about accounts
 carrying credential references, and this family is where it is kept or lost. The log sink listens to
 the same bus, so a secret here would be a secret in a log the user might paste into an issue.
 `LoginStatus` is the one thing a credential says about itself that may cross: a timestamp.
@@ -3208,20 +3213,29 @@ the same bus, so a secret here would be a secret in a log the user might paste i
 **A harness login is the account's (`D194`).** `BeginHarnessLogin` runs the harness's own login
 straight into that account's config home, for a harness whose `AgentTypeInfo::shares_home` is true.
 Every run as that account — from any definition, in any project, at once — reads the same home, and
-the harness keeps the login there and refreshes it; nothing is captured, read back or copied. The
+the harness keeps the login there and refreshes it; nothing is captured, read back or copied. With an
+empty `account` the same login runs on the user's own config, as it does in a terminal (`D300`). The
 first terminal run of an agent as that account, showing the harness's own login screen, reaches the
 same home without this message.
 
-**A clean sign-in is also how an account is made.** The name the user typed is an identity from the
+**A clean sign-in is also how a named entry is made.** The name the user typed is an entry from the
 moment the login ends cleanly: the host writes the record if there is none, and `Accounts` follows
 `HarnessHomeSignedIn` so every window's list grows it. A login that failed or was abandoned writes
-nothing, which is why a half-made account cannot exist. `DeleteHarnessLogin` is the other end — one
-harness's home under one account, removed — and the account survives it with a shorter `logged_in`.
+nothing, which is why a half-made entry cannot exist. The default entry writes no record.
+
+**Sign out, rename and delete act on one entry.** `SignOutHarness` empties a named entry's home and
+keeps the entry: its harness stays in `harnesses` and leaves `logged_in`. On the default entry it
+runs the harness's own sign-out command, on a thread, and only a harness whose
+`AgentTypeInfo::native_logout` is true has one. `RenameHarness` moves the home with its login, and
+retargets the global and project definitions that run on the entry. `DeleteHarness` removes the home.
+The account record goes with its last entry. Entries of other harnesses with the same name do not
+change.
 
 **`CheckHarnessLogin` reads an expiry, not a provider.** The host reads what the login in that home
-states about itself, in place, and answers `Valid`, `Expired`, `Unknown` or `Missing`. It is a local
+states about itself, in place, and answers `Valid`, `Expired`, `Unknown`, `Missing` or `Unread`. It is a local
 claim, not a round trip: a token the provider revoked early still reads `Valid`, and a harness that
-keeps its login in the OS keychain reads `Missing` while being perfectly signed in (`G382`).
+keeps its login in the OS keychain reads `Missing` while being perfectly signed in (`G382`). `Unread`
+is the default entry of a harness that is configured here and whose files name no login.
 
 **A login runs in a pane, and that pane belongs to no project.** `HarnessLoginStarted` names a
 `PaneId` that behaves like any other — it carries `TerminalOutput`, takes `TerminalInput`, resizes

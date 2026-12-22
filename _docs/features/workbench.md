@@ -6,7 +6,7 @@ status: draft
 summary: The window's shell — the activity rail and the thirteen modes it selects between, the dock of movable panels the user arranges around the centre, the titlebar and its navigator, the projects a window holds and the empty state one with none shows, the picker that adds, clones and opens them, project and application settings, the Tools dialog, the file picker any screen raises, and the status bar that reports on all of it. Each mode's own screen has a document of its own.
 read_when: you are changing the window layout, the rail, the dock, where a panel may sit or when it is drawn, the titlebar, the navigator, the project picker, cloning a project, project or application settings, the Tools dialog, remote hosts, the file picker, vim mode, or the status bar
 updated: 2026-12-22
-verified: 2026-12-17
+verified: 2026-12-22
 code_anchors: [crates/kubiq/src/ext/panel.rs, crates/kubiq/src/state/explorer/sections.rs, crates/kubiq/src/app/extension.rs, crates/kubiq/src/state/workspace.rs, crates/kubiq/src/app/workspace.rs, crates/kubiq/src/ui/workspace.rs, crates/kubiq/tests/workspaces.rs, crates/kubiq/src/ui/trust.rs, crates/kubiq/src/app/browser.rs, crates/kubiq/src/state/browser.rs, crates/kubiq/src/ui/browser.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/ui/search.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/place.rs, crates/kubiq/src/app/present.rs, crates/kubiq/src/state/mod.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/windows.rs, crates/kubiq/src/state/when.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/tests/prefs.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/ui/overflow_menu.rs, crates/kubiq/src/ui/new_project_menu.rs, crates/kubiq/src/ui/run_tool_menu.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/tests/new_project.rs, crates/kubiq/tests/dock.rs, crates/kubiq/tests/mode_restore.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/rail.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/tests/rail_container.rs, crates/kubiq/src/ui/project_face.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/project_menu.rs, crates/kubiq/src/ui/all_projects.rs, crates/kubiq/src/ui/empty.rs, crates/kubiq/src/ui/status_bar.rs, crates/kubiq/src/state/updates.rs, crates/kubiq/src/app/updates.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/tests/settings.rs, crates/kubiq/tests/settings_container.rs, crates/kubiq/src/state/catalog.rs, crates/kubiq/src/app/catalog.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/tests/catalog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-host/src/cli_shortcut.rs, crates/kubiq-host/src/shell_integration.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/tests/file_picker.rs, crates/kubiq/src/state/vim/mod.rs, crates/kubiq/src/state/vim/step.rs, crates/kubiq/src/state/vim/motion.rs, crates/kubiq/src/state/vim/object.rs, crates/kubiq/src/state/vim/search.rs, crates/kubiq/src/app/vim.rs, crates/kubiq/tests/vim.rs, crates/kubiq/src/state/nav.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/src/state/navigator.rs, crates/kubiq/src/app/nav.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/tests/nav.rs, crates/kubiq/tests/nav_text.rs, crates/kubiq/tests/bookmarks.rs, crates/kubiq/tests/navigator.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/clone.rs, crates/kubiq/src/app/clone.rs, crates/kubiq/src/ui/clone.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/list.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/state/run_picker.rs, crates/kubiq/src/state/about.rs, crates/kubiq/src/app/about.rs, crates/kubiq/src/ui/about.rs, crates/kubiq/src/state/devtools.rs, crates/kubiq/src/app/devtools.rs, crates/kubiq/src/ui/devtools.rs, crates/kubiq/src/devtools/mod.rs, crates/kubiq/src/devtools/codec.rs, crates/kubiq/src/devtools/detect.rs, crates/kubiq/src/devtools/diff.rs, crates/kubiq/src/devtools/hash.rs, crates/kubiq/src/devtools/jwt.rs, crates/kubiq/src/devtools/lorem.rs, crates/kubiq/src/devtools/time.rs, crates/kubiq/src/devtools/uuids.rs, crates/kubiq/src/app/policy.rs, crates/kubiq/src/state/policy.rs, crates/kubiq/src/ui/policy.rs, crates/kubiq/src/state/quick_open.rs, crates/kubiq/src/app/quick_open.rs, crates/kubiq/tests/quick_open.rs, crates/kubiq/src/app/store.rs, crates/kubiq/src/state/store/mod.rs, crates/kubiq/src/ui/store/mod.rs, crates/kubiq/src/ui/store/preview.rs]
 depends_on: [tech-ui]
 review_cycle: monthly
@@ -1530,8 +1530,7 @@ implementation, and its furniture is in `ui/kit/settings.rs`. The rollout plan i
   section's one primary action at the right. The body scrolls under it. A note has at most two
   short sentences. Longer rationale goes to a `label_hint` tooltip or to the documents.
 - **Tabs.** A section whose peer groups a person visits one at a time puts a `tab_strip` in the
-  section bar: Remote (Remotes / Host mode / Settings), Harnesses (Installed / Registry /
-  Identities), Connectors (Connections / Certificates / App registrations). The tab is kept on the
+  section bar: Remote (Remotes / Host mode / Settings), Harnesses (Configured / Registry), Connectors (Connections / Certificates / App registrations). The tab is kept on the
   settings state. Policies stays one list with group labels and a filter. Content read together
   stays one column of `heading`-led groups. The tabs hide while a detail page is open, because the
   breadcrumb names the tab and Back returns to it.
@@ -1641,20 +1640,38 @@ something that no longer exists. Nothing here imports or exports a theme file, f
 appearance, or is per project — a theme is a property of the person, like every other appearance
 value (`D151`, `D152`).
 
-**The Harnesses section is two lists and a tail of switches: the tools this machine has, the
-identities they are signed in as, and one switch per ACP harness that duplicates a native one.**
-Under `Installed`, one row per harness the host offers — its display name, drawn faint when its
-binary is not on this machine, how much of its plan is left, a **Command** button, and, for a harness that speaks ACP, the icon that opens what it said it
-can do. Under `Identities`, **Add harness** and one block per account. The split is the section's
-whole claim: a harness is a tool, an account is who it runs as, and a login belongs to the second
-(`D194`).
-Under each `Installed` row, one sign-in row per identity signed in to that harness. It is the same row the identity page draws: status line, plan, **Check**, **Sign in again** and **Sign out**. Above them, every installed harness has a **Default (your own sign-in)** row for its native login (`D194`, account ""). It has the status line, the plan and **Check** only. Kubiq never signs in to it or out of it, because that would touch your own config. The host answers its check from the harness's default homes. A native config with no readable login reads `unknown`, not `missing`, since the login may be in the macOS keychain. Entering the section checks every sign-in that has no status yet, native ones included.
+**The Harnesses section is one list of entries (`D300`).** An entry is a harness and a name. The
+**default** entry has no name and runs on the user's own configuration, as in a terminal. A
+**named** entry has a configuration and a sign-in of its own (`D194`). One harness has at most one
+default entry and any number of named ones. `WorkbenchState::harness_entries` is the list: for each
+harness its default entry, then its named ones. A harness has a default entry when it is installed
+or has a command of its own. A second tab, **Registry**, holds the ACP registry.
 
-**A harness row's Command button is drawn on every row** (`T-276`). The
-harness this machine found is not always the one the user wants run, so a built-in row and a
-registry row alike carry it, reading `Custom command` while an override is set
-(`HostSettings::agent_commands` rides the settings the interface already holds, so no new field
-crosses the bus). Settings → Harnesses also carries an **ACP registry** block: a `Check` button
+**Every row has the same commands, in the same order, each one an icon with a tooltip**
+(`ui::settings::harness_verbs`):
+
+| Command | What it does |
+|---|---|
+| Refresh | Reads the sign-in and the plan again, together. The icon is a spinner until both answer |
+| Sign in, Sign in again | Runs the harness's own login. On the default entry it acts on the user's own configuration |
+| Sign out | Asks in place first. On the default entry the question says that the terminal is signed out too |
+| Hide, Show | Takes the entry out of the agent dialogs, or puts it back |
+| Edit | Opens the entry's page |
+
+A command that cannot run is drawn disabled, with the reason in its tooltip. The default entry of a
+harness with no sign-out command (`AgentTypeInfo::native_logout`) is such a case. The chips say what
+the entry is: `Default`, `Hidden`, and one of `Signed in`, `Expired`, `Not signed in` or
+`Not verified`. `Not verified` is the default entry whose files name no login: it can be in the
+system keychain (`G382`). While a sign-out question is up it takes the chips' room. The section asks
+for each status it does not have when it opens, and again after a sign-in or a sign-out.
+
+**Hiding is one filter, read in one place.** `UiSettings::hidden_harnesses` holds the hidden
+entries, on the interface's own layer. `WorkbenchState::offered_entries` applies it with the chat
+and ACP rules, and every surface a run begins from reads that function: the New agent form, the
+agent definition form, the last start target, the project discovery and the onboarding. A run or a
+definition that already names a hidden entry keeps it ([`workbench-agents.md`](workbench-agents.md)).
+
+**The Registry tab lists the agents of the public ACP registry.** It has a `Check` button
 (`CheckAcpRegistry`) and the host's origin note (fresh, cached or bundled copy), then one row per
 registry agent this machine has something of — `Add` / `Remove` for an installed one (with an
 `Update to <version> available` label when the registry is ahead; nothing is ever upgraded on its own),
@@ -1662,102 +1679,53 @@ registry agent this machine has something of — `Add` / `Remove` for an install
 sit behind `Show N more`: a `Downloadable` row offers `Download` (`InstallAcpAdapter`; its URL is the
 tooltip, and one with no published checksum is labelled `unverified` and asks a confirm first), a
 `ViaRunner` row says `runs via npx` / `uvx` and offers `Add`. Every not-found row also has `Locate…`,
-which opens the harness command editor on that registry id; its `Browse…` button (local host only —
+which opens the harness's page on its command; its `Browse…` button (local host only —
 the chooser is this machine's) fills the field, and typing a path always works. Saving writes
 `agent_commands[id]`, adds the id to `acp_agents` and asks `CheckAcpRegistry` again; the interface
 never resolves the path itself. Adding writes `HostSettings::acp_agents` (`D213`).
 
-**A harness row carries the same plan readout an identity's row does**, drawn by the same function
-(`ui::settings::harness_quota`) rather than a second presentation of the same facts. A harness runs
-as nobody, so the reading shown is its **first signed-in identity's, named as that identity's** —
-`ui::settings::QuotaScope` is what the caller says which section it is drawing in, and under
-`Installed` the foot line leads with the account, because an unattributed gauge on a harness row
-reads as the harness's own total and the Refresh beside it fires for one login. The same
-discriminant keeps the two blocks' element ids apart: the same `(account, harness)` pair reaches
-both sections in one frame, and two identical ids are one `GlobalElementId` with hover and press
-shared between the two Refresh buttons. The remaining quota is the footer's **double ring** (`kit::quota_ring`: both windows, pace
-tick, pace tooltip — `chat.md`) beside the per-window rows, which keep the words (reading, reset, detail) but
-draw no bar for a window the ring shows (a third window or more keeps its linear meter). With **no identity at all** the row says only that — nobody
-is signed in, and a plan is always some identity's — and draws no gauges and no Refresh, because
-both are readings of a login. A harness that states no limit anything can read draws no readout, and neither does "asked, nothing named" or "not read yet" — the foot line says which.
-
-**Each ACP harness that is a second wire onto a tool with a native one gets a switch at the end of
-the section, off by default.** "Enable Claude Code ACP", "Enable Codex ACP" —
-`UiSettings::acp_enabled`, persisted on the interface's own layer like every other UI setting, and
-an absent field in an older blob is the same answer as an unticked box. While a switch is off, that
-harness is offered by no surface a run begins ([`workbench-agents.md`](workbench-agents.md)), and
-**its row under `Installed` draws nowhere either**
-(`WorkbenchState::acp_sibling_gated`, `ui::settings::harness_list`): gated is gated in the
-inventory too, and the switch — drawn for every sibling regardless of its own state — is the only
-thing that still names the harness while it is off. Turning the switch on brings the row back.
-Which harnesses have a switch is read off the harness list, not written down
-(`WorkbenchState::native_sibling`), so a tool whose only wire is ACP never gets one.
-
-**Command opens the login modal on its one question: the command Kubiq starts that harness with.**
-The picker lists every harness, installed or not, because an override is what makes an absent one
-startable — a row for a harness whose binary this machine lacks draws faint but stays pickable, and
-a gated ACP harness stays pickable here too, since it is reachable from a row that is still drawn.
-A
-**Custom command** ghost toggle shows a text field pre-filled with whatever override this machine
-already holds for that harness (placeholder-only when there is none, showing what the library would
-otherwise run) and a **Check** button beside it that asks the host to try the typed command and
-answers with one line, shown under the field, without saving anything. The value is committed —
-folded into the settings the interface holds, and `ListAgentTypes` re-asked so every row's
-availability reflects it — when the field is closed and when **Save** is pressed; an emptied field
-removes the override.
-
-**An account is drawn as one block per identity: its name, and Rename and Delete icon actions.** An account is a
-set of credential references — environment-variable names, a base URL, a key helper — written as a
-file; no credential and no path reaches the interface, because neither crosses the bus. The list is
-asked for on every open, so an account written elsewhere appears without a restart. Deleting is the
-one action with nothing left behind afterward, which is why the confirmation says so and why the
-word is "Delete" rather than "Forget". A refusal — a rename to a name already taken, a delete the
-host would not do — is not a dialog of its own: it surfaces as a dismissible banner over the
-section, in the same warning shape a project's own row confirmations use, and clears itself the
-next time the user opens a dialog, starts a sign-in, or dismisses it by hand.
-
-**Under the name, one row per harness the account is signed in to.** The harness's name, the status
-of its login when it has been asked for, and three controls: **Re-authenticate**, the same login
-flow with the harness and the identity already known, so it skips the picker; **Sign out**, which
-removes that one harness's home behind a confirmation and leaves the account and its other
-harnesses alone; and, last, the Test icon (tooltip *Check*), which asks the host what the login
-says about its own expiry and writes the answer in place — `valid`, `expires`, `expired`,
-`unknown`, `missing` — without a modal. The rows
-come from `AccountInfo::logged_in`, which carries harness ids and nothing else — not the home, not
-the login, not a path. A `Check` that reads `missing` on a machine where the harness is plainly
-signed in is the honest answer to a question asked of the wrong store: on macOS the login may be in
-the keychain, which this reading cannot see (`G382`).
-
-**Under each harness row whose provider states a limit sits how much of that login's plan is
-left.** One row per window the provider states — its own label, a meter, the reading, and when it
-resets — then the plan where the provider names one, how old the reading is, and a Refresh. Claude
-names none: `/usage` states windows and no subscription tier, so that line is simply absent rather
-than filled with a guess. It is keyed by the harness and the
-account, and read from the login the harness keeps in that account's home (`G380`). This is the
-surface that answers when nothing is running, which is the moment the question is actually asked, so
-it is filled by asking the host for every signed-in pair on the page when the accounts arrive;
+**An entry whose provider states a limit shows how much of its plan is left, under its row**
+(`ui::settings::harness_quota`). The footer's **double ring** (`kit::quota_ring`: both windows, pace
+tick, pace tooltip — `chat.md`) stands beside one line per window: its label, the reading and when
+it resets. A third window keeps a linear meter. Then come the plan and the email where the provider
+names them, and how old the reading is. It is keyed by the harness and the account, and an empty
+account is the default entry (`G380`). The host is asked for each entry when the section opens.
 Refresh is the one control that makes the provider be asked again, because asking costs a harness
-process of its own.
+process of its own. A hidden, signed-out or uninstalled entry shows no plan. A harness that states
+no limit shows none either.
 
-**Add harness is the way in, and the way an account is made.** The modal asks two things — which
-harness, from the ones that run from a config home of their own (`AgentTypeInfo::shares_home`) and
-whose switch, where they have one, is on — a login against a wire no start offers is a credential
-nothing can use — and
-what to call the identity — and then runs the harness's **own** login, unmodified, in a terminal
-pane inside the modal: the same screen the tool shows in a shell, sandboxed exactly as a run of it
-would be and able to write the home it is signing in. A URL the login prints is offered as a button
-under the pane, because clicking beats selecting text in a terminal; the bytes themselves are
-untouched, so the real output is still there to read. Closing the modal abandons the login and
-costs nothing. A login that exits cleanly *is* the account: the host writes the record, the list
-grows it, and every agent that names that identity from then on starts signed in. Kubiq captures,
-copies and stores nothing — the login is the harness's, in the harness's own home (`D194`).
+**Edit opens the entry's page** (`ui::settings::harness_edit`), a draft with Save in its footer. It
+holds:
+
+- **Name**, on a named entry. A rename moves the entry's home and its sign-in, and the definitions
+  that run on it follow (`RenameHarness`). A name that another entry of the harness has is refused.
+- **Sign-in**: the status in one sentence, **Sign in**, and **Sign in with a code** where the
+  harness has one. Both wait until the draft is saved.
+- **Command**: what starts this harness. All the entries of a harness share it
+  (`HostSettings::agent_commands`), and the hint says so. An empty field is the harness's own
+  command. A check icon asks the host to try the command and answers under the field.
+- **ACP connection**, for a tool that has an ACP wire beside its native one. It is off by default
+  (`UiSettings::acp_enabled`). While it is off the ACP harness is in no list, this one included
+  (`WorkbenchState::acp_sibling_gated`). Which tools have the switch is read off the harness list
+  (`WorkbenchState::native_sibling`).
+- **Capabilities**, for a harness that speaks ACP: what it said it can do
+  ([`../tech/components.md`](../tech/components.md)).
+
+**Delete** is in the footer of a named entry. It removes the entry's home and sign-in
+(`DeleteHarness`). The default entry has no Delete: Hide is what takes it out of the way.
+
+**Add harness makes an entry.** The form asks for the harness, then `Default` or `Named`. `Default`
+is disabled when the harness has its default entry, with the reason in the tooltip. A named entry
+asks for a name and signs in: a login that ends cleanly **is** the entry, and an abandoned one
+leaves nothing. The missing default entry of a harness that is not installed asks for the command
+that starts it. `AppState::harness_form_problem` is the one rule for both forms, and its answer is
+the reason on the disabled button. A refusal by the host is a banner over the section.
 
 **Signing in is a modal with a real terminal in it, because the harness runs its own login.** The
 harness's own flow runs in a pane inside the modal, browser round-trip included. That running step
 alone draws in a wider, taller surface than the rest of the flow — some harnesses' logins are
-full-screen TUIs, not a line-based prompt, and need real room to redraw correctly; the command
-editor and the brief Signing-in step before the pane answers stay at the ordinary modal size,
-because they are just a question. The shape itself is `tech/ui-and-design.md`'s to state. A modal
+full-screen TUIs, not a line-based prompt, and need real room to redraw correctly. The brief
+Signing-in step before the pane answers stays at the ordinary modal size. The shape itself is `tech/ui-and-design.md`'s to state. A modal
 rather than a tab on purpose: an OAuth flow wants the whole of the user's attention for the
 half-minute it takes, and a login that scrolled away behind a pane is a login nobody finishes.
 Abort is always available and always safe — the host reads a closed pane as a sign-in that did not
@@ -1774,8 +1742,7 @@ The login modal is painted from the window root rather than from the settings pa
 for the reason every overlay there is: a login outlives the page. Closing settings mid-flow must
 not take the harness's sign-in with it. Its pane belongs to no project and gets no dock panel — the
 modal is the only thing that draws it, which is also what keeps one emulator from being rendered in
-two places at once. The rename and delete questions are painted the same way, over whatever raised
-them, for the same reason.
+two places at once.
 
 **Agent definitions is its own section, and it is where a conversation's setup gets a name.** A
 harness is a tool this machine has and a definition is a recipe written against one; the two lists
@@ -1795,7 +1762,7 @@ read in full from. Each row carries Edit, Clone and Delete icon actions (Delete 
 the same form empty. Changing the name in an edited definition renames it (`SaveAgentDefinition::replaces`), refused when the new name is taken.
 
 **Nothing here signs in.** A login is the account's (`D194`), not the definition's, so the way in
-is the identity a definition names — under Harnesses, above. Two definitions naming one account
+is the entry a definition names — under Harnesses, above. Two definitions naming one account
 start signed in as the same person, off one login, which is the ordinary case a definition is
 written for.
 
@@ -1819,11 +1786,11 @@ is one message rather than a read and a save.
 so a machine with none has nothing one could run and `Agents::save_definition` rejects a *create*
 (never an edit: a machine that lost its harness must still be able to repair what it wrote). The
 interface asks the same question of `AgentTypeInfo::available` — **and of
-`WorkbenchState::harness_offered`**, because a harness the pickers do not list is one the form
+`WorkbenchState::offered_entries`**, because a harness the pickers do not list is one the form
 could not name either: a machine whose only installed harness is a gated ACP sibling opened a form
 with an empty harness picker and nothing saying why. It draws the button faint, taking no click,
-with the reason on its hover, and the reason names both fixes — install a harness, or switch on a
-tool's ACP wire — since both are a section away on the screen the button is on. A refusal the
+with the reason on its hover, and the reason names the fix — install a harness, switch on a
+tool's ACP wire, or show a hidden entry — since each is a section away on the screen the button is on. A refusal the
 interface can see coming is drawn, not waited for.
 
 **The agent definition form is the New agent form with a name field above it.** An agent definition is a saved answer

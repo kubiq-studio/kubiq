@@ -18,12 +18,12 @@ The harness you work with is installed. You know the logins you will use, one pe
 
 ## Steps
 
-1. Open **Settings** in the [title bar](workbench-titlebar) and pick **Harnesses**. **Installed** lists every harness Kubiq knows, dimmed where it is not on this machine. **Identities**, further down, lists your accounts.
-2. Under **Identities** press **Add harness**. Pick the harness, then give the identity a **Name** that tells clients apart, such as `client-a`, and press **Sign in**. The harness runs its own sign-in inside the dialog, the same screen it shows in a shell; Kubiq never holds the password or token. An address the sign-in prints appears as a button under the terminal.
+1. Open **Settings** in the [title bar](workbench-titlebar) and pick **Harnesses**. The list shows every harness you use. The row marked **Default** uses your own configuration.
+2. Press **Add harness**. Pick the harness, choose **Named**, then type a **Name** that tells clients apart, such as `client-a`, and press **Sign in**. The harness runs its own sign-in inside a dialog, the same screen it shows in a shell; Kubiq never holds the password or token. An address the sign-in prints appears as a button under the terminal.
 
-![The Add harness dialog with Claude Code selected and the name client-a typed](../img/guides/accounts-and-definitions-1.png)
+![The Add harness page with Claude Code and Named selected, and the name client-b typed](../img/guides/accounts-and-definitions-1.png)
 
-3. Repeat for the next client with another name. One name can sign in to several harnesses, and every agent running as that name shares the login. Under each account, a harness row shows its login status with **Check**, **Re-authenticate** and **Sign out**, and a plan readout where the provider states limits.
+3. Repeat for the next client with another name. Every agent that runs as an entry shares its login. Each row shows its sign-in state, with **Refresh**, **Sign in again**, **Sign out**, **Hide** and **Edit**, and a plan readout where the provider states limits.
 4. Open **Agent definitions** in Settings and press **Add agent**. Type a **Name** for the role, such as `reviewer`, pick the **Harness**, and set **Model**, **Thinking effort** and **Mode**. Where an account is signed in, the **Harness** row offers the harness under each account, so the definition pins the client as well as the role. Add a **Description** so you remember what it is for.
 
 ![The agent definition form with the name reviewer, Claude Code as the harness, Plan as the mode and a one-line description](../img/guides/accounts-and-definitions-2.png)
@@ -40,6 +40,6 @@ The harness you work with is installed. You know the logins you will use, one pe
 
 ## What next
 
-- [Accounts](agents-accounts), for re-authenticating, signing out and what **Check** reports.
+- [Accounts](agents-accounts), for signing in again, signing out and hiding an entry.
 - [Agent definitions](agents-definitions), for badges, **Off** and renaming.
 - [Switch a harness's permission mode](how-to-switch-permission-mode), to pin a mode in a definition.

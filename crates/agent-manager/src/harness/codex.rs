@@ -514,13 +514,21 @@ impl Harness for Codex {
     /// `codex login` with `CODEX_HOME=<home>`: the login lands where every run of the profile
     /// reads it, and Codex refreshes it from then on. Nothing is written first and nothing is
     /// read back.
-    fn login_home(&self, home: &Path) -> Result<Launch> {
+    fn login_home(&self, home: Option<&Path>) -> Result<Launch> {
         Ok(Launch {
             program: "codex".to_string(),
             args: vec!["login".to_string()],
-            env: vec![("CODEX_HOME".to_string(), home.display().to_string())],
+            env: super::home_env("CODEX_HOME", home),
             env_remove: Vec::new(),
             env_clear: false,
+        })
+    }
+
+    fn native_logout(&self) -> Option<Launch> {
+        Some(Launch {
+            program: "codex".to_string(),
+            args: vec!["logout".to_string()],
+            ..Default::default()
         })
     }
 
@@ -2211,15 +2219,15 @@ mod tests {
         assert!(overrides_as_toml(&pane.args).contains_key("mcp_servers"));
 
         assert_eq!(
-            acp.login_home(home.path()).unwrap().args,
-            Codex::new().login_home(home.path()).unwrap().args
+            acp.login_home(Some(home.path())).unwrap().args,
+            Codex::new().login_home(Some(home.path())).unwrap().args
         );
     }
 
     #[test]
     fn login_home_logs_in_through_codex_home_and_writes_nothing() {
         let home = tempfile::TempDir::new().unwrap();
-        let launch = Codex::new().login_home(home.path()).unwrap();
+        let launch = Codex::new().login_home(Some(home.path())).unwrap();
 
         assert_eq!(launch.program, "codex");
         assert_eq!(launch.args, vec!["login"]);

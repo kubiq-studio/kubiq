@@ -39,11 +39,10 @@ impl AppState {
         if !self.on_agent_setup_step() {
             return;
         }
-        if self
-            .workbench
-            .agent_setup
-            .preselect(&self.workbench.agent_types)
-        {
+        let mut setup = std::mem::take(&mut self.workbench.agent_setup);
+        let changed = setup.preselect(&self.workbench.startable_defaults());
+        self.workbench.agent_setup = setup;
+        if changed {
             self.probe_agent_setup();
         }
         cx.notify();

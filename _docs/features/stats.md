@@ -110,8 +110,8 @@ agents run, because each poll returns the current hour.
 **Spend is what this screen reports; what is left is not on it.** The meter answers "what did the
 agents cost", which is a question about the past and the reason it is a database (`D78`). "How much
 of the plan is left before I start a long run" is the other direction, an **account** fact rather
-than a host one, and it is drawn where an account is — the Identities section of Settings →
-Harnesses, under the harness whose plan it is, and the
+than a host one, and it is drawn where an account is — the list of Settings →
+Harnesses, under the entry whose plan it is, and the
 ring in a conversation's own footer (`D110`). The two rules below govern it just as they govern this
 screen, because they are rules about reporting figures and not about this page.
 

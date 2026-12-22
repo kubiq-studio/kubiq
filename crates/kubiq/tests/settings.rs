@@ -62,6 +62,9 @@ fn a_blob_survives_the_round_trip() {
         md_text_shade_default: kubiq::state::editor::TextShade::Strong,
         md_line_spacing_default: 1.2,
         md_paragraph_spacing_default: 1.5,
+        hidden_harnesses: [("codex".to_string(), "work".to_string())]
+            .into_iter()
+            .collect(),
         acp_enabled: ["claude-code-acp".to_string()].into_iter().collect(),
         excalidraw_theme: kubiq::state::web_panel::WebTheme::Light,
         drawio_theme: kubiq::state::web_panel::WebTheme::Dark,
@@ -1540,6 +1543,7 @@ fn a_shared_home_harness(id: &str, label: &str) -> kubiq_proto::messages::AgentT
         shares_home: true,
         steers: false,
         device_login: false,
+        native_logout: false,
         system_prompt: Default::default(),
     }
 }
@@ -1562,7 +1566,7 @@ fn a_sign_in_that_ends_cleanly_leaves_the_account_listed(cx: &mut TestAppContext
     let _ = fixture.said();
 
     fixture.with(cx, |state, window, cx| {
-        state.open_harness_login(window, cx);
+        state.open_harness_add(window, cx);
         state
             .login_account_input
             .update(cx, |field, cx| field.set_value("work", window, cx));
@@ -1600,6 +1604,7 @@ fn a_sign_in_that_ends_cleanly_leaves_the_account_listed(cx: &mut TestAppContext
             accounts: vec![kubiq_proto::messages::AccountInfo {
                 id: "work".to_string(),
                 logged_in: vec!["claude-code".to_string()],
+                harnesses: vec!["claude-code".to_string()],
             }],
         },
     );
@@ -1648,7 +1653,7 @@ fn a_sign_in_by_code_draws_the_code_then_the_outcome(cx: &mut TestAppContext) {
     let _ = fixture.said();
 
     fixture.with(cx, |state, window, cx| {
-        state.open_harness_login(window, cx);
+        state.open_harness_add(window, cx);
         state
             .login_account_input
             .update(cx, |field, cx| field.set_value("work", window, cx));
@@ -1702,10 +1707,10 @@ fn a_sign_in_by_code_draws_the_code_then_the_outcome(cx: &mut TestAppContext) {
     });
 }
 
-/// Signing one harness out leaves the identity and its other harnesses alone: the send names the
-/// pair, and the shorter `logged_in` the host answers with is what the block draws.
+/// Signing one entry out keeps it in the list and takes it out of the pickers. The entries of other
+/// harnesses with the same name do not change.
 #[gpui::test]
-fn signing_out_shortens_logged_in(cx: &mut TestAppContext) {
+fn signing_out_keeps_the_entry(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
     fixture.host.send(
         To::Everyone,
@@ -1713,6 +1718,7 @@ fn signing_out_shortens_logged_in(cx: &mut TestAppContext) {
             accounts: vec![kubiq_proto::messages::AccountInfo {
                 id: "work".to_string(),
                 logged_in: vec!["claude-code".to_string(), "codex".to_string()],
+                harnesses: vec!["claude-code".to_string(), "codex".to_string()],
             }],
         },
     );
@@ -1727,7 +1733,7 @@ fn signing_out_shortens_logged_in(cx: &mut TestAppContext) {
         .said()
         .into_iter()
         .find_map(|message| match message {
-            Message::DeleteHarnessLogin {
+            Message::SignOutHarness {
                 agent_type,
                 account,
             } => Some((agent_type, account)),
@@ -1737,7 +1743,7 @@ fn signing_out_shortens_logged_in(cx: &mut TestAppContext) {
     assert_eq!(
         signed_out,
         ("codex".to_string(), "work".to_string()),
-        "the send names the one home to remove, not the account"
+        "the send names the one entry to sign out"
     );
 
     fixture.host.send(
@@ -1746,6 +1752,7 @@ fn signing_out_shortens_logged_in(cx: &mut TestAppContext) {
             accounts: vec![kubiq_proto::messages::AccountInfo {
                 id: "work".to_string(),
                 logged_in: vec!["claude-code".to_string()],
+                harnesses: vec!["claude-code".to_string(), "codex".to_string()],
             }],
         },
     );
@@ -1755,7 +1762,11 @@ fn signing_out_shortens_logged_in(cx: &mut TestAppContext) {
         assert_eq!(
             state.workbench.settings.accounts[0].logged_in,
             vec!["claude-code".to_string()],
-            "the account survives, one harness shorter"
+            "one sign-in shorter"
+        );
+        assert!(
+            state.workbench.settings.is_entry("codex", "work"),
+            "the entry stays"
         );
         assert!(
             state.workbench.settings.accounts_for("codex").is_empty(),
@@ -1767,16 +1778,8 @@ fn signing_out_shortens_logged_in(cx: &mut TestAppContext) {
 /// A harness that is installed but that nobody has signed an account into is still offered — on
 /// its own default configuration, which is what it runs on and the only answer it has.
 ///
-/// Before `T-276` it appeared in no group at all: the list was built from `logged_in` alone, so an
-/// installed tool with no account was unreachable from the New agent dialog. The row it gets is
-/// `HarnessChoice::Harness`, under its own `Default` heading, **after** `Configured` — a signed-in
-/// pairing stays the first thing offered.
-///
-/// `Default` carries *every* offered harness, not only the ones nobody signed into: running a
-/// harness as whatever identity it would use itself is an answer it has whether or not accounts
-/// exist for it, and withholding the row made that answer unreachable for a signed-in tool. So
-/// `claude-code` is both a `Configured` pair and a `Default` row here; the two groups do not
-/// partition the list.
+/// `claude-code` has a named entry too, and keeps its default one: running a harness on the user's
+/// own configuration is an answer it has whether or not named entries exist for it.
 #[gpui::test]
 fn an_installed_harness_with_no_account_is_offered(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
@@ -1795,6 +1798,7 @@ fn an_installed_harness_with_no_account_is_offered(cx: &mut TestAppContext) {
             accounts: vec![kubiq_proto::messages::AccountInfo {
                 id: "work".to_string(),
                 logged_in: vec!["claude-code".to_string()],
+                harnesses: vec!["claude-code".to_string()],
             }],
         },
     );
@@ -1805,17 +1809,14 @@ fn an_installed_harness_with_no_account_is_offered(cx: &mut TestAppContext) {
         assert_eq!(
             state.workbench.harness_choices(&accounts, &[], None),
             vec![
-                HarnessChoice::Label("Configured".into()),
+                HarnessChoice::Harness(0),
                 HarnessChoice::Pair {
                     harness: 0,
                     account: "work".to_string(),
                 },
-                HarnessChoice::Separator,
-                HarnessChoice::Label("Default".into()),
-                HarnessChoice::Harness(0),
                 HarnessChoice::Harness(1),
             ],
-            "the signed-in pairing first, then every offered harness on its own configuration"
+            "each harness's default entry, then its named ones"
         );
     });
 }
@@ -1832,10 +1833,10 @@ fn an_installed_harness_with_no_account_is_offered(cx: &mut TestAppContext) {
 /// `Enable <tool> ACP` switch still names it — see
 /// [`installed_hides_a_gated_acp_sibling_and_shows_it_once_enabled`].
 ///
-/// The four surfaces are `harness_choices` (the target picker, and `ui::new_agent::pair_rows`
-/// behind `Customize`, both of which read nothing else), the sign-in pill picker — which filters
-/// on `harness_offered` directly — `last_start_target`, and `can_write_definition`. The two UI row
-/// builders are render functions and are asserted through the one list they are built from; what
+/// The surfaces are `harness_choices` (the target picker, and `ui::new_agent::pair_rows` behind
+/// `Customize`, both of which read nothing else), `last_start_target` and `can_write_definition`,
+/// all over `offered_entries`, and the add form's pills, which filter on `harness_offered`. The two
+/// UI row builders are render functions and are asserted through the one list they are built from; what
 /// `Add agent` does about all this is
 /// [`a_definition_is_still_writable_beside_a_gated_sibling`] and
 /// [`add_agent_is_unavailable_where_the_only_harness_is_gated`].
@@ -1862,10 +1863,7 @@ fn an_acp_sibling_is_gated_out_of_every_selection_surface(cx: &mut TestAppContex
         );
         assert_eq!(
             state.workbench.harness_choices(&[], &[], None),
-            vec![
-                HarnessChoice::Label("Default".into()),
-                HarnessChoice::Harness(0),
-            ],
+            vec![HarnessChoice::Harness(0),],
             "the native wire is the only row; the ACP one is not even drawn disabled"
         );
         // The sign-in pill picker's own filter, and the one `last_start_target` asks before it
@@ -1919,11 +1917,7 @@ fn an_acp_sibling_is_gated_out_of_every_selection_surface(cx: &mut TestAppContex
     fixture.state.read_with(cx, |state, _| {
         assert_eq!(
             state.workbench.harness_choices(&[], &[], None),
-            vec![
-                HarnessChoice::Label("Default".into()),
-                HarnessChoice::Harness(0),
-                HarnessChoice::Harness(1),
-            ],
+            vec![HarnessChoice::Harness(0), HarnessChoice::Harness(1),],
             "on, it is a harness like any other"
         );
         assert!(
@@ -1941,9 +1935,8 @@ fn an_acp_sibling_is_gated_out_of_every_selection_surface(cx: &mut TestAppContex
 /// `ui::settings::harness_list` is a private render function, so this asserts the exact predicate
 /// it filters on (`!WorkbenchState::acp_sibling_gated`) rather than the rendered tree — the same
 /// level every other test in this file works at, and the one the `kubiq-ui` skill asks for. The
-/// switch itself is `acp_switches`, which draws one row per sibling regardless of its switch
-/// (`WorkbenchState::acp_siblings`, asserted above) so that turning a hidden one back on stays
-/// possible; that list is untouched by this change.
+/// switch itself is on the native tool's edit page, whatever it says
+/// (`WorkbenchState::acp_siblings`, asserted above), so that turning one back on stays possible.
 #[gpui::test]
 fn installed_hides_a_gated_acp_sibling_and_shows_it_once_enabled(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
@@ -2054,13 +2047,7 @@ fn a_definition_on_a_gated_harness_opens_on_it(cx: &mut TestAppContext) {
             rows.iter()
                 .map(|(label, _)| label.as_str())
                 .collect::<Vec<_>>(),
-            vec![
-                "Default",
-                "Claude Code",
-                "",
-                "Already chosen",
-                "Claude Code (ACP)"
-            ],
+            vec!["Claude Code", "", "Already chosen", "Claude Code (ACP)"],
             "the gated harness is a row again, under a heading that says it is not on offer"
         );
         assert_eq!(
@@ -2080,11 +2067,7 @@ fn a_definition_on_a_gated_harness_opens_on_it(cx: &mut TestAppContext) {
             state
                 .workbench
                 .harness_choices(&[], &[], Some(("claude-code-acp", None))),
-            vec![
-                HarnessChoice::Label("Default".into()),
-                HarnessChoice::Harness(0),
-                HarnessChoice::Harness(1),
-            ],
+            vec![HarnessChoice::Harness(0), HarnessChoice::Harness(1),],
             "a held answer the list already offers is not pinned a second time"
         );
     });
@@ -2176,7 +2159,6 @@ fn a_definition_on_an_uninstalled_harness_names_it_on_the_trigger(cx: &mut TestA
         assert_eq!(
             rows,
             vec![
-                ("Default".to_string(), None),
                 (
                     "Codex".to_string(),
                     Some(Target::Harness {
@@ -2186,7 +2168,7 @@ fn a_definition_on_an_uninstalled_harness_names_it_on_the_trigger(cx: &mut TestA
                 ),
                 ("Claude Code".to_string(), None),
             ],
-            "the uninstalled harness is drawn, disabled, in the group it belongs to"
+            "the uninstalled harness is drawn, disabled, in its place in the list"
         );
         assert_eq!(
             trigger, "Claude Code",
@@ -2383,6 +2365,243 @@ fn add_agent_is_unavailable_where_the_only_harness_cannot_converse(cx: &mut Test
     });
 }
 
+/// Hiding an entry takes it out of the agent dialogs and is written on the interface layer. The
+/// one entry left hidden is what `Add agent` then blames.
+#[gpui::test]
+fn hiding_an_entry_is_persisted_and_leaves_the_agent_dialogs(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.host.send(
+        To::Everyone,
+        Message::AgentTypes {
+            agent_types: vec![a_shared_home_harness("claude-code", "Claude Code")],
+        },
+    );
+    cx.run_until_parked();
+    let _ = fixture.said();
+
+    fixture.state.update(cx, |state, cx| {
+        state.toggle_harness_hidden("claude-code".to_string(), String::new(), cx)
+    });
+    let written = fixture
+        .said()
+        .into_iter()
+        .find_map(|message| match message {
+            Message::SetSettings {
+                layer: SettingsLayer::Ui,
+                value,
+            } => Some(value),
+            _ => None,
+        })
+        .expect("the switch wrote the interface layer");
+    let sent = settings::decode(&written).expect("a readable blob");
+    assert!(
+        sent.hidden_harnesses
+            .contains(&("claude-code".to_string(), String::new()))
+    );
+    fixture.state.read_with(cx, |state, _| {
+        assert!(state.workbench.harness_choices(&[], &[], None).is_empty());
+        assert!(!state.can_write_definition());
+        assert_eq!(
+            state.no_harness_reason(),
+            "Every harness is hidden. Show one in Harnesses."
+        );
+    });
+
+    fixture.state.update(cx, |state, cx| {
+        state.toggle_harness_hidden("claude-code".to_string(), String::new(), cx)
+    });
+    fixture.state.read_with(cx, |state, _| {
+        assert!(state.can_write_definition(), "shown again");
+    });
+}
+
+/// The default entry has the named one's commands: it signs in, reports, refreshes and signs out
+/// under an empty name, and its status survives the next `Accounts` answer.
+#[gpui::test]
+fn the_default_entry_signs_in_and_out_like_a_named_one(cx: &mut TestAppContext) {
+    use kubiq_proto::messages::LoginStatus;
+    let fixture = Fixture::open(cx);
+    fixture.host.send(
+        To::Everyone,
+        Message::AgentTypes {
+            agent_types: vec![a_shared_home_harness("claude-code", "Claude Code")],
+        },
+    );
+    cx.run_until_parked();
+    let _ = fixture.said();
+
+    fixture.state.update(cx, |state, cx| {
+        state.sign_in_harness("claude-code".to_string(), String::new(), false, cx)
+    });
+    assert!(fixture.said().iter().any(|message| matches!(
+        message,
+        Message::BeginHarnessLogin { agent_type, account }
+            if agent_type == "claude-code" && account.is_empty()
+    )));
+    fixture.host.send(
+        To::Everyone,
+        Message::HarnessHomeSignedIn {
+            agent_type: "claude-code".to_string(),
+            account: String::new(),
+        },
+    );
+    cx.run_until_parked();
+    assert!(
+        fixture.said().iter().any(|message| matches!(
+            message,
+            Message::CheckHarnessLogin { account, .. } if account.is_empty()
+        )),
+        "the status on screen is from before the sign-in, so it is asked again"
+    );
+    fixture.host.send(
+        To::Everyone,
+        Message::HarnessLoginStatus {
+            agent_type: "claude-code".to_string(),
+            account: String::new(),
+            status: LoginStatus::Unknown,
+        },
+    );
+    fixture.host.send(
+        To::Everyone,
+        Message::Accounts {
+            accounts: Vec::new(),
+        },
+    );
+    cx.run_until_parked();
+    fixture.state.read_with(cx, |state, _| {
+        let key = ("claude-code".to_string(), String::new());
+        let settings = &state.workbench.settings;
+        assert_eq!(settings.statuses.get(&key), Some(&LoginStatus::Unknown));
+        assert!(settings.harness_refreshing.is_empty(), "the refresh ended");
+    });
+
+    fixture.state.update(cx, |state, cx| {
+        state.sign_out("claude-code".to_string(), String::new(), cx)
+    });
+    assert!(fixture.said().iter().any(|message| matches!(
+        message,
+        Message::SignOutHarness { account, .. } if account.is_empty()
+    )));
+}
+
+/// One default entry per harness, and no two entries of one name: the add form says which rule
+/// stops it. A harness that is not installed gets its default entry from a command.
+#[gpui::test]
+fn the_add_form_makes_one_default_entry_and_no_twin(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.host.send(
+        To::Everyone,
+        Message::AgentTypes {
+            agent_types: vec![a_shared_home_harness("claude-code", "Claude Code"), {
+                let mut it = a_shared_home_harness("codex", "Codex");
+                it.available = false;
+                it
+            }],
+        },
+    );
+    fixture.host.send(
+        To::Everyone,
+        Message::Accounts {
+            accounts: vec![kubiq_proto::messages::AccountInfo {
+                id: "work".to_string(),
+                logged_in: Vec::new(),
+                harnesses: vec!["claude-code".to_string()],
+            }],
+        },
+    );
+    cx.run_until_parked();
+
+    fixture.with(cx, |state, window, cx| {
+        state.open_harness_add(window, cx);
+        assert_eq!(
+            state.harness_form_problem(cx).as_deref(),
+            Some("Pick a harness first.")
+        );
+        state.pick_login_harness("claude-code".to_string(), window, cx);
+        state
+            .login_account_input
+            .update(cx, |field, cx| field.set_value("work", window, cx));
+        assert_eq!(
+            state.harness_form_problem(cx).as_deref(),
+            Some("Claude Code already has an entry named work.")
+        );
+        state.set_harness_named(false, cx);
+        assert_eq!(
+            state.harness_form_problem(cx).as_deref(),
+            Some("Claude Code already has its default entry.")
+        );
+
+        state.pick_login_harness("codex".to_string(), window, cx);
+        assert_eq!(
+            state.harness_form_problem(cx).as_deref(),
+            Some("Set the command that starts Codex."),
+            "the missing default entry is what is offered first"
+        );
+        state
+            .login_command_input
+            .update(cx, |field, cx| field.set_value("/opt/codex", window, cx));
+        state.save_harness_entry(cx);
+        assert!(state.workbench.settings.login.is_none());
+        assert!(
+            state
+                .workbench
+                .harness_entries()
+                .contains(&(1, String::new())),
+            "and it is in the list from then on"
+        );
+    });
+}
+
+/// A rename names the one entry, and a hidden one stays hidden under its new name. A delete names
+/// the one entry too, and the default entry has none.
+#[gpui::test]
+fn an_entry_is_renamed_and_deleted_on_its_own(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.host.send(
+        To::Everyone,
+        Message::AgentTypes {
+            agent_types: vec![a_shared_home_harness("codex", "Codex")],
+        },
+    );
+    cx.run_until_parked();
+    let _ = fixture.said();
+
+    fixture.with(cx, |state, window, cx| {
+        state.toggle_harness_hidden("codex".to_string(), "work".to_string(), cx);
+        state.open_harness_entry("codex".to_string(), "work".to_string(), window, cx);
+        state
+            .login_account_input
+            .update(cx, |field, cx| field.set_value("office", window, cx));
+        state.save_harness_entry(cx);
+        assert!(state.workbench.entry_hidden("codex", "office"));
+    });
+    assert!(fixture.said().iter().any(|message| matches!(
+        message,
+        Message::RenameHarness { agent_type, account, new_account }
+            if agent_type == "codex" && account == "work" && new_account == "office"
+    )));
+
+    fixture.with(cx, |state, window, cx| {
+        state.open_harness_entry("codex".to_string(), "office".to_string(), window, cx);
+        state.delete_harness_entry(cx);
+        assert!(!state.workbench.entry_hidden("codex", "office"));
+        state.open_harness_entry("codex".to_string(), String::new(), window, cx);
+        state.delete_harness_entry(cx);
+    });
+    let deleted: Vec<_> = fixture
+        .said()
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::DeleteHarness {
+                agent_type,
+                account,
+            } => Some((agent_type, account)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(deleted, [("codex".to_string(), "office".to_string())]);
+}
+
 /// A registry agent that was not found is made findable from its own row: `Locate…` opens the
 /// command editor on its id, and saving writes `agent_commands[id]`, adds the id to `acp_agents`
 /// and asks for the registry again — all through the settings messages.
@@ -2413,11 +2632,11 @@ fn locating_a_registry_agent_writes_its_command_and_adds_it(cx: &mut TestAppCont
     let _ = fixture.said();
 
     fixture.with(cx, |state, window, cx| {
-        state.open_harness_command(Some("gemini".to_string()), window, cx);
+        state.open_harness_entry("gemini".to_string(), String::new(), window, cx);
         state.login_command_input.update(cx, |field, cx| {
             field.set_value("/opt/gemini-acp", window, cx)
         });
-        state.save_harness_command(cx);
+        state.save_harness_entry(cx);
     });
 
     let said = fixture.said();

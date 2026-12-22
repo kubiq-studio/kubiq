@@ -25,7 +25,7 @@ use kubiq_proto::ids::{
     SuggestId, ToolId,
 };
 use kubiq_proto::messages::{
-    AgentPicks, CatalogueModel, Message, Secret, TaskField, WorkspaceInfo,
+    AgentPicks, CatalogueModel, LoginStatus, Message, Secret, TaskField, WorkspaceInfo,
 };
 use kubiq_proto::notifications::{Family, NotificationRequest};
 use kubiq_proto::projects::{IndexLevel, ProjectHealth, Scope, TrustKind};
@@ -3189,22 +3189,41 @@ impl Coordinator {
                     },
                 );
             }
-            Message::DeleteHarnessLogin {
+            Message::SignOutHarness {
                 agent_type,
                 account,
-            } => match self.agents.delete_harness_login(&agent_type, &account) {
-                Ok(()) => self.send_accounts(client),
-                Err(error) => self.account_error(client, format!("{error:#}")),
-            },
-            Message::RenameAccount {
+            } => self.sign_out_harness(client, agent_type, account),
+            Message::RenameHarness {
+                agent_type,
                 account,
                 new_account,
-            } => {
-                self.rename_account(client, account, new_account);
-            }
-            Message::DeleteAccount { account } => {
-                self.delete_account(client, account);
-            }
+            } => match self
+                .agents
+                .rename_harness(&agent_type, &account, &new_account)
+            {
+                Ok(()) => {
+                    let projects: Vec<ProjectId> =
+                        self.projects.records().iter().map(|it| it.id).collect();
+                    for project in projects {
+                        self.agents.retarget_account(
+                            Some(project),
+                            &agent_type,
+                            &account,
+                            &new_account,
+                        );
+                    }
+                    self.broadcast_accounts();
+                    self.send_definitions(client);
+                }
+                Err(error) => self.account_error(client, format!("{error:#}")),
+            },
+            Message::DeleteHarness {
+                agent_type,
+                account,
+            } => match self.agents.delete_harness(&agent_type, &account) {
+                Ok(()) => self.broadcast_accounts(),
+                Err(error) => self.account_error(client, format!("{error:#}")),
+            },
 
             // ── the feedback family ─────────────────────────────────
             // Every one of these is a command to the feedback worker: the keychain, the POST and
@@ -11881,9 +11900,9 @@ impl Coordinator {
         });
     }
 
-    /// A sign-in pane has ended: say whether it signed the account's home in. Nothing is
-    /// captured or read back — the harness either finished its own login there, or it did not,
-    /// and how the process exited is the answer.
+    /// A sign-in pane has ended: say whether it signed the entry in. Nothing is captured. A clean
+    /// exit is a sign-in. So is a login that is there now and was not, or changed, while the pane
+    /// ran.
     ///
     /// A clean exit is also the one thing that makes an account (`D194`): the record is written
     /// if it is not there yet, so the name the dialog took becomes an identity definitions can
@@ -11895,8 +11914,15 @@ impl Coordinator {
         };
         let agent_type = pending.agent_type.clone();
         let account = pending.account.clone();
+        // A harness whose login is its ordinary screen (grok) never exits by itself: the user ends
+        // it. So a sign-in that did not exit cleanly still counts when the login changed under it.
+        let signed_in = pending.exit_code() == Some(0) || {
+            let after = self.agents.check_login(&agent_type, &account, now_ms());
+            after != *pending.before()
+                && matches!(after, LoginStatus::Valid { .. } | LoginStatus::Unknown)
+        };
         match pending.exit_code() {
-            Some(0) => {
+            _ if signed_in => {
                 tracing::info!(harness = %agent_type, account = %account, "home signed in");
                 if let Err(error) = self.agents.record_sign_in(&agent_type, &account) {
                     // The login is in the home either way; only Kubiq's note of it is missing, and
@@ -12040,17 +12066,47 @@ impl Coordinator {
             .send(To::Client(client), Message::AccountError { error });
     }
 
-    fn rename_account(&mut self, client: ClientId, account: String, new_account: String) {
-        match self.agents.rename_account(&account, &new_account) {
-            Ok(()) => self.send_accounts(client),
-            Err(error) => self.account_error(client, format!("{error:#}")),
+    /// Sign one harness entry out. A named one is a change on disk. The default one runs the
+    /// harness's own command, which can ask the network, so it has a thread of its own.
+    fn sign_out_harness(&mut self, client: ClientId, agent_type: String, account: String) {
+        if !account.is_empty() {
+            match self.agents.sign_out(&agent_type, &account) {
+                Ok(()) => {
+                    self.broadcast_accounts();
+                    self.host.send(
+                        To::Client(client),
+                        Message::HarnessLoginStatus {
+                            agent_type,
+                            account,
+                            status: LoginStatus::Missing,
+                        },
+                    );
+                }
+                Err(error) => self.account_error(client, format!("{error:#}")),
+            }
+            return;
         }
-    }
-
-    fn delete_account(&mut self, client: ClientId, account: String) {
-        match self.agents.delete_account(&account) {
-            Ok(()) => self.send_accounts(client),
-            Err(error) => self.account_error(client, format!("{error:#}")),
+        let launch = match self.agents.native_logout(&agent_type) {
+            Ok(launch) => launch,
+            Err(error) => return self.account_error(client, format!("{error:#}")),
+        };
+        let mailbox = self.host.mailbox(To::Client(client));
+        let started = thread::Builder::new()
+            .name("kubiq-native-logout".to_string())
+            .spawn(move || {
+                if let Err(error) = crate::agent::run_to_end(&launch) {
+                    mailbox.send(Message::AccountError {
+                        error: format!("Sign-out of {agent_type} failed: {error:#}"),
+                    });
+                }
+                mailbox.send(Message::HarnessLoginStatus {
+                    status: crate::agent::native_status(&agent_type, now_ms()),
+                    agent_type,
+                    account,
+                });
+            });
+        if let Err(error) = started {
+            tracing::warn!("no sign-out thread: {error}");
         }
     }
 
@@ -14261,10 +14317,40 @@ mod tests {
         assert!(coordinator.device_logins.is_empty());
     }
 
-    /// Signing one harness out shortens the account's `logged_in` and leaves the identity: the
-    /// answer is the refreshed list, which is what the settings screen redraws from.
+    /// A harness whose login is its ordinary screen never exits by itself: the user closes its pane.
+    /// The login that appeared while the pane ran is what says the sign-in worked.
     #[test]
-    fn deleting_a_harness_login_shortens_logged_in_and_keeps_the_account() {
+    fn a_sign_in_closed_by_hand_counts_when_the_login_is_there() {
+        let (mut coordinator, client) = test_coordinator();
+        let harness = agent_manager::harness::resolve("grok").expect("grok");
+        let pane_id = PaneId::generate();
+        coordinator
+            .logins
+            .insert(pane_id, PendingLogin::for_home_test("grok", "work", None));
+        let home = coordinator
+            .agents
+            .home_store()
+            .home("work", &harness.id())
+            .unwrap();
+        let login = home.join(harness.login_files().first().expect("a login file"));
+        std::fs::create_dir_all(login.parent().unwrap()).unwrap();
+        std::fs::write(&login, b"{}").unwrap();
+
+        coordinator.login_gone(client.id(), pane_id);
+
+        assert!(matches!(
+            &drain_all(&client)[..],
+            [
+                Message::HarnessHomeSignedIn { .. },
+                Message::Accounts { .. }
+            ]
+        ));
+    }
+
+    /// Signing an entry out shortens the account's `logged_in` and keeps the entry: the answer is
+    /// the refreshed list, which is what the settings screen redraws from, and its new status.
+    #[test]
+    fn signing_an_entry_out_keeps_it_listed() {
         let (mut coordinator, client) = test_coordinator();
         let harness = agent_manager::harness::resolve("claude-code").expect("claude-code");
         coordinator.agents.record_account("work").unwrap();
@@ -14283,22 +14369,26 @@ mod tests {
 
         coordinator.dispatch(
             client.id(),
-            Message::DeleteHarnessLogin {
+            Message::SignOutHarness {
                 agent_type: "claude-code".to_string(),
                 account: "work".to_string(),
             },
         );
 
         let messages = drain_all(&client);
-        match messages.last() {
-            Some(Message::Accounts { accounts }) => {
+        match &messages[..] {
+            [
+                Message::Accounts { accounts },
+                Message::HarnessLoginStatus { .. },
+            ] => {
                 assert_eq!(accounts.len(), 1, "the account survives");
                 assert_eq!(accounts[0].id, "work");
                 assert!(accounts[0].logged_in.is_empty(), "its login is gone");
+                assert_eq!(accounts[0].harnesses, ["claude-code"], "the entry stays");
             }
             other => panic!("expected the refreshed accounts, got {other:?}"),
         }
-        assert!(!home.exists());
+        assert!(!login.exists());
     }
 
     // ── the registered dialogs (`D175`) ─────────────────────────────

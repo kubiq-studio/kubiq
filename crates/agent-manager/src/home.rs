@@ -24,6 +24,9 @@ use crate::harness::Harness;
 /// The file a finished sign-in leaves in a home. Empty: it is a fact, not a credential.
 const SIGNED_IN_MARKER: &str = ".kubiq-signed-in";
 
+/// The file a sign-out leaves in the emptied home. It keeps the entry listed with no login.
+const SIGNED_OUT_MARKER: &str = ".kubiq-signed-out";
+
 /// The account-keyed config homes under one root.
 ///
 /// Holds nothing but the root: every answer is computed from it, and the only method that
@@ -95,7 +98,30 @@ impl HomeStore {
         std::fs::create_dir_all(&home).with_context(|| format!("creating {}", home.display()))?;
         let marker = home.join(SIGNED_IN_MARKER);
         std::fs::write(&marker, b"").with_context(|| format!("writing {}", marker.display()))?;
+        let _ = std::fs::remove_file(home.join(SIGNED_OUT_MARKER));
         Ok(())
+    }
+
+    /// Sign this account out of `harness` and keep the entry: everything in the home goes, and an
+    /// empty home stays with a marker, so [`Self::listed`] still answers yes.
+    /// [`Self::forget`] removes the entry too.
+    pub fn sign_out(&self, account: &str, harness: &str) -> Result<()> {
+        self.forget(account, harness)?;
+        let home = self
+            .home(account, harness)
+            .ok_or_else(|| anyhow::anyhow!("'{account}' is not a usable account name"))?;
+        std::fs::create_dir_all(&home).with_context(|| format!("creating {}", home.display()))?;
+        let marker = home.join(SIGNED_OUT_MARKER);
+        std::fs::write(&marker, b"").with_context(|| format!("writing {}", marker.display()))
+    }
+
+    /// Whether this account is an entry of `harness`: signed in, or signed out and kept. A home
+    /// that an unfinished first sign-in left behind is not one.
+    pub fn listed(&self, harness: &dyn Harness, account: &str) -> bool {
+        self.signed_in(harness, account)
+            || self
+                .home(account, &harness.id())
+                .is_some_and(|home| home.join(SIGNED_OUT_MARKER).exists())
     }
 
     /// Whether a sign-in has been recorded for this home, ignoring what the harness left in it.
@@ -125,21 +151,19 @@ impl HomeStore {
         ids
     }
 
-    /// Move every home from one account name to another — what follows an account rename, so the
-    /// logins stay with the account they were made for.
-    ///
-    /// A `from` with no homes is success (there is nothing to move). Fails if `to` already has
-    /// homes, rather than merging two accounts' logins.
-    pub fn rename(&self, from: &str, to: &str) -> Result<()> {
-        let (src, dst) = (self.account_dir(from)?, self.account_dir(to)?);
+    /// Move `harness`'s home from one account name to another. The other harnesses of `from`
+    /// stay where they are. Fails if `from` has no such home, or if `to` already has one.
+    pub fn rename(&self, harness: &str, from: &str, to: &str) -> Result<()> {
+        let home = |account: &str| {
+            self.home(account, harness)
+                .ok_or_else(|| anyhow::anyhow!("'{account}' is not a usable account name"))
+        };
+        let (src, dst) = (home(from)?, home(to)?);
         if !src.exists() {
-            return Ok(());
+            anyhow::bail!("'{from}' has no {harness} home");
         }
         if dst.exists() {
-            anyhow::bail!(
-                "account '{to}' already has harness homes at {}",
-                dst.display()
-            );
+            anyhow::bail!("'{to}' already has a {harness} home");
         }
         if let Some(parent) = dst.parent() {
             std::fs::create_dir_all(parent)
@@ -244,7 +268,19 @@ pub fn native_login_validity(harness: &dyn Harness, now_ms: i64) -> Validity {
         if !dir.is_dir() {
             continue;
         }
-        match login_validity(harness, &dir, now_ms) {
+        // Grok's home is `HOME` and opencode's is `XDG_DATA_HOME`: their login files name the
+        // default directory itself (`.grok/auth.json`), so they are read from its parent.
+        let nested = dir.file_name().is_some_and(|name| {
+            harness
+                .login_files()
+                .iter()
+                .any(|rel| rel.starts_with(name))
+        });
+        let home = match dir.parent() {
+            Some(parent) if nested => parent,
+            _ => &dir,
+        };
+        match login_validity(harness, home, now_ms) {
             Validity::Empty => {}
             reading => return reading,
         }
@@ -349,26 +385,38 @@ mod tests {
     }
 
     #[test]
-    fn rename_moves_every_home_and_refuses_an_occupied_destination() {
+    fn rename_moves_one_harness_and_refuses_an_occupied_destination() {
         let (temp, store) = store();
-        let from = store.home("work", "claude-code").unwrap();
-        std::fs::create_dir_all(&from).unwrap();
-        std::fs::write(from.join(".credentials.json"), b"{}").unwrap();
+        for id in ["claude-code", "codex"] {
+            std::fs::create_dir_all(store.home("work", id).unwrap()).unwrap();
+        }
 
-        store.rename("work", "day-job").unwrap();
-        assert!(!store.root().join("work").exists());
-        assert!(
-            store
-                .home("day-job", "claude-code")
-                .unwrap()
-                .join(".credentials.json")
-                .is_file()
-        );
+        store.rename("claude-code", "work", "day-job").unwrap();
+        assert_eq!(store.harnesses("day-job"), ["claude-code"]);
+        assert_eq!(store.harnesses("work"), ["codex"]);
 
-        // Nothing to move is success; a destination that already has homes is not.
-        store.rename("nobody", "day-job").unwrap();
-        std::fs::create_dir_all(store.home("other", "codex").unwrap()).unwrap();
-        assert!(store.rename("other", "day-job").is_err());
+        assert!(store.rename("claude-code", "nobody", "x").is_err());
+        std::fs::create_dir_all(store.home("day-job", "codex").unwrap()).unwrap();
+        assert!(store.rename("codex", "work", "day-job").is_err());
+        temp.close().unwrap();
+    }
+
+    /// A signed-out entry stays listed, an unfinished first sign-in is not one, and signing in
+    /// again clears the mark.
+    #[test]
+    fn a_signed_out_home_stays_listed() {
+        let (temp, store) = store();
+        let claude = crate::harness::resolve("claude-code").unwrap();
+        std::fs::create_dir_all(store.home("work", "claude-code").unwrap()).unwrap();
+        assert!(!store.listed(claude.as_ref(), "work"));
+
+        store.mark_signed_in("work", "claude-code").unwrap();
+        store.sign_out("work", "claude-code").unwrap();
+        assert!(!store.signed_in(claude.as_ref(), "work"));
+        assert!(store.listed(claude.as_ref(), "work"));
+
+        store.mark_signed_in("work", "claude-code").unwrap();
+        assert!(store.signed_in(claude.as_ref(), "work"));
         temp.close().unwrap();
     }
 

@@ -15,7 +15,7 @@ use crate::ui::kit::{KubiqIcon, choice_pill, modal_note};
 
 pub fn form(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let setup = &app.workbench.agent_setup;
-    let installed: Vec<_> = AgentSetup::installed(&app.workbench.agent_types).collect();
+    let installed = app.workbench.startable_defaults();
 
     let mut body = div().pt_3().flex().flex_col().gap_3();
     if installed.is_empty() {

@@ -1138,9 +1138,9 @@ fn refusal(message: &Message) -> Option<Message> {
         | ListAccounts
         | BeginHarnessLogin { .. }
         | CheckHarnessLogin { .. }
-        | DeleteHarnessLogin { .. }
-        | RenameAccount { .. }
-        | DeleteAccount { .. }
+        | SignOutHarness { .. }
+        | RenameHarness { .. }
+        | DeleteHarness { .. }
         | ListAgentDefinitions
         | SaveAgentDefinition { .. }
         | CloneAgentDefinition { .. }

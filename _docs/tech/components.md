@@ -5,8 +5,8 @@ kind: tech
 status: current
 summary: The reusable components Kubiq builds out of its own primitives — the floating popover, the multi-select dropdown a filter or a form narrows with, the activity bar a conversation heads with, the file picker any screen raises to choose a path, the viewer that draws one open file whole, the diff renderer two screens reach a change through, and the capabilities and tools panels each asked for by two surfaces — the state that drives them, and the discipline that keeps a compound a component rather than a one-off screen's decoration.
 read_when: you are building a control that floats above another, letting a screen choose several values at once, adding a second activity reading to a conversation's bar, wiring a screen to choose a path on the interface's or a host's filesystem, adding a file kind the viewer draws, reaching a diff or a harness's capabilities from a second screen, or reshaping something the kit's primitives are insufficient for and a one-off would have duplicated
-updated: 2026-12-15
-verified: 2026-12-15
+updated: 2026-12-22
+verified: 2026-12-22
 code_anchors: [crates/kubiq/src/ui/kit/popover.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/ui/kit/mod.rs, crates/kubiq/src/ui/kit/tree.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/teams/graph.rs, crates/kubiq/src/app/teams.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/ui/kb/mod.rs, crates/kubiq/src/ui/git/diff.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/ui/tools.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/editor.rs]
 depends_on: [tech-ui]
 review_cycle: monthly
@@ -209,13 +209,10 @@ abstract. The facts are identical and the wording of a capability that is *absen
 sharing — a reader who sees "not offered" in one place and a missing row in the other learns a
 difference that is not there.
 
-**Its own dialog, raised from both** (`T-207`). The panel is not drawn inline in either surface:
-`dialog` in the same module wraps it in `kit::modal`, `Layer::Capabilities` is its rung, and the two
-callers each hold one control that raises it — a small icon beside `Command` on the harness's own
-row under `Installed`, where the harness is described once rather than once per identity, and a
-`Capabilities` button in the info modal's foot. Inline, the reading was a block per harness that the
-rest of the section had to be scrolled past, and a section that doubled the
-info modal's height when a button was pressed. What the two surfaces share is still one render.
+**One render, two frames** (`T-207`, `D300`). The info modal has a `Capabilities` button in its foot
+that raises the panel as a dialog of its own: `dialog` in the same module wraps it in `kit::modal`,
+and `Layer::Capabilities` is its rung. The page of a harness entry in the settings draws the panel
+in place, in its **Capabilities** group, because that page is about one harness.
 
 ## The tools panel
 

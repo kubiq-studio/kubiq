@@ -87,10 +87,10 @@ pub use settings::{
     SecretClear, SecretState, SecretVerbs, Status, banner, clear_detail_back, column,
     delete_control, detail_back, detail_banners, detail_footer, detail_page, dialog,
     discard_confirm, draft_footer, form_group, form_page, heading, hint_row, inline_confirm,
-    label_block, label_hint, list_header, list_row, list_row_with, nav_item, plain_error,
-    record_list, requires_record, row_delete_confirm, secret_row, section_bar, section_note,
-    section_page, setting_row, setting_row_status, settings_search, settings_split, status_colour,
-    status_line,
+    label_block, label_hint, list_header, list_row, list_row_marked, list_row_with, nav_item,
+    plain_error, record_list, requires_record, row_delete_confirm, secret_row, section_bar,
+    section_note, section_page, setting_row, setting_row_status, settings_search, settings_split,
+    status_colour, status_line,
 };
 pub use slider::{Slider, slider_state};
 pub use strip::{StripItem, StripRow, ToolStrip, split_chevron, split_pair};

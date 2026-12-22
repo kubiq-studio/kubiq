@@ -365,33 +365,20 @@ impl AppState {
         if !filter.is_empty() {
             return None;
         }
-        let harness = self.workbench.agent_types.iter().find(|it| {
-            it.id == last.agent_type
-                && it.available
-                && it.chat
-                && self.workbench.harness_offered(it)
-        })?;
-        // No identity is a row of its own now — the `Default` group — so a remembered start that
-        // named none reopens on it. One that named an identity still has to find it, and not
-        // because the list would fail to draw it: `harness_choices` pins whatever a form holds, so
-        // a signed-out pair *would* be drawn, under `Already chosen`. It is that the pair is no
-        // longer startable — there is no login behind it — and reopening the form on it would
-        // offer a start that cannot begin. So the form opens unanswered instead, which is the
-        // honest state.
-        let Some(account) = last.account.clone() else {
-            return Some(Target::Harness {
-                agent_type: harness.id.clone(),
-                account: None,
-            });
-        };
+        // The remembered entry has to be on offer still. `harness_choices` pins whatever a form
+        // holds, so a hidden or signed-out one *would* be drawn, under `Already chosen`, and the
+        // form would open on a start the reader did not pick or that cannot begin. It opens
+        // unanswered instead.
         self.workbench
-            .settings
-            .accounts_for(&harness.id)
-            .iter()
-            .any(|it| it.id == account)
+            .offered_entries(&self.workbench.settings.accounts)
+            .into_iter()
+            .any(|(index, account)| {
+                let harness = &self.workbench.agent_types[index];
+                harness.available && harness.id == last.agent_type && account == last.account
+            })
             .then(|| Target::Harness {
-                agent_type: harness.id.clone(),
-                account: Some(account),
+                agent_type: last.agent_type.clone(),
+                account: last.account.clone(),
             })
     }
 

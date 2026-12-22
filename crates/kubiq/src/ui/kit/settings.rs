@@ -633,7 +633,22 @@ pub fn list_row_with(
     actions: Vec<AnyElement>,
     sub: Option<AnyElement>,
 ) -> AnyElement {
+    list_row_marked(id, None, title, detail, chips, actions, sub)
+}
+
+/// [`list_row_with`] with a mark before the title: the glyph of what the row is, where one list
+/// holds several kinds (a harness). `sub` lines up with the title.
+pub fn list_row_marked(
+    id: impl Into<ElementId>,
+    mark: Option<Icon>,
+    title: &str,
+    detail: &str,
+    chips: Vec<AnyElement>,
+    actions: Vec<AnyElement>,
+    sub: Option<AnyElement>,
+) -> AnyElement {
     let id: ElementId = id.into();
+    let marked = mark.is_some();
     let line = div()
         .w(relative(1.))
         .h(px(theme::SETTINGS_LIST_ROW))
@@ -641,6 +656,7 @@ pub fn list_row_with(
         .flex_none()
         .items_center()
         .gap_3()
+        .children(mark.map(|mark| div().flex_none().child(mark.with_size(Size::Medium))))
         .child(
             div()
                 .flex()
@@ -688,7 +704,13 @@ pub fn list_row_with(
         .border_b_1()
         .border_color(theme::border())
         .child(line)
-        .children(sub.map(|sub| div().pb_2().child(sub)))
+        // The mark's width and the gap after it.
+        .children(sub.map(|sub| {
+            div()
+                .pb_2()
+                .when(marked, |this| this.pl(px(28.)))
+                .child(sub)
+        }))
         .into_any_element()
 }
 

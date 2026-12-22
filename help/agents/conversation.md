@@ -96,7 +96,7 @@ See [resume or fork a conversation](how-to-resume-or-fork-a-conversation).
 ## What the harness supports
 
 To see what a harness can do, open **Info** from the three-dots menu and press **Capabilities**. In
-[Settings](settings-harnesses) the same dialog opens from the info button beside a harness in **Installed**.
+[Settings](settings-harnesses) the same reading is on the harness's page, under **Capabilities**.
 
 The dialog is titled with the harness's name and shows who answered and its protocol version, then groups of
 capabilities. A check mark means the harness has it; a dash means it does not. Under **Authentication** the sign-in

@@ -200,9 +200,14 @@ from then on: nothing is captured, seeded or read back.
 `HomeStore` also answers what follows an account's own lifecycle: `signed_in`
 (is any of `Harness::login_files` present under the home — the directory's
 existence is not a login, since `prepare_home` creates it), `harnesses` (which
-harnesses that account has a home for), `rename` (follow an account rename),
-`forget` (sign one harness out) and `delete` (take every home with the account).
-Removing what is not there is success.
+harnesses that account has a home for), `rename` (move one harness's home to
+another account name), `sign_out` (empty one home and keep it listed), `listed`
+(signed in, or signed out and kept), `forget` (remove one home) and `delete`
+(take every home with the account). Removing what is not there is success.
+
+The harness's own default config has a login too. `Harness::login_home(None)` is
+its sign-in: the launch names no home. `Harness::native_logout` is its sign-out,
+for a harness with a command that needs no terminal (Claude Code, Codex).
 
 `home::login_validity(harness, home, now_ms)` reads the expiry a login states
 about itself, in place, from the same `Harness::login_files`. That is the one

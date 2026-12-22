@@ -728,13 +728,22 @@ impl Harness for Claude {
     /// `claude auth login` with `CLAUDE_CONFIG_DIR=<home>`, and the real `HOME` left alone: the
     /// login lands where every run of the profile reads it, in the file or the Keychain item
     /// Claude Code itself picks for that home, and Claude Code refreshes it from then on.
-    fn login_home(&self, home: &Path) -> Result<Launch> {
+    fn login_home(&self, home: Option<&Path>) -> Result<Launch> {
         Ok(Launch {
             program: "claude".to_string(),
             args: vec!["auth".to_string(), "login".to_string()],
-            env: vec![("CLAUDE_CONFIG_DIR".to_string(), home.display().to_string())],
+            env: super::home_env("CLAUDE_CONFIG_DIR", home),
             env_remove: ENV_HYGIENE.iter().map(|s| s.to_string()).collect(),
             env_clear: false,
+        })
+    }
+
+    fn native_logout(&self) -> Option<Launch> {
+        Some(Launch {
+            program: "claude".to_string(),
+            args: vec!["auth".to_string(), "logout".to_string()],
+            env_remove: ENV_HYGIENE.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
         })
     }
 
@@ -2690,8 +2699,8 @@ mod tests {
     fn claude_code_acp_logs_in_as_claude_code_does() {
         let home = tempfile::TempDir::new().unwrap();
         let (acp, native) = (
-            Claude::new_acp().login_home(home.path()).unwrap(),
-            Claude::new().login_home(home.path()).unwrap(),
+            Claude::new_acp().login_home(Some(home.path())).unwrap(),
+            Claude::new().login_home(Some(home.path())).unwrap(),
         );
         assert_eq!(
             (acp.program, acp.args, acp.env),
@@ -2702,7 +2711,7 @@ mod tests {
     #[test]
     fn login_home_logs_in_through_the_config_dir_and_leaves_home_alone() {
         let home = tempfile::TempDir::new().unwrap();
-        let launch = Claude::new().login_home(home.path()).unwrap();
+        let launch = Claude::new().login_home(Some(home.path())).unwrap();
 
         assert_eq!(launch.args, vec!["auth", "login"]);
         assert_eq!(

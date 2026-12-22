@@ -368,16 +368,20 @@ pub enum Message {
     Accounts {
         accounts: Vec<AccountInfo>,
     },
-    /// Sign an account's config home in (`D194`): the harness's own login, unmodified, runs in
-    /// a pane of its own straight into the one home every run as that account reads, and the
-    /// harness keeps and refreshes it there. Nothing is captured. An account that does not
-    /// exist yet is written when the login ends cleanly, so this is also how one is made.
+    /// Sign one harness entry in: the harness's own login, unmodified, runs in a pane of its own.
+    /// The harness keeps and refreshes the login, and nothing is captured.
+    ///
+    /// With an `account`, it runs straight into that account's config home for this harness
+    /// (`D194`). An entry that does not exist yet is written when the login ends cleanly, so this
+    /// is also how one is made. An **empty** `account` is the default entry: the login runs on the
+    /// user's own config, as it does in a terminal (`D300`).
+    ///
     /// Only for a harness whose [`AgentTypeInfo::shares_home`] is true. Answered with
     /// [`Message::HarnessLoginStarted`], or [`Message::HarnessLoginFailed`] when there was
     /// nothing to start.
     BeginHarnessLogin {
         agent_type: String,
-        /// The account whose home to sign in. Never empty — the home is keyed by it.
+        /// The entry's name. Empty is the harness's default entry.
         account: String,
     },
     /// The login is running in this pane. The pane carries bytes and takes keystrokes like
@@ -421,7 +425,7 @@ pub enum Message {
     /// [`Message::HarnessLoginFailed`] — the same two outcomes a pane sign-in ends on.
     BeginDeviceLogin {
         agent_type: String,
-        /// The account whose home to sign in. Never empty — the home is keyed by it.
+        /// The entry's name. Empty is the harness's default entry.
         account: String,
     },
     /// The page to open and the code to type there, for a [`Message::BeginDeviceLogin`] under
@@ -448,28 +452,28 @@ pub enum Message {
         account: String,
         status: LoginStatus,
     },
-    /// Sign one harness out of an account, leaving the identity and its other harnesses
-    /// alone: that harness's home for this account is removed, and with it the login the
-    /// harness kept there. The account survives with a shorter
-    /// [`AccountInfo::logged_in`]. Answered with [`Message::Accounts`], or
-    /// [`Message::AccountError`].
-    DeleteHarnessLogin {
+    /// Sign one harness entry out and keep the entry. A named entry's config home is emptied. The
+    /// default entry (empty `account`) runs the harness's own sign-out command, which only a
+    /// harness with [`AgentTypeInfo::native_logout`] has. Answered with [`Message::Accounts`] and
+    /// [`Message::HarnessLoginStatus`], or [`Message::AccountError`].
+    SignOutHarness {
         agent_type: String,
         account: String,
     },
-    /// Rename an account — the identity, and so every harness home keyed by it, which moves
-    /// with the name and keeps its login. Answered with [`Message::Accounts`], or
-    /// [`Message::AccountError`] when the new name is taken, empty, or not a name a
-    /// file can carry.
-    RenameAccount {
+    /// Rename one named entry: its config home moves with its login, and the definitions that run
+    /// on it follow. Entries of other harnesses with the same name do not change. Answered with
+    /// [`Message::Accounts`], or [`Message::AccountError`] when the new name is taken, empty, or
+    /// not a name a file can carry.
+    RenameHarness {
+        agent_type: String,
         account: String,
         new_account: String,
     },
-    /// Delete an account and every harness home under it. It is gone from disk afterwards,
-    /// which is why the word in the interface is "Delete" and not "Forget" — unlike a project,
-    /// there is nothing left behind to come back to. Answered with [`Message::Accounts`], or
-    /// [`Message::AccountError`].
-    DeleteAccount {
+    /// Delete one named entry and its config home, login included. The account record goes with
+    /// its last entry. The default entry cannot be deleted. Answered with [`Message::Accounts`],
+    /// or [`Message::AccountError`].
+    DeleteHarness {
+        agent_type: String,
         account: String,
     },
     /// An account or a definition could not be saved, renamed or deleted. A
@@ -5981,6 +5985,10 @@ pub struct AgentTypeInfo {
     /// `Harness::device_login`. The pane sign-in stays on offer beside it.
     #[serde(default)]
     pub device_login: bool,
+    /// Whether the default entry can be signed out from here: the harness has a sign-out command
+    /// of its own that needs no terminal. A named entry can always be signed out.
+    #[serde(default)]
+    pub native_logout: bool,
     /// Which system-prompt modes the harness's structured (chat) launch accepts. Neither is true
     /// where the harness has no such lever.
     #[serde(default)]
@@ -6023,6 +6031,10 @@ pub struct AccountInfo {
     /// not where it is or what is in it. Empty is an account that is a name and nothing more.
     #[serde(default)]
     pub logged_in: Vec<String>,
+    /// The harnesses this account is an entry of, signed in or signed out. [`Self::logged_in`] is
+    /// the signed-in part of it.
+    #[serde(default)]
+    pub harnesses: Vec<String>,
 }
 
 /// One **agent definition**, as the UI is told about it.
@@ -6332,6 +6344,9 @@ pub enum LoginStatus {
     Unknown,
     /// Nothing is stored for this account and harness.
     Missing,
+    /// The harness is configured here, and its files name no login. The login can be in the
+    /// system keychain, which nothing here reads. Only the default entry answers this.
+    Unread,
 }
 
 /// One running workspace, as the UI is told about it. It carries no process, no writer and no
