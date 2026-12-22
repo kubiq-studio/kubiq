@@ -7148,7 +7148,8 @@ of `D194` do not change: a home is still keyed by account and harness, and no fi
   lever. Kubiq still reads, copies and writes no credential. The sign-out question says that the
   terminal is signed out too.
 - **Rename, delete and sign out act on one entry**, not on every harness of an account. The
-  definitions that run on a renamed entry follow it.
+  definitions that run on a renamed entry follow it. An account that names a key, or that has a home
+  for another harness, stays.
 - **Hiding is one filter.** `UiSettings::hidden_harnesses` is read through
   `WorkbenchState::offered_entries`, and each surface a run begins from asks that function. The
   pickers lose their `Configured` and `Default` headings, which amends `D59`.

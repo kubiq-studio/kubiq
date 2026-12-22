@@ -300,7 +300,8 @@ binary's own version string: slow exactly once, cheap after. A probe that fails 
 `HarnessCatalogue` with an empty `models` list rather than nothing at all — an unanswerable
 harness offers "whatever it defaults to" instead of leaving the asker waiting. `error` is one line
 that says why: the harness's `--version` failed, the user's own command for it does not run, or the
-model list failed. The host reads the version on each ask, so the answer also tells whether the
+model list failed. The probe runs the user's own command where there is one. The host reads the
+version on each ask, so the answer also tells whether the
 harness runs. The Harnesses page asks for that when it opens and on Refresh. `account` rides
 along as the cache key's identity leg; the probe itself is per harness. `last_model` and
 `last_thinking` are what this harness was last actually launched with, empty where no such flag
@@ -3229,10 +3230,16 @@ nothing, which is why a half-made entry cannot exist. The default entry writes n
 **Sign out, rename and delete act on one entry.** `SignOutHarness` empties a named entry's home and
 keeps the entry: its harness stays in `harnesses` and leaves `logged_in`. On the default entry it
 runs the harness's own sign-out command, on a thread, and only a harness whose
-`AgentTypeInfo::native_logout` is true has one. `RenameHarness` moves the home with its login, and
-retargets the global and project definitions that run on the entry. `DeleteHarness` removes the home.
-The account record goes with its last entry. Entries of other harnesses with the same name do not
-change.
+`AgentTypeInfo::native_logout` is true has one. A command that worked answers `Missing` to every
+window, because no `Accounts` list carries the default entry. A command that failed answers the asker
+with `AccountError` and what the files say. `RenameHarness` moves the home with its login, and
+retargets the global and project definitions that run on the entry, read with their `extends` chain
+folded in. It refuses a name whose account already has a home for that harness. `DeleteHarness`
+removes the home. The account record goes when it names no credential and no harness has a home under
+it. Entries of other harnesses with the same name do not change.
+
+A window that did not ask learns of a named entry's sign-in or sign-out from `Accounts`: it drops a
+status that disagrees with `logged_in`, and the plan of an entry that is signed out.
 
 **`CheckHarnessLogin` reads an expiry, not a provider.** The host reads what the login in that home
 states about itself, in place, and answers `Valid`, `Expired`, `Unknown`, `Missing` or `Unread`. It is a local
@@ -3323,10 +3330,12 @@ what a manual refresh sends, and it is the one probe a user explicitly asked for
 **Probes are spaced out, never sent in a burst.** `crates/kubiq-host/src/quota.rs`'s worker holds
 each job back until five seconds have passed since the last probe left, holds the first probe of a
 run back ten seconds so a start that re-asks about every login on a cold cache does not open with a
-burst, and drops an ask about a login already probed within the last sixty seconds rather than
+burst, and drops an ask about a login that already answered within the last sixty seconds rather than
 probing it again — that ask is answered with `QuotaRead { snapshot: None, error: None }`, neither a
 reading nor an error, because the earlier probe's `QuotaChanged` already reached every window and a
-second probe would only repeat it. A window opening the settings page, which asks about every
+second probe would only repeat it. A probe that failed does not count, so a repaired login is read at
+once. A sign-in, a sign-out, a rename and a delete drop the cached reading of the entry and this
+sixty-second memory with it. A window opening the settings page, which asks about every
 account's login at once, is exactly the case this holds back.
 
 **`QuotaChanged` is broadcast, on `ProjectFilesChanged`'s precedent.** Every window showing that

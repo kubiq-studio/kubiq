@@ -667,6 +667,12 @@ impl Agents {
         self.commands = commands;
     }
 
+    /// The overrides [`Self::set_commands`] took, for a probe that runs on a thread of its own
+    /// ([`with_commands`]).
+    pub(crate) fn commands(&self) -> &BTreeMap<String, String> {
+        &self.commands
+    }
+
     /// Every agent type the library knows, in the order a menu offers them,
     /// each marked with whether its binary is actually on this machine.
     ///
@@ -780,8 +786,7 @@ impl Agents {
     pub fn discover_models(&self, agent_type: &str) -> Result<Vec<ModelInfo>> {
         let harness = harness::resolve(agent_type)
             .ok_or_else(|| anyhow!("unknown agent type '{agent_type}'"))?;
-        harness
-            .discover_models()
+        with_commands(&self.commands, || harness.discover_models())
             .with_context(|| format!("discovering {agent_type}'s models"))
     }
 
@@ -820,7 +825,7 @@ impl Agents {
         account: &str,
         agent_type: &str,
     ) -> Result<kubiq_proto::quota::QuotaSnapshot> {
-        quota_of(&self.root, account, agent_type)
+        with_commands(&self.commands, || quota_of(&self.root, account, agent_type))
     }
 
     /// Every account Kubiq knows, each with the harnesses it is actually signed in to.
@@ -1584,20 +1589,28 @@ impl Agents {
                 harness.display_name()
             );
         }
-        // What an unfinished sign-in left under the new name is nobody's entry.
-        homes.forget(to, &harness.id())?;
         let store = self.account_store();
         let record = store
             .account(from)?
             .ok_or_else(|| anyhow!("no account named '{from}'"))?;
-        if store.account(to)?.is_none() {
+        // A home that is not an entry can still be in use: an account runs on a key it names, with
+        // no sign-in. With no account of that name, it is what an unfinished sign-in left.
+        let new = store.account(to)?.is_none();
+        if new {
+            homes.forget(to, &harness.id())?;
+        } else if homes.home(to, &harness.id()).is_some_and(|it| it.exists()) {
+            bail!("{} already has a home named '{to}'", harness.display_name());
+        }
+        if new {
             store.save(&Account {
                 id: to.to_string(),
                 ..record
             })?;
         }
         if let Err(error) = homes.rename(&harness.id(), from, to) {
-            self.prune_account(to);
+            if new {
+                let _ = store.delete_account(to);
+            }
             return Err(error)
                 .with_context(|| format!("moving the {agent_type} home of '{from}' to '{to}'"));
         }
@@ -1608,6 +1621,10 @@ impl Agents {
 
     /// Point the definitions in `scope`'s store that run `agent_type` as `old` at `new`. Best
     /// effort: a definition left on the old name would run on the user's own login instead.
+    ///
+    /// What a definition runs is read with its `extends` chain folded in. One that takes its
+    /// account from a parent follows the parent, and is written only when that gives it the wrong
+    /// name: a parent of one harness says nothing about a child of another.
     pub fn retarget_account(
         &self,
         scope: Option<ProjectId>,
@@ -1619,11 +1636,29 @@ impl Agents {
             Some(project) => self.project_definition_store(project),
             None => self.definition_store(),
         };
-        for mut record in store.profiles().unwrap_or_default() {
-            if record.harness.as_deref() == Some(agent_type)
-                && record.account.as_deref() == Some(old)
-            {
-                record.account = Some(new.to_string());
+        let global = self.definition_store();
+        let chain = ScopedProfileStore::new(&global, scope.map(|_| &store as &dyn ProfileStore));
+        let mut wanted: Vec<(DefinitionRecord, Option<String>)> = store
+            .profiles()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|record| {
+                let flat = flattened(&chain, &record.id).unwrap_or_else(|| record.clone());
+                let moves = flat.harness.as_deref() == Some(agent_type)
+                    && flat.account.as_deref() == Some(old);
+                let account = match moves {
+                    true => Some(new.to_string()),
+                    false => flat.account,
+                };
+                (record, account)
+            })
+            .collect();
+        // The ones that name an account go first, so that the others are read after them.
+        wanted.sort_by_key(|(record, _)| record.account.is_none());
+        for (mut record, account) in wanted {
+            let runs_as = flattened(&chain, &record.id).and_then(|flat| flat.account);
+            if account.is_some() && runs_as != account {
+                record.account = account;
                 if let Err(error) = store.save_keeping_standing(&record) {
                     tracing::warn!("'{}' still runs as '{old}': {error:#}", record.id);
                 }
@@ -1643,20 +1678,24 @@ impl Agents {
         Ok(())
     }
 
-    /// Remove an account record that no harness has an entry for. Best effort: a record left
-    /// behind is listed nowhere.
+    /// Remove an account record with nothing left to run on it: it names no credential, and no
+    /// harness has a home under it. A home that is not listed counts, because a run can have made
+    /// it with no sign-in and its conversations are there. Best effort: a record left behind is
+    /// listed nowhere.
     fn prune_account(&self, account: &str) {
-        let homes = self.home_store();
-        if harness::all()
-            .iter()
-            .any(|harness| homes.listed(harness.as_ref(), account))
+        let store = self.account_store();
+        let bare = Account {
+            id: account.to_string(),
+            ..Default::default()
+        };
+        if !self.home_store().harnesses(account).is_empty()
+            || store.account(account).ok().flatten() != Some(bare)
         {
             return;
         }
-        let removed = self
-            .account_store()
+        let removed = store
             .delete_account(account)
-            .and_then(|()| homes.delete(account));
+            .and_then(|()| self.home_store().delete(account));
         if let Err(error) = removed {
             tracing::warn!("the record of '{account}' stays: {error:#}");
         }
@@ -1874,11 +1913,14 @@ impl Agents {
             bail!("{} has no sign-in by code", harness.display_name());
         }
         if account.is_empty() {
-            return harness
-                .default_homes()
-                .into_iter()
-                .next()
-                .ok_or_else(|| anyhow!("{} has no config of its own", harness.display_name()));
+            let home =
+                harness.default_homes().into_iter().next().ok_or_else(|| {
+                    anyhow!("{} has no config of its own", harness.display_name())
+                })?;
+            // A harness that never ran has no folder yet, and refuses one that is not there.
+            std::fs::create_dir_all(&home)
+                .with_context(|| format!("creating {}", home.display()))?;
+            return Ok(home);
         }
         let home = self.prepared_home(harness.as_ref(), account)?;
         Ok(home)
@@ -2984,6 +3026,27 @@ pub(crate) fn resolve_bare(word: &str) -> String {
     crate::shells::locate(word)
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|| word.to_string())
+}
+
+/// Run a library probe with the user's own `commands` (agent type to command line) in place of the
+/// binaries the harnesses name, so that a version, a model list and a plan come from the program
+/// the user's agents run. It can ask the login shell for a `PATH`, so call it off the coordinator's
+/// thread where the probe allows it.
+pub(crate) fn with_commands<T>(
+    commands: &BTreeMap<String, String>,
+    probe: impl FnOnce() -> T,
+) -> T {
+    let programs: harness::Programs = commands
+        .iter()
+        .filter_map(|(agent_type, command)| {
+            let mut words = split_command(command);
+            let program = words.first_mut()?;
+            *program = resolve_bare(program);
+            let harness = harness::resolve(agent_type)?;
+            Some((harness.command().to_string(), words))
+        })
+        .collect();
+    harness::with_programs(&programs, probe)
 }
 
 /// Try `command` as a way to start a harness: split it, resolve a bare program, and run it with
@@ -5100,6 +5163,78 @@ mod tests {
             agents.check_login("claude-code", "work", 0),
             LoginStatus::Missing
         ));
+    }
+
+    /// An account can run a harness on a key it names, with no sign-in. A rename or a delete of its
+    /// one signed-in entry leaves the key and the other homes, and a home in use is not a free name.
+    #[test]
+    fn an_account_that_names_a_key_outlives_its_entries() {
+        let root = tempfile::TempDir::new().unwrap();
+        let agents = with_a_harness(root.path());
+        let homes = agents.home_store();
+        let gateway = Account {
+            id: "work".to_string(),
+            api_key_env: Some("WORK_KEY".to_string()),
+            ..Default::default()
+        };
+        agents.account_store().save(&gateway).unwrap();
+        let sessions = homes.home("work", "opencode").unwrap().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        agents.record_sign_in("claude-code", "work").unwrap();
+
+        agents
+            .rename_harness("claude-code", "work", "day-job")
+            .unwrap();
+        assert_eq!(
+            agents.account_store().account("work").unwrap(),
+            Some(gateway)
+        );
+        assert!(sessions.is_dir());
+
+        agents.record_sign_in("opencode", "home").unwrap();
+        assert!(agents.rename_harness("opencode", "home", "work").is_err());
+        assert!(sessions.is_dir(), "a refused name keeps its home");
+
+        // With no key, a home of another harness is enough to keep the record.
+        agents.record_sign_in("codex", "bare").unwrap();
+        std::fs::create_dir_all(homes.home("bare", "opencode").unwrap()).unwrap();
+        agents.delete_harness("codex", "bare").unwrap();
+        assert!(agents.account_store().account("bare").unwrap().is_some());
+        agents.delete_harness("opencode", "bare").unwrap();
+        assert!(agents.account_store().account("bare").unwrap().is_none());
+    }
+
+    /// A definition can take its harness or its account from a parent, and a rename reads both.
+    #[test]
+    fn a_rename_follows_definitions_through_extends() {
+        let root = tempfile::TempDir::new().unwrap();
+        let agents = with_a_harness(root.path());
+        for (id, extends, harness, account) in [
+            ("base", None, Some("claude-code"), None),
+            ("child", Some("base"), None, Some("work")),
+            ("heir", Some("child"), None, None),
+            ("other", Some("child"), Some("codex"), None),
+        ] {
+            agents
+                .definition_store()
+                .save(&DefinitionRecord {
+                    id: id.to_string(),
+                    extends: extends.map(str::to_string),
+                    harness: harness.map(str::to_string),
+                    account: account.map(str::to_string),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        agents.retarget_account(None, "claude-code", "work", "day-job");
+
+        let store = agents.definition_store();
+        let runs_as = |id: &str| flattened(&store, id).unwrap().account;
+        assert_eq!(runs_as("base"), None);
+        assert_eq!(runs_as("child").as_deref(), Some("day-job"));
+        assert_eq!(runs_as("heir").as_deref(), Some("day-job"));
+        assert_eq!(store.profile("heir").unwrap().unwrap().account, None);
+        assert_eq!(runs_as("other").as_deref(), Some("work"), "another entry");
     }
 
     /// A rename moves one entry with its login, and the definitions that run on it follow. The

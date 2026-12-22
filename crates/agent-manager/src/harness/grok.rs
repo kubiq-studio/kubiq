@@ -272,7 +272,7 @@ impl Harness for Grok {
     /// [`parse_model_ids`], which reads the bulleted `Available models:` list and falls back to
     /// a token scan if that section is not there to read.
     fn discover_models(&self) -> Result<Vec<super::ModelInfo>> {
-        let mut cmd = std::process::Command::new(self.command());
+        let mut cmd = super::shared::probe_command(self.command());
         cmd.arg("models");
         cmd.current_dir(super::shared::probe_cwd());
         // Headless model-list probe: nothing reads a window, and the app has already freed its own

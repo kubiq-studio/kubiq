@@ -103,12 +103,13 @@ const QUOTA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 ///
 /// JSON-RPC 2.0 with `Content-Length` headers: the server ignores a bare JSON line. The flags are
 /// the ones GitHub's own SDK starts it with, and no handshake is needed (verified: CLI 1.0.129).
-/// No token is read or returned. The child is killed when this returns.
+/// No token is read or returned. The child is killed when this returns. Its reader thread is not
+/// joined: the npm `copilot` is a launcher, and the child it started can hold stdout after it.
 pub(crate) fn quota_via_server(home: Option<&Path>) -> Result<Value> {
     use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
-    let mut cmd = Command::new("copilot");
+    let mut cmd = super::shared::probe_command("copilot");
     cmd.args(["--headless", "--no-auto-update", "--stdio"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -128,7 +129,7 @@ pub(crate) fn quota_via_server(home: Option<&Path>) -> Result<Value> {
         anyhow::bail!("copilot server's pipes were not opened");
     };
     let (tx, rx) = std::sync::mpsc::channel();
-    let reader = std::thread::spawn(move || {
+    std::thread::spawn(move || {
         let mut stdout = std::io::BufReader::new(stdout);
         while let Some(value) = read_framed(&mut stdout) {
             if tx.send(value).is_err() {
@@ -165,7 +166,6 @@ pub(crate) fn quota_via_server(home: Option<&Path>) -> Result<Value> {
     drop(stdin);
     let _ = child.kill();
     let _ = child.wait();
-    let _ = reader.join();
     outcome
 }
 
@@ -323,7 +323,7 @@ impl Harness for Copilot {
     /// out and scrape that one block rather than falling back to a curated
     /// static list. Needs no auth/network (shown in plain `--help` text).
     fn discover_models(&self) -> Result<Vec<super::ModelInfo>> {
-        let mut cmd = std::process::Command::new("copilot");
+        let mut cmd = super::shared::probe_command("copilot");
         cmd.args(["help", "config"]);
         cmd.current_dir(super::shared::probe_cwd());
         // Headless help-text scrape: nothing reads a window, and the app has already freed its own

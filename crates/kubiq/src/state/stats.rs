@@ -10,7 +10,7 @@
 //! yet, or nothing has come back", which is not a host using no memory and running no agents. The
 //! screen draws the two differently, because a zero that means "we have not asked" is a lie.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use kubiq_proto::conversation::StopReason;
 use kubiq_proto::ids::ProjectId;
@@ -173,9 +173,33 @@ pub struct StatsState {
     /// The Token usage sums for the current reading and range. Kept here so a frame does not
     /// sum the history again. See [`StatsState::refresh_usage`].
     pub usage: Option<crate::state::token_usage::Usage>,
+    /// When a login's plan was last asked for again, in unix seconds, by `(harness, account)`. See
+    /// [`StatsState::quota_due`].
+    pub quota_asked_at: HashMap<(String, String), i64>,
 }
 
+/// How old a plan reading or its error gets before the Dashboard asks the provider again, in
+/// seconds. The endpoints are rate-limited, and the shortest window a provider states is hours.
+const QUOTA_STALE: i64 = 10 * 60;
+
 impl StatsState {
+    /// Whether to ask the provider again about a login that holds a reading made at `read_at`, or
+    /// only an error when that is `None`. Notes the time of the ask when it answers yes. An error
+    /// carries no time, so it is as old as the first look at it.
+    pub fn quota_due(&mut self, login: &(String, String), read_at: Option<i64>, now: i64) -> bool {
+        let old = |at: i64| now - at >= QUOTA_STALE;
+        let asked_at = self.quota_asked_at.get(login).copied();
+        let due = match (read_at, asked_at) {
+            (Some(read_at), asked_at) => old(read_at) && asked_at.is_none_or(old),
+            (None, Some(asked_at)) => old(asked_at),
+            (None, None) => false,
+        };
+        if due || asked_at.is_none() && read_at.is_none() {
+            self.quota_asked_at.insert(login.clone(), now);
+        }
+        due
+    }
+
     /// Sum the host's usage history again for the current range. Call it when a new reading
     /// arrives or the range changes. A reading every two seconds also moves the local day.
     pub fn refresh_usage(&mut self) {
@@ -458,4 +482,26 @@ pub fn pending_title(conversation: &Conversation) -> Option<String> {
             }
         })
         .filter(|title| !title.trim().is_empty())
+}
+
+#[cfg(test)]
+mod quota_tests {
+    use super::*;
+
+    #[test]
+    fn an_old_reading_or_error_is_asked_for_again() {
+        let mut stats = StatsState::default();
+        let login = ("codex".to_string(), String::new());
+        assert!(!stats.quota_due(&login, Some(1_000), 1_000 + QUOTA_STALE - 1));
+        assert!(stats.quota_due(&login, Some(1_000), 1_000 + QUOTA_STALE));
+        assert!(
+            !stats.quota_due(&login, Some(1_000), 1_002 + QUOTA_STALE),
+            "the ask that failed is not repeated on the next poll"
+        );
+
+        let failed = ("copilot".to_string(), String::new());
+        assert!(!stats.quota_due(&failed, None, 5_000), "a new error");
+        assert!(!stats.quota_due(&failed, None, 5_002));
+        assert!(stats.quota_due(&failed, None, 5_000 + QUOTA_STALE));
+    }
 }

@@ -76,7 +76,7 @@ impl Harness for Opencode {
     /// `opencode models`, one `provider/model-id` per line. We shell out to it
     /// (it uses the ambient login/config) and take each non-empty line as an id.
     fn discover_models(&self) -> Result<Vec<super::ModelInfo>> {
-        let mut cmd = std::process::Command::new("opencode");
+        let mut cmd = super::shared::probe_command("opencode");
         cmd.arg("models");
         cmd.current_dir(super::shared::probe_cwd());
         #[cfg(windows)]
@@ -111,7 +111,7 @@ impl Harness for Opencode {
     fn discover_thinking(
         &self,
     ) -> Result<std::collections::BTreeMap<String, super::ModelThinking>> {
-        let mut cmd = std::process::Command::new("opencode");
+        let mut cmd = super::shared::probe_command("opencode");
         cmd.args(["models", "--verbose"]);
         cmd.current_dir(super::shared::probe_cwd());
         // Both `opencode` probes above are headless: nothing reads a window, and the app has

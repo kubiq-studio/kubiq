@@ -73,38 +73,40 @@ impl AppState {
         logins
     }
 
-    /// Ask what each of [`Self::control_logins`] has left, once per login.
+    /// Ask what each of [`Self::control_logins`] has left.
     ///
     /// The store is one entry per `(harness, account)`, so four agents on one login are one
-    /// question. A pair is skipped when it has a reading or an error, when its harness cannot be
-    /// probed or when the question is already out.
+    /// question. [`Self::ask_quota`] says when a login is asked about.
     pub(crate) fn ask_control_quotas(&mut self, cx: &App) {
         for (harness, account) in self.control_logins(&self.control_agents(cx)) {
-            self.ask_quota_once(&harness, &account);
+            self.ask_quota(&harness, &account);
         }
     }
 
-    /// Send one cached `QueryQuota` for `(harness, account)` unless the answer is held, failed,
-    /// impossible or already asked for.
-    pub(crate) fn ask_quota_once(&mut self, harness: &str, account: &str) {
+    /// Send one `QueryQuota` for `(harness, account)` unless its harness cannot be probed, the
+    /// question is already out, or what is held is recent. The first ask takes the host's cached
+    /// reading. An old reading or an old error asks the provider again
+    /// ([`StatsState::quota_due`](crate::state::stats::StatsState::quota_due)).
+    pub(crate) fn ask_quota(&mut self, harness: &str, account: &str) {
+        let key = (harness.to_string(), account.to_string());
         let probeable = self
             .workbench
             .agent_type(harness)
             .is_some_and(|info| info.quota.probeable());
         let settings = &mut self.workbench.settings;
-        if !probeable
-            || settings.quota(harness, account).is_some()
-            || settings.quota_error(harness, account).is_some()
-            || !settings
-                .quota_asked
-                .insert((harness.to_string(), account.to_string()))
-        {
+        if !probeable || settings.quota_asked.contains(&key) {
             return;
         }
+        let read_at = settings.quota(harness, account).map(|it| it.as_of);
+        let fresh = read_at.is_some() || settings.quota_error(harness, account).is_some();
+        if fresh && !self.stats.quota_due(&key, read_at, now_ms() / 1000) {
+            return;
+        }
+        settings.quota_asked.insert(key);
         self.bus.send(Message::QueryQuota {
             account: account.to_string(),
             harness: harness.to_string(),
-            fresh: false,
+            fresh,
         });
     }
 

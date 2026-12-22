@@ -1278,6 +1278,13 @@ impl SettingsState {
             })
     }
 
+    /// Whether the host lists the named entry `(agent_type, account)` as signed in.
+    pub fn is_logged_in(&self, agent_type: &str, account: &str) -> bool {
+        self.accounts
+            .iter()
+            .any(|info| info.id == account && info.logged_in.iter().any(|id| id == agent_type))
+    }
+
     /// The accounts that can run `agent_type`, for a picker that must not offer an entry which
     /// would start the harness logged out.
     pub fn accounts_for(&self, agent_type: &str) -> Vec<&AccountInfo> {

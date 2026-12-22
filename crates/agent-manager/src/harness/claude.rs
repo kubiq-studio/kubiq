@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
@@ -358,7 +358,7 @@ impl Harness for Claude {
     /// JSON-RPC off stdin the moment it starts, so probing it would hang — and it is a shim over
     /// the same binary anyway, so the installed Claude Code's version is the honest cache key.
     fn version(&self) -> Result<String> {
-        let mut cmd = Command::new("claude");
+        let mut cmd = super::shared::probe_command("claude");
         cmd.arg("--version");
         cmd.current_dir(super::shared::probe_cwd());
         #[cfg(windows)]
@@ -533,7 +533,7 @@ impl Harness for Claude {
     /// always `None`: `--help` names no default.
     fn discover_thinking(&self) -> Result<BTreeMap<String, super::ModelThinking>> {
         let models = self.discover_models()?;
-        let mut cmd = Command::new("claude");
+        let mut cmd = super::shared::probe_command("claude");
         cmd.arg("--help");
         cmd.current_dir(super::shared::probe_cwd());
         #[cfg(windows)]
@@ -1328,7 +1328,7 @@ fn build_mcp_json(mcps: &[McpRef]) -> Result<Value> {
 /// synthetic available-alias list. See `_docs/harness/claude-code.md`
 /// §"Model discovery & selection".
 fn discover_models_via_jsonl() -> Result<Vec<ModelInfo>> {
-    let mut cmd = Command::new("claude");
+    let mut cmd = super::shared::probe_command("claude");
     cmd.args([
         "-p",
         "--output-format",
@@ -1427,7 +1427,7 @@ const USAGE_TIMEOUT: Duration = Duration::from_secs(60);
 /// The slash command is answered locally and bills nothing (`message.model: "<synthetic>"`), the
 /// same zero-token path [`discover_models_via_jsonl`] uses for `/model`.
 pub(crate) fn usage_via_jsonl(home: Option<&Path>) -> Result<Value> {
-    let mut cmd = Command::new("claude");
+    let mut cmd = super::shared::probe_command("claude");
     cmd.args([
         "-p",
         "--output-format",
@@ -2836,7 +2836,7 @@ Usage: /model <name>. Available: sonnet, opus, haiku, fable, best, sonnet[1m], o
     /// is missing so unit CI without Claude Code still passes.
     #[test]
     fn discover_models_live_jsonl_when_claude_available() {
-        let has_claude = Command::new("claude")
+        let has_claude = std::process::Command::new("claude")
             .arg("--version")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -2876,7 +2876,7 @@ Usage: /model <name>. Available: sonnet, opus, haiku, fable, best, sonnet[1m], o
     /// is missing so unit CI without Claude Code still passes.
     #[test]
     fn version_live_when_claude_available() {
-        let has_claude = Command::new("claude")
+        let has_claude = std::process::Command::new("claude")
             .arg("--version")
             .stdout(Stdio::null())
             .stderr(Stdio::null())

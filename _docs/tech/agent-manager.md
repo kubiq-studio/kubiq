@@ -87,6 +87,11 @@ entry for a harness resolves exactly as before, and `crates/agent-manager` is un
 which binary a harness is called is still the library's fact, an override is a fact about this
 machine.
 
+The library's own probes (version, model list, plan, sign-in by code) take the same overrides.
+`with_commands` in `agent.rs` hands them to `harness::with_programs` for the length of one probe, on
+that thread, keyed by the program that a harness names. So an ACP sibling whose probe runs `claude`
+uses the command set for Claude Code. `shared::probe_command` is what starts every probe.
+
 **A probe never runs in the caller's own folder.** Every version and discovery shell-out —
 `Harness::version`, `claude --help`, the `stream-json` model probe, `codex debug models`,
 `opencode models` — runs with its working directory set to `shared::probe_cwd()`, a scratch folder
@@ -248,7 +253,8 @@ and `AccountInfo` carries its id and which harnesses it is an entry of, never th
 empties one entry's home and keeps the entry (`HomeStore::sign_out`, listed by `HomeStore::listed`).
 `Agents::rename_harness` moves one home and points the global definitions that run on it at the new
 name (`retarget_account`; the coordinator does the same for each project's own).
-`Agents::delete_harness` removes one home, and the account record goes with its last entry. The empty
+`Agents::delete_harness` removes one home. The account record goes when it names no credential and no
+harness has a home under it, because an account can run on a key with no sign-in. The empty
 account is the default entry: its login runs with no config lever (`Harness::login_home(None)`), and
 its sign-out is the harness's own command (`Harness::native_logout`, Claude Code and Codex).
 

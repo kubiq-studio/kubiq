@@ -663,7 +663,7 @@ fn mcp_header_env_vars(mcps: &[McpRef]) -> Vec<(String, String)> {
 /// stdout. Shared by [`Codex::discover_models`] and [`Codex::discover_thinking`] so the model
 /// catalog is read from a single process spawn, not two. Requires Codex ≥ 0.131.0.
 fn bundled_models() -> Result<serde_json::Value> {
-    let mut cmd = std::process::Command::new("codex");
+    let mut cmd = super::shared::probe_command("codex");
     cmd.args(["debug", "models", "--bundled"]);
     cmd.current_dir(super::shared::probe_cwd());
     // Headless model-catalog probe: nothing reads a window, and the app has already freed its own
@@ -745,13 +745,13 @@ fn account_probe(
 }
 
 /// A short-lived `codex app-server` for one-off account work — the probe, a device-code sign-in.
-/// Initialized on spawn; killed (and its reader joined) on drop. Every wait is bounded by the
-/// caller's deadline.
+/// Initialized on spawn; killed on drop. Its reader thread is not joined: the npm `codex` is a
+/// launcher, and the child it started holds stdout until stdin closes, which is after the drop.
+/// Every wait is bounded by the caller's deadline.
 struct AppServer {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
     rx: std::sync::mpsc::Receiver<serde_json::Value>,
-    reader: Option<std::thread::JoinHandle<()>>,
     next_id: i64,
 }
 
@@ -764,9 +764,9 @@ impl AppServer {
         deadline: std::time::Instant,
     ) -> Result<Self> {
         use std::io::BufRead;
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
 
-        let mut cmd = Command::new(program);
+        let mut cmd = super::shared::probe_command(program);
         cmd.args(["app-server", "--listen", "stdio://"])
             .envs(envs.iter().copied())
             .stdin(Stdio::piped())
@@ -789,7 +789,7 @@ impl AppServer {
             bail!("codex app-server's pipes were not opened");
         };
         let (tx, rx) = std::sync::mpsc::channel();
-        let reader = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             for line in std::io::BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line)
@@ -803,7 +803,6 @@ impl AppServer {
             child,
             stdin,
             rx,
-            reader: Some(reader),
             next_id: 1,
         };
         let init = server.call(
@@ -872,9 +871,6 @@ impl Drop for AppServer {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        if let Some(reader) = self.reader.take() {
-            let _ = reader.join();
-        }
     }
 }
 

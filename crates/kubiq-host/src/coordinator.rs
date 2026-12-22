@@ -4,7 +4,7 @@
 //! [`kubiq_proto::bus`]. It renders nothing and has no opinion about layout or colour — everything here
 //! is a pane ID, a pseudo-terminal and a process.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -863,41 +863,45 @@ pub(crate) fn now_ms() -> i64 {
 fn probe_catalogue(
     agent_type: &str,
     account: &str,
+    commands: &BTreeMap<String, String>,
     cache: &FileHarnessCache,
 ) -> anyhow::Result<Vec<CachedModel>> {
     let harness = agent_manager::harness::resolve(agent_type)
         .ok_or_else(|| anyhow::anyhow!("unknown agent type '{agent_type}'"))?;
-    let version = harness.version().ok();
-    probe_models(harness.as_ref(), account, version, cache)
+    crate::agent::with_commands(commands, || {
+        let version = harness.version().ok();
+        probe_models(harness.as_ref(), account, version, cache)
+    })
 }
 
 /// The same probe, plus why the harness cannot be read, as one line for the user: the command
-/// that starts it does not run, or its model list failed. `command` is the user's own command for
-/// this harness, which is then the one that has to run.
+/// that starts it does not run, or its model list failed. `commands` are the user's own, and the
+/// one for this harness is then the one that has to run.
 fn probe_harness(
     agent_type: &str,
     account: &str,
-    command: Option<&str>,
+    commands: &BTreeMap<String, String>,
     cache: &FileHarnessCache,
 ) -> (Vec<CachedModel>, Option<String>) {
     let Some(harness) = agent_manager::harness::resolve(agent_type) else {
         return (Vec::new(), Some(format!("Unknown harness: {agent_type}")));
     };
-    let version = harness.version();
-    let broken = match command {
+    let version = crate::agent::with_commands(commands, || harness.version());
+    let broken = match commands.get(agent_type) {
         Some(command) => crate::agent::command_problem(command),
         None => version.as_ref().err().map(|error| format!("{error:#}")),
     };
     // A harness that does not run is not asked for its models: that repeats the failure.
-    if command.is_none()
-        && let Some(broken) = &broken
-    {
+    if let Some(broken) = &broken {
         return (Vec::new(), Some(one_line(broken)));
     }
-    match probe_models(harness.as_ref(), account, version.ok(), cache) {
-        Ok(models) => (models, broken.as_deref().map(one_line)),
+    let models = crate::agent::with_commands(commands, || {
+        probe_models(harness.as_ref(), account, version.ok(), cache)
+    });
+    match models {
+        Ok(models) => (models, None),
         Err(error) => {
-            let error = broken.unwrap_or_else(|| format!("Model list not read: {error:#}"));
+            let error = format!("Model list not read: {error:#}");
             (Vec::new(), Some(one_line(&error)))
         }
     }
@@ -3266,6 +3270,8 @@ impl Coordinator {
                             &new_account,
                         );
                     }
+                    self.forget_quota(&agent_type, &account);
+                    self.forget_quota(&agent_type, &new_account);
                     self.broadcast_accounts();
                     self.send_definitions(client);
                 }
@@ -3275,7 +3281,10 @@ impl Coordinator {
                 agent_type,
                 account,
             } => match self.agents.delete_harness(&agent_type, &account) {
-                Ok(()) => self.broadcast_accounts(),
+                Ok(()) => {
+                    self.forget_quota(&agent_type, &account);
+                    self.broadcast_accounts();
+                }
                 Err(error) => self.account_error(client, format!("{error:#}")),
             },
 
@@ -4991,9 +5000,13 @@ impl Coordinator {
                         // wrote the cache before it ever sent the `ConfigOptions` that made this
                         // pick possible.
                         let account_key = pending.account.clone().unwrap_or_default();
-                        let catalogue =
-                            probe_catalogue(&pending.agent_type, &account_key, &self.catalogue)
-                                .unwrap_or_default();
+                        let catalogue = probe_catalogue(
+                            &pending.agent_type,
+                            &account_key,
+                            self.agents.commands(),
+                            &self.catalogue,
+                        )
+                        .unwrap_or_default();
                         // The thinking picker the window is *already* showing, rebuilt from the
                         // same inputs that produced it: the previous pick, or — before any pick —
                         // the remembered-or-default resolution the discovery thread used.
@@ -6402,11 +6415,12 @@ impl Coordinator {
         // every other window while it runs. `Arc` clone: the thread cannot borrow `&self`.
         let discovery_mailbox = mailbox;
         let cache = self.catalogue.clone();
+        let commands = self.agents.commands().clone();
         thread::Builder::new()
             .name(format!("discover-models-{agent_id}"))
             .spawn(move || {
-                let models =
-                    probe_catalogue(&agent_type, &account_key, &cache).unwrap_or_else(|error| {
+                let models = probe_catalogue(&agent_type, &account_key, &commands, &cache)
+                    .unwrap_or_else(|error| {
                         // `error:#` is anyhow's full chain — the spawn's own `with_context` names
                         // the binary and asks "is it on PATH?" — plus the resolved `PATH` itself,
                         // so a discovery failure reads as a cause (this binary, this PATH) rather
@@ -9788,9 +9802,17 @@ impl Coordinator {
         self.quota.submit(crate::quota::Job {
             account,
             harness,
+            commands: self.agents.commands().clone(),
             reply_to: self.host.mailbox(To::Client(client)),
             voice: self.host.voice(),
         });
+    }
+
+    /// Drop what was read about a login that has changed: signed in, signed out, renamed or
+    /// deleted. The next ask reaches the provider, also within a minute of the last one.
+    fn forget_quota(&mut self, agent_type: &str, account: &str) {
+        self.quotas.forget(account, agent_type);
+        self.quota.forget(account, agent_type);
     }
 
     /// Try a typed command line on its own thread, so a hung or slow binary cannot stall the
@@ -9862,18 +9884,12 @@ impl Coordinator {
     ) {
         let mailbox = self.host.mailbox(To::Client(client));
         let cache = self.catalogue.clone();
-        let command = self
-            .settings
-            .host()
-            .agent_commands
-            .get(&agent_type)
-            .cloned();
+        let commands = self.agents.commands().clone();
         thread::Builder::new()
             .name(format!("harness-catalogue-{agent_type}"))
             .spawn(move || {
                 let account_key = account.clone().unwrap_or_default();
-                let (models, error) =
-                    probe_harness(&agent_type, &account_key, command.as_deref(), &cache);
+                let (models, error) = probe_harness(&agent_type, &account_key, &commands, &cache);
                 if let Some(error) = &error {
                     tracing::warn!(
                         harness = %agent_type,
@@ -11985,6 +12001,7 @@ impl Coordinator {
         match pending.exit_code() {
             _ if signed_in => {
                 tracing::info!(harness = %agent_type, account = %account, "home signed in");
+                self.forget_quota(&agent_type, &account);
                 if let Err(error) = self.agents.record_sign_in(&agent_type, &account) {
                     // The login is in the home either way; only Kubiq's note of it is missing, and
                     // saying so is more use than turning a finished sign-in into a failure.
@@ -12046,12 +12063,15 @@ impl Coordinator {
             .insert((agent_type.clone(), account.clone()), client);
         let asker = self.host.mailbox(To::Client(client));
         let voice = self.host.voice();
+        let commands = self.agents.commands().clone();
         let started = thread::Builder::new()
             .name("kubiq-device-login".to_string())
             .spawn(move || {
                 let outcome = agent_manager::harness::resolve(&agent_type)
                     .ok_or_else(|| anyhow::anyhow!("unknown agent type '{agent_type}'"))
-                    .and_then(|harness| harness.begin_device_login(&home))
+                    .and_then(|harness| {
+                        crate::agent::with_commands(&commands, || harness.begin_device_login(&home))
+                    })
                     .and_then(|login| {
                         asker.send(Message::HarnessDeviceCode {
                             agent_type: agent_type.clone(),
@@ -12090,6 +12110,7 @@ impl Coordinator {
         match error {
             None => {
                 tracing::info!(harness = %agent_type, account = %account, "home signed in by code");
+                self.forget_quota(&agent_type, &account);
                 if let Err(error) = self.agents.record_sign_in(&agent_type, &account) {
                     tracing::warn!(
                         harness = %agent_type,
@@ -12128,8 +12149,10 @@ impl Coordinator {
     }
 
     /// Sign one harness entry out. A named one is a change on disk. The default one runs the
-    /// harness's own command, which can ask the network, so it has a thread of its own.
+    /// harness's own command, which can ask the network, so it has a thread of its own. The
+    /// default entry is in no account list, so every window hears that it is signed out.
     fn sign_out_harness(&mut self, client: ClientId, agent_type: String, account: String) {
+        self.forget_quota(&agent_type, &account);
         if !account.is_empty() {
             match self.agents.sign_out(&agent_type, &account) {
                 Ok(()) => {
@@ -12143,7 +12166,11 @@ impl Coordinator {
                         },
                     );
                 }
-                Err(error) => self.account_error(client, format!("{error:#}")),
+                // The login can be gone although its folder could not be emptied.
+                Err(error) => {
+                    self.broadcast_accounts();
+                    self.account_error(client, format!("{error:#}"));
+                }
             }
             return;
         }
@@ -12152,18 +12179,26 @@ impl Coordinator {
             Err(error) => return self.account_error(client, format!("{error:#}")),
         };
         let mailbox = self.host.mailbox(To::Client(client));
+        let everyone = self.host.mailbox(To::Everyone);
         let started = thread::Builder::new()
             .name("kubiq-native-logout".to_string())
             .spawn(move || {
-                if let Err(error) = crate::agent::run_to_end(&launch) {
-                    mailbox.send(Message::AccountError {
-                        error: format!("Sign-out of {agent_type} failed: {error:#}"),
-                    });
-                }
-                mailbox.send(Message::HarnessLoginStatus {
-                    status: crate::agent::native_status(&agent_type, now_ms()),
+                // A command that worked is the answer. The files cannot say it: the config folder
+                // stays, and then no login in it reads as `Unread`.
+                let (to, status) = match crate::agent::run_to_end(&launch) {
+                    Ok(()) => (everyone, LoginStatus::Missing),
+                    Err(error) => {
+                        mailbox.send(Message::AccountError {
+                            error: format!("Sign-out of {agent_type} failed: {error:#}"),
+                        });
+                        let status = crate::agent::native_status(&agent_type, now_ms());
+                        (mailbox, status)
+                    }
+                };
+                to.send(Message::HarnessLoginStatus {
                     agent_type,
                     account,
+                    status,
                 });
             });
         if let Err(error) = started {
@@ -12300,6 +12335,31 @@ mod tests {
             "claude 2"
         );
         assert_eq!(unique_name("claude", &["codex".to_string()]), "claude");
+    }
+
+    /// The user's own command is what the version and the model list come from.
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_runs_the_users_own_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("fake");
+        std::fs::write(
+            &script,
+            "case \"$1\" in\n--version) echo 9.9 ;;\nmodels) echo from/fake ;;\nesac\n",
+        )
+        .unwrap();
+        let cache = FileHarnessCache::new(dir.path().join("cache"));
+        let commands = |line: String| BTreeMap::from([("opencode".to_string(), line)]);
+
+        let works = commands(format!("sh {}", script.display()));
+        let (models, error) = probe_harness("opencode", "", &works, &cache);
+        assert_eq!(error, None);
+        assert_eq!(models[0].id, "from/fake");
+
+        let broken = commands(dir.path().join("none").display().to_string());
+        let (models, error) = probe_harness("opencode", "", &broken, &cache);
+        assert!(models.is_empty());
+        assert!(error.unwrap().contains("not found"));
     }
 
     fn model_with_levels(id: &str, default: bool) -> CachedModel {

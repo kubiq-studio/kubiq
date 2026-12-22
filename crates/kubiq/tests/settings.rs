@@ -1775,6 +1775,57 @@ fn signing_out_keeps_the_entry(cx: &mut TestAppContext) {
     });
 }
 
+/// The status of an entry goes to the window that asked. A window that did not ask sees the change
+/// in the account list, and drops what it held.
+#[gpui::test]
+fn a_status_that_disagrees_with_the_account_list_goes(cx: &mut TestAppContext) {
+    use kubiq_proto::messages::{AccountInfo, LoginStatus};
+    let fixture = Fixture::open(cx);
+    let list = |logged_in: &[&str]| Message::Accounts {
+        accounts: vec![AccountInfo {
+            id: "work".to_string(),
+            logged_in: logged_in.iter().map(|id| id.to_string()).collect(),
+            harnesses: vec!["claude-code".to_string()],
+        }],
+    };
+    let status = |account: &str, status| Message::HarnessLoginStatus {
+        agent_type: "claude-code".to_string(),
+        account: account.to_string(),
+        status,
+    };
+    let key = |account: &str| ("claude-code".to_string(), account.to_string());
+
+    fixture.host.send(To::Everyone, list(&["claude-code"]));
+    fixture
+        .host
+        .send(To::Everyone, status("work", LoginStatus::Unknown));
+    fixture
+        .host
+        .send(To::Everyone, status("", LoginStatus::Unknown));
+    fixture.host.send(To::Everyone, list(&["claude-code"]));
+    cx.run_until_parked();
+    fixture.state.read_with(cx, |state, _| {
+        assert!(state.workbench.settings.statuses.contains_key(&key("work")));
+    });
+
+    // Signed out in another window, then in again.
+    fixture.host.send(To::Everyone, list(&[]));
+    cx.run_until_parked();
+    fixture.state.read_with(cx, |state, _| {
+        let statuses = &state.workbench.settings.statuses;
+        assert!(!statuses.contains_key(&key("work")));
+        assert!(statuses.contains_key(&key("")), "the default entry stays");
+    });
+    fixture
+        .host
+        .send(To::Everyone, status("work", LoginStatus::Missing));
+    fixture.host.send(To::Everyone, list(&["claude-code"]));
+    cx.run_until_parked();
+    fixture.state.read_with(cx, |state, _| {
+        assert!(!state.workbench.settings.statuses.contains_key(&key("work")));
+    });
+}
+
 /// A harness that is installed but that nobody has signed an account into is still offered — on
 /// its own default configuration, which is what it runs on and the only answer it has.
 ///

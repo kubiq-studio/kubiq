@@ -105,14 +105,18 @@ impl HomeStore {
     /// Sign this account out of `harness` and keep the entry: everything in the home goes, and an
     /// empty home stays with a marker, so [`Self::listed`] still answers yes.
     /// [`Self::forget`] removes the entry too.
+    ///
+    /// The marker is written also when the home could not be emptied, which a running agent that
+    /// writes in it can cause: the login may be gone by then, and the entry has to stay.
     pub fn sign_out(&self, account: &str, harness: &str) -> Result<()> {
-        self.forget(account, harness)?;
+        let removed = self.forget(account, harness);
         let home = self
             .home(account, harness)
             .ok_or_else(|| anyhow::anyhow!("'{account}' is not a usable account name"))?;
         std::fs::create_dir_all(&home).with_context(|| format!("creating {}", home.display()))?;
         let marker = home.join(SIGNED_OUT_MARKER);
-        std::fs::write(&marker, b"").with_context(|| format!("writing {}", marker.display()))
+        std::fs::write(&marker, b"").with_context(|| format!("writing {}", marker.display()))?;
+        removed
     }
 
     /// Whether this account is an entry of `harness`: signed in, or signed out and kept. A home
@@ -417,6 +421,29 @@ mod tests {
 
         store.mark_signed_in("work", "claude-code").unwrap();
         assert!(store.signed_in(claude.as_ref(), "work"));
+        temp.close().unwrap();
+    }
+
+    /// A home that cannot be emptied keeps its entry, and the caller still hears of the failure.
+    #[cfg(unix)]
+    #[test]
+    fn a_sign_out_that_stops_half_way_keeps_the_entry() {
+        use std::os::unix::fs::PermissionsExt;
+        let (temp, store) = store();
+        let claude = crate::harness::resolve("claude-code").unwrap();
+        store.mark_signed_in("work", "claude-code").unwrap();
+        let stuck = store.home("work", "claude-code").unwrap().join("stuck");
+        std::fs::create_dir_all(stuck.join("held")).unwrap();
+        let mode = |mode| std::fs::set_permissions(&stuck, PermissionsExt::from_mode(mode));
+        mode(0o500).unwrap();
+
+        // Root can remove it anyway, and then there is no failure to report.
+        let removed = store.sign_out("work", "claude-code");
+        assert_eq!(removed.is_err(), stuck.exists());
+        assert!(store.listed(claude.as_ref(), "work"));
+        if stuck.exists() {
+            mode(0o700).unwrap();
+        }
         temp.close().unwrap();
     }
 

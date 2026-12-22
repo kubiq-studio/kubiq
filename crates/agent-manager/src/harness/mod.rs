@@ -30,6 +30,7 @@ pub use copilot::Copilot;
 pub use grok::Grok;
 pub use opencode::Opencode;
 pub use registry::{RegistryHarness, builtin_for, registry_harnesses, set_registry_harnesses};
+pub use shared::{Programs, with_programs};
 
 /// Render the `SKILL.md` body for one [`McpAsSkill`] pointer.
 ///
@@ -726,7 +727,7 @@ pub trait Harness {
     /// line, trimmed — the shape every harness in the table answers.
     /// Verified: claude → "2.1.261 (Claude Code)", codex → "codex-cli 0.142.5".
     fn version(&self) -> Result<String> {
-        let mut cmd = std::process::Command::new(self.command());
+        let mut cmd = shared::probe_command(self.command());
         cmd.arg("--version");
         cmd.current_dir(shared::probe_cwd());
         #[cfg(windows)]

@@ -2656,7 +2656,7 @@ impl AppState {
                 self.workbench.work_error = None;
                 // An identity may have no accounts-page row to ask for its plan, so the first
                 // conversation on it does — from the host's cache unless nothing is held.
-                self.ask_quota_once(&agent.harness, &agent.account);
+                self.ask_quota(&agent.harness, &agent.account);
                 // The host names the root the agent runs in. It lands in the root this window
                 // shows for that project, with the agents screen, and the sidebar draws it under
                 // its workspace's heading (D250).
@@ -3375,15 +3375,23 @@ impl AppState {
                 self.workbench.settings.accounts = accounts;
                 // What was known about an entry this answer no longer carries goes with it, so a
                 // renamed or deleted one cannot leak a reading forever. The default entries are in
-                // no catalogue, and `is_entry` keeps them.
+                // no catalogue, and `is_entry` keeps them. A status that disagrees with the list
+                // goes too: another window signed the entry in or out, and the status went there.
+                // So does the plan of an entry that is signed out.
                 let settings = &mut self.workbench.settings;
                 let mut statuses = std::mem::take(&mut settings.statuses);
                 let mut quotas = std::mem::take(&mut settings.quotas);
                 let mut quota_errors = std::mem::take(&mut settings.quota_errors);
-                statuses.retain(|(agent_type, account), _| settings.is_entry(agent_type, account));
-                quotas.retain(|(agent_type, account), _| settings.is_entry(agent_type, account));
-                quota_errors
-                    .retain(|(agent_type, account), _| settings.is_entry(agent_type, account));
+                statuses.retain(|(agent_type, account), status| {
+                    let out = *status == kubiq_proto::messages::LoginStatus::Missing;
+                    settings.is_entry(agent_type, account)
+                        && (account.is_empty() || settings.is_logged_in(agent_type, account) != out)
+                });
+                let has_plan = |agent_type: &str, account: &str| {
+                    account.is_empty() || settings.is_logged_in(agent_type, account)
+                };
+                quotas.retain(|(agent_type, account), _| has_plan(agent_type, account));
+                quota_errors.retain(|(agent_type, account), _| has_plan(agent_type, account));
                 settings.statuses = statuses;
                 settings.quotas = quotas;
                 settings.quota_errors = quota_errors;
