@@ -73,7 +73,7 @@ project:
 - **Upstream**. Each step is linked to a child item. The children are created when the plan is approved, and a
   finished step moves its child to a done state. It needs a provider whose steps are items (`U3`).
 
-One chosen step can always be published. *Recommended.* **Cost:** the item can change while a mission runs.
+One chosen step can always be published. *Settled*, with disposable steps as the default. **Cost:** the item can change while a mission runs.
 Kubiq marks the mission *The item changed* and shows the difference. It does not rewrite the plan.
 
 ### O4 — A copy moves only when the user says so
@@ -219,12 +219,11 @@ GitLab, Jira, Bitbucket and Gitea follow as rows of the same table, with no new 
 
 ## 4. For the owner to decide
 
-1. **O3** — new steps are disposable unless the project says **Upstream**.
-2. **O5** — **Work on this** assigns the item and changes its state with no question, after the first use.
-3. **U2** — the first view is *mine and unassigned, in the current sprint*.
-4. **U3** — a group (an epic, a feature, a milestone) is only context, and never a task in Kubiq.
-5. **U8** — the connect page in two steps.
-6. **Edition** — the layer and GitHub are in the base. [`editions-proposal`](./editions-proposal.md) §7 lists GitHub
+1. **O5** — **Work on this** assigns the item and changes its state with no question, after the first use.
+2. **U2** — the first view is *mine and unassigned, in the current sprint*.
+3. **U3** — a group (an epic, a feature, a milestone) is only context, and never a task in Kubiq.
+4. **U8** — the connect page in two steps.
+5. **Edition** — the layer and GitHub are in the base. [`editions-proposal`](./editions-proposal.md) §7 lists GitHub
    as an example of a paid task source, so this needs a yes before slice 2.
 
 ## Related docs
