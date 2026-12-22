@@ -563,7 +563,9 @@ change what Kubiq does (here), or where a document lives (there)?
 | G638 | The priority, the cycle, the area and the estimate of an item cannot be changed. `ItemWrite` has no variant for them. The only way is a custom field that the settings map to the area, the estimate or the priority. | [`features/workbench-tasks.md`](./features/workbench-tasks.md) |
 | G640 | GitLab, Gitea and Jira are not project providers. Their connections sign in, and GitLab and Gitea serve the clone only. | [`features/workbench-tasks.md`](./features/workbench-tasks.md), [`features/connectors.md`](./features/connectors.md) |
 | G641 | A review request is not polled and not notified. The user sees it when a list of pull requests is read. | [`features/workbench-git.md`](./features/workbench-git.md), [`features/notifications.md`](./features/notifications.md) |
-| G642 | The setting that lets an agent open a pull request (`AgentRights::pull`) has no tool behind it. No tool of `kubiq-items` opens one. | [`features/workbench-tasks.md`](./features/workbench-tasks.md) |
+| G643 | A pass of the synchronisation reads items without `fill_facts`. A provider that fills only `RemoteItem::assignees` then has an unknown owner, so the pass holds back its pushes when the binding has a `setup`. An item of such a provider with no assignee always asks in the interface. | [`features/workbench-tasks.md`](./features/workbench-tasks.md) |
+| G644 | A task whose link was removed is not marked as remote text, although it keeps the text of the item. | [`features/workbench-tasks.md`](./features/workbench-tasks.md) |
+| G645 | Kubiq sees hidden child items only when the list is empty and the count is not zero. It does not see a partial list, so it can make a second child item. | [`features/workbench-tasks.md`](./features/workbench-tasks.md) |
 
 
 ## Related docs

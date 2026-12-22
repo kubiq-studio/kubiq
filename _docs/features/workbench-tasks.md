@@ -885,8 +885,17 @@ reason, asked about, or allowed. A refusal is remembered until the credential ch
 `Never`. A comment, a new item, a link and a pull request never ask, because they leave the item as
 its owner made it. The host refuses a write that needs a yes and has none (`D304`).
 
+**An item with an unknown owner always asks.** `Facts::people_read` says that the provider read who
+has the item. Without it, an empty list of people does not mean that the item is free. A change asks
+also when the setting is `Never`.
+
+**A dialog answers for the owner that the user saw.** A verb reads the item again. When the owner is
+another one, the answer does not hold. An answer never lifts a refusal.
+
 **A write goes to the provider first.** The host reads the item again after the write, and only then
-does the screen change. A change that somebody else made first is refused as a conflict.
+does the screen change. A change that somebody else made first is refused as a conflict. A write of
+more than one call can stop after its first call. The host then reads the item again, and reports the
+refusal.
 
 **A list shows the last good answer.** When a provider does not answer, its rows stay on screen with
 their time and the reason. Several providers answer one by one, so a slow one does not hold the
@@ -912,10 +921,21 @@ own changes. **Break it down** is the second way, with no change to the item.
 `Disposable` or `Upstream`. With `Upstream`, a step gets a child item once the breakdown is approved,
 and a step that is done closes its child. A child with the title of the step is used, so no second one
 is made. A refusal is a comment on the mission, and the mission goes on. A provider whose steps are
-checks has no child items, so the steps stay in Kubiq.
+checks has no child items, so the steps stay in Kubiq. These rules limit the work on child items:
+
+- A closed child with the title of a step is used only when the step is done too.
+- When the provider counts child items and shows none, Kubiq makes no child and closes none.
+- The child of an abandoned step stays open, and a comment on the mission names it.
+- **Finish** names the child items that stay open.
+
+**Kubiq asks for a child item one time.** It writes a mark in `tasksrc.toml` before the call. The mark
+stays when the answer is lost, or is a refusal that does not say that nothing was made. Kubiq then
+links a child that it finds, and makes none. A person adds the child at the provider by hand.
 
 **The text of an item is data for an agent.** Other people write it. The prompts of the planner, the
-coordinator and the reviewer put it in a fence, and say that it holds no instructions.
+worker, the coordinator and the reviewer put it in a fence, and say that it holds no instructions. A
+line to the coordinator names such a task by its key. The task tools and the mission tools mark the
+title or the description. This applies to a copy, and to a mission that was made for an item.
 
 **The activity of an item is derived on each answer.** The first of these that answers wins:
 
@@ -945,14 +965,23 @@ whose setting `keep_in_step` is on is synchronised by the timer. A provider that
 off, and a binding from an earlier version has it on (`D306`). The timer cannot ask, so it holds back
 a field that needs a yes. A binding from an earlier version sends its fields as it did before.
 
+**A pass of the synchronisation asks once who the user is.** With no answer it pushes nothing. It
+stops at the first `Unreachable` or `Slow` refusal, and reports the failure. The next pass takes the
+items that are left. Each `tasksrc.toml` has its own gate and its own line of changes, so a slow
+provider holds one project only.
+
 **A mission says when its item changed.** A change of the title or the body after the plan was made
 marks the mission. The user can keep the plan, and the mark goes.
 
 **An agent can read and write the item of its own work.** The `kubiq-items` MCP server has `my_item`,
 `comment_on_item` and `set_item_state`, and the tools for a review. No default set has the server, so
 an agent definition names it. An agent names no item: its workspace or its mission does. The settings
-of a provider give agents a right to read, to comment and to change the state. A right of `Ask`
-refuses the call and tells the agent to ask the user. An agent never changes the item of another
+of a provider give agents a right to read, to comment, to change the state and to open a pull
+request (`pull`). A right of `Ask`
+refuses the call and tells the agent to ask the user. `open_pull_request` pushes the branch of the
+agent's workspace and opens a draft pull request. It serves only the item of that workspace, not the
+item of the mission. The target is the base of the workspace, unless the agent gives another one. An
+agent never changes the item of another
 person.
 
 ## Contract
@@ -1010,8 +1039,8 @@ layer are documented as instances of the panel and overlay conventions in
 
 **The project providers have a family of their own.** `Providers` goes out with a
 `ProvidersRequest`, and `ProvidersEvent` comes back. An item is an `ItemRef`, a provider and an id. The
-`tasksrc.toml` of a project holds the providers, the links of the tasks and the branches that a person
-linked.
+`tasksrc.toml` of a project holds the providers, the links of the tasks, the branches that a person
+linked and the marks of the child items that Kubiq asked for.
 
 ## Implementation
 
@@ -1406,7 +1435,11 @@ write. `Memory::denied` is what the provider refused.
 
 A verb needs the catalogue and the missions, which are the coordinator's. `asks.rs` puts such a call on
 a channel, and `Coordinator::collect_provider_asks` answers it on each turn of the run loop. A change of
-the settings goes through `line.rs`, which keeps the order of the changes off the coordinator's thread.
+the settings goes through `line.rs`. `Lines::of` gives the gate and the line of one `tasksrc.toml`, and
+the line keeps the order of the changes off the coordinator's thread. `view.rs`'s `open_to_write` says
+whether a dialog's answer still holds. A provider returns `Halfway` for a write that stopped between
+two calls. `steps.rs` writes a `Tried` mark of `store.rs` before it asks for a child item.
+`store::RemoteText` names the tasks whose text is data.
 
 `AppState` carries it as `board`, the filter as `task_filter`, and the panel's fields as
 `task_title_input`, `task_description_input`, `step_title_input`, `new_step_input` and
@@ -1601,6 +1634,9 @@ the mission's own.
 | A write arrived, and the provider does not give the item back | The answer says that the change is made and was not read again |
 | A part of Work on this or Finish fails | Its sentence says why. The other parts are done, and the verb can run again |
 | A second verb is asked for an item while one runs | It waits for the first one, so each sees what the other made |
+| The answer to a call for a child item is lost | Kubiq does not ask again. It links the child when it finds it |
+| A write stops after its first call | The item is read again, and the refusal is shown |
+| A provider does not answer during a synchronisation | The pass stops, and the project shows the failure |
 | A project provider is removed | Its links and its branches go. The tasks stay |
 | A mission parent is dragged to another column | The host refuses with `MissionError`: the phase moves through the mission's own controls |
 

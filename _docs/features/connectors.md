@@ -199,6 +199,12 @@ token that the keychain does not take is kept in memory, because the provider ma
 the refresh token, and the next call stores it. Deleting a connection waits for a refresh in
 flight, on a thread of its own, so the refresh cannot store the token again.
 
+**Reconnect renews a connection and keeps its id.** `BeginConnect` names the connection in
+`replaces`. Everything that uses the connection goes on with the new credential. The old credential
+stays until the provider accepts the new one, so a failed flow changes nothing. The host refuses a
+flow for another provider or another server. An Azure DevOps connection with no organization URL
+accepts one. A project provider forgets the refusals that it learned with the old credential.
+
 **The same store keeps the sign-in of a remote MCP server** (`D248`). The grant is filed in its own
 namespace, it is refreshed the same way, and the MCP sign-in family of the transport contract
 reaches it. No connection row shows it.
@@ -306,6 +312,10 @@ that kind of connection. Each answers on a thread of its own. `providers::own_se
 instance only when it is the user's own server, so a cloud organization URL does not move the
 sign-in endpoints.
 
+`mod.rs`'s `renews` says whether a flow can renew a connection, before the flow starts and again
+before it writes. `flow.rs`'s `capture` writes the new token and record under the connection's refresh
+gate. It tells the listener of `Connectors::on_renewed`, which is `Projects::renewed`.
+
 `crates/kubiq-host/src/repos/lend.rs` holds the rule for a clone. `is_own_host` compares the two
 addresses, and refuses an address with a control character, a backslash or two `@`. `Lent` gives the
 token to `git2` once, and checks the URL again in the callback.
@@ -336,6 +346,8 @@ token to `git2` once, and checks the URL again in the callback.
   anything, with a line that asks for the URL.
 - **A repository of a connection is at another host than the connection.** The clone is refused, and
   the token is not sent.
+- **A connection is renewed for another provider or server, or it is deleted.** The flow fails with
+  `NotRenewed`, and the held connection does not change.
 - **An untrusted certificate.** The flow stops and waits. Cancelling leaves nothing; trusting pins
   that certificate to the instance and resumes.
 - **A pinned certificate is replaced.** Validation fails again and the dialog is raised again with

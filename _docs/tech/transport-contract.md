@@ -3786,7 +3786,7 @@ is unique per provider, and every consumer takes a connection id rather than a p
 |---|---|---|---|
 | `ListConnections` | UI → host | — | `Connections` |
 | `Connections` | host → UI | `connections`, `bundled` | — |
-| `BeginConnect` | UI → host | `connect_id`, `provider`, `instance?`, `label`, `auth`, `client_id?`, `oauth_app?`, `via?` (the Entra connection for `auth: entra`) | `ConnectPending`, then `ConnectCaptured` or `ConnectFailed` |
+| `BeginConnect` | UI → host | `connect_id`, `provider`, `instance?`, `label`, `auth`, `client_id?`, `oauth_app?`, `via?` (the Entra connection for `auth: entra`), `replaces?` | `ConnectPending`, then `ConnectCaptured` or `ConnectFailed` |
 | `ConnectPending` | host → UI | `connect_id`, `stage` | — |
 | `ConnectCaptured` | host → UI | `connect_id`, `connection` | `Connections` follows |
 | `ConnectFailed` | host → UI | `connect_id`, `error` | — |
@@ -3973,6 +3973,10 @@ nothing but a flow — the `connect_id` is the interface's, on the search family
 connection exists only once a token is stored, so an abandoned flow leaves nothing behind. Exactly
 one `ConnectCaptured` or `ConnectFailed` ends a flow, and the interface discards any stage naming an
 id it no longer holds.
+
+**`replaces` renews a connection.** The connection keeps its id and gets the new credential. The host
+refuses another provider, another server or a deleted connection with `ConnectError::NotRenewed`. A
+flow that ends in another way changes nothing.
 
 **`CheckConnection` has two modes, and only one touches the network.** `probe: false` is what the
 list draws: the stored token's own expiry, no request and no latency, so the path that runs on every
@@ -4206,7 +4210,8 @@ moment it lands — the same reasoning that gives the repository family no clone
 `TaskSourceError` is keyed by a `TaskSrcQueryId` and the interface discards a reply naming an id it
 does not hold — so an ask that carries no query id has nowhere to fail to. `ImportRemoteItems`,
 `SyncTaskSource` and `ResolveTaskDrift` all report through the binding's own state, with the
-sentence on `error`.
+sentence on `error`. A pass that stops at an `Unreachable` or `Slow` refusal reports `Failed` in the
+same way.
 
 **`ResolveTaskDrift` overrides the authority switch on purpose** (`D188`). The switch is what
 happens when nobody is looking; this is somebody reading the two values the drift row carries and
@@ -4275,7 +4280,8 @@ family. The records are in `crates/kubiq-proto/src/providers.rs`. The host half 
 **An `ask` is a `TaskSrcQueryId` that the interface mints.** Each event that carries one goes to the
 asker only. The interface discards an answer to an `ask` that it does not hold. `Config`, `Draft` and
 `ItemChanged` carry no `ask`, and a change that they report goes to every window. `Get` also sends
-one `TaskLinkChanged` for each linked task.
+one `TaskLinkChanged` for each linked task. The host sends `Config` for a refusal only when the
+refusal changes. A shorter `after` is no change.
 
 **A request that fails answers `Refused { ask, provider, why }`.** `Refusal` is `Auth`, `Denied`,
 `Conflict`, `Missing`, `Slow { note, after }`, `Absent`, `Unreachable` or `Other`. `after` is the
@@ -4300,6 +4306,15 @@ right of its own. `Rights` maps each `Action` to a `Right`:
 
 **The host enforces the rights again on each write.** A write with the right `Ask` and with
 `confirmed: false` is refused. See `D304`.
+
+**A verb carries no `confirmed`.** The host takes the answer of the dialog for the owner that the user
+saw. When the item has another owner, a change that asks is refused.
+
+**`Facts::people_read` says that the provider read who has the item.** Without it, an empty `people`
+means an unknown owner, and a change asks.
+
+**A write that stops between two calls answers `Refused`.** The host reads the item again and sends
+`ItemChanged`.
 
 **`PullWrite` and `PublishDraft` carry `head`**, the commit that the user looked at. A vote, a merge
 and an automatic merge are refused with `Conflict` when the pull request has another head, and when

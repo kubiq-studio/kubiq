@@ -274,7 +274,8 @@ Kubiq uses, on a thread), `ConfirmCertificate`/`TrustCertificate`,
 
 **Two variants carry material** — `SubmitConnectSecret` and `SetAppSecret` — and the rule is the
 *type*, not the list: material crosses only in a `Secret` (`D65`). **Creating a connection is
-completing a flow**; an abandoned one leaves nothing. **A pin is answered, never assumed**:
+completing a flow**; an abandoned one leaves nothing. `BeginConnect.replaces` renews a connection and
+keeps its id, and `ConnectError::NotRenewed` refuses another provider or server. **A pin is answered, never assumed**:
 `TrustCertificate` must carry the same `sha256` the host offered. `OAUTH_REDIRECT` and
 `OAUTH_REDIRECT_PORT` are constants on the contract because the host binds the port and the
 interface shows the URL — a second spelling would drift.
@@ -340,7 +341,9 @@ machine. Answered by `crates/kubiq-host/src/tests/`, `discovery/` and `exec/`. T
 (`TaskSrcQueryId`, minted by the interface) goes back to the asker. `Config`, `Draft` and
 `ItemChanged` report a change to every window. **A right is computed by the host** and rides each
 `ItemView` and `Pull`. A write with `Right::Ask` needs `confirmed`, and a vote or a merge needs the
-`head` that the user saw (`D304`). The older task-source family stays for the copies in step. Answered
+`head` that the user saw (`D304`). A verb carries no `confirmed`, and the dialog's answer holds only
+for the owner that the user saw. `Facts::people_read` false with no people is an unknown owner, which
+asks. `Config` goes out for a refusal only when the refusal changes. The older task-source family stays for the copies in step. Answered
 by `crates/kubiq-host/src/tasksrc/projects/`.
 
 ### 19. Canvas — a live page beside a conversation
