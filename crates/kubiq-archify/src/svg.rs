@@ -158,15 +158,81 @@ fn esc(t: &str) -> String {
     o
 }
 
+/// The longest side of a picture, in pixels.
 #[cfg(feature = "png")]
-/// Rasterise `svg` to PNG bytes at `scale` times its intrinsic size. System fonts are loaded so
+const SIDE_MAX: f32 = 8192.0;
+/// The most pixels in one picture, or in one tile of a pattern: 128 MB of memory.
+#[cfg(feature = "png")]
+const AREA_MAX: f32 = 32.0 * 1024.0 * 1024.0;
+/// The most pixels that all the pattern tiles of one picture can take together.
+#[cfg(feature = "png")]
+const TILES_MAX: f32 = 8.0 * AREA_MAX;
+/// The most nodes that [`check_tiles`] reads. A pattern in a pattern multiplies them.
+#[cfg(feature = "png")]
+const NODES_MAX: usize = 200_000;
+
+/// The scale to draw a picture of this size at: `asked`, or less where the picture gets too large.
+#[cfg(feature = "png")]
+fn fit(width: f32, height: f32, asked: f32) -> f32 {
+    asked.min(SIDE_MAX / width.max(height)).min((AREA_MAX / width / height).sqrt())
+}
+
+/// Refuse a tree whose pattern tiles are too large. `resvg` allocates each tile at the full size
+/// that the markup asks for, and a failed allocation ends the process.
+#[cfg(feature = "png")]
+fn check_tiles(tree: &resvg::usvg::Tree, scale: f32) -> Result<()> {
+    use resvg::tiny_skia::Transform;
+    use resvg::usvg::{Group, Node, Paint};
+
+    fn walk(group: &Group, scale: Transform, nodes: &mut usize, tiles: &mut f32) -> Result<()> {
+        for node in group.children() {
+            *nodes += 1;
+            if *nodes > NODES_MAX {
+                return Err(anyhow!("the picture has too many parts"));
+            }
+            match node {
+                Node::Group(group) => walk(group, scale, nodes, tiles)?,
+                Node::Text(text) => walk(text.flattened(), scale, nodes, tiles)?,
+                Node::Image(_) => {}
+                Node::Path(path) => {
+                    let paints = [path.fill().map(|it| it.paint()), path.stroke().map(|it| it.paint())];
+                    for paint in paints.into_iter().flatten() {
+                        let Paint::Pattern(pattern) = paint else { continue };
+                        let (sx, sy) =
+                            scale.pre_concat(path.abs_transform()).pre_concat(pattern.transform()).get_scale();
+                        let (w, h) = (pattern.rect().width() * sx, pattern.rect().height() * sy);
+                        *tiles += w * h;
+                        // Written so that a value that is not a number is refused too.
+                        if !(w.max(h) <= 2.0 * SIDE_MAX && w * h <= AREA_MAX && *tiles <= TILES_MAX) {
+                            return Err(anyhow!("a pattern of the picture is too large"));
+                        }
+                        walk(pattern.root(), Transform::from_scale(sx, sy), nodes, tiles)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    walk(tree.root(), Transform::from_scale(scale, scale), &mut 0, &mut 0.0)
+}
+
+#[cfg(feature = "png")]
+/// Rasterise `svg` to PNG bytes at `scale` times its intrinsic size, or at a smaller scale where
+/// the picture would pass 8192 pixels on a side or 32 megapixels. System fonts are loaded so
 /// text renders; a transparent background stays transparent.
+///
+/// The size in the markup is only a claim, so nothing is allocated from it unchecked.
 pub fn svg_to_png(svg: &str, scale: f32) -> Result<Vec<u8>> {
     use resvg::{tiny_skia, usvg};
     let mut opt = usvg::Options::default();
     Arc::make_mut(&mut opt.fontdb).load_system_fonts();
     let tree = usvg::Tree::from_str(svg, &opt).context("parse svg")?;
+    if !(scale.is_finite() && scale > 0.0) {
+        return Err(anyhow!("bad scale {scale}"));
+    }
     let size = tree.size();
+    let scale = fit(size.width(), size.height(), scale);
+    check_tiles(&tree, scale)?;
     let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);
     let mut pixmap = tiny_skia::Pixmap::new(w.max(1), h.max(1)).ok_or_else(|| anyhow!("bad pixmap size {w}x{h}"))?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
@@ -220,6 +286,46 @@ mod tests {
         assert!(png.len() > 1000);
         let big = svg_to_png(&compiled_svg(), 2.0).unwrap();
         assert!(big.len() > png.len() / 2);
+    }
+
+    /// The width and the height that a PNG declares.
+    #[cfg(feature = "png")]
+    fn png_size(png: &[u8]) -> (u32, u32) {
+        let at = |i: usize| u32::from_be_bytes(png[i..i + 4].try_into().unwrap());
+        (at(16), at(20))
+    }
+
+    /// A size that the markup claims must not decide what is allocated.
+    #[cfg(feature = "png")]
+    #[test]
+    fn a_huge_picture_is_drawn_small() {
+        let draw = |w: &str, h: &str, scale| {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 100 100"><rect width="9" height="9"/></svg>"#
+            );
+            png_size(&svg_to_png(&svg, scale).unwrap())
+        };
+        let (w, h) = draw("400000", "400000", 2.0);
+        assert!(w == h && w > 5000 && w as f32 * h as f32 <= AREA_MAX * 1.01, "{w}x{h}");
+        let (w, h) = draw("400000", "40", 2.0);
+        assert!((8192..=8193).contains(&w) && h == 1, "{w}x{h}");
+        assert_eq!(draw("100", "50", 2.0), (200, 100), "a normal one keeps its scale");
+        assert!(svg_to_png("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>", f32::NAN).is_err());
+    }
+
+    #[cfg(feature = "png")]
+    #[test]
+    fn a_huge_pattern_tile_is_refused() {
+        let draw = |pattern: &str, shape: &str| {
+            let svg = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><pattern id="p" patternUnits="userSpaceOnUse" {pattern}><rect width="1" height="1"/></pattern><rect width="100" height="100" fill="url(#p)" {shape}/></svg>"##
+            );
+            svg_to_png(&svg, 2.0)
+        };
+        assert!(draw(r#"width="10" height="10""#, "").is_ok());
+        assert!(draw(r#"width="400000" height="400000""#, "").is_err());
+        assert!(draw(r#"width="10" height="10" patternTransform="scale(40000)""#, "").is_err());
+        assert!(draw(r#"width="10" height="10""#, r#"transform="scale(40000)""#).is_err());
     }
 
     #[test]

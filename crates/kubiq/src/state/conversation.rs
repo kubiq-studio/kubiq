@@ -29,7 +29,18 @@ use kubiq_proto::figure::{FigureBlock, FigureId, FigureRecord};
 use kubiq_proto::ids::AskId;
 use kubiq_proto::work::{Activity, AgentId};
 
+use super::diagrams::Keyed;
+use super::figures::Shared;
 use super::status::Doing;
+
+/// A figure at its place in a transcript: a [`FigureBlock`] whose record is shared, because each
+/// frame hands it to the click handlers of its card.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FigureCard {
+    pub figure: Shared,
+    pub tool_call: Option<String>,
+    pub subagent: Option<Subagent>,
+}
 
 /// One thing in a transcript, in the order it was said.
 ///
@@ -75,7 +86,7 @@ pub enum ConvBlock {
     Tool { call: ToolCallRecord, open: bool },
     /// A figure the agent drew: a diagram, a chart or a drawing. It sits directly after the tool
     /// call that named it, and it never folds into a run of tool calls.
-    Figure(Box<FigureBlock>),
+    Figure(FigureCard),
     /// Where the harness compacted: everything above is still what was said, but the agent no
     /// longer holds it. Nobody said it, so it carries no attribution.
     Compacted,
@@ -303,7 +314,7 @@ impl Run {
 }
 
 /// The length a block's markdown was read at, and the closed Mermaid fences it had.
-type ReadFences = (usize, Rc<Vec<String>>);
+type ReadFences = (usize, Rc<Vec<Keyed>>);
 
 /// A live agent's conversation.
 #[derive(Clone, Debug)]
@@ -495,7 +506,7 @@ pub struct Conversation {
     ///
     /// ponytail: one slot. A per-block map if a static transcript ever measures slow.
     markdown: RefCell<Option<(usize, SharedString)>>,
-    /// The closed Mermaid fences of each block that has the word, with the length they were read at.
+    /// The closed Mermaid fences of each message, with the length they were read at.
     fences: RefCell<HashMap<usize, ReadFences>>,
     /// Whether a draw is already scheduled for this conversation — see [`Self::notify_due`].
     notify_pending: Cell<bool>,
@@ -645,16 +656,16 @@ impl Conversation {
     }
 
     /// The figure block with this id, if the transcript holds it.
-    pub fn figure(&self, id: &FigureId) -> Option<&FigureBlock> {
+    pub fn figure(&self, id: &FigureId) -> Option<&FigureCard> {
         self.blocks.iter().find_map(|block| match block {
-            ConvBlock::Figure(held) if held.figure.id == *id => Some(held.as_ref()),
+            ConvBlock::Figure(held) if held.figure.id == *id => Some(held),
             _ => None,
         })
     }
 
-    fn figure_mut(&mut self, id: &FigureId) -> Option<&mut FigureBlock> {
+    fn figure_mut(&mut self, id: &FigureId) -> Option<&mut FigureCard> {
         self.blocks.iter_mut().find_map(|block| match block {
-            ConvBlock::Figure(held) if held.figure.id == *id => Some(held.as_mut()),
+            ConvBlock::Figure(held) if held.figure.id == *id => Some(held),
             _ => None,
         })
     }
@@ -663,7 +674,7 @@ impl Conversation {
     pub fn update_figure(&mut self, record: FigureRecord) -> bool {
         match self.figure_mut(&record.id) {
             Some(held) => {
-                held.figure = record;
+                held.figure = record.into();
                 true
             }
             None => false,
@@ -676,7 +687,7 @@ impl Conversation {
     /// of that call. With no such call in the transcript, it goes at the end.
     fn upsert_figure(&mut self, block: FigureBlock) {
         if let Some(held) = self.figure_mut(&block.figure.id) {
-            held.figure = block.figure;
+            held.figure = block.figure.into();
             return;
         }
         let place = block
@@ -695,7 +706,12 @@ impl Conversation {
                         .count()
             })
             .unwrap_or(self.blocks.len());
-        self.insert_block(place, ConvBlock::Figure(Box::new(block)));
+        let card = FigureCard {
+            figure: block.figure.into(),
+            tool_call: block.tool_call,
+            subagent: block.subagent,
+        };
+        self.insert_block(place, ConvBlock::Figure(card));
     }
 
     /// Insert a block, and move every position this record holds into `blocks` past it.
@@ -739,15 +755,17 @@ impl Conversation {
     }
 
     /// The closed Mermaid fences in the body of block `ix`, which the transcript draws as pictures.
-    /// Kept by [`Self::markdown`]'s rule: an equal length is an unchanged block.
-    pub fn fences(&self, ix: usize, body: &str) -> Rc<Vec<String>> {
+    /// Kept by [`Self::markdown`]'s rule: an equal length is an unchanged block. The cache keys of
+    /// each fence stay with it, because a frame asks about every fence of the transcript.
+    pub fn fences(&self, ix: usize, body: &str) -> Rc<Vec<Keyed>> {
         let mut held = self.fences.borrow_mut();
         if let Some((length, found)) = held.get(&ix)
             && *length == body.len()
         {
             return found.clone();
         }
-        let found = Rc::new(super::figures::closed_mermaid(body));
+        let found = super::figures::closed_mermaid(body);
+        let found = Rc::new(found.into_iter().map(Keyed::new).collect::<Vec<_>>());
         held.insert(ix, (body.len(), found.clone()));
         found
     }

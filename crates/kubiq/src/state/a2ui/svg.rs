@@ -16,6 +16,8 @@
 //! **Nothing here draws.** The result is bytes and a size; `crate::ui::a2ui` is what puts them on a
 //! screen.
 
+mod cost;
+
 use std::collections::HashSet;
 
 /// The largest markup this will look at, before it looks at it.
@@ -220,12 +222,14 @@ pub fn sanitize(markup: &str) -> Result<Sanitized, String> {
 
 /// Walk the markup once, refusing at the first thing that is not on a list.
 ///
-/// The walk is deliberately dumber than an XML parser: it does not build a tree, does not resolve
-/// namespaces and does not care whether tags nest. It only needs to see every name and every value
-/// that the rasteriser will later see, and a parser that understood more would have more ways to
-/// disagree with the one downstream.
+/// The walk is deliberately dumber than an XML parser: it does not build a tree and does not
+/// resolve namespaces. It only needs to see every name and every value that the rasteriser will
+/// later see, and a parser that understood more would have more ways to disagree with the one
+/// downstream. It does ask that the tags nest, because [`cost`] counts what an element inherits.
 fn walk(markup: &str) -> Result<Scan, String> {
     let bytes = markup.as_bytes();
+    let mut cost = cost::Cost::default();
+    let mut attrs = Vec::new();
     let mut scan = Scan {
         ids: HashSet::new(),
         refs: Vec::new(),
@@ -247,10 +251,14 @@ fn walk(markup: &str) -> Result<Scan, String> {
             i += close?;
             continue;
         }
-        // A closing tag, a declaration or a processing instruction: no names this cares about, and
-        // the dangerous spellings were refused before the walk started.
+        // A closing tag, a declaration or a processing instruction. The dangerous spellings of the
+        // last two were refused before the walk started.
         if rest.starts_with("</") || rest.starts_with("<!") || rest.starts_with("<?") {
-            i += rest.find('>').ok_or_else(unclosed_tag)? + 1;
+            let end = rest.find('>').ok_or_else(unclosed_tag)?;
+            i += end + 1;
+            if let Some(name) = rest[..end].strip_prefix("</") {
+                cost.close(name.trim_end(), i)?;
+            }
             continue;
         }
 
@@ -283,9 +291,16 @@ fn walk(markup: &str) -> Result<Scan, String> {
             ));
         }
 
-        i = attributes(markup, bytes, j, name, &mut scan)?;
+        attrs.clear();
+        let from = i;
+        i = attributes(markup, bytes, j, name, &mut scan, &mut attrs)?;
+        cost.open(name, &attrs, from)?;
+        if markup[..i].ends_with("/>") {
+            cost.close(name, i)?;
+        }
     }
 
+    cost.finish()?;
     Ok(scan)
 }
 
@@ -302,13 +317,14 @@ fn opaque(rest: &str, open: &str, close: &str) -> Option<Result<usize, String>> 
     })
 }
 
-/// Read one element's attributes, returning where the tag ended.
-fn attributes(
-    markup: &str,
+/// Read one element's attributes into `found`, returning where the tag ended.
+fn attributes<'a>(
+    markup: &'a str,
     bytes: &[u8],
     from: usize,
     element: &str,
     scan: &mut Scan,
+    found: &mut Vec<(&'a str, &'a str)>,
 ) -> Result<usize, String> {
     let mut i = from;
     loop {
@@ -380,7 +396,14 @@ fn attributes(
                 "`{attr}` has `{value}`, which is neither `none` nor one `url(#name)` in this markup"
             ));
         }
+        // The rasteriser decodes `&#117;rl(#p)`, and the scan would not see the reference in it.
+        if value.contains('&') && !matches!(attr, "font-family" | "class") {
+            return Err(format!(
+                "`{attr}` has an `&`, which can hide what the value is"
+            ));
+        }
         references(attr, value, scan)?;
+        found.push((attr, value));
     }
 }
 

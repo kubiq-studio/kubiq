@@ -1042,7 +1042,7 @@ window, and a window that does not have the project drops it.
 
 **`FigureRender` goes to exactly one window**, chosen as the window of a `BrowserCommand` is. It
 waits in the same table, carries the same `BrowserReqId`, and takes one of the same eight places. The
-host asks for the formats that only the interface draws (`mermaid`, `svg`), and for every preview,
+host asks for the formats that only the interface draws (`Format::needs_window`), and for every preview,
 with `ask.picture` set. The answer has the size, the findings and, for a preview, a PNG. An `Err` is
 the reason the agent reads. The host waits `FIGURE_RENDER_TIMEOUT_SECS` (15). With no window or no
 answer the host accepts the figure at an unknown size, and the tool's answer says so.
@@ -1050,7 +1050,8 @@ answer the host accepts the figure at an unknown size, and the tool's answer say
 **A brief is drawn by a background agent, the illustrator** (`crates/kubiq-host/src/figures/illustrator.rs`).
 `draw_figure` with a `brief` files the figure as `Drawing` and answers its id at once. The host then
 starts an agent whose only tool is `draw_figure`. `FigureChanged` goes to the window that owns the
-conversation when the harness names its model, and when the figure becomes `Ready` or `Failed`.
+conversation when the harness names its model, and when the figure becomes `Ready` or `Failed`. A brief
+that revises a figure also sends it at once, with the state `Drawing` and the earlier revisions.
 
 - One brief gets three attempts. Findings and errors go back to the illustrator. The last clean drawing
   shows, or else the last one that drew.
@@ -1064,8 +1065,17 @@ conversation when the harness names its model, and when the figure becomes `Read
 - An agent in a terminal pane cannot send a brief.
 
 **The host keeps every figure** in `sessions/<agent id>/figures/<figure id>.json`, at most 200 for
-each conversation, with the latest 20 revisions of each. It holds a figure with findings back once:
-no window gets it, and the tool's answer asks the agent to correct it. The next attempt always shows.
+each conversation, with the latest 20 revisions of each. `FigureRecord::dropped` counts the revisions
+that went. An index in `revisions` moves when the host drops one, so a window names a revision by
+`FigureRecord::number` and finds it with `index_of`. A figure id (`FigureId`) that is not `fig_` and a ULID
+does not decode.
+
+**The host holds a figure with findings back once.** No window gets it, and the tool's answer asks the
+agent to correct it. The next attempt of that agent always shows, with any figure id. An attempt with no
+`replaces` and the title of the held figure corrects that figure. A held figure that nothing replaced goes
+out as it is at the end of the turn. The host sees no turn of an agent in a terminal pane, so it holds
+none of its figures back.
+
 `HostSettings::figures` off leaves the server out of the next launch.
 
 ## The notebook family
@@ -4673,6 +4683,11 @@ into a body and back with no prefix, for callers that frame differently; `write_
 add it. A peer that closes cleanly between frames is `WireError::Eof`, kept apart from a torn frame
 or a real I/O failure, so a socket pump does not have to guess which one happened from an `io::Error`
 alone.
+
+**A message that one end does not know does not end the connection.** Both pumps read with
+`read_known_frame`, which skips a frame whose body does not decode. The length prefix keeps the stream in
+step. The log gets the size of the frame and the count, never the content, and only when the count is a
+power of two. An I/O error or a bad length still ends the stream.
 
 **The body is MessagePack via `rmp-serde`, and self-describing is the reason, not a side effect.**
 `ProjectSnapshot` flattens a `ProjectRecord` into itself with `#[serde(flatten)]`, and dozens of

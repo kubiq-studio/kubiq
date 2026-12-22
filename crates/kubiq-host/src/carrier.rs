@@ -137,7 +137,8 @@ pub fn pump(reader: Box<dyn Socket>, writer: Box<dyn Socket>, closer: Box<dyn Cl
         })
         .expect("the carrier writer thread");
 
-    while let Ok(message) = wire::read_frame(&mut reader_stream) {
+    let mut skipped = wire::Skipped::default();
+    while let Ok(message) = wire::read_known_frame(&mut reader_stream, &mut skipped) {
         let verdict = beat.lock().expect("the heartbeat").inbound(message);
         match verdict {
             Beat::Deliver(message) => client.send(message),
@@ -153,4 +154,32 @@ pub fn pump(reader: Box<dyn Socket>, writer: Box<dyn Socket>, closer: Box<dyn Cl
     drop(client);
 
     let _ = writer.join();
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use kubiq_proto::messages::Message;
+    use std::os::unix::net::UnixStream;
+
+    /// The peer is a newer build: its message is lost, and its connection is not.
+    #[test]
+    fn a_message_this_build_does_not_know_does_not_end_the_session() {
+        let (hub, _host) = kubiq_proto::bus::hub();
+        let (near, mut far) = UnixStream::pair().unwrap();
+        far.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let reader = near.try_clone().unwrap();
+        let session = thread::spawn(move || {
+            pump(Box::new(reader), Box::new(near), Box::new(NoCloser), hub);
+        });
+
+        let newer = std::collections::BTreeMap::from([("OfTheNextBuild", 1)]);
+        wire::write_value_frame(&mut far, &newer).unwrap();
+        wire::write_frame(&mut far, &Message::Ping { nonce: 7 }).unwrap();
+        let answer = wire::read_frame(&mut far).unwrap();
+        assert!(matches!(answer, Message::Pong { nonce: 7 }), "{answer:?}");
+
+        far.shutdown(std::net::Shutdown::Both).unwrap();
+        session.join().unwrap();
+    }
 }

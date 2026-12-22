@@ -1134,7 +1134,25 @@ fn the_zoom_modal_sharpens_an_svg_and_draws_a_scene(cx: &mut gpui::TestAppContex
             zoom.sharp_copy().map(|copy| copy.size(0).width.0)
         })
     };
+    // Another image under the same key, while the copy of the first one waits: it gets its own.
+    cx.run_until_parked();
+    let other = svg.replace("M0 0H400V100Z", "M0 0H9V9Z");
+    let other = gpui::Image::from_bytes(gpui::ImageFormat::Svg, other.into_bytes());
+    let target = ImageZoom::image("svg", "figure", std::sync::Arc::new(other), 400.0, 100.0);
+    assert_eq!(target.camera_key(), key);
+    state.update(cx, |state, cx| state.open_image_zoom(target, cx));
     settle(cx);
+    state.read_with(cx, |state, _| {
+        let zoom = state.workbench.image_zoom.as_ref().expect("the modal");
+        let copy = zoom.sharp_copy().expect("a copy of the second image");
+        let bytes = copy.as_bytes(0).expect("one frame");
+        // The first image is black in its upper right corner. The second one is empty there.
+        let right = copy.size(0).width.0 as usize * 4 * 2 - 1;
+        assert_eq!(
+            bytes[right], 0,
+            "the modal shows the copy of the first image"
+        );
+    });
     let fitted = sharp_width(cx).expect("a copy at the fitted scale");
     assert!(fitted > 400, "{fitted}");
 

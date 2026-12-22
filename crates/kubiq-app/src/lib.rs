@@ -247,6 +247,10 @@ pub struct Contributions {
     /// `HostSettings::figure_layout` names the preferred one. `register` substitutes by id, `remove`
     /// drops a seeded one. Unconditional, for the reason `task_providers` is.
     pub layout_engines: kubiq_host::figures::Registry,
+    /// The engines that draw an agent's `html` figure, seeded with the base's own, takumi. The host
+    /// offers agents that format only where this is not empty.
+    #[cfg(feature = "ui")]
+    pub html_engines: kubiq::state::html_engine::Registry,
     /// The settings container, both instances — the application overlay and the project dialog
     /// (`D180`). Seeded with the base's own 15 + 8.
     #[cfg(feature = "ui")]
@@ -328,6 +332,8 @@ impl Default for Contributions {
             discovery_sections: kubiq_host::discovery::Registry::with_defaults(),
             data_drivers: kubiq_host::data::Registry::with_defaults(),
             layout_engines: kubiq_host::figures::Registry::with_defaults(),
+            #[cfg(feature = "ui")]
+            html_engines: kubiq::state::html_engine::Registry::with_defaults(),
             #[cfg(feature = "ui")]
             settings_sections: kubiq::ext::settings::base_registry(),
             #[cfg(feature = "ui")]
@@ -572,6 +578,11 @@ pub fn run(boot: Boot) {
     // The execution models are a process-wide service: the coordinator answers their messages and
     // a channel's worker plans through them from its own thread.
     kubiq_host::exec::install(boot.contributions.execution_models, &root.path);
+    // The host cannot see the interface, so this is where it hears which figures that one draws.
+    #[cfg(feature = "ui")]
+    let html_figures = !boot.contributions.html_engines.is_empty();
+    #[cfg(not(feature = "ui"))]
+    let html_figures = false;
     coordinator::start_with(
         host,
         root,
@@ -589,6 +600,7 @@ pub fn run(boot: Boot) {
         boot.contributions.discovery_sections,
         boot.contributions.data_drivers,
         boot.contributions.layout_engines,
+        html_figures,
     );
 
     // After the coordinator, so a client that attaches in the same breath has something to talk to,
@@ -662,6 +674,7 @@ pub fn run(boot: Boot) {
     #[cfg(feature = "ui")]
     {
         kubiq::app::set_product_name(boot.product);
+        kubiq::state::html_engine::install(boot.contributions.html_engines);
         kubiq::ext::settings::install(boot.contributions.settings_sections);
         kubiq::ext::rail::install(boot.contributions.rail_modes);
         kubiq::ext::menu::install(boot.contributions.bar_menus);

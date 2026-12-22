@@ -25,7 +25,7 @@ path = "src/main.rs"
 # `build`, `bundle`, `bundle-win` — name it, `just assist` type-checks it, and the developer loop
 # builds the same application with the host's stub backend, which reports assistance unavailable
 # and which every call site already reads correctly against.
-default = ["ui", "quickjs"]
+default = ["ui", "quickjs", "html-figures"]
 
 # The GPUI interface itself. On by default because the window *is* the application; it is a feature
 # so that `--no-default-features` builds a console-only Kubiq — the same host, the same coordinator,
@@ -75,12 +75,15 @@ assist-apple = ["kubiq-host/assist-apple"]
 # `--no-default-features --features quickjs` build stays headless and the flag resolves to nothing.
 quickjs = ["kubiq?/quickjs"]
 
+# The engine that draws an agent's `html` figure. Weak, for the reason that `quickjs` is.
+html-figures = ["kubiq?/html-figures"]
+
 # Forwarded to the host, which draws the figures. Off by default: the code that this engine ports is
 # under EPL-2.0.
 elk = ["kubiq-host/elk"]
 
 [dependencies]
-kubiq = { path = "../kubiq", optional = true }
+kubiq = { path = "../kubiq", optional = true, default-features = false }
 kubiq-host = { path = "../kubiq-host" }
 kubiq-proto = { path = "../kubiq-proto" }
 # The test adapters' seam (`Contributions::test_adapters`): an edition adds one without touching the

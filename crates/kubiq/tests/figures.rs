@@ -11,7 +11,7 @@ use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, WindowHan
 use gpui_component::Root;
 use kubiq::app::{AppState, BusHub};
 use kubiq::state::conversation::{ConvBlock, Conversation};
-use kubiq::state::figures::{Export, Home, Menu, MenuAct};
+use kubiq::state::figures::{Export, Home, Menu, MenuAct, Picture, Shared};
 use kubiq::state::{RailMode, WindowRegistry};
 use kubiq_proto::bus::{self, FromClient, To};
 use kubiq_proto::conversation::{
@@ -277,7 +277,24 @@ fn figure(title: &str, state: FigureState, revisions: Vec<Drawn>) -> FigureRecor
         revisions,
         brief: None,
         model: None,
+        dropped: 0,
     }
+}
+
+/// A figure with one revision, as the window holds it.
+fn alone(drawn: Drawn) -> Shared {
+    figure("T", FigureState::Ready, vec![drawn]).into()
+}
+
+/// Ask for a picture as a frame does, and give what came out.
+fn read(fixture: &Fixture, held: &Shared, cx: &mut TestAppContext) -> Picture {
+    let ask = held.clone();
+    fixture.act(cx, move |state, _, cx| {
+        state.figure_picture(&ask, 0);
+        cx.notify()
+    });
+    let state = &fixture.state;
+    state.read_with(cx, |state, _| state.figure_picture_peek(held, 0))
 }
 
 fn placed(figure: &FigureRecord, call: Option<&str>, by: Option<Subagent>) -> ConvUpdate {
@@ -377,6 +394,233 @@ fn a_subagent_figure_shows_in_both_transcripts(cx: &mut TestAppContext) {
         state.view_conversation_agent(agent, Some("task".into()), cx)
     });
     assert_eq!(fixture.seen(cx), ["call inner", "figure theirs"]);
+}
+
+/// The example in the help of a format.
+fn example(format: Format) -> Drawn {
+    let help = kubiq_figure::help(format);
+    let (_, rest) = help.split_once("## Example").expect("an example");
+    let (_, rest) = rest.split_once("```").expect("a fence");
+    let (language, rest) = rest.split_once('\n').unwrap();
+    let source = rest.split("```").next().unwrap();
+    let source = match language {
+        "json" => serde_json::from_str(source).expect("the example is JSON"),
+        _ => serde_json::Value::String(source.into()),
+    };
+    kubiq_figure::draw(format, &source, &Default::default()).expect("the example draws")
+}
+
+/// The window draws the help example of each format that is not a node diagram of its own, in the
+/// card, the dialog and the tab.
+#[gpui::test]
+fn blocks_and_drawings_show_in_the_card_the_dialog_and_the_tab(cx: &mut TestAppContext) {
+    for format in [
+        Format::Blocks,
+        Format::Excalidraw,
+        Format::Drawio,
+        Format::Archify,
+    ] {
+        let fixture = Fixture::open(cx);
+        let agent = fixture.agent;
+        fixture.act(cx, |state, _, cx| {
+            state.set_rail_mode(RailMode::AGENTS, cx);
+            state.reveal_agent(agent, cx);
+        });
+        let held = figure(format.id(), FigureState::Ready, vec![example(format)]);
+        fixture.update(placed(&held, None, None), cx);
+        let selector: &'static str =
+            Box::leak(format!("figure-picture-{}", held.id).into_boxed_str());
+        let mut window = VisualTestContext::from_window(fixture.window.into(), cx);
+        window.simulate_resize(size(px(1200.), px(1000.)));
+        window.run_until_parked();
+        let picture = window.debug_bounds(selector).expect("the picture is drawn");
+        assert!(
+            picture.size.height > px(40.) && picture.size.height <= px(420.),
+            "{format:?}: {picture:?}"
+        );
+        let record = held.clone();
+        fixture.act(cx, move |state, _, cx| {
+            state.open_figure(Home::Agent(agent), record, 0, None, cx)
+        });
+        fixture.state.read_with(cx, |state, _| {
+            assert!(state.figure_dialog().is_some(), "{format:?}: no dialog")
+        });
+        fixture.act(cx, |state, _, cx| state.close_image_zoom(cx));
+        fixture.send(
+            Message::FigureShow {
+                project_id: fixture.project,
+                figure: Box::new(held),
+            },
+            cx,
+        );
+    }
+}
+
+/// A figure shorter than its source is long: the card stops at its height limit and says so.
+#[gpui::test]
+fn long_blocks_are_cut_at_the_height_of_a_card(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let rows: Vec<_> = (0..60)
+        .map(|n| json!({"name": format!("Row {n}")}))
+        .collect();
+    let source = json!({
+        "components": [
+            {"id": "root", "component": "List", "children": {"path": "/rows", "componentId": "row"}},
+            {"id": "row", "component": "Text", "text": {"path": "name"}}
+        ],
+        "dataModel": {"rows": rows}
+    });
+    let drawn = kubiq_figure::draw(Format::Blocks, &source, &Default::default()).unwrap();
+    let held = figure("rows", FigureState::Ready, vec![drawn]);
+    fixture.update(placed(&held, None, None), cx);
+    let agent = fixture.agent;
+    fixture.act(cx, |state, _, cx| {
+        state.set_rail_mode(RailMode::AGENTS, cx);
+        state.reveal_agent(agent, cx);
+    });
+    let selector: &'static str = Box::leak(format!("figure-picture-{}", held.id).into_boxed_str());
+    let mut window = VisualTestContext::from_window(fixture.window.into(), cx);
+    window.simulate_resize(size(px(1200.), px(1000.)));
+    window.run_until_parked();
+    let picture = window.debug_bounds(selector).expect("the picture is drawn");
+    assert_eq!(picture.size.height, px(420.));
+    fixture.state.read_with(cx, |state, _| {
+        assert!(!state.figures.cut.borrow().is_empty());
+    });
+}
+
+/// The host and the window hold one list of icons.
+#[test]
+fn each_icon_of_blocks_has_a_glyph() {
+    for name in kubiq_figure::blocks::ICONS {
+        assert!(kubiq::ui::a2ui::icon_for(name).is_some(), "{name}");
+    }
+}
+
+/// A figure of an old or a hostile host gets the same checks in the window.
+#[gpui::test]
+fn the_window_refuses_blocks_that_act(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let source = r#"{"components": [{"id": "root", "component": "Button", "child": "t", "action": {"event": {"name": "go"}}}, {"id": "t", "component": "Text", "text": "Go"}]}"#;
+    let held = alone(Drawn::source_only(Format::Blocks, source.into()));
+    let picture = read(&fixture, &held, cx);
+    assert!(matches!(picture, Picture::Refused(_)));
+}
+
+/// Colours that pass during a drag are never drawn, and an open modal takes the last ones.
+#[gpui::test]
+fn a_colour_drag_draws_once_and_the_open_modal_follows(cx: &mut TestAppContext) {
+    use kubiq::app::DiagramEntry;
+    use kubiq::state::ImageZoom;
+    use kubiq::state::diagrams::COLOURS_REST;
+    use kubiq::theme::{AccentId, ThemeId};
+
+    const SOURCE: &str = "flowchart LR\n  A --> B";
+    let fixture = Fixture::open(cx);
+    cx.executor().allow_parking();
+    let ready = |cx: &mut TestAppContext| {
+        for _ in 0..200 {
+            fixture.act(cx, |state, _, cx| {
+                state.diagram(SOURCE);
+                cx.notify()
+            });
+            let entry = fixture
+                .state
+                .read_with(cx, |state, _| state.diagram_peek(SOURCE));
+            if let Some(DiagramEntry::Ready(picture)) = entry {
+                return picture;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("no picture");
+    };
+    let dark = ready(cx);
+    let picture = dark.clone();
+    fixture.act(cx, move |state, _, cx| {
+        state.open_image_zoom(ImageZoom::diagram(SOURCE, &picture), cx)
+    });
+    let shown = |cx: &mut TestAppContext| {
+        fixture.state.read_with(cx, |state, _| {
+            let zoom = state.workbench.image_zoom.as_ref().expect("the modal");
+            zoom.as_image().expect("an image").id()
+        })
+    };
+
+    // Many colours, each on screen for less than the rest time.
+    for accent in AccentId::all().skip(1).take(3) {
+        fixture.act(cx, move |state, _, cx| state.set_accent(Some(accent), cx));
+        cx.executor().advance_clock(COLOURS_REST / 2);
+        cx.run_until_parked();
+        assert_eq!(shown(cx), dark.image.id(), "it drew a colour that passes");
+    }
+    fixture.act(cx, |state, _, cx| state.set_palette(ThemeId::LIGHT, cx));
+    cx.executor().advance_clock(COLOURS_REST * 2);
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if shown(cx) != dark.image.id() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let light = ready(cx);
+    assert_ne!(light.image.id(), dark.image.id());
+    assert_eq!(shown(cx), light.image.id());
+}
+
+/// A page is drawn in the tokens of the theme on screen, before and after a change of theme. A page
+/// that the check refuses says why, and says it still while the new colours wait.
+#[cfg(feature = "html-figures")]
+#[gpui::test]
+fn an_html_figure_follows_the_theme(cx: &mut TestAppContext) {
+    use kubiq::state::diagrams::{COLOURS_REST, DiagramColours};
+    use kubiq::theme::ThemeId;
+
+    let fixture = Fixture::open(cx);
+    cx.executor().allow_parking();
+    let page = "<p style=\"background:var(--bg);border:1px solid var(--accent)\">x</p>";
+    let page = alone(Drawn::source_only(Format::Html, page.into()));
+    let refused = alone(Drawn::source_only(
+        Format::Html,
+        "<script>1</script>".into(),
+    ));
+    let mut before = None;
+    for theme in [ThemeId::DARK, ThemeId::LIGHT, ThemeId::DARK] {
+        fixture.act(cx, move |state, _, cx| state.set_palette(theme, cx));
+        let colours = fixture
+            .state
+            .read_with(cx, |_, _| DiagramColours::current());
+        let first = before.is_none();
+        assert_ne!(before.replace(colours.ground), Some(colours.ground));
+        let token = |colour: u32| format!("#{colour:06x}");
+        let mut waits = 0;
+        loop {
+            let (page, refused) = (page.clone(), refused.clone());
+            let (picture, error) = fixture.state.update(cx, |state, cx| {
+                cx.notify();
+                (
+                    state.figure_picture(&page, 0),
+                    state.figure_picture(&refused, 0),
+                )
+            });
+            let current = match &picture {
+                Picture::Image(image) => {
+                    let svg = String::from_utf8(image.image.bytes.clone()).unwrap();
+                    svg.contains(&token(colours.ground)) && svg.contains(&token(colours.accent))
+                }
+                _ => false,
+            };
+            let said = matches!(&error, Picture::Refused(reason) if reason.contains("script"));
+            assert!(said || first, "the error went away with the theme");
+            if current && said {
+                break;
+            }
+            waits += 1;
+            assert!(waits < 400, "no picture in the colours of the theme");
+            cx.executor().advance_clock(COLOURS_REST);
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 /// Three calls of one kind fold into one row. A figure between them is never in the fold.
@@ -524,6 +768,9 @@ fn a_render_ask_is_answered_once(cx: &mut TestAppContext) {
     for drawn in [
         Drawn::source_only(Format::Mermaid, "flowchart LR\n  A --> B".into()),
         Drawn::source_only(Format::Svg, svg.into()),
+        example(Format::Excalidraw),
+        example(Format::Drawio),
+        example(Format::Html),
         graph(),
     ] {
         let format = drawn.format;
@@ -542,7 +789,9 @@ fn a_render_ask_is_answered_once(cx: &mut TestAppContext) {
     for (format, source) in [
         (Format::Mermaid, "flowchart LR\n  A[Open --> B"),
         (Format::Svg, "<svg><script/></svg>"),
-        (Format::Html, "<p>hello</p>"),
+        (Format::Blocks, "{}"),
+        (Format::Drawio, "<mxGraphModel>"),
+        (Format::Html, "<p onclick='x()'>hello</p>"),
     ] {
         let refused = render(&fixture, Drawn::source_only(format, source.into()), cx);
         assert!(!refused.unwrap_err().is_empty(), "{format:?}");
@@ -574,4 +823,141 @@ fn a_shown_figure_opens_a_tab(cx: &mut TestAppContext) {
             assert!(state.kind_on_screen(&kind, cx), "the tab is not on screen");
         });
     }
+}
+
+/// The window reads a source when a card draws it, and not before. Past the limit the oldest picture
+/// goes, with the pixels that GPUI held for it.
+#[gpui::test]
+fn the_oldest_picture_goes_with_its_pixels(cx: &mut TestAppContext) {
+    use kubiq::state::pictures::COUNT_MAX;
+
+    let fixture = Fixture::open(cx);
+    let svg = |n: usize| {
+        let source = format!(
+            r#"<svg viewBox="0 0 90 {}"><path d="M0 0h9"/></svg>"#,
+            n + 1
+        );
+        Drawn::source_only(Format::Svg, source)
+    };
+    let mut held = figure("drawn", FigureState::Ready, vec![svg(0)]);
+    let old: Shared = held.clone().into();
+    fixture.update(placed(&held, None, None), cx);
+    let peek = |cx: &mut TestAppContext| {
+        let state = &fixture.state;
+        state.read_with(cx, |state, _| state.figure_picture_peek(&old, 0))
+    };
+    assert!(matches!(peek(cx), Picture::Pending), "no card drew it");
+
+    let agent = fixture.agent;
+    fixture.act(cx, |state, _, cx| {
+        state.set_rail_mode(RailMode::AGENTS, cx);
+        state.reveal_agent(agent, cx);
+    });
+    let window = VisualTestContext::from_window(fixture.window.into(), cx);
+    window.run_until_parked();
+    let Picture::Image(picture) = peek(cx) else {
+        panic!("the card drew no picture");
+    };
+    let has = |cx: &mut TestAppContext| {
+        cx.read(|cx| gpui::ImageSource::Image(picture.image.clone()).is_asset_cached(cx))
+    };
+    assert!(has(cx), "GPUI holds the pixels of a picture on screen");
+
+    // Another revision takes its place on the card, and other pictures fill the cache.
+    held.revisions = vec![svg(1)];
+    fixture.update(placed(&held, None, None), cx);
+    fixture.act(cx, |state, _, cx| {
+        for n in 0..COUNT_MAX + 2 {
+            state.figure_picture(&alone(svg(n + 2)), 0);
+        }
+        cx.notify()
+    });
+    for _ in 0..3 {
+        fixture.act(cx, |_, _, cx| cx.notify());
+    }
+    assert!(matches!(peek(cx), Picture::Pending), "the oldest one stays");
+    assert!(!has(cx), "GPUI still holds its pixels");
+    let current: Shared = held.into();
+    fixture.state.read_with(cx, |state, _| {
+        let picture = state.figure_picture_peek(&current, 0);
+        assert!(matches!(picture, Picture::Image(_)), "it is on screen");
+    });
+}
+
+/// A fork of an agent has figures with the same ids. Its redraw is not the dialog's.
+#[gpui::test]
+fn a_fork_does_not_change_the_open_dialog(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let mut held = figure("the flow", FigureState::Ready, vec![graph()]);
+    fixture.update(placed(&held, None, None), cx);
+    let record = held.clone();
+    let (agent, other) = (fixture.agent, AgentId::generate());
+    held.title = "changed".into();
+    held.revisions = vec![graph(), graph()];
+    held.dropped = 1;
+    for (home, title, revision) in [(other, "the flow", 1), (agent, "changed", 1)] {
+        let record = record.clone();
+        fixture.act(cx, move |state, _, cx| {
+            state.open_figure(Home::Agent(home), record, 0, None, cx)
+        });
+        fixture.update(placed(&held, None, None), cx);
+        fixture.state.read_with(cx, |state, _| {
+            let dialog = state.figure_dialog().expect("the dialog stays open");
+            assert_eq!(dialog.record.title, title);
+            assert_eq!(dialog.record.number(dialog.revision), revision);
+        });
+    }
+}
+
+/// The time of one frame of a long transcript that does not change. Most of its pictures are not on
+/// screen, so they must cost almost nothing. The bound is loose, because it is for a debug build.
+#[gpui::test]
+fn a_long_transcript_with_many_pictures_builds_a_frame_quickly(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    cx.executor().allow_parking();
+    let svg = |n: usize| {
+        let shapes: String = (0..150)
+            .map(|x| format!(r##"<rect x="{x}" y="{n}" width="9" height="9" fill="#888"/>"##))
+            .collect();
+        let source = format!(r#"<svg viewBox="0 0 600 300">{shapes}</svg>"#);
+        let mut drawn = Drawn::source_only(Format::Svg, source);
+        (drawn.width, drawn.height) = (600.0, 300.0);
+        drawn
+    };
+    let agent = fixture.agent;
+    let frame = |cx: &mut TestAppContext| {
+        let started = std::time::Instant::now();
+        fixture.act(cx, |state, _, cx| {
+            state.set_rail_mode(RailMode::AGENTS, cx);
+            state.reveal_agent(agent, cx);
+        });
+        started.elapsed()
+    };
+    let middle = |cx: &mut TestAppContext| {
+        let mut times: Vec<Duration> = (0..15).map(|_| frame(cx)).collect();
+        times.sort();
+        times[7]
+    };
+    frame(cx);
+    let empty = middle(cx);
+    for n in 0..200 {
+        if n % 4 == 0 {
+            let text = format!("Text.\n\n```mermaid\nflowchart LR\n  a{n} --> b\n```\n");
+            fixture.update(says(&text, &format!("m{n}")), cx);
+        }
+        let revisions = (0..5).map(|r| match n % 4 {
+            0 => graph(),
+            1 => Drawn::source_only(Format::Mermaid, format!("flowchart LR\n  a{n} --> b{r}")),
+            _ => svg(n * 5 + r),
+        });
+        let held = figure("one of many", FigureState::Ready, revisions.collect());
+        fixture.update(placed(&held, None, None), cx);
+    }
+    let first = frame(cx);
+    for _ in 0..5 {
+        frame(cx);
+    }
+    let long = middle(cx);
+    println!("empty {empty:?}, first frames {first:?}, one frame {long:?}");
+    assert!(long < Duration::from_millis(400), "{long:?}");
 }

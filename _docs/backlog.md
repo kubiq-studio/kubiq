@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every open question, known gap and deferred item across the project, in one register.
 read_when: you are planning the next piece of work, or you hit something unresolved and need somewhere to put it
-updated: 2026-12-16
+updated: 2026-12-22
 verified: 2026-12-15
 review_cycle: monthly
 ---
@@ -532,6 +532,16 @@ change what Kubiq does (here), or where a document lives (there)?
 | G603 | The document grid does not right-align numbers. | [`features/workbench-db.md`](./features/workbench-db.md) |
 | G604 | The MongoDB form edits no URI option one by one. The options stay in one line. | [`features/workbench-db.md`](./features/workbench-db.md) |
 | G605 | A custom endpoint (a private link alias, a proxy, an unlisted sovereign cloud) cannot receive a Microsoft Entra or Azure CLI token (`D291`). A confirmation of that endpoint, recorded in this machine's `data-local.toml` or `db-agents.toml`, would let it. | [`tech/decisions.md`](./tech/decisions.md) |
+| G606 | Only native Claude Code can be the illustrator (`D293`). Another harness needs a way to start with no built-in tool. | [`features/chat.md`](./features/chat.md) |
+| G607 | The use of an illustrator is in the token meter of the project and the account, but not in the usage line of the chat. The agent that asked does not hear of a failure. | [`features/chat.md`](./features/chat.md) |
+| G608 | No form sets `Profile.fast_model`, which a `simple` brief uses. No control sets `figure_layout`. | [`features/chat.md`](./features/chat.md) |
+| G609 | An agent in a terminal pane cannot send a brief. It can draw a figure itself. | [`features/chat.md`](./features/chat.md) |
+| G610 | `dugong` 0.8.0 loses a node on some very large graphs with groups. The agent gets an error, and the panic text goes to stderr. No other engine does the `layered` layout. | [`wip/agent-figures.md`](./wip/agent-figures.md) |
+| G611 | The canvas (phases C2 and C3 of the proposal) is not built (`D295`). Run `_tools/canvas-walls.mjs` in a web panel on macOS and on Windows first. | [`wip/agent-figures.md`](./wip/agent-figures.md) |
+| G612 | MCP Apps views do not show in the chat (`D296`). | [`wip/agent-figures.md`](./wip/agent-figures.md) |
+| G613 | No embedded font: a Mermaid figure and an `html` figure use the fonts of the computer, so their size differs between computers. | [`wip/agent-figures.md`](./wip/agent-figures.md) |
+| G614 | An `svg` figure with many shapes, each as large as the picture, is slow to draw: 1200 of them took 22 seconds at 1200 pixels. | [`wip/agent-figures.md`](./wip/agent-figures.md) |
+| G615 | Mermaid: the label of a return edge, the label of a gitgraph and the number over a self-message can touch another mark. The colours of `journey` and `timeline` are not all tokens. | [`wip/agent-figures.md`](./wip/agent-figures.md) |
 
 
 ## Related docs

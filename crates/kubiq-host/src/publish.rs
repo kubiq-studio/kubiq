@@ -938,7 +938,10 @@ fn connection(mut stream: TcpStream, site: &Site) {
 /// On Linux the handle's own path is read back from `/proc/self/fd`. Elsewhere the path is
 /// canonicalised again after the open and must not have moved, and on Unix the handle and that
 /// path must also be the same file (device and inode). Only a regular file is served.
-fn open_checked(path: &Path) -> Option<(std::fs::File, u64)> {
+///
+/// Windows has only the second look at the path, so a link that is swapped in and out again between
+/// the two looks is not seen there.
+pub(crate) fn open_checked(path: &Path) -> Option<(std::fs::File, u64)> {
     let file = std::fs::File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() {

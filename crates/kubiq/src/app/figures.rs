@@ -9,9 +9,10 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use gpui::{App, AppContext as _, ClipboardItem, Context, Focusable as _, Rgba, Window};
+use kubiq_draw::bounded;
 use kubiq_proto::figure::{
     Drawn, FigureId, FigureRecord, FigureRenderAsk, FigureRendered, Format, PREVIEW_MAX_DIMENSION,
-    Step,
+    SOURCE_MAX, Step,
 };
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::messages::Message;
@@ -22,100 +23,137 @@ use super::{AppState, DiagramEntry, DiagramPicture, clipboard};
 use crate::state::diagrams::{self, DiagramColours};
 use crate::state::explorer::is_listed_dir;
 use crate::state::figures::{
-    self, Dialog, Export, Home, Menu, MenuAct, Picture, STEP_REST, revision_key,
+    self, Ask, Dialog, Export, Home, Menu, MenuAct, Picture, STEP_REST, Shared,
 };
 use crate::state::nav::{Destination, View};
 use crate::state::settings::Status;
 use crate::state::workbench::FileDialog;
-use crate::state::zoom::ImageZoom;
-use crate::state::{MenuId, a2ui};
+use crate::state::zoom::{ImageZoom, ZoomPicture};
+use crate::state::{MenuId, a2ui, html_engine};
 use crate::theme;
 
 /// How much larger than its own size a picture is rasterised for the clipboard and for a file.
 const PNG_SCALE: f32 = 2.0;
+/// The longest side of that picture, in pixels. Each pixel takes four bytes.
+const PNG_SIDE_MAX: f32 = 6000.0;
 
 /// A picture on its way to SVG. The part that must read the theme is done, and the rest can run on
 /// another thread.
 enum Ink {
     Svg(String),
     Mermaid(String, DiagramColours),
+    Html(String, DiagramColours),
 }
 
 impl Ink {
     fn svg(self) -> Result<String, String> {
-        match self {
-            Ink::Svg(svg) => Ok(svg),
-            Ink::Mermaid(source, colours) => {
-                let image = diagrams::render(&source, &colours)?;
-                String::from_utf8(image.bytes).map_err(|error| error.to_string())
-            }
-        }
+        let image = match self {
+            Ink::Svg(svg) => return Ok(svg),
+            Ink::Mermaid(source, colours) => diagrams::render(&source, &colours)?,
+            Ink::Html(source, colours) => html_engine::render(&source, &colours)?,
+        };
+        String::from_utf8(image.bytes).map_err(|error| error.to_string())
     }
 }
 
 impl AppState {
     // ── The picture ─────────────────────────────────────────────
 
-    /// The picture of one revision, or where it has got to. Asked while a frame is built. A
-    /// Mermaid picture that nothing has drawn yet is asked for.
-    pub fn figure_picture(&self, key: &str, drawn: &Drawn) -> Picture {
-        self.picture_of(key, drawn, |source| self.diagram(source))
+    /// The picture of the revision at `at`, or where it has got to. Asked while a frame is built. A
+    /// source that nothing has read or drawn yet is asked for, and another thread does the work.
+    pub fn figure_picture(&self, figure: &Shared, at: usize) -> Picture {
+        self.picture_of(figure, at, true)
     }
 
     /// [`Self::figure_picture`], but it asks for nothing: a plan reads every row of a transcript.
-    pub fn figure_picture_peek(&self, key: &str, drawn: &Drawn) -> Picture {
-        self.picture_of(key, drawn, |source| {
-            self.diagram_peek(source).unwrap_or(DiagramEntry::Pending)
-        })
+    pub fn figure_picture_peek(&self, figure: &Shared, at: usize) -> Picture {
+        self.picture_of(figure, at, false)
     }
 
     /// This `match` is the one place that says which formats this build draws.
-    fn picture_of(
-        &self,
-        key: &str,
-        drawn: &Drawn,
-        diagram: impl Fn(&str) -> DiagramEntry,
-    ) -> Picture {
-        if let Some(scene) = self.figures.scene(key, drawn) {
-            return Picture::Scene(scene);
-        }
+    fn picture_of(&self, figure: &Shared, at: usize, ask: bool) -> Picture {
+        let drawn = &figure.revisions[at];
         match drawn.format {
-            Format::Mermaid => match diagram(&drawn.source) {
-                DiagramEntry::Pending => Picture::Pending,
-                DiagramEntry::Ready(picture) => Picture::Image(picture),
-                DiagramEntry::Failed(reason) => Picture::Refused(reason),
-            },
-            Format::Svg => self.agent_svg(&drawn.source),
+            _ if drawn.scene.is_some() => self.read_figure(figure, at, ask),
+            Format::Html if !html_engine::available() => Picture::Unsupported(drawn.format),
+            Format::Mermaid | Format::Html => {
+                let source = figure.diagram(at);
+                let entry = match ask {
+                    true => self.diagram_of(source),
+                    false => self
+                        .diagram_peek_of(source)
+                        .unwrap_or(DiagramEntry::Pending),
+                };
+                match entry {
+                    DiagramEntry::Pending => Picture::Pending,
+                    DiagramEntry::Ready(picture) => Picture::Image(picture),
+                    DiagramEntry::Failed(reason) => Picture::Refused(reason),
+                }
+            }
+            Format::Svg | Format::Blocks | Format::Excalidraw | Format::Drawio => {
+                self.read_figure(figure, at, ask)
+            }
             other => Picture::Unsupported(other),
         }
     }
 
-    /// An agent's SVG, read strictly and kept, so a frame does not read it again.
-    fn agent_svg(&self, source: &str) -> Picture {
-        let ink = css(theme::text());
-        let key = (source.to_string(), ink.clone());
-        if let Some(held) = self.figures.svgs.borrow().get(&key) {
+    /// A scene, or a source that the window reads itself with the limits that the host has.
+    fn read_figure(&self, figure: &Shared, at: usize, ask: bool) -> Picture {
+        let drawn = &figure.revisions[at];
+        let mut key = figure.picture_key(at).to_string();
+        let mut ink = String::new();
+        if drawn.scene.is_none() && drawn.format == Format::Svg {
+            ink = css(theme::text());
+            key = format!("{key}-{ink}");
+        }
+        let mut pictures = self.figures.pictures.borrow_mut();
+        if !ask {
+            return pictures.peek(&key).cloned().unwrap_or(Picture::Pending);
+        }
+        if let Some(held) = pictures.get(&key) {
             return held.clone();
         }
-        let picture = match clean_svg(source, &ink) {
-            Ok((svg, width, height)) => Picture::Image(DiagramPicture {
-                width,
-                height,
-                image: Arc::new(gpui::Image::from_bytes(
-                    gpui::ImageFormat::Svg,
-                    svg.into_bytes(),
-                )),
-            }),
-            Err(reason) => Picture::Refused(reason),
-        };
-        self.figures.svgs.borrow_mut().insert(key, picture.clone());
-        picture
+        if let Some(scene) = &drawn.scene {
+            let picture = Picture::Scene(Arc::new(scene.clone()));
+            let bytes = picture.bytes(drawn.source.len());
+            pictures.insert(key, picture.clone(), bytes);
+            return picture;
+        }
+        pictures.insert(key.clone(), Picture::Pending, 0);
+        self.figures.asks.borrow_mut().push(Ask {
+            key,
+            format: drawn.format,
+            source: drawn.source.clone(),
+            ink,
+        });
+        Picture::Pending
     }
 
-    /// Whether a frame found a diagram that nothing has drawn yet. A transcript row is built after
+    /// Read what the frame turned out to need, off the frame thread. Run from `render`, with
+    /// [`Self::drain_diagram_asks`].
+    pub(super) fn read_figures(&mut self, cx: &mut Context<Self>) {
+        for ask in std::mem::take(self.figures.asks.get_mut()) {
+            let work = cx.background_spawn(async move {
+                let picture = guarded(|| read(ask.format, &ask.source, &ask.ink));
+                let picture = picture.unwrap_or_else(Picture::Refused);
+                let bytes = picture.bytes(ask.source.len());
+                (ask.key, picture, bytes)
+            });
+            cx.spawn(async move |this: gpui::WeakEntity<Self>, cx| {
+                let (key, picture, bytes) = work.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.figures.pictures.get_mut().insert(key, picture, bytes);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Whether a frame found a picture that nothing has read or drawn yet. A transcript row is built after
     /// `render` has started the frame's diagrams, so it asks for one more frame.
     pub fn diagrams_wanted(&self) -> bool {
-        !self.diagram_asks.borrow().is_empty()
+        !self.diagram_asks.borrow().is_empty() || !self.figures.asks.borrow().is_empty()
     }
 
     // ── The dialog ──────────────────────────────────────────────
@@ -124,21 +162,21 @@ impl AppState {
     pub fn figure_dialog(&self) -> Option<&Dialog> {
         let dialog = self.figures.dialog.as_ref()?;
         let zoom = self.workbench.image_zoom.as_ref()?;
-        (zoom.key == revision_key(&dialog.record.id, dialog.revision)).then_some(dialog)
+        (zoom.key == dialog.record.camera(dialog.revision)).then_some(dialog)
     }
 
     /// Open a figure in the dialog, on `revision`, with `node` selected.
     pub fn open_figure(
         &mut self,
         home: Home,
-        record: FigureRecord,
+        record: impl Into<Shared>,
         revision: usize,
         node: Option<String>,
         cx: &mut Context<Self>,
     ) {
         self.figures.dialog = Some(Dialog {
             home,
-            record,
+            record: record.into(),
             revision,
             step: None,
             playing: None,
@@ -151,16 +189,18 @@ impl AppState {
         let Some(dialog) = &self.figures.dialog else {
             return;
         };
-        let Some(drawn) = dialog.drawn() else {
+        if dialog.drawn().is_none() {
             return;
-        };
-        let key = revision_key(&dialog.record.id, dialog.revision);
+        }
+        let key = dialog.record.camera(dialog.revision);
         let title = dialog.record.title.clone();
-        let target = match self.figure_picture(&key, drawn) {
+        let target = match self.figure_picture(&dialog.record, dialog.revision) {
             Picture::Scene(scene) => ImageZoom::scene(key, title, scene),
             Picture::Image(image) => {
                 ImageZoom::image(key, title, image.image, image.width, image.height)
             }
+            Picture::Drawing(drawing) => ImageZoom::new(key, title, ZoomPicture::Drawing(drawing)),
+            Picture::Blocks(blocks) => ImageZoom::new(key, title, ZoomPicture::Blocks(blocks)),
             Picture::Pending | Picture::Refused(_) | Picture::Unsupported(_) => return,
         };
         crate::state::archify::ui(cx)
@@ -174,16 +214,18 @@ impl AppState {
         );
     }
 
-    /// The nearest revision this window can draw, `by` steps from the one in the dialog.
+    /// The nearest revision this window can draw, `by` steps from the one in the dialog. `None`
+    /// while that is not known, because a source is still being read.
     pub fn figure_neighbour(&self, by: isize) -> Option<usize> {
         let dialog = self.figure_dialog()?;
         let mut at = dialog.revision;
         loop {
             at = at.checked_add_signed(by)?;
-            let drawn = dialog.record.revisions.get(at)?;
-            let key = revision_key(&dialog.record.id, at);
-            if self.figure_picture(&key, drawn).size().is_some() {
-                return Some(at);
+            dialog.record.revisions.get(at)?;
+            match self.figure_picture(&dialog.record, at) {
+                Picture::Pending => return None,
+                picture if picture.is_drawn() => return Some(at),
+                _ => {}
             }
         }
     }
@@ -533,7 +575,12 @@ impl AppState {
             guarded(|| {
                 let svg = ink.svg()?;
                 match export {
-                    Export::Png => raster(&svg, PNG_SCALE, ground),
+                    Export::Png => {
+                        let (width, height) = diagrams::view_box(&svg)
+                            .ok_or_else(|| "the picture has no usable size".to_string())?;
+                        let scale = (PNG_SIDE_MAX / width.max(height)).min(PNG_SCALE);
+                        raster(&svg, scale, ground)
+                    }
                     _ => Ok(svg.into_bytes()),
                 }
             })
@@ -562,7 +609,7 @@ impl AppState {
                     .find_map(|open| open.conversations.get_mut(&agent_id))
                     .is_some_and(|held| held.update_figure((*figure).clone()));
                 if held {
-                    self.refresh_figure_dialog(&figure);
+                    self.refresh_figure_dialog(Home::Agent(agent_id), &figure);
                     cx.notify();
                 }
             }
@@ -597,13 +644,14 @@ impl AppState {
     }
 
     /// A figure changed while the dialog shows it: the dialog takes the new record, and stays on
-    /// the revision the reader looks at.
-    pub(super) fn refresh_figure_dialog(&mut self, record: &FigureRecord) {
+    /// the revision the reader looks at. A fork of an agent has figures with the same ids, so the
+    /// figure is the dialog's only where `home` is too.
+    pub(super) fn refresh_figure_dialog(&mut self, home: Home, record: &FigureRecord) {
         if let Some(dialog) = &mut self.figures.dialog
+            && dialog.home == home
             && dialog.record.id == record.id
-            && dialog.revision < record.revisions.len()
         {
-            dialog.record = record.clone();
+            dialog.refresh(record);
         }
     }
 
@@ -613,8 +661,10 @@ impl AppState {
             return;
         }
         let id = figure.id.clone();
-        self.refresh_figure_dialog(&figure);
-        self.figures.shown.insert(id.clone(), (project, figure));
+        self.refresh_figure_dialog(Home::Project(project), &figure);
+        self.figures
+            .shown
+            .insert(id.clone(), (project, figure.into()));
         self.figures.waiting.retain(|(_, held)| *held != id);
         self.figures.waiting.push((project, id));
         self.settle_figures(cx);
@@ -698,7 +748,58 @@ fn ink(drawn: &Drawn) -> Result<Ink, String> {
         Format::Svg => {
             clean_svg(&drawn.source, &css(theme::text())).map(|(svg, _, _)| Ink::Svg(svg))
         }
+        Format::Excalidraw | Format::Drawio => {
+            let faint = css(theme::text_faint());
+            drawing(drawn.format, &drawn.source)
+                .map(|it| Ink::Svg(kubiq_draw::svg::drawing_svg(&it, &faint)))
+        }
+        Format::Blocks => Err("blocks have no picture outside the window".into()),
+        Format::Html => Ok(Ink::Html(drawn.source.clone(), DiagramColours::current())),
         other => Err(format!("This build cannot draw {}", other.id())),
+    }
+}
+
+/// What the window draws of a source in a format that it reads itself.
+fn read(format: Format, source: &str, ink: &str) -> Result<Picture, String> {
+    match format {
+        Format::Svg => {
+            let (svg, width, height) = clean_svg(source, ink)?;
+            Ok(Picture::Image(DiagramPicture {
+                width,
+                height,
+                image: Arc::new(gpui::Image::from_bytes(
+                    gpui::ImageFormat::Svg,
+                    svg.into_bytes(),
+                )),
+            }))
+        }
+        Format::Blocks => surface(source).map(|it| Picture::Blocks(Arc::new(it))),
+        _ => drawing(format, source).map(|it| Picture::Drawing(Arc::new(it))),
+    }
+}
+
+/// The drawing of an Excalidraw or a draw.io source, within the limits of a figure.
+fn drawing(format: Format, source: &str) -> Result<kubiq_draw::Drawing, String> {
+    source_fits(source)?;
+    match format {
+        Format::Excalidraw => bounded::excalidraw(source),
+        _ => bounded::drawio(source),
+    }
+    .map(|read| read.drawing)
+}
+
+/// The surface of a `blocks` source. The check refuses everything that acts or loads.
+fn surface(source: &str) -> Result<a2ui::Parsed, String> {
+    source_fits(source)?;
+    let blocks = kubiq_figure::blocks::check_text(source)?;
+    a2ui::parse(&blocks.envelope.to_string())
+}
+
+/// The host has the same limit, but a figure can come from another host.
+fn source_fits(source: &str) -> Result<(), String> {
+    match source.len() > SOURCE_MAX {
+        true => Err(format!("the source is larger than {SOURCE_MAX} bytes")),
+        false => Ok(()),
     }
 }
 

@@ -917,8 +917,12 @@ fn picture_shapes(
                     let (shape, height) = figure::shape(app, held, width);
                     (hashed(shape), height)
                 }
-                ConvBlock::Agent { body, .. } if body.contains("mermaid") => {
-                    let (states, height) = fence::shape(app, &conversation.fences(ix, body), width);
+                ConvBlock::Agent { body, .. } => {
+                    let fences = conversation.fences(ix, body);
+                    if fences.is_empty() {
+                        return None;
+                    }
+                    let (states, height) = fence::shape(app, &fences, width);
                     let (prose, estimate) = block_shape(block);
                     (hashed((prose, states)), estimate + height)
                 }

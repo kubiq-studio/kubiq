@@ -1180,16 +1180,7 @@ fn the_other_formats_travel_as_source_or_say_no() {
     assert!(refused(Format::Svg, json!("  ")).contains("it is empty"));
     assert!(refused(Format::Svg, json!({"a": 1})).contains("write the svg text"));
     assert!(refused(Format::Mermaid, json!("x".repeat(SOURCE_MAX + 1))).contains("the limit is"));
-    for format in [
-        Format::Html,
-        Format::Blocks,
-        Format::Drawio,
-        Format::Excalidraw,
-    ] {
-        let wanted = format!("this build does not draw {}", format.id());
-        assert_eq!(refused(format, json!("x")), wanted);
-        assert_eq!(help(format), wanted);
-    }
+    assert!(refused(Format::Html, json!("<script/>")).contains("script"));
 }
 
 #[test]
@@ -1207,11 +1198,197 @@ fn an_archify_document_draws() {
 /// The example in each help text is a source that draws.
 #[test]
 fn the_help_examples_draw() {
-    for format in [Format::Graph, Format::Chart, Format::Mermaid, Format::Svg] {
+    for format in [
+        Format::Graph,
+        Format::Chart,
+        Format::Archify,
+        Format::Mermaid,
+        Format::Blocks,
+        Format::Svg,
+        Format::Excalidraw,
+        Format::Drawio,
+        Format::Html,
+    ] {
         let text = help(format);
         let block = text.split("```").nth(1).expect("an example");
         let source = block.split_once('\n').unwrap().1;
         let drawn = draw(format, &source.into(), &Options::default()).expect("the example");
-        assert_eq!(drawn.findings, Vec::<String>::new());
+        assert_eq!(drawn.findings, Vec::<String>::new(), "{}", format.id());
+        // Archify has a wide canvas, and says so.
+        if format != Format::Archify {
+            assert_eq!(drawn.notes, Vec::<String>::new(), "{}", format.id());
+        }
     }
+}
+
+/// A document with evidence draws without its repository, and its nodes open their files.
+#[test]
+fn the_sources_of_an_archify_node_become_its_path() {
+    let mut doc = kubiq_archify::guide::starter("architecture", "T", "t").unwrap();
+    doc["meta"]["repository"] = json!({
+        "provider": "github", "url": "https://github.com/a/b", "revision": "a".repeat(40)});
+    doc["components"][1]["sources"] =
+        json!([{"path": "src/api.rs", "line": 4}, {"path": "src/b.rs"}]);
+    let drawn = draw(Format::Archify, &doc, &Options::default()).unwrap();
+    assert_eq!(drawn.nodes["api"].path.as_deref(), Some("src/api.rs"));
+    assert_eq!(drawn.nodes["db"].path, None);
+    assert!(drawn.source.contains("src/b.rs"), "the source stays whole");
+    doc["components"][1]["sources"] = json!([{"file": "src/api.rs"}]);
+    assert!(refused(Format::Archify, doc).contains("sources"));
+}
+
+fn surface(components: Value, model: Value) -> Value {
+    json!({"components": components, "dataModel": model})
+}
+
+#[test]
+fn blocks_take_the_short_form_and_the_envelope() {
+    let short = surface(
+        json!([
+            {"id": "root", "component": "List", "children": {"path": "/rows", "componentId": "t"}},
+            {"id": "t", "component": "Text", "text": {"path": "name"}},
+            {"id": "alone", "component": "Divider"},
+        ]),
+        json!({"rows": [{"name": "a"}, {"name": 2}]}),
+    );
+    let drawn = draw(Format::Blocks, &short, &Options::default()).unwrap();
+    assert_eq!(drawn.counts, "3 components");
+    assert!(
+        drawn.notes[0].contains("components[2] \"alone\""),
+        "{:?}",
+        drawn.notes
+    );
+    let mut body = short.clone();
+    body["surfaceId"] = "s".into();
+    let long = json!({"version": "v0.9", "createSurface": body}).to_string();
+    let long = crate::blocks::check_text(&long).unwrap();
+    assert_eq!(long, crate::blocks::check_text(&short.to_string()).unwrap());
+}
+
+#[test]
+fn a_block_that_acts_or_loads_is_refused_with_its_place() {
+    let root = json!({"id": "root", "component": "Column", "children": ["a"]});
+    let part = |rest: Value| {
+        let mut part = json!({"id": "a"});
+        part.as_object_mut()
+            .unwrap()
+            .extend(rest.as_object().unwrap().clone());
+        refused(
+            Format::Blocks,
+            surface(json!([root, part]), json!({"n": [1]})),
+        )
+    };
+    for (rest, wanted) in [
+        (
+            json!({"component": "Button", "child": "t", "action": {}}),
+            "Button is not for a figure",
+        ),
+        (json!({"component": "TextField"}), "nothing in it acts"),
+        (
+            json!({"component": "Image", "url": "http://x/a.png"}),
+            "loads nothing",
+        ),
+        (json!({"component": "Table"}), "There is no such component"),
+        (json!({"component": "Text"}), ".text: write a text"),
+        (
+            json!({"component": "Text", "text": "a", "color": "red"}),
+            ".color: no such field",
+        ),
+        (
+            json!({"component": "Text", "text": {"path": "/no"}}),
+            "nothing at /no",
+        ),
+        (
+            json!({"component": "Text", "text": {"path": "/n"}}),
+            "write a text, a number",
+        ),
+        (
+            json!({"component": "Text", "text": {"call": "formatString", "args": {}}}),
+            "calls no function",
+        ),
+        (
+            json!({"component": "Text", "text": "![a](http://x/a.png)"}),
+            "loads no picture",
+        ),
+        (
+            json!({"component": "Icon", "name": "rocket"}),
+            "there is no icon \"rocket\"",
+        ),
+        (
+            json!({"component": "Card", "child": "gone"}),
+            "no component has the id \"gone\"",
+        ),
+        (
+            json!({"component": "Row", "children": ["root"]}),
+            "it contains itself",
+        ),
+        (
+            json!({"component": "Row", "children": []}),
+            ".children: write a list",
+        ),
+        (
+            json!({"component": "Row", "children": ["b"], "align": "left"}),
+            ".align: \"left\"",
+        ),
+        (
+            json!({"component": "Divider", "weight": -1}),
+            ".weight: write a number",
+        ),
+    ] {
+        let error = part(rest);
+        assert!(error.contains(wanted), "{error}\n  not {wanted}");
+        assert!(error.contains("components["), "{error}");
+    }
+    let twice = json!([root, {"id": "root", "component": "Divider"}]);
+    assert!(refused(Format::Blocks, surface(twice, json!({}))).contains("also the id of"));
+    let headless = json!([{"id": "a", "component": "Divider"}]);
+    assert!(refused(Format::Blocks, surface(headless, json!({}))).contains("\"root\""));
+}
+
+/// A small source that asks for a very large figure ends in an error, and soon.
+#[test]
+fn hostile_blocks_and_drawings_are_refused_soon() {
+    let start = Instant::now();
+    // Each component holds the next one ten times: 10 to the power of 20.
+    let doubled: Vec<Value> = (0..20)
+        .map(|n| {
+            let id = if n == 0 {
+                "root".to_string()
+            } else {
+                format!("c{n}")
+            };
+            let next = format!("c{}", n + 1);
+            json!({"id": id, "component": "Row", "children": vec![next; 10]})
+        })
+        .chain([json!({"id": "c20", "component": "Divider"})])
+        .collect();
+    let error = refused(Format::Blocks, surface(json!(doubled), json!({})));
+    assert!(error.contains("more than 500 components"), "{error}");
+    let deep: Vec<Value> = (0..40)
+        .map(|n| {
+            let id = if n == 0 {
+                "root".to_string()
+            } else {
+                format!("c{n}")
+            };
+            json!({"id": id, "component": "Card", "child": format!("c{}", n + 1)})
+        })
+        .collect();
+    let error = refused(Format::Blocks, surface(json!(deep), json!({})));
+    assert!(error.contains("too deep"), "{error}");
+    let many = json!([
+        {"id": "root", "component": "Column", "children": vec!["t"; 400]},
+        {"id": "t", "component": "Text", "text": {"path": "/t"}},
+    ]);
+    let error = refused(Format::Blocks, surface(many, json!({"t": "x".repeat(400)})));
+    assert!(error.contains("characters of text"), "{error}");
+
+    let nested = "<a>".repeat(20_000);
+    assert!(refused(Format::Drawio, nested.into()).starts_with("source: "));
+    assert!(refused(Format::Drawio, json!({"a": 1})).contains("write the drawio text"));
+    let far = json!({"elements": [
+        {"type": "text", "x": 1e300, "y": 0, "text": "a"},
+        {"type": "text", "x": 0, "y": 0, "text": "a"}]});
+    assert!(refused(Format::Excalidraw, far).contains("the limit is 10000"));
+    assert!(start.elapsed() < Duration::from_secs(20));
 }

@@ -695,7 +695,8 @@ impl AppState {
         if let Some(entry) = cache.get(&key) {
             return entry.clone();
         }
-        cache.insert(key, DiagramEntry::Pending);
+        // No weight: only the panel can draw it again, so the cache must not drop it.
+        cache.insert(key, DiagramEntry::Pending, 0);
         self.exported_asks
             .borrow_mut()
             .push((source.to_string(), palette));
@@ -739,9 +740,8 @@ impl AppState {
             // Markup with no `viewBox` is half an export; the next one replaces it.
             return false;
         };
-        self.diagrams
-            .borrow_mut()
-            .insert(key, DiagramEntry::Ready(crate::app::diagram_picture(image)));
+        let entry = DiagramEntry::Ready(crate::app::diagram_picture(image));
+        self.diagrams.borrow_mut().insert(key, entry, 0);
         true
     }
 
@@ -757,7 +757,7 @@ impl AppState {
             // Not exported yet, which is what the viewer says. The panel fills it in when opened.
             Err(reason) => DiagramEntry::Failed(reason),
         };
-        self.diagrams.borrow_mut().insert(answer.key, entry);
+        self.diagrams.borrow_mut().insert(answer.key, entry, 0);
         cx.notify();
     }
 

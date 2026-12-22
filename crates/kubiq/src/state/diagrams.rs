@@ -29,6 +29,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
@@ -37,6 +38,8 @@ mod check;
 mod colours;
 mod style;
 mod text;
+#[cfg(feature = "html-figures")]
+pub(super) use text::system as fonts;
 
 pub use check::findings;
 pub use colours::DiagramColours;
@@ -226,15 +229,110 @@ pub fn view_box(svg: &str) -> Option<(f32, f32)> {
 
 /// What one source, in one set of colours, is known by — in memory and on disk alike.
 ///
-/// Hex, and a usable file name. **The token values are in the hash** because the renderer bakes its
+/// The name of the colour set ([`colour_set`]), a dash and a hash. Hex, and a usable file name.
+/// **The set stands apart so that a cache can drop the pictures of a set that has passed.** **The token values are in the hash** because the renderer bakes its
 /// colours into the markup, so the same diagram in two themes is two entries rather than one drawn
 /// twice. The renderer is in it too, rather than in the path, so that upgrading merman
 /// orphans the old entries instead of overwriting them — and orphans in a disposable directory cost
 /// only space.
 pub fn key(source: &str, colours: &DiagramColours) -> String {
     let renderer = format!("{RENDERER}, {}", colours.key_bytes());
-    key_for(&renderer, source, colours.palette)
+    let hash = key_for(&renderer, source, colours.palette);
+    format!("{}-{hash}", colour_set(colours))
 }
+
+/// The length of a [`colour_set`].
+const SET_LENGTH: usize = 16;
+
+/// The name of one set of colours, at the start of the key of each picture drawn in it.
+pub fn colour_set(colours: &DiagramColours) -> String {
+    let hash = Sha256::digest(colours.key_bytes().as_bytes());
+    let bytes = hash.iter().take(SET_LENGTH / 2);
+    bytes.map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The colour set in a key. `None` for the export of a web panel, which nothing here can draw
+/// again, so no cache may drop it.
+pub fn set_of(key: &str) -> Option<&str> {
+    let (set, _) = key.split_once('-')?;
+    (set.len() == SET_LENGTH).then_some(set)
+}
+
+/// What a colour edit does to the diagrams on screen.
+///
+/// A colour drag gives a new set of colours for each value on its way. So a new set has to stand
+/// still for [`COLOURS_REST`] before anything is drawn in it, and until then a diagram shows in the
+/// set before it.
+#[derive(Default)]
+pub struct Colours {
+    /// The set the window draws in.
+    pub drawn: Option<DiagramColours>,
+    /// The set before that one. Its pictures stay, for the time until the new ones are there.
+    pub before: Option<DiagramColours>,
+    /// The set that has to stand still first, with the task that waits for it.
+    pub next: Option<(DiagramColours, gpui::Task<()>)>,
+    /// What was asked for in that set.
+    pub waiting: Vec<(String, DiagramColours)>,
+    /// The pictures the window forgot. The next frame gives back their textures.
+    pub gone: Vec<Arc<gpui::Image>>,
+}
+
+impl Colours {
+    /// Whether the window keeps a picture in memory: it is of a set in use, or an export.
+    pub fn keeps(&self, key: &str) -> bool {
+        let Some(set) = set_of(key) else {
+            return true;
+        };
+        let used = [&self.drawn, &self.before];
+        used.into_iter()
+            .flatten()
+            .any(|colours| colour_set(colours) == set)
+    }
+}
+
+/// How long a set of colours has to stand still.
+pub const COLOURS_REST: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// How many colour sets one source keeps its key for: the set on screen, the one before it, and one
+/// that has to stand still first.
+const KEYS_MAX: usize = 4;
+
+/// A source with its keys kept beside it, for a caller that asks in each frame. A [`key`] is a hash
+/// of the whole source.
+#[derive(Debug, Default)]
+pub struct Keyed {
+    pub source: String,
+    /// The size of the picture that a frame saw last. A row stays about as tall as its picture when
+    /// the picture has left the memory.
+    pub size: std::cell::Cell<Option<(f32, f32)>>,
+    keys: std::cell::RefCell<Vec<(DiagramColours, std::rc::Rc<str>)>>,
+}
+
+impl Keyed {
+    pub fn new(source: impl Into<String>) -> Self {
+        Self {
+            source: source.into(),
+            ..Self::default()
+        }
+    }
+
+    /// [`key`], made one time for each set of colours.
+    pub fn key(&self, colours: &DiagramColours) -> std::rc::Rc<str> {
+        let mut keys = self.keys.borrow_mut();
+        if let Some((_, key)) = keys.iter().find(|(of, _)| of == colours) {
+            return key.clone();
+        }
+        if keys.len() >= KEYS_MAX {
+            keys.clear();
+        }
+        let made: std::rc::Rc<str> = key(&self.source, colours).into();
+        keys.push((*colours, made.clone()));
+        made
+    }
+}
+
+/// The most drawn diagrams that one project's directory holds.
+pub const DISK_MAX: usize = 400;
 
 /// The same key, for a picture something other than merman drew — a web panel's export, which is
 /// filed beside the renders because it is the same kind of thing and lives in the same directory.
@@ -305,6 +403,34 @@ impl Disk {
         }
     }
 
+    /// Delete drawn pictures until `most` are left: those of another set than `set` first, and the
+    /// oldest of them first. An export of a web panel is never counted or deleted.
+    pub fn prune(&self, set: &str, most: usize) {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        let mut drawn: Vec<_> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let of = set_of(name.strip_suffix(".svg")?)?;
+                Some((
+                    of == set,
+                    entry.metadata().ok()?.modified().ok()?,
+                    entry.path(),
+                ))
+            })
+            .collect();
+        let extra = drawn.len().saturating_sub(most);
+        if extra == 0 {
+            return;
+        }
+        drawn.sort();
+        for (_, _, path) in drawn.into_iter().take(extra) {
+            let _ = fs::remove_file(path);
+        }
+    }
+
     fn write_atomic(&self, key: &str, bytes: &[u8]) -> io::Result<()> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -340,6 +466,11 @@ impl Disk {
 /// because the frame thread computes the key and must not wait for the system fonts.
 pub fn resolve(source: &str, colours: &DiagramColours, dir: Option<PathBuf>) -> DiagramAnswer {
     let key = key(source, colours);
+    // A page draws in milliseconds, so it has no disk tier.
+    if let Some(page) = super::html_engine::unqueued(source) {
+        let result = super::html_engine::render(page, colours);
+        return DiagramAnswer { key, result };
+    }
     let disk = dir.map(Disk::new);
 
     let kept = disk.as_ref().and_then(|disk| disk.read(&key));
@@ -355,6 +486,7 @@ pub fn resolve(source: &str, colours: &DiagramColours, dir: Option<PathBuf>) -> 
     // Only a picture is written down. A failure is re-tried next time it is asked for.
     if let (Some(disk), Ok(image)) = (disk.as_ref(), result.as_ref()) {
         disk.write(&key, image);
+        disk.prune(&colour_set(colours), DISK_MAX);
     }
     DiagramAnswer { key, result }
 }

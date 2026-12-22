@@ -8,6 +8,8 @@
 //! The model itself is [`kubiq_figure::model`], a pure leaf. No layout engine is reached from here.
 
 pub use kubiq_figure::model::*;
+/// The check of an `html` figure and the time limit, which both halves need.
+pub use kubiq_figure::{html, limit};
 
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
@@ -21,9 +23,20 @@ pub const FIGURE_RENDER_TIMEOUT_SECS: u64 = 15;
 pub const PREVIEW_MAX_DIMENSION: u32 = 1200;
 
 /// One figure, `fig_` and a ULID. A revision keeps the id of the figure it revises.
+///
+/// Reading one from the wire or from a file takes the same strict form as [`FigureId::parse`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "String")]
 pub struct FigureId(String);
+
+impl TryFrom<String> for FigureId {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        // The error does not repeat the text, which came from outside.
+        Self::parse(&text).ok_or("this is not a figure id")
+    }
+}
 
 impl FigureId {
     pub const PREFIX: &'static str = "fig_";
@@ -86,6 +99,10 @@ pub struct FigureRecord {
     /// Oldest first. Empty while the first one is being drawn.
     #[serde(default)]
     pub revisions: Vec<Drawn>,
+    /// How many older revisions the host dropped. An index in `revisions` moves when the host drops
+    /// one, so name a revision by its number ([`FigureRecord::number`]), which never changes.
+    #[serde(default)]
+    pub dropped: u64,
     /// The brief, where a background agent draws the figure.
     #[serde(default)]
     pub brief: Option<String>,
@@ -98,6 +115,20 @@ impl FigureRecord {
     /// The revision a card shows.
     pub fn latest(&self) -> Option<&Drawn> {
         self.revisions.last()
+    }
+
+    /// The number of the revision at `index`, from 1. It stays the same for the life of the figure.
+    pub fn number(&self, index: usize) -> u64 {
+        self.dropped.saturating_add(index as u64 + 1)
+    }
+
+    /// Where the revision `number` is in `revisions`. `None` when the host dropped it, or when it
+    /// is not there yet.
+    pub fn index_of(&self, number: u64) -> Option<usize> {
+        let index = number.checked_sub(self.dropped.saturating_add(1))?;
+        usize::try_from(index)
+            .ok()
+            .filter(|index| *index < self.revisions.len())
     }
 }
 
@@ -149,5 +180,41 @@ mod tests {
     fn an_id_never_carries_a_path() {
         assert_eq!(FigureId::parse("fig_../../../../etc/passwd000"), None);
         assert_eq!(FigureId::parse("01JBTESTAGENTIDULID0000000"), None);
+    }
+
+    #[test]
+    fn an_id_that_arrives_is_read_as_strictly() {
+        let id = FigureId::generate();
+        let json = serde_json::to_string(&id).unwrap();
+        assert_eq!(json, format!("\"{id}\""));
+        assert_eq!(serde_json::from_str::<FigureId>(&json).unwrap(), id);
+        let packed = rmp_serde::to_vec_named(&id).unwrap();
+        assert_eq!(rmp_serde::from_slice::<FigureId>(&packed).unwrap(), id);
+        for bad in ["fig_../../../../etc/passwd000", "", "fig_"] {
+            let error = serde_json::from_value::<FigureId>(bad.into()).unwrap_err();
+            assert!(!error.to_string().contains("passwd"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_revision_keeps_its_number_when_an_older_one_goes() {
+        let drawn = |source: &str| Drawn::source_only(Format::Svg, source.to_string());
+        // A record from before the field has dropped nothing.
+        let mut record: FigureRecord = serde_json::from_value(serde_json::json!({
+            "id": FigureId::generate(), "title": "T",
+        }))
+        .unwrap();
+        assert_eq!(record.dropped, 0);
+        record.revisions = vec![drawn("a"), drawn("b"), drawn("c")];
+        let number = record.number(1);
+        assert_eq!(number, 2);
+
+        record.revisions.remove(0);
+        record.dropped += 1;
+        let at = record.index_of(number).unwrap();
+        assert_eq!(record.revisions[at].source, "b");
+        assert_eq!(record.index_of(1), None, "the host dropped it");
+        assert_eq!(record.index_of(4), None, "it is not there yet");
+        assert_eq!(record.index_of(0), None);
     }
 }

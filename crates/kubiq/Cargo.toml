@@ -7,6 +7,10 @@ description = "Kubiq: GPUI-based agent agentic workspace"
 publish = false
 
 [features]
+default = ["html-figures"]
+# The engine that draws an agent's `html` figure (`state/html_engine/takumi.rs`). A build without it
+# has the seam and no engine, and the host then offers no such format.
+html-figures = ["dep:takumi", "dep:ttf-parser", "dep:memmap2"]
 # Not a default here: `kubiq-app` turns it on, so switching it off there is enough to switch it off
 # everywhere. See the dependency's own note below for what it costs and what a build without it does.
 quickjs = ["dep:rquickjs"]
@@ -42,6 +46,8 @@ kubiq-runbook = { path = "../kubiq-runbook" }
 # The drawing engine — one diagram model, and the Excalidraw and draw.io converters onto it —
 # behind the scene painter in `ui/viewer/scene.rs`. A leaf with no GPUI and no Kubiq crate in it.
 kubiq-draw = { path = "../kubiq-draw" }
+# The checks of a figure's source. Without `draw`, so no layout engine comes with it.
+kubiq-figure = { path = "../kubiq-figure" }
 
 # The diagram engine behind the Archify viewer (`ui/archify/`, `state/archify/`); `png` is the export
 # rasteriser, switched on here only. A leaf: no GPUI, no process, no file.
@@ -163,6 +169,16 @@ usvg = { version = "0.46", default-features = false, features = [
     "system-fonts",
     "memmap-fonts",
 ] }
+# HTML and CSS to SVG, for an agent's `html` figure (`html-figures`). Without its default features it
+# has no rasteriser, no image writer and no network code. The version is exact, because an upgrade
+# can change what a page needs in memory: `crates/kubiq-figure/src/html.rs` has the limits.
+takumi = { version = "=2.23.2", default-features = false, features = [
+    "from-html",
+    "svg-backend",
+], optional = true }
+# The font files for that engine. Both are in the graph already, through `usvg`.
+ttf-parser = { version = "0.25", optional = true }
+memmap2 = { version = "0.9", optional = true }
 # The content address a cached diagram is filed under. A stable hash, because the name has to mean
 # the same thing after a restart and after a toolchain upgrade.
 sha2 = "0.11"

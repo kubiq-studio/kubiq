@@ -114,7 +114,8 @@ them.
 **Two routes draw vector art, and which one a payload takes is a security question.** `Svg` carries
 markup, so `state/a2ui/svg.rs` runs an allow-list scanner over it before anything is drawn —
 refusing script, foreign objects, references out of the document, any event attribute, external
-`url()`, data URIs, doctypes and entities, a marker reference that is not `none` or a local `url(#name)`, anything over the size or element ceiling, and anything
+`url()`, data URIs, doctypes and entities, a marker reference that is not `none` or a local `url(#name)`, anything over the size or element ceiling, anything that
+multiplies or costs too much to draw (`state/a2ui/svg/cost.rs`: markers, patterns, dashes, opacity layers, depth), and anything
 with no usable `viewBox` — and what survives is handed to GPUI as an image sized from that
 `viewBox`, with `currentColor` taking the text token. A refusal is **drawn**, never blank, and the
 Kubiq-catalog example carries one on purpose so a reader sees what a refusal looks like. The basic

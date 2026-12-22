@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-16
+updated: 2026-12-22
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -6997,6 +6997,71 @@ the machine's ids.
 cannot use a token: it needs a key, a SAS or a PAT. The database family's ambient choice
 (`params["auth"] = "azure_cli"`) stays in `db.toml` and relies on the allowlist alone. Confirming
 a custom endpoint on this machine is `G605`.
+
+### D292 — A figure states meaning, and one MCP server draws it for every agent
+
+`kubiq-figure` is in `ALWAYS_MCPS`. Its one tool, `draw_figure`, takes a source and a format. The agent
+gives no colour, no font and no position for the native formats. Kubiq computes the layout, uses the
+theme's tokens and answers with what is wrong. The figure is a `ConvUpdate::Figure` block, an upsert by
+id, and it goes where the id in the tool result says. The figures of a conversation stay with it, and a
+fork copies them. One switch in the settings turns the server off.
+
+**Why:** a text answer cannot show a structure, and an agent that places boxes by hand places them
+wrongly. A picture that keeps its source can follow the theme, be corrected, and be copied as text.
+
+**Cost:** the tool description is in the context of every agent. A figure that the checks fault waits
+for one correction, so it can appear late. It then appears as it is, because a check can be wrong.
+
+### D293 — The illustrator can only draw
+
+A `brief` starts a background agent on the account of the agent that asked. It has no built-in tool, and
+its one MCP server is `kubiq-figure`, without `brief`. The host reads the `files` of the brief and puts
+them in the prompt. A harness that cannot start with this limit is refused (`Harness::mcp_only`).
+
+**Why:** the brief holds text from files and from another model. An agent that reads such text with no
+person watching must have nothing to misuse.
+
+**Cost:** only native Claude Code can illustrate (`G606`). The illustrator cannot look for a fact
+that the brief left out.
+
+### D294 — A layout engine or an HTML engine with weight or duties is a feature behind a registry
+
+`dagre` (`dugong`) lays out graphs in every build. ELK (`elkrs`) is the Cargo feature `elk`, off by
+default, and gives the `tree` and `radial` layouts. `takumi` draws `html` behind the feature
+`html-figures`, on by default. Each registers through a list that an edition can add to, and the tool
+offers only what is registered.
+
+**Why:** the code that `elkrs` ports is under EPL-2.0, although the crate declares Apache-2.0, and an
+edition must choose those duties knowingly. A webview could draw HTML, but only macOS can take its
+picture (`G483`).
+
+**Cost:** a default build has no `tree` or `radial` layout, and nothing takes over a graph on which
+`dugong` fails (`G610`).
+
+### D295 — A canvas stage needs Trusted Types, and the canvas waits for macOS and Windows
+
+This extends `D105`. A stage runs code that an agent wrote, so it must reach neither the bridge nor the
+network. A sandboxed frame and a content policy stop requests and navigation, but not WebRTC. A stage
+therefore also has a prelude that removes WebRTC, and a Trusted Types policy that refuses markup that
+can hold a new frame. An engine without Trusted Types starts no stage. `_tools/canvas-walls.mjs` proves
+it, and its control run must leak.
+
+**Why:** without that policy, a `srcdoc` or a `javascript:` frame gives the stage a new
+`RTCPeerConnection`. The first version of the policy fell to a stage that replaced
+`RegExp.prototype.test`. The walls hold in Chromium 159, and in WebKitGTK 2.52 for the frames.
+
+**Cost:** the canvas is not built. The proposal stops it until the walls hold on macOS and Windows
+(`G611`). A macOS without Trusted Types will have no canvas. A library that writes frames as text
+cannot run in a stage.
+
+### D296 — Kubiq does not host MCP Apps
+
+Claude Code 2.1.354 offers `io.modelcontextprotocol/ui` only when the undocumented
+`CLAUDE_CODE_MCP_APPS_HOST` is set. Kubiq does not set it.
+
+**Why:** a private switch can change in any release, and no other harness is known to ship the feature.
+
+**Cost:** a view from a third-party MCP server does not show in a Kubiq chat (`G612`).
 
 ## Related docs
 

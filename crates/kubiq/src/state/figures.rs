@@ -5,17 +5,25 @@
 //! terminal pane showed, and which figure the dialog holds. Nothing here draws, and nothing here
 //! names a colour.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::ops::Deref;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use kubiq_archify::motion::{GroupAlpha, Overlay};
 use kubiq_archify::scene::{GroupId, GroupKind, Scene};
+use kubiq_draw::Drawing;
 use kubiq_proto::figure::{CARD_MAX_HEIGHT, Drawn, FigureId, FigureRecord, Format, Step};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::work::AgentId;
+use sha2::{Digest, Sha256};
 
 use crate::app::DiagramPicture;
+use crate::state::a2ui::Parsed;
+use crate::state::diagrams::Keyed;
+use crate::state::html_engine;
+use crate::state::pictures::{Pictures, raster_bytes};
 
 /// How long the playback rests on one step.
 pub const STEP_REST: std::time::Duration = std::time::Duration::from_millis(1800);
@@ -28,6 +36,84 @@ const DIM_FRAME: f64 = 0.55;
 /// The height of a card's picture area when nothing says how large the picture is.
 const UNKNOWN_HEIGHT: f32 = 160.0;
 
+/// The record of a figure, shared. A record holds each revision with its source and its scene, so a
+/// card, a click handler and the dialog hold a pointer to it and never a copy.
+///
+/// What a revision is found under in a cache is a hash of its source. It is kept here, so a frame
+/// does not make it again. A changed record is a new `Shared`.
+#[derive(Clone, Debug)]
+pub struct Shared(Rc<Kept>);
+
+#[derive(Debug)]
+struct Kept {
+    record: FigureRecord,
+    keys: Vec<Keys>,
+}
+
+#[derive(Debug, Default)]
+struct Keys {
+    picture: OnceCell<Rc<str>>,
+    diagram: OnceCell<Keyed>,
+}
+
+impl From<FigureRecord> for Shared {
+    fn from(record: FigureRecord) -> Self {
+        let keys = record.revisions.iter().map(|_| Keys::default()).collect();
+        Self(Rc::new(Kept { record, keys }))
+    }
+}
+
+impl Deref for Shared {
+    type Target = FigureRecord;
+
+    fn deref(&self) -> &FigureRecord {
+        &self.0.record
+    }
+}
+
+impl PartialEq for Shared {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) || self.0.record == other.0.record
+    }
+}
+
+impl Shared {
+    /// What the picture of the revision at `at` is kept under. It names the content: a fork of an
+    /// agent has the same figure ids, and its next revisions are its own.
+    pub fn picture_key(&self, at: usize) -> Rc<str> {
+        let make = || {
+            let drawn = &self.revisions[at];
+            let mut hash = Sha256::new();
+            hash.update(drawn.format.id());
+            if let Some(scene) = &drawn.scene {
+                hash.update(format!("{:?} {}", scene.view_box, scene.items.len()));
+            }
+            hash.update([0]);
+            hash.update(drawn.source.as_bytes());
+            let hash = hash.finalize();
+            let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+            hex.into()
+        };
+        self.0.keys[at].picture.get_or_init(make).clone()
+    }
+
+    /// The source of the revision at `at`, as the queue of the diagrams takes it.
+    pub fn diagram(&self, at: usize) -> &Keyed {
+        self.0.keys[at].diagram.get_or_init(|| {
+            let drawn = &self.revisions[at];
+            Keyed::new(match drawn.format {
+                Format::Html => html_engine::queued(&drawn.source),
+                _ => drawn.source.clone(),
+            })
+        })
+    }
+
+    /// What the camera of the revision at `at` is kept under in the dialog.
+    pub fn camera(&self, at: usize) -> String {
+        format!("figure-{}-{}", self.id, self.number(at))
+    }
+}
+
 /// One revision, as far as this window can draw it.
 #[derive(Clone)]
 pub enum Picture {
@@ -35,6 +121,11 @@ pub enum Picture {
     Scene(Arc<Scene>),
     /// An SVG that GPUI rasterises.
     Image(DiagramPicture),
+    /// An Excalidraw or a draw.io drawing, painted by `ui/viewer/scene.rs`.
+    Drawing(Arc<Drawing>),
+    /// An A2UI surface with display components only, laid out by `ui/a2ui.rs`. It takes the width
+    /// that it gets, so it has no size of its own.
+    Blocks(Arc<Parsed>),
     /// The renderer has not answered yet.
     Pending,
     /// The source does not draw, and why.
@@ -49,7 +140,26 @@ impl Picture {
         match self {
             Picture::Scene(scene) => Some((scene.view_box[0] as f32, scene.view_box[1] as f32)),
             Picture::Image(image) => Some((image.width, image.height)),
-            Picture::Pending | Picture::Refused(_) | Picture::Unsupported(_) => None,
+            Picture::Drawing(drawing) => Some((drawing.bounds.width(), drawing.bounds.height())),
+            Picture::Blocks(_)
+            | Picture::Pending
+            | Picture::Refused(_)
+            | Picture::Unsupported(_) => None,
+        }
+    }
+
+    /// Whether the window shows it, so the dialog can open on it.
+    pub fn is_drawn(&self) -> bool {
+        self.size().is_some() || matches!(self, Picture::Blocks(_))
+    }
+
+    /// About how much memory it takes, for a source of `source` bytes. Never zero.
+    pub fn bytes(&self, source: usize) -> usize {
+        // What was read from a source is a tree of small values, which take some times its text.
+        1 + match self {
+            Picture::Image(image) => source + raster_bytes(image.width, image.height),
+            Picture::Scene(scene) => source + 256 * scene.items.len(),
+            _ => source * 8,
         }
     }
 }
@@ -67,7 +177,8 @@ pub enum Home {
 #[derive(Clone)]
 pub struct Dialog {
     pub home: Home,
-    pub record: FigureRecord,
+    pub record: Shared,
+    /// The index in `record`, which is the dialog's own. A new record can move it.
     pub revision: usize,
     /// The step on screen. `None` is the whole picture.
     pub step: Option<usize>,
@@ -82,6 +193,38 @@ impl Dialog {
 
     pub fn steps(&self) -> &[Step] {
         self.drawn().map_or(&[], |drawn| drawn.steps.as_slice())
+    }
+
+    /// Take the new record of the same figure and stay on the revision on screen, by its number.
+    ///
+    /// The host keeps a limited list, so it can drop that revision. Then the dialog keeps it, with
+    /// the ones after it, from its own record. A record that does not follow on from the revision
+    /// on screen changes nothing.
+    pub fn refresh(&mut self, record: &FigureRecord) {
+        let number = self.record.number(self.revision);
+        if let Some(at) = record.index_of(number) {
+            self.record = record.clone().into();
+            self.revision = at;
+            return;
+        }
+        // The first number that the new record has.
+        let first = record.number(0);
+        let Some(after) = first.checked_sub(self.record.number(0)) else {
+            return;
+        };
+        let after = usize::try_from(after).unwrap_or(usize::MAX);
+        if record.revisions.is_empty()
+            || after <= self.revision
+            || after > self.record.revisions.len()
+        {
+            return;
+        }
+        let mut merged = record.clone();
+        merged.dropped = number - 1;
+        merged.revisions = self.record.revisions[self.revision..after].to_vec();
+        merged.revisions.extend_from_slice(&record.revisions);
+        self.record = merged.into();
+        self.revision = 0;
     }
 
     /// Go one step on. Past the last step the picture is whole again and the playback ends.
@@ -141,19 +284,26 @@ pub struct Menu {
     pub pictured: bool,
 }
 
-/// The source and the size a scene was read with, and the scene.
-type HeldScene = (String, [f64; 2], Arc<Scene>);
+/// A source that a frame needs and that nothing has read yet.
+pub struct Ask {
+    pub key: String,
+    pub format: Format,
+    pub source: String,
+    /// The colour of the text that an SVG is read with.
+    pub ink: String,
+}
 
 #[derive(Default)]
 pub struct Figures {
-    /// Each scene behind an `Arc`, by revision key, so a frame copies a pointer. The source and the
-    /// size say whether the key still names the same revision: the host drops the oldest one of a
-    /// long list, and the rest move down.
-    scenes: RefCell<HashMap<String, HeldScene>>,
-    /// Each agent SVG that was read, by its markup and the text colour it was read with.
-    pub svgs: RefCell<HashMap<(String, String), Picture>>,
+    /// Each scene and each source that was read, by [`Shared::picture_key`]. An SVG has the colour
+    /// of the text in its key too.
+    pub pictures: RefCell<Pictures<Picture>>,
+    /// What the frame turned out to need. A source is read on another thread.
+    pub asks: RefCell<Vec<Ask>>,
+    /// The cards whose blocks are taller than the card shows, by element id. A layout says so.
+    pub cut: RefCell<HashSet<String>>,
     /// The figures of terminal panes, each with the project its tab is in.
-    pub shown: HashMap<FigureId, (ProjectId, FigureRecord)>,
+    pub shown: HashMap<FigureId, (ProjectId, Shared)>,
     pub dialog: Option<Dialog>,
     pub menu: Option<Menu>,
     /// Counts the runs of the playback.
@@ -164,31 +314,6 @@ pub struct Figures {
     pub writes: Vec<(ProjectId, String)>,
     /// Figures of a terminal pane whose project is not on screen. Their tabs open when it is.
     pub waiting: Vec<(ProjectId, FigureId)>,
-}
-
-impl Figures {
-    /// The scene of a revision, shared. `None` where the host sent none.
-    pub fn scene(&self, key: &str, drawn: &Drawn) -> Option<Arc<Scene>> {
-        let scene = drawn.scene.as_ref()?;
-        let mut held = self.scenes.borrow_mut();
-        if let Some((source, size, kept)) = held.get(key)
-            && *size == scene.view_box
-            && *source == drawn.source
-        {
-            return Some(kept.clone());
-        }
-        let shared = Arc::new(scene.clone());
-        held.insert(
-            key.to_string(),
-            (drawn.source.clone(), scene.view_box, shared.clone()),
-        );
-        Some(shared)
-    }
-}
-
-/// What one revision of a figure is kept under: its picture, and its camera in the dialog.
-pub fn revision_key(id: &FigureId, revision: usize) -> String {
-    format!("figure-{id}-{revision}")
 }
 
 /// How a picture sits in a card: its scaled size, and how much of the height the card shows.
@@ -427,7 +552,9 @@ mod tests {
                 revisions: vec![drawn],
                 brief: None,
                 model: None,
-            },
+                dropped: 0,
+            }
+            .into(),
             revision: 0,
             step: None,
             playing: Some(1),
@@ -444,5 +571,74 @@ mod tests {
         dialog.back();
         dialog.back();
         assert_eq!(dialog.step, None);
+    }
+
+    /// The host drops the oldest revision of a long list, so an index moves. The dialog does not.
+    #[test]
+    fn the_dialog_stays_on_its_revision_when_the_host_drops_one() {
+        let drawn = |source: &str| Drawn::source_only(Format::Svg, source.into());
+        let mut host = FigureRecord {
+            id: FigureId::generate(),
+            title: "T".into(),
+            state: FigureState::Ready,
+            revisions: vec![drawn("1"), drawn("2"), drawn("3")],
+            brief: None,
+            model: None,
+            dropped: 0,
+        };
+        let mut dialog = Dialog {
+            home: Home::Agent(AgentId::generate()),
+            record: host.clone().into(),
+            revision: 1,
+            step: None,
+            playing: None,
+        };
+        let camera = dialog.record.camera(1);
+        let next = |host: &mut FigureRecord, source: &str| {
+            host.revisions.remove(0);
+            host.dropped += 1;
+            host.revisions.push(drawn(source));
+        };
+        let sources = |dialog: &Dialog| -> Vec<String> {
+            let revisions = dialog.record.revisions.iter();
+            revisions.map(|drawn| drawn.source.clone()).collect()
+        };
+        next(&mut host, "4");
+        dialog.refresh(&host);
+        assert_eq!(dialog.drawn().unwrap().source, "2");
+        // Now the host drops the revision on screen too, two times.
+        for (source, held) in [("5", "2345"), ("6", "23456")] {
+            next(&mut host, source);
+            dialog.refresh(&host);
+            assert_eq!(dialog.drawn().unwrap().source, "2");
+            assert_eq!(sources(&dialog).concat(), held);
+            assert_eq!(dialog.record.camera(dialog.revision), camera);
+        }
+        // A record that starts after a gap changes nothing.
+        host.dropped += 9;
+        dialog.refresh(&host);
+        assert_eq!(sources(&dialog).concat(), "23456");
+    }
+
+    #[test]
+    fn a_picture_is_kept_under_its_content() {
+        let record = |sources: [&str; 2]| -> Shared {
+            FigureRecord {
+                id: FigureId::generate(),
+                title: "T".into(),
+                state: FigureState::Ready,
+                revisions: sources
+                    .map(|source| Drawn::source_only(Format::Svg, source.into()))
+                    .to_vec(),
+                brief: None,
+                model: None,
+                dropped: 0,
+            }
+            .into()
+        };
+        let (one, fork) = (record(["a", "b"]), record(["a", "c"]));
+        assert_eq!(one.picture_key(0), fork.picture_key(0));
+        assert_ne!(one.picture_key(1), fork.picture_key(1));
+        assert!(Rc::ptr_eq(&one.picture_key(0), &one.clone().picture_key(0)));
     }
 }

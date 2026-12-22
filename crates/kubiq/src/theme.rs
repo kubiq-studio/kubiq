@@ -315,6 +315,9 @@ pub fn onboarding_glow() -> f32 {
 /// `MODAL_MAX_HEIGHT` clamps an ordinary modal. `LOGIN_MODAL_HEIGHT` leaves the terminal box
 /// itself at roughly 30 rows once the note above it and the header/footer chrome are subtracted.
 pub const LOGIN_MODAL_WIDTH: f32 = 960.0;
+/// The widest that the blocks of an agent's figure get, in the dialog and in the tab. The chat card
+/// has about this width.
+pub const FIGURE_BLOCKS_WIDTH: f32 = 760.0;
 pub const LOGIN_MODAL_HEIGHT: f32 = 720.0;
 
 pub fn login_modal_width() -> f32 {

@@ -7,8 +7,8 @@
 //! `crate::state::workbench::WorkbenchState::image_zoom` carries which picture.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, ImageSource, IntoElement, ParentElement, Styled, Window, div,
-    img, px,
+    AnyElement, ClickEvent, Context, ImageSource, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, img, px,
 };
 use gpui_component::IconName;
 
@@ -39,6 +39,8 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     let body = match &zoom.picture {
         ZoomPicture::Image { image, .. } => image_body(app, &key, &zoom, image.clone(), cx),
         ZoomPicture::Scene(scene) => scene_body(app, &key, scene, window, cx),
+        ZoomPicture::Drawing(drawing) => super::scene::drawing_live(app, &key, drawing.clone(), cx),
+        ZoomPicture::Blocks(blocks) => blocks_body(&key, blocks),
     };
     let controls = zoom.controls.as_ref();
     let footer = footer(app, controls, cx);
@@ -111,6 +113,26 @@ pub(crate) fn scene_body(
     };
     motion::drive(key, window, cx);
     crate::ui::archify::paint::preview(app, key, scene.clone(), overlay, cx)
+}
+
+/// Blocks at a width that a person can read, with a scroll of their own.
+pub(crate) fn blocks_body(key: &str, blocks: &crate::state::a2ui::Parsed) -> AnyElement {
+    div()
+        .id(crate::ui::eid("blocks", key))
+        .size_full()
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_y_scroll()
+        .bg(theme::app_bg())
+        .p_4()
+        .child(
+            div()
+                .w_full()
+                .max_w(px(theme::FIGURE_BLOCKS_WIDTH))
+                .mx_auto()
+                .child(crate::ui::a2ui::still(blocks)),
+        )
+        .into_any_element()
 }
 
 /// The caller's own controls, Close and Copy, plus the reminder of how to get back to fitted. The

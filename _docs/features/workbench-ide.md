@@ -7,7 +7,7 @@ summary: The rail's IDE mode — the project's file explorer and its right-click
 read_when: you are changing the explorer tree, the editor tabs, what a file panel draws, which viewer draws it, how a diagram is rendered or cached, capturing the window, editing a picture, or saving a file
 updated: 2026-12-22
 verified: 2026-12-17
-code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/node.rs, crates/kubiq/src/state/tree.rs, crates/kubiq/src/state/item.rs, crates/kubiq/src/ext/facet.rs, crates/kubiq/src/ui/item.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/diagrams/colours.rs, crates/kubiq/src/state/diagrams/text.rs, crates/kubiq/src/state/diagrams/style.rs, crates/kubiq/src/state/diagrams/check.rs, crates/kubiq/src/state/zoom.rs, crates/kubiq/src/ui/viewer/zoom_modal.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs]
+code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/node.rs, crates/kubiq/src/state/tree.rs, crates/kubiq/src/state/item.rs, crates/kubiq/src/ext/facet.rs, crates/kubiq/src/ui/item.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/pictures.rs, crates/kubiq/src/state/diagrams/colours.rs, crates/kubiq/src/state/diagrams/text.rs, crates/kubiq/src/state/diagrams/style.rs, crates/kubiq/src/state/diagrams/check.rs, crates/kubiq/src/state/zoom.rs, crates/kubiq/src/ui/viewer/zoom_modal.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly
 ---
@@ -653,11 +653,12 @@ markdown view publishes the column it laid out at last frame (`MdView::publish_f
 the block's toolbar raises `ui::viewer::zoom_modal::render` near-fullscreen with pan, zoom (the same
 `state::viewport::Viewport` camera a panel already draws on, under its own key so it does not fight
 the inline picture's) and a Copy image button (`app::copy_image`).
-The picture is an image or an Archify scene (`state::zoom::ZoomPicture`). The native painter draws a
-scene, so it is sharp at each scale. An SVG image is rasterised again 160 ms after the camera stops,
+The picture is an image, an Archify scene, a drawing or an agent's blocks (`state::zoom::ZoomPicture`).
+The window paints all but the image, so they are sharp at each scale. An SVG image is rasterised again 160 ms after the camera stops,
 at the scale on screen and up to 4096 device pixels on the long side
 (`AppState::settle_image_zoom`). The work is off the frame thread, and the old copy stays until the
-new one lands. A bitmap does not change. `ImageZoom::with_controls` puts a caller's own controls in
+new one lands. A bitmap does not change. After a theme change the modal takes the diagram's new picture
+and keeps the camera (`AppState::refresh_image_zoom`). `ImageZoom::with_controls` puts a caller's own controls in
 the footer.
 `WorkbenchState::image_zoom` carries which picture, one at a time on
 `state::overlay::Layer::ImageZoom`'s rung — above the plan surface, since a fence inside its own
@@ -700,7 +701,8 @@ text that does not fit its column, such as a URL wider than a Constrained column
 the image cache of GPUI and encodes them to PNG. It reads nothing from disk. Until the image loads,
 the buttons do nothing. An Excalidraw scene has no Copy image, because it is a live scene with no
 bitmap (`G484`). A Mermaid diagram is SVG. Copy image rasterises it to PNG at twice its size, off
-the UI thread (`app::copy_image`, through `kubiq_archify::svg::svg_to_png`). The Copy image button of
+the UI thread (`app::copy_image`, through `kubiq_archify::svg::svg_to_png`). A picture over 8192 pixels on a
+side or over 32 megapixels is made at a smaller scale. The Copy image button of
 the picture zoom uses the same path.
 
 **A code fence and a table in a Markdown view expand to a full-window dialog** (`ui/mdview/zoom.rs`).
@@ -1145,6 +1147,18 @@ entry there, swallowing every IO failure as a cache miss; and `resolve()` is the
 on the background executor. `AppState::diagram()` answers what the window holds and queues what it
 does not, `drain_diagram_asks()` hands the queue to `cx.background_spawn` once the frame is built —
 never from inside one — and `diagram_drawn()` takes each answer back by its key and notifies.
+
+A key starts with the name of its colour set (`colour_set()`), so a cache can drop the pictures of a set
+that has passed. A new set must stand still for `COLOURS_REST` (200 ms) before anything is drawn in it.
+Until then a diagram shows in the set before it, so a colour drag draws once. The window holds the current
+set and the one before it. `Disk::prune()` keeps `DISK_MAX` (400) files
+in a project, and deletes the other sets first. An export of a web panel has no set and is never deleted.
+A key is a hash of the whole source, so a caller that asks in each frame holds a `Keyed`, which keeps its keys.
+
+`state/pictures.rs` is the memory tier, `Pictures`. The diagrams have one, and the figures of a conversation have
+another. Each holds at most `COUNT_MAX` (256) pictures and `BYTES_MAX` (256 MB), counted as the pixels that GPUI
+holds. `trim()` ends each frame: it drops the pictures that no frame drew for the longest time, and never one
+that the last frame drew. `drain_diagram_asks()` then gives back the texture and the pixels.
 
 Four files sit under it. `diagrams/colours.rs` holds `DiagramColours` and the Mermaid site config.
 `diagrams/text.rs` picks the font and measures text. `diagrams/style.rs` corrects the markup: it

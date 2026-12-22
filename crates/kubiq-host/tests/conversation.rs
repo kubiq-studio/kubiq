@@ -1027,6 +1027,7 @@ impl Drawing {
             figures: Figures::new(
                 root.path().to_path_buf(),
                 Registry::with_defaults(),
+                false,
                 Arc::new(Settings::open(Box::new(MemorySettingsStore::new()))),
                 host.mailbox(To::Everyone),
                 host.voice(),
@@ -1045,7 +1046,8 @@ impl Drawing {
             .accept(
                 &self.agent.to_string(),
                 Attempt {
-                    title: Some("T".to_string()),
+                    // The same title would say that the second figure corrects a held one.
+                    title: Some(if findings.is_empty() { "T" } else { "Flawed" }.to_string()),
                     drawn,
                     replaces: replaces.cloned(),
                     project: None,
@@ -1197,11 +1199,13 @@ fn an_unclaimed_figure_goes_to_the_end_of_its_turn() {
     assert!(matches!(updates[2], ConvUpdate::TurnEnded { .. }));
 }
 
-/// A held-back figure reaches no window. A new revision is sent again, at the first one's place.
+/// A held-back figure reaches no window before the end. A new revision is sent again, at the first
+/// one's place.
 #[test]
-fn a_held_figure_is_not_sent_and_a_revision_is_sent_again() {
+fn a_held_figure_waits_for_the_end_and_a_revision_is_sent_again() {
     let (_hub, host, client) = bus_pair();
     let drawing = Drawing::new(&host);
+    let _feed = drawing.figures.feed(drawing.agent);
     let held = drawing.draw(None, &["\"A\" overlaps \"B\""]);
     let id = drawing.draw(None, &[]);
     let (bridge, tx) = Cancellable::new();
@@ -1232,7 +1236,10 @@ fn a_held_figure_is_not_sent_and_a_revision_is_sent_again() {
         later.join().unwrap();
         updates
     });
-    let placed = placed(&updates);
+    let mut placed = placed(&updates);
+    // Nothing replaced the held one, so it comes at the end.
+    let last = placed.pop().unwrap().1;
+    assert_eq!((&last.figure.id, &last.tool_call), (&held, &None));
     assert_eq!(placed.len(), 2, "one for each revision");
     assert!(placed.iter().all(|(_, block)| block.figure.id == id));
     assert_eq!(placed[0].1.figure.revisions.len(), 1);

@@ -136,8 +136,14 @@ fn the_two_palettes_are_two_keys_and_two_pictures() {
     let other = diagrams::key(FLOWCHART, &dark());
     assert_ne!(key, other, "the palette is not in the key");
     // A file name, and a content address rather than anything readable.
-    assert_eq!(key.len(), 64);
-    assert!(key.chars().all(|c| c.is_ascii_hexdigit()));
+    let (set, hash) = key.split_once('-').expect("the colour set stands apart");
+    assert_eq!((set.len(), hash.len()), (16, 64));
+    assert!(
+        format!("{set}{hash}")
+            .chars()
+            .all(|c| c.is_ascii_hexdigit())
+    );
+    assert_eq!(diagrams::set_of(&key), Some(set));
 
     let in_light = diagrams::render(FLOWCHART, &light()).unwrap();
     let in_dark = diagrams::render(FLOWCHART, &dark()).unwrap();
@@ -158,6 +164,31 @@ fn two_sources_are_two_keys_and_one_source_is_one() {
         diagrams::key(FLOWCHART, &light()),
         diagrams::key(FLOWCHART, &light())
     );
+}
+
+/// The pictures of passed colours go first, and an export stays.
+#[test]
+fn the_directory_has_a_limit() {
+    let root = TempDir::new().unwrap();
+    let dir = diagrams::cache_dir(&workarea(&root));
+    for colours in [light(), dark()] {
+        for source in [FLOWCHART, SEQUENCE] {
+            let answer = diagrams::resolve(source, &colours, Some(dir.clone()));
+            answer.result.expect("it draws");
+        }
+    }
+    let export = dir.join(format!("{}.svg", "a".repeat(64)));
+    std::fs::write(&export, "<svg/>").unwrap();
+    let set = diagrams::colour_set(&light());
+    Disk::new(dir.clone()).prune(&set, 2);
+    let mut left: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.retain(|name| !export.ends_with(name));
+    assert!(export.exists());
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(left.iter().all(|name| name.starts_with(&set)), "{left:?}");
 }
 
 // ── the disk tier, in the project's workarea ────────────────────────
@@ -482,4 +513,37 @@ fn mermaid_sheet() {
     }
     std::fs::write(dir.join("index.html"), page).expect("the page");
     println!("the sheet is {}", dir.join("index.html").display());
+}
+
+/// A frame asks about each fence of a transcript, so a source keeps its key for each set of colours.
+#[test]
+fn a_source_makes_its_key_once_for_each_set_of_colours() {
+    let source = diagrams::Keyed::new(FLOWCHART);
+    let first = source.key(&light());
+    assert_eq!(*first, diagrams::key(FLOWCHART, &light()));
+    let other = source.key(&dark());
+    assert_eq!(*other, diagrams::key(FLOWCHART, &dark()));
+    assert!(std::rc::Rc::ptr_eq(&first, &source.key(&light())));
+}
+
+/// Deep nesting must end in a refusal, because the parser of the rasteriser recurses and an
+/// overflow ends the process.
+#[test]
+fn a_deep_svg_is_refused_before_the_parser_reads_it() {
+    let nested = |depth: usize| {
+        let (open, close) = ("<g>".repeat(depth), "</g>".repeat(depth));
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">{open}<path d="M0 0h9"/>{close}</svg>"#)
+    };
+    // The stack of a thread that Rust starts, which is where the pictures are read.
+    let run = std::thread::Builder::new().stack_size(2 * 1024 * 1024);
+    let done = run.spawn(move || {
+        use kubiq::state::a2ui::svg::sanitize;
+        for depth in [1_000, 10_000, 100_000] {
+            assert!(sanitize(&nested(depth)).is_err(), "{depth}");
+        }
+        let deepest = (1..200).take_while(|depth| sanitize(&nested(*depth)).is_ok());
+        let deepest = nested(deepest.last().unwrap());
+        kubiq_archify::svg::svg_to_png(&deepest, 1.0).unwrap();
+    });
+    done.unwrap().join().unwrap();
 }

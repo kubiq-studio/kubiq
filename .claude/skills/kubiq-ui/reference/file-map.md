@@ -19,8 +19,10 @@ Re-exports live in `state/mod.rs`; the work's own records are **not** re-exporte
 | `chat.rs` | One entry per open chat tab (`ChatTab`, `ChatPick`, `ChatPicks`, `attach_choices`, `StartOffer`) |
 | `clone.rs` | Cloning a project, as held while the modal is up |
 | `conversation.rs` | One live agent's conversation (`Conversation`, `ConvBlock`, `Pending`, `Run`) — the largest state module |
-| `figures.rs` | Agents' figures: the pictures of a revision, the dialog and its steps, the Copy and Save menu, `fit`, `closed_mermaid`, the composer texts |
-| `diagrams.rs` | Mermaid: source in, picture out, plus the disk tier that stops it being drawn twice |
+| `figures.rs` | Agents' figures: the shared record (`Shared`), the pictures of a revision, the dialog and its steps, the Copy and Save menu, `fit`, `closed_mermaid`, the composer texts |
+| `html_engine.rs`, `html_engine/` | An agent's `html` figure: the `HtmlEngine` seam and its `Registry`, `render` (check, thread, time limit), `takumi.rs` (the engine and its fonts, feature `html-figures`), `raster.rs` (what the SVG costs to rasterise) |
+| `diagrams.rs` | Mermaid: source in, picture out, plus the disk tier that stops it being drawn twice. `Keyed` is a source that keeps its cache keys |
+| `pictures.rs` | `Pictures`: the memory cache of the diagrams and of the figures, limited by count and by bytes, oldest out first |
 | `document.rs` | The annotated-document surface's state (`DocumentEditor`: the handle, body, revision/stale/dirty, threads, highlights, composer, focused thread, and `md`, its `Entity<MdView>`), and the join from host `PlanBlock`s to `kubiq_md` rows — `RowMap`/`row_map`, `RowDecor`/`row_decor`, `target_block`, `ordered`, `follow_target`, `mark_target`, `resolve_target`, `addressed` |
 | `dock.rs` | What a panel is and where it may sit (`PanelKind`, `PanelClass`, `Region`, `ChatId`, `Visibility`) |
 | `editor.rs` | The files open in the centre pane (`OpenFile`, `FileBody`, `FileLanguage`, `SaveState`, `EditorPaneState`). Allowed a component-library type, because the widget's state *is* the model — the same licence `search.rs` and `a2ui/live.rs` hold |

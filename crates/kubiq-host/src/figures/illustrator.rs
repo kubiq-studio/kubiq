@@ -13,11 +13,17 @@
 //! kill its process, so whatever its thread or its last call says after that changes nothing.
 //!
 //! **Nothing here survives a restart.** A figure that is still `Drawing` with no run behind it reads
-//! as failed ([`Figures::load_locked`]), and *Retry* draws the same brief again.
+//! as failed ([`Figures::load`]), and *Retry* draws the same brief again.
+//!
+//! **The run loop calls the parts that must not wait on disk**: [`Figures::illustrating`],
+//! [`Figures::next_brief`], [`Figures::stop_overdue`], [`Figures::abandon`], [`Figures::retry`] and
+//! the other stops. They change memory, and the worker writes the files. A figure whose end is not
+//! written yet is in [`Board::ending`], so that nobody reads it as left behind.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use agent_manager::io::{
@@ -30,7 +36,7 @@ use kubiq_proto::messages::Message;
 use kubiq_proto::work::AgentId;
 
 use super::store::{Commission, Stored};
-use super::{Figures, REVISIONS_MAX, State, estimated_tokens};
+use super::{Figures, Files, State, estimated_tokens};
 use crate::conversation::UsageMeter;
 use crate::mcp::catalogue::DRAW_FIGURE;
 
@@ -53,14 +59,31 @@ pub(super) struct Board {
     queue: VecDeque<Job>,
     /// By the illustrator's own MCP key.
     running: HashMap<String, Run>,
+    /// The figures whose end is not on disk yet, with the conversation that asked.
+    ending: Vec<(AgentId, FigureId)>,
 }
 
-#[derive(Clone)]
 struct Job {
     /// The conversation that asked, which owns the figure.
     asker: AgentId,
     project: ProjectId,
+    /// The figure as it was queued. Nothing changes it before an illustrator starts.
+    stored: Box<Stored>,
+}
+
+impl Job {
+    fn figure(&self) -> &FigureId {
+        &self.stored.figure.id
+    }
+}
+
+/// How a brief ended, to write and to say.
+struct Ending {
+    asker: AgentId,
     figure: FigureId,
+    outcome: Result<Drawn, String>,
+    attempts: u32,
+    source_tokens: u64,
 }
 
 struct Run {
@@ -80,7 +103,28 @@ impl Board {
         self.queue
             .iter()
             .chain(self.running.values().map(|run| &run.job))
-            .any(|job| job.figure == *figure && job.asker.to_string() == asker)
+            .map(|job| (&job.asker, job.figure()))
+            .chain(self.ending.iter().map(|(asker, figure)| (asker, figure)))
+            .any(|(by, held)| held == figure && by.to_string() == asker)
+    }
+
+    /// `job` is over. The files say so when [`Figures::settle`] has written the answer.
+    fn end(
+        &mut self,
+        job: Job,
+        outcome: Result<Drawn, String>,
+        attempts: u32,
+        source_tokens: u64,
+    ) -> Ending {
+        let figure = job.figure().clone();
+        self.ending.push((job.asker, figure.clone()));
+        Ending {
+            asker: job.asker,
+            figure,
+            outcome,
+            attempts,
+            source_tokens,
+        }
     }
 }
 
@@ -124,8 +168,11 @@ impl Figures {
     /// Accept a brief: file its figure as `Drawing` and queue it.
     pub fn brief(&self, asker: &str, ask: Brief) -> Result<FigureId, String> {
         self.on()?;
-        let mut state = self.lock();
-        let chat = state.agents.get(asker).is_some_and(|live| live.transcript);
+        let files = self.files(asker);
+        let chat = {
+            let state = self.lock();
+            state.agents.get(asker).is_some_and(|live| live.transcript)
+        };
         let Some(asker_id) = asker.parse::<AgentId>().ok().filter(|_| chat) else {
             return Err(
                 "`brief`: only an agent in a chat can send one, because the figure comes later. \
@@ -133,11 +180,9 @@ impl Figures {
                     .to_string(),
             );
         };
-        self.admits_locked(&state, asker, ask.replaces.as_ref())?;
-        let held = ask
-            .replaces
-            .as_ref()
-            .and_then(|id| self.inner.store.load(asker, id));
+        self.admits_in(&files, ask.replaces.as_ref())?;
+        let held = ask.replaces.as_ref().and_then(|id| self.load(&files, id));
+        let revises = held.is_some();
         let mut stored = match held {
             Some(stored) => stored,
             None => Stored::new(asker, ask.title.clone().ok_or("`title` is required")?),
@@ -145,15 +190,25 @@ impl Figures {
         if let Some(title) = ask.title {
             stored.figure.title = title;
         }
+        // A drawing that was held back is the one to change, so it is a revision from now on.
+        if let Some(drawn) = stored.held.take() {
+            stored.show(drawn);
+        }
         stored.figure.brief = Some(ask.brief);
         stored.commission = Some(ask.commission);
         let id = stored.figure.id.clone();
-        self.queue(&mut state, asker_id, ask.project, &mut stored)?;
+        self.queue(&files, asker_id, ask.project, &mut stored)?;
         // The pump places the card, by the answer that names the id or at the end of the turn.
-        if let Some(live) = state.agents.get_mut(asker)
-            && !live.fresh.contains(&id)
-        {
-            live.fresh.push(id.clone());
+        if let Some(live) = self.lock().agents.get_mut(asker) {
+            live.held.retain(|(held, _)| *held != id);
+            if !live.fresh.contains(&id) {
+                live.fresh.push(id.clone());
+            }
+        }
+        // A card that is there already has no new version for the pump to place, and it has to say
+        // that it waits.
+        if revises {
+            self.say_changed(asker_id, &stored);
         }
         // The run loop starts the illustrator, and it can be asleep.
         self.inner.voice.say(Message::Ping { nonce: 0 });
@@ -162,31 +217,43 @@ impl Figures {
 
     fn queue(
         &self,
-        state: &mut State,
+        files: &Files,
         asker: AgentId,
         project: ProjectId,
         stored: &mut Stored,
     ) -> Result<(), String> {
         stored.figure.state = FigureState::Drawing;
         stored.figure.model = None;
-        self.inner
-            .store
-            .save(&asker.to_string(), stored)
+        self.save(files, stored)
             .map_err(|error| format!("Kubiq could not write the figure: {error}"))?;
+        let mut state = self.lock();
         state.board.queue.push_back(Job {
             asker,
             project,
-            figure: stored.figure.id.clone(),
+            stored: Box::new(stored.clone()),
         });
+        self.count_briefs(&state);
         Ok(())
     }
 
-    /// Draw a failed figure again, from the same brief. A refusal is the new reason of the figure,
-    /// so the user sees why *Retry* did nothing.
+    /// Say how many briefs there are, for [`Figures::illustrating`].
+    fn count_briefs(&self, state: &State) {
+        let briefs = state.board.queue.len() + state.board.running.len();
+        self.inner.briefs.store(briefs, Ordering::SeqCst);
+    }
+
+    /// Draw a failed figure again, from the same brief. The worker does it, and the message that
+    /// says so wakes the run loop.
     pub fn retry(&self, asker: AgentId, project: ProjectId, id: &FigureId) {
+        let id = id.clone();
+        self.later(move |figures| figures.retry_now(asker, project, &id));
+    }
+
+    /// A refusal is the new reason of the figure, so the user sees why *Retry* did nothing.
+    fn retry_now(&self, asker: AgentId, project: ProjectId, id: &FigureId) {
         let on = self.on();
-        let mut state = self.lock();
-        let Some(mut stored) = self.load_locked(&state, &asker.to_string(), id) else {
+        let files = self.files(&asker.to_string());
+        let Some(mut stored) = self.load(&files, id) else {
             tracing::warn!(agent = %asker, figure = %id, "a retry names no figure of this agent");
             return;
         };
@@ -194,7 +261,7 @@ impl Figures {
         {
             return;
         }
-        let queued = on.and_then(|()| self.queue(&mut state, asker, project, &mut stored));
+        let queued = on.and_then(|()| self.queue(&files, asker, project, &mut stored));
         if let Err(reason) = queued {
             stored.figure.state = FigureState::Failed { reason };
         }
@@ -210,58 +277,57 @@ impl Figures {
 
     /// One figure as it is now. One that says `Drawing` with no run behind it failed: the host
     /// stopped, or the figure is a fork's copy.
-    pub(super) fn load_locked(&self, state: &State, agent: &str, id: &FigureId) -> Option<Stored> {
-        let mut stored = self.inner.store.load(agent, id)?;
-        if stored.figure.state == FigureState::Drawing && !state.board.draws(agent, id) {
+    pub(super) fn load(&self, files: &Files, id: &FigureId) -> Option<Stored> {
+        let mut stored = self.inner.store.load(&files.agent, id)?;
+        if stored.figure.state == FigureState::Drawing && !self.lock().board.draws(&files.agent, id)
+        {
             stored.figure.state = FigureState::Failed {
                 reason: LEFT_BEHIND.to_string(),
             };
-            if let Err(error) = self.inner.store.save(agent, &stored) {
+            if let Err(error) = self.save(files, &stored) {
                 tracing::warn!(figure = %id, "a figure left in Drawing was not saved: {error}");
             }
         }
         Some(stored)
     }
 
-    /// Whether an illustrator waits or runs, so that the run loop must not sleep for long.
+    /// Whether an illustrator waits or runs, so that the run loop must not sleep for long. It takes
+    /// no lock, because the run loop asks at every pass.
     pub fn illustrating(&self) -> bool {
-        let state = self.lock();
-        !state.board.queue.is_empty() || !state.board.running.is_empty()
+        self.inner.briefs.load(Ordering::SeqCst) > 0
     }
 
     /// Take the oldest brief whose project has a place for one more illustrator.
     pub fn next_brief(&self) -> Option<Assigned> {
         let mut state = self.lock();
-        loop {
-            let board = &state.board;
-            let runs = |project: ProjectId| {
-                let same = |run: &&Run| run.job.project == project;
-                board.running.values().filter(same).count()
-            };
-            let next = board
-                .queue
-                .iter()
-                .position(|job| runs(job.project) < PER_PROJECT)?;
-            let job = state.board.queue.remove(next)?;
-            let asker = job.asker;
-            let Some(stored) = self.inner.store.load(&asker.to_string(), &job.figure) else {
-                continue;
-            };
-            let key = AgentId::generate();
-            state.board.running.insert(
-                key.to_string(),
-                Run {
-                    job,
-                    attempts: 0,
-                    source_tokens: 0,
-                    draft: None,
-                    error: None,
-                    kill: None,
-                    deadline: Instant::now() + RUN_MAX,
-                },
-            );
-            return Some(Assigned { key, asker, stored });
-        }
+        let board = &mut state.board;
+        let runs = |project: ProjectId| {
+            let same = |run: &&Run| run.job.project == project;
+            board.running.values().filter(same).count()
+        };
+        let next = board
+            .queue
+            .iter()
+            .position(|job| runs(job.project) < PER_PROJECT)?;
+        let job = board.queue.remove(next)?;
+        let assigned = Assigned {
+            key: AgentId::generate(),
+            asker: job.asker,
+            stored: (*job.stored).clone(),
+        };
+        board.running.insert(
+            assigned.key.to_string(),
+            Run {
+                job,
+                attempts: 0,
+                source_tokens: 0,
+                draft: None,
+                error: None,
+                kill: None,
+                deadline: Instant::now() + RUN_MAX,
+            },
+        );
+        Some(assigned)
     }
 
     /// Drive a started illustrator to the end of its turn, on a thread of its own.
@@ -295,7 +361,7 @@ impl Figures {
                     .as_ref()
                     .map_or(&[][..], |it| it.files.as_slice());
                 let ended = crate::mcp::brief_files(&root, files).and_then(|files| {
-                    let prompt = prompt(&stored, &files);
+                    let prompt = prompt(&stored, &files, figures.formats());
                     figures.drive(&key, bridge.as_mut(), prompt, usage.as_ref())
                 });
                 // The card first: a process can take its time to exit.
@@ -305,10 +371,7 @@ impl Figures {
                 clean();
             });
         if let Err(error) = spawned {
-            self.finish(
-                &key,
-                Err(format!("Kubiq could not start a thread: {error}")),
-            );
+            self.abandon(&key, format!("Kubiq could not start a thread: {error}"));
         }
     }
 
@@ -369,20 +432,24 @@ impl Figures {
 
     /// The harness named the model, which the card shows.
     fn drawn_by(&self, key: &str, model: String) {
-        let state = self.lock();
-        let Some(job) = state.board.running.get(key).map(|run| &run.job) else {
+        let job = |state: &State| {
+            let job = &state.board.running.get(key)?.job;
+            Some((job.asker, job.figure().clone()))
+        };
+        let Some((asker, figure)) = job(&self.lock()) else {
             return;
         };
-        let asker = job.asker.to_string();
-        let Some(mut stored) = self.inner.store.load(&asker, &job.figure) else {
+        let files = self.files(&asker.to_string());
+        let Some(mut stored) = self.load(&files, &figure) else {
             return;
         };
-        if stored.figure.model.as_ref() == Some(&model) {
+        // It can have been stopped while this waited for the files.
+        if job(&self.lock()).is_none() || stored.figure.model.as_ref() == Some(&model) {
             return;
         }
         stored.figure.model = Some(model);
-        if self.inner.store.save(&asker, &stored).is_ok() {
-            self.say_changed(job.asker, &stored);
+        if self.save(&files, &stored).is_ok() {
+            self.say_changed(asker, &stored);
         }
     }
 
@@ -433,14 +500,25 @@ impl Figures {
     /// An illustrator ended: its best draft becomes the figure, or the figure fails. No effect on
     /// one that was stopped.
     pub fn finish(&self, key: &str, ended: Result<(), String>) {
-        let mut state = self.lock();
-        let Some(run) = state.board.running.remove(key) else {
-            return;
-        };
-        self.close(&mut state, key, run, ended);
+        let ending = self.end(key, ended);
+        if let Some(ending) = ending {
+            self.settle(ending);
+        }
     }
 
-    fn close(&self, state: &mut State, key: &str, run: Run, ended: Result<(), String>) {
+    /// An illustrator did not start. [`Figures::finish`] for the coordinator: the worker writes it.
+    pub fn abandon(&self, key: &str, reason: String) {
+        let ending = self.end(key, Err(reason));
+        self.settle_later(ending.into_iter().collect());
+    }
+
+    fn end(&self, key: &str, ended: Result<(), String>) -> Option<Ending> {
+        let mut state = self.lock();
+        let run = state.board.running.remove(key)?;
+        Some(self.close(&mut state, key, run, ended))
+    }
+
+    fn close(&self, state: &mut State, key: &str, run: Run, ended: Result<(), String>) -> Ending {
         // A call still in flight must not file a figure under the illustrator's own key.
         state.gone.insert(key.to_string());
         let outcome = match (run.draft, run.error, ended) {
@@ -456,52 +534,58 @@ impl Figures {
                 Err("The illustrator ended its turn and drew nothing.".to_string())
             }
         };
-        self.settle(state, &run.job, outcome, run.attempts, run.source_tokens);
+        self.count_briefs(state);
+        state
+            .board
+            .end(run.job, outcome, run.attempts, run.source_tokens)
+    }
+
+    fn settle_later(&self, endings: Vec<Ending>) {
+        if !endings.is_empty() {
+            self.later(move |figures| endings.into_iter().for_each(|it| figures.settle(it)));
+        }
     }
 
     /// Write how a brief ended, and say it.
-    fn settle(
-        &self,
-        state: &State,
-        job: &Job,
-        outcome: Result<Drawn, String>,
-        attempts: u32,
-        source_tokens: u64,
-    ) {
-        let asker = job.asker.to_string();
-        if state.gone.contains(&asker) {
-            return;
+    fn settle(&self, ending: Ending) {
+        let (asker, figure) = (ending.asker, ending.figure.clone());
+        let files = self.files(&asker.to_string());
+        let stored = self.settled(&files, ending);
+        self.lock()
+            .board
+            .ending
+            .retain(|held| *held != (asker, figure.clone()));
+        if let Some(stored) = stored {
+            self.say_changed(asker, &stored);
         }
-        let Some(mut stored) = self.inner.store.load(&asker, &job.figure) else {
-            return;
-        };
-        stored.attempts += attempts;
-        stored.source_tokens += source_tokens;
-        match outcome {
-            Ok(drawn) => {
-                stored.version += 1;
-                stored.figure.state = FigureState::Ready;
-                stored.figure.revisions.push(drawn);
-                let over = stored.figure.revisions.len().saturating_sub(REVISIONS_MAX);
-                stored.figure.revisions.drain(..over);
-            }
+    }
+
+    fn settled(&self, files: &Files, ending: Ending) -> Option<Stored> {
+        if self.lock().gone.contains(&files.agent) {
+            return None;
+        }
+        let mut stored = self.load(files, &ending.figure)?;
+        stored.attempts += ending.attempts;
+        stored.source_tokens += ending.source_tokens;
+        match ending.outcome {
+            Ok(drawn) => stored.show(drawn),
             Err(reason) => stored.figure.state = FigureState::Failed { reason },
         }
-        if let Err(error) = self.inner.store.save(&asker, &stored) {
-            tracing::warn!(figure = %job.figure, "a figure was not saved: {error}");
+        if let Err(error) = self.save(files, &stored) {
+            tracing::warn!(figure = %ending.figure, "a figure was not saved: {error}");
             stored.figure.state = FigureState::Failed {
                 reason: format!("Kubiq could not write the figure: {error}"),
             };
         }
         tracing::info!(
-            agent = %asker,
-            figure = %job.figure,
+            agent = %files.agent,
+            figure = %ending.figure,
             state = ?stored.figure.state,
-            attempts,
-            source_tokens,
+            attempts = ending.attempts,
+            source_tokens = ending.source_tokens,
             "an illustrator ended"
         );
-        self.say_changed(job.asker, &stored);
+        Some(stored)
     }
 
     /// Stop the illustrators of one conversation, the ones that wait included.
@@ -520,9 +604,10 @@ impl Figures {
         let (stopped, kept) = waiting.into_iter().partition(|job| which(job));
         state.board.queue = kept;
         let stopped: VecDeque<Job> = stopped;
-        for job in &stopped {
-            self.settle(&state, job, Err(reason.to_string()), 0, 0);
-        }
+        let mut endings: Vec<Ending> = stopped
+            .into_iter()
+            .map(|job| state.board.end(job, Err(reason.to_string()), 0, 0))
+            .collect();
         let running: Vec<String> = state
             .board
             .running
@@ -531,8 +616,11 @@ impl Figures {
             .map(|(key, _)| key.clone())
             .collect();
         for key in running {
-            self.cut(&mut state, &key, reason, false);
+            endings.extend(self.cut(&mut state, &key, reason, false));
         }
+        self.count_briefs(&state);
+        drop(state);
+        self.settle_later(endings);
     }
 
     /// Stop the illustrators that run for too long. What one drew so far is its figure.
@@ -545,17 +633,18 @@ impl Figures {
             .filter(|(_, run)| run.deadline <= now)
             .map(|(key, _)| key.clone())
             .collect();
-        for key in late {
-            let minutes = RUN_MAX.as_secs() / 60;
-            let reason = format!("The illustrator took more than {minutes} minutes.");
-            self.cut(&mut state, &key, &reason, true);
-        }
+        let minutes = RUN_MAX.as_secs() / 60;
+        let reason = format!("The illustrator took more than {minutes} minutes.");
+        let endings = late
+            .iter()
+            .filter_map(|key| self.cut(&mut state, key, &reason, true))
+            .collect();
+        drop(state);
+        self.settle_later(endings);
     }
 
-    fn cut(&self, state: &mut State, key: &str, reason: &str, keep_draft: bool) {
-        let Some(mut run) = state.board.running.remove(key) else {
-            return;
-        };
+    fn cut(&self, state: &mut State, key: &str, reason: &str, keep_draft: bool) -> Option<Ending> {
+        let mut run = state.board.running.remove(key)?;
         if let Some(kill) = run.kill.take()
             && let Err(error) = kill.kill()
         {
@@ -565,7 +654,7 @@ impl Figures {
             run.draft = None;
             run.error = None;
         }
-        self.close(state, key, run, Err(reason.to_string()));
+        Some(self.close(state, key, run, Err(reason.to_string())))
     }
 }
 
@@ -585,7 +674,14 @@ fn answer(allowed: bool, options: &[PermissionOption]) -> PermissionOutcome {
 }
 
 /// What an illustrator is told. `files` is the name and the text of each file of the brief.
-fn prompt(stored: &Stored, files: &[(String, String)]) -> String {
+///
+/// The host does not know the theme: it is in the interface's own settings, which the host never
+/// reads (`SettingsLayer::Ui`). So the prompt says only that a figure has to read in both.
+fn prompt(
+    stored: &Stored,
+    files: &[(String, String)],
+    drawn: impl Iterator<Item = Format>,
+) -> String {
     let commission = stored.commission.clone().unwrap_or_default();
     let mut text = format!(
         "Draw one figure for a conversation between a user and another agent. Your only tool is \
@@ -596,7 +692,9 @@ fn prompt(stored: &Stored, files: &[(String, String)]) -> String {
          asks. You have {ATTEMPTS_MAX} attempts in all. Asking for help is not an attempt.\n\
          - Your last clean drawing is the one the user sees. End your turn when it is right. Write \
          no text for the user.\n\
-         - Take every fact from the brief and the files. Do not invent one.\n\n\
+         - Take every fact from the brief and the files. Do not invent one.\n\
+         - The user can change between a dark and a light theme. The figure must be easy to read in \
+         both.\n\n\
          # Title\n\n{}\n\n# Brief\n\n{}\n",
         stored.figure.title,
         stored.figure.brief.as_deref().unwrap_or_default()
@@ -617,18 +715,18 @@ fn prompt(stored: &Stored, files: &[(String, String)]) -> String {
         }
     }
     text.push_str("\n# Formats\n");
-    let formats: &[Format] = match &commission.format {
+    let formats: Vec<Format> = match &commission.format {
         Some(format) => {
             text.push_str(&format!("\nThe brief asks for {}.\n", format.id()));
-            std::slice::from_ref(format)
+            vec![*format]
         }
         None => {
             text.push_str("\nThey are in the order to prefer them.\n");
-            crate::mcp::FIGURE_FORMATS
+            drawn.collect()
         }
     };
     for format in formats {
-        text.push_str(&format!("\n{}\n", kubiq_figure::help(*format).trim()));
+        text.push_str(&format!("\n{}\n", kubiq_figure::help(format).trim()));
     }
     text
 }
@@ -925,7 +1023,13 @@ mod tests {
         assert_eq!(rig.record(&id), figure);
 
         let prompt = started.prompt();
-        for part in ["Show the cache.", "fn cache() {}", "# svg", "# graph"] {
+        for part in [
+            "Show the cache.",
+            "fn cache() {}",
+            "# svg",
+            "# graph",
+            "a dark and a light theme",
+        ] {
             assert!(prompt.contains(part), "{part} is not in {prompt}");
         }
         // The picture is there without being asked for.
@@ -1056,9 +1160,11 @@ mod tests {
 
         let project: ProjectId = rig.asker.project.id.parse().unwrap();
         rig.figures.retry(rig.asker(), project, &id);
+        rig.figures.flush(PATIENCE);
         assert_eq!(rig.record(&id).state, FigureState::Drawing);
         // A second click changes nothing.
         rig.figures.retry(rig.asker(), project, &id);
+        rig.figures.flush(PATIENCE);
         let started = rig.start(vec![mermaid("graph TD")], None);
         assert!(rig.figures.next_brief().is_none());
         assert_eq!(rig.settle(Vec::new()).state, FigureState::Ready);
@@ -1073,6 +1179,7 @@ mod tests {
         let again = Figures::new(
             rig.root.path().to_path_buf(),
             Registry::with_defaults(),
+            false,
             Arc::new(Settings::open(Box::new(MemorySettingsStore::new()))),
             rig.host.mailbox(To::Everyone),
             rig.host.voice(),
@@ -1086,6 +1193,7 @@ mod tests {
         );
         let project: ProjectId = rig.asker.project.id.parse().unwrap();
         again.retry(rig.asker(), project, &id);
+        again.flush(PATIENCE);
         assert_eq!(again.next_brief().unwrap().stored.figure.id, id);
     }
 
@@ -1110,6 +1218,7 @@ mod tests {
         rig.figures.stop_for(rig.asker(), "closed");
         assert!(started.kill.1.load(Ordering::SeqCst), "the process is gone");
         assert!(!rig.figures.illustrating());
+        rig.figures.flush(PATIENCE);
         for id in &ids {
             assert_eq!(rig.failure(id), "closed");
         }
@@ -1130,9 +1239,11 @@ mod tests {
             .update_host(|host| host.figures = false)
             .unwrap();
         rig.figures.stop_all(None);
+        rig.figures.flush(PATIENCE);
         assert_eq!(rig.failure(&id), OFF);
         assert_eq!(rig.call(ask()).unwrap_err(), OFF);
         rig.figures.retry(rig.asker(), ProjectId::generate(), &id);
+        rig.figures.flush(PATIENCE);
         assert_eq!(rig.failure(&id), OFF);
         assert!(rig.figures.next_brief().is_none());
     }
@@ -1147,6 +1258,7 @@ mod tests {
         rig.figures.stop_overdue(Instant::now());
         assert_eq!(rig.record(&id).state, FigureState::Drawing);
         rig.figures.stop_overdue(Instant::now() + RUN_MAX);
+        rig.figures.flush(PATIENCE);
         assert_eq!(rig.record(&id).state, FigureState::Ready);
     }
 
@@ -1190,9 +1302,34 @@ mod tests {
             panic!("it shows");
         };
         rig.brief(json!({"brief": "Add a node.", "replaces": id.as_str()}));
+        // The card is there already, so it has to hear at once that it waits.
+        let said = rig.host.recv_timeout(PATIENCE).unwrap();
+        assert!(
+            matches!(
+                &said,
+                FromClient::Said { message: Message::FigureChanged { figure, .. }, .. }
+                    if figure.state == FigureState::Drawing && figure.revisions.len() == 1
+            ),
+            "{said:?}"
+        );
         let started = rig.start(vec![mermaid("graph LR")], None);
         let figure = rig.settle(Vec::new());
         assert_eq!((figure.id, figure.revisions.len()), (id, 2));
+        assert!(started.prompt().contains("The figure to change"));
+    }
+
+    /// The held drawing is the one that the brief changes, so the illustrator reads its source.
+    #[test]
+    fn a_brief_for_a_held_figure_shows_it_and_works_from_it() {
+        let rig = rig();
+        let flawed = crate::figures::test_support::flawed(None);
+        let Filed::Held { id, .. } = rig.figures.accept(&rig.asker.key, flawed).unwrap() else {
+            panic!("it is held back");
+        };
+        rig.brief(json!({"brief": "Do it better.", "replaces": id.as_str()}));
+        assert_eq!(rig.record(&id).revisions.len(), 1);
+        let started = rig.start(vec![mermaid("graph LR")], None);
+        assert_eq!(rig.settle(Vec::new()).revisions.len(), 2);
         assert!(started.prompt().contains("The figure to change"));
     }
 

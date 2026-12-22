@@ -17,6 +17,9 @@ pub const CHAT_WIDTH: f64 = 720.0;
 /// The most height a card gives its picture. The card fades the rest.
 pub const CARD_MAX_HEIGHT: f64 = 420.0;
 
+/// The most height of an `html` figure: ten cards. The page itself can ask for millions of pixels.
+pub const HTML_MAX_HEIGHT: f64 = 10.0 * CARD_MAX_HEIGHT;
+
 /// How a figure's source is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -67,6 +70,12 @@ impl Format {
     /// The host draws it to a [`Scene`]. Any other format is drawn by the interface.
     pub fn is_scene(self) -> bool {
         matches!(self, Format::Graph | Format::Chart | Format::Archify)
+    }
+
+    /// Only the interface can say whether the source is right and how large the picture is. The
+    /// host reads any other format itself.
+    pub fn needs_window(self) -> bool {
+        matches!(self, Format::Mermaid | Format::Svg | Format::Html)
     }
 
     /// The file extension that *Save to project* gives the source.

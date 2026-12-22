@@ -228,6 +228,7 @@ pub fn start(
         crate::discovery::Registry::with_defaults(),
         crate::data::Registry::with_defaults(),
         crate::figures::Registry::with_defaults(),
+        false,
     )
 }
 
@@ -235,7 +236,8 @@ pub fn start(
 /// `crate::runbook`), its extension handlers (`crate::ext`, `D265`) and its MCP servers
 /// (`crate::mcp::ext`, `D268`), its test adapters (`crate::tests`), and its layout engines for agent
 /// figures (`crate::figures`). The base binary hands in three empty registries, the base adapters
-/// and the base engine.
+/// and the base engine. `html_figures` says that the interface of this process has an HTML engine,
+/// which the host cannot see: agents are offered the `html` figure format only then.
 #[allow(clippy::too_many_arguments)]
 pub fn start_with(
     host: HostEnd,
@@ -254,6 +256,7 @@ pub fn start_with(
     discovery_sections: crate::discovery::Registry,
     data_drivers: crate::data::Registry,
     layout_engines: crate::figures::Registry,
+    html_figures: bool,
 ) {
     // Before any handshake: a library that builds its rustls config from the process default
     // (agent-manager's `ureq`, `mysql`, `tiberius`) gets `aws-lc-rs` and its post-quantum
@@ -278,6 +281,7 @@ pub fn start_with(
                 discovery_sections,
                 data_drivers,
                 layout_engines,
+                html_figures,
             );
             coordinator.exts = exts;
             coordinator.sync_drone_modes();
@@ -1192,6 +1196,7 @@ impl Coordinator {
         discovery_sections: crate::discovery::Registry,
         data_drivers: crate::data::Registry,
         layout_engines: crate::figures::Registry,
+        html_figures: bool,
     ) -> Self {
         drones.bind(host.mailbox(To::Everyone));
         let runners = Arc::new(runners);
@@ -1330,9 +1335,13 @@ impl Coordinator {
             host.mailbox(To::Everyone),
         );
         // The figures, on the same footing: `kubiq-figure` files them and the pumps place them.
+        if html_figures {
+            crate::mcp::catalogue::offer_html();
+        }
         let figures = crate::figures::Figures::new(
             root.path.clone(),
             layout_engines,
+            html_figures,
             settings.clone(),
             host.mailbox(To::Everyone),
             host.voice(),
@@ -1824,6 +1833,8 @@ impl Coordinator {
         self.projects.flush();
         self.figures
             .stop_all(Some("Kubiq stopped before the figure was ready."));
+        // A fork's copy can still be in the queue, and it is not made again.
+        self.figures.flush(Duration::from_secs(5));
         // Every publish stops with the host. Stopping is a flag: nothing here waits for a server.
         self.publishes.stop_where(|_, _| true);
         // Every share is deleted on its server, waiting a few seconds at most: nothing else is
@@ -4947,11 +4958,13 @@ impl Coordinator {
                 // empty, and a record with no row is a conversation nothing can name. The last two
                 // share one directory, so the second call takes both.
                 // The figures are in that shared directory too, and a call still in flight must not
-                // write one back.
-                self.figures.forget(agent_id);
+                // write one back. A fork that still copies them delays the delete.
                 self.agents.retire_agent(agent_id);
                 conversation_record::forget(&self.sessions(), agent_id);
-                let _ = std::fs::remove_dir_all(self.sessions().join(agent_id.to_string()));
+                let dir = self.sessions().join(agent_id.to_string());
+                self.figures.forget(agent_id, move || {
+                    let _ = std::fs::remove_dir_all(dir);
+                });
                 // `end_conversation` says nothing on its own — `ConversationEnded` would say the
                 // transcript stays, which here is exactly wrong. Only the window that had it open
                 // has anything to drop.
@@ -6553,15 +6566,19 @@ impl Coordinator {
 
     /// Start an illustrator for each brief that has a place, and stop the ones that run too long.
     fn start_illustrators(&mut self) {
+        // Mostly there is no brief, and then this takes no lock.
+        if !self.figures.illustrating() {
+            return;
+        }
         self.figures.stop_overdue(Instant::now());
         while let Some(assigned) = self.figures.next_brief() {
             let key = assigned.key;
             if let Err(error) = self.start_illustrator(assigned) {
                 tracing::warn!(illustrator = %key, "an illustrator did not start: {error:#}");
                 self.agents.retiring_illustrator(key)();
-                self.figures.finish(
+                self.figures.abandon(
                     &key.to_string(),
-                    Err(format!("The illustrator did not start: {error:#}")),
+                    format!("The illustrator did not start: {error:#}"),
                 );
             }
         }
@@ -7102,7 +7119,8 @@ impl Coordinator {
                 self.refuse_conversation(client, agent_id, format!("{error:#}"));
                 return;
             }
-            // The copied history names the source's figures, so the fork needs its own.
+            // The copied history names the source's figures, so the fork needs its own. A worker
+            // copies them, and the fork's first figure waits for it.
             self.figures.copy(source, agent_id);
         }
 
@@ -12199,6 +12217,7 @@ mod tests {
             crate::discovery::Registry::new(),
             crate::data::Registry::new(),
             crate::figures::Registry::with_defaults(),
+            false,
         );
         let client = hub.connect();
         (coordinator, client)
@@ -12984,6 +13003,7 @@ mod tests {
         assert!(dir.join("figures").is_dir());
 
         coordinator.dispatch(client.id(), Message::EndConversation { agent_id });
+        coordinator.figures.flush(Duration::from_secs(10));
         assert!(!dir.exists());
         assert!(
             coordinator
@@ -13020,6 +13040,7 @@ mod tests {
         coordinator: &mut Coordinator,
         client: &kubiq_proto::bus::Client,
     ) -> Vec<kubiq_proto::figure::FigureState> {
+        coordinator.figures.flush(Duration::from_secs(10));
         while let Ok(event) = coordinator.host.recv_timeout(Duration::from_millis(50)) {
             if let FromClient::Said { client, message } = event {
                 coordinator.dispatch(client, message);
@@ -13058,6 +13079,7 @@ mod tests {
         assert!(changes(&mut coordinator, &client).is_empty());
         assert!(!coordinator.figures.illustrating());
         coordinator.dispatch(client.id(), retry);
+        coordinator.figures.flush(Duration::from_secs(10));
         assert!(coordinator.figures.illustrating());
         assert_eq!(
             changes(&mut coordinator, &client),

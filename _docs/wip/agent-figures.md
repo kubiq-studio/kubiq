@@ -25,6 +25,44 @@ The design is [the proposal](../inbox/agent-figures-proposal.md). These notes ho
 
 - `replaces` keeps the id. The proposal says that a revision goes in the same card, so a second id adds nothing.
 - The host checks the `path` of a node when it draws the figure. The window opens it as any project file.
+- A held figure that nothing replaced shows at the end of the turn. A pane has no turn that the host sees, so a
+  figure of a pane is never held back.
+- The dialog must keep the number of a revision (`FigureRecord::number`), not its index.
+- File work of the figures runs under a guard for each agent (`Figures::files`), and what the coordinator asks for
+  runs on the thread `kubiq-figures`. The coordinator never waits for a file.
+- `state/a2ui/svg/cost.rs` bounds what an `svg` figure costs to draw. A picture of many shapes, each as large as the
+  picture, passes and is slow: 1200 of them took 22 seconds at 1200 pixels.
+
+## Known limits
+
+- A finished card does not show the model that drew the figure.
+- An agent in a terminal pane cannot send a brief.
+- The illustrator does not know the theme, because the host does not read the settings of the interface. Its prompt
+  asks for a figure that is easy to read in both themes.
+- On Windows, a link that is swapped in and out again while the host opens the `path` of a source is not seen.
+
+## The other formats (phase 4)
+
+- The host reads `blocks`, `excalidraw` and `drawio` with no window, so an error comes back at once. They travel
+  as source, and the window reads them again with the same checks.
+- `blocks` has seven components: Text, Icon, Row, Column, List, Card and Divider. Everything else is an error.
+- Blocks have no picture outside the window. A `preview` answers with a note, and *Copy* gives the source.
+- An XML entity or a nesting of more than 80 in a `.drawio` file is an error, in the editor too.
+- `Format::needs_window` says which formats the host cannot check alone.
+
+## HTML (phase 5)
+
+- `kubiq_figure::html` is the check, with no new dependency. The host runs it for the agent, and the window runs it
+  again. It is an allow-list of elements and at-rules, with limits on the numbers.
+- An allocation that fails stops the process, and nothing can catch it. So the limits are on the source, before
+  the engine: 2000 elements, 100 deep, 10 000 for a length, 200 tracks, 8 parts in a list, 8 million pixels of images.
+- A CSS rule inside another rule is an error. Sixteen nested rules with a few selectors each used
+  more than 6 GB in the engine.
+- `takumi` gives each shadow a blur of the whole page. A page of 40 cards with a shadow took 58 seconds to
+  rasterise. `html_engine/raster.rs` cuts each blur to its shape, and the same page takes 0.9 seconds.
+- `resvg` cannot be stopped, so `raster.rs` also limits the area under filters, the open layers and the dots.
+- The host cannot see the interface. `kubiq-app` passes it one flag, and a headless build passes `false`. A
+  `--serve` run of a build with an interface offers `html` for the windows that connect to it.
 
 ## The illustrator (phase 3, host)
 

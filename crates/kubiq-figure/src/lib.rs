@@ -4,9 +4,13 @@
 //! [`kubiq_archify::scene::Scene`], whose colours are tokens. Every other format travels as its
 //! source, and the interface draws it.
 //!
-//! [`model`] is what the wire and the store hold. The rest needs the `draw` feature, which only
-//! the host turns on.
+//! [`model`] is what the wire and the store hold. [`html`] is the check of a page, [`blocks`] is
+//! the check of an A2UI surface, and [`limit`] is the time limit of an engine: the host and the
+//! interface use them. The rest needs the `draw` feature, which only the host turns on.
 
+pub mod blocks;
+pub mod html;
+pub mod limit;
 pub mod model;
 
 #[cfg(feature = "draw")]
@@ -19,13 +23,11 @@ mod draw;
 mod graph;
 #[cfg(feature = "draw")]
 mod graph_scene;
-#[cfg(feature = "draw")]
+#[cfg_attr(not(feature = "draw"), allow(dead_code))]
 mod json;
 #[cfg(feature = "draw")]
 pub mod layout;
-#[cfg(feature = "draw")]
-mod limit;
-#[cfg(feature = "draw")]
+#[cfg_attr(not(feature = "draw"), allow(dead_code))]
 mod words;
 
 #[cfg(feature = "draw")]
@@ -33,5 +35,7 @@ pub use draw::{Options, draw, help, help_with};
 pub use kubiq_archify::scene;
 pub use model::*;
 
+#[cfg(all(test, feature = "draw"))]
+mod html_tests;
 #[cfg(all(test, feature = "draw"))]
 mod tests;

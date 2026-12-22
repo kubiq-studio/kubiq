@@ -2248,7 +2248,11 @@ impl Agents {
         // answered. Which mode that *is* stays the harness's own word (`unattended_mode`);
         // Kubiq names none. An explicit pick for this run outranks it: the definition's mode does
         // not, being a default like the isolation toggle it sits under.
+        //
+        // An illustrator gets no such mode, confined or not. Its one tool then asks, and the thread
+        // that drives it allows that tool and refuses any other (`crate::figures::illustrator`).
         if self.isolate
+            && !options.illustrator
             && flags.permission_mode.is_none()
             && let Some(mode) = harness.unattended_mode()
         {
@@ -5057,7 +5061,32 @@ mod tests {
                 + &args;
             assert!(config.contains("/kubiq-figure"));
             assert!(!config.contains("/kubiq-nav"));
+            assert!(!config.contains("bypassPermissions"), "{config}");
         }
+        // Isolation bypasses the prompts of a normal run, and of an illustrator it does not.
+        agents.isolate = true;
+        let argv = |illustrator| {
+            agents
+                .compose_run(
+                    &AgentId::generate().to_string(),
+                    "claude-code",
+                    &cwd,
+                    Vec::new(),
+                    IoModes::Structured,
+                    ConverseOptions {
+                        illustrator,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .provisioned
+                .launch
+                .args
+                .join("\n")
+        };
+        assert!(argv(false).contains("bypassPermissions"));
+        assert!(!argv(true).contains("bypassPermissions"));
+        agents.isolate = false;
         // A harness that keeps its tools is refused, never run with them.
         assert!(compose(&agents, None, "codex").is_err());
         assert!(agents.can_illustrate("claude-code").is_ok());

@@ -412,6 +412,46 @@ impl AppState {
         cx.notify();
     }
 
+    /// The open modal shows the picture of the theme on screen: a diagram and an agent's SVG hold
+    /// colours of the theme, so a theme change makes another picture of them. The camera stays.
+    ///
+    /// Run from `render`, before the tree. The old picture stays until the new one is drawn.
+    pub(super) fn refresh_image_zoom(&mut self, cx: &mut Context<Self>) {
+        use crate::app::DiagramEntry;
+        use crate::state::figures::Picture;
+
+        let Some(zoom) = &self.workbench.image_zoom else {
+            return;
+        };
+        let Some(shown) = zoom.as_image().map(|image| image.id()) else {
+            return;
+        };
+        let picture = match (&zoom.mermaid, self.figure_dialog()) {
+            (Some(source), _) => match self.diagram(source) {
+                DiagramEntry::Ready(picture) => picture,
+                _ => return,
+            },
+            (None, Some(dialog)) => {
+                match self.figure_picture(&dialog.record, dialog.revision) {
+                    Picture::Image(picture) => picture,
+                    _ => return,
+                }
+            }
+            (None, None) => return,
+        };
+        if picture.image.id() == shown {
+            return;
+        }
+        self.drop_sharp_zoom(cx);
+        if let Some(zoom) = &mut self.workbench.image_zoom {
+            zoom.picture = crate::state::ZoomPicture::Image {
+                image: picture.image,
+                width: picture.width,
+                height: picture.height,
+            };
+        }
+    }
+
     /// Give back the texture of the sharp copy the modal drew. GPUI keeps one until it is told.
     fn drop_sharp_zoom(&mut self, cx: &mut Context<Self>) {
         let drawn = self.workbench.image_zoom.as_mut().and_then(|zoom| {
@@ -466,11 +506,14 @@ impl AppState {
             cx.background_executor()
                 .timer(crate::state::zoom::SETTLE)
                 .await;
+            // The modal can show another image now, under the same key and at the same size.
+            let asked = image.id();
             let current = |this: &Self| {
-                this.workbench
-                    .image_zoom
-                    .as_ref()
-                    .is_some_and(|zoom| zoom.sharp.wanted == side && zoom.camera_key() == camera_key)
+                this.workbench.image_zoom.as_ref().is_some_and(|zoom| {
+                    zoom.sharp.wanted == side
+                        && zoom.camera_key() == camera_key
+                        && zoom.as_image().is_some_and(|image| image.id() == asked)
+                })
             };
             if !this.read_with(cx, |this, _| current(this)).unwrap_or(false) {
                 return;
@@ -511,7 +554,8 @@ impl AppState {
                 let image = gpui::Image::from_bytes(gpui::ImageFormat::Svg, svg.into_bytes());
                 super::clipboard::copy_image(&image, cx);
             }
-            None => {}
+            // A figure has a Copy of its own, with the formats.
+            Some(ZoomPicture::Drawing(_) | ZoomPicture::Blocks(_)) | None => {}
         }
     }
 

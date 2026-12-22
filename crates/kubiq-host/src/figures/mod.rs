@@ -8,7 +8,12 @@
 //! - **The tool** is `kubiq-figure`'s `draw_figure` ([`crate::mcp`]). It draws with
 //!   [`Figures::draw`] and files the result with [`Figures::accept`].
 //! - **A figure with findings is held back once**, so that the agent can correct it. The next
-//!   attempt always shows, because a wrong check must not block a figure.
+//!   attempt of that agent always shows, whatever id it names, because a wrong check must not block
+//!   a figure. A held drawing that nothing replaced shows at the end of the turn. An agent in a
+//!   terminal pane has no turn that Kubiq sees, so nothing of it is held.
+//! - **No lock is held over disk work.** `state` holds memory only, because the coordinator takes
+//!   it. A read or a write of an agent's files needs its [`Files`], which one thread has at a time.
+//!   The coordinator never waits for one: it hands its disk work to a worker ([`Figures::later`]).
 //! - **The transcript** places a figure by the tool result that names its id
 //!   ([`placing::Placing`], held by the conversation's pump). An agent in a terminal pane has no
 //!   transcript, so its figure goes to every window as [`Message::FigureShow`].
@@ -22,7 +27,9 @@ pub mod store;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
+use std::time::Duration;
 
 use kubiq_proto::bus::{Mailbox, Voice};
 use kubiq_proto::figure::{Drawn, FIGURES_MAX, FigureId, FigureRecord, FigureState, Format};
@@ -49,13 +56,37 @@ pub struct Figures {
 
 struct Inner {
     store: Store,
+    /// The interface has an HTML engine.
+    html: bool,
     engines: Registry,
     settings: Arc<Settings>,
     everyone: Mailbox,
     /// The host's own, for a figure that changes outside a call and for waking the run loop.
     voice: Voice,
-    /// Held over each read and write of one figure's file, so two calls cannot lose a revision.
+    /// Memory only. Never held over disk work.
     state: Mutex<State>,
+    /// An agent's files were given back ([`Files`]).
+    free: Condvar,
+    /// How many briefs wait or run, so that the run loop can ask without the lock.
+    briefs: AtomicUsize,
+    /// The disk work of the coordinator, in order.
+    work: mpsc::Sender<Work>,
+}
+
+type Work = Box<dyn FnOnce() + Send>;
+
+/// The right to read and write the files of one agent, until it is dropped. Two calls that each
+/// hold it in turn cannot lose a revision.
+struct Files {
+    figures: Figures,
+    agent: String,
+}
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        self.figures.lock().busy.remove(&self.agent);
+        self.figures.inner.free.notify_all();
+    }
 }
 
 #[derive(Default)]
@@ -66,6 +97,10 @@ struct State {
     gone: HashSet<String>,
     /// The background agents that draw from a brief.
     board: illustrator::Board,
+    /// The agents whose files somebody has ([`Files`]).
+    busy: HashSet<String>,
+    /// The conversations that a fork's copy reads from.
+    copied: Vec<String>,
 }
 
 #[derive(Default)]
@@ -74,6 +109,10 @@ struct Live {
     transcript: bool,
     /// Drawn and not yet placed. What is left when the turn ends goes to the end of the turn.
     fresh: Vec<FigureId>,
+    /// The figures held back in this turn, with their titles.
+    held: Vec<(FigureId, String)>,
+    /// The last attempt was held back, so the next one shows.
+    passes: bool,
     /// The attempts that failed since the last figure was filed, and their tokens (proposal, §6).
     failed: u32,
     failed_tokens: u64,
@@ -105,28 +144,93 @@ pub fn estimated_tokens(source: &str) -> u64 {
 }
 
 impl Figures {
-    /// `root` is the config root.
+    /// `root` is the config root. `html` says that the interface has an HTML engine.
     pub fn new(
         root: PathBuf,
         engines: Registry,
+        html: bool,
         settings: Arc<Settings>,
         everyone: Mailbox,
         voice: Voice,
     ) -> Self {
+        let (work, jobs) = mpsc::channel::<Work>();
+        std::thread::Builder::new()
+            .name("kubiq-figures".to_string())
+            .spawn(move || jobs.into_iter().for_each(|job| job()))
+            .expect("the thread that writes figures");
         Self {
             inner: Arc::new(Inner {
                 store: Store::new(root.join("sessions")),
+                html,
                 engines,
                 settings,
                 everyone,
                 voice,
                 state: Mutex::new(State::default()),
+                free: Condvar::new(),
+                briefs: AtomicUsize::new(0),
+                work,
             }),
         }
     }
 
+    /// Do disk work on the worker. This is the only way for the coordinator to do any.
+    fn later(&self, work: impl FnOnce(&Figures) + Send + 'static) {
+        let figures = self.clone();
+        let job: Work = Box::new(move || work(&figures));
+        if self.inner.work.send(job).is_err() {
+            tracing::error!("the thread that writes figures is gone, so a change was lost");
+        }
+    }
+
+    /// Wait until the worker did what it has, for `bound` at most. For the end of the host.
+    pub fn flush(&self, bound: Duration) {
+        let (done, wait) = mpsc::channel();
+        self.later(move |_| {
+            let _ = done.send(());
+        });
+        if wait.recv_timeout(bound).is_err() {
+            tracing::warn!("the figures were not all written before the host stopped");
+        }
+    }
+
+    /// Take the files of an agent. It waits for whoever has them, so the coordinator must not call
+    /// it.
+    fn files(&self, agent: &str) -> Files {
+        let mut state = self.lock();
+        while state.busy.contains(agent) {
+            let free = &self.inner.free;
+            state = free.wait(state).unwrap_or_else(|e| e.into_inner());
+        }
+        self.reserve(&mut state, agent)
+    }
+
+    fn reserve(&self, state: &mut State, agent: &str) -> Files {
+        state.busy.insert(agent.to_string());
+        Files {
+            figures: self.clone(),
+            agent: agent.to_string(),
+        }
+    }
+
+    /// Write one figure. A conversation that was deleted meanwhile gets no directory back.
+    fn save(&self, files: &Files, stored: &Stored) -> std::io::Result<()> {
+        self.inner.store.save(&files.agent, stored)?;
+        if self.lock().gone.contains(&files.agent) {
+            self.inner.store.remove(&files.agent);
+            return Err(std::io::Error::other("this conversation was deleted"));
+        }
+        Ok(())
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.inner.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The formats this build draws, in the order to prefer them. `html` is the last one.
+    pub fn formats(&self) -> impl Iterator<Item = Format> + use<> {
+        let html = self.inner.html.then_some(Format::Html);
+        crate::mcp::FIGURE_FORMATS.iter().copied().chain(html)
     }
 
     /// Draw a source, with the preferred engine of the settings. A format the interface draws comes
@@ -142,21 +246,16 @@ impl Figures {
     /// Whether `agent` may draw one more figure, or revise `replaces`. Asked before the drawing, so
     /// a refusal costs nothing.
     pub fn admits(&self, agent: &str, replaces: Option<&FigureId>) -> Result<(), String> {
-        let state = self.lock();
-        self.admits_locked(&state, agent, replaces)
+        self.admits_in(&self.files(agent), replaces)
     }
 
-    fn admits_locked(
-        &self,
-        state: &State,
-        agent: &str,
-        replaces: Option<&FigureId>,
-    ) -> Result<(), String> {
-        if state.gone.contains(agent) {
+    fn admits_in(&self, files: &Files, replaces: Option<&FigureId>) -> Result<(), String> {
+        let agent = &files.agent;
+        if self.lock().gone.contains(agent) {
             return Err("this conversation was deleted".to_string());
         }
         match replaces {
-            Some(id) => match self.load_locked(state, agent, id) {
+            Some(id) => match self.load(files, id) {
                 None => Err(format!(
                     "`replaces`: this conversation has no figure {id}. Leave `replaces` out to draw a new one."
                 )),
@@ -172,15 +271,20 @@ impl Figures {
         }
     }
 
-    /// File a drawn figure: a new one, or one more revision. Holds it back if it has findings and
-    /// its id was never held back before.
+    /// File a drawn figure: a new one, or one more revision. Holds it back if it has findings,
+    /// unless its id or the attempt before it was held back.
+    ///
+    /// An attempt that names no id and has the title of a held figure corrects that figure.
     pub fn accept(&self, agent: &str, attempt: Attempt) -> Result<Filed, String> {
-        let mut state = self.lock();
-        self.admits_locked(&state, agent, attempt.replaces.as_ref())?;
-        let held = attempt
-            .replaces
-            .as_ref()
-            .and_then(|id| self.inner.store.load(agent, id));
+        let files = self.files(agent);
+        let replaces = attempt.replaces.or_else(|| {
+            let state = self.lock();
+            let mut held = state.agents.get(agent)?.held.iter();
+            held.find(|(_, title)| Some(title) == attempt.title.as_ref())
+                .map(|(id, _)| id.clone())
+        });
+        self.admits_in(&files, replaces.as_ref())?;
+        let held = replaces.as_ref().and_then(|id| self.load(&files, id));
         let mut stored = match held {
             Some(stored) => stored,
             None => {
@@ -192,25 +296,24 @@ impl Figures {
             stored.figure.title = title;
         }
 
-        let live = state.agents.entry(agent.to_string()).or_default();
-        stored.attempts += 1 + std::mem::take(&mut live.failed);
-        stored.source_tokens +=
-            estimated_tokens(&attempt.drawn.source) + std::mem::take(&mut live.failed_tokens);
+        let (transcript, passes) = {
+            let mut state = self.lock();
+            let live = state.agents.entry(agent.to_string()).or_default();
+            stored.attempts += 1 + std::mem::take(&mut live.failed);
+            stored.source_tokens +=
+                estimated_tokens(&attempt.drawn.source) + std::mem::take(&mut live.failed_tokens);
+            (live.transcript, std::mem::take(&mut live.passes))
+        };
 
         let id = stored.figure.id.clone();
-        let hold = !attempt.drawn.findings.is_empty() && !stored.held_back;
+        let hold = transcript && !passes && !stored.held_back && !attempt.drawn.findings.is_empty();
         if hold {
             stored.held_back = true;
+            stored.held = Some(attempt.drawn);
         } else {
-            stored.version += 1;
-            stored.figure.state = FigureState::Ready;
-            stored.figure.revisions.push(attempt.drawn);
-            let over = stored.figure.revisions.len().saturating_sub(REVISIONS_MAX);
-            stored.figure.revisions.drain(..over);
+            stored.show(attempt.drawn);
         }
-        self.inner
-            .store
-            .save(agent, &stored)
+        self.save(&files, &stored)
             .map_err(|error| format!("Kubiq could not write the figure: {error}"))?;
         tracing::info!(
             agent,
@@ -220,6 +323,15 @@ impl Figures {
             source_tokens = stored.source_tokens,
             "a figure was drawn"
         );
+        if let Some(live) = self.lock().agents.get_mut(agent) {
+            live.held.retain(|(held, _)| *held != id);
+            if hold {
+                live.held.push((id.clone(), stored.figure.title.clone()));
+                live.passes = true;
+            } else if transcript && !live.fresh.contains(&id) {
+                live.fresh.push(id.clone());
+            }
+        }
         if hold {
             return Ok(Filed::Held {
                 id,
@@ -227,10 +339,8 @@ impl Figures {
             });
         }
         let revision = stored.version;
-        if live.transcript {
-            if !live.fresh.contains(&id) {
-                live.fresh.push(id.clone());
-            }
+        if transcript {
+            // The pump places it.
         } else if let Some(project_id) = attempt.project {
             self.inner.everyone.send(Message::FigureShow {
                 project_id,
@@ -259,31 +369,86 @@ impl Figures {
         FigureFeed::new(self.clone(), agent.to_string())
     }
 
-    /// The user deleted this conversation. Its directory goes with the conversation's own.
-    pub fn forget(&self, agent: AgentId) {
+    /// The user deleted this conversation. `remove` takes its directory away: at once, or after a
+    /// fork's copy has read it.
+    pub fn forget(&self, agent: AgentId, remove: impl FnOnce() + Send + 'static) {
         let key = agent.to_string();
         let mut state = self.lock();
         state.agents.remove(&key);
+        let copied = state.copied.contains(&key);
         state.gone.insert(key);
+        drop(state);
+        if copied {
+            self.later(move |_| remove());
+        } else {
+            remove();
+        }
     }
 
-    /// Give a forked conversation its own copy of the figures its history names.
+    /// Give a forked conversation its own copy of the figures its history names. The worker makes
+    /// the copy. The files of the fork are taken here, so whoever reads or adds a figure of the
+    /// fork waits until the copy is complete.
+    ///
+    /// Best effort: a figure that does not copy is a card the fork's history lacks, not a fork that
+    /// fails.
     pub fn copy(&self, from: AgentId, to: AgentId) {
-        let _state = self.lock();
-        self.inner.store.copy(&from.to_string(), &to.to_string());
+        let from = from.to_string();
+        let files = {
+            let mut state = self.lock();
+            state.copied.push(from.clone());
+            self.reserve(&mut state, &to.to_string())
+        };
+        self.later(move |figures| {
+            for id in figures.inner.store.ids(&from) {
+                if figures.lock().gone.contains(&files.agent) {
+                    break;
+                }
+                let Some(mut stored) = figures.inner.store.load(&from, &id) else {
+                    continue;
+                };
+                stored.owner = files.agent.clone();
+                if let Err(error) = figures.save(&files, &stored) {
+                    tracing::warn!(figure = %id, "a figure was not copied to the fork: {error}");
+                }
+            }
+            let mut state = figures.lock();
+            if let Some(at) = state.copied.iter().position(|it| *it == from) {
+                state.copied.remove(at);
+            }
+        });
     }
 
     /// A figure that may reach a window, with the version it is at. `None` for an id this agent's
     /// store does not hold, and for a figure that is held back.
     fn shown(&self, agent: &str, id: &FigureId) -> Option<(FigureRecord, u64)> {
-        let state = self.lock();
-        let stored = self.load_locked(&state, agent, id)?;
+        let stored = self.load(&self.files(agent), id)?;
         stored.shown().then_some((stored.figure, stored.version))
     }
 
     /// The ids of an agent's figures, oldest first.
     fn ids(&self, agent: &str) -> Vec<FigureId> {
+        let _files = self.files(agent);
         self.inner.store.ids(agent)
+    }
+
+    /// Show the drawings of `ids` that are still held back: nothing replaced them.
+    fn release(&self, agent: &str, ids: &[FigureId]) {
+        if ids.is_empty() {
+            return;
+        }
+        let files = self.files(agent);
+        for id in ids {
+            let Some(mut stored) = self.load(&files, id) else {
+                continue;
+            };
+            let Some(drawn) = stored.held.take() else {
+                continue;
+            };
+            stored.show(drawn);
+            if let Err(error) = self.save(&files, &stored) {
+                tracing::warn!(figure = %id, "a held figure was not shown: {error}");
+            }
+        }
     }
 
     fn placed(&self, agent: &str, id: &FigureId) {
@@ -292,12 +457,22 @@ impl Figures {
         }
     }
 
+    /// The figures of the turn that ends and that are not placed. The held ones show from now on.
     fn take_fresh(&self, agent: &str) -> Vec<FigureId> {
-        self.lock()
-            .agents
-            .get_mut(agent)
-            .map(|live| std::mem::take(&mut live.fresh))
-            .unwrap_or_default()
+        let (mut fresh, held) = match self.lock().agents.get_mut(agent) {
+            Some(live) => {
+                live.passes = false;
+                (
+                    std::mem::take(&mut live.fresh),
+                    std::mem::take(&mut live.held),
+                )
+            }
+            None => return Vec::new(),
+        };
+        let held: Vec<FigureId> = held.into_iter().map(|(id, _)| id).collect();
+        self.release(agent, &held);
+        fresh.extend(held);
+        fresh
     }
 }
 
@@ -309,11 +484,17 @@ pub(crate) mod test_support {
 
     /// A service over a temporary root, and the bus its broadcasts go out on.
     pub(crate) fn figures() -> (Figures, tempfile::TempDir, bus::Hub, bus::HostEnd) {
+        figures_with(false)
+    }
+
+    /// The same, with an HTML engine in the interface or without one.
+    pub(crate) fn figures_with(html: bool) -> (Figures, tempfile::TempDir, bus::Hub, bus::HostEnd) {
         let root = tempfile::tempdir().unwrap();
         let (hub, host) = bus::hub();
         let figures = Figures::new(
             root.path().to_path_buf(),
             Registry::with_defaults(),
+            html,
             Arc::new(Settings::open(Box::new(MemorySettingsStore::new()))),
             host.mailbox(To::Everyone),
             host.voice(),
@@ -351,10 +532,17 @@ mod tests {
         }
     }
 
+    /// The key of an agent that has a transcript.
+    fn chat(figures: &Figures) -> String {
+        let agent = AgentId::generate();
+        let _feed = figures.feed(agent);
+        agent.to_string()
+    }
+
     #[test]
     fn a_figure_with_findings_is_held_back_once_and_the_second_attempt_shows() {
         let (figures, _root, _hub, _host) = figures();
-        let agent = AgentId::generate().to_string();
+        let agent = chat(&figures);
         let Filed::Held { id, earlier } = figures.accept(&agent, flawed(None)).unwrap() else {
             panic!("the first attempt is held back");
         };
@@ -373,10 +561,57 @@ mod tests {
         assert_eq!((record.revisions.len(), version), (1, 1));
     }
 
+    /// An agent that ignores the findings loses nothing, and it is not held back without end.
+    #[test]
+    fn a_held_figure_that_nothing_replaced_shows_at_the_end_of_the_turn() {
+        let (figures, _root, _hub, _host) = figures();
+        let agent = chat(&figures);
+        let titled = |title: &str| {
+            let mut attempt = flawed(None);
+            attempt.title = Some(title.to_string());
+            attempt
+        };
+        let Filed::Held { id: first, .. } = figures.accept(&agent, titled("One")).unwrap() else {
+            panic!("the first one is held back");
+        };
+        // Another figure, with no `replaces` and with findings too. It shows.
+        let second = shown_id(figures.accept(&agent, titled("Two")).unwrap());
+        assert_ne!(first, second);
+        assert!(figures.shown(&agent, &first).is_none());
+
+        assert_eq!(figures.take_fresh(&agent), [second, first.clone()]);
+        let (record, version) = figures.shown(&agent, &first).unwrap();
+        assert_eq!((record.revisions.len(), version), (1, 1));
+        assert_eq!(record.revisions[0].findings.len(), 1);
+        assert!(figures.take_fresh(&agent).is_empty(), "once");
+    }
+
+    /// The same title with no `replaces` is the correction, so there is one card and not two.
+    #[test]
+    fn a_correction_that_forgets_the_id_replaces_the_held_figure() {
+        let (figures, _root, _hub, _host) = figures();
+        let agent = chat(&figures);
+        let Filed::Held { id, .. } = figures.accept(&agent, flawed(None)).unwrap() else {
+            panic!("the first one is held back");
+        };
+        assert_eq!(shown_id(figures.accept(&agent, flawed(None)).unwrap()), id);
+        assert_eq!(figures.shown(&agent, &id).unwrap().1, 1);
+        assert_eq!(figures.take_fresh(&agent), [id]);
+    }
+
+    /// Kubiq does not see the turn of an agent in a pane end, so a held figure would be lost.
+    #[test]
+    fn a_figure_of_a_pane_is_never_held_back() {
+        let (figures, _root, _hub, _host) = figures();
+        let pane = AgentId::generate().to_string();
+        let id = shown_id(figures.accept(&pane, flawed(None)).unwrap());
+        assert!(figures.shown(&pane, &id).is_some());
+    }
+
     #[test]
     fn a_held_revision_leaves_the_earlier_one_on_show() {
         let (figures, _root, _hub, _host) = figures();
-        let agent = AgentId::generate().to_string();
+        let agent = chat(&figures);
         let id = shown_id(figures.accept(&agent, attempt(None)).unwrap());
         assert_eq!(
             figures.accept(&agent, flawed(Some(id.clone()))).unwrap(),
@@ -454,7 +689,51 @@ mod tests {
         let id = shown_id(figures.accept(&agent.to_string(), attempt(None)).unwrap());
         figures.copy(agent, fork);
         assert!(figures.shown(&fork.to_string(), &id).is_some());
-        figures.forget(agent);
+        figures.forget(agent, || {});
         assert!(figures.accept(&agent.to_string(), attempt(None)).is_err());
+    }
+
+    /// The fork draws at once, and the user deletes the source at once. The copy is complete all
+    /// the same.
+    #[test]
+    fn the_copy_of_a_fork_is_complete_before_the_fork_draws_and_before_a_delete() {
+        let (figures, root, _hub, _host) = figures();
+        let (agent, fork) = (AgentId::generate(), AgentId::generate());
+        for _ in 0..20 {
+            figures.accept(&agent.to_string(), attempt(None)).unwrap();
+        }
+        let dir = root.path().join("sessions").join(agent.to_string());
+        figures.copy(agent, fork);
+        let source = dir.clone();
+        figures.forget(agent, move || std::fs::remove_dir_all(source).unwrap());
+        figures.accept(&fork.to_string(), attempt(None)).unwrap();
+        assert_eq!(figures.ids(&fork.to_string()).len(), 21);
+        figures.flush(Duration::from_secs(10));
+        assert!(!dir.exists());
+    }
+
+    /// This thread has the files of the agent, so a call that waits for them never returns.
+    #[test]
+    fn what_the_coordinator_calls_never_waits_for_the_disk() {
+        let (figures, _root, _hub, _host) = figures();
+        let agent = AgentId::generate();
+        let _feed = figures.feed(agent);
+        let id = shown_id(figures.accept(&agent.to_string(), attempt(None)).unwrap());
+        let files = figures.files(&agent.to_string());
+
+        let fork = AgentId::generate();
+        figures.copy(agent, fork);
+        figures.retry(agent, ProjectId::generate(), &id);
+        assert!(!figures.illustrating());
+        assert!(figures.next_brief().is_none());
+        figures.stop_overdue(std::time::Instant::now());
+        figures.abandon("01JBTESTAGENTIDULID000000", "it did not start".to_string());
+        figures.stop_for(agent, "closed");
+        figures.stop_all(None);
+        let _feed = figures.feed(fork);
+        figures.forget(agent, || {});
+        drop(files);
+        figures.flush(Duration::from_secs(10));
+        assert!(figures.shown(&fork.to_string(), &id).is_some());
     }
 }

@@ -193,16 +193,7 @@ impl Scene {
     /// the fenced block under `## Drawing` — `json` is parsed, `compressed-json` is
     /// [`SceneError::Compressed`].
     pub fn parse(bytes: &[u8]) -> Result<Self, SceneError> {
-        let text = std::str::from_utf8(bytes).map_err(|_| SceneError::NotUtf8)?;
-        let head = text.trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
-        let json: Cow<'_, str> = if head.starts_with('{') {
-            Cow::Borrowed(head)
-        } else {
-            Cow::Owned(drawing_fence(text)?)
-        };
-        let value: Value =
-            serde_json::from_str(&json).map_err(|why| SceneError::Json(why.to_string()))?;
-        Ok(Self::from_json(&value))
+        Ok(Self::from_json(&document(bytes)?))
     }
 
     /// Build a scene from an already-parsed document. Public because a `excalidraw` fence inside a
@@ -266,6 +257,18 @@ impl Scene {
             bounds: self.bounds,
         }
     }
+}
+
+/// The JSON of a scene file, plain or in Markdown. [`Scene::parse`] says which forms.
+pub(crate) fn document(bytes: &[u8]) -> Result<Value, SceneError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| SceneError::NotUtf8)?;
+    let head = text.trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
+    let json: Cow<'_, str> = if head.starts_with('{') {
+        Cow::Borrowed(head)
+    } else {
+        Cow::Owned(drawing_fence(text)?)
+    };
+    serde_json::from_str(&json).map_err(|why| SceneError::Json(why.to_string()))
 }
 
 fn element_box(element: &Element) -> Rect {

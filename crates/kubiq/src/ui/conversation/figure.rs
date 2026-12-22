@@ -19,22 +19,23 @@ use gpui::{
 };
 use gpui_component::IconName;
 use kubiq_archify::tokens::{Preset, Token};
-use kubiq_proto::figure::{Drawn, FigureBlock, FigureId, FigureRecord, FigureState};
+use kubiq_proto::figure::{CARD_MAX_HEIGHT, Drawn, FigureId, FigureRecord, FigureState};
 
 use super::fence;
 use crate::app::AppState;
 use crate::app::figures::TAB_CAMERA;
 use crate::ext::panel::{ExtPanelSpec, register};
 use crate::ext::{Registry, ids};
+use crate::state::conversation::FigureCard;
 use crate::state::figures::{
-    self, Export, Fit, Home, Menu, MenuAct, Picture, fit, natural_size, node_at, revision_key,
+    self, Export, Fit, Home, Menu, MenuAct, Picture, Shared, fit, natural_size, node_at,
 };
 use crate::state::{MenuId, Region};
 use crate::theme::{self, Family, Role};
 use crate::ui::archify::{paint, theme as chart};
 use crate::ui::kit::menu::{MODAL_MENU_LAYER, context_menu_on};
 use crate::ui::kit::{ContextItem, ghost_button, icon_button, icon_button_if, loading, mono};
-use crate::ui::viewer::zoom_modal;
+use crate::ui::viewer::{scene, zoom_modal};
 
 /// The card's own padding and its accent edge, on both sides together.
 const CARD_CHROME: f32 = 2.0 + 2.0 * 12.0;
@@ -57,7 +58,7 @@ pub(super) struct Place<'a> {
 }
 
 /// The height signature of a card and its height before it is laid out.
-pub(super) fn shape(app: &AppState, block: &FigureBlock, width: f32) -> (impl Hash, Pixels) {
+pub(super) fn shape(app: &AppState, block: &FigureCard, width: f32) -> (impl Hash, Pixels) {
     let record = &block.figure;
     let state = match &record.state {
         FigureState::Drawing => (0u8, record.brief.as_ref().map_or(0, String::len)),
@@ -68,10 +69,12 @@ pub(super) fn shape(app: &AppState, block: &FigureBlock, width: f32) -> (impl Ha
         return ((state, record.title.len(), 0, (0, 0)), px(150.));
     };
     let drawn = &record.revisions[last];
-    let picture = app.figure_picture_peek(&revision_key(&record.id, last), drawn);
+    let picture = app.figure_picture_peek(record, last);
     let (kind, shown) = match &picture {
         Picture::Refused(reason) => (3 + reason.len(), 180.0),
         Picture::Unsupported(_) => (2, 180.0),
+        // The layout gives the height of blocks. A new source is a new revision.
+        Picture::Blocks(_) => (4, 240.0),
         _ => (1, card_fit(drawn, &picture, width).shown),
     };
     (
@@ -88,7 +91,7 @@ fn card_fit(drawn: &Drawn, picture: &Picture, width: f32) -> Fit {
 /// The figure in the transcript.
 pub(super) fn card(
     app: &AppState,
-    block: &FigureBlock,
+    block: &FigureCard,
     place: Place,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
@@ -111,31 +114,35 @@ pub(super) fn card(
             FigureState::Failed { .. } => theme::danger(),
             _ => theme::accent(),
         })
-        .bg(theme::surface())
-        .child(header(app, record, &place, &hover, cx));
+        .bg(theme::surface());
 
     let Some(last) = last else {
-        return card.child(waiting(record, &place, cx)).into_any_element();
+        return card
+            .child(header(record, None, &place, &hover, cx))
+            .child(waiting(record, &place, cx))
+            .into_any_element();
     };
     let drawn = &record.revisions[last];
-    let key = revision_key(&record.id, last);
-    let picture = app.figure_picture(&key, drawn);
+    let picture = app.figure_picture(record, last);
+    card = card.child(header(record, Some(&picture), &place, &hover, cx));
     card = match &picture {
         Picture::Refused(reason) => card.child(refused(record, drawn, reason, &place, cx)),
         Picture::Unsupported(format) => card.child(fence::code(
             &excerpt(&drawn.source),
             Some((format!("This build cannot draw {}", format.id()), false)),
         )),
+        Picture::Blocks(blocks) => card.child(laid_out(app, record, last, blocks, &place, cx)),
         _ => card.child(framed(record, last, drawn, &picture, &place, cx)),
     };
     card.children(progress(record, &place, cx))
         .into_any_element()
 }
 
-/// The title, what the figure holds, and the buttons that show on hover.
+/// The title, what the figure holds, and the buttons that show on hover. `picture` is the latest
+/// revision's. The handlers hold a pointer to the record, because each frame makes them again.
 fn header(
-    app: &AppState,
-    record: &FigureRecord,
+    record: &Shared,
+    picture: Option<&Picture>,
     place: &Place,
     hover: &SharedString,
     cx: &mut Context<AppState>,
@@ -149,7 +156,8 @@ fn header(
         .latest()
         .map(|drawn| drawn.counts.clone())
         .filter(|counts| !counts.is_empty());
-    let revision = (record.revisions.len() > 1).then(|| format!("rev {}", record.revisions.len()));
+    let latest = record.revisions.len().saturating_sub(1);
+    let revision = (record.number(latest) > 1).then(|| format!("rev {}", record.number(latest)));
     div()
         .w_full()
         .min_h(px(24.))
@@ -169,16 +177,14 @@ fn header(
         .children(revision.map(meta))
         .children(place.drawn_by.map(|name| meta(format!("\u{21b3} {name}"))))
         .child(div().flex_1())
-        .children(record.latest().map(|drawn| {
-            let key = revision_key(&record.id, record.revisions.len() - 1);
-            let pictured = app.figure_picture_peek(&key, drawn).size().is_some();
+        .children(picture.map(|picture| {
             div()
                 .flex()
                 .flex_none()
                 .items_center()
                 .invisible()
                 .group_hover(hover.clone(), |this| this.visible())
-                .when(pictured, |row| {
+                .when(picture.is_drawn(), |row| {
                     let (home, held) = (place.home, record.clone());
                     row.child(small(icon_button(
                         eid(place.id, &record.id, "zoom"),
@@ -186,12 +192,18 @@ fn header(
                         "Zoom",
                         false,
                         on(&cx.entity(), move |this, _, cx| {
-                            let last = held.revisions.len() - 1;
-                            this.open_figure(home, held.clone(), last, None, cx)
+                            this.open_figure(home, held.clone(), latest, None, cx)
                         }),
                     )))
                 })
-                .children(exports(place.id, place.home, record, drawn, pictured, cx))
+                .children(exports(
+                    place.id,
+                    place.home,
+                    record,
+                    latest,
+                    picture.size().is_some(),
+                    cx,
+                ))
         }))
         .into_any_element()
 }
@@ -200,12 +212,11 @@ fn header(
 fn exports(
     prefix: &str,
     home: Home,
-    record: &FigureRecord,
-    drawn: &Drawn,
+    record: &Shared,
+    revision: usize,
     pictured: bool,
     cx: &mut Context<AppState>,
 ) -> [AnyElement; 2] {
-    let drawn = Arc::new(drawn.clone());
     [
         (MenuAct::Copy, IconName::Copy, "Copy", "copy"),
         (
@@ -216,7 +227,7 @@ fn exports(
         ),
     ]
     .map(|(act, icon, tip, part)| {
-        let (drawn, title, view) = (drawn.clone(), record.title.clone(), cx.entity());
+        let (record, view) = (record.clone(), cx.entity());
         small(icon_button(
             eid(prefix, &record.id, part),
             icon,
@@ -227,9 +238,9 @@ fn exports(
                 let menu = Menu {
                     act,
                     at: (f32::from(at.x), f32::from(at.y)),
-                    title: title.clone(),
+                    title: record.title.clone(),
                     home,
-                    drawn: drawn.clone(),
+                    drawn: Arc::new(record.revisions[revision].clone()),
                     pictured,
                 };
                 view.update(cx, |this, cx| this.open_figure_menu(menu, cx));
@@ -241,7 +252,7 @@ fn exports(
 
 /// The picture at the width of the card, cut at the card's height, with its clicks.
 fn framed(
-    record: &FigureRecord,
+    record: &Shared,
     revision: usize,
     drawn: &Drawn,
     picture: &Picture,
@@ -302,29 +313,92 @@ fn framed(
                 }));
     }
     if fit.cut() {
-        frame = frame.child(
-            div()
-                .absolute()
-                .bottom_0()
-                .left_0()
-                .w_full()
-                .h(px(FADE))
-                .flex()
-                .items_end()
-                .justify_center()
-                .pb_1()
-                .bg(linear_gradient(
-                    0.,
-                    linear_color_stop(ground, 0.25),
-                    linear_color_stop(theme::fade(ground, 0.), 1.),
-                ))
-                .child(
-                    mono("Open to see all of it", theme::text_muted())
-                        .text_size(theme::font(Family::Conversation, Role::Meta)),
-                ),
-        );
+        frame = frame.child(fade(ground));
     }
     frame.into_any_element()
+}
+
+/// What covers the end of a picture that the card cuts.
+fn fade(ground: gpui::Rgba) -> gpui::Div {
+    div()
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .w_full()
+        .h(px(FADE))
+        .flex()
+        .items_end()
+        .justify_center()
+        .pb_1()
+        .bg(linear_gradient(
+            0.,
+            linear_color_stop(ground, 0.25),
+            linear_color_stop(theme::fade(ground, 0.), 1.),
+        ))
+        .child(
+            mono("Open to see all of it", theme::text_muted())
+                .text_size(theme::font(Family::Conversation, Role::Meta)),
+        )
+}
+
+/// Blocks at the width of the card. The layout gives the height, up to the height of a card, and a
+/// taller one fades from the next frame on.
+fn laid_out(
+    app: &AppState,
+    record: &Shared,
+    revision: usize,
+    blocks: &crate::state::a2ui::Parsed,
+    place: &Place,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let ground = theme::app_bg();
+    let key = format!("{}-{}", place.id, record.camera(revision));
+    let cut = app.figures.cut.borrow().contains(&key);
+    let (home, held, view) = (place.home, record.clone(), cx.entity());
+    let measure = canvas(
+        move |bounds, _, cx| {
+            let cut = f32::from(bounds.size.height) > CARD_MAX_HEIGHT as f32 + 0.5;
+            view.update(cx, |this, cx| {
+                let cuts = this.figures.cut.get_mut();
+                let changed = match cut {
+                    true => cuts.insert(key),
+                    false => cuts.remove(&key),
+                };
+                if changed {
+                    cx.notify();
+                }
+            });
+        },
+        |_, _, _, _| {},
+    );
+    let selector = format!("figure-picture-{}", record.id);
+    div()
+        .id(eid(place.id, &record.id, "picture"))
+        .debug_selector(move || selector)
+        .relative()
+        .w_full()
+        .max_h(px(CARD_MAX_HEIGHT as f32))
+        .flex()
+        .flex_col()
+        .flex_none()
+        .overflow_hidden()
+        .rounded_md()
+        .bg(ground)
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.open_figure(home, held.clone(), revision, None, cx)
+        }))
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .flex_none()
+                .p_3()
+                .child(measure.absolute().inset_0().size_full())
+                .child(crate::ui::a2ui::still(blocks)),
+        )
+        .when(cut, |frame| frame.child(fade(ground)))
+        .into_any_element()
 }
 
 /// The picture itself, which fills the box the caller sizes.
@@ -333,6 +407,12 @@ fn art(picture: &Picture) -> gpui::Div {
         Picture::Scene(scene) => {
             div().child(paint::still(scene.clone()).absolute().inset_0().size_full())
         }
+        Picture::Drawing(drawing) => div().child(
+            scene::drawing_still(drawing.clone())
+                .absolute()
+                .inset_0()
+                .size_full(),
+        ),
         Picture::Image(image) => div().child(
             img(gpui::ImageSource::Image(image.image.clone()))
                 .absolute()
@@ -349,6 +429,7 @@ fn art(picture: &Picture) -> gpui::Div {
 /// The ground a picture lies on. A scene covers its edges with it, so it must be the scene's own.
 fn ground(picture: &Picture) -> gpui::Rgba {
     let preset = match picture {
+        Picture::Drawing(drawing) => return scene::ground_of(drawing),
         Picture::Scene(scene) => scene.preset,
         _ => Preset::Classic,
     };
@@ -548,8 +629,8 @@ pub fn dialog_controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement
             ))
             .child(word(format!(
                 "Revision {} of {}",
-                dialog.revision + 1,
-                dialog.record.revisions.len()
+                dialog.record.number(dialog.revision),
+                dialog.record.number(dialog.record.revisions.len() - 1)
             )))
             .child(icon_button_if(
                 "figure-revision-next",
@@ -623,12 +704,13 @@ pub fn dialog_controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement
             on(&view, |this, window, cx| this.ask_about_figure(window, cx)),
         )
     });
+    let picture = app.figure_picture_peek(&dialog.record, dialog.revision);
     let exports = exports(
         "figure-dialog",
         dialog.home,
         &dialog.record,
-        drawn,
-        true,
+        dialog.revision,
+        picture.size().is_some(),
         cx,
     );
     div()
@@ -710,7 +792,7 @@ fn figure_of(key: &str) -> Option<FigureId> {
     FigureId::parse(key.split_once('/')?.1)
 }
 
-fn shown<'a>(app: &'a AppState, key: &str) -> Option<(Home, &'a FigureRecord)> {
+fn shown<'a>(app: &'a AppState, key: &str) -> Option<(Home, &'a Shared)> {
     let (project, record) = app.figures.shown.get(&figure_of(key)?)?;
     Some((Home::Project(*project), record))
 }
@@ -727,19 +809,24 @@ fn tab(app: &AppState, key: &str, window: &mut Window, cx: &mut Context<AppState
         drawn_by: None,
     };
     let hover = SharedString::from(key.to_string());
-    let body = match record.revisions.len().checked_sub(1) {
+    let last = record.revisions.len().checked_sub(1);
+    let picture = last.map(|last| app.figure_picture(record, last));
+    let head = header(record, picture.as_ref(), &place, &hover, cx);
+    let body = match last.zip(picture) {
         None => div()
             .p_3()
             .child(waiting(record, &place, cx))
             .into_any_element(),
-        Some(last) => {
+        Some((last, picture)) => {
             let drawn = &record.revisions[last];
             let camera = format!("{TAB_CAMERA}{}", record.id);
-            match app.figure_picture(&revision_key(&record.id, last), drawn) {
+            match picture {
                 Picture::Scene(scene) => zoom_modal::scene_body(app, &camera, &scene, window, cx),
                 Picture::Image(image) => {
                     crate::ui::viewer::diagram::surface(app, &camera, image, cx)
                 }
+                Picture::Drawing(drawing) => scene::drawing_live(app, &camera, drawing, cx),
+                Picture::Blocks(blocks) => zoom_modal::blocks_body(&camera, &blocks),
                 Picture::Pending => crate::ui::viewer::note("Drawing\u{2026}", theme::text_faint()),
                 Picture::Refused(reason) => div()
                     .p_3()
@@ -769,7 +856,7 @@ fn tab(app: &AppState, key: &str, window: &mut Window, cx: &mut Context<AppState
                 .py_1()
                 .border_b_1()
                 .border_color(theme::border())
-                .child(header(app, record, &place, &hover, cx)),
+                .child(head),
         )
         .child(div().flex_1().min_h(px(0.)).flex().flex_col().child(body))
         .into_any_element()

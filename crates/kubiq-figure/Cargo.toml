@@ -9,7 +9,7 @@ publish = false
 [features]
 # Drawing: layout and charts. The host turns it on. The contract crate does not, so no layout
 # engine enters the interface's graph.
-draw = ["dep:dugong"]
+draw = ["dep:dugong", "dep:kubiq-draw"]
 # The shapes `tree` and `radial`, from a port of the Eclipse Layout Kernel. Off by default: the crate
 # declares Apache-2.0, but the code that it ports is under EPL-2.0. Read the duties of that licence
 # before you ship a build with it.
@@ -20,6 +20,8 @@ kubiq-archify = { path = "../kubiq-archify" }
 serde = { version = "1.0", features = ["derive"] }
 # The order of the nodes and of the series is the order that the agent wrote.
 serde_json = { version = "1", features = ["preserve_order"] }
+# The reader of Excalidraw and draw.io. A small leaf, with an XML reader and an inflater.
+kubiq-draw = { path = "../kubiq-draw", optional = true }
 # The Dagre port that `merman` already brings. **This pin and `merman`'s in `crates/kubiq/Cargo.toml`
 # move together.** Its API is not a supported surface, so `layout/dagre.rs` holds every call to it.
 dugong = { version = "=0.8.0", optional = true }

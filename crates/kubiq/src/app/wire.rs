@@ -2763,7 +2763,8 @@ impl AppState {
                 );
                 // A redraw of the figure in the dialog reaches the dialog too.
                 if let kubiq_proto::conversation::ConvUpdate::Figure(block) = update.as_ref() {
-                    self.refresh_figure_dialog(&block.figure);
+                    let home = crate::state::figures::Home::Agent(agent_id);
+                    self.refresh_figure_dialog(home, &block.figure);
                 }
                 // What the Control screen's activity feed files for this update, if anything.
                 let feed = match update.as_ref() {

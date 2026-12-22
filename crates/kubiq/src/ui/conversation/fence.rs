@@ -13,6 +13,7 @@ use gpui::{
 use gpui_component::text::{MarkdownExtensions, MarkdownNode};
 
 use crate::app::{AppState, DiagramEntry};
+use crate::state::diagrams::Keyed;
 use crate::state::figures::{fit, mermaid_source};
 use crate::state::zoom::ImageZoom;
 use crate::theme;
@@ -44,17 +45,24 @@ pub(super) fn extensions() -> &'static MarkdownExtensions {
 
 /// What the row of a body with fences is as tall as, beyond its prose: the state of each picture.
 /// It asks for no picture, because most rows of a long transcript are not on screen.
-pub(super) fn shape(app: &AppState, sources: &[String], width: f32) -> (Vec<(u8, u32)>, Pixels) {
+pub(super) fn shape(app: &AppState, sources: &[Keyed], width: f32) -> (Vec<(u8, u32)>, Pixels) {
     let mut taller = 0.0;
+    let mut fitted = |size| {
+        let height = fit(size, width).height;
+        taller += height;
+        height.to_bits()
+    };
     let states = sources
         .iter()
-        .map(|source| match app.diagram_peek(source) {
+        .map(|source| match app.diagram_peek_of(source) {
+            // The picture left the memory, and it comes back when the row is on screen.
+            None if let Some(size) = source.size.get() => (3, fitted(size)),
             None | Some(DiagramEntry::Pending) => (0, 0),
             Some(DiagramEntry::Failed(reason)) => (1, reason.len() as u32),
             Some(DiagramEntry::Ready(picture)) => {
-                let height = fit((picture.width, picture.height), width).height;
-                taller += height;
-                (2, height.to_bits())
+                let size = (picture.width, picture.height);
+                source.size.set(Some(size));
+                (2, fitted(size))
             }
         })
         .collect();
@@ -63,9 +71,9 @@ pub(super) fn shape(app: &AppState, sources: &[String], width: f32) -> (Vec<(u8,
 
 /// Hand the pictures of `sources` to the renderer, which cannot reach the window's cache. A picture
 /// that nothing has drawn yet is asked for.
-pub(super) fn publish(app: &AppState, sources: &[String]) {
+pub(super) fn publish(app: &AppState, sources: &[Keyed]) {
     for source in sources {
-        diagram::publish(app, source);
+        diagram::publish_keyed(app, source);
     }
 }
 
@@ -74,13 +82,7 @@ fn drawn(source: &str) -> AnyElement {
     match diagram::resolved(source) {
         Some(DiagramEntry::Ready(picture)) => {
             let fit = fit((picture.width, picture.height), width);
-            let target = ImageZoom::image(
-                source,
-                "Diagram",
-                picture.image.clone(),
-                picture.width,
-                picture.height,
-            );
+            let target = ImageZoom::diagram(source, &picture);
             let image = img(gpui::ImageSource::Image(picture.image))
                 .flex_none()
                 .w(px(fit.width))

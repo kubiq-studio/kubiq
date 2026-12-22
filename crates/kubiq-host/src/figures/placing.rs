@@ -9,7 +9,7 @@
 //! - **A call that cannot be `draw_figure` claims nothing.** A file read, a search or a command can
 //!   print an id ([`Claim`]).
 //! - **What no result claimed goes to the end of the turn.** That covers a harness that shows no
-//!   result text.
+//!   result text, and a figure that was held back and that nothing replaced.
 //! - **A replayed history takes the same path**, so a resumed conversation draws its figures again.
 //!   One that the history does not name goes to the end of the history.
 
@@ -146,8 +146,10 @@ impl Placing {
 
     /// The stored figures that a replayed history did not name, to send at its end.
     pub fn at_history_end(&mut self) -> Vec<ConvUpdate> {
-        let held = self.feed.figures.ids(&self.feed.agent);
-        held.into_iter()
+        let ids = self.feed.figures.ids(&self.feed.agent);
+        // Held back in a turn that Kubiq did not see end.
+        self.feed.figures.release(&self.feed.agent, &ids);
+        ids.into_iter()
             .filter_map(|id| self.place(id, None, None))
             .collect()
     }

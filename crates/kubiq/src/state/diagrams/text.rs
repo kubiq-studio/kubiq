@@ -72,6 +72,21 @@ static FONTS: LazyLock<Fonts> = LazyLock::new(|| {
     }
 });
 
+/// The system fonts for the HTML engine. The first use reads the font directories.
+#[cfg(feature = "html-figures")]
+pub mod system {
+    use super::{FONTS, fontdb};
+
+    pub fn database() -> &'static fontdb::Database {
+        &FONTS.options.fontdb
+    }
+
+    /// The family that a diagram is drawn with.
+    pub fn sans_serif() -> &'static str {
+        &FONTS.family
+    }
+}
+
 /// The CSS `font-family` a diagram is drawn with.
 pub(super) fn font_family() -> String {
     if FONTS.family.is_empty() {

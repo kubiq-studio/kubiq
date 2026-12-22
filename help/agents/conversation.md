@@ -46,12 +46,13 @@ with its footer.
 
 ## Figures
 
-An agent can draw a diagram or a chart into its conversation. A Mermaid block in a reply draws as a picture too.
+An agent can draw a diagram, a chart, a drawing, a still page or a set of cards and tables into its conversation. A Mermaid block in a reply draws as a picture too.
 
 - Click a figure to open it large, where you can pan and zoom. The arrows go through its revisions, and the play
   button goes through its steps if it has any.
 - Click a part that names a file or a folder to go there.
-- Point at the card to copy the figure or save it to the project, as PNG, SVG or its source.
+- Point at the card to copy the figure or save it to the project, as PNG, SVG or its source. Cards and tables
+  give their source only.
 - **Ask about this** puts the figure and the selected part into the composer, ready for your question.
 - **Retry** draws a failed figure again. **Ask the agent to correct it** writes the request for you to send.
 

@@ -7,7 +7,7 @@ summary: Editor-like chat tabs — many, movable to any dockable region, each a 
 read_when: you are changing a chat tab, the control that starts or attaches a conversation, or which conversation a tab shows
 updated: 2026-12-22
 verified: 2026-12-15
-code_anchors: [crates/kubiq/src/ui/chat/mod.rs, crates/kubiq/src/ui/chat/sidebar.rs, crates/kubiq/src/state/chat.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/app/chat.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/boot.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/conversation/info.rs, crates/kubiq/src/ui/conversation/find.rs, crates/kubiq/src/ui/conversation/figure.rs, crates/kubiq/src/ui/conversation/fence.rs, crates/kubiq/src/state/figures.rs, crates/kubiq/src/app/figures.rs, crates/kubiq/tests/figures.rs, crates/kubiq/src/state/transcript_find.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/ask.rs, crates/kubiq/src/app/ask.rs, crates/kubiq/src/ui/ask.rs, crates/kubiq-proto/src/ask.rs]
+code_anchors: [crates/kubiq/src/ui/chat/mod.rs, crates/kubiq/src/ui/chat/sidebar.rs, crates/kubiq/src/state/chat.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/app/chat.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/boot.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/conversation/info.rs, crates/kubiq/src/ui/conversation/find.rs, crates/kubiq/src/ui/conversation/figure.rs, crates/kubiq/src/ui/conversation/fence.rs, crates/kubiq/src/state/figures.rs, crates/kubiq/src/app/figures.rs, crates/kubiq/tests/figures.rs, crates/kubiq/src/state/transcript_find.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/ask.rs, crates/kubiq/src/app/ask.rs, crates/kubiq/src/ui/ask.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq/src/state/html_engine.rs, crates/kubiq/src/state/html_engine/takumi.rs, crates/kubiq/src/state/html_engine/raster.rs]
 depends_on: [feat-workbench]
 review_cycle: monthly
 ---
@@ -255,15 +255,24 @@ call that spawned the subagent, with `↳` and the subagent's type.
 - **A click** on a node with a path opens that file, or reveals that folder. A click anywhere else opens the
   dialog, with the node selected if there is one.
 - **The dialog** is the zoom modal with a pan and zoom camera. Its footer goes through the revisions and the
-  steps. A step lights its parts, dims the rest and shows its caption. A selected node shows its note.
+  steps. It stays on its revision when the agent draws a new one. A step lights its parts, dims the rest and shows its caption. A selected node shows its note.
   *Ask about this* puts the figure's title and id, and the node, into the composer and sends nothing.
-- **Copy and Save to project** offer PNG, SVG and the source. Save asks for a path in the project and never
+- **Blocks are cards, tables and columns** from A2UI display components, in the look of the window. They take
+  the width of the card, and scroll in the dialog and in the tab. Nothing in them acts, opens a link or loads.
+- **An Excalidraw or a draw.io drawing** has its own ground in both themes. It loads no embedded image: an
+  empty box marks its place.
+- **Copy and Save to project** offer PNG, SVG and the source. Blocks offer the source only. Save asks for a path in the project and never
   replaces a file that exists.
 - **An agent in a terminal pane has no transcript**, so its figure opens a centre tab. The same id refreshes
   the tab. A figure of a project that is not on screen opens its tab when the project is.
 
-This build draws a revision that carries a scene (`graph`, `chart`), `mermaid` and `svg`. Any other format
-shows its source. The settings row *Agents can draw figures* writes `HostSettings::figures`. It applies to agents started after it.
+- **An HTML page** is a still picture 720 wide, in the colours of the theme. A theme change draws it again.
+  Nothing in it runs and nothing loads: a script, an event handler, an address, a form control or a number that
+  makes a very large picture is an error. The agent hears it at once.
+
+This build draws a revision that carries a scene (`graph`, `chart`, `archify`), `mermaid`, `svg`, `blocks`,
+`excalidraw`, `drawio` and `html`. A build with no HTML engine shows the source of a page, and its agents do not
+hear of the format. The settings row *Agents can draw figures* writes `HostSettings::figures`. It applies to agents started after it.
 
 ### Permission asks
 
@@ -619,13 +628,25 @@ web-link policy as `follow_link`; an absolute path needs no project. `crates/kub
 **Figures.** `Conversation::upsert_figure` places a figure, and `insert_block` moves every index that the record
 holds into `blocks`. `visible_blocks()` mirrors a subagent's figures into the main transcript, where their rows
 have no anchor. `picture_shapes()` gives `plan_rows()` the height and the signature of each row with a picture,
-from the caches alone. `ui/conversation/figure.rs` draws the card, the dialog's controls, the tab
+from the caches alone: it reads no source, and a fence keeps its cache keys (`diagrams::Keyed`). A record is
+shared (`state::figures::Shared`), so a card and its click handlers hold a pointer. A picture is asked for only by
+the card, the dialog or the tab that draws it. `read_figures()` reads the source on another thread, and the
+picture goes into the `Pictures` cache of [`workbench-ide.md`](./workbench-ide.md) under a hash of its content.
+The dialog names its revision by number. The host can drop that revision from its limited list, and then
+`Dialog::refresh()` keeps it from the dialog's own record. `ui/conversation/figure.rs` draws the card, the dialog's controls, the tab
 (`ext::ids::FIGURE_PANEL`) and the Copy and Save menus. `ui/conversation/fence.rs` is the text view's extension
 for a closed fence, over the diagram cache of `app/chat.rs`. `app/figures.rs` holds the clicks, the exports and
 the messages. `AppState::picture_of` is the one `match` that says which formats draw. A scene is painted by
 `ui/archify/paint.rs`: `still()` in the card, `preview()` under a camera. An agent's SVG goes through
-`state/a2ui/svg.rs`. `FigureRender` is drawn off the frame thread and always answered once, on the host that
-asked. `crates/kubiq/tests/figures.rs` covers these, and `figures_capture` in `tests/capture.rs` photographs them.
+`state/a2ui/svg.rs`. The window reads `blocks`, `excalidraw` and `drawio` again with the checks of the host
+(`kubiq_figure::blocks`, `kubiq_draw::bounded`). `ui::a2ui::still()` draws blocks with no callback, and
+`ui/viewer/scene.rs` draws the two others. An `html` page goes through `state/html_engine.rs`: the check
+`kubiq_figure::html`, one engine of its `Registry` on a thread with a time limit (`takumi`, with the Cargo feature
+`html-figures`), and `raster.rs`, which makes the blurs small and refuses a picture that is too slow to
+rasterise. The queue of the diagram cache carries the page, so the theme rules of a diagram hold for it, but it has
+no disk tier. `FigureRender` is drawn off the frame thread and always answered once, on the host that
+asked. `crates/kubiq/tests/figures.rs` covers these, and `figures_capture`, `html_figure_capture` and
+`figure_formats_capture` in `tests/capture.rs` photograph them.
 
 **Dock** (`crates/kubiq/src/state/dock.rs`). `ChatId` is a locally minted counter, `Display` and `FromStr` so
 it round-trips through the dock's payload like a pane id. `PanelKind::Chat(ChatId)`'s `class` is `Free`,

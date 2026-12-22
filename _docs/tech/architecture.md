@@ -336,7 +336,9 @@ drawn, so it needs no group, no label, no icon and no predicate. Each is handed 
 which therefore builds no registry of its own — and that is one step *earlier* than the five UI
 containers, because the coordinator starts before the first window. They are also the fields that are
 unconditional rather than `#[cfg(feature = "ui")]`: a headless build still syncs a board and still
-discovers a project's runner targets. A second binary over these same
+discovers a project's runner targets. `html_engines` (`kubiq::state::html_engine::Registry`) is a UI field that the
+host has to know of: `run` passes `coordinator::start_with` whether it is empty, and agents get the `html` figure
+format only when it is not. A headless build passes `false`. A second binary over these same
 crates hands in a different value and cannot skip a step, because `run` is the whole sequence up to
 `window`. The boot is therefore testable, and a test substitutes the memory stores through `Boot`.
 

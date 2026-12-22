@@ -2117,13 +2117,14 @@ impl Render for AppState {
         self.sync_catalog_fields(window, cx);
         self.sync_policy_fields(window, cx);
         self.skip_opens();
+        self.refresh_image_zoom(cx);
         // Made anonymous straight away so the frame stops borrowing the window: the queue below
         // is drained on the same `&mut self` the tree was built from.
         let tree = ui::shell::render(self, window, cx).into_any_element();
         // Diagrams a viewer found it needed while the tree was being built. Started here, where
         // the update the frame was built inside is done with `AppState` — never from inside one,
         // and never on this thread.
-        self.drain_diagram_asks(cx);
+        self.drain_diagram_asks(window, cx);
         self.drain_exported_asks(cx);
         self.settle_figures(cx);
         self.settle_image_zoom(window, cx);

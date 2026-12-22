@@ -6,9 +6,10 @@
 use std::io;
 use std::path::PathBuf;
 
-use kubiq_proto::figure::{FigureId, FigureRecord, FigureState, Format};
+use kubiq_proto::figure::{Drawn, FigureId, FigureRecord, FigureState, Format};
 use serde::{Deserialize, Serialize};
 
+use super::REVISIONS_MAX;
 use crate::atomic::write_atomic;
 
 /// How much work a brief is worth, which decides the model.
@@ -51,6 +52,9 @@ pub struct Stored {
     /// It was held back once for its findings, so it is never held back again.
     #[serde(default)]
     pub held_back: bool,
+    /// The drawing that is held back. It shows at the end of the turn if nothing replaced it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<Drawn>,
     /// Present where a background agent draws it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commission: Option<Commission>,
@@ -64,6 +68,7 @@ impl Stored {
                 title,
                 state: FigureState::Ready,
                 revisions: Vec::new(),
+                dropped: 0,
                 brief: None,
                 model: None,
             },
@@ -72,8 +77,25 @@ impl Stored {
             attempts: 0,
             source_tokens: 0,
             held_back: false,
+            held: None,
             commission: None,
         }
+    }
+
+    /// Add a revision that a window may have. The oldest goes when there are too many.
+    pub fn show(&mut self, drawn: Drawn) {
+        self.held = None;
+        self.version += 1;
+        self.figure.state = FigureState::Ready;
+        self.figure.revisions.push(drawn);
+        let over = self.figure.revisions.len().saturating_sub(REVISIONS_MAX);
+        self.figure.revisions.drain(..over);
+        self.count_dropped();
+    }
+
+    fn count_dropped(&mut self) {
+        let kept = self.figure.revisions.len() as u64;
+        self.figure.dropped = self.version.saturating_sub(kept);
     }
 
     /// Whether a window may have it. A figure whose only attempt was held back may not. A card that
@@ -104,9 +126,12 @@ impl Store {
     pub fn load(&self, agent: &str, id: &FigureId) -> Option<Stored> {
         let path = self.path(agent, id);
         let bytes = std::fs::read(&path).ok()?;
-        serde_json::from_slice(&bytes)
+        let mut stored: Stored = serde_json::from_slice(&bytes)
             .inspect_err(|error| tracing::warn!("{} does not read: {error}", path.display()))
-            .ok()
+            .ok()?;
+        // A file from before the field dropped revisions and did not say so.
+        stored.count_dropped();
+        Some(stored)
     }
 
     pub fn save(&self, agent: &str, stored: &Stored) -> io::Result<()> {
@@ -134,25 +159,15 @@ impl Store {
         self.ids(agent).len()
     }
 
-    /// Copy every figure of `from` to `to`. Best effort: a figure that does not copy is a card a
-    /// fork's history lacks, not a fork that fails.
-    pub fn copy(&self, from: &str, to: &str) {
-        for id in self.ids(from) {
-            let Some(mut stored) = self.load(from, &id) else {
-                continue;
-            };
-            stored.owner = to.to_string();
-            if let Err(error) = self.save(to, &stored) {
-                tracing::warn!(figure = %id, "a figure was not copied to the fork: {error}");
-            }
-        }
+    /// Take away the directory of a deleted conversation, which a write in flight brought back.
+    pub fn remove(&self, agent: &str) {
+        let _ = std::fs::remove_dir_all(self.sessions.join(agent));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kubiq_proto::figure::{Drawn, Format};
 
     #[test]
     fn a_figure_round_trips_and_a_stray_file_is_not_one() {
@@ -171,6 +186,24 @@ mod tests {
         assert_eq!(store.ids("agent"), vec![stored.figure.id.clone()]);
         assert_eq!(store.load("agent", &stored.figure.id), Some(stored));
         assert_eq!(store.count("another"), 0);
+    }
+
+    /// A file from before revisions had numbers says only how many revisions have shown.
+    #[test]
+    fn an_older_file_gets_its_revision_numbers() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path().to_path_buf());
+        let mut stored = Stored::new("agent", "Title".to_string());
+        let drawn = Drawn::source_only(Format::Svg, "<svg/>".to_string());
+        stored.figure.revisions = vec![drawn; 2];
+        stored.version = 7;
+        let mut json = serde_json::to_value(&stored).unwrap();
+        json["figure"].as_object_mut().unwrap().remove("dropped");
+        let path = store.path("agent", &stored.figure.id);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, json.to_string()).unwrap();
+        let read = store.load("agent", &stored.figure.id).unwrap().figure;
+        assert_eq!((read.number(0), read.number(1)), (6, 7));
     }
 
     #[test]

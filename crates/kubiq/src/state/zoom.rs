@@ -5,8 +5,8 @@
 //! on the same pan-and-zoom camera [`crate::state::viewport`] already gives a panel. One record,
 //! because only one instance is ever up at a time, on [`crate::state::overlay::Layer`]'s own rule.
 //!
-//! The modal shows an image or a [`Scene`]. The native painter draws a scene again for each frame,
-//! so it is sharp at every scale. An SVG is pixels by the time GPUI draws it. When the camera
+//! The modal shows an image, a [`Scene`], a [`Drawing`] or blocks. The window paints all but the
+//! image again for each frame, so they are sharp at every scale. An SVG is pixels by the time GPUI draws it. When the camera
 //! settles, the modal rasterises it again at the new scale, off the frame thread. A bitmap has no
 //! more pixels to give and stays as it is.
 
@@ -16,8 +16,10 @@ use std::time::Duration;
 
 use gpui::{AnyElement, Context, Image, ImageFormat, RenderImage};
 use kubiq_archify::scene::Scene;
+use kubiq_draw::Drawing;
 
-use crate::app::AppState;
+use crate::app::{AppState, DiagramPicture};
+use crate::state::a2ui::Parsed;
 
 /// The longest side, in device pixels, that an SVG is rasterised at.
 pub const SHARP_MAX: u32 = 4096;
@@ -35,6 +37,10 @@ pub enum ZoomPicture {
     },
     /// Painted by `ui/archify/paint.rs`, with its hover, its focus and its motion.
     Scene(Arc<Scene>),
+    /// Painted by `ui/viewer/scene.rs`.
+    Drawing(Arc<Drawing>),
+    /// An A2UI surface. It fills the width of the modal and scrolls, so it has no camera.
+    Blocks(Arc<Parsed>),
 }
 
 /// The controls a caller puts at the left of the modal's footer, built again for each frame.
@@ -55,6 +61,8 @@ pub struct ImageZoom {
     pub title: String,
     pub picture: ZoomPicture,
     pub controls: Option<ZoomControls>,
+    /// The source of a Mermaid fence. The window draws it again when the theme changes.
+    pub mermaid: Option<String>,
     pub(crate) sharp: Sharp,
 }
 
@@ -91,14 +99,23 @@ impl ImageZoom {
         Self::new(key.into(), title.into(), ZoomPicture::Scene(scene))
     }
 
-    fn new(key: String, title: String, picture: ZoomPicture) -> Self {
+    pub fn new(key: String, title: String, picture: ZoomPicture) -> Self {
         Self {
             key,
             title,
             picture,
             controls: None,
+            mermaid: None,
             sharp: Sharp::default(),
         }
+    }
+
+    /// The picture of a Mermaid fence, under the source as its key.
+    pub fn diagram(source: &str, picture: &DiagramPicture) -> Self {
+        let image = picture.image.clone();
+        let mut zoom = Self::image(source, "Diagram", image, picture.width, picture.height);
+        zoom.mermaid = Some(source.to_string());
+        zoom
     }
 
     /// The same picture, with `controls` in the modal's footer.
@@ -107,19 +124,21 @@ impl ImageZoom {
         self
     }
 
-    /// The picture's own size.
+    /// The picture's own size. Zero for blocks, which take the width of the modal.
     pub fn size(&self) -> (f32, f32) {
         match &self.picture {
             ZoomPicture::Image { width, height, .. } => (*width, *height),
             ZoomPicture::Scene(scene) => (scene.view_box[0] as f32, scene.view_box[1] as f32),
+            ZoomPicture::Drawing(drawing) => (drawing.bounds.width(), drawing.bounds.height()),
+            ZoomPicture::Blocks(_) => (0.0, 0.0),
         }
     }
 
-    /// The image it shows, or `None` for a scene.
+    /// The image it shows, or `None` for a picture that the window paints.
     pub fn as_image(&self) -> Option<&Arc<Image>> {
         match &self.picture {
             ZoomPicture::Image { image, .. } => Some(image),
-            ZoomPicture::Scene(_) => None,
+            ZoomPicture::Scene(_) | ZoomPicture::Drawing(_) | ZoomPicture::Blocks(_) => None,
         }
     }
 

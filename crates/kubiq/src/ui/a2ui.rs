@@ -36,7 +36,9 @@ use gpui_component::{Icon, IconName, Sizable as _, Size};
 use serde_json::Value;
 
 use crate::state::a2ui::live::Field;
-use crate::state::a2ui::{Children, Component, Dynamic, Kind, MAX_DEPTH, Scope, Surface, scoped};
+use crate::state::a2ui::{
+    Children, Component, Dynamic, Kind, MAX_DEPTH, Parsed, Scope, Surface, scoped,
+};
 use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::eid2;
@@ -95,6 +97,41 @@ pub struct Ctx<'a> {
     pub on_action: FireAction,
     pub on_value: WriteAction,
     pub on_link: LinkAction,
+    /// A picture of a surface and not a surface that a reader uses, such as a figure of an agent.
+    /// A card does not answer the pointer, and no text of it loads a picture.
+    pub still: bool,
+}
+
+/// Draw a surface that has display components only, as a picture: nothing in it acts.
+pub fn still(parsed: &Parsed) -> AnyElement {
+    let (fields, invalid, tabs) = (HashMap::new(), HashMap::new(), HashMap::new());
+    render(&Ctx {
+        surface: &parsed.surface,
+        model: &parsed.model,
+        fields: &fields,
+        invalid: &invalid,
+        blocked: false,
+        tabs: &tabs,
+        open_modal: None,
+        on_tab: Rc::new(|_, _, _, _| {}),
+        on_modal: Rc::new(|_, _, _| {}),
+        on_action: Rc::new(|_, _, _| {}),
+        on_value: Rc::new(|_, _, _, _| {}),
+        on_link: std::sync::Arc::new(|_, _, _, _| {}),
+        still: true,
+    })
+}
+
+/// Whether the Markdown view would load something for this text, or read it as HTML.
+fn loads(text: &str) -> bool {
+    use markdown::mdast::Node;
+    fn any(node: &Node) -> bool {
+        matches!(
+            node,
+            Node::Image(_) | Node::ImageReference(_) | Node::Html(_)
+        ) || node.children().into_iter().flatten().any(any)
+    }
+    markdown::to_mdast(text, &markdown::ParseOptions::gfm()).map_or(true, |tree| any(&tree))
 }
 
 /// Draw a surface, from its root down.
@@ -177,7 +214,7 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
             };
             // The catalog says `Text` is a Markdown subset, and a heading drawn as its own hash is
             // the reason to honour that. A run with no markup in it skips the block layout.
-            match markup(&body) {
+            match markup(&body) && !(ctx.still && loads(&body)) {
                 true => div()
                     .text_size(theme::font(Family::Chrome, role))
                     .text_color(colour)
@@ -280,14 +317,24 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
             1.5,
         ),
 
-        Kind::Card { child } => card(eid2("a2ui-card", id, scope.key()), theme::border(), false)
-            .p_2()
-            .gap_2()
-            .child(match child {
+        Kind::Card { child } => {
+            let child = match child {
                 Some(child) => node(ctx, child, depth + 1, scope),
                 None => note("empty card"),
-            })
-            .into_any_element(),
+            };
+            match ctx.still {
+                true => slab(theme::border())
+                    .p_2()
+                    .gap_2()
+                    .child(child)
+                    .into_any_element(),
+                false => card(eid2("a2ui-card", id, scope.key()), theme::border(), false)
+                    .p_2()
+                    .gap_2()
+                    .child(child)
+                    .into_any_element(),
+            }
+        }
 
         Kind::Divider { axis } => match axis.as_deref() == Some("vertical") {
             // `self_stretch` rather than a full height: a divider has to draw whatever its row's
@@ -822,12 +869,24 @@ fn container(
             .into_any_element();
     }
 
-    root.children(
-        children
-            .ids()
-            .iter()
-            .map(|id| node(ctx, id, depth + 1, scope)),
-    )
+    root.children(children.ids().iter().map(|id| {
+        let child = node(ctx, id, depth + 1, scope);
+        let weight = ctx.surface.get(id).and_then(|child| child.weight);
+        match weight.filter(|_| !column) {
+            // The weights share the whole width of a row, as `flex: <weight>` does. A share of the
+            // rest only would give the same column of a table another width in each row.
+            Some(weight) => div()
+                .flex()
+                .flex_col()
+                .min_w(px(0.))
+                .flex_grow(weight)
+                .flex_shrink(1.)
+                .flex_basis(px(0.))
+                .child(child)
+                .into_any_element(),
+            None => child,
+        }
+    }))
     .into_any_element()
 }
 
@@ -1086,7 +1145,7 @@ fn button_label(ctx: &Ctx, child: Option<&str>, depth: u32, scope: Scope<'_>) ->
 /// A2UI names 59 Material-flavoured icons and Kubiq draws a smaller, differently-shaped set. Only
 /// the honest matches are here — a name with no equivalent is drawn as the name, because a glyph
 /// that nearly means the right thing is worse than none.
-fn icon_for(name: &str) -> Option<IconName> {
+pub fn icon_for(name: &str) -> Option<IconName> {
     Some(match name {
         "accountCircle" => IconName::CircleUser,
         "add" => IconName::Plus,

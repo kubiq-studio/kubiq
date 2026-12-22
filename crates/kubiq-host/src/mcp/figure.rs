@@ -4,9 +4,11 @@
 //!
 //! 1. **Read.** The source is an argument, or a file under the agent's own project folder, resolved
 //!    exactly as `kubiq-archify` resolves its paths.
-//! 2. **Draw.** The host draws `graph`, `chart` and `archify` and checks their geometry.
-//! 3. **Ask a window.** The interface draws `mermaid` and `svg`, so one window reports the size and
-//!    the findings. A preview is the same round trip for every format, because a picture is drawn in
+//! 2. **Draw.** The host draws `graph`, `chart` and `archify` and checks their geometry. It reads
+//!    `blocks`, `excalidraw` and `drawio` for their errors, and the interface draws them.
+//! 3. **Ask a window.** Only the interface can draw `mermaid`, `svg` and `html`, so one window
+//!    reports the size and the findings. A preview is the same round trip for every format, because
+//!    a picture is drawn in
 //!    a window only (`D44`). It says [`Message::FigureRender`] through the host's own voice and
 //!    waits in [`crate::browser::Commands`], as a `kubiq-browser` call does, and it takes one of that
 //!    server's places. With no window the figure is accepted, and the answer says so.
@@ -38,13 +40,17 @@ use crate::figures::illustrator::Brief;
 use crate::figures::store::{Commission, Detail};
 use crate::figures::{Attempt, Figures, Filed};
 
-/// The formats this build draws, in the order the tool prefers them.
+/// The formats this build always draws, in the order the tool prefers them. [`Figures::formats`]
+/// adds `html` where the interface has an engine for it.
 pub const FORMATS: &[Format] = &[
     Format::Graph,
     Format::Chart,
     Format::Archify,
     Format::Mermaid,
+    Format::Blocks,
     Format::Svg,
+    Format::Excalidraw,
+    Format::Drawio,
 ];
 
 /// The most files a brief names, and the most bytes in all of them.
@@ -79,19 +85,19 @@ fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
-fn format_names() -> String {
-    let names: Vec<&str> = FORMATS.iter().map(|it| it.id()).collect();
+fn format_names(figures: &Figures) -> String {
+    let names: Vec<&str> = figures.formats().map(Format::id).collect();
     names.join(", ")
 }
 
 /// A format this build draws, or the error that lists them.
-fn format_of(name: &str) -> Result<Format, String> {
+fn format_of(figures: &Figures, name: &str) -> Result<Format, String> {
     Format::parse(name)
-        .filter(|format| FORMATS.contains(format))
+        .filter(|format| figures.formats().any(|it| it == *format))
         .ok_or_else(|| {
             format!(
                 "`format`: this build does not draw \"{name}\". Use one of {}.",
-                format_names()
+                format_names(figures)
             )
         })
 }
@@ -119,12 +125,16 @@ fn draw_figure(
     {
         return sketch(figures, window, args, facts, asker);
     }
-    let format = str_arg(args, "format")
-        .ok_or_else(|| format!("`format` is required: one of {}, or help", format_names()))?;
+    let format = str_arg(args, "format").ok_or_else(|| {
+        format!(
+            "`format` is required: one of {}, or help",
+            format_names(figures)
+        )
+    })?;
     if format == "help" {
-        return help(args).map(Value::String);
+        return help(figures, args).map(Value::String);
     }
-    let format = format_of(format)?;
+    let format = format_of(figures, format)?;
     let (title, replaces) = title_and_replaces(args)?;
     let preview = args
         .get("preview")
@@ -175,7 +185,8 @@ fn draw_figure(
             };
             format!(
                 "figure {id} is not shown yet. Findings: {findings}.{still} Correct the source and \
-                 call {DRAW_FIGURE} again with replaces={id}. The next attempt always shows."
+                 call {DRAW_FIGURE} again with replaces={id}. The next attempt always shows. If \
+                 there is none, the user sees this one at the end of your turn."
             )
         }
     };
@@ -221,7 +232,9 @@ fn brief(figures: &Figures, args: &Value, facts: &AgentFacts) -> Result<Value, S
         }
     }
     let (title, replaces) = title_and_replaces(args)?;
-    let format = str_arg(args, "format").map(format_of).transpose()?;
+    let format = str_arg(args, "format")
+        .map(|name| format_of(figures, name))
+        .transpose()?;
     let detail = match args.get("detail").filter(|detail| !detail.is_null()) {
         Some(detail) => serde_json::from_value::<Detail>(detail.clone())
             .map_err(|_| "`detail`: use simple or rich".to_string())?,
@@ -305,8 +318,8 @@ fn sketch(
     let mut text = String::new();
     let made = (|| {
         let format = str_arg(args, "format")
-            .ok_or_else(|| format!("`format` is required: one of {}", format_names()))?;
-        let format = format_of(format)?;
+            .ok_or_else(|| format!("`format` is required: one of {}", format_names(figures)))?;
+        let format = format_of(figures, format)?;
         let source = source_of(&roots, args)?;
         text = text_of(&source);
         let ask = Ask {
@@ -355,13 +368,13 @@ fn answer(line: String, picture: Option<String>) -> Value {
 }
 
 /// `format: "help"`: the grammar of the format that `source` names, or the list of formats.
-fn help(args: &Value) -> Result<String, String> {
+fn help(figures: &Figures, args: &Value) -> Result<String, String> {
     match str_arg(args, "source") {
-        Some(name) => Ok(kubiq_figure::help(format_of(name)?)),
+        Some(name) => Ok(kubiq_figure::help(format_of(figures, name)?)),
         None => Ok(format!(
             "Formats, in the order to prefer them: {}. Call with format=help and source set to one \
              of these names for its grammar, an example and its rules.",
-            format_names()
+            format_names(figures)
         )),
     }
 }
@@ -422,11 +435,15 @@ fn within(size: u64, what: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `file` is a path that [`resolve`] answered. A link that took its place since then is refused.
 fn read(file: &Path) -> Result<String, String> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    std::fs::File::open(file)
-        .and_then(|handle| handle.take(SOURCE_MAX as u64 + 1).read_to_end(&mut bytes))
+    let (handle, _) = crate::publish::open_checked(file)
+        .ok_or("the file cannot be opened, or it changed while Kubiq read it")?;
+    handle
+        .take(SOURCE_MAX as u64 + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
     within(bytes.len() as u64, "the file")?;
     String::from_utf8(bytes).map_err(|_| "the file is not UTF-8 text".to_string())
@@ -461,7 +478,7 @@ fn make(
     for (id, meta) in &mut drawn.nodes {
         said.extend(check_node(ask.roots, id, meta)?);
     }
-    let by_window = !ask.format.is_scene();
+    let by_window = ask.format.needs_window();
     if !by_window && !ask.preview {
         return Ok(Made {
             drawn,
@@ -483,7 +500,7 @@ fn make(
                 said.push("the window sent no picture".to_string());
             }
         }
-        // The source of a scene format was right: the host drew it. Only the picture is missing.
+        // The host read the source, and it was right. Only the picture is missing.
         Rendered::Refused(reason) if !by_window => {
             said.push(format!("there is no picture: {reason}"));
         }
@@ -609,7 +626,7 @@ pub fn answered(result: &Result<Box<FigureRendered>, String>) -> crate::browser:
 mod tests {
     use super::*;
     use crate::browser::Commands;
-    use crate::figures::test_support::figures;
+    use crate::figures::test_support::figures_with;
     use crate::mcp::registry::{ProjectFacts, Registry};
     use crate::mcp::server::{Serving, start};
     use kubiq_proto::bus::{FromClient, HostEnd, Hub};
@@ -632,7 +649,12 @@ mod tests {
     }
 
     fn rig() -> Rig {
-        let (figures, root, hub, host) = figures();
+        rig_with(false)
+    }
+
+    /// `html` says that the interface has an HTML engine.
+    fn rig_with(html: bool) -> Rig {
+        let (figures, root, hub, host) = figures_with(html);
         let project = tempfile::tempdir().unwrap();
         let commands = Arc::new(Commands::new());
         let facts = AgentFacts {
@@ -718,6 +740,48 @@ mod tests {
         assert_eq!(rig.files(), 1);
     }
 
+    /// The host reads these formats itself, so an error comes back with no window.
+    #[test]
+    fn blocks_and_the_drawings_are_read_with_no_window() {
+        let rig = rig();
+        for format in ["blocks", "excalidraw", "drawio", "archify"] {
+            let help = rig.text(json!({"format": "help", "source": format}));
+            let example = help
+                .split("```")
+                .nth(1)
+                .unwrap()
+                .split_once('\n')
+                .unwrap()
+                .1;
+            let text = rig.text(json!({"title": "T", "format": format, "source": example}));
+            assert!(text.contains("drawn"), "{format}: {text}");
+            assert!(!text.contains("window"), "{format}: {text}");
+        }
+        assert_eq!(rig.files(), 4);
+        let button = json!({"components": [{"id": "root", "component": "Button"}]});
+        for (format, source, says) in [
+            ("blocks", button, "components[0] \"root\": Button is not"),
+            (
+                "excalidraw",
+                json!({"elements": [{"type": "text"}]}),
+                "elements[0].x",
+            ),
+            ("drawio", json!("<mxfile>"), "did not parse"),
+        ] {
+            let args = json!({"title": "T", "format": format, "source": source});
+            let error = rig.call(args).unwrap_err();
+            assert!(error.contains(says), "{format}: {error}");
+        }
+        let mut document = kubiq_archify::guide::starter("architecture", "T", "t").unwrap();
+        document["components"][0]["sources"] = json!([{"path": "/etc/passwd"}]);
+        let args = json!({"title": "T", "format": "archify", "source": document});
+        assert!(
+            rig.call(args)
+                .unwrap_err()
+                .contains("not inside a project root")
+        );
+    }
+
     #[test]
     fn help_and_the_refusals_file_nothing() {
         let rig = rig();
@@ -766,8 +830,24 @@ mod tests {
     }
 
     #[test]
+    fn html_is_a_format_only_where_the_interface_draws_it() {
+        let help = json!({"format": "help"});
+        assert!(!rig().text(help.clone()).contains("html"));
+        let rig = rig_with(true);
+        assert!(rig.text(help).contains("drawio, html"));
+        let grammar = rig.text(json!({"format": "help", "source": "html"}));
+        assert!(grammar.contains("--accent"), "{grammar}");
+        // The host's own check answers, with no window.
+        let script = json!({"title": "T", "format": "html", "source": "<script>1</script>"});
+        let error = rig.call(script).unwrap_err();
+        assert!(error.contains("script"), "{error}");
+        assert_eq!(rig.files(), 0);
+    }
+
+    #[test]
     fn a_window_reports_the_size_of_a_mermaid_figure_and_its_findings_hold_it_back_once() {
         let rig = rig();
+        let _feed = rig.figures.feed(rig.facts.key.parse().unwrap());
         let flawed = || {
             window_said(FigureRendered {
                 width: 300.0,
@@ -846,6 +926,29 @@ mod tests {
             let error = rig.call(ask("link.json")).unwrap_err();
             assert!(error.contains("not inside a project root"), "{error}");
         }
+    }
+
+    /// The path was checked, and then a link took the place of the file or of its folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_is_swapped_in_after_the_check_is_not_read() {
+        use std::os::unix::fs::symlink;
+        let (project, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(outside.path().join("a.txt"), "the secret").unwrap();
+        let folder = project.path().join("dir");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.txt"), "fine").unwrap();
+        let roots = [project.path().to_path_buf()];
+        let checked = resolve(&roots, "dir/a.txt").unwrap();
+        assert_eq!(read(&checked).unwrap(), "fine");
+
+        std::fs::remove_file(folder.join("a.txt")).unwrap();
+        symlink(outside.path().join("a.txt"), folder.join("a.txt")).unwrap();
+        assert!(read(&checked).unwrap_err().contains("changed"));
+
+        std::fs::remove_dir_all(&folder).unwrap();
+        symlink(outside.path(), &folder).unwrap();
+        assert!(read(&checked).unwrap_err().contains("changed"));
     }
 
     #[test]
