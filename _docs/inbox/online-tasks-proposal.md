@@ -50,7 +50,7 @@ workflow, over Azure DevOps and GitHub.
 | The current branch says which activity is active. A cache covers branches with another name | Kept as one kind of evidence of several (`O4`) |
 | Every command is idempotent and repairs what is missing | Kept: **Start** is also **Resume** (`O6`) |
 | `hold` stashes and switches back | Dropped: a worktree per activity needs no stash |
-| `context.md` in, `review.yaml` out, validate, then apply | Kept as a draft in the interface and MCP tools (`O9`) |
+| A context document in, a review file out, validate, then apply | Kept as a draft in the interface and MCP tools (`O9`) |
 | Neutral filter, string ids, capability flags | Kept: the task-source layer has the same three |
 | `IssueTracker` and `VCSProvider` are separate, so Jira and Bitbucket can pair | Kept (`O5`) |
 | `VCSProvider` also holds local git (checkout, stash, commit) | Not kept: local git is the git worker's |
