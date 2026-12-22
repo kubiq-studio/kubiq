@@ -78,7 +78,7 @@ through two upstreams of one container. The host knows it by connection, contain
 | **Filters** | The standard fields, the chosen custom ones, and a query in the provider's language where it has one | The current sprint or milestone, when there is one |
 | **Fields** | Which custom fields are on the card, in the filters, in the detail (`U6`) | None |
 | **New item** | Type, and a value for each required field | From the filters |
-| **Work on this** | Assign, change state, branch pattern | All on. `feature/{key}-{slug}` |
+| **Work on this** | Which writes are ticked in its dialog (assign, change state), and the branch pattern | Both ticked. `feature/{key}-{slug}` |
 | **Agents** | Read, comment, change state, open a pull request | Read. The rest asks |
 
 **A new upstream needs two or three answers.** The rest is filled in, and the page shows what it means at once.

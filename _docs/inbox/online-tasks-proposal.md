@@ -110,7 +110,10 @@ stash.
 | **Update** | Merges the base branch into the workspace |
 | **Finish** | After the merge: moves the item to done when the provider did not, and offers to remove the workspace and the branch |
 
-Each verb lists what it will write upstream before the first use. The project settings turn each part on or off.
+**Each verb asks before it writes upstream, every time.** One small dialog lists the writes, each with a tick:
+*Assign to me*, *Change the state from New to Active*. The project settings say which are ticked at first. One
+click confirms them all. With no tick the verb still does its local part, and with nothing to write there is no
+dialog. *Settled.* **Cost:** one more click for each item. The dialog is also where the user picks another state.
 
 ## 2. The screens
 
@@ -219,11 +222,10 @@ GitLab, Jira, Bitbucket and Gitea follow as rows of the same table, with no new 
 
 ## 4. For the owner to decide
 
-1. **O5** — **Work on this** assigns the item and changes its state with no question, after the first use.
-2. **U2** — the first view is *mine and unassigned, in the current sprint*.
-3. **U3** — a group (an epic, a feature, a milestone) is only context, and never a task in Kubiq.
-4. **U8** — the connect page in two steps.
-5. **Edition** — the layer and GitHub are in the base. [`editions-proposal`](./editions-proposal.md) §7 lists GitHub
+1. **U2** — the first view is *mine and unassigned, in the current sprint*.
+2. **U3** — a group (an epic, a feature, a milestone) is only context, and never a task in Kubiq.
+3. **U8** — the connect page in two steps.
+4. **Edition** — the layer and GitHub are in the base. [`editions-proposal`](./editions-proposal.md) §7 lists GitHub
    as an example of a paid task source, so this needs a yes before slice 2.
 
 ## Related docs
