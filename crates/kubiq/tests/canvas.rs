@@ -16,7 +16,7 @@ use kubiq::state::conversation::ConvBlock;
 use kubiq::web_export::bridge::FromCanvas;
 use kubiq_proto::bus::{self, FromClient, To};
 use kubiq_proto::canvas::{
-    Anchor, CanvasDoc, CanvasEvent, CanvasId, CanvasRecord, CanvasRequest, CanvasState,
+    Anchor, CanvasComment, CanvasDoc, CanvasEvent, CanvasId, CanvasRecord, CanvasRequest, CanvasState,
     EVENT_BYTES_MAX, Looked, Pack, RevisionInfo, Snapshot, TEXT_BYTES_MAX,
 };
 use kubiq_proto::conversation::ConvUpdate;
@@ -435,6 +435,14 @@ fn the_document_waits_for_its_packs_and_the_chrome(cx: &mut TestAppContext) {
     let next = a_doc(3, &[Pack::Charts, Pack::ThreeD]);
     fixture.event(&record.id, CanvasEvent::Doc(Box::new(next.clone())), cx);
     assert_eq!(asked(cx), ["canvas-3d"]);
+    // A comment in that time reaches the chrome with the document.
+    let comment = CanvasComment {
+        number: 1,
+        anchor: Anchor::default(),
+        thread: Vec::new(),
+        resolved: false,
+    };
+    fixture.event(&record.id, CanvasEvent::Comments(vec![comment]), cx);
     fixture.pack(Pack::ThreeD, cx);
     fixture.event(&record.id, CanvasEvent::Doc(Box::new(next)), cx);
     let data = json!({"n": 9});
@@ -442,7 +450,8 @@ fn the_document_waits_for_its_packs_and_the_chrome(cx: &mut TestAppContext) {
     fixture.event(&record.id, event, cx);
     let sent = fixture.sent(&key, cx);
     let kinds: Vec<_> = sent.iter().map(|frame| frame["type"].clone()).collect();
-    assert_eq!(kinds, ["doc", "data"]);
+    assert_eq!(kinds, ["doc", "comments", "data"]);
+    assert_eq!(sent[1]["comments"][0]["number"], 1);
 
     // The browser loaded the chrome again. It gets everything again, with the new data.
     fixture.frame(&key, FromCanvas::Ready, cx);

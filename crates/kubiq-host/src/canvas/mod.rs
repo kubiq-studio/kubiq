@@ -46,6 +46,7 @@ use crate::figures::placing::Feed;
 use crate::mcp::{AgentFacts, FigureWindow};
 use crate::settings::Settings;
 use crate::shelf::{Files, Shelf};
+use crate::web_assets::WebAssets;
 use store::{Store, Stored};
 
 /// The most canvases one conversation keeps, the closed ones included.
@@ -134,8 +135,8 @@ pub struct Desk {
     pub facts: AgentFacts,
     /// The project folder, or why nothing can be saved there.
     pub folder: Result<PathBuf, String>,
-    /// The directory that holds the web bundles (`crate::web_assets`).
-    pub bundles: PathBuf,
+    /// Has the libraries, or downloads them to this host.
+    pub packs: Arc<Mutex<WebAssets>>,
 }
 
 /// At most `max` characters of `text`.
@@ -431,7 +432,7 @@ impl Canvases {
                 canvases.pin(at, snapshot, &desk.facts)
             }),
             CanvasRequest::Save => self.apart(at, move |canvases, at| {
-                let path = canvases.save_to(at, &desk.folder?, &desk.bundles)?;
+                let path = canvases.save_to(at, &desk.folder?, &desk.packs)?;
                 canvases.say(at, CanvasEvent::Saved { path });
                 Ok(())
             }),

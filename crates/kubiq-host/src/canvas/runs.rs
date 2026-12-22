@@ -452,7 +452,8 @@ impl Canvases {
         }
     }
 
-    /// Let go of a run that has no process and that nobody resumes.
+    /// Let go of a run that has no process and that nobody resumes. A message that came after the
+    /// stop gets a new run.
     fn retire_parked(&self, state: &mut State, at: &At) {
         let board = &mut state.board;
         let done = |run: &Run| run.retire && run.phase == Phase::Parked;
@@ -460,6 +461,12 @@ impl Canvases {
             && let Some(run) = board.runs.remove(at)
         {
             board.keys.remove(&run.key.to_string());
+            if run.wake {
+                let mut next = Run::new();
+                next.wake = true;
+                board.keys.insert(next.key.to_string(), at.clone());
+                board.runs.insert(at.clone(), next);
+            }
             if let Some(clean) = run.clean {
                 self.inner.shelf.later(clean);
             }

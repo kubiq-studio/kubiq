@@ -343,8 +343,8 @@ struct Coordinator {
     tasksrc_service: crate::tasksrc::service::TaskSrc,
     /// The vendor bundles a web panel needs, on disk in the shared workarea. Holds a row per fetch
     /// in flight and nothing else — the download is a thread of its own, for the same reason a
-    /// clone is.
-    web_assets: WebAssets,
+    /// clone is. A thread that saves a canvas asks it too, and nobody holds the lock while it waits.
+    web_assets: Arc<Mutex<WebAssets>>,
     /// Kubiq's own documentation: where the bundle this build ships was found, and the catalogue
     /// parsed out of it once. Answers every ask itself — no thread, no watcher list, unlike
     /// [`Self::web_assets`], for the reason [`crate::help`]'s module doc gives. `Arc` because the
@@ -1538,7 +1538,9 @@ impl Coordinator {
         // exist by then; kept under this name for every use from here on, the way `web_assets`
         // has always been told it.
         let shared_workarea = shared_workarea_path;
-        let web_assets = WebAssets::new(std::path::PathBuf::from(&shared_workarea));
+        let web_assets = Arc::new(Mutex::new(WebAssets::new(std::path::PathBuf::from(
+            &shared_workarea,
+        ))));
         // The provider family shares the connector family's keychain — one store, one probe of
         // whether this platform has one — and is built before the backend because it is what
         // lends `select` the key a backend is constructed with.
@@ -2093,7 +2095,7 @@ impl Coordinator {
         // A bundle fetch is not cancelled with the window that asked: another window may be
         // waiting on the same one, and the bytes are worth having whoever wanted them. This only
         // stops it being told.
-        self.web_assets.client_gone(client);
+        self.web_assets.lock().unwrap().client_gone(client);
         // Its database sessions close, and what they were running is stopped.
         self.db.client_gone(client);
         // A browser command it was carrying out will never be answered.
@@ -3476,7 +3478,8 @@ impl Coordinator {
             // touches no network: a bundle already on disk is answered from here.
             Message::EnsureWebBundle { app } => {
                 let (asker, _) = self.sinks(client);
-                self.web_assets.ensure(client, &app, asker);
+                let mut web_assets = self.web_assets.lock().unwrap();
+                web_assets.ensure(client, &app, asker);
             }
 
             // Kubiq's own documentation. Resolved and, if needed, unpacked inline — no thread and
@@ -6806,7 +6809,7 @@ impl Coordinator {
                 ..Default::default()
             },
             folder,
-            bundles: PathBuf::from(&self.shared_workarea).join("web"),
+            packs: self.web_assets.clone(),
         }
     }
 

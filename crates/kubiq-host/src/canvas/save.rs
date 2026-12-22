@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use kubiq_proto::canvas::{CanvasDoc, CanvasId, Pack};
 use serde_json::{Value, json};
@@ -22,6 +23,7 @@ use serde_json::{Value, json};
 use super::store::page_path;
 use super::{At, Canvases, NO_CANVAS, bundle};
 use crate::atomic::write_atomic_with;
+use crate::web_assets::WebAssets;
 
 const PRELUDE: &str = include_str!("../../../kubiq/assets/web/canvas/prelude.js");
 const STAGE: &str = include_str!("../../../kubiq/assets/web/canvas/stage.js");
@@ -41,7 +43,7 @@ impl Canvases {
         &self,
         at: &At,
         project: &Path,
-        bundles: &Path,
+        packs: &Mutex<WebAssets>,
     ) -> Result<String, String> {
         let (title, doc) = {
             let files = self.files(at.agent);
@@ -56,7 +58,7 @@ impl Canvases {
             )
         };
         // All of it is made before the first file is written.
-        let html = stand_alone(&title, &doc, bundles)?;
+        let html = stand_alone(&title, &doc, packs)?;
         let slug: String = crate::mcp::slug(&title).chars().take(60).collect();
         let slug = match slug.trim_matches('-') {
             "" => "canvas",
@@ -65,18 +67,8 @@ impl Canvases {
         let project = std::fs::canonicalize(project)
             .map_err(|error| format!("Kubiq could not open the project folder: {error}"))?;
         let home = folder(&project, "canvas")?;
-        let (name, dir) = own_folder(&home, slug, &at.id)?;
-        let page = folder(&dir, "page")?;
-        for (path, text) in &doc.files {
-            page_path(path)?;
-            let mut parts: Vec<&str> = path.split('/').collect();
-            let file = parts.pop().unwrap_or_default();
-            let mut dir = page.clone();
-            for part in parts {
-                dir = folder(&dir, part)?;
-            }
-            write(&dir, file, text)?;
-        }
+        let (name, dir) = own_folder(&home, slug, at)?;
+        swap_page(&dir, &doc)?;
         write(&dir, "data.json", &pretty(&doc.data))?;
         write(&dir, &format!("{slug}.html"), &html)?;
         Ok(format!("canvas/{name}"))
@@ -112,10 +104,62 @@ fn folder(dir: &Path, name: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// Put the files of the page in `dir/page`, in place of all that a save before it left there. The new
+/// folder is complete before the old one moves, and the old one comes back if the swap fails.
+fn swap_page(dir: &Path, doc: &CanvasDoc) -> Result<(), String> {
+    let page = dir.join("page");
+    if std::fs::symlink_metadata(&page).is_ok() {
+        folder(dir, "page")?;
+    }
+    // A name of its own, so nothing is there and no link can wait for it.
+    let own = CanvasId::generate();
+    let (new, old) = (format!(".page-new-{own}"), format!(".page-old-{own}"));
+    let (new, old) = (folder(dir, &new)?, dir.join(old));
+    let swapped = write_page(&new, doc).and_then(|()| {
+        let failed = |error| format!("Kubiq could not replace the folder page: {error}");
+        let had = std::fs::symlink_metadata(&page).is_ok();
+        if had {
+            std::fs::rename(&page, &old).map_err(failed)?;
+        }
+        std::fs::rename(&new, &page).map_err(|error| {
+            if had && let Err(error) = std::fs::rename(&old, &page) {
+                tracing::error!(
+                    "the page before this one stays at {}: {error}",
+                    old.display()
+                );
+            }
+            failed(error)
+        })
+    });
+    // Neither follows a link.
+    let rest = if swapped.is_ok() { &old } else { &new };
+    if let Err(error) = std::fs::remove_dir_all(rest)
+        && error.kind() != ErrorKind::NotFound
+    {
+        tracing::warn!("{} stays: {error}", rest.display());
+    }
+    swapped
+}
+
+fn write_page(page: &Path, doc: &CanvasDoc) -> Result<(), String> {
+    for (path, text) in &doc.files {
+        page_path(path)?;
+        let mut parts: Vec<&str> = path.split('/').collect();
+        let file = parts.pop().unwrap_or_default();
+        let mut dir = page.to_path_buf();
+        for part in parts {
+            dir = folder(&dir, part)?;
+        }
+        write(&dir, file, text)?;
+    }
+    Ok(())
+}
+
 /// The folder of this canvas: the one it had before, or the first name that is free. A folder that
-/// something else made stays as it is.
-fn own_folder(home: &Path, slug: &str, id: &CanvasId) -> Result<(String, PathBuf), String> {
-    let mark = pretty(&json!({"canvas": id}));
+/// something else made stays as it is. A fork has the ids of its first conversation, so the mark names
+/// the conversation too.
+fn own_folder(home: &Path, slug: &str, at: &At) -> Result<(String, PathBuf), String> {
+    let mark = pretty(&json!({"agent": at.agent, "canvas": at.id}));
     for n in 1..=FOLDERS_MAX {
         let name = match n {
             1 => slug.to_string(),
@@ -138,14 +182,14 @@ fn own_folder(home: &Path, slug: &str, id: &CanvasId) -> Result<(String, PathBuf
 }
 
 /// The page in one file.
-fn stand_alone(title: &str, doc: &CanvasDoc, bundles: &Path) -> Result<String, String> {
+fn stand_alone(title: &str, doc: &CanvasDoc, web: &Mutex<WebAssets>) -> Result<String, String> {
     let mut imports = serde_json::Map::new();
     let mut licences = String::new();
     let packs = Pack::ALL
         .iter()
         .filter(|pack| **pack == Pack::Core || doc.packs.contains(pack));
     for pack in packs {
-        let files = bundle::files(bundles, *pack)?;
+        let files = bundle::files(web, *pack)?;
         add_pack(*pack, &files, &mut imports)?;
         for (path, body) in files.iter().filter(|(path, _)| is_licence(path)) {
             licences.push_str(&format!(
@@ -365,6 +409,8 @@ fn base64(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use kubiq_proto::work::AgentId;
+
     use super::*;
 
     #[test]
@@ -451,14 +497,21 @@ mod tests {
                 .contains("a link")
         );
 
+        let at = |id: &CanvasId| At {
+            agent: AgentId::generate(),
+            id: id.clone(),
+        };
         let id = CanvasId::generate();
+        let mine = at(&id);
         std::fs::create_dir(project.path().join("flow")).unwrap();
         std::os::unix::fs::symlink(outside.path(), project.path().join("flow-2")).unwrap();
-        let (name, dir) = own_folder(project.path(), "flow", &id).unwrap();
+        let (name, dir) = own_folder(project.path(), "flow", &mine).unwrap();
         assert_eq!(name, "flow-3");
-        assert_eq!(own_folder(project.path(), "flow", &id).unwrap().0, "flow-3");
-        let other = own_folder(project.path(), "flow", &CanvasId::generate()).unwrap();
-        assert_eq!(other.0, "flow-4");
+        let again = own_folder(project.path(), "flow", &mine).unwrap();
+        assert_eq!(again.0, "flow-3");
+        // The same canvas in a fork.
+        let fork = own_folder(project.path(), "flow", &at(&id)).unwrap();
+        assert_eq!(fork.0, "flow-4");
 
         // A link in the place of a file is replaced and not followed.
         let target = outside.path().join("target");
@@ -468,5 +521,51 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "mine");
         assert_eq!(std::fs::read_to_string(dir.join("a.js")).unwrap(), "new");
         assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_page_replaces_the_whole_old_one_or_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("mine"), "mine").unwrap();
+        let doc = |files: &[(&str, &str)]| CanvasDoc {
+            files: files
+                .iter()
+                .map(|(path, text)| (path.to_string(), text.to_string()))
+                .collect(),
+            ..Default::default()
+        };
+        let read = |path: &str| std::fs::read_to_string(dir.path().join("page").join(path));
+        let names = |path: &Path| std::fs::read_dir(path).unwrap().count();
+        swap_page(
+            dir.path(),
+            &doc(&[("index.html", "1"), ("a.js", "file"), ("b.js", "")]),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("page/link")).unwrap();
+        // A file becomes a folder, one goes away, and what a link names stays.
+        swap_page(dir.path(), &doc(&[("index.html", "2"), ("a.js/c.js", "3")])).unwrap();
+        assert_eq!(
+            (read("index.html").unwrap(), read("a.js/c.js").unwrap()),
+            ("2".into(), "3".into())
+        );
+        assert_eq!(names(&dir.path().join("page")), 2);
+        assert_eq!(names(outside.path()), 1);
+
+        // A write that fails keeps the old page and leaves nothing beside it.
+        swap_page(
+            dir.path(),
+            &doc(&[("a.js", "file"), ("a.js/b.js", ""), ("index.html", "4")]),
+        )
+        .unwrap_err();
+        assert_eq!(read("index.html").unwrap(), "2");
+        assert_eq!(names(dir.path()), 1);
+
+        std::fs::remove_dir_all(dir.path().join("page")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("page")).unwrap();
+        let refused = swap_page(dir.path(), &doc(&[("index.html", "5")])).unwrap_err();
+        assert!(refused.contains("a link"), "{refused}");
+        assert_eq!(names(outside.path()), 1);
     }
 }

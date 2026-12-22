@@ -123,10 +123,31 @@ pub struct WebAssets {
     done: flume::Receiver<String>,
 }
 
-/// One window waiting on a bundle.
-struct Watcher {
-    client: ClientId,
-    mailbox: Mailbox,
+/// Whoever waits on a bundle.
+enum Watcher {
+    Window {
+        client: ClientId,
+        mailbox: Mailbox,
+    },
+    /// A thread of this host that needs the file itself.
+    Thread(flume::Sender<Result<PathBuf, String>>),
+}
+
+impl Watcher {
+    fn tell(&self, message: Message) {
+        match self {
+            Self::Window { mailbox, .. } => {
+                mailbox.send(message);
+            }
+            Self::Thread(answer) => {
+                let _ = match message {
+                    Message::WebBundleReady { path, .. } => answer.send(Ok(path.into())),
+                    Message::WebBundleFailed { error, .. } => answer.send(Err(error)),
+                    _ => Ok(()),
+                };
+            }
+        }
+    }
 }
 
 impl WebAssets {
@@ -174,12 +195,24 @@ impl WebAssets {
     /// already running and this window joins it; or a thread starts. Nothing here touches the
     /// network — the complete check is one `stat`.
     pub fn ensure(&mut self, client: ClientId, app: &str, asker: Mailbox) {
+        let mailbox = asker;
+        self.ask(app, Watcher::Window { client, mailbox });
+    }
+
+    /// The same for a thread of this host, which gets the path of the bundle.
+    pub fn want(&mut self, app: &str) -> flume::Receiver<Result<PathBuf, String>> {
+        let (answer, path) = flume::unbounded();
+        self.ask(app, Watcher::Thread(answer));
+        path
+    }
+
+    fn ask(&mut self, app: &str, asker: Watcher) {
         // Reaped where a fetch is started, on [`crate::repos::Repos::clone`]'s rule: a finished
         // fetch's row must never outlive it, or the next ask would join a thread that has gone and
         // never be answered.
         self.reap();
         let Some(bundle) = self.bundles.iter().find(|bundle| bundle.app == app) else {
-            asker.send(Message::WebBundleFailed {
+            asker.tell(Message::WebBundleFailed {
                 app: app.to_string(),
                 error: format!("no web bundle named {app:?}"),
             });
@@ -188,7 +221,7 @@ impl WebAssets {
         let archive = self.archive(bundle);
 
         if archive.is_file() {
-            asker.send(Message::WebBundleReady {
+            asker.tell(Message::WebBundleReady {
                 app: app.to_string(),
                 version: bundle.version.to_string(),
                 path: archive.to_string_lossy().into_owned(),
@@ -200,18 +233,12 @@ impl WebAssets {
         // opened at once would otherwise race each other over the same 554 files.
         if let Some(watchers) = self.running.get(app) {
             if let Ok(mut watchers) = watchers.lock() {
-                watchers.push(Watcher {
-                    client,
-                    mailbox: asker,
-                });
+                watchers.push(asker);
             }
             return;
         }
 
-        let watchers = Arc::new(Mutex::new(vec![Watcher {
-            client,
-            mailbox: asker,
-        }]));
+        let watchers = Arc::new(Mutex::new(vec![asker]));
         self.running.insert(app.to_string(), watchers.clone());
         spawn(Job {
             app: app.to_string(),
@@ -230,7 +257,9 @@ impl WebAssets {
     pub fn client_gone(&mut self, client: ClientId) {
         for watchers in self.running.values() {
             if let Ok(mut watchers) = watchers.lock() {
-                watchers.retain(|watcher| watcher.client != client);
+                watchers.retain(
+                    |it| !matches!(it, Watcher::Window { client: held, .. } if *held == client),
+                );
             }
         }
     }
@@ -518,7 +547,7 @@ fn say(watchers: &Arc<Mutex<Vec<Watcher>>>, message: Message) {
         return;
     };
     for watcher in watchers.iter() {
-        watcher.mailbox.send(message.clone());
+        watcher.tell(message.clone());
     }
 }
 

@@ -7075,6 +7075,8 @@ full call stack does it. The browser looks the name up before the policy refuses
 that for sure. Only a block of names in the embedded browser can. The other walls are proven in Chromium only (`G611`). In WebKitGTK 2.52 the frames hold, and WebRTC is
 not proven. A macOS without Trusted Types has no canvas. A page cannot use `document.write`, and its own
 modules cannot import each other. A library that writes frames as text cannot run in a stage.
+`canvas/save.rs` in the host embeds four files of the stage from `crates/kubiq/assets/web/canvas/`, so a saved page has
+the same walls. The host does not depend on the crate, but it does not build without that folder.
 
 ### D296 — Kubiq does not host MCP Apps
 

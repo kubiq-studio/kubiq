@@ -4,40 +4,36 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::Duration;
 
 use flate2::read::DeflateDecoder;
 use kubiq_proto::canvas::Pack;
+
+use crate::web_assets::WebAssets;
 
 const MAGIC: &[u8; 8] = b"KUBQBND1";
 /// The most bytes that one bundle unpacks to. The largest pack has less than a quarter of it.
 const BYTES_MAX: u64 = 64 * 1024 * 1024;
 
-/// Every file of a pack. `web` is the directory with one folder for each bundle.
-pub fn files(web: &Path, pack: Pack) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    let bundle = newest(&web.join(pack.app())).ok_or_else(|| {
-        format!(
-            "The libraries of the pack \"{}\" are not on this computer yet. Open the canvas and \
-             save again.",
-            pack.name()
-        )
-    })?;
-    read(&bundle).map_err(|error| {
-        format!(
-            "The libraries of the pack \"{}\" do not read: {error}",
-            pack.name()
-        )
-    })
-}
+/// How long a save waits for one pack. A download has a limit of its own for each file.
+const WAIT: Duration = Duration::from_secs(5 * 60);
 
-/// A new version of a pack is a new file beside the old one.
-fn newest(dir: &Path) -> Option<PathBuf> {
-    std::fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|it| it == "bundle"))
-        .max_by_key(|path| path.metadata().and_then(|it| it.modified()).ok())
+/// Every file of a pack. The host that saves downloads it when it is not there: the window can be on
+/// another computer, and then its libraries are there and not here. This waits, so it is not for the
+/// run loop.
+pub fn files(packs: &Mutex<WebAssets>, pack: Pack) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let of = format!("The libraries of the pack \"{}\"", pack.name());
+    let asked = packs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .want(pack.app());
+    let bundle = asked
+        .recv_timeout(WAIT)
+        .map_err(|_| format!("{of} did not arrive in time. Save again."))?
+        .map_err(|error| format!("{of} could not be downloaded: {error}"))?;
+    read(&bundle).map_err(|error| format!("{of} do not read: {error}"))
 }
 
 fn read(path: &Path) -> std::io::Result<BTreeMap<String, Vec<u8>>> {

@@ -18,6 +18,8 @@ use crate::browser::Commands;
 use crate::figures::Registry;
 use crate::mcp::{BrowserReach, ProjectFacts, ServiceReach};
 use crate::store::memory::MemorySettingsStore;
+use crate::web_assets::manifest::Entry;
+use crate::web_assets::{Bundle, WebAssets};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 const SVG: &str =
@@ -27,6 +29,8 @@ struct Rig {
     canvases: Canvases,
     figures: Figures,
     settings: Arc<Settings>,
+    /// The packs `core`, which arrives, and `charts`, which does not.
+    packs: Arc<Mutex<WebAssets>>,
     root: tempfile::TempDir,
     project: tempfile::TempDir,
     commands: Arc<Commands>,
@@ -224,6 +228,11 @@ fn rig_with(idle: Duration) -> Rig {
         canvases,
         figures,
         settings,
+        packs: Arc::new(Mutex::new(WebAssets::with(
+            root.path().to_path_buf(),
+            vec![CORE, CHARTS],
+            |_| Err("no network".to_string()),
+        ))),
         root,
         project: tempfile::tempdir().unwrap(),
         commands,
@@ -234,6 +243,29 @@ fn rig_with(idle: Duration) -> Rig {
         _hub: hub,
     }
 }
+
+const CORE: Bundle = Bundle {
+    app: "canvas-core",
+    version: "1",
+    files: &[],
+    import_map: r#"{"imports": {"d3": "./d3.js"}}"#,
+    own: &[
+        ("d3.js", "export const v = 7"),
+        ("LICENSE-d3", "ISC </script> text"),
+    ],
+};
+const CHARTS: Bundle = Bundle {
+    app: "canvas-charts",
+    version: "1",
+    files: &[Entry {
+        path: "echarts.js",
+        url: "fixture://echarts",
+        sha256: "",
+        len: 1,
+    }],
+    import_map: "{}",
+    own: &[],
+};
 
 fn switch(settings: &Settings, on: bool) {
     settings.update_host(|host| host.canvas = on).unwrap();
@@ -294,7 +326,7 @@ impl Rig {
         let desk = Desk {
             facts: self.facts(self.asker),
             folder: Ok(self.project.path().to_path_buf()),
-            bundles: self.root.path().join("web"),
+            packs: self.packs.clone(),
         };
         self.canvases.request(at.clone(), request, desk);
     }
@@ -1124,6 +1156,44 @@ fn a_stop_takes_only_the_messages_that_were_there() {
 }
 
 #[test]
+fn a_message_during_the_end_of_a_run_gets_a_new_run() {
+    let rig = rig();
+    let at = rig.open();
+    let told = rig.start(vec![vec![write("x"), Step::Hang]]);
+    rig.wait("the page is there", || rig.stored(&at).record.current == 1);
+    let key = rig.canvases.lock().board.key_of(&at).unwrap();
+    let (go, slow) = mpsc::channel();
+    *told.slow.lock().unwrap() = Some(slow);
+    rig.canvases.stop_for(rig.asker, "The chat was closed.");
+    // The process is still there. The user opened the chat again and writes.
+    rig.send(&at, "and now?");
+    assert!(rig.canvases.next_start().is_none());
+    go.send(()).unwrap();
+    let start = rig.next_start();
+    assert!(start.key != key && start.resume.is_none());
+    rig.wait("the old run goes", || told.cleaned.load(Ordering::SeqCst));
+    let told = rig.launch(start, "s2", vec![vec![]]);
+    rig.wait("the turn", || !told.prompts.lock().unwrap().is_empty());
+    assert!(told.prompt(0).contains("and now?"));
+    rig.wait("the turn ends", || {
+        rig.stored(&at).record.state == CanvasState::Idle
+    });
+}
+
+#[test]
+fn a_patch_that_grows_too_large_is_refused_before_it_is_made() {
+    let rig = rig();
+    let _at = rig.open();
+    // This would be 250 GB.
+    let html = "a".repeat(500_000);
+    let patch = json!({"file": "index.html", "old": "a", "new": html, "all": true});
+    let told = rig.start(vec![vec![write(&html), Step::Call("canvas_patch", patch)]]);
+    let record = rig.until(CanvasState::Idle);
+    assert_eq!(record.current, 1);
+    assert!(told.answer(1).contains("too large"), "{}", told.answer(1));
+}
+
+#[test]
 fn a_slow_kill_holds_up_nobody() {
     let rig = rig();
     let at = rig.open();
@@ -1294,23 +1364,16 @@ fn save_writes_the_page_into_the_project() {
     rig.ask(&at, CanvasRequest::Save);
     assert!(rig.refused().contains("no page yet"));
     let files = json!({"files": {"index.html": "</script>\"__STAGE__", "js/a.js": "1"}});
-    rig.start(vec![vec![
-        Step::Call("canvas_write", files),
-        Step::Call("canvas_data", json!({"data": {"n": 1}})),
-    ]]);
-    rig.until(CanvasState::Idle);
-    rig.ask(&at, CanvasRequest::Save);
-    assert!(rig.refused().contains("not on this computer yet"));
-    assert_eq!(std::fs::read_dir(rig.project.path()).unwrap().count(), 0);
-
-    pack(
-        &rig,
-        &[
-            ("importmap.json", r#"{"imports": {"d3": "./d3.js"}}"#),
-            ("d3.js", "export const v = 7"),
-            ("LICENSE-d3", "ISC </script> text"),
+    rig.start(vec![
+        vec![
+            Step::Call("canvas_write", files),
+            Step::Call("canvas_data", json!({"data": {"n": 1}})),
         ],
-    );
+        vec![Step::Call("canvas_write", json!({"packs": ["charts"]}))],
+    ]);
+    rig.until(CanvasState::Idle);
+    // No window asked for the libraries, so this host downloads them.
+    assert!(!rig.root.path().join("web").exists());
     for _ in 0..2 {
         rig.ask(&at, CanvasRequest::Save);
         let path = rig.hear(|event| match event {
@@ -1335,16 +1398,30 @@ fn save_writes_the_page_into_the_project() {
     ] {
         assert!(html.contains(part), "{part}");
     }
+
+    // A download that fails says why, and the save before it stays.
+    rig.send(&at, "Add a chart");
+    rig.until(CanvasState::Working);
+    rig.until(CanvasState::Idle);
+    rig.ask(&at, CanvasRequest::Save);
+    let refused = rig.refused();
+    assert!(
+        refused.contains("\"charts\"") && refused.contains("no network"),
+        "{refused}"
+    );
+    assert_eq!(read("the-flow.html"), html);
 }
 
 /// Saves each template with the real libraries, for a look in a browser:
-/// `KUBIQ_CANVAS_BUNDLES=<web> KUBIQ_CANVAS_OUT=<dir> cargo test -p kubiq-host -- --ignored real_packs`.
+/// `KUBIQ_CANVAS_SHARED=<shared workarea> KUBIQ_CANVAS_OUT=<dir> cargo test -p kubiq-host -- --ignored real_packs`.
 #[test]
-#[ignore = "needs KUBIQ_CANVAS_BUNDLES with the downloaded packs, and KUBIQ_CANVAS_OUT"]
+#[ignore = "needs KUBIQ_CANVAS_SHARED, where the packs are or go, and KUBIQ_CANVAS_OUT"]
 fn a_page_with_the_real_packs_saves() {
     let rig = rig();
     let out = PathBuf::from(std::env::var("KUBIQ_CANVAS_OUT").unwrap());
-    let packs = "<p id=p>-</p><script type=module>\
+    let shared = std::env::var("KUBIQ_CANVAS_SHARED").unwrap();
+    let packs = Arc::new(Mutex::new(WebAssets::new(shared.into())));
+    let html = "<p id=p>-</p><script type=module>\
         import * as THREE from 'three';\
         import { OrbitControls } from 'three/addons/controls/OrbitControls.js';\
         import mermaid from 'mermaid'; import ELK from 'elkjs';\
@@ -1356,7 +1433,7 @@ fn a_page_with_the_real_packs_saves() {
           drawn.svg.length > 99, typeof echarts.init, typeof d3.select, typeof rough.svg,\
           typeof cytoscape].join(' ');</script>";
     let mut pages =
-        vec![json!({"files": {"index.html": packs}, "packs": ["diagrams", "charts", "3d"]})];
+        vec![json!({"files": {"index.html": html}, "packs": ["diagrams", "charts", "3d"]})];
     pages.extend(["flow", "chart", "layers", "timeline"].map(|name| json!({"template": name})));
     for (n, page) in pages.into_iter().enumerate() {
         let title = page["template"].as_str().unwrap_or("packs").to_string();
@@ -1371,7 +1448,7 @@ fn a_page_with_the_real_packs_saves() {
         let desk = Desk {
             facts: rig.facts(rig.asker),
             folder: Ok(rig.project.path().to_path_buf()),
-            bundles: std::env::var("KUBIQ_CANVAS_BUNDLES").unwrap().into(),
+            packs: packs.clone(),
         };
         rig.canvases.request(at.clone(), CanvasRequest::Save, desk);
         let path = rig.hear(|event| match event {
@@ -1383,27 +1460,6 @@ fn a_page_with_the_real_packs_saves() {
         std::fs::copy(rig.project.path().join(path).join(&html), out.join(&html)).unwrap();
         rig.canvas(json!({"action": "close", "id": at.id})).unwrap();
     }
-}
-
-/// The bundle format, written by hand: deflated entries, the index, its offset, the magic.
-fn pack(rig: &Rig, files: &[(&str, &str)]) {
-    use std::io::Write as _;
-    let mut out = Vec::new();
-    let mut index = Vec::new();
-    for (path, text) in files {
-        let mut coder = flate2::write::DeflateEncoder::new(Vec::new(), Default::default());
-        coder.write_all(text.as_bytes()).unwrap();
-        let packed = coder.finish().unwrap();
-        index.push(json!([path, out.len(), packed.len(), text.len()]));
-        out.extend(packed);
-    }
-    let at = out.len() as u64;
-    out.extend(serde_json::to_vec(&index).unwrap());
-    out.extend(at.to_le_bytes());
-    out.extend(b"KUBQBND1");
-    let dir = rig.root.path().join("web").join(Pack::Core.app());
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("1.bundle"), out).unwrap();
 }
 
 #[test]

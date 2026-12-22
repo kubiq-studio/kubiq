@@ -71,7 +71,7 @@ new agent.
 - Use the comment button, then click an element, to pin a comment to it. The agent answers in the comment.
 - The arrows go through the revisions of the page. **Reload** starts the page again when it hangs.
 - **Pin to chat** puts a picture of the page into the conversation. It works for a page that draws with SVG.
-- **Save to project** writes the page into the `canvas` folder of the project, with one HTML file that opens without Kubiq.
+- **Save to project** writes the page into the `canvas` folder of the project, with one HTML file that opens without Kubiq. Saving again replaces the page.
 - **Stop the agent** ends the work in progress. **Close canvas** ends the agent for good, and the page stays readable.
 - **Retry** on a failed canvas sends your last messages again.
 

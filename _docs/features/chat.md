@@ -292,6 +292,8 @@ off by default, with a warning that a page can send short texts out, and that ma
   comment, answers in its thread and can resolve it. A comment whose element is gone shows as detached.
 - ***Pin to chat*** puts the page's picture into the transcript as a figure. A page that draws pixels cannot be pinned.
 - ***Save to project*** writes `canvas/<title>/`: the files, the data and one HTML file that opens in a browser without Kubiq.
+  A second save replaces the whole `page/` folder. A fork saves into a folder of its own. The host that runs the conversation
+  downloads the packs that it does not have.
 - **The page has no files, and its requests are blocked.** A name lookup can still leak a short text (`G625`). It loads libraries from packs that Kubiq downloads once. What it reports is data
   for the canvas agent, and never an approval.
 - **On Linux the page opens in the external browser.** The tab keeps the toolbar, the state and the prompt line.

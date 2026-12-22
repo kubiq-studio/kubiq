@@ -8,7 +8,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use kubiq_proto::canvas::{
-    CanvasDoc, CanvasEvent, CommentEntry, ENTRY_FILE, LOOK_TIMEOUT_SECS, Looked, Pack, Snapshot,
+    CanvasDoc, CanvasEvent, CommentEntry, ENTRY_FILE, FILES_BYTES_MAX, LOOK_TIMEOUT_SECS, Looked,
+    Pack, Snapshot,
 };
 use serde_json::Value;
 
@@ -117,7 +118,8 @@ impl Canvases {
         if patch.old.is_empty() {
             return Err("`old` is empty".to_string());
         }
-        match text.matches(&patch.old).count() {
+        let count = text.matches(&patch.old).count();
+        match count {
             0 => {
                 return Err(
                     "`old` is not in the file. Read the file with canvas_look and `file`."
@@ -126,12 +128,22 @@ impl Canvases {
             }
             1 => {}
             _ if patch.all => {}
-            count => {
+            _ => {
                 return Err(format!(
                     "`old` is in the file {count} times. Give more of the text around it, or set \
                      `all`."
                 ));
             }
+        }
+        // Many short matches and a long `new` make a text that does not fit in memory.
+        let size = count
+            .checked_mul(patch.new.len())
+            .and_then(|new| new.checked_add(text.len() - count * patch.old.len()));
+        if size.is_none_or(|size| size > FILES_BYTES_MAX) {
+            return Err(format!(
+                "the file is too large after this change. The files of a page have {} KB at most.",
+                FILES_BYTES_MAX / 1024
+            ));
         }
         *text = text.replace(&patch.old, &patch.new);
         self.commit(&files, &seat, stored, doc, &patch.note, patch.status)

@@ -230,6 +230,7 @@ impl AppState {
             && let Some(doc) = tab.doc.clone()
         {
             session.stale = false;
+            let known = session.palette.is_some();
             let frame = match session.palette {
                 Some(_) => ToCanvas::Doc { doc },
                 None => {
@@ -243,6 +244,12 @@ impl AppState {
                 }
             };
             web_export::send(&session.token, bridge::canvas_to_value(&frame));
+            // A comment that changed while the document waited for a pack was not sent.
+            if known {
+                let comments = tab.comments.clone();
+                let frame = ToCanvas::Comments { comments };
+                web_export::send(&session.token, bridge::canvas_to_value(&frame));
+            }
             cx.notify();
         }
         self.drain_canvases_loop(cx);
