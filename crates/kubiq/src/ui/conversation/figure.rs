@@ -574,7 +574,7 @@ fn excerpt(source: &str) -> String {
 }
 
 /// A click handler over the window's own state.
-fn on(
+pub(super) fn on(
     view: &Entity<AppState>,
     act: impl Fn(&mut AppState, &mut Window, &mut Context<AppState>) + 'static,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
@@ -586,7 +586,7 @@ fn eid(prefix: &str, id: &FigureId, part: &str) -> ElementId {
     ElementId::Name(format!("{prefix}-{id}-{part}").into())
 }
 
-fn small(button: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+pub(super) fn small(button: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
     button.size(px(22.))
 }
 

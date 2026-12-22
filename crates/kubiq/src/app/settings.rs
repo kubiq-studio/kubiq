@@ -941,6 +941,14 @@ impl AppState {
         cx.notify();
     }
 
+    /// Whether an agent that starts from now on gets the canvas tool. Host-owned, as for the
+    /// figures. Off, the host also stops the canvases that run.
+    pub fn toggle_canvas(&mut self, cx: &mut Context<Self>) {
+        self.workbench.settings.host.canvas = !self.workbench.settings.host.canvas;
+        self.remember_host_settings();
+        cx.notify();
+    }
+
     /// Which backend, if any, writes a suggestion. Host-owned, so this writes the Host layer
     /// like the toggle above.
     ///

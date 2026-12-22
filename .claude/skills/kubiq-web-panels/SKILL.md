@@ -27,10 +27,24 @@ opened, never fallen into.
 
 **The internal browser tab is not a tenant.** `PanelKind::Browser` (`ui/browser.rs`) calls `ui/web_view.rs`'s `open_browser` and bypasses `web_export` entirely — no loopback origin, no bridge, no chrome page, no CSP, no `EnsureWebBundle` — because it loads whatever the user types. Nothing here applies to it; `D224`.
 
-Three tenants exist: `demo` (static chrome, no vendor bytes), `excalidraw` (templated chrome, an
+Four tenants exist: `demo` (static chrome, no vendor bytes), `excalidraw` (templated chrome, an
 npm package mirrored off jsDelivr) and `drawio` (static chrome framing a whole mirrored webapp in
 an iframe, off GitHub's tree API instead — jsDelivr will not list a package that large). The recipe
 for a further one is in `reference/recipe.md`.
+
+The fourth, `canvas`, has another shape. It runs code that an agent wrote (`D295`), and it is the tab of a
+conversation, not an editor of a file:
+
+- **The chrome frames a stage.** The stage is a sandboxed frame at `/_stage/<stage id>/index.html`. The id is not the
+  bridge token. `routes.rs` builds the page from `stage.html`, `prelude.js` (the walls) and `stage.js` (`window.kubiq`),
+  under the policy in `stage-policy.txt`.
+- **The document of the agent never goes into a response.** It crosses the bridge as data, and the prelude checks it.
+- **Its libraries are packs**, not a `vendor/` bundle. Each pack is one bundle (`canvas-core`, `canvas-diagrams`,
+  `canvas-charts`, `canvas-3d`). `set_pack_root` gives one to the session before the `Open` that needs it. The local host
+  fetches them (`send_to(HostRef::Local, …)`).
+- **It has its own frames**, `ToCanvas` and `FromCanvas` in `bridge.rs`. Its Rust side is `app/canvas.rs`, not `app/web_panel.rs`.
+- **Run `just canvas-walls` after each change** of a file in `assets/web/canvas/`, or of the stage routes. The probe reads the
+  files that ship. Add each new attack to it. Never make a wall weaker for a library.
 
 ## Read first
 
@@ -39,6 +53,7 @@ for a further one is in `reference/recipe.md`.
 | Adding a tenant, or changing what a panel may do | `_docs/tech/decisions.md` — `D104`–`D109` |
 | Touching the bundle fetch or the messages around it | `_docs/tech/transport-contract.md`, the web asset family |
 | Touching the server, the routes or the CSP | `_docs/wip/web-panel-phase2.md`, `_docs/wip/web-panel-phase45.md` |
+| Touching the canvas, its stage or its packs | `D295`, the canvas family of `_docs/tech/transport-contract.md`, `_docs/wip/agent-figures.md` |
 | Touching the bundle mirror or the manifest | `_docs/wip/web-panel-phase3.md` |
 | Touching the loader, the header or the `Edit` layout | `_docs/wip/web-panel-phase6.md`, `_docs/features/workbench-ide.md` |
 | Restyling anything on screen | `_docs/tech/ui-and-design.md`, plus the `kubiq-ui` skill |
@@ -81,12 +96,12 @@ changing the policy itself, as `D108` and `D109` did for editing and for the lay
 
 | Already generic | Per-tenant |
 |---|---|
-| `web_export::{open_session, send, receive, close_session, set_vendor_root}` | the `<TENANT>_APP` const in `bridge.rs` |
+| `web_export::{open_session, send, receive, close_session, set_vendor_root, set_pack_root}` | the `<TENANT>_APP` const in `bridge.rs` |
 | `serve_web`'s dispatch, the `bridge.js` route, the `vendor/` route, the bridge queue | a `serve_chrome` arm and a `chrome_module` arm in `routes.rs` |
-| `Message::{EnsureWebBundle, WebBundlePending, WebBundleReady, WebBundleFailed}` — every one carries a plain `app: String` | a `Bundle` const in `web_assets/mod.rs`, and its entry in `WebAssets::new`'s vec |
+| `Message::{EnsureWebBundle, WebBundlePending, WebBundleReady, WebBundleFailed}` — every one carries a plain `app: String` | a `Bundle` const in `web_assets/mod.rs`, and its entry in `WebAssets::pinned`'s vec |
 | the coordinator's `EnsureWebBundle` arm — it dispatches by string inside `ensure` | `assets/web/<app>/{index.html,app.js}` and their `build.rs` rows |
 | `ui/web_view.rs` — keyed by tab, mark-and-sweep, platform-gated | a `ViewerKind` variant and its extension |
-| `ToWeb`/`FromWeb` — document, palette, save, error, shared by every tenant | a new frame, *only* if the protocol genuinely differs — draw.io's `Preview { svg }` is the one so far, for the Preview position of a format with no native painter. A `format` on `Open` (`web_format`) makes a session read-only. Mermaid's `Interactive` layout uses it in the Excalidraw tenant (`D245`) |
+| `ToWeb`/`FromWeb` — document, palette, save, error, shared by every tenant | a new frame, *only* if the protocol genuinely differs — draw.io's `Preview { svg }` is the one so far, for the Preview position of a format with no native painter. A `format` on `Open` (`web_format`) makes a session read-only. Mermaid's `Interactive` layout uses it in the Excalidraw tenant (`D245`). The canvas has a second pair, `ToCanvas`/`FromCanvas` |
 
 **A bundle-backed tenant reaches an already-generalised path.** `WebPanels::bundles` is a
 `HashMap<String, BundleState>` keyed by app id, and `web_editable`, `ensure_web_session`,

@@ -27,6 +27,15 @@ impl AppState {
     pub fn set_about_tab(&mut self, tab: AboutTab, cx: &mut Context<Self>) {
         if let Some(about) = self.workbench.about.as_mut() {
             about.tab = tab;
+            about.reading = None;
+            cx.notify();
+        }
+    }
+
+    /// Show the licence text of one package in the Open source tab, or the list again.
+    pub fn read_licence(&mut self, package: Option<usize>, cx: &mut Context<Self>) {
+        if let Some(about) = self.workbench.about.as_mut() {
+            about.reading = package;
             cx.notify();
         }
     }

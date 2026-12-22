@@ -313,7 +313,9 @@ fn conversation_follow_up(message: &Message) -> Option<AgentId> {
         | Message::SetAgentConfig { agent_id, .. }
         | Message::SetConversationAcceptAll { agent_id, .. }
         | Message::SetConversationDebugDump { agent_id, .. }
-        | Message::SetConversationPersistent { agent_id, .. } => Some(*agent_id),
+        | Message::SetConversationPersistent { agent_id, .. }
+        | Message::RetryFigure { agent_id, .. }
+        | Message::Canvas { agent_id, .. } => Some(*agent_id),
         _ => None,
     }
 }
@@ -560,6 +562,12 @@ impl Bus {
     /// host reports one started (`ConversationStarted`), so its follow-ups route there.
     pub fn note_agent(&self, agent_id: AgentId, host: HostRef) {
         self.agents.borrow_mut().insert(agent_id, host);
+    }
+
+    /// The host that gets a conversation's follow-ups, as [`Bus::resolve`] finds it.
+    pub fn host_of_agent(&self, agent_id: AgentId) -> HostRef {
+        let agents = self.agents.borrow();
+        agents.get(&agent_id).copied().unwrap_or(self.active)
     }
 
     /// Forget a conversation, once it is deleted — `forget_pane`'s reason.
@@ -1819,6 +1827,13 @@ mod tests {
             bus.resolve(&cancel(AgentId::generate())),
             HostRef::Remote(remote)
         );
+        let canvas = Message::Canvas {
+            agent_id: ours,
+            canvas_id: kubiq_proto::canvas::CanvasId::generate(),
+            request: Box::new(kubiq_proto::canvas::CanvasRequest::Watch),
+        };
+        assert_eq!(bus.resolve(&canvas), HostRef::Local);
+        assert_eq!(bus.host_of_agent(ours), HostRef::Local);
 
         // A remote's conversations go with it.
         let theirs = AgentId::generate();

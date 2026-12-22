@@ -44,13 +44,11 @@ use kubiq_proto::conversation::{
     StopReason, Subagent, TokenSpend, ToolCallPatch, ToolCallRecord, ToolContent, ToolKind,
     ToolLocation, ToolStatus, UsageRecord,
 };
-use kubiq_proto::figure::FigureId;
 use kubiq_proto::messages::Message;
 use kubiq_proto::stats::UsageRow;
 use kubiq_proto::work::AgentId;
 
-use crate::figures::FigureFeed;
-use crate::figures::placing::Placing;
+use crate::figures::placing::{Cards, Place};
 use crate::store::usage::Usage;
 
 /// Where this conversation's spend is filed, carried by the pump.
@@ -305,9 +303,9 @@ pub struct Conversation {
     /// `active_searches`'s own "is this over" flag — to reap a conversation whose harness quit
     /// without anybody asking it to.
     ended: Arc<AtomicBool>,
-    /// The pump's own sequence counter, published after every send, so an unload can hand the
-    /// coordinator the last `seq` it reached without racing the pump for it.
-    seq: Arc<AtomicU64>,
+    /// The stream to the window. The pump says nearly everything on it. An unload reads the last
+    /// `seq` from it without racing the pump.
+    stream: Stream,
     /// Set by `stop(true)` before the pump is asked to exit, or at [`Conversation::start`] for a
     /// harness that ends every turn by exiting. Read by the pump on its way out to decide whether
     /// to send the final `ConversationEnded` — an unload wants exactly one lifecycle message
@@ -404,6 +402,48 @@ impl Turns {
     }
 }
 
+/// The updates of one conversation, numbered. The lock is held over the send, which never waits, so
+/// the numbers arrive in order whoever says one.
+#[derive(Clone)]
+struct Stream {
+    id: AgentId,
+    out: Mailbox,
+    seq: Arc<Mutex<u64>>,
+    flags: Arc<ConvFlags>,
+}
+
+impl Stream {
+    fn seq(&self) -> u64 {
+        *self.seq.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `false` is a window that has gone.
+    fn say(&self, update: ConvUpdate, raw: Option<String>) -> bool {
+        let id = self.id;
+        let mut last = self.seq.lock().unwrap_or_else(|e| e.into_inner());
+        *last += 1;
+        let seq = *last;
+        match &update {
+            // A figure carries a whole scene.
+            ConvUpdate::Figure(block) => {
+                tracing::debug!(agent = %id, seq, figure = %block.figure.id, "conversation figure")
+            }
+            _ => tracing::debug!(agent = %id, seq, update = ?update, "conversation update"),
+        }
+        let message = Message::ConversationUpdate {
+            agent_id: id,
+            seq,
+            update: Box::new(update),
+            raw,
+        };
+        // The capture, when one is open: the update and the harness's own frame behind it, handed
+        // to a writer thread. Recorded before the send rather than after, so the file's order is
+        // the order the pump saw — and it costs a lock and a branch when nothing is recording.
+        self.flags.record(Direction::Outbound, &message);
+        self.out.send(message)
+    }
+}
+
 /// The agent's first message, while the pump is still gathering it.
 ///
 /// A message arrives as chunks that share a `message_id`, so "the first message" is an
@@ -435,8 +475,8 @@ impl Conversation {
     /// `quota` is where a reading this harness pushes mid-turn is filed. `None` for a run with no
     /// account behind it: a window belongs to an identity, and there is no identity to key one by.
     ///
-    /// `figures` is where the pump reads the figures this agent drew, to place each one in the
-    /// stream ([`crate::figures::placing`]).
+    /// `cards` is where the pump reads the figures and the canvases of this agent, to place each one
+    /// in the stream ([`crate::figures::placing`]).
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         id: AgentId,
@@ -448,18 +488,23 @@ impl Conversation {
         quiet: bool,
         flags: Arc<ConvFlags>,
         fire: Option<AskFire>,
-        figures: Option<FigureFeed>,
+        cards: Option<Cards>,
     ) -> Self {
         let input = bridge.input();
         let kill = bridge.killer();
         let steers = bridge.steers();
         let ended = Arc::new(AtomicBool::new(false));
-        let seq = Arc::new(AtomicU64::new(start_seq));
+        let stream = Stream {
+            id,
+            out,
+            seq: Arc::new(Mutex::new(start_seq)),
+            flags: flags.clone(),
+        };
         let quiet = Arc::new(AtomicBool::new(quiet));
         let outstanding = Arc::new(Mutex::new(Vec::new()));
         let session = Arc::new(Mutex::new(None));
         let pump_ended = ended.clone();
-        let pump_seq = seq.clone();
+        let pump_stream = stream.clone();
         let pump_quiet = quiet.clone();
         let pump_outstanding = outstanding.clone();
         let pump_session = session.clone();
@@ -479,10 +524,8 @@ impl Conversation {
                 pump(
                     id,
                     bridge,
-                    out,
-                    start_seq,
+                    pump_stream,
                     pump_ended,
-                    pump_seq,
                     pump_quiet,
                     pump_outstanding,
                     pump_session,
@@ -494,7 +537,7 @@ impl Conversation {
                     pump_input,
                     fire,
                     pump_turns,
-                    figures,
+                    cards.unwrap_or_default(),
                 )
             })
             .ok();
@@ -505,7 +548,7 @@ impl Conversation {
             kill,
             pump,
             ended,
-            seq,
+            stream,
             quiet,
             outstanding,
             session,
@@ -674,6 +717,11 @@ impl Conversation {
         sink.send(input)
     }
 
+    /// Say an update that is not the harness's: a card that the user placed.
+    pub fn say(&self, update: ConvUpdate) {
+        self.stream.say(update, None);
+    }
+
     /// Stop the harness and wait for its pump to finish, returning the last `seq` it reached.
     ///
     /// [`AgentInput::Shutdown`] closes the child's input, which is what makes it exit; the
@@ -693,7 +741,7 @@ impl Conversation {
             let _ = pump.join();
         }
         tracing::debug!(agent = %self.id, "conversation stopped");
-        self.seq.load(Ordering::Relaxed)
+        self.stream.seq()
     }
 
     /// Kill the harness now and then reap it, returning the last `seq` its pump reached.
@@ -725,7 +773,7 @@ impl Conversation {
             let _ = pump.join();
         }
         tracing::debug!(agent = %self.id, "conversation aborted");
-        self.seq.load(Ordering::Relaxed)
+        self.stream.seq()
     }
 }
 
@@ -858,10 +906,8 @@ impl IoBridge for HeldHistory {
 fn pump(
     id: AgentId,
     mut bridge: Box<dyn IoBridge>,
-    out: Mailbox,
-    start_seq: u64,
+    stream: Stream,
     ended: Arc<AtomicBool>,
-    seq_counter: Arc<AtomicU64>,
     quiet: Arc<AtomicBool>,
     outstanding: Arc<Mutex<Vec<String>>>,
     session: Arc<Mutex<Option<String>>>,
@@ -873,35 +919,10 @@ fn pump(
     input: Option<Arc<dyn AgentInputSink>>,
     fire: Option<AskFire>,
     turns: Arc<Turns>,
-    figures: Option<FigureFeed>,
+    mut cards: Cards,
 ) {
-    // Everything the pump says goes out here, so a figure and the harness's own frame share one
-    // sequence and one capture. `false` is a window that has gone.
-    let mut seq = start_seq;
-    let capture = flags.clone();
-    let mut say = |update: ConvUpdate, raw: Option<String>| -> bool {
-        seq += 1;
-        seq_counter.store(seq, Ordering::Relaxed);
-        match &update {
-            // A figure carries a whole scene.
-            ConvUpdate::Figure(block) => {
-                tracing::debug!(agent = %id, seq, figure = %block.figure.id, "conversation figure")
-            }
-            _ => tracing::debug!(agent = %id, seq, update = ?update, "conversation update"),
-        }
-        let message = Message::ConversationUpdate {
-            agent_id: id,
-            seq,
-            update: Box::new(update),
-            raw,
-        };
-        // The capture, when one is open: the update and the harness's own frame behind it, handed
-        // to a writer thread. Recorded before the send rather than after, so the file's order is
-        // the order the pump saw — and it costs a lock and a branch when nothing is recording.
-        capture.record(Direction::Outbound, &message);
-        out.send(message)
-    };
-    let mut placing = figures.map(Placing::new);
+    let out = stream.out.clone();
+    let say = |update, raw| stream.say(update, raw);
     let mut stop_reason = StopReason::EndTurn;
     // Why the stream broke. Said after the last update, because an update clears a window's error.
     let mut failure = None;
@@ -1056,20 +1077,8 @@ fn pump(
             }
         }
 
-        // The figures that go before this update, and the ids its tool result names.
-        let mut before = Vec::new();
-        let mut named = Vec::new();
-        if let Some(placing) = &mut placing {
-            match &event {
-                // What no tool result claimed belongs to the turn that is ending.
-                AgentEvent::TurnEnded { .. } => before = placing.at_turn_end(),
-                // The history is over, so what it did not name goes here.
-                AgentEvent::SessionStarted { .. } if replaying => {
-                    before = placing.at_history_end();
-                }
-                _ => named = figures_named(&event),
-            }
-        }
+        // The cards that go before this update.
+        let before = cards.before(&event, replaying);
         if matches!(event, AgentEvent::SessionStarted { .. }) {
             replaying = false;
         }
@@ -1097,16 +1106,13 @@ fn pump(
             *slot = Some(title.clone());
         }
 
-        let after = placing
-            .as_mut()
-            .map(|placing| placing.after(&update, named))
-            .unwrap_or_default();
-        for figure in before {
-            say(figure, None);
+        let after = cards.after(&update);
+        for card in before {
+            say(card, None);
         }
         let mut listening = say(update, raw);
-        for figure in after {
-            listening = say(figure, None);
+        for card in after {
+            listening = say(card, None);
         }
 
         // A meter that refuses is logged and dropped, on the same bargain `Usage::open` makes: a
@@ -1126,11 +1132,9 @@ fn pump(
         }
     }
 
-    // A stream that ends inside a turn says no `TurnEnded`, and the figures of that turn stay.
-    if let Some(placing) = &mut placing {
-        for figure in placing.at_turn_end() {
-            say(figure, None);
-        }
+    // A stream that ends inside a turn says no `TurnEnded`, and the cards of that turn stay.
+    for card in cards.at_turn_end() {
+        say(card, None);
     }
     if let Some(error) = failure {
         out.send(Message::ConversationError {
@@ -1441,43 +1445,6 @@ fn map_event(event: AgentEvent) -> Option<ConvUpdate> {
         AgentEvent::AvailableCommandsUpdate { .. } | AgentEvent::Log { .. } => return None,
     };
     Some(update)
-}
-
-/// The figure ids a tool result names: in the text it shows, and in the raw result, because a
-/// bridge can leave the text out (Codex states an MCP result only there).
-fn figures_named(event: &AgentEvent) -> Vec<FigureId> {
-    let (content, raw) = match event {
-        AgentEvent::ToolCall { call } => (Some(&call.content), &call.raw_output),
-        AgentEvent::ToolCallUpdate { update } => (update.content.as_ref(), &update.raw_output),
-        _ => return Vec::new(),
-    };
-    let mut found = Vec::new();
-    for item in content.into_iter().flatten() {
-        if let agent_manager::io::ToolContent::Content {
-            content: Content::Text { text },
-        } = item
-        {
-            found.extend(FigureId::find_all(text));
-        }
-    }
-    let mut values: Vec<&serde_json::Value> = raw.iter().collect();
-    while let Some(value) = values.pop() {
-        match value {
-            serde_json::Value::String(text) => found.extend(FigureId::find_all(text)),
-            serde_json::Value::Array(items) => values.extend(items),
-            serde_json::Value::Object(fields) => values.extend(
-                // Codex's raw result is the whole call, and an argument is not a result.
-                fields
-                    .iter()
-                    .filter(|(key, _)| key.as_str() != "arguments")
-                    .map(|(_, value)| value),
-            ),
-            _ => {}
-        }
-    }
-    let mut seen = std::collections::HashSet::new();
-    found.retain(|id| seen.insert(id.clone()));
-    found
 }
 
 fn map_content(content: Content) -> ConvContent {
@@ -2196,7 +2163,12 @@ mod tests {
             pump: None,
             kill: None,
             ended: Arc::new(AtomicBool::new(false)),
-            seq: Arc::new(AtomicU64::new(0)),
+            stream: Stream {
+                id,
+                out: kubiq_proto::bus::hub().1.mailbox(kubiq_proto::bus::To::Everyone),
+                seq: Arc::default(),
+                flags: ConvFlags::new(id, false, false),
+            },
             quiet: Arc::new(AtomicBool::new(false)),
             outstanding: Arc::new(Mutex::new(Vec::new())),
             session: Arc::new(Mutex::new(None)),

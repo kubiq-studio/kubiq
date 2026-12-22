@@ -20,6 +20,7 @@ with its footer.
 | Transcript | Messages, thinking and tool calls; follows the end while you are there, and a **Go to last message** button appears when you scroll away |
 | Tool call | A card with a verb, its target and a status; click to see its output or diff |
 | Figure | A diagram or a chart the agent drew; click it to open it large |
+| Canvas | A live page that a second agent keeps for this conversation; **Open** shows it in a tab |
 | **N earlier calls** | Three or more tool calls of one kind fold into this row; click to open them |
 | **THINKING** box | A run of reasoning in one box, open while the agent is still thinking |
 | Permission prompt | On the tool call it concerns, with one button per answer the harness offers |
@@ -58,6 +59,24 @@ An agent can draw a diagram, a chart, a drawing, a still page or a set of cards 
 
 An agent in a terminal shows its figure in a tab instead. To stop agents from drawing, switch off **Agents can draw
 figures** under **Settings**, then **Editor**.
+
+## Canvases
+
+A canvas is a live page beside the conversation, such as an animated flow or a chart that grows. Your agent opens it, and a second
+agent writes the page. To allow this, switch on **Agents can open a canvas** under **Settings**, then **Editor**, and start a
+new agent.
+
+- **Open** on the card shows the page in a tab. On Linux the page opens in your browser.
+- Write under the page to tell its agent what to change. This does not interrupt your conversation.
+- Use the comment button, then click an element, to pin a comment to it. The agent answers in the comment.
+- The arrows go through the revisions of the page. **Reload** starts the page again when it hangs.
+- **Pin to chat** puts a picture of the page into the conversation. It works for a page that draws with SVG.
+- **Save to project** writes the page into the `canvas` folder of the project, with one HTML file that opens without Kubiq.
+- **Stop the agent** ends the work in progress. **Close canvas** ends the agent for good, and the page stays readable.
+- **Retry** on a failed canvas sends your last messages again.
+
+The page cannot read your files, and Kubiq blocks its requests. It can still send short texts out through name lookups, and
+the blocks are tested in Chromium only. So the setting is off until you switch it on. Only Claude Code can write a canvas.
 
 ## The three-dots menu
 

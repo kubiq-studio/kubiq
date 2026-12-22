@@ -1052,6 +1052,8 @@ pub struct AppState {
     diagram_colours: diagrams::Colours,
     /// What this window holds of the figures agents draw. The records are the conversations'.
     pub figures: crate::state::figures::Figures,
+    /// The canvases that are open in this window. The records are the conversations'.
+    pub canvases: crate::state::canvas::Canvases,
     /// The same, for a picture a web panel exported rather than one this window can draw: the
     /// document and the palette it was asked for. The ask only ever reads the disk tier; it is the
     /// fallback for a `.drawio` file the native converter cannot read.
@@ -1622,6 +1624,7 @@ mod ask;
 mod board;
 mod boot;
 pub mod browser;
+pub mod canvas;
 mod capture;
 mod catalog;
 mod chat;

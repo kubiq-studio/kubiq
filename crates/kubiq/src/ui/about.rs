@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Image, ImageFormat, ImageSource, InteractiveElement, IntoElement,
+    AnyElement, Context, Entity, Image, ImageFormat, ImageSource, InteractiveElement, IntoElement,
     ParentElement, StatefulInteractiveElement, Styled, Window, div, img, px, uniform_list,
 };
 use kubiq_proto::update::{ApplyMode, ChannelRelease, UpdateChannel, UpdateStatus};
@@ -61,7 +61,10 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     let page = match about.tab {
         AboutTab::About => about_page(app, cx),
         AboutTab::Releases => releases_page(app, about.releases.as_deref(), cx),
-        AboutTab::Licences => licences_page(),
+        AboutTab::Licences => match about.reading.and_then(|ix| third_party().get(ix)) {
+            Some(package) => licence_text_page(package, &view),
+            None => licences_page(&view),
+        },
     };
 
     let body = div()
@@ -387,7 +390,63 @@ fn channel_row(
         .into_any_element()
 }
 
-fn licences_page() -> AnyElement {
+/// One package's notice and the full text of its licence.
+fn licence_text_page(package: &'static ThirdParty, view: &Entity<AppState>) -> AnyElement {
+    let view = view.clone();
+    let back = ghost_button("about-licence-back", None, "Back", move |_, _, cx| {
+        view.update(cx, |this, cx| this.read_licence(None, cx));
+    });
+    let source = package.project_link().map(|url| {
+        ghost_button("about-licence-source", None, "Source code", move |_, _, cx| {
+            cx.open_url(url)
+        })
+    });
+
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.))
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(back)
+                .children(source)
+                .child(note(
+                    format!(
+                        "{} {} \u{2014} {}",
+                        package.name,
+                        package.version,
+                        package.license_label()
+                    ),
+                    theme::text(),
+                )),
+        )
+        .child(
+            div()
+                .id("about-licence-text")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .gap_3()
+                .overflow_y_scroll()
+                .children(package.notice.clone().map(|it| note(it, theme::text())))
+                .children(
+                    package
+                        .license_text
+                        .clone()
+                        .map(|it| note(it, theme::text_muted())),
+                ),
+        )
+        .into_any_element()
+}
+
+fn licences_page(view: &Entity<AppState>) -> AnyElement {
+    let view = view.clone();
     let packages = third_party();
     let count = packages.len();
 
@@ -407,7 +466,7 @@ fn licences_page() -> AnyElement {
         .child(
             uniform_list("about-licences", count, move |range, _, _| {
                 range
-                    .filter_map(|ix| third_party().get(ix).map(|p| package_row(ix, p)))
+                    .filter_map(|ix| third_party().get(ix).map(|p| package_row(ix, p, &view)))
                     .collect()
             })
             .flex_1()
@@ -416,7 +475,7 @@ fn licences_page() -> AnyElement {
         .into_any_element()
 }
 
-fn package_row(ix: usize, package: &ThirdParty) -> AnyElement {
+fn package_row(ix: usize, package: &ThirdParty, view: &Entity<AppState>) -> AnyElement {
     let size = theme::font(Family::Chrome, Role::Label);
     let small = theme::font(Family::Chrome, Role::Meta);
 
@@ -439,7 +498,15 @@ fn package_row(ix: usize, package: &ThirdParty) -> AnyElement {
         .text_size(small)
         .text_color(theme::accent())
         .child(package.license_label().to_string());
-    if let Some(url) = package.license_link().map(str::to_string) {
+    if package.license_text.is_some() {
+        let view = view.clone();
+        licence = licence
+            .cursor_pointer()
+            .hover(|this| this.text_color(theme::text()))
+            .on_click(move |_, _, cx| {
+                view.update(cx, |this, cx| this.read_licence(Some(ix), cx));
+            });
+    } else if let Some(url) = package.license_link().map(str::to_string) {
         licence = licence
             .cursor_pointer()
             .hover(|this| this.text_color(theme::text()))

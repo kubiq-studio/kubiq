@@ -1,0 +1,22 @@
+# The content policy of a canvas stage, one directive on each line (D295).
+# routes.rs and _tools/canvas-walls.mjs read this file, so the probe tests the policy that ships.
+# {packs} is the exact route for the libraries, and {origin} is the server's own origin.
+#
+# The page is code that an agent wrote. It can run any text as a script, so 'unsafe-inline' and
+# 'unsafe-eval' give it nothing new. What it must not have is an address to talk to.
+default-src 'none'
+script-src 'unsafe-inline' 'unsafe-eval' {packs}
+style-src 'unsafe-inline' {packs}
+img-src data: blob:
+font-src data:
+connect-src 'none'
+form-action 'none'
+frame-src 'none'
+worker-src 'none'
+object-src 'none'
+base-uri 'none'
+frame-ancestors {origin}
+sandbox allow-scripts
+webrtc 'block'
+require-trusted-types-for 'script'
+trusted-types default kubiq-document

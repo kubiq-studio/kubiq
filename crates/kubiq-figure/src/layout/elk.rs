@@ -1,7 +1,7 @@
 //! The `elk` engine: the shapes `tree` and `radial`. **This is the only file that names `elkrs`.**
 //!
 //! `elkrs` declares Apache-2.0, but it is a port of the Eclipse Layout Kernel, which is under
-//! EPL-2.0. So the Cargo feature `elk` is off by default.
+//! EPL-2.0. The engine is the Cargo feature `elk`, which the application turns on by default.
 //!
 //! ELK gives the positions of the boxes, and this module makes the routes. A graph is a tree here if
 //! there is at most one way between two nodes. The edges can point to the root or away from it.

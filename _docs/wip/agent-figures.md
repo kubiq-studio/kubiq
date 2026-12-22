@@ -98,7 +98,9 @@ Good. The release build added about 4 MB and built in 90 seconds on two jobs. It
 
 `mrtree` and `radial` take 2 ms for 100 nodes. `stress` takes 315 ms. No bad input caused a panic: an unknown
 target, an unknown algorithm and text that is not JSON are errors. ELK also places the large grouped graphs that
-`dugong` 0.8.0 loses a node on. It is a Cargo feature that is off by default, because of the duties of EPL-2.0.
+`dugong` 0.8.0 loses a node on. It is a Cargo feature that `kubiq-app` turns on by default, because the
+user chose it (`D294`). The `elk` engine does only `tree` and `radial`. It does not take over a `layered` graph. The
+release cost of the default build is not measured again.
 
 ## Spike: HTML (`takumi` 2.23.2, `from-html` and `svg-backend`)
 
@@ -131,7 +133,48 @@ What closes it is Trusted Types, with a default policy that refuses markup that 
 keep its own references to the built-ins. The first version used `RegExp.prototype.test`, and the stage replaced it
 and got out. An engine without Trusted Types must not start a stage. That excludes older macOS versions.
 
-Before the canvas is on by default, open the address that the tool prints in a web panel on macOS and on Windows.
+The probe reads the prelude, the helper, the page and the policy that ship. It also attacks with static markup, with
+templates and shadow roots, and with a page that leaves for another address. With `--chromium` it counts name lookups.
+
+Before the canvas is on by default, open the address that the tool prints in a web panel on macOS and on Windows (`G611`).
+
+## The canvas (phases C2 and C3)
+
+The canvas is built and off by default (`D295`). [Transport contract](../tech/transport-contract.md) has its messages,
+its life and its limits, and [The chat panel](../features/chat.md) has its card and its tab.
+
+| Part | Where |
+|---|---|
+| The store, the turns, the tools and *Save* | `crates/kubiq-host/src/canvas/`, `mcp/canvas.rs` |
+| The files of one conversation, shared with the figures | `crates/kubiq-host/src/shelf.rs` |
+| The place of a card, for figures and canvases | `crates/kubiq-host/src/figures/placing.rs` (`Feed`, `Cards`) |
+| The walls, the helper and the chrome | `crates/kubiq/assets/web/canvas/` |
+| The card, the tab and its requests | `crates/kubiq/src/{state,app}/canvas.rs`, `ui/conversation/canvas.rs` |
+| The packs | `crates/kubiq-host/src/web_assets/manifest_canvas.rs` |
+
+Choices that differ from the proposal:
+
+- *Pin to chat* accepts an SVG only. The page has 10 seconds after the click to make the picture. A picture that nobody asked for
+  goes nowhere.
+- The session of an idle canvas agent is in memory only. After a restart, a new session gets the brief, the
+  page and the comments.
+- A canvas agent stops after 15 minutes in one turn. The page can start five turns in a row with events alone.
+- A page has no `document.write`, and its own modules cannot import each other. A module imports the
+  libraries of its packs by name.
+- The bridge has a second pair of frames, `ToCanvas` and `FromCanvas`. `CommentMode` and `Awake` are not in the proposal.
+- A browser can run the stage and the chrome on one thread. So a worker (`watch.js`) also reports a hang.
+- The hashes of the packs come from the npm tarballs, so a pack holds no file that jsDelivr makes itself. The CDN check
+  did not run (`G621`).
+
+| Pack | Libraries | Licence |
+|---|---|---|
+| `core` | D3 7.9.2, anime.js 5.1.0, Rough.js 4.6.6 | ISC (BSD-3-Clause for d3-ease), MIT, MIT |
+| `diagrams` | mermaid.js 13.0.0, Cytoscape.js 3.35.1, elkjs 0.12.2 | MIT, MIT, EPL-2.0 |
+| `charts` | ECharts 6.1.0 | Apache-2.0 |
+| `3d` | Three.js 0.188.0 | MIT |
+
+elkjs is offered under EPL-2.0 or GPL-3.0-or-later. Kubiq takes it under EPL-2.0. Each bundle holds the licence texts, and a
+saved page carries them too.
 
 ## Spike: MCP Apps (M)
 

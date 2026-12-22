@@ -2367,6 +2367,21 @@ pub enum Message {
         figure_id: crate::figure::FigureId,
     },
 
+    // ── The canvas family ───────────────────────────────────────────
+    // One variant for each direction carries the enum, so the family stays in its own file.
+    /// UI → host: ask something of a canvas. See [`crate::canvas::CanvasRequest`].
+    Canvas {
+        agent_id: AgentId,
+        canvas_id: crate::canvas::CanvasId,
+        request: Box<crate::canvas::CanvasRequest>,
+    },
+    /// Host → UI: see [`crate::canvas::CanvasEvent`].
+    CanvasEvent {
+        agent_id: AgentId,
+        canvas_id: crate::canvas::CanvasId,
+        event: Box<crate::canvas::CanvasEvent>,
+    },
+
     // ── Notebook family: UI → host ──────────────────────────────────
     // A `.ipynb` the host holds, by project and project-relative path: one document and at most one
     // kernel per path, shared by every window and agent. The requests are one enum

@@ -7026,33 +7026,55 @@ that the brief left out.
 
 ### D294 — A layout engine or an HTML engine with weight or duties is a feature behind a registry
 
-`dagre` (`dugong`) lays out graphs in every build. ELK (`elkrs`) is the Cargo feature `elk`, off by
-default, and gives the `tree` and `radial` layouts. `takumi` draws `html` behind the feature
-`html-figures`, on by default. Each registers through a list that an edition can add to, and the tool
-offers only what is registered.
+`dagre` (`dugong`) lays out graphs in every build. ELK (`elkrs`) is the Cargo feature `elk`, on by
+default in `kubiq-app`, and gives the `tree` and `radial` layouts. `takumi` draws `html` behind the
+feature `html-figures`, on by default. Each registers through a list that an edition can add to, and
+the tool offers only what is registered.
 
-**Why:** the code that `elkrs` ports is under EPL-2.0, although the crate declares Apache-2.0, and an
-edition must choose those duties knowingly. A webview could draw HTML, but only macOS can take its
-picture (`G483`).
+**Why:** the code that `elkrs` ports is under EPL-2.0, although the crate declares Apache-2.0. The
+user chose to ship it. So `_tools/licenses.py` corrects the entry of `elkrs`, and adds the text of
+EPL-2.0 and a notice that says where the source code is. The About modal shows both. The feature
+stays, so a build can leave ELK out. A webview could draw HTML, but only macOS can take its picture
+(`G483`).
 
-**Cost:** a default build has no `tree` or `radial` layout, and nothing takes over a graph on which
-`dugong` fails (`G610`).
+**Cost:** an edition that takes `kubiq-app` without its default features must turn `elk` on itself. A
+headless build with `--no-default-features` has no ELK. The `elk` engine does not do the `layered`
+layout, so nothing takes over a graph on which `dugong` fails (`G610`). `elkrs` carries no notice
+file of ELK, so Kubiq ships none (`G616`).
 
-### D295 — A canvas stage needs Trusted Types, and the canvas waits for macOS and Windows
+### D295 — A canvas runs behind Trusted Types, and is off by default
 
-This extends `D105`. A stage runs code that an agent wrote, so it must reach neither the bridge nor the
-network. A sandboxed frame and a content policy stop requests and navigation, but not WebRTC. A stage
-therefore also has a prelude that removes WebRTC, and a Trusted Types policy that refuses markup that
-can hold a new frame. An engine without Trusted Types starts no stage. `_tools/canvas-walls.mjs` proves
-it, and its control run must leak.
+This extends `D105`. A canvas is a page that an agent writes, so its scripts are untrusted code on the
+user's computer. The page must reach neither the bridge nor the network. The walls are these:
 
-**Why:** without that policy, a `srcdoc` or a `javascript:` frame gives the stage a new
-`RTCPeerConnection`. The first version of the policy fell to a stage that replaced
-`RegExp.prototype.test`. The walls hold in Chromium 159, and in WebKitGTK 2.52 for the frames.
+- **The stage is a frame inside the chrome**, with `sandbox="allow-scripts"` and an origin of its own. The chrome
+  holds the bridge token. The address of the stage has another id, so the page cannot learn the token.
+- **The content policy of the stage permits no address** except the exact route of the packs. This closes requests,
+  forms, workers and remote scripts. The `frame-src` of the chrome names the one address of the stage, so the
+  stage cannot go to another one.
+- **The prelude removes WebRTC**, which no policy stops.
+- **A Trusted Types policy refuses markup that can hold a frame.** A `srcdoc` or a `javascript:` frame gives a new
+  `RTCPeerConnection`, and `frame-src 'none'` does not stop it. An engine that does not enforce Trusted Types
+  starts no stage.
+- **The page arrives as data.** A parser reads the markup of a response without Trusted Types, so the server never
+  puts the agent's HTML in a response. The prelude parses it inert, refuses each forbidden element, also
+  inside a `template`, and only then adopts the nodes.
+- **The chrome trusts nothing from the stage.** It checks the source, the method, the size and the rate of
+  each message. It draws the comments itself, above the frame. An event of the page never approves anything.
 
-**Cost:** the canvas is not built. The proposal stops it until the walls hold on macOS and Windows
-(`G611`). A macOS without Trusted Types will have no canvas. A library that writes frames as text
-cannot run in a stage.
+`_tools/canvas-walls.mjs` attacks the files that ship, and its control run must leak. `just canvas-walls` runs it.
+
+**Why:** the proposal stops the canvas until the walls hold on macOS and Windows. The user chose to build it
+before that proof, because no such computer was available. So `HostSettings::canvas` is off, and the
+settings row says what is not proven. A sandbox alone is not enough, as the control run shows. The first version of the
+policy fell to a stage that replaced `RegExp.prototype.test`, so the prelude keeps its own references.
+
+**Cost:** a page can still send short texts out, as the names of a DNS lookup (`G625`). When the stage and the
+chrome share one thread, each navigation of the page does it. With separate threads, a navigation from a
+full call stack does it. The browser looks the name up before the policy refuses the load, and no script can prevent
+that for sure. Only a block of names in the embedded browser can. The other walls are proven in Chromium only (`G611`). In WebKitGTK 2.52 the frames hold, and WebRTC is
+not proven. A macOS without Trusted Types has no canvas. A page cannot use `document.write`, and its own
+modules cannot import each other. A library that writes frames as text cannot run in a stage.
 
 ### D296 — Kubiq does not host MCP Apps
 

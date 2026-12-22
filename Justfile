@@ -289,6 +289,18 @@ web-assets-drawio *ARGS:
 web-assets-verify-drawio:
     uv run _tools/webassets.py verify --out crates/kubiq-host/src/web_assets/manifest_drawio.rs
 
+# Rewrite the manifest of the canvas packs from the npm tarballs
+web-assets-canvas *ARGS:
+    uv run _tools/webassets.py snapshot --tenant canvas {{ARGS}}
+
+# Re-fetch every file of the canvas packs from the CDN and report drift
+web-assets-verify-canvas:
+    uv run _tools/webassets.py verify --out crates/kubiq-host/src/web_assets/manifest_canvas.rs
+
+# Attack a canvas stage in Chromium and fail on a leak. Without --chromium it prints an address to open
+canvas-walls *ARGS="--chromium":
+    node _tools/canvas-walls.mjs {{ARGS}}
+
 # ── help ───────────────────────────────────────────────────────────
 
 # Validate help/ — passes trivially when it does not exist

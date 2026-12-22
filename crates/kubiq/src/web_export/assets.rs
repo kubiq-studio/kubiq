@@ -14,6 +14,16 @@ pub static TEMPLATE_HTML: &str = include_str!("../../assets/web-export/template.
 /// would only cost a decompression. `app.js` beside it is bytes, and is gzipped like the rest.
 pub static EXCALIDRAW_INDEX_HTML: &str = include_str!("../../assets/web/excalidraw/index.html");
 
+/// The canvas chrome. The route puts the address of the session's stage in it.
+pub static CANVAS_INDEX_HTML: &str = include_str!("../../assets/web/canvas/index.html");
+
+/// The four sources of a canvas stage (`D295`). `_tools/canvas-walls.mjs` reads the same files, so
+/// what it proves is what this binary serves.
+pub static CANVAS_STAGE_HTML: &str = include_str!("../../assets/web/canvas/stage.html");
+pub static CANVAS_PRELUDE_JS: &str = include_str!("../../assets/web/canvas/prelude.js");
+pub static CANVAS_STAGE_JS: &str = include_str!("../../assets/web/canvas/stage.js");
+pub static CANVAS_STAGE_POLICY: &str = include_str!("../../assets/web/canvas/stage-policy.txt");
+
 /// A static asset ready to hand to `tiny_http`: its bytes, its MIME type, and whether those
 /// bytes are already gzip-compressed (so the caller knows to set `Content-Encoding`).
 pub struct Asset {
@@ -163,6 +173,42 @@ pub fn drawio_app_js() -> Asset {
 pub fn drawio_app_js() -> Asset {
     Asset {
         bytes: include_bytes!(concat!(env!("OUT_DIR"), "/web-drawio-app.js.gz")),
+        content_type: "text/javascript; charset=utf-8",
+        gzip: true,
+    }
+}
+
+#[cfg(debug_assertions)]
+pub fn canvas_watch_js() -> Asset {
+    Asset {
+        bytes: include_str!("../../assets/web/canvas/watch.js").as_bytes(),
+        content_type: "text/javascript; charset=utf-8",
+        gzip: false,
+    }
+}
+
+#[cfg(not(debug_assertions))]
+pub fn canvas_watch_js() -> Asset {
+    Asset {
+        bytes: include_bytes!(concat!(env!("OUT_DIR"), "/web-canvas-watch.js.gz")),
+        content_type: "text/javascript; charset=utf-8",
+        gzip: true,
+    }
+}
+
+#[cfg(debug_assertions)]
+pub fn canvas_app_js() -> Asset {
+    Asset {
+        bytes: include_str!("../../assets/web/canvas/app.js").as_bytes(),
+        content_type: "text/javascript; charset=utf-8",
+        gzip: false,
+    }
+}
+
+#[cfg(not(debug_assertions))]
+pub fn canvas_app_js() -> Asset {
+    Asset {
+        bytes: include_bytes!(concat!(env!("OUT_DIR"), "/web-canvas-app.js.gz")),
         content_type: "text/javascript; charset=utf-8",
         gzip: true,
     }

@@ -36,9 +36,10 @@ use kubiq_proto::messages::Message;
 use kubiq_proto::work::AgentId;
 
 use super::store::{Commission, Stored};
-use super::{Figures, Files, State, estimated_tokens};
+use super::{Figures, State, estimated_tokens};
 use crate::conversation::UsageMeter;
 use crate::mcp::catalogue::DRAW_FIGURE;
+use crate::shelf::Files;
 
 /// The most attempts one brief gets.
 pub const ATTEMPTS_MAX: u32 = 3;
@@ -377,7 +378,6 @@ impl Figures {
         }
     }
 
-    /// One turn. An error is why it did not end as it should.
     fn drive(
         &self,
         key: &str,
@@ -385,51 +385,16 @@ impl Figures {
         prompt: String,
         usage: Option<&UsageMeter>,
     ) -> Result<(), String> {
-        let broke = |error: anyhow::Error| format!("The illustrator stopped: {error:#}");
-        bridge.send(AgentInput::prompt(prompt)).map_err(broke)?;
-        loop {
-            match bridge.next_event().map_err(broke)? {
-                None => {
-                    return Err("The illustrator stopped before its turn ended.".to_string());
-                }
-                Some(AgentEvent::SessionStarted {
-                    model: Some(model), ..
-                }) => self.drawn_by(key, model),
-                Some(AgentEvent::PermissionRequest {
-                    request_id,
-                    tool_call,
-                    options,
-                }) => {
-                    // A title is the tool's name and then what it acts on, so only the first word
-                    // counts: a command can name the tool too.
-                    let title = tool_call.title.unwrap_or_default();
-                    let tool = title.split_whitespace().next().unwrap_or_default();
-                    let outcome = answer(tool.ends_with(DRAW_FIGURE), &options);
-                    bridge
-                        .send(AgentInput::AnswerPermission {
-                            request_id,
-                            outcome,
-                            updated_input: None,
-                        })
-                        .map_err(broke)?;
-                }
-                Some(event @ AgentEvent::UsageUpdate { .. }) => {
-                    if let Some(meter) = usage {
-                        crate::conversation::meter_delegate(meter, event, ILLUSTRATOR);
-                    }
-                }
-                Some(AgentEvent::TurnEnded { stop_reason, error }) => {
-                    return match (stop_reason, error) {
-                        (StopReason::EndTurn, _) => Ok(()),
-                        (_, Some(error)) => Err(format!("The illustrator failed: {error}")),
-                        (reason, None) => Err(format!(
-                            "The illustrator ended its turn early ({reason:?})."
-                        )),
-                    };
-                }
-                Some(_) => {}
+        let turn = Turn {
+            who: "The illustrator",
+            tools: &[DRAW_FIGURE],
+            usage: usage.map(|meter| (meter, ILLUSTRATOR)),
+        };
+        turn.run(bridge, prompt, |_, model| {
+            if let Some(model) = model {
+                self.drawn_by(key, model);
             }
-        }
+        })
     }
 
     /// The harness named the model, which the card shows.
@@ -522,7 +487,7 @@ impl Figures {
 
     fn close(&self, state: &mut State, key: &str, run: Run, ended: Result<(), String>) -> Ending {
         // A call still in flight must not file a figure under the illustrator's own key.
-        state.gone.insert(key.to_string());
+        self.inner.shelf.retire(key);
         let outcome = match (run.draft, run.error, ended) {
             (Some(drawn), _, _) => Ok(drawn),
             (None, Some(error), _) if run.attempts >= ATTEMPTS_MAX => Err(format!(
@@ -563,7 +528,7 @@ impl Figures {
     }
 
     fn settled(&self, files: &Files, ending: Ending) -> Option<Stored> {
-        if self.lock().gone.contains(&files.agent) {
+        if self.inner.shelf.is_gone(&files.agent) {
             return None;
         }
         let mut stored = self.load(files, &ending.figure)?;
@@ -660,8 +625,71 @@ impl Figures {
     }
 }
 
-/// The answer to a permission request. The figure tool is all an illustrator may use, whatever else
-/// its harness offers it.
+/// One turn of a background agent.
+pub(crate) struct Turn<'a> {
+    /// Who the errors speak of.
+    pub who: &'static str,
+    /// The only tools it may use, whatever else its harness offers it.
+    pub tools: &'a [&'static str],
+    /// The meter, and the name it files the tokens under.
+    pub usage: Option<(&'a UsageMeter, &'static str)>,
+}
+
+impl Turn<'_> {
+    /// Send `prompt` and read to the end of the turn. `started` gets the session and the model that
+    /// the harness names. An error is why the turn did not end as it should.
+    pub(crate) fn run(
+        &self,
+        bridge: &mut dyn IoBridge,
+        prompt: String,
+        mut started: impl FnMut(Option<String>, Option<String>),
+    ) -> Result<(), String> {
+        let who = self.who;
+        let broke = |error: anyhow::Error| format!("{who} stopped: {error:#}");
+        bridge.send(AgentInput::prompt(prompt)).map_err(broke)?;
+        loop {
+            match bridge.next_event().map_err(broke)? {
+                None => return Err(format!("{who} stopped before its turn ended.")),
+                Some(AgentEvent::SessionStarted {
+                    session_id, model, ..
+                }) => started(session_id, model),
+                Some(AgentEvent::PermissionRequest {
+                    request_id,
+                    tool_call,
+                    options,
+                }) => {
+                    // A title is the tool's name and then what it acts on, so only the first word
+                    // counts: a command can name the tool too.
+                    let title = tool_call.title.unwrap_or_default();
+                    let tool = title.split_whitespace().next().unwrap_or_default();
+                    let allowed = self.tools.iter().any(|name| tool.ends_with(name));
+                    bridge
+                        .send(AgentInput::AnswerPermission {
+                            request_id,
+                            outcome: answer(allowed, &options),
+                            updated_input: None,
+                        })
+                        .map_err(broke)?;
+                }
+                Some(event @ AgentEvent::UsageUpdate { .. }) => {
+                    if let Some((meter, name)) = self.usage {
+                        crate::conversation::meter_delegate(meter, event, name);
+                    }
+                }
+                Some(AgentEvent::TurnEnded { stop_reason, error }) => {
+                    return match (stop_reason, error) {
+                        (StopReason::EndTurn, _) => Ok(()),
+                        (_, Some(error)) => Err(format!("{who} failed: {error}")),
+                        (reason, None) => Err(format!("{who} ended its turn early ({reason:?}).")),
+                    };
+                }
+                Some(_) => {}
+            }
+        }
+    }
+}
+
+/// The answer to a permission request.
 fn answer(allowed: bool, options: &[PermissionOption]) -> PermissionOutcome {
     let wanted = match allowed {
         true => PermissionKind::AllowOnce,
@@ -734,7 +762,7 @@ fn prompt(
 }
 
 /// `body` in a fence that is longer than any in it.
-fn fenced(body: &str) -> String {
+pub(crate) fn fenced(body: &str) -> String {
     let longest = body
         .split(|c| c != '`')
         .map(str::len)

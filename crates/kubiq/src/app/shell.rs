@@ -2072,6 +2072,7 @@ impl Render for AppState {
         // A web panel's edits go into the buffer `attach_arrived_files` made, so they follow it,
         // and the sessions and browsers they arrive through are settled first.
         self.settle_web_panels(window, cx);
+        self.settle_canvases(window, cx);
         self.apply_web_documents(window, cx);
         // The keyboard a file panel asked for waits for its buffer, which `attach_arrived_files`
         // may have just delivered in this same frame — so the editor is focused after it, not

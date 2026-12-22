@@ -866,11 +866,16 @@ fn the_capture_writes_the_conversation_to_a_file() {
         "the open capture should name the file it is writing",
     );
     drain(&client, 2);
-    // Closing the capture drops the sender, which is what ends the writer thread — so the file is
-    // whole once this returns.
+    // Closing the capture drops the sender, which ends the writer thread. Nobody joins that thread,
+    // so wait for its first whole line.
     conversation.flags().set_debug_dump(false);
 
-    let written = std::fs::read_to_string(&path).expect("the capture file");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut written = String::new();
+    while !written.contains('\n') && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        written = std::fs::read_to_string(&path).expect("the capture file");
+    }
     let _ = std::fs::remove_file(&path);
     let line = written.lines().next().expect("one line at least");
     let parsed: serde_json::Value = serde_json::from_str(line).expect("one JSON object per line");
@@ -1071,7 +1076,7 @@ impl Drawing {
             false,
             flags(),
             None,
-            Some(self.figures.feed(self.agent)),
+            Some(self.figures.feed(self.agent).into()),
         );
         let mut updates = Vec::new();
         loop {

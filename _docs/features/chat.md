@@ -7,7 +7,7 @@ summary: Editor-like chat tabs — many, movable to any dockable region, each a 
 read_when: you are changing a chat tab, the control that starts or attaches a conversation, or which conversation a tab shows
 updated: 2026-12-22
 verified: 2026-12-15
-code_anchors: [crates/kubiq/src/ui/chat/mod.rs, crates/kubiq/src/ui/chat/sidebar.rs, crates/kubiq/src/state/chat.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/app/chat.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/boot.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/conversation/info.rs, crates/kubiq/src/ui/conversation/find.rs, crates/kubiq/src/ui/conversation/figure.rs, crates/kubiq/src/ui/conversation/fence.rs, crates/kubiq/src/state/figures.rs, crates/kubiq/src/app/figures.rs, crates/kubiq/tests/figures.rs, crates/kubiq/src/state/transcript_find.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/ask.rs, crates/kubiq/src/app/ask.rs, crates/kubiq/src/ui/ask.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq/src/state/html_engine.rs, crates/kubiq/src/state/html_engine/takumi.rs, crates/kubiq/src/state/html_engine/raster.rs]
+code_anchors: [crates/kubiq/src/ui/chat/mod.rs, crates/kubiq/src/ui/chat/sidebar.rs, crates/kubiq/src/state/chat.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/app/chat.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/boot.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/conversation/info.rs, crates/kubiq/src/ui/conversation/find.rs, crates/kubiq/src/ui/conversation/figure.rs, crates/kubiq/src/ui/conversation/fence.rs, crates/kubiq/src/ui/conversation/canvas.rs, crates/kubiq/src/state/canvas.rs, crates/kubiq/src/app/canvas.rs, crates/kubiq/tests/canvas.rs, crates/kubiq/src/state/figures.rs, crates/kubiq/src/app/figures.rs, crates/kubiq/tests/figures.rs, crates/kubiq/src/state/transcript_find.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/ask.rs, crates/kubiq/src/app/ask.rs, crates/kubiq/src/ui/ask.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq/src/state/html_engine.rs, crates/kubiq/src/state/html_engine/takumi.rs, crates/kubiq/src/state/html_engine/raster.rs]
 depends_on: [feat-workbench]
 review_cycle: monthly
 ---
@@ -273,6 +273,29 @@ call that spawned the subagent, with `↳` and the subagent's type.
 This build draws a revision that carries a scene (`graph`, `chart`, `archify`), `mermaid`, `svg`, `blocks`,
 `excalidraw`, `drawio` and `html`. A build with no HTML engine shows the source of a page, and its agents do not
 hear of the format. The settings row *Agents can draw figures* writes `HostSettings::figures`. It applies to agents started after it.
+
+### Canvases
+
+**A canvas is a live page beside the conversation.** The agent opens it with a brief, and a second agent, the canvas
+agent, writes the page and changes it. The settings row *Agents can open a canvas* writes `HostSettings::canvas`. It is
+off by default, with a warning that a page can send short texts out, and that macOS and Windows are not tested (`D295`).
+
+- **The card** stands where the agent opened the canvas. It has the title, the state (*Working*, *Ready*, *Failed*,
+  *Closed*), the status line, the number of revisions and the messages that wait. *Open* shows the tab. A failed canvas
+  also has *Retry*.
+- **The tab** has a toolbar, the page and a prompt line. A prompt goes to the canvas agent, not to the conversation.
+  While that agent works, a prompt waits for its next turn.
+- **The toolbar** goes back and forward through the revisions, starts the comment mode, reloads the page, pins it to the
+  chat, saves it to the project, stops the agent and closes the canvas. *Close canvas* asks first, because a closed
+  canvas does not open for changes again. Its page stays readable.
+- **A comment** is pinned to one element of the page. Kubiq draws the pin above the page. The canvas agent gets the
+  comment, answers in its thread and can resolve it. A comment whose element is gone shows as detached.
+- ***Pin to chat*** puts the page's picture into the transcript as a figure. A page that draws pixels cannot be pinned.
+- ***Save to project*** writes `canvas/<title>/`: the files, the data and one HTML file that opens in a browser without Kubiq.
+- **The page has no files, and its requests are blocked.** A name lookup can still leak a short text (`G625`). It loads libraries from packs that Kubiq downloads once. What it reports is data
+  for the canvas agent, and never an approval.
+- **On Linux the page opens in the external browser.** The tab keeps the toolbar, the state and the prompt line.
+- **The × of the tab closes the view only.** The canvas agent continues, and the card opens the tab again.
 
 ### Permission asks
 
@@ -617,6 +640,7 @@ of [`../tech/transport-contract.md`](../tech/transport-contract.md): a permissio
 for them all. A question through `kubiq-ask` speaks that family's `AskUser`/`AnswerAsk`/`AskEnded` instead
 and is filed as an `AskRecord` beside the conversation. A figure arrives as `ConvUpdate::Figure` in the stream, and
 as `FigureChanged` outside its sequence. A record that is older than the one on screen changes nothing. *Retry* leaves as `RetryFigure`.
+A canvas arrives as `ConvUpdate::Canvas`, and changes through `CanvasEvent`. Every click on it leaves as one `Message::Canvas`.
 
 ## Implementation
 
@@ -647,6 +671,14 @@ itself or that is too slow to rasterise. The queue of the diagram cache carries 
 no disk tier. `FigureRender` is drawn off the frame thread and always answered once, on the host that
 asked. `crates/kubiq/tests/figures.rs` covers these, and `figures_capture`, `html_figure_capture` and
 `figure_formats_capture` in `tests/capture.rs` photograph them.
+
+**Canvases.** `ConvBlock::Canvas` holds the `CanvasRecord`, and `update_canvas()` ignores an older one. The tab
+(`ext::ids::CANVAS_PANEL`) is known by the agent and the canvas together, because a fork has the same canvas ids. It reads
+the record from the transcript. `state/canvas.rs` holds one `Tab` for each open canvas, and cuts each field that comes from the
+page to its limit. `app/canvas.rs` runs the tab: `advance_canvas()` watches the canvas, asks the local host for the packs, opens
+the web session and sends the document. `canvas_frame()` turns a frame of the chrome into a `CanvasRequest`. The page has 10 seconds
+for *Pin to chat* and 13.8 seconds for a look. `ui/conversation/canvas.rs` draws the card and the tab. The web half is the tenant
+`canvas` of `web_export`. `crates/kubiq/tests/canvas.rs` covers these, and `canvas_capture` in `tests/capture.rs` photographs them.
 
 **Dock** (`crates/kubiq/src/state/dock.rs`). `ChatId` is a locally minted counter, `Display` and `FromStr` so
 it round-trips through the dock's payload like a pane id. `PanelKind::Chat(ChatId)`'s `class` is `Free`,
@@ -785,6 +817,10 @@ The control is `ui/kit/menu.rs`'s `Picker`: `disabled`, `separators` and `search
 | An `AskUser` arrives while its conversation is off screen or a dialog is up | A notification is raised; the transcript's "Ask for feedback" entry is the way back; drafts wait |
 | The conversation ends, unloads or its harness dies while an ask waits | `AskEnded` closes it as `Gone`; no control that would send into nothing |
 | A figure's source does not draw in this window | The card says why, over the source |
+| The canvas agent fails, or Kubiq restarts while it works | The card and the tab say why, with *Retry*. The last page stays |
+| The page of a canvas hangs for five seconds | The tab says so, and *Reload* starts the page again |
+| A pack of a canvas does not download | The tab names the pack and the reason, with *Try again* |
+| The browser engine has no Trusted Types | The page does not start, and the tab says why |
 | A saved figure's path is taken | A toast says that the file was not saved; nothing is replaced |
 | Two dialogs were registered and the user answers the first | Held, not sent; the prompt carrying both opens when the second is answered (`D192`) |
 

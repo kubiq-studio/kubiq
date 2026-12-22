@@ -13,12 +13,22 @@ const ASSETS: &[&str] = &[
     "web/excalidraw/app.js",
     "web/drawio/index.html",
     "web/drawio/app.js",
+    "web/canvas/app.js",
+    "web/canvas/watch.js",
 ];
 
 /// Assets that are substitution sources rather than bytes on the wire, so gzipping them would buy
 /// nothing: the Excalidraw chrome carries a `__KUBIQ_NONCE__` placeholder the route fills per
-/// response, exactly as `web-export/template.html` does.
-const TEMPLATES: &[&str] = &["web/excalidraw/index.html"];
+/// response, exactly as `web-export/template.html` does. The canvas chrome carries the address of its
+/// stage, and the stage page is built from the other four.
+const TEMPLATES: &[&str] = &[
+    "web/excalidraw/index.html",
+    "web/canvas/index.html",
+    "web/canvas/stage.html",
+    "web/canvas/prelude.js",
+    "web/canvas/stage.js",
+    "web/canvas/stage-policy.txt",
+];
 
 fn main() {
     for path in ASSETS.iter().chain(TEMPLATES) {

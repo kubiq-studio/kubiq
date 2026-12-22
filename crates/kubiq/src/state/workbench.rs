@@ -454,6 +454,8 @@ pub enum MenuId {
     Overflow,
     /// The Copy or the Save menu of an agent's figure. What it is for is `Figures::menu`.
     Figure,
+    /// The More panel of a canvas tab's toolbar. Where it opened is `Canvases::menu`.
+    Canvas,
     /// The titlebar's remote-host chevron, beside the connect button: the host manager and whatever
     /// a second edition adds. Where it opened is `WorkbenchState::remote_menu`.
     Remote,

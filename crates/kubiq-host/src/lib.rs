@@ -137,6 +137,9 @@ pub mod files;
 // It places a figure in a transcript and serves an MCP tool: both need the harness.
 #[cfg(feature = "harness")]
 pub mod figures;
+// The same for a canvas, which also runs an agent of its own.
+#[cfg(feature = "harness")]
+pub mod canvas;
 #[cfg(feature = "harness")]
 pub mod gc;
 #[cfg(feature = "git")]
@@ -182,6 +185,9 @@ pub mod runbook;
 pub mod runners;
 pub mod search;
 pub mod settings;
+// The files beside a conversation's record: figures and canvases.
+#[cfg(feature = "harness")]
+pub(crate) mod shelf;
 #[cfg(feature = "desktop")]
 pub mod shell_integration;
 pub mod shells;

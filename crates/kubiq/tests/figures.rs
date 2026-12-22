@@ -160,6 +160,7 @@ fn word(block: &ConvBlock) -> String {
         ConvBlock::Agent { body, .. } => format!("says {body}"),
         ConvBlock::Tool { call, .. } => format!("call {}", call.id),
         ConvBlock::Figure(block) => format!("figure {}", block.figure.title),
+        ConvBlock::Canvas(record) => format!("canvas {}", record.title),
         ConvBlock::Thought { .. } => "thought".into(),
         ConvBlock::Compacted => "compacted".into(),
     }

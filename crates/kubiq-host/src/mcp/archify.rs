@@ -131,7 +131,7 @@ fn run(roots: &[PathBuf], tool: &str, args: &Value) -> Outcome {
 }
 
 /// `name` as a file stem: lowercase ASCII letters and digits, runs of anything else one `-`.
-fn slug(name: &str) -> String {
+pub fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {

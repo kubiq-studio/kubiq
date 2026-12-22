@@ -63,6 +63,10 @@
 //!   trip to one window ([`kubiq_proto::messages::Message::FigureRender`]) that waits in
 //!   [`crate::browser::Commands`]
 //!
+//! - `canvas`: the `kubiq-canvas` server for the agent of a chat while `HostSettings::canvas` is on,
+//!   and the `kubiq-canvas-page` server for the background agent that writes the page, both over
+//!   [`crate::canvas::Canvases`]
+//!
 //! - `ext`: the servers an edition contributes (`D268`), served as a `ServiceReach` with the
 //!   caller's facts, the SQL servers' reach and `DbReach`
 //!
@@ -94,6 +98,7 @@ mod archify;
 mod ask;
 pub mod auth;
 mod browser;
+mod canvas;
 pub mod catalogue;
 #[cfg(feature = "index")]
 pub mod code_nav;
@@ -136,12 +141,15 @@ pub use sql::SqlReach;
 #[cfg(not(feature = "db"))]
 pub enum SqlReach {}
 
+pub use archify::slug;
+pub use canvas::reach as canvas_reach;
 pub use catalogue::{canonical, catalogue, knows};
 #[cfg(feature = "index")]
 pub use code_nav::{CodeAsk, reach as code_reach};
 pub use discovery::reach as discovery_reach;
 pub use figure::{
-    FORMATS as FIGURE_FORMATS, answered as figure_answered, brief_files, reach as figure_reach,
+    FORMATS as FIGURE_FORMATS, Window as FigureWindow, answered as figure_answered, brief_files,
+    reach as figure_reach,
 };
 pub use registry::{AgentFacts, ProjectFacts, Registry};
 pub use remote::RemoteCalls;

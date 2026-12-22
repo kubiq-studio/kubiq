@@ -3,12 +3,15 @@
 //! `crates/agent-manager/src/mcp/server.rs::InProcessServer`, minus its stop flag/`Drop` — that
 //! one is scoped to a single run; this one is a process-wide singleton nothing ever tears down).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
+use kubiq_proto::canvas::Pack;
+
 use super::archive;
+use super::bridge::CANVAS_APP;
 use super::routes;
 
 #[derive(Clone)]
@@ -48,8 +51,49 @@ pub(super) struct WebChannel {
     /// ensured after the panel is already open, and a route only ever needs to lock it for the
     /// one entry it reads.
     vendor_root: Mutex<Option<archive::Reader>>,
+    /// The second name of a canvas session, and `None` for each other tenant. The stage has its
+    /// own route, `/_stage/<stage>/`, because the code of a page can read its own address and must
+    /// not find the token there (`D295`).
+    pub(super) stage: Option<Stage>,
     queues: Mutex<Queues>,
     wake: Condvar,
+}
+
+/// The part of a canvas session that the stage may know: an address and the libraries.
+pub(super) struct Stage {
+    pub(super) id: String,
+    /// `http://127.0.0.1:<port>`. The policies name the exact address of the stage and the packs.
+    pub(super) origin: String,
+    packs: Mutex<BTreeMap<Pack, archive::Reader>>,
+}
+
+impl Stage {
+    pub(super) fn read_pack(&self, pack: Pack, path: &str) -> Option<Vec<u8>> {
+        self.packs.lock().unwrap().get_mut(&pack)?.read(path)
+    }
+
+    /// The import maps of all packs as one. A pack's own map is relative to its bundle, so each
+    /// address gets the route of the pack in front. The packs do not share a name.
+    pub(super) fn import_map(&self) -> serde_json::Value {
+        let mut imports = serde_json::Map::new();
+        for (pack, reader) in self.packs.lock().unwrap().iter_mut() {
+            let map = reader
+                .read("importmap.json")
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+            let Some(names) = map.as_ref().and_then(|map| map["imports"].as_object()) else {
+                tracing::error!("canvas: the pack {} has no import map", pack.name());
+                continue;
+            };
+            for (name, path) in names {
+                let path = path.as_str().unwrap_or_default().trim_start_matches("./");
+                imports.insert(
+                    name.clone(),
+                    format!("./pack/{}/{path}", pack.name()).into(),
+                );
+            }
+        }
+        serde_json::json!({ "imports": imports })
+    }
 }
 
 /// How long a `GET bridge` parks before answering `[]`. Long enough that an idle panel is not a
@@ -57,10 +101,11 @@ pub(super) struct WebChannel {
 const LONG_POLL_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl WebChannel {
-    fn new(app: &'static str) -> Self {
+    fn new(app: &'static str, stage: Option<Stage>) -> Self {
         Self {
             app,
             vendor_root: Mutex::new(None),
+            stage,
             queues: Mutex::new(Queues::default()),
             wake: Condvar::new(),
         }
@@ -156,6 +201,15 @@ impl Registry {
     pub(super) fn lookup_web(&self, token: &str) -> Option<Arc<WebChannel>> {
         self.token_to_web.get(token).cloned()
     }
+
+    /// The canvas session that has this stage. The token does not name a stage, and the stage id
+    /// does not open a bridge.
+    pub(super) fn lookup_stage(&self, id: &str) -> Option<Arc<WebChannel>> {
+        self.token_to_web
+            .values()
+            .find(|channel| channel.stage.as_ref().is_some_and(|stage| stage.id == id))
+            .cloned()
+    }
 }
 
 pub(super) type SharedRegistry = Arc<Mutex<Registry>>;
@@ -198,18 +252,24 @@ pub fn ensure_started_and_registered(
 /// not an authentication boundary and this does not treat it as one.
 pub fn open_session(app: &'static str) -> Result<WebSession, String> {
     let token = mint_token()?;
+    let stage_id = (app == CANVAS_APP).then(mint_token).transpose()?;
     let cell = SERVER.get_or_init(|| Mutex::new(None));
     let mut guard = cell.lock().unwrap();
     if guard.is_none() {
         *guard = Some(start()?);
     }
     let running = guard.as_ref().unwrap();
+    let stage = stage_id.map(|id| Stage {
+        id,
+        origin: format!("http://127.0.0.1:{}", running.port),
+        packs: Mutex::default(),
+    });
     running
         .registry
         .lock()
         .unwrap()
         .token_to_web
-        .insert(token.clone(), Arc::new(WebChannel::new(app)));
+        .insert(token.clone(), Arc::new(WebChannel::new(app, stage)));
     Ok(WebSession {
         url: format!("http://127.0.0.1:{}/_web/{app}/{token}/", running.port),
         app,
@@ -249,6 +309,21 @@ pub fn set_vendor_root(token: &str, root: Option<PathBuf>) {
         }
     });
     *channel.vendor_root.lock().unwrap() = reader;
+}
+
+/// Gives a canvas session the bundle of one pack: the `path` of the `Message::WebBundleReady` for
+/// `pack.app()`. Call it once for each pack before the `Open` or the `Doc` that needs it, because a
+/// stage reads the names of its libraries when it starts. A session of another tenant ignores it.
+pub fn set_pack_root(token: &str, pack: Pack, root: PathBuf) -> Result<(), String> {
+    let Some(channel) = channel(token) else {
+        return Err("the canvas is closed".to_string());
+    };
+    let Some(stage) = channel.stage.as_ref() else {
+        return Err("only a canvas has packs".to_string());
+    };
+    let reader = archive::Reader::open(&root)?;
+    stage.packs.lock().unwrap().insert(pack, reader);
+    Ok(())
 }
 
 /// Drops the session. Every subsequent request on that token 404s.

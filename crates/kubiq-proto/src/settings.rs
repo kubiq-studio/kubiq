@@ -65,6 +65,10 @@ pub struct HostSettings {
     /// have, use the first engine that supports the request.
     #[serde(default)]
     pub figure_layout: Option<String>,
+    /// Whether an agent can open a canvas, a live page that a background agent writes. Off until its
+    /// isolation is proven in the browser engine of each platform (`D295`).
+    #[serde(default)]
+    pub canvas: bool,
     /// Whether a conversation that was still open when Kubiq stopped — a quit, a crash, a kill —
     /// is brought back on its own at the next start, its chat tab reopened and its harness session
     /// loaded again.
@@ -1015,7 +1019,10 @@ pub enum RemoteScheme {
 ///
 /// Twenty-eight adds [`HostSettings::figures`] and [`HostSettings::figure_layout`]. An older build
 /// drops both on its next write: agents get the figure tool again, with the default engine.
-pub const HOST_SETTINGS_SCHEMA: u32 = 28;
+///
+/// Twenty-nine adds [`HostSettings::canvas`]. An older build drops it on its next write, and the
+/// canvas is off again.
+pub const HOST_SETTINGS_SCHEMA: u32 = 29;
 
 fn figures_default() -> bool {
     true
@@ -1134,6 +1141,7 @@ impl Default for HostSettings {
             auto_name_conversations: auto_name_conversations_default(),
             figures: figures_default(),
             figure_layout: None,
+            canvas: false,
             restore_conversations: restore_conversations_default(),
             agent_home: AgentHome::default(),
             extra_grants: Vec::new(),

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Animated flow</title>
+<!-- Boxes, arrows, and a dot that travels along the arrow of each step. Change `sample`, or send the
+     same shape with canvas_data. `col` and `row` place a box in a grid. -->
+<style>
+  main { padding: 24px 24px 80px; }
+  h1 { font-size: var(--font-heading-md-size); font-weight: 600; margin: 0 0 4px; }
+  #note { margin: 0 0 16px; min-height: 3em; max-width: 70ch; color: var(--color-text-secondary); }
+  svg { display: block; width: 100%; overflow: visible; }
+  .box rect { fill: var(--color-background-secondary); stroke: var(--color-border-primary); }
+  .box text { fill: var(--color-text-primary); font-size: 14px; font-weight: 500; text-anchor: middle; }
+  .box .sub { fill: var(--color-text-secondary); font-size: 12px; font-weight: 400; }
+  .box.on rect { stroke: var(--kubiq-accent); stroke-width: 2; }
+  .link path { fill: none; stroke: var(--color-text-tertiary); stroke-width: 1.5; }
+  .link.on path { stroke: var(--kubiq-accent); stroke-width: 2.5; }
+  .link text { fill: var(--color-text-secondary); font-size: 12px; text-anchor: middle; }
+  .link .halo { fill: var(--color-background-primary); }
+  .dot { fill: var(--kubiq-accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title"></h1>
+  <p id="note" aria-live="polite"></p>
+  <svg id="flow" role="img" aria-labelledby="title"></svg>
+</main>
+<script type="module">
+import * as d3 from "d3";
+import { animate, svg as motion } from "animejs";
+
+const sample = {
+  title: "Name of the flow",
+  nodes: [
+    { id: "a", name: "First part", sub: "what it does", col: 0, row: 0 },
+    { id: "b", name: "Second part", sub: "what it does", col: 1, row: 0 },
+    { id: "c", name: "Third part", sub: "what it does", col: 2, row: 0 },
+    { id: "d", name: "Store", sub: "what it holds", col: 1, row: 1 },
+  ],
+  links: [
+    { id: "ab", from: "a", to: "b", label: "sends" },
+    { id: "bd", from: "b", to: "d", label: "saves" },
+    { id: "bc", from: "b", to: "c", label: "passes on" },
+  ],
+  // Each step lights the links it names, in this order.
+  steps: [
+    { title: "Send", note: "Say what happens in the first step.", links: ["ab"] },
+    { title: "Save", note: "Say what happens in the second step.", links: ["bd"] },
+    { title: "Pass on", note: "Say what happens in the last step.", links: ["bc"] },
+  ],
+};
+
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const svg = d3.select("#flow");
+const BOX = { h: 56, rowGap: 64 };
+let flow = sample;
+let step = 0;
+let running = [];
+
+function draw() {
+  const width = svg.node().clientWidth;
+  // A narrow page turns the grid, so that the flow goes down.
+  const turn = width / (d3.max(flow.nodes, (n) => n.col) + 1) < 200;
+  const col = (n) => (turn ? n.row : n.col), row = (n) => (turn ? n.col : n.row);
+  const cols = d3.max(flow.nodes, col) + 1, rows = d3.max(flow.nodes, row) + 1;
+  const cell = width / cols;
+  const w = Math.min(180, cell * 0.62);
+  const at = new Map(flow.nodes.map((n) => [n.id, { x: (col(n) + 0.5) * cell, y: row(n) * (BOX.h + BOX.rowGap) + BOX.h / 2 + 2 }]));
+
+  svg.attr("height", rows * BOX.h + (rows - 1) * BOX.rowGap + 4).selectAll("*").remove();
+  svg.append("defs").append("marker")
+    .attr("id", "tip").attr("viewBox", "0 0 8 8").attr("refX", 7).attr("refY", 4)
+    .attr("markerWidth", 8).attr("markerHeight", 8).attr("markerUnits", "userSpaceOnUse").attr("orient", "auto")
+    .append("path").attr("d", "M0 0L8 4L0 8z").attr("fill", "context-stroke");
+
+  const link = svg.selectAll(".link").data(flow.links).join("g").attr("class", "link").attr("data-id", (l) => l.id);
+  link.append("path").attr("marker-end", "url(#tip)").attr("d", (l) => {
+    const a = at.get(l.from), b = at.get(l.to);
+    // Leave by the side that faces the other box.
+    if (Math.abs(a.x - b.x) < 1) {
+      const s = Math.sign(b.y - a.y);
+      return `M${a.x} ${a.y + (s * BOX.h) / 2}L${b.x} ${b.y - (s * BOX.h) / 2}`;
+    }
+    const s = Math.sign(b.x - a.x);
+    const x1 = a.x + (s * w) / 2, x2 = b.x - (s * w) / 2, m = (x1 + x2) / 2;
+    return `M${x1} ${a.y}C${m} ${a.y} ${m} ${b.y} ${x2} ${b.y}`;
+  });
+  link.filter((l) => l.label).each(function () {
+    const g = d3.select(this);
+    const path = g.select("path").node();
+    const p = path.getPointAtLength(path.getTotalLength() / 2);
+    const text = g.append("text").attr("x", p.x).attr("y", p.y - (Math.abs(at.get(g.datum().from).y - at.get(g.datum().to).y) < 1 ? 10 : -4)).text(g.datum().label);
+    const b = text.node().getBBox();
+    g.insert("rect", "text").attr("class", "halo").attr("x", b.x - 4).attr("y", b.y).attr("width", b.width + 8).attr("height", b.height);
+  });
+
+  const box = svg.selectAll(".box").data(flow.nodes).join("g").attr("class", "box").attr("data-id", (n) => n.id)
+    .attr("transform", (n) => `translate(${at.get(n.id).x},${at.get(n.id).y})`);
+  box.append("rect").attr("x", -w / 2).attr("y", -BOX.h / 2).attr("width", w).attr("height", BOX.h).attr("rx", 8);
+  box.append("text").attr("y", (n) => (n.sub ? -3 : 5)).text((n) => n.name).each(fit);
+  box.filter((n) => n.sub).append("text").attr("class", "sub").attr("y", 15).text((n) => n.sub).each(fit);
+
+  // Shorten a text that is wider than its box. The whole text stays as a tooltip.
+  function fit() {
+    const all = this.textContent;
+    let text = all;
+    while (this.getComputedTextLength() > w - 16 && text.length > 1) this.textContent = (text = text.slice(0, -1)).trimEnd() + "…";
+    if (text !== all) d3.select(this).append("title").text(all);
+  }
+  show(step);
+}
+
+function show(index) {
+  step = index;
+  running.forEach((a) => a.revert());
+  running = [];
+  svg.selectAll(".dot").remove();
+  const now = flow.steps[index];
+  if (!now) return;
+  d3.select("#note").text(now.note ?? "");
+  const lit = flow.links.filter((l) => now.links.includes(l.id));
+  svg.selectAll(".link").classed("on", (l) => lit.includes(l));
+  svg.selectAll(".box").classed("on", (n) => lit.some((l) => l.from === n.id || l.to === n.id));
+  if (still) return;
+  svg.selectAll(".link.on").each(function () {
+    const dot = svg.append("circle").attr("class", "dot").attr("r", 5).node();
+    const path = d3.select(this).select("path").node();
+    running.push(animate(dot, { ...motion.createMotionPath(path), duration: 1400, ease: "inOutSine", loop: true, loopDelay: 400 }));
+  });
+}
+
+kubiq.onData((data) => { flow = data; restart(); });
+function restart() {
+  d3.select("#title").text(flow.title);
+  document.querySelectorAll("[data-kubiq]").forEach((old) => old.remove());
+  step = 0;
+  draw();
+  kubiq.steps(flow.steps.map((s, i) => ({ title: s.title, run: () => show(i) })));
+}
+if (kubiq.data === null) restart();
+new ResizeObserver(draw).observe(document.querySelector("main"));
+</script>
+</body>
+</html>

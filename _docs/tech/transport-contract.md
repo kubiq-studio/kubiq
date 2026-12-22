@@ -3,11 +3,11 @@ id: tech-transport
 title: Transport contract
 kind: tech
 status: draft
-summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, store, browser, figure, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
+summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, store, browser, figure, canvas, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
 updated: 2026-12-22
 verified: 2026-12-15
-code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/ext.rs, crates/kubiq-host/src/ext.rs, crates/kubiq-host/src/mcp/ext.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/exec.rs, crates/kubiq-host/src/exec/mod.rs, crates/kubiq-host/src/exec/store.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/figure.rs, crates/kubiq-host/src/figures/mod.rs, crates/kubiq-host/src/figures/placing.rs, crates/kubiq-host/src/figures/illustrator.rs, crates/kubiq-host/src/mcp/figure.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-proto/src/publish.rs, crates/kubiq-host/src/publish.rs, crates/kubiq/src/app/publish.rs, crates/kubiq-proto/src/share.rs, crates/kubiq-host/src/share/mod.rs, crates/kubiq-host/src/share/send.rs, crates/kubiq-host/src/share/pack.rs, crates/kubiq/src/app/share.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/tests.rs, crates/kubiq-host/src/tests/mod.rs, crates/kubiq-host/src/mcp/testing.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs]
+code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/ext.rs, crates/kubiq-host/src/ext.rs, crates/kubiq-host/src/mcp/ext.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/exec.rs, crates/kubiq-host/src/exec/mod.rs, crates/kubiq-host/src/exec/store.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/figure.rs, crates/kubiq-host/src/figures/mod.rs, crates/kubiq-host/src/figures/placing.rs, crates/kubiq-host/src/figures/illustrator.rs, crates/kubiq-host/src/mcp/figure.rs, crates/kubiq-proto/src/canvas.rs, crates/kubiq-host/src/canvas/mod.rs, crates/kubiq-host/src/canvas/page.rs, crates/kubiq-host/src/canvas/runs.rs, crates/kubiq-host/src/canvas/store.rs, crates/kubiq-host/src/canvas/save.rs, crates/kubiq-host/src/mcp/canvas.rs, crates/kubiq-host/src/shelf.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-proto/src/publish.rs, crates/kubiq-host/src/publish.rs, crates/kubiq/src/app/publish.rs, crates/kubiq-proto/src/share.rs, crates/kubiq-host/src/share/mod.rs, crates/kubiq-host/src/share/send.rs, crates/kubiq-host/src/share/pack.rs, crates/kubiq/src/app/share.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/tests.rs, crates/kubiq-host/src/tests/mod.rs, crates/kubiq-host/src/mcp/testing.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs]
 depends_on: [tech-architecture]
 review_cycle: monthly
 ---
@@ -1081,6 +1081,69 @@ out as it is at the end of the turn. The host sees no turn of an agent in a term
 none of its figures back.
 
 `HostSettings::figures` off leaves the server out of the next launch.
+
+## The canvas family
+
+A **canvas** is a live page beside a conversation. A background agent, the canvas agent, writes the page
+and changes it while the work continues. The conversation's agent has one tool, `canvas`, and never sees the
+page. Records are in `crates/kubiq-proto/src/canvas.rs`. The host half is `crates/kubiq-host/src/canvas/`.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `Canvas` | UI → host | `agent_id`, `canvas_id`, `request` (`CanvasRequest`) | `CanvasEvent`, or nothing |
+| `CanvasEvent` | host → UI | `agent_id`, `canvas_id`, `event` (`CanvasEvent`) | — |
+
+| Enum | Variants |
+|---|---|
+| `CanvasRequest` | `Watch`, `Leave`, `Prompt` (`text`), `Comment` (`anchor`, `text`), `ReplyComment` (`number`, `text`), `ResolveComment` (`number`, `resolved`), `PageEvent` (`revision`, `name`, `value`), `ShowRevision` (`number`), `Retry`, `Stop`, `Close`, `Pin` (`snapshot`), `Save`, `Looked` (`look`, `result`) |
+| `CanvasEvent` | `Changed` (`CanvasRecord`), `Doc` (`CanvasDoc`), `Data` (`revision`, `data`), `Comments` (all of them), `Look` (`look`), `Saved` (`path`, relative to the project), `Refused` (`reason`) |
+
+**Only the window that drives the conversation can ask.** The host drops a request from any other window. Every
+event goes to that window alone. `Changed` goes out always. The document, the data and the comments go out
+only between `Watch` and `Leave`.
+
+**What the page says is data.** A page is untrusted code (`D295`), so it can forge an event, an error text and
+each field of an `Anchor`. The interface and the host both cut these to their limits. The canvas agent gets
+them marked as data from the page. The conversation's agent never gets them, and no event approves anything.
+
+- The host takes at most 30 events in 10 seconds, and 50 wait for the next turn. It counts the others, and
+  tells the canvas agent how many it dropped.
+- The page can start at most five turns in a row with events alone. Then its events wait for a message.
+
+**The canvas agent has only the tools of `kubiq-canvas-page`**: `canvas_write`, `canvas_patch`, `canvas_data`,
+`canvas_look` and `canvas_reply`. It starts as the illustrator does, with the same choice of account, harness
+and model. Messages that arrive while a turn runs join, and go into the next turn.
+
+- After 10 idle minutes its process stops. The host holds the session of the harness in memory, and the next
+  message resumes it. A session that does not resume is replaced by a new one, which gets the brief, the page
+  and the comments.
+- A turn stops after 15 minutes.
+- An unloaded, aborted, ended or deleted conversation stops its canvas agents. `HostSettings::canvas` off
+  stops all of them.
+- After a restart of the host, a canvas that was `Working` reads as `Failed`. `Retry` sends its messages again.
+- A fork gets its own copy of each canvas, with no messages that wait.
+
+**A look is a round trip to the window.** `canvas_look` sends `Look`, and the window answers with `Looked` in
+`LOOK_TIMEOUT_SECS` (15). With no window, or a page that is not on screen, the canvas agent gets the reason in
+words.
+
+**`Pin` makes a figure of the page's own picture** and puts it at the end of the transcript. Only an SVG passes.
+The host refuses a PNG. **`Save` writes `canvas/<slug of the title>/`** in the project: `page/` with the files,
+`data.json`, and one HTML file with its libraries inside that keeps the walls of `D295`. It replaces only a
+folder that it made for the same canvas. It follows no link.
+
+**The host keeps a canvas** in `sessions/<agent id>/canvas/<canvas id>/`: `canvas.json` with the record, the
+comments and the messages that wait, and one file in `revisions/` for each revision. `canvas_data` makes no new
+revision. The proto file and `canvas/mod.rs` hold the limits. The important ones are these:
+
+- One conversation has three open canvases, and 20 with the closed ones.
+- One canvas has 20 files with 1 MB of text, 1 MB of data and 200 comments.
+- The host keeps the latest `REVISIONS_MAX` revisions. A revision keeps its number when older ones go.
+
+A window ignores a record that `CanvasRecord::is_older` finds older. `HostSettings::canvas` is off by default,
+and gives the `kubiq-canvas` server to the agents in a chat that start after it. An agent in a terminal pane
+never gets it. `HOST_SETTINGS_SCHEMA` is 29 for the field: an older build drops it on its next write, and the
+canvas is off again.
 
 ## The notebook family
 
@@ -2448,6 +2511,10 @@ same place. A figure that no result named goes out before `TurnEnded`, with no `
 replayed history takes the same path, and a stored figure that it does not name goes out before its
 `Started` (`crates/kubiq-host/src/figures/placing.rs`).
 
+**`ConvUpdate::Canvas` is an upsert by canvas id**, and carries the `CanvasRecord`. The pump places the card by
+the same rules, from the answer of the `canvas` tool. A later change of the record is a `CanvasEvent::Changed`,
+outside the sequence.
+
 **Kubiq's own naming of a conversation is an `AgentChanged`, not a message of its own and not a
 `ConvUpdate`.** It takes no place in the sequence an interface checks for gaps: the naming is not
 something the harness said, and the pump that owns that sequence is not what produced it — the
@@ -2693,7 +2760,7 @@ Forty-seven records travel inside payloads.
 | `WorkAgent` | `id`, `session`, `task?`, `parent?`, `name`, `title?`, `definition?`, `summary?`, `activity`, `branch`, `tokens`, `harness`, `model`, `context_pct`, `persistent`, `restorable`, `accept_all`, `debug_dump?`, `run_dir?`, `config_dir?`, `thread[]` |
 | `Turn` | `from`, `text` |
 
-| `ConvUpdate` | one of: `Started` (`session_id?`, `model?`, `mode?`, `tools[]`, `agents[]`, `steers` — `serde(default)`: a prompt mid-turn steers this run, the bridge's runtime answer beside `AgentTypeInfo::steers`, `D234`), `UserChunk` (`content`, `message_id?`, `at?`), `AgentChunk` (`content`, `message_id?`, `subagent?`, `at?`), `ThoughtChunk`, `ToolCall`, `ToolCallUpdate`, `Plan`, `ConfigOptions`, `ModeChanged`, `Title`, `Usage`, `RateLimit`, `PermissionRequest`, `TurnEnded`, `Compacted`, `Figure` (`figure`, `tool_call?`, `subagent?`) |
+| `ConvUpdate` | one of: `Started` (`session_id?`, `model?`, `mode?`, `tools[]`, `agents[]`, `steers` — `serde(default)`: a prompt mid-turn steers this run, the bridge's runtime answer beside `AgentTypeInfo::steers`, `D234`), `UserChunk` (`content`, `message_id?`, `at?`), `AgentChunk` (`content`, `message_id?`, `subagent?`, `at?`), `ThoughtChunk`, `ToolCall`, `ToolCallUpdate`, `Plan`, `ConfigOptions`, `ModeChanged`, `Title`, `Usage`, `RateLimit`, `PermissionRequest`, `TurnEnded`, `Compacted`, `Figure` (`figure`, `tool_call?`, `subagent?`), `Canvas` (`CanvasRecord`) |
 | `ToolCallRecord` | `id`, `title`, `kind`, `status`, `content[]`, `locations[]` |
 | `ToolCallPatch` | `id`, and `title?`, `kind?`, `status?`, `content?`, `locations?` — absent is unchanged |
 | `ToolLocation` | `path`, `line?` |
@@ -2765,7 +2832,7 @@ it.
 `SettingsLayer` — `Ui` or `Host` — says which half owns a settings blob. The Ui layer is opaque
 the same way a preference is. The Host layer is JSON on the wire of a `HostSettings` record the
 host parses; a schema this build does not understand is `SettingsError`, not a discarded default.
-`HostSettings` carries a `schema` — at 15 — and `isolate_agents`, which is whether an agent runs
+`HostSettings` carries a `schema` (`HOST_SETTINGS_SCHEMA`) and `isolate_agents`, which is whether an agent runs
 confined, the one setting the host acts on rather than stores, read again at every spawn. `tools`
 is the machine-wide runnable rows — `ToolDef` records with a name, a command, arguments,
 environment, platforms and a wait flag — written by the interface through `Settings::set`
@@ -4336,6 +4403,11 @@ loopback origin.
 are the host's — `crates/kubiq-host/src/web_assets/manifest.rs`, generated by `_tools/webassets.py` —
 and `WebBundleReady` says which one it got. A bundle is versioned by file, so a host that pins
 a newer one simply answers a different `path`.
+
+**`app` names a tenant or a canvas pack.** The host pins six bundles: `excalidraw`, `drawio`, `canvas-core`,
+`canvas-diagrams`, `canvas-charts` and `canvas-3d` (`Pack::app()`, `web_assets/manifest_canvas.rs`). A pack can also
+have a few small files of Kubiq (`Bundle::own`), which come from the build. A canvas asks the local host for its
+packs, because the page is served on this machine. The two editors ask the active host (`G620`).
 
 **The first report carries the total with nothing done.** `total` is known before the first byte
 fetched, so the host sends a `WebBundlePending` with `done` at zero before touching the network,

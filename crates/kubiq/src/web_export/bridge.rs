@@ -13,9 +13,14 @@
 //! must not be able to break the panel, so both enums carry a catch-all and `decode_from_web`
 //! answers `None` rather than a `Result`.
 
+use std::collections::BTreeMap;
+
+use kubiq_proto::canvas::{Anchor, CanvasComment, CanvasDoc, Looked, Snapshot};
 use serde::{Deserialize, Serialize};
 
 use crate::state::editor::ViewerKind;
+use crate::theme::Theme;
+use crate::ui::archify::theme::css;
 
 /// The demo tenant's id, as it appears in `/_web/<app>/<token>/`.
 pub const DEMO_APP: &str = "demo";
@@ -28,6 +33,11 @@ pub const EXCALIDRAW_APP: &str = "excalidraw";
 /// The draw.io tenant's id, under the same one-name rule as [`EXCALIDRAW_APP`]: the route
 /// segment, the `app` on `Message::EnsureWebBundle`, and the `<app>` segment of the cache path.
 pub const DRAWIO_APP: &str = "drawio";
+
+/// The canvas tenant's id: a page that an agent writes (`D295`). It is only the route segment. Its
+/// vendor bytes come from one bundle for each pack, and `kubiq_proto::canvas::Pack::app` names those.
+/// Give a session its bundles with `web_export::set_pack_root`.
+pub const CANVAS_APP: &str = "canvas";
 
 /// The bundle-backed tenant a viewer opens `Edit` into, or `None` for a viewer with no web panel
 /// at all. The one place a `ViewerKind` becomes an `app` id — everything downstream of `Edit`
@@ -109,8 +119,169 @@ pub enum FromWeb {
     Unknown,
 }
 
+/// The window's theme, as CSS variables for the chrome and the page.
+///
+/// The names are the ones of MCP Apps, so a page written for that host reads the same here. The
+/// values come from the theme's tokens, so this file states no colour.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CanvasPalette {
+    /// `dark` or `light`.
+    pub mode: &'static str,
+    pub vars: BTreeMap<&'static str, String>,
+}
+
+impl CanvasPalette {
+    /// The palette of `Theme::current()`, or of any other theme.
+    pub fn of(theme: &Theme) -> Self {
+        let p = &theme.palette;
+        let vars = [
+            ("--color-background-primary", p.surface.pane_bg),
+            ("--color-background-secondary", p.surface.raised),
+            ("--color-background-tertiary", p.surface.selected),
+            ("--color-background-inverse", p.text.primary),
+            ("--color-background-info", p.status.info_soft),
+            ("--color-background-danger", p.status.danger_soft),
+            ("--color-background-success", p.status.success_soft),
+            ("--color-background-warning", p.status.warning_soft),
+            ("--color-text-primary", p.text.primary),
+            ("--color-text-secondary", p.text.muted),
+            ("--color-text-tertiary", p.text.faint),
+            ("--color-text-inverse", p.surface.pane_bg),
+            ("--color-text-info", p.status.info),
+            ("--color-text-danger", p.status.danger),
+            ("--color-text-success", p.status.success),
+            ("--color-text-warning", p.status.warning),
+            ("--color-border-primary", p.border.default),
+            ("--color-border-secondary", p.border.default),
+            ("--color-border-info", p.status.info),
+            ("--color-border-danger", p.status.danger),
+            ("--color-border-success", p.status.success),
+            ("--color-border-warning", p.status.warning),
+            ("--color-ring-primary", p.border.focus),
+            // The names that MCP Apps does not have.
+            ("--kubiq-accent", p.accent.primary),
+            ("--kubiq-accent-soft", p.accent.soft),
+            ("--kubiq-on-accent", p.text.on_accent),
+            ("--kubiq-series-1", p.status.db_chart_1),
+            ("--kubiq-series-2", p.status.db_chart_2),
+            ("--kubiq-series-3", p.status.db_chart_3),
+            ("--kubiq-series-4", p.status.db_chart_4),
+            ("--kubiq-series-5", p.status.danger),
+        ];
+        Self {
+            mode: if theme.is_dark() { "dark" } else { "light" },
+            vars: vars
+                .into_iter()
+                .map(|(name, colour)| (name, css(colour)))
+                .collect(),
+        }
+    }
+}
+
+/// Interface -> canvas chrome. Serialised by [`canvas_to_value`] and queued with `web_export::send`.
+///
+/// The chrome holds the document. It gives the page only the files, the data and the palette.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToCanvas {
+    /// The answer to [`FromCanvas::Ready`]. The interface sends it again after each `Ready`.
+    Open {
+        doc: CanvasDoc,
+        comments: Vec<CanvasComment>,
+        palette: CanvasPalette,
+    },
+    /// A new revision, or an older one that the user went back to. The stage starts again.
+    Doc { doc: CanvasDoc },
+    /// New values. The page stays, and `kubiq.onData` gets them.
+    Data {
+        revision: u64,
+        data: serde_json::Value,
+    },
+    /// All comments of the canvas. They replace the ones before.
+    Comments { comments: Vec<CanvasComment> },
+    /// The window's theme changed.
+    Palette { palette: CanvasPalette },
+    /// The user pressed the comment button. The chrome picks one element, then leaves the mode.
+    CommentMode { on: bool },
+    /// Answer with [`FromCanvas::Looked`] and the same number.
+    Look { look: u64 },
+    /// Answer with [`FromCanvas::Snapshot`], or with an `Error` for a page that has no picture.
+    Snapshot,
+    /// Start the stage again with the document that the chrome has.
+    Reload,
+}
+
+/// Canvas chrome -> interface. Decoded with [`decode_from_canvas`].
+///
+/// **The page can forge the content of each frame that starts in the stage**: `Event`, `Looked`,
+/// `Snapshot`, `Error` and the anchor of a `Comment`. The chrome limits their size and their rate.
+/// `Comment`, `Reply` and `Resolve` themselves start only from controls of the chrome.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FromCanvas {
+    /// The chrome is ready for an `Open`.
+    Ready,
+    /// The page called `kubiq.emit`. It is data, never an approval.
+    Event {
+        revision: u64,
+        name: String,
+        #[serde(default)]
+        value: serde_json::Value,
+    },
+    /// The user pinned a new comment.
+    Comment {
+        anchor: Anchor,
+        text: String,
+    },
+    /// The user answered in the thread of a comment.
+    Reply {
+        number: u64,
+        text: String,
+    },
+    Resolve {
+        number: u64,
+        resolved: bool,
+    },
+    /// The comment mode started or ended in the chrome, so that the toolbar button agrees.
+    CommentMode {
+        on: bool,
+    },
+    Looked {
+        look: u64,
+        looked: Looked,
+    },
+    Snapshot {
+        snapshot: Snapshot,
+    },
+    /// The page or the chrome failed. The panel shows the text. `page` is true when the script of
+    /// the page wrote the text or a part of it, and false when the chrome did.
+    Error {
+        message: String,
+        #[serde(default)]
+        page: bool,
+    },
+    /// The page did not answer for five seconds. The chrome shows a notice with *Reload* if it can.
+    /// Where the web view runs the page and the chrome on one thread, the chrome hangs too, and no
+    /// frame reaches it. The panel then has to drop the web view and make a new one.
+    Hung,
+    /// The page answers again after a [`Self::Hung`].
+    Awake,
+    /// `w` (close the tab) or `k` (the navigator), as in [`FromWeb::Shortcut`].
+    Shortcut {
+        key: String,
+    },
+    /// A variant this build does not know. [`decode_from_canvas`] drops it.
+    #[serde(other)]
+    Unknown,
+}
+
 /// Serialise an outbound frame for `web_export::send`.
 pub fn to_value(frame: &ToWeb) -> serde_json::Value {
+    serde_json::to_value(frame).unwrap_or(serde_json::Value::Null)
+}
+
+/// The same for the canvas tenant.
+pub fn canvas_to_value(frame: &ToCanvas) -> serde_json::Value {
     serde_json::to_value(frame).unwrap_or(serde_json::Value::Null)
 }
 
@@ -125,6 +296,22 @@ pub fn decode_from_web(frame: &serde_json::Value) -> Option<FromWeb> {
         Ok(known) => Some(known),
         Err(err) => {
             tracing::debug!("web bridge: dropping unparseable frame ({err}): {frame}");
+            None
+        }
+    }
+}
+
+/// Decode one frame of the canvas chrome, under the rule of [`decode_from_web`]. The log does not
+/// repeat the frame, because the page wrote a part of it.
+pub fn decode_from_canvas(frame: &serde_json::Value) -> Option<FromCanvas> {
+    match serde_json::from_value::<FromCanvas>(frame.clone()) {
+        Ok(FromCanvas::Unknown) => {
+            tracing::debug!("canvas bridge: dropping an unknown frame variant");
+            None
+        }
+        Ok(known) => Some(known),
+        Err(err) => {
+            tracing::debug!("canvas bridge: dropping an unparseable frame: {err}");
             None
         }
     }

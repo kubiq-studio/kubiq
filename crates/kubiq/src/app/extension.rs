@@ -96,16 +96,20 @@ impl AppState {
             !places.is_empty()
         });
         for key in closed {
-            let kind = PanelKind::Extension(key);
-            let panel = self.panels.get(&kind).cloned();
-            self.closed_ext_panel(&kind, cx);
-            // The tree still has the panel, and it leaves through a `Window`. The spec was told
-            // above, so this removal is not one more close.
-            if let Some(panel) = panel.filter(|panel| panel.read(cx).attached()) {
-                panel.update(cx, |panel, _| panel.displace());
-                self.panels.insert(kind.clone(), panel);
-                self.pending_panels.push(PanelEdit::Close(kind));
-            }
+            self.close_ext_panel(PanelKind::Extension(key), cx);
+        }
+    }
+
+    /// Close an extension panel in every place, on screen or not.
+    pub(super) fn close_ext_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
+        let panel = self.panels.get(&kind).cloned();
+        self.closed_ext_panel(&kind, cx);
+        // The tree still has the panel, and it leaves through a `Window`. The spec was told
+        // above, so this removal is not one more close.
+        if let Some(panel) = panel.filter(|panel| panel.read(cx).attached()) {
+            panel.update(cx, |panel, _| panel.displace());
+            self.panels.insert(kind.clone(), panel);
+            self.pending_panels.push(PanelEdit::Close(kind));
         }
     }
 

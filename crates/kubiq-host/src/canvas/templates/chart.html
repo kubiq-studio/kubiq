@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live chart</title>
+<!-- Lines over time. canvas_data replaces the values and the chart moves to them. Change `sample`, or
+     send the same shape. `at` is a date or a number of milliseconds. -->
+<style>
+  main { padding: 24px; }
+  h1 { font-size: var(--font-heading-md-size); font-weight: 600; margin: 0 0 4px; }
+  #unit { margin: 0 0 16px; color: var(--color-text-secondary); }
+  #plot { position: relative; }
+  svg { display: block; width: 100%; height: 360px; }
+  .axis text { fill: var(--color-text-secondary); font: 12px var(--font-sans); }
+  .axis path { display: none; }
+  .axis line { stroke: var(--color-border-primary); stroke-opacity: 0.6; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .name { font: 500 12px var(--font-sans); fill: var(--color-text-primary); }
+  .rule { stroke: var(--color-text-tertiary); }
+  #tip {
+    position: absolute; pointer-events: none; padding: 6px 10px; border-radius: var(--border-radius-md);
+    background: var(--color-background-secondary); border: 1px solid var(--color-border-primary); font-size: 12px;
+    white-space: nowrap;
+  }
+  #tip i { display: inline-block; width: 8px; height: 8px; border-radius: 4px; margin-right: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title"></h1>
+  <p id="unit"></p>
+  <div id="plot"><svg role="img" aria-labelledby="title"></svg><div id="tip" hidden></div></div>
+</main>
+<script type="module">
+import * as d3 from "d3";
+
+const day = 24 * 3600 * 1000;
+const start = Date.UTC(2026, 0, 1);
+const sample = {
+  title: "Name of the measure",
+  unit: "Unit of the values",
+  series: [
+    { name: "Series A", points: d3.range(14).map((i) => ({ at: start + i * day, value: 40 + 12 * Math.sin(i / 2) + i })) },
+    { name: "Series B", points: d3.range(14).map((i) => ({ at: start + i * day, value: 22 + 6 * Math.cos(i / 3) })) },
+  ],
+};
+
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const colour = (i) => `var(--kubiq-series-${(i % 5) + 1})`;
+const svg = d3.select("#plot svg");
+const xAxis = svg.append("g").attr("class", "axis");
+const yAxis = svg.append("g").attr("class", "axis");
+const rule = svg.append("line").attr("class", "rule").attr("visibility", "hidden");
+const lines = svg.append("g");
+const tip = d3.select("#tip");
+const HEIGHT = 360;
+let chart = sample;
+let x, y, box;
+
+function draw(moves) {
+  const width = svg.node().clientWidth;
+  const series = chart.series.map((s) => ({ ...s, points: s.points.map((p) => ({ at: new Date(p.at), value: p.value })) }));
+  const all = series.flatMap((s) => s.points);
+  if (!all.length || !width) return;
+  d3.select("#title").text(chart.title);
+  d3.select("#unit").text(chart.unit ?? "");
+
+  // The names of the lines stand at their ends, so the right margin is as wide as the longest name.
+  const right = 16 + d3.max(series, (s) => s.name.length) * 7;
+  box = { left: 48, right: width - right, top: 12, bottom: HEIGHT - 28, series };
+  x = d3.scaleUtc(d3.extent(all, (p) => p.at), [box.left, box.right]);
+  y = d3.scaleLinear([Math.min(0, d3.min(all, (p) => p.value)), d3.max(all, (p) => p.value)], [box.bottom, box.top]).nice();
+
+  const t = svg.transition().duration(moves && !still ? 600 : 0);
+  const [from, to] = x.domain();
+  const when = d3.utcFormat(to - from > 2 * day ? "%-d %b" : "%H:%M");
+  xAxis.attr("transform", `translate(0,${box.bottom})`).transition(t).call(d3.axisBottom(x).ticks(width / 110).tickFormat(when).tickSize(0).tickPadding(10));
+  yAxis.attr("transform", `translate(${box.left},0)`).transition(t).call(d3.axisLeft(y).ticks(5).tickSize(-(box.right - box.left)).tickPadding(10));
+
+  const line = d3.line((p) => x(p.at), (p) => y(p.value)).defined((p) => p.value != null).curve(d3.curveMonotoneX);
+  lines.selectAll(".line").data(series, (s) => s.name).join("path")
+    .attr("class", "line").attr("data-id", (s) => s.name).style("stroke", (s, i) => colour(i))
+    .transition(t).attr("d", (s) => line(s.points));
+
+  // Two names that would touch move apart.
+  const ends = series.map((s) => ({ name: s.name, y: y(s.points.at(-1)?.value ?? 0) })).sort((a, b) => a.y - b.y);
+  ends.forEach((e, i) => { if (i) e.y = Math.max(e.y, ends[i - 1].y + 16); });
+  const place = new Map(ends.map((e) => [e.name, e.y]));
+  lines.selectAll(".name").data(series, (s) => s.name).join("text")
+    .attr("class", "name").attr("x", box.right + 8).attr("dy", "0.35em").text((s) => s.name)
+    .transition(t).attr("y", (s) => place.get(s.name));
+}
+
+svg.on("pointermove", (event) => {
+  if (!x) return;
+  const [px] = d3.pointer(event);
+  const near = d3.least(box.series[0].points, (p) => Math.abs(x(p.at) - px));
+  if (!near) return;
+  const at = x(near.at);
+  rule.attr("visibility", "visible").attr("x1", at).attr("x2", at).attr("y1", box.top).attr("y2", box.bottom);
+  tip.attr("hidden", null).selectAll("div").data([null, ...box.series]).join("div").each(function (s, i) {
+    const row = d3.select(this).text("");
+    if (!s) return row.append("strong").text(d3.utcFormat("%-d %b %Y")(near.at));
+    const point = d3.least(s.points, (p) => Math.abs(p.at - near.at));
+    row.append("i").style("background", colour(i - 1));
+    row.append("span").text(`${s.name}: ${d3.format(",.1f")(point.value)}`);
+  });
+  const w = tip.node().offsetWidth;
+  tip.style("left", `${at + 12 + w > svg.node().clientWidth ? at - 12 - w : at + 12}px`).style("top", `${box.top}px`);
+}).on("pointerleave", () => { rule.attr("visibility", "hidden"); tip.attr("hidden", ""); });
+
+kubiq.onData((data) => { chart = data; draw(true); });
+new ResizeObserver(() => draw(false)).observe(document.querySelector("#plot"));
+</script>
+</body>
+</html>

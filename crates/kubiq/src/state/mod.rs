@@ -16,6 +16,7 @@ pub mod archify;
 pub mod ask;
 pub mod board;
 pub mod browser;
+pub mod canvas;
 pub mod catalog;
 pub mod cells;
 pub mod chat;

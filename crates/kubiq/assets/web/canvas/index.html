@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canvas — Kubiq</title>
+<style>
+  /* The window sends its theme as CSS variables. The system colours stand in until it does. */
+  :root { color-scheme: light dark; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  body {
+    background: var(--color-background-primary, Canvas); color: var(--color-text-primary, CanvasText);
+    font: 13px/1.5 system-ui, sans-serif;
+  }
+  [hidden] { display: none !important; }
+  #stage, #stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  #stage iframe { background: var(--color-background-primary, Canvas); }
+  /* The page cannot reach any of these. They are above its frame. */
+  #pick { position: absolute; inset: 0; cursor: crosshair; }
+  #outline {
+    position: absolute; box-sizing: border-box; pointer-events: none; border-radius: 4px;
+    border: 2px solid var(--kubiq-accent, Highlight); background: var(--kubiq-accent-soft, transparent);
+  }
+  #pins { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+  button { font: inherit; cursor: pointer; }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ring-primary, Highlight); outline-offset: 1px; }
+  .pin {
+    position: absolute; min-width: 24px; height: 24px; margin: -24px 0 0 0; padding: 0 6px; pointer-events: auto;
+    border: 2px solid var(--color-background-primary, Canvas); border-radius: 12px 12px 12px 2px;
+    background: var(--kubiq-accent, Highlight); color: var(--kubiq-on-accent, HighlightText);
+    font-weight: 600; line-height: 1; box-sizing: border-box;
+  }
+  .panel {
+    position: absolute; box-sizing: border-box; width: 300px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
+    overflow: auto; padding: 12px; border-radius: 8px;
+    background: var(--color-background-secondary, Canvas); border: 1px solid var(--color-border-primary, GrayText);
+  }
+  .panel header { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+  .panel strong { font-weight: 600; }
+  .quiet { color: var(--color-text-secondary, GrayText); font-size: 12px; }
+  .entry { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .quote {
+    margin: 0 0 8px; padding: 4px 8px; border-radius: 4px; background: var(--color-background-tertiary, transparent);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  textarea {
+    width: 100%; box-sizing: border-box; min-height: 60px; resize: vertical; padding: 6px 8px; font: inherit; color: inherit;
+    background: var(--color-background-primary, Canvas); border: 1px solid var(--color-border-primary, GrayText); border-radius: 6px;
+  }
+  .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+  .row button, #notice button, #tray {
+    padding: 4px 12px; border-radius: 6px; border: 1px solid var(--color-border-primary, GrayText);
+    background: var(--color-background-primary, Canvas); color: inherit;
+  }
+  .row button.main, #notice button { background: var(--kubiq-accent, Highlight); color: var(--kubiq-on-accent, HighlightText); border-color: transparent; }
+  .row button:disabled { opacity: 0.5; cursor: default; }
+  #tray { position: absolute; right: 8px; bottom: 8px; background: var(--color-background-secondary, Canvas); }
+  .item { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; }
+  .item:hover { background: var(--color-background-tertiary, transparent); }
+  #notice {
+    position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); width: 420px; max-width: calc(100vw - 32px);
+    box-sizing: border-box; padding: 20px; border-radius: 8px; text-align: center; overflow-wrap: anywhere;
+    background: var(--color-background-secondary, Canvas); border: 1px solid var(--color-border-primary, GrayText);
+  }
+  #notice p { margin: 0 0 12px; }
+</style>
+</head>
+<body data-stage="__KUBIQ_STAGE_URL__">
+  <main id="stage" aria-label="Canvas page"></main>
+  <div id="pins"></div>
+  <div id="pick" hidden></div>
+  <div id="outline" hidden></div>
+  <button id="tray" type="button" hidden></button>
+  <section id="panel" class="panel" hidden></section>
+  <section id="notice" role="alert" hidden><p></p><button type="button">Reload</button></section>
+
+  <script src="bridge.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

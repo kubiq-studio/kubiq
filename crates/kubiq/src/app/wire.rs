@@ -665,6 +665,9 @@ impl AppState {
         let Some(message) = self.receive_figure(host, message, cx) else {
             return;
         };
+        let Some(message) = self.receive_canvas(message, cx) else {
+            return;
+        };
         let Some(message) = self.receive_publish(message, cx) else {
             return;
         };
@@ -2633,6 +2636,7 @@ impl AppState {
             } => {
                 // Its follow-ups name no project: they go to the host that runs it.
                 self.bus.note_agent(agent.id, host);
+                self.rewatch_canvases(agent.id);
                 // A New agent form waiting on a new workspace for this start goes now (D252).
                 self.new_agent_conversation_started(agent.id);
                 self.workbench.work_error = None;
@@ -2908,6 +2912,7 @@ impl AppState {
                 agent_id,
                 stop_reason,
             } => {
+                self.rewatch_canvases(agent_id);
                 let open = self
                     .projects
                     .values_mut()
@@ -2922,6 +2927,7 @@ impl AppState {
             // to its pre-launch state: the pickers return, and the next prompt — or a resume —
             // starts a new process.
             Message::ConversationUnloaded { agent_id } => {
+                self.rewatch_canvases(agent_id);
                 let open = self
                     .projects
                     .values_mut()
@@ -2944,6 +2950,7 @@ impl AppState {
             // here: the dock panel has to leave the tree too, and the composer slot has to be
             // cleared before it is handed on.
             Message::ConversationDeleted { agent_id } => {
+                self.close_canvases_of(agent_id, cx);
                 // Gone for good, so nothing will be routed for it again. `ConversationEnded` keeps
                 // its entry: an ended conversation is still deleted or revived through its host.
                 self.bus.forget_agent(agent_id);

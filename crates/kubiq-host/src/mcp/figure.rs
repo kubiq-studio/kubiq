@@ -59,16 +59,13 @@ const FILES_BYTES_MAX: usize = 256 * 1024;
 
 /// How the tool reaches a window: the browser's table and its places, and the host's voice.
 #[derive(Clone)]
-struct Window {
+pub struct Window {
     reach: BrowserReach,
     voice: Voice,
 }
 
 pub fn reach(figures: Figures, windows: BrowserReach, voice: Voice) -> ServiceReach {
-    let window = Window {
-        reach: windows,
-        voice,
-    };
+    let window = Window::new(windows, voice);
     ServiceReach {
         slug: KUBIQ_FIGURE,
         call: std::sync::Arc::new(move |tool, args, facts| match tool {
@@ -78,7 +75,7 @@ pub fn reach(figures: Figures, windows: BrowserReach, voice: Voice) -> ServiceRe
     }
 }
 
-fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+pub(super) fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key)
         .and_then(Value::as_str)
         .map(str::trim)
@@ -566,6 +563,35 @@ enum Rendered {
 }
 
 impl Window {
+    pub fn new(reach: BrowserReach, voice: Voice) -> Self {
+        Self { reach, voice }
+    }
+
+    /// Check an SVG as a figure of the agent `facts` names, and draw it. Answers the drawing and
+    /// its PNG in base64, where a window made one.
+    pub fn draw_svg(
+        &self,
+        figures: &Figures,
+        facts: &AgentFacts,
+        title: &str,
+        svg: String,
+    ) -> Result<(Drawn, Option<String>), String> {
+        let made = make(
+            figures,
+            self,
+            facts,
+            Ask {
+                title: title.to_string(),
+                format: Format::Svg,
+                source: &Value::String(svg),
+                preview: true,
+                roots: &[],
+                project: facts.project.id.parse().ok(),
+            },
+        )?;
+        Ok((made.drawn, made.picture))
+    }
+
     /// Ask one window to draw. An error is that every place is taken.
     fn render(
         &self,

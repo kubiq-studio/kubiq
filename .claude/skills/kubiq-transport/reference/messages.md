@@ -331,6 +331,12 @@ broadcast. `BrowserReply` echoes `project_id` so a multi-host window routes it b
 machine. Answered by `crates/kubiq-host/src/tests/`, `discovery/` and `exec/`. The rows are in
 `_docs/tech/transport-contract.md`. A run an agent starts through `kubiq-tests` reaches every window.
 
+### 19. Canvas — a live page beside a conversation
+
+`Canvas(agent_id, canvas_id, CanvasRequest)` and `CanvasEvent` (`crates/kubiq-proto/src/canvas.rs`), answered by
+`crates/kubiq-host/src/canvas/`. Only the window that drives the conversation can ask. It gets the document only between
+`Watch` and `Leave`. The card arrives in the stream, as `ConvUpdate::Canvas`. What the page says is untrusted data (`D295`).
+
 ## The records
 
 Thirty-five records travel inside payloads; the transport contract lists every field. The

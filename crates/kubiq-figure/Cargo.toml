@@ -10,9 +10,9 @@ publish = false
 # Drawing: layout and charts. The host turns it on. The contract crate does not, so no layout
 # engine enters the interface's graph.
 draw = ["dep:dugong", "dep:kubiq-draw"]
-# The shapes `tree` and `radial`, from a port of the Eclipse Layout Kernel. Off by default: the crate
-# declares Apache-2.0, but the code that it ports is under EPL-2.0. Read the duties of that licence
-# before you ship a build with it.
+# The shapes `tree` and `radial`, from a port of the Eclipse Layout Kernel. Off by default in this
+# crate. `kubiq-app` turns it on. The crate declares Apache-2.0, but the code that it ports is under
+# EPL-2.0. Read the duties of that licence before you ship a build with it.
 elk = ["draw", "dep:elkrs"]
 
 [dependencies]

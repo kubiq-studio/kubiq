@@ -63,6 +63,7 @@ pub mod assist;
 pub mod blocks;
 pub mod browser;
 pub mod bus;
+pub mod canvas;
 pub mod carrier;
 pub mod catalog;
 pub mod connectors;

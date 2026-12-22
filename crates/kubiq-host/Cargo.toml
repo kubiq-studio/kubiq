@@ -254,8 +254,8 @@ share = [
     "harness",
     "listener",
 ]
-# The layout engine ELK for figures, which gives the shapes `tree` and `radial`. Not in `full`: the
-# code that it ports is under EPL-2.0.
+# The layout engine ELK for figures, which gives the shapes `tree` and `radial`. Not in `full`:
+# `kubiq-app` turns it on by default. The code that it ports is under EPL-2.0.
 elk = ["kubiq-figure?/elk"]
 # Everything above, together — what the coordinator needs, and what `default` turns on. Not a
 # lean embedder's feature; it exists so `coordinator` has one name to gate on instead of five.

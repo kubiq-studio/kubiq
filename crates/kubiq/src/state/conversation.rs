@@ -20,6 +20,7 @@ use std::sync::Arc;
 use gpui::{App, AppContext as _, Context, Entity, Pixels, SharedString, Subscription, px};
 use gpui_component::VirtualListScrollHandle;
 use gpui_component::text::TextViewState;
+use kubiq_proto::canvas::{CanvasId, CanvasRecord};
 use kubiq_proto::conversation::{
     ConfigOption, ConfigValue, ConvContent, ConvUpdate, PermissionOption, PlanEntry,
     RateLimitRecord, StopReason, Subagent, TokenSpend, ToolCallPatch, ToolCallRecord, ToolStatus,
@@ -87,6 +88,8 @@ pub enum ConvBlock {
     /// A figure the agent drew: a diagram, a chart or a drawing. It sits directly after the tool
     /// call that named it, and it never folds into a run of tool calls.
     Figure(FigureCard),
+    /// A canvas that an agent keeps: the card of a live page. Its tab reads the record here.
+    Canvas(Arc<CanvasRecord>),
     /// Where the harness compacted: everything above is still what was said, but the agent no
     /// longer holds it. Nobody said it, so it carries no attribution.
     Compacted,
@@ -96,13 +99,19 @@ impl ConvBlock {
     /// Which subagent produced this block, where one did.
     pub fn subagent(&self) -> Option<&Subagent> {
         match self {
-            ConvBlock::User { .. } | ConvBlock::Compacted => None,
+            ConvBlock::User { .. } | ConvBlock::Compacted | ConvBlock::Canvas(_) => None,
             ConvBlock::Agent { subagent, .. } | ConvBlock::Thought { subagent, .. } => {
                 subagent.as_ref()
             }
             ConvBlock::Tool { call, .. } => call.subagent.as_ref(),
             ConvBlock::Figure(block) => block.subagent.as_ref(),
         }
+    }
+
+    /// Whether this is the product of a call, a figure or a canvas. It is not a step, so it says
+    /// nothing about what the agent does now.
+    pub fn is_product(&self) -> bool {
+        matches!(self, ConvBlock::Figure(_) | ConvBlock::Canvas(_))
     }
 
     /// Which *instance* produced it — the only identity a transcript can be filtered by, since
@@ -646,13 +655,9 @@ impl Conversation {
         visible
     }
 
-    /// The last thing the agent said or did. A figure is the product of a call, not a step, so it
-    /// says nothing about what the agent does now.
+    /// The last thing the agent said or did.
     fn last_step(&self) -> Option<&ConvBlock> {
-        self.blocks
-            .iter()
-            .rev()
-            .find(|block| !matches!(block, ConvBlock::Figure(_)))
+        self.blocks.iter().rev().find(|block| !block.is_product())
     }
 
     /// The figure block with this id, if the transcript holds it.
@@ -716,6 +721,39 @@ impl Conversation {
             subagent: block.subagent,
         };
         self.insert_block(place, ConvBlock::Figure(card));
+    }
+
+    /// The record of the canvas with this id, if the transcript has its card.
+    pub fn canvas(&self, id: &CanvasId) -> Option<&Arc<CanvasRecord>> {
+        self.blocks.iter().find_map(|block| match block {
+            ConvBlock::Canvas(held) if held.id == *id => Some(held),
+            _ => None,
+        })
+    }
+
+    /// Replace the record of a canvas that has a card. An older record changes nothing. `false`
+    /// where there is no card.
+    pub fn update_canvas(&mut self, record: CanvasRecord) -> bool {
+        let held = self.blocks.iter_mut().find_map(|block| match block {
+            ConvBlock::Canvas(held) if held.id == record.id => Some(held),
+            _ => None,
+        });
+        let Some(held) = held else {
+            return false;
+        };
+        if !record.is_older(held) {
+            *held = Arc::new(record);
+        }
+        true
+    }
+
+    /// The card of a canvas stands where the agent opened it, and later records change it there.
+    fn upsert_canvas(&mut self, record: CanvasRecord) {
+        if self.canvas(&record.id).is_some() {
+            self.update_canvas(record);
+        } else {
+            self.insert_block(self.blocks.len(), ConvBlock::Canvas(Arc::new(record)));
+        }
     }
 
     /// Insert a block, and move every position this record holds into `blocks` past it.
@@ -854,7 +892,7 @@ impl Conversation {
         self.blocks
             .iter()
             .rev()
-            .filter(|block| !matches!(block, ConvBlock::Figure(_)))
+            .filter(|block| !block.is_product())
             .find(|block| block.subagent_id() == Some(id))
             .and_then(|block| match block {
                 ConvBlock::Tool { call, .. } => Some(call.title.clone()),
@@ -864,7 +902,10 @@ impl Conversation {
                 ConvBlock::Agent { body, .. } => {
                     Some(last_line(body).unwrap_or_else(|| "Writing".to_string()))
                 }
-                ConvBlock::User { .. } | ConvBlock::Compacted | ConvBlock::Figure(_) => None,
+                ConvBlock::User { .. }
+                | ConvBlock::Compacted
+                | ConvBlock::Figure(_)
+                | ConvBlock::Canvas(_) => None,
             })
     }
 
@@ -879,15 +920,16 @@ impl Conversation {
         self.blocks
             .iter()
             .rev()
-            .filter(|block| !matches!(block, ConvBlock::Figure(_)))
+            .filter(|block| !block.is_product())
             .find(|block| block.subagent_id() == Some(id))
             .map_or(Doing::Unknown, |block| match block {
                 ConvBlock::Tool { .. } => Doing::Tools,
                 ConvBlock::Thought { .. } => Doing::Thinking,
                 ConvBlock::Agent { .. } => Doing::Writing,
-                ConvBlock::User { .. } | ConvBlock::Compacted | ConvBlock::Figure(_) => {
-                    Doing::Unknown
-                }
+                ConvBlock::User { .. }
+                | ConvBlock::Compacted
+                | ConvBlock::Figure(_)
+                | ConvBlock::Canvas(_) => Doing::Unknown,
             })
     }
 
@@ -1204,6 +1246,7 @@ impl Conversation {
             // Beside the prose, not part of it: a message still open keeps growing under the
             // figure's row.
             ConvUpdate::Figure(block) => self.upsert_figure(*block),
+            ConvUpdate::Canvas(record) => self.upsert_canvas(*record),
             ConvUpdate::Compacted => {
                 // A divider ends whatever was open above it: the next chunk is the agent talking
                 // about a context it no longer shares with the one before.

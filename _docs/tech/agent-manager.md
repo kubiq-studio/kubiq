@@ -5,7 +5,7 @@ kind: tech
 status: draft
 summary: What the embedded harness-management library owns, what Kubiq owns, how the application consumes it, and the rule that keeps the two from growing into each other.
 read_when: you are about to write code that launches a harness, drives one as a conversation, names a harness config path, or touches accounts, skills or MCP servers
-updated: 2026-12-15
+updated: 2026-12-22
 verified: 2026-12-15
 code_anchors: [crates/agent-manager/src/harness_agents.rs, crates/kubiq-host/src/harness_agents.rs, crates/kubiq-host/src/catalog.rs, crates/agent-manager/src/harness/claude.rs, crates/agent-manager/src/harness/registry.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/agent.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/lib.rs, crates/agent-manager/src/main.rs, crates/agent-manager/src/session.rs, crates/agent-manager/src/harness/mod.rs, crates/agent-manager/src/quota.rs, crates/agent-manager/src/credentials/mod.rs, crates/agent-manager/src/provision.rs, crates/agent-manager/src/spec.rs, crates/agent-manager/src/resolve.rs, crates/agent-manager/src/profile.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/examples/confined_shell_probe.rs, crates/agent-manager/src/io/structured.rs, crates/kubiq-app/src/lib.rs, crates/agent-manager/src/io/mod.rs, crates/agent-manager/src/io/acp.rs, crates/agent-manager/src/io/acp_caps.rs, crates/agent-manager/src/io/acp_client.rs, crates/kubiq-host/src/mcp/mod.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/ask.rs, crates/agent-manager/src/policy.rs, crates/kubiq-host/src/policy.rs, crates/agent-manager/src/mcp/oauth/mod.rs, crates/agent-manager/src/mcp/oauth/bridge.rs, crates/agent-manager/src/mcp/oauth/relay.rs]
 depends_on: [tech-structure]
@@ -285,8 +285,8 @@ consumer counting a turn per prompt stays paired. Kubiq's host carries it to the
 servers and no other, so it has no shell and writes no file. `Harness::mcp_only` says whether a harness
 can do it, and `provision` refuses the run for one that cannot. Only the native `claude-code` can today
 (`--tools ""`). Kubiq runs the illustrator this way: the background agent that draws a figure from a brief
-([Transport contract](./transport-contract.md)). The illustrator uses the account of the conversation that
-asked. Its harness, model and thinking level are the conversation's, unless an agent definition named
+([Transport contract](./transport-contract.md)). The canvas agent, which writes the page of a canvas, runs the same way.
+Both use the account of the conversation that asked. Their harness, model and thinking level are the conversation's, unless an agent definition named
 `illustrator` states others. `Profile::fast_model` is the model of a brief with `detail: simple`. The
 library records it and never reads it, and no form in the interface sets it yet.
 

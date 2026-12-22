@@ -1236,6 +1236,14 @@ mod tests {
         }
     }
 
+    /// The default build has ELK. A test with `ui` is a test of the default features.
+    #[cfg(feature = "ui")]
+    #[test]
+    fn the_default_build_has_the_elk_engine() {
+        let engines = Contributions::default().layout_engines;
+        assert!(engines.get("elk").is_some());
+    }
+
     fn argv(args: &[&str]) -> impl Iterator<Item = String> {
         args.iter()
             .map(|a| a.to_string())

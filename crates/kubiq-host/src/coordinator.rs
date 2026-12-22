@@ -363,6 +363,8 @@ struct Coordinator {
     /// The figures each agent drew (`crate::figures`). Shared with the MCP listener's
     /// `kubiq-figure` server and with every conversation's pump.
     figures: crate::figures::Figures,
+    /// The canvases each agent opened (`crate::canvas`), on the same footing.
+    canvases: crate::canvas::Canvases,
     /// The extension handlers an edition registered (`D265`). Empty in the base.
     exts: crate::ext::Registry,
     /// The notebooks: one document and at most one kernel per open `.ipynb`, shared by every
@@ -1119,6 +1121,14 @@ fn build_config_options(
     options
 }
 
+/// A background agent that runs ([`Coordinator::launch_background`]).
+struct Launched {
+    bridge: Box<dyn agent_manager::io::IoBridge>,
+    /// The project folder of the conversation that asked.
+    folder: PathBuf,
+    usage: Option<UsageMeter>,
+}
+
 /// How an illustrator is launched ([`Coordinator::illustrator_picks`]).
 #[derive(Debug, PartialEq)]
 struct IllustratorPicks {
@@ -1131,7 +1141,7 @@ struct IllustratorPicks {
 }
 
 /// Why a figure is not ready when its conversation went first.
-const CHAT_CLOSED: &str = "The conversation was closed before the figure was ready.";
+const CHAT_CLOSED: &str = "The conversation was closed before this was ready.";
 
 /// What model and thinking level a launch actually passes, given what the user picked and what
 /// this harness was last launched with.
@@ -1348,6 +1358,15 @@ impl Coordinator {
         );
         // One set of places for the calls that wait on a window: the browser's and the figures'.
         let browser_reach = crate::mcp::BrowserReach::new(browser_commands.clone());
+        // The canvases: `kubiq-canvas` opens them, and the pumps place their cards.
+        let canvases = crate::canvas::Canvases::new(
+            root.path.clone(),
+            figures.clone(),
+            settings.clone(),
+            crate::mcp::FigureWindow::new(browser_reach.clone(), host.voice()),
+            host.voice(),
+            crate::canvas::runs::IDLE,
+        );
         // The agents' workspace tools reach the run loop through this channel (D252).
         let workspace_asks = flume::unbounded();
         // The agents' code navigation tools reach the run loop through this one.
@@ -1403,6 +1422,7 @@ impl Coordinator {
             ]
             .into_iter()
             .chain(store_mcp.services())
+            .chain(crate::mcp::canvas_reach(canvases.clone()))
             // An edition's servers (`D268`): into the catalogue, and served the same way.
             .chain(mcp_servers.services(crate::mcp::ext::Reach {
                 everyone: host.mailbox(To::Everyone),
@@ -1426,6 +1446,7 @@ impl Coordinator {
             agents.set_environment(crate::environment::Environment::load(&root.path));
             agents.set_commands(host.agent_commands.clone());
             agents.set_figures(host.figures);
+            agents.set_canvas(host.canvas);
             crate::acp::install_harnesses(
                 &root.path,
                 &host.acp_agents,
@@ -1649,6 +1670,7 @@ impl Coordinator {
             tests,
             discoveries,
             figures,
+            canvases,
             exts: crate::ext::Registry::new(),
             notebooks,
             shared_workarea,
@@ -1776,8 +1798,10 @@ impl Coordinator {
             // is live, taking the sooner of the two deadlines, or its run directory (credentials
             // seeded into it included) would outlive it until the next thing the user did.
             let due = self.projects.next_due(Instant::now());
-            let idle =
-                self.conversations.is_empty() && !self.repos.busy() && !self.figures.illustrating();
+            let idle = self.conversations.is_empty()
+                && !self.repos.busy()
+                && !self.figures.illustrating()
+                && !self.canvases.working();
             let wait = if idle {
                 due
             } else {
@@ -1815,6 +1839,7 @@ impl Coordinator {
             self.collect_workspace_asks();
             self.collect_code_asks();
             self.start_illustrators();
+            self.start_canvas_agents();
             self.reap_navs();
             self.sync_tasks_due();
             self.remember_sessions();
@@ -1833,6 +1858,8 @@ impl Coordinator {
         self.projects.flush();
         self.figures
             .stop_all(Some("Kubiq stopped before the figure was ready."));
+        self.canvases
+            .stop_all(Some("Kubiq stopped before the canvas agent finished."));
         // A fork's copy can still be in the queue, and it is not made again.
         self.figures.flush(Duration::from_secs(5));
         // Every publish stops with the host. Stopping is a flag: nothing here waits for a server.
@@ -3579,6 +3606,10 @@ impl Coordinator {
                 if !host.figures {
                     self.figures.stop_all(None);
                 }
+                self.agents.set_canvas(host.canvas);
+                if !host.canvas {
+                    self.canvases.stop_all(None);
+                }
                 crate::acp::install_harnesses(
                     &self.root.path,
                     &host.acp_agents,
@@ -4962,6 +4993,7 @@ impl Coordinator {
                 self.agents.retire_agent(agent_id);
                 conversation_record::forget(&self.sessions(), agent_id);
                 let dir = self.sessions().join(agent_id.to_string());
+                self.canvases.forget(agent_id);
                 self.figures.forget(agent_id, move || {
                     let _ = std::fs::remove_dir_all(dir);
                 });
@@ -5640,6 +5672,45 @@ impl Coordinator {
                     );
                 }
             }
+            Message::Canvas {
+                agent_id,
+                canvas_id,
+                request,
+            } => {
+                if !self.drives(client, agent_id) {
+                    return;
+                }
+                let desk = self.canvas_desk(agent_id);
+                let at = crate::canvas::At {
+                    agent: agent_id,
+                    id: canvas_id,
+                };
+                self.canvases.request(at, *request, desk);
+            }
+            // Said through the host's voice, and addressed here as a figure is.
+            Message::CanvasEvent {
+                agent_id,
+                canvas_id,
+                event,
+            } if client.is_host_voice() => {
+                if let Some((owner, _)) = self.conversation_owners.get(&agent_id).copied() {
+                    self.host.send(
+                        To::Client(owner),
+                        Message::CanvasEvent {
+                            agent_id,
+                            canvas_id,
+                            event,
+                        },
+                    );
+                }
+            }
+            Message::CanvasEvent { .. } => {
+                tracing::warn!("{client} sent a CanvasEvent, which only the host says");
+            }
+            // A card that the user placed, such as a pinned canvas. It gets its number here.
+            Message::ConversationUpdate {
+                agent_id, update, ..
+            } if client.is_host_voice() => self.place_card(agent_id, *update),
             Message::FigureChanged { .. } | Message::FigureShow { .. } => {
                 tracing::warn!("the host was sent a figure, which only it may send");
             }
@@ -6413,7 +6484,7 @@ impl Coordinator {
                     .as_ref()
                     .map(|binding| crate::mcp::remote::instructions(&binding.label)),
                 system_prompt: pending.system_prompt.as_ref().map(library_prompt),
-                illustrator: false,
+                only: None,
             },
         ) {
             Ok(started) => started,
@@ -6554,7 +6625,10 @@ impl Coordinator {
                 armed: self.armed.clone(),
                 voice: self.host.voice(),
             }),
-            Some(self.figures.feed(agent_id)),
+            Some(
+                crate::figures::placing::Cards::from(self.figures.feed(agent_id))
+                    .and(self.canvases.feed(agent_id)),
+            ),
         );
         self.conversations.insert(agent_id, conversation);
         if dump_path.is_some() {
@@ -6590,15 +6664,77 @@ impl Coordinator {
         assigned: crate::figures::illustrator::Assigned,
     ) -> anyhow::Result<()> {
         let crate::figures::illustrator::Assigned { key, asker, stored } = assigned;
-        let pending = self
-            .pending_conversations
-            .get(&asker)
-            .ok_or_else(|| anyhow::anyhow!("the conversation is closed"))?;
         let detail = stored
             .commission
             .as_ref()
             .map(|it| it.detail)
             .unwrap_or_default();
+        let launched = self.launch_background(
+            asker,
+            key,
+            detail,
+            crate::mcp::catalogue::KUBIQ_FIGURE,
+            None,
+        )?;
+        self.figures
+            .illustrate(crate::figures::illustrator::Illustrator {
+                key,
+                bridge: launched.bridge,
+                stored,
+                root: launched.folder,
+                usage: launched.usage,
+                clean: Box::new(self.agents.retiring_illustrator(key)),
+            });
+        Ok(())
+    }
+
+    /// Start the canvas agents that wait for a process, and stop the turns that take too long.
+    fn start_canvas_agents(&mut self) {
+        if !self.canvases.working() {
+            return;
+        }
+        self.canvases.stop_overdue(Instant::now());
+        while let Some(crate::canvas::runs::Start { at, key, resume }) = self.canvases.next_start()
+        {
+            let launched = self.launch_background(
+                at.agent,
+                key,
+                crate::figures::store::Detail::Rich,
+                crate::mcp::catalogue::KUBIQ_CANVAS_PAGE,
+                resume,
+            );
+            let clean = Box::new(self.agents.retiring_illustrator(key));
+            match launched {
+                Ok(launched) => self.canvases.run(crate::canvas::runs::Started {
+                    at,
+                    bridge: launched.bridge,
+                    usage: launched.usage,
+                    clean,
+                }),
+                Err(error) => {
+                    tracing::warn!(canvas = %at.id, "a canvas agent did not start: {error:#}");
+                    clean();
+                    self.canvases
+                        .not_started(&at, format!("The canvas agent did not start: {error:#}"));
+                }
+            }
+        }
+    }
+
+    /// Launch a background agent whose only server is `only`, as the conversation that asked is set
+    /// up. `resume` is a session that the same key had before.
+    fn launch_background(
+        &self,
+        asker: AgentId,
+        key: AgentId,
+        detail: crate::figures::store::Detail,
+        only: &'static str,
+        resume: Option<String>,
+    ) -> anyhow::Result<Launched> {
+        let pending = self
+            .pending_conversations
+            .get(&asker)
+            .ok_or_else(|| anyhow::anyhow!("the conversation is closed"))?;
         let picks = self.illustrator_picks(asker, pending, detail);
         let project_id = pending.project_id;
         let root = self.projects.root_holding(project_id, &pending.cwd);
@@ -6629,7 +6765,8 @@ impl Coordinator {
                 project: Some(project_id),
                 project_root: self.project_root(root),
                 local_agents: self.local_agents(project_id),
-                illustrator: true,
+                resume,
+                only: Some(only),
                 ..Default::default()
             },
         )?;
@@ -6639,16 +6776,65 @@ impl Coordinator {
             harness: picks.agent_type,
             account: picks.account.unwrap_or_default(),
         });
-        self.figures
-            .illustrate(crate::figures::illustrator::Illustrator {
-                key,
-                bridge,
-                stored,
-                root: folder,
-                usage,
-                clean: Box::new(self.agents.retiring_illustrator(key)),
-            });
-        Ok(())
+        Ok(Launched {
+            bridge,
+            folder,
+            usage,
+        })
+    }
+
+    /// Where a request of a canvas can write.
+    fn canvas_desk(&self, agent_id: AgentId) -> crate::canvas::Desk {
+        let owner = self.conversation_owners.get(&agent_id).map(|(_, it)| *it);
+        let pending = self.pending_conversations.get(&agent_id);
+        let root = pending
+            .map(|it| self.projects.root_holding(it.project_id, &it.cwd))
+            .or(owner);
+        let folder = match root {
+            _ if pending.is_some_and(|it| it.remote.is_some()) => {
+                Err("The agent works on a remote host, so there is no project folder here.".into())
+            }
+            Some(root) => self
+                .share_root(root)
+                .map_err(|_| "This project has no folder on this computer.".to_string()),
+            None => Err("This conversation has no project.".to_string()),
+        };
+        crate::canvas::Desk {
+            facts: crate::mcp::AgentFacts {
+                key: agent_id.to_string(),
+                project: root.map(|it| self.project_facts(it)).unwrap_or_default(),
+                ..Default::default()
+            },
+            folder,
+            bundles: PathBuf::from(&self.shared_workarea).join("web"),
+        }
+    }
+
+    /// Put a card at the end of a transcript, in the sequence of its stream.
+    fn place_card(&mut self, agent_id: AgentId, update: ConvUpdate) {
+        if let Some(conversation) = self.conversations.get(&agent_id) {
+            conversation.say(update);
+            return;
+        }
+        // Nothing runs, so the next number is the coordinator's.
+        let Some((owner, _)) = self.conversation_owners.get(&agent_id).copied() else {
+            return;
+        };
+        let Some(pending) = self.pending_conversations.get_mut(&agent_id) else {
+            return;
+        };
+        pending.next_seq += 1;
+        let seq = pending.next_seq;
+        self.host.send(
+            To::Client(owner),
+            Message::ConversationUpdate {
+                agent_id,
+                seq,
+                update: Box::new(update),
+                raw: None,
+            },
+        );
+        self.remember_conversation(agent_id);
     }
 
     /// Who draws a brief of this conversation. The account is always the conversation's own. The
@@ -7121,7 +7307,10 @@ impl Coordinator {
             }
             // The copied history names the source's figures, so the fork needs its own. A worker
             // copies them, and the fork's first figure waits for it.
-            self.figures.copy(source, agent_id);
+            let canvases = self.canvases.clone();
+            self.figures.copy(source, agent_id, move |files| {
+                canvases.copy(files, source);
+            });
         }
 
         // Back to a project-relative path, so the start below validates the folder exactly as a
@@ -7345,6 +7534,7 @@ impl Coordinator {
             return;
         };
         self.figures.stop_for(agent_id, CHAT_CLOSED);
+        self.canvases.stop_for(agent_id, CHAT_CLOSED);
         // The harness is about to go, so nothing can answer what it asked: release the parked
         // calls now rather than leaving a thread waiting out the hour on a dead conversation.
         self.close_asks(agent_id, AskClosed::Gone);
@@ -7388,6 +7578,7 @@ impl Coordinator {
             return;
         };
         self.figures.stop_for(agent_id, CHAT_CLOSED);
+        self.canvases.stop_for(agent_id, CHAT_CLOSED);
         // As in `unload_conversation`: the harness is going, so its questions are closed here.
         self.close_asks(agent_id, AskClosed::Gone);
         // Always quiet, for the reason an unload is: `ConversationUnloaded` below is the one
@@ -8138,6 +8329,7 @@ impl Coordinator {
             conversation.stop(false);
         }
         self.figures.stop_for(agent_id, CHAT_CLOSED);
+        self.canvases.stop_for(agent_id, CHAT_CLOSED);
         // The last facts onto the harness history track, which outlives this conversation.
         self.track_conversation(agent_id);
         // A pending agent has no `Conversation` and no run directory yet — closed here, this
@@ -10787,7 +10979,7 @@ impl Coordinator {
             fork: false,
             instructions: None,
             system_prompt: None,
-            illustrator: false,
+            only: None,
         };
         // An agent type the library knows is composed — its skills, its throwaway configuration
         // and the policy it runs under all come from there. Anything else is a program name,
@@ -13108,6 +13300,103 @@ mod tests {
         a_brief(&mut coordinator, agent_id, project_id);
         coordinator.client_gone(client.id());
         assert!(!coordinator.figures.illustrating());
+    }
+
+    fn a_canvas(coordinator: &mut Coordinator, agent_id: AgentId) -> kubiq_proto::canvas::CanvasId {
+        coordinator
+            .settings
+            .update_host(|host| host.canvas = true)
+            .unwrap();
+        let _feed = coordinator.canvases.feed(agent_id);
+        coordinator
+            .canvases
+            .open(&agent_id.to_string(), "T", "Show it.", Vec::new())
+            .unwrap()
+    }
+
+    /// Everything a canvas said to the window, after the run loop had the host's voice.
+    fn canvas_events(
+        coordinator: &mut Coordinator,
+        client: &kubiq_proto::bus::Client,
+    ) -> Vec<kubiq_proto::canvas::CanvasEvent> {
+        // The canvases share the worker of the figures.
+        coordinator.figures.flush(Duration::from_secs(10));
+        while let Ok(event) = coordinator.host.recv_timeout(Duration::from_millis(50)) {
+            if let FromClient::Said { client, message } = event {
+                coordinator.dispatch(client, message);
+            }
+        }
+        client
+            .from_host()
+            .try_iter()
+            .filter_map(|message| match message {
+                Message::CanvasEvent { event, .. } => Some(*event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A canvas agent that cannot start fails its canvas in words. Only the window that owns the
+    /// conversation hears of it and drives it.
+    #[test]
+    fn only_the_owner_drives_a_canvas() {
+        use kubiq_proto::canvas::{CanvasEvent, CanvasRequest, CanvasState};
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, _) = seed_live_conversation(&mut coordinator, &client, 0);
+        let canvas_id = a_canvas(&mut coordinator, agent_id);
+        coordinator.start_canvas_agents();
+        let said = canvas_events(&mut coordinator, &client);
+        let failed = said.iter().any(|event| {
+            matches!(event, CanvasEvent::Changed(record)
+                if matches!(&record.state, CanvasState::Failed { reason } if reason.contains("did not start")))
+        });
+        assert!(failed, "{said:?}");
+        assert!(!coordinator.canvases.working());
+
+        let retry = Message::Canvas {
+            agent_id,
+            canvas_id: canvas_id.clone(),
+            request: Box::new(CanvasRequest::Retry),
+        };
+        // The host's voice stands for anything that is not the owner.
+        coordinator.host.voice().say(retry.clone());
+        assert!(canvas_events(&mut coordinator, &client).is_empty());
+        assert!(!coordinator.canvases.working());
+        // A window cannot say what a canvas did.
+        coordinator.dispatch(
+            client.id(),
+            Message::CanvasEvent {
+                agent_id,
+                canvas_id,
+                event: Box::new(CanvasEvent::Refused { reason: "x".into() }),
+            },
+        );
+        assert!(canvas_events(&mut coordinator, &client).is_empty());
+
+        coordinator.dispatch(client.id(), retry);
+        coordinator.figures.flush(Duration::from_secs(10));
+        assert!(coordinator.canvases.working());
+    }
+
+    #[test]
+    fn closing_a_conversation_stops_its_canvas_agents() {
+        for close in [
+            (|agent_id| Message::UnloadConversation { agent_id }) as fn(AgentId) -> Message,
+            |agent_id| Message::AbortConversation { agent_id },
+            |agent_id| Message::EndConversation { agent_id },
+        ] {
+            let (mut coordinator, client) = test_coordinator();
+            let (agent_id, _) = seed_live_conversation(&mut coordinator, &client, 0);
+            a_canvas(&mut coordinator, agent_id);
+            assert!(coordinator.canvases.working());
+            coordinator.dispatch(client.id(), close(agent_id));
+            assert!(!coordinator.canvases.working());
+        }
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, _) = seed_live_conversation(&mut coordinator, &client, 0);
+        a_canvas(&mut coordinator, agent_id);
+        coordinator.client_gone(client.id());
+        assert!(!coordinator.canvases.working());
     }
 
     /// The account is the conversation's. The model is too, until a brief is simple and a definition

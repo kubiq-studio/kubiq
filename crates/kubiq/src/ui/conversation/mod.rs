@@ -16,6 +16,7 @@
 //! harness echoes it back — an interface that draws its own half of a conversation is inventing
 //! the other half too.
 
+pub mod canvas;
 mod fence;
 pub mod figure;
 pub mod find;
@@ -765,6 +766,7 @@ fn tail_signature(conversation: &Conversation, visible: &[usize]) -> u64 {
             1 + 2 * block.figure.revisions.len()
                 + usize::from(block.figure.state == FigureState::Drawing)
         }
+        Some(ConvBlock::Canvas(record)) => record.saves as usize,
         // A divider never changes once drawn.
         Some(ConvBlock::Compacted) => 0,
         None => 0,
@@ -896,6 +898,7 @@ fn block_shape(block: &ConvBlock) -> (u64, Pixels) {
         ConvBlock::Compacted => (0, hashed("compacted")),
         // `picture_shapes` answers for a figure, because its height is the picture's.
         ConvBlock::Figure(_) => (0, 0),
+        ConvBlock::Canvas(record) => (0, hashed(canvas::shape(record))),
     };
     (sig, px(28. + 17. * (len / 80) as f32))
 }
@@ -1219,6 +1222,7 @@ fn row_reading(
             ),
             Some(ConvBlock::Compacted) => ("compacted", 0),
             Some(ConvBlock::Figure(block)) => ("figure", block.figure.revisions.len()),
+            Some(ConvBlock::Canvas(record)) => ("canvas", record.revisions.len()),
             None => ("missing", 0),
         },
         RowKind::Group { hidden, .. } => ("group", *hidden),
@@ -1403,6 +1407,7 @@ fn one_block(
             }
         }
         ConvBlock::Compacted => compacted(),
+        ConvBlock::Canvas(record) => canvas::card(id, record, &view.id, cx),
         ConvBlock::Figure(held) => figure::card(
             app,
             held,

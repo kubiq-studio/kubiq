@@ -2631,3 +2631,197 @@ fn figures_capture() {
     });
     fx.shot("figure-tab-dark");
 }
+
+/// Agents' canvases: the card in each state, the tab in each of its states with its toolbar and
+/// prompt line, the toolbar in a narrow tab, and the settings row. Dark and light.
+#[test]
+#[ignore]
+fn canvas_capture() {
+    use kubiq::state::canvas::panel_key;
+    use kubiq::web_export::bridge::FromCanvas;
+    use kubiq_proto::canvas::{
+        CanvasDoc, CanvasEvent, CanvasId, CanvasRecord, CanvasState, Pack, RevisionInfo,
+    };
+    use kubiq_proto::conversation::ConvUpdate;
+
+    let record = |title: &str, state, status: &str, revisions: u64, waiting| CanvasRecord {
+        id: CanvasId::generate(),
+        title: title.into(),
+        state,
+        status: status.into(),
+        revisions: (1..=revisions)
+            .map(|number| RevisionInfo {
+                number,
+                at: 0,
+                note: String::new(),
+            })
+            .collect(),
+        current: revisions.min(2),
+        packs: Vec::new(),
+        waiting,
+        model: None,
+        saves: 1,
+    };
+    let reason = "The account has no credit left for this model.".to_string();
+    let records = [
+        record("How the bus works", CanvasState::Working, "", 0, 0),
+        record(
+            "Traffic of the last hour",
+            CanvasState::Working,
+            "I add a filter for each host",
+            3,
+            2,
+        ),
+        record(
+            "The three layers of a request, from the window to the harness and back again",
+            CanvasState::Idle,
+            "The page is complete",
+            4,
+            0,
+        ),
+        record(
+            "Release plan",
+            CanvasState::Failed { reason },
+            "I move the dates",
+            1,
+            1,
+        ),
+        record(
+            "An old draft",
+            CanvasState::Closed,
+            "The page is complete",
+            2,
+            0,
+        ),
+    ];
+    let update_of = |record: &CanvasRecord, seq, agent_id| Message::ConversationUpdate {
+        agent_id,
+        seq,
+        update: Box::new(ConvUpdate::Canvas(Box::new(record.clone()))),
+        raw: None,
+    };
+    let themes = [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")];
+
+    let (mut fx, id) = open_agent(1000., 900.);
+    for (n, record) in records.iter().enumerate() {
+        fx.send(update_of(record, n as u64 + 1, id));
+    }
+    fx.mode(RailMode::AGENTS);
+    update(&mut fx, |s, _, cx| s.reveal_agent(id, cx));
+    for (theme, name) in themes {
+        fx.theme(theme);
+        fx.shot(&format!("canvas-cards-{name}"));
+    }
+
+    let archive = out_dir().join("canvas-pack.bin");
+    let mut bytes = b"[]".to_vec();
+    bytes.extend_from_slice(&0u64.to_le_bytes());
+    bytes.extend_from_slice(b"KUBQBND1");
+    std::fs::write(&archive, bytes).unwrap();
+    let open = |w: f32, h: f32, record: &CanvasRecord| {
+        let (mut fx, id) = open_agent(w, h);
+        fx.send(update_of(record, 1, id));
+        fx.mode(RailMode::IDE);
+        let canvas = record.id.clone();
+        update(&mut fx, |s, _, cx| s.open_canvas(id, &canvas, cx));
+        (fx, id)
+    };
+    let doc = |fx: &mut Fx, agent_id, record: &CanvasRecord| {
+        fx.send(Message::CanvasEvent {
+            agent_id,
+            canvas_id: record.id.clone(),
+            event: Box::new(CanvasEvent::Doc(Box::new(CanvasDoc {
+                revision: 2,
+                files: [("index.html".into(), "<p>page</p>".into())].into(),
+                ..CanvasDoc::default()
+            }))),
+        });
+    };
+    let packed = |fx: &mut Fx| {
+        fx.send(Message::WebBundleReady {
+            app: Pack::Core.app().into(),
+            version: "1".into(),
+            path: archive.display().to_string(),
+        });
+    };
+    let both = |fx: &mut Fx, name: &str| {
+        for (theme, tone) in themes {
+            fx.theme(theme);
+            fx.shot(&format!("canvas-tab-{name}-{tone}"));
+        }
+    };
+
+    // No page yet, then the packs on their way, then a pack that failed.
+    let (mut fx, id) = open(1280., 800., &records[0]);
+    both(&mut fx, "writes");
+    let (mut fx, id2) = open(1280., 800., &records[1]);
+    doc(&mut fx, id2, &records[1]);
+    fx.send(Message::WebBundlePending {
+        app: Pack::Core.app().into(),
+        done: 2,
+        total: 5,
+        file: "npm/d3@7/dist/d3.min.js".into(),
+    });
+    both(&mut fx, "fetches");
+    fx.send(Message::WebBundleFailed {
+        app: Pack::Core.app().into(),
+        error: "The download failed. Check the network.".into(),
+    });
+    both(&mut fx, "no-pack");
+    let _ = id;
+
+    // The page is open: every button works, and the question before a close.
+    let (mut fx, id) = open(1280., 800., &records[1]);
+    doc(&mut fx, id, &records[1]);
+    packed(&mut fx);
+    let key = panel_key(id, &records[1].id);
+    let of = key.clone();
+    update(&mut fx, |s, _, cx| {
+        s.canvas_frame(&of, FromCanvas::Ready, cx)
+    });
+    both(&mut fx, "live");
+    let of = key.clone();
+    update(&mut fx, |s, window, cx| {
+        let message = "TypeError: rows is undefined (app.js:12)".into();
+        s.canvas_frame(&of, FromCanvas::Error { message, page: true }, cx);
+        s.canvas_frame(&of, FromCanvas::Hung, cx);
+        s.canvas_frame(&of, FromCanvas::CommentMode { on: true }, cx);
+        s.confirm_close_canvas(&of, true, cx);
+        let input = s.canvases.tabs[&of].prompt.as_ref().unwrap().input.clone();
+        input.update(cx, |input, cx| {
+            input.set_value("Show the errors in red", window, cx)
+        });
+    });
+    both(&mut fx, "trouble");
+
+    for (record, name) in [(&records[3], "failed"), (&records[4], "closed")] {
+        let (mut fx, id) = open(1280., 800., record);
+        doc(&mut fx, id, record);
+        packed(&mut fx);
+        both(&mut fx, name);
+    }
+
+    // A narrow tab hides a part of the toolbar behind More.
+    let (mut fx, id) = open(980., 700., &records[1]);
+    doc(&mut fx, id, &records[1]);
+    packed(&mut fx);
+    let of = panel_key(id, &records[1].id);
+    update(&mut fx, |s, _, cx| {
+        s.canvases.menu = Some((of, (540., 80.)));
+        s.open_menu(kubiq::state::MenuId::Canvas, cx);
+    });
+    both(&mut fx, "narrow");
+
+    let mut fx = open_sized(1280., 1000.);
+    update(&mut fx, |s, _, cx| {
+        s.toggle_settings(cx);
+        s.set_settings_nav(
+            kubiq::state::settings::SettingsSection(kubiq::ext::ids::EDITOR),
+            cx,
+        );
+    });
+    for (theme, name) in themes {
+        fx.theme(theme);
+        fx.shot(&format!("canvas-settings-{name}"));
+    }
+}

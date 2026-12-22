@@ -32,6 +32,7 @@
 
 pub mod archive;
 pub mod manifest;
+pub mod manifest_canvas;
 pub mod manifest_drawio;
 
 use std::collections::HashMap;
@@ -77,6 +78,8 @@ pub struct Bundle {
     pub version: &'static str,
     pub files: &'static [manifest::Entry],
     pub import_map: &'static str,
+    /// Small files that Kubiq adds, by path. They come from this build and not from the network.
+    pub own: &'static [(&'static str, &'static str)],
 }
 
 /// Excalidraw, the first tenant.
@@ -85,6 +88,7 @@ pub const EXCALIDRAW: Bundle = Bundle {
     version: manifest::VERSION,
     files: manifest::FILES,
     import_map: manifest::IMPORT_MAP,
+    own: &[],
 };
 
 /// draw.io, the second tenant. No import map: it loads through classic `<script>` tags.
@@ -93,6 +97,7 @@ pub const DRAWIO: Bundle = Bundle {
     version: manifest_drawio::VERSION,
     files: manifest_drawio::FILES,
     import_map: manifest_drawio::IMPORT_MAP,
+    own: &[],
 };
 
 /// How a file's bytes are obtained.
@@ -127,7 +132,19 @@ struct Watcher {
 impl WebAssets {
     /// The real thing: the bundles this build pins, fetched over the network.
     pub fn new(shared: PathBuf) -> Self {
-        Self::with(shared, vec![EXCALIDRAW, DRAWIO], download)
+        Self::with(shared, Self::pinned(), download)
+    }
+
+    /// Every bundle this build pins: the two editors, and the four packs of a companion canvas.
+    fn pinned() -> Vec<Bundle> {
+        vec![
+            EXCALIDRAW,
+            DRAWIO,
+            manifest_canvas::CORE,
+            manifest_canvas::DIAGRAMS,
+            manifest_canvas::CHARTS,
+            manifest_canvas::THREE_D,
+        ]
     }
 
     /// The same, over a stated set of bundles and a stated fetcher. The one seam a test needs.
@@ -201,6 +218,7 @@ impl WebAssets {
             version: bundle.version.to_string(),
             files: bundle.files,
             import_map: bundle.import_map,
+            own: bundle.own,
             archive,
             watchers,
             fetch: self.fetch,
@@ -232,6 +250,7 @@ struct Job {
     version: String,
     files: &'static [manifest::Entry],
     import_map: &'static str,
+    own: &'static [(&'static str, &'static str)],
     /// Where the finished `.bundle` lands. The fetch itself writes a sibling `.part` file and
     /// renames it here on success.
     archive: PathBuf,
@@ -434,9 +453,11 @@ fn fetch_all(job: &Job) -> Result<(), String> {
         return Err(error);
     }
 
-    if let Err(error) = writer.write_entry(IMPORT_MAP_FILE, job.import_map.as_bytes()) {
-        let _ = std::fs::remove_file(&part);
-        return Err(format!("{IMPORT_MAP_FILE}: {error}"));
+    for (name, text) in job.own.iter().chain(&[(IMPORT_MAP_FILE, job.import_map)]) {
+        if let Err(error) = writer.write_entry(name, text.as_bytes()) {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!("{name}: {error}"));
+        }
     }
     if let Err(error) = writer.finish() {
         let _ = std::fs::remove_file(&part);
@@ -561,6 +582,7 @@ mod tests {
             version: "v1",
             files: FILES,
             import_map: "{\"imports\":{}}",
+            own: &[("kubiq/a.mjs", "export default 1;")],
         }
     }
 
@@ -785,6 +807,44 @@ mod tests {
             entries.get(IMPORT_MAP_FILE),
             Some(&b"{\"imports\":{}}".to_vec())
         );
+        assert_eq!(
+            entries.get("kubiq/a.mjs"),
+            Some(&b"export default 1;".to_vec())
+        );
+    }
+
+    /// Each pack of a canvas has a bundle, each name of its import map has a file, and each library
+    /// has its licence text.
+    #[test]
+    fn every_canvas_pack_is_pinned_whole() {
+        use kubiq_proto::canvas::Pack;
+
+        let bundles = WebAssets::pinned();
+        for pack in Pack::ALL {
+            let bundle = bundles
+                .iter()
+                .find(|bundle| bundle.app == pack.app())
+                .expect("a bundle for the pack");
+            let holds = |path: &str| {
+                bundle.files.iter().any(|file| file.path == path)
+                    || bundle.own.iter().any(|(own, _)| *own == path)
+            };
+            let map: serde_json::Value = serde_json::from_str(bundle.import_map).unwrap();
+            for (name, path) in map["imports"].as_object().unwrap() {
+                let path = path.as_str().unwrap().strip_prefix("./").unwrap();
+                assert!(holds(path), "{name} names {path}, which is not in the pack");
+            }
+            for file in bundle.files {
+                let library: Vec<&str> = file.path.splitn(3, '/').take(2).collect();
+                let library = library.join("/");
+                assert!(
+                    ["LICENSE", "LICENSE.md"]
+                        .iter()
+                        .any(|licence| holds(&format!("{library}/{licence}"))),
+                    "{library} has no licence text"
+                );
+            }
+        }
     }
 
     /// Two windows asking at once is one fetch, and both are told.

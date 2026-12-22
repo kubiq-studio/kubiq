@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="__POLICY__">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<title>__TITLE__</title>
+<style>
+:root { color-scheme: light dark }
+html, body, iframe { display: block; width: 100%; height: 100%; margin: 0; border: 0 }
+</style>
+</head>
+<body>
+<!-- An agent wrote the page in this file, with Kubiq. It runs in the frame below, without a network. -->
+<script type="application/json" id="scene">__SCENE__</script>
+<script>
+(function () {
+  "use strict";
+  // The colours of the browser stand in for the theme of Kubiq.
+  var NAMES = {
+    "--color-background-primary": "Canvas",
+    "--color-background-secondary": "Field",
+    "--color-background-tertiary": "ButtonFace",
+    "--color-background-inverse": "CanvasText",
+    "--color-text-primary": "CanvasText",
+    "--color-text-secondary": "CanvasText",
+    "--color-text-tertiary": "GrayText",
+    "--color-text-inverse": "Canvas",
+    "--color-border-primary": "GrayText",
+    "--color-border-secondary": "ButtonFace",
+    "--color-ring-primary": "LinkText",
+  };
+  // The hue of a link, turned. The page keeps apart what the user has to tell apart.
+  var TURNS = { info: 0, success: 246, warning: 171, danger: 121 };
+  Object.keys(TURNS).forEach(function (name) {
+    var colour = "oklch(from LinkText l c calc(h + " + TURNS[name] + "))";
+    NAMES["--color-background-" + name] = "color-mix(in srgb, " + colour + " 12%, Canvas)";
+    NAMES["--color-text-" + name] = colour;
+    NAMES["--color-border-" + name] = colour;
+  });
+  var dark = matchMedia("(prefers-color-scheme: dark)");
+  function palette() {
+    var probe = document.createElement("span");
+    document.body.append(probe);
+    var pixel = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    var vars = {};
+    // A library reads a colour as a plain value, so each one becomes the pixel that it paints.
+    for (var name in NAMES) {
+      probe.style.color = "CanvasText";
+      probe.style.color = NAMES[name];
+      pixel.fillStyle = getComputedStyle(probe).color;
+      pixel.fillRect(0, 0, 1, 1);
+      vars[name] = "rgb(" + Array.from(pixel.getImageData(0, 0, 1, 1).data).slice(0, 3).join(", ") + ")";
+    }
+    probe.remove();
+    return { mode: dark.matches ? "dark" : "light", vars: vars };
+  }
+  var scene = JSON.parse(document.getElementById("scene").textContent);
+  var frame, guard, line;
+  var asked = 0;
+  function tell(method, params) {
+    if (frame.contentWindow) frame.contentWindow.postMessage({ jsonrpc: "2.0", method: method, params: params }, "*");
+  }
+  function fail(message) {
+    if (!frame.isConnected) return;
+    // The frame goes first. The browser then has nothing to move to another address.
+    frame.remove();
+    var words = document.createElement("p");
+    words.textContent = String(message).slice(0, 500);
+    document.body.prepend(words);
+  }
+  // This is the part of app.js that a saved page needs, with the same checks. **After `ready` it
+  // does not touch `event.data`**: to read a large object of the page takes seconds, and in that
+  // time the page can go to another address and nothing removes its frame.
+  addEventListener("message", function (event) {
+    frame = frame || document.getElementById("stage");
+    if (!frame.contentWindow || event.source !== frame.contentWindow) return;
+    if (!scene) {
+      if (++asked > 500) fail("The page sent too many messages.");
+      return;
+    }
+    var message = event.data;
+    if (!message || message.jsonrpc !== "2.0") return;
+    if (message.method === "guard" && !guard) {
+      guard = event.ports[0];
+      line = event.ports[1];
+      if (!guard || !line) return fail("The page did not start.");
+      guard.onmessage = function () { fail("The page tried to go to another address. A canvas has no network."); };
+      // prelude.js makes this text. Only the reason of a page that ended matters here.
+      line.onmessage = function (event) {
+        if (typeof event.data !== "string" || event.data.length > 16 * 1024) return;
+        var message = JSON.parse(event.data);
+        if (message.method === "error" && message.params && message.params.fatal === true) fail(message.params.message);
+      };
+    } else if (message.method === "error" && message.params && message.params.fatal === true) {
+      fail(message.params.message);
+    } else if (message.method === "ready") {
+      if (!guard) return fail("The page did not start.");
+      // The page gets its files once. A frame that comes back after it left gets nothing.
+      var files = scene;
+      scene = null;
+      files.palette = palette();
+      tell("scene", files);
+      dark.addEventListener("change", function () { tell("palette", { palette: palette() }); });
+    }
+  });
+})();
+</script>
+<iframe id="stage" title="__TITLE__" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="__STAGE__"></iframe>
+__LICENCES__</body>
+</html>

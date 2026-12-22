@@ -290,7 +290,7 @@ fn extra_rw_of(record: DefinitionRecord, project_root: Option<&Path>) -> Vec<Str
     }
 }
 
-/// Take everything out of an illustrator's run but its identity and its model. `flags` holds the
+/// Take everything out of a background agent's run but its identity and its model. `flags` holds the
 /// picks, which are exact here.
 fn only_draws(spec: &mut agent_manager::spec::RunSpec, flags: &resolve::RunFlags) {
     spec.mcp_only = true;
@@ -357,6 +357,8 @@ pub struct Agents {
     mcp_grants: Option<Arc<crate::mcp::auth::Grants>>,
     /// Whether a run gets the `kubiq-figure` server (`HostSettings::figures`).
     figures: bool,
+    /// Whether a run gets the `kubiq-canvas` server (`HostSettings::canvas`).
+    canvas: bool,
 }
 
 /// A run composed and ready to spawn: what to exec, where its configuration
@@ -464,10 +466,11 @@ pub struct ConverseOptions {
     /// The system prompt the interface composed for this run, placed on `RunSpec::system_prompt`
     /// after `resolve`. The library drops a mode the harness cannot take, with a warning.
     pub system_prompt: Option<agent_manager::spec::SystemPrompt>,
-    /// An illustrator (`crate::figures::illustrator`): `kubiq-figure` is its only server and it has
-    /// no tool of its own. The account, the model and the thinking level above are then exact, so
-    /// `None` is none and never the definition's. The definition is named for its trust check only.
-    pub illustrator: bool,
+    /// A background agent that Kubiq drives, an illustrator (`crate::figures::illustrator`) or a
+    /// canvas agent (`crate::canvas`): this slug is its only server and it has no tool of its own.
+    /// The account, the model and the thinking level above are then exact, so `None` is none and
+    /// never the definition's. The definition is named for its trust check only.
+    pub only: Option<&'static str>,
 }
 
 /// A sign-in into an account's config home (`D194`) that has been prepared and not yet
@@ -585,6 +588,7 @@ impl Agents {
             mcp_agents: crate::mcp::Registry::new(),
             mcp_grants: None,
             figures: true,
+            canvas: false,
         }
     }
 
@@ -635,6 +639,11 @@ impl Agents {
     /// Whether a run gets the `kubiq-figure` server, from the host settings. Read at the next spawn.
     pub fn set_figures(&mut self, figures: bool) {
         self.figures = figures;
+    }
+
+    /// The same for the `kubiq-canvas` server.
+    pub fn set_canvas(&mut self, canvas: bool) {
+        self.canvas = canvas;
     }
 
     /// Follow the host settings, which are what the user last chose.
@@ -2113,11 +2122,21 @@ impl Agents {
         if !self.figures {
             injected.retain(|name| name != crate::mcp::catalogue::KUBIQ_FIGURE);
         }
-        if options.illustrator {
-            if !self.figures || self.mcp_base.is_none() {
-                bail!("the figure tool is not available");
+        // A canvas is a card in a transcript, which a pane does not have.
+        if !self.canvas || io != IoModes::Structured {
+            injected.retain(|name| name != crate::mcp::catalogue::KUBIQ_CANVAS);
+        }
+        // Only the agent that Kubiq starts for a canvas has these tools.
+        injected.retain(|name| name != crate::mcp::catalogue::KUBIQ_CANVAS_PAGE);
+        if let Some(only) = options.only {
+            let on = match only {
+                crate::mcp::catalogue::KUBIQ_CANVAS_PAGE => self.canvas,
+                _ => self.figures,
+            };
+            if !on || self.mcp_base.is_none() {
+                bail!("the tools of this background agent are not available");
             }
-            injected = vec![crate::mcp::catalogue::KUBIQ_FIGURE.to_string()];
+            injected = vec![only.to_string()];
         }
         // Skills have no built-ins to split off. A run that picked none leaves the definition's
         // list to `resolve` (which also follows its `extends` chain); one that picked some hands
@@ -2198,7 +2217,7 @@ impl Agents {
         });
         spec.problems.extend(catalog_problems);
         spec.system_prompt = system_prompt;
-        if options.illustrator {
+        if options.only.is_some() {
             only_draws(&mut spec, &flags);
         }
         // Kubiq's own instructions go after the definition's, never in place of them: where they
@@ -2249,10 +2268,10 @@ impl Agents {
         // Kubiq names none. An explicit pick for this run outranks it: the definition's mode does
         // not, being a default like the isolation toggle it sits under.
         //
-        // An illustrator gets no such mode, confined or not. Its one tool then asks, and the thread
-        // that drives it allows that tool and refuses any other (`crate::figures::illustrator`).
+        // A background agent gets no such mode, confined or not. Its tools then ask, and the thread
+        // that drives it allows them and refuses any other (`crate::figures::illustrator::Turn`).
         if self.isolate
-            && !options.illustrator
+            && options.only.is_none()
             && flags.permission_mode.is_none()
             && let Some(mode) = harness.unattended_mode()
         {
@@ -5012,6 +5031,53 @@ mod tests {
         }
     }
 
+    /// The canvas server needs its setting and a transcript. Its page server goes to nobody but the
+    /// agent of a canvas, which has nothing else.
+    #[test]
+    fn the_canvas_servers_go_only_where_they_belong() {
+        use crate::mcp::catalogue::{KUBIQ_CANVAS, KUBIQ_CANVAS_PAGE};
+        let cwd = tempfile::TempDir::new().unwrap();
+        let root = tempfile::TempDir::new().unwrap();
+        let mut agents = with_a_harness(root.path());
+        agents.set_mcp("http://127.0.0.1:1".to_string(), Default::default());
+        let config = |agents: &Agents, io, only| {
+            let composed = agents.compose_run(
+                &AgentId::generate().to_string(),
+                "claude-code",
+                cwd.path(),
+                Vec::new(),
+                io,
+                ConverseOptions {
+                    mcps: vec![KUBIQ_CANVAS.to_string(), KUBIQ_CANVAS_PAGE.to_string()],
+                    only,
+                    ..Default::default()
+                },
+            )?;
+            let files = std::fs::read_dir(&composed.dir).unwrap().flatten();
+            let text = files
+                .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+                .collect::<String>();
+            Ok::<_, anyhow::Error>(text + &composed.provisioned.launch.args.join("\n"))
+        };
+        let page = format!("/{KUBIQ_CANVAS_PAGE}");
+        let has_main = |text: &str| text.replace(&page, "").contains("/kubiq-canvas");
+        for on in [false, true] {
+            agents.set_canvas(on);
+            let chat = config(&agents, IoModes::Structured, None).unwrap();
+            assert!(chat.contains("/kubiq-nav"), "the others stay");
+            assert_eq!(has_main(&chat), on);
+            assert!(!chat.contains(&page));
+            let own = config(&agents, IoModes::Structured, Some(KUBIQ_CANVAS_PAGE));
+            assert_eq!(own.is_ok(), on);
+            if let Ok(own) = own {
+                assert!(own.contains(&page), "{own}");
+                assert!(!has_main(&own) && !own.contains("/kubiq-nav"), "{own}");
+            }
+        }
+        let pane = config(&agents, IoModes::Passthrough, None).unwrap();
+        assert!(!has_main(&pane) && !pane.contains(&page), "{pane}");
+    }
+
     /// An illustrator keeps the picks and loses the rest: no tool, no server but the figures', and
     /// nothing of the definition it was picked from.
     #[test]
@@ -5036,7 +5102,7 @@ mod tests {
                 ConverseOptions {
                     model: model.map(str::to_string),
                     definition: Some("rich".to_string()),
-                    illustrator: true,
+                    only: Some(crate::mcp::catalogue::KUBIQ_FIGURE),
                     ..Default::default()
                 },
             )
@@ -5065,7 +5131,7 @@ mod tests {
         }
         // Isolation bypasses the prompts of a normal run, and of an illustrator it does not.
         agents.isolate = true;
-        let argv = |illustrator| {
+        let argv = |only| {
             agents
                 .compose_run(
                     &AgentId::generate().to_string(),
@@ -5074,7 +5140,7 @@ mod tests {
                     Vec::new(),
                     IoModes::Structured,
                     ConverseOptions {
-                        illustrator,
+                        only,
                         ..Default::default()
                     },
                 )
@@ -5084,8 +5150,9 @@ mod tests {
                 .args
                 .join("\n")
         };
-        assert!(argv(false).contains("bypassPermissions"));
-        assert!(!argv(true).contains("bypassPermissions"));
+        assert!(argv(None).contains("bypassPermissions"));
+        let only = Some(crate::mcp::catalogue::KUBIQ_FIGURE);
+        assert!(!argv(only).contains("bypassPermissions"));
         agents.isolate = false;
         // A harness that keeps its tools is refused, never run with them.
         assert!(compose(&agents, None, "codex").is_err());
