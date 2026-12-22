@@ -192,6 +192,8 @@ gpui::actions!(
         ToggleBookmark,
         OpenNavigator,
         SubmitSearch,
+        // Read the screen in front again — see `AppState::refresh_screen`.
+        RefreshScreen,
         AllowPermission,
         RejectPermission,
         ImageUndo,
@@ -1870,6 +1872,9 @@ pub fn install_key_bindings(cx: &mut App) {
         gpui::KeyBinding::new("cmd-alt-k", ToggleBookmark, Some("Workbench")),
         gpui::KeyBinding::new("cmd-k", OpenNavigator, Some("Workbench")),
         gpui::KeyBinding::new("cmd-enter", SubmitSearch, Some("Workbench")),
+        gpui::KeyBinding::new("secondary-r", RefreshScreen, Some("Workbench")),
+        // Ctrl+R in a terminal is the shell's history search, so the terminal keeps it.
+        gpui::KeyBinding::new("ctrl-r", gpui::NoAction, Some(gpui_terminal::KEY_CONTEXT)),
         // Focus mode for a chat panel. Not bound by the library or the terminal at this depth.
         gpui::KeyBinding::new("cmd-shift-enter", ToggleChatFocus, Some("Workbench")),
         gpui::KeyBinding::new("ctrl-shift-enter", ToggleChatFocus, Some("Workbench")),

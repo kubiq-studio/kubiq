@@ -422,6 +422,8 @@ pub enum MenuId {
     /// The database explorer's right-click menu. Which row is on `DbState::menu`. Its own id for
     /// `Kb`'s reason: another explorer can be on screen and only one menu is open.
     Db,
+    /// A table tab's row menu. Which row is on `DbState::row_menu`.
+    DbRow,
     /// The Storage explorer's right-click menu. Which row is on `StoreState::menu`.
     Store,
     /// A menu of the API section or of a request tab. Which one is on `ApiState::menu`.

@@ -542,6 +542,19 @@ impl CellInput {
         }
     }
 
+    /// Whether the keyboard is on one of this input's controls.
+    pub fn holds_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.input.read(cx).focus_handle(cx).is_focused(window)
+            || self
+                .select
+                .as_ref()
+                .is_some_and(|select| select.focus_handle(cx).is_focused(window))
+            || self
+                .date
+                .as_ref()
+                .is_some_and(|date| date.focus_handle(cx).is_focused(window))
+    }
+
     /// Open the dropdown or the calendar once the editor has been drawn (a boolean or date
     /// editor that has just been created). Neither state offers a public `open`, so this sends
     /// the Enter that opens a focused, closed one, on the next frame, when the control is in the

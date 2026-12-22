@@ -50,6 +50,9 @@ clipboard** puts the schema on the clipboard, and **DBML: Open in new file** ope
   the connection an agent gets when it names none; one per project, and it needs some access.
 - Edit a table: double-click a cell, or press **Enter** or **F2**; **Backspace** in an empty field makes
   the cell NULL. **Apply** sends all pending changes as one batch and undoes them all if one fails.
+- Use the keyboard in a table: **⌘R** / **Ctrl+R** reads the page again, **⌘Enter** / **Ctrl+Enter**
+  applies the pending changes, and **⌘D** / **Ctrl+D** duplicates the selected row. Right-click a row to
+  duplicate it, delete it, or undo pending changes on that row or on all rows.
 - Run SQL: **Run** (**⌘Enter** / **Ctrl+Enter**) runs the selection or the statement the cursor is in;
   **Run all** (**⌘⇧Enter** / **Ctrl+Shift+Enter**) runs every statement, one result tab each; **Stop**
   (**⌘.** / **Ctrl+.**) cancels. **Analyze** runs the statement for real to measure it, so it asks first.

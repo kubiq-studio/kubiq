@@ -147,7 +147,7 @@ pub fn toolbar(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
                 .item(StripItem::button(
                     "git-refresh",
                     IconName::RotateCw,
-                    "Refresh",
+                    format!("Refresh ({})", crate::ui::browser::shortcut("R")),
                     false,
                     cx.listener(|this, _, _, cx| this.refresh_git(cx)),
                 )),

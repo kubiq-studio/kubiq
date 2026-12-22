@@ -29,7 +29,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, px,
+    Styled as _, Subscription, Window, div, point, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{IconName, Sizable as _};
@@ -37,13 +37,16 @@ use kubiq_db::edit::{has_unique_key, render as render_edit};
 use kubiq_proto::db::DbKind;
 
 use crate::app::AppState;
+use crate::state::MenuId;
 use crate::state::db::pending::RowMark;
-use crate::state::db::table::{DbTableTab, EditMode, TableView};
+use crate::state::db::table::{DbTableTab, EditMode, RowAction, RowMenu, TableView};
 use crate::state::db::{DbState, db_tab_label};
 use crate::theme::{self, Family, Role};
+use crate::ui::browser::shortcut;
 use crate::ui::dock::TabInfo;
 use crate::ui::kit::{
-    choice_pill, field, ghost_button, icon_button_if, primary_button, section_label,
+    ContextItem, choice_pill, context_menu, field, ghost_button, icon_button_if, primary_button,
+    section_label,
 };
 use crate::ui::viewer::note;
 
@@ -64,7 +67,9 @@ use cell_input::CellInput;
 use grid::ResultGrid;
 use json::{JsonEditor, open_button};
 
-use super::keys::{DbEditCell, TABLE_CONTEXT};
+use super::keys::{
+    DbEditCell, DbRowMenuDismiss, DbTableApply, DbTableDuplicate, DbTableReload, TABLE_CONTEXT,
+};
 
 /// Width of the row form at `ui_scale = 1.0`.
 const FORM_WIDTH: f32 = 300.0;
@@ -225,11 +230,28 @@ pub fn render(
         TableView::Data
     };
     let edit_key = key.to_string();
+    let (reload_key, apply_key, copy_key) = (key.to_string(), key.to_string(), key.to_string());
     let root = div()
         .id(ElementId::Name(format!("db-table:{key}").into()))
         .key_context(TABLE_CONTEXT)
         .on_action(cx.listener(move |this, _: &DbEditCell, window, cx| {
             this.db_table_edit_cell(&edit_key, window, cx)
+        }))
+        .on_action(cx.listener(move |this, _: &DbTableReload, window, cx| {
+            this.db_table_reload_key(&reload_key, window, cx)
+        }))
+        .on_action(cx.listener(move |this, _: &DbTableApply, window, cx| {
+            this.db_table_apply_key(&apply_key, window, cx)
+        }))
+        .on_action(cx.listener(|this, _: &DbRowMenuDismiss, _, cx| {
+            if this.workbench.open_menu == Some(MenuId::DbRow) {
+                this.close_menu(cx);
+            } else {
+                cx.propagate();
+            }
+        }))
+        .on_action(cx.listener(move |this, _: &DbTableDuplicate, window, cx| {
+            this.db_table_duplicate_row(&copy_key, window, cx)
         }))
         .relative()
         .flex()
@@ -295,6 +317,7 @@ pub fn render(
         .when(view.can_edit && tab.show_sql, |this| {
             this.child(preview(&view, cx))
         })
+        .children(row_menu(app, db, key, cx))
         // The JSON dialog covers the whole tab.
         .when_some(widgets.json.as_ref(), |this, json| {
             this.child(
@@ -307,6 +330,51 @@ pub fn render(
             )
         })
         .into_any_element()
+}
+
+/// The right-click menu of this tab's grid, while it is up.
+fn row_menu(
+    app: &AppState,
+    db: &DbState,
+    key: &str,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    if app.workbench.open_menu != Some(MenuId::DbRow) {
+        return None;
+    }
+    let menu = db.row_menu.as_ref().filter(|menu| menu.key == key)?;
+    let epoch = menu.epoch;
+    let items = RowMenu::ENTRIES
+        .iter()
+        .map(|action| {
+            if *action == RowAction::Separator {
+                return ContextItem::separator();
+            }
+            let item = ContextItem::new(menu.label(*action));
+            let item = match action {
+                RowAction::Duplicate => item.detail(shortcut("D")),
+                _ => item,
+            };
+            match menu.enabled(*action) {
+                true => item,
+                false => item.disabled(),
+            }
+        })
+        .collect();
+    Some(
+        context_menu(
+            "db-row-menu",
+            point(px(menu.x), px(menu.y)),
+            items,
+            crate::ui::indexed(&cx.entity(), |this, index, window, cx| {
+                this.pick_db_row_action(index, window, cx)
+            }),
+            crate::ui::handler(&cx.entity(), move |this, _, cx| {
+                this.dismiss_db_row_menu(epoch, cx)
+            }),
+        )
+        .into_any_element(),
+    )
 }
 
 /// What the drawing functions read, gathered once.
@@ -456,7 +524,7 @@ fn filter_bar(view: &View, cx: &mut Context<AppState>) -> Div {
         .child(icon_button_if(
             eid("db-tbl-refresh", key),
             IconName::RotateCw,
-            "Refresh the page and its count",
+            format!("Refresh the page and its count ({})", shortcut("R")),
             !busy,
             click(cx, key, |this, key, _, cx| this.db_table_refresh(key, cx)),
         ))
@@ -551,6 +619,15 @@ fn edit_bar(view: &View, cx: &mut Context<AppState>) -> Div {
                 }),
             ))
             .child(icon_button_if(
+                eid("db-tbl-duplicate", key),
+                IconName::Copy,
+                format!("Duplicate the selected row ({})", shortcut("D")),
+                ready && has_row,
+                click(cx, key, |this, key, window, cx| {
+                    this.db_table_duplicate_row(key, window, cx)
+                }),
+            ))
+            .child(icon_button_if(
                 eid("db-tbl-delete", key),
                 IconName::Delete,
                 "Mark the selected row for deletion (again to take it back)",
@@ -576,6 +653,13 @@ fn edit_bar(view: &View, cx: &mut Context<AppState>) -> Div {
                 "Apply",
                 click(cx, key, |this, key, _, cx| this.db_table_apply(key, cx)),
             )
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(format!(
+                    "Apply the pending changes ({})",
+                    shortcut("\u{23ce}")
+                ))
+                .build(window, cx)
+            })
             .into_any_element()
         } else {
             div()

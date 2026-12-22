@@ -137,6 +137,8 @@ pub struct DbState {
     pub tree: DbTreeState,
     /// The explorer's right-click menu, while one is up.
     pub menu: Option<DbMenu>,
+    /// The right-click menu of a table tab's row, while one is up.
+    pub row_menu: Option<table::RowMenu>,
     /// The table tabs open, in the order they were opened.
     pub tables: Vec<DbTableTab>,
     /// The SQL tabs open, in the order they were opened.

@@ -73,6 +73,33 @@ impl Pending {
         self.marks.insert(row, RowMark::Inserted);
     }
 
+    /// Row `row` (the grid's new last row) is a new row holding `cells`. A NULL among them is kept,
+    /// so the INSERT writes it instead of taking the column's default.
+    pub fn add_copy(&mut self, row: usize, cells: impl IntoIterator<Item = (usize, Value)>) {
+        self.add_row(row);
+        for (col, value) in cells {
+            self.overlay.insert((row, col), value);
+        }
+    }
+
+    /// Drop what is pending on `row`. `true` = it was a new row: the caller removes it, and every
+    /// row after it has moved up by one here.
+    pub fn revert(&mut self, row: usize) -> bool {
+        self.marks.remove(&row);
+        self.overlay.retain(|(r, _), _| *r != row);
+        if row < self.loaded {
+            return false;
+        }
+        let up = |r: usize| if r > row { r - 1 } else { r };
+        self.marks = self.marks.drain().map(|(r, mark)| (up(r), mark)).collect();
+        self.overlay = self
+            .overlay
+            .drain()
+            .map(|((r, col), value)| ((up(r), col), value))
+            .collect();
+        true
+    }
+
     /// Mark a row deleted, or take the mark back.
     pub fn toggle_delete(&mut self, row: usize) {
         if self.mark(row) == RowMark::Deleted {
@@ -156,6 +183,12 @@ impl Pending {
         }
         out
     }
+}
+
+/// Whether a duplicated row copies this column. The database fills a computed column, an
+/// auto-increment one and a key with a default: a copy of those would be refused.
+pub fn copied(meta: &ColumnMeta) -> bool {
+    !(meta.computed || meta.auto_increment || (meta.is_pk && meta.default.is_some()))
 }
 
 #[cfg(test)]
@@ -245,6 +278,47 @@ mod tests {
         assert!(p.edits(&cols, &rows).is_empty());
         p.toggle_delete(2);
         assert_eq!(p.mark(2), RowMark::Inserted);
+    }
+
+    #[test]
+    fn a_copy_leaves_out_what_the_database_fills_and_keeps_its_nulls() {
+        let mut id = ColumnMeta::new(DbKind::Postgres, "id", "uuid");
+        id.is_pk = true;
+        assert!(copied(&id), "a key with no default is the user's to change");
+        id.default = Some("gen_random_uuid()".into());
+        assert!(!copied(&id));
+        let mut serial = ColumnMeta::new(DbKind::Postgres, "n", "int");
+        serial.auto_increment = true;
+        assert!(!copied(&serial));
+        let mut total = ColumnMeta::new(DbKind::Postgres, "total", "int");
+        total.computed = true;
+        assert!(!copied(&total));
+
+        let (cols, mut rows) = (cols(), rows());
+        let mut p = pending();
+        rows.push(vec![Value::Null, Value::Null]);
+        p.add_copy(2, [(1, Value::Null)]);
+        let edits = p.edits(&cols, &rows);
+        assert!(
+            matches!(edits.as_slice(), [RowEdit::Insert { values }] if values.len() == 1 && values[0].1 == Value::Null)
+        );
+    }
+
+    #[test]
+    fn a_revert_clears_a_loaded_row_and_takes_a_new_one_out() {
+        let rows = rows();
+        let mut p = pending();
+        p.set(0, 1, Value::Text("x".into()), &rows[0][1]);
+        p.toggle_delete(0);
+        assert!(!p.revert(0));
+        assert_eq!((p.mark(0), p.overlay(0, 1)), (RowMark::Clean, None));
+
+        p.add_copy(2, [(1, Value::Text("first".into()))]);
+        p.add_copy(3, [(1, Value::Text("second".into()))]);
+        assert!(p.revert(2));
+        assert_eq!(p.count(), 1);
+        assert_eq!(p.mark(2), RowMark::Inserted);
+        assert_eq!(p.overlay(2, 1), Some(&Value::Text("second".into())));
     }
 
     #[test]

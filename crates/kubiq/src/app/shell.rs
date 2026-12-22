@@ -1048,6 +1048,32 @@ impl AppState {
         cx.notify();
     }
 
+    /// ⌘R: read the screen in front again. The Git screen answers, and so does a table tab in
+    /// front that does not hold the keyboard. A tab that holds it has a deeper binding of its own.
+    pub fn refresh_screen(
+        &mut self,
+        _: &super::RefreshScreen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.top_layer().is_some() {
+            return;
+        }
+        if self.workbench.rail_mode == RailMode::GIT {
+            self.refresh_git(cx);
+            return;
+        }
+        let table = self
+            .workbench
+            .active_panel
+            .clone()
+            .filter(|kind| self.kind_on_screen(kind, cx));
+        match table {
+            Some(PanelKind::DbItem(key)) => self.db_table_reload_key(&key, window, cx),
+            _ => cx.propagate(),
+        }
+    }
+
     /// The topmost overlay the window is painting, if any.
     ///
     /// One arm per rung of [`Layer`], whose order *is* `ui::shell`'s paint order — so the answer

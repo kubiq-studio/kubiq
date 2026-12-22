@@ -2137,6 +2137,109 @@ fn activity_round(n: i32, at: f64) -> Box<kubiq_db::pg::activity::PgActivity> {
     })
 }
 
+/// A table tab with a duplicated row, an edit and its row menu up. `KUBIQ_SHOTS` names the folder.
+#[test]
+#[ignore]
+fn db_table_capture() {
+    use kubiq::state::db::pending::RowMark;
+    use kubiq::state::db::table::RowMenu;
+    use kubiq::ui::db::table::TableWidgets;
+    use kubiq_proto::db::{
+        ColumnMeta, ConnectionConfig, DbConnection, DbKeystore, DbKind, DbPage, PasswordState,
+        ResultSet, TableRef, Value,
+    };
+    use kubiq_proto::ids::DbConnId;
+    let mut fx = open_sized(1440., 700.);
+    let conn = DbConnId::generate();
+    let table = TableRef::new(Some("shop"), Some("public"), "person");
+    let key = kubiq::state::db::db_table_key(conn, &table);
+    let mut config = ConnectionConfig::new(DbKind::Postgres);
+    config.name = "main".to_string();
+    fx.send(Message::DbConnectionsListed {
+        project_id: fx.project,
+        connections: vec![DbConnection {
+            id: conn,
+            config,
+            password: PasswordState::default(),
+            agent: Default::default(),
+            ssh: None,
+            advanced: false,
+        }],
+        keystore: DbKeystore::Ready,
+    });
+    fx.mode(RailMode::DB);
+    let state = fx.state.clone();
+    state.update(&mut fx.cx, |s, cx| s.open_db_table(conn, table, cx));
+    fx.cx.run_until_parked();
+    let mut id = ColumnMeta::new(DbKind::Postgres, "id", "integer");
+    id.is_pk = true;
+    id.auto_increment = true;
+    let columns = vec![
+        id,
+        ColumnMeta::new(DbKind::Postgres, "name", "text"),
+        ColumnMeta::new(DbKind::Postgres, "city", "text"),
+    ];
+    let (session, query) = state.update(&mut fx.cx, |s, cx| {
+        let tab = s.db_mut(cx).and_then(|db| db.table_tab_mut(&key));
+        let tab = tab.expect("the table tab");
+        (tab.session, tab.query.expect("a page was asked"))
+    });
+    let person = |id, name: &str, city: &str| {
+        vec![
+            Value::Int(id),
+            Value::Text(name.into()),
+            Value::Text(city.into()),
+        ]
+    };
+    fx.send(Message::DbTablePageResult {
+        project_id: fx.project,
+        session,
+        query,
+        result: Ok(Box::new(DbPage {
+            columns: columns.clone(),
+            rows: ResultSet {
+                columns,
+                rows: vec![
+                    person(1, "Ada", "London"),
+                    person(2, "Grace", "New York"),
+                    person(3, "Edsger", "Rotterdam"),
+                ],
+                truncated: false,
+            },
+            exact_count: Some(3),
+        })),
+        elapsed_ms: 4,
+    });
+    let grid = state.update(&mut fx.cx, |s, cx| {
+        let tab = s.db_mut(cx).and_then(|db| db.table_tab_mut(&key));
+        TableWidgets::of(tab.expect("the table tab"))
+            .expect("its widgets")
+            .grid
+            .clone()
+    });
+    grid.update(&mut fx.cx, |grid, cx| {
+        grid.duplicate_row(1, cx);
+    });
+    state.update(&mut fx.cx, |s, cx| {
+        let db = s.db_mut(cx).expect("a project");
+        let tab = db.table_tab_mut(&key).expect("the table tab");
+        tab.pending_rows = 1;
+        tab.show_sql = true;
+        db.row_menu = Some(RowMenu {
+            epoch: 1,
+            key: key.clone(),
+            x: 700.,
+            y: 260.,
+            mark: RowMark::Inserted,
+            pending: 1,
+        });
+        s.workbench.open_menu = Some(kubiq::state::MenuId::DbRow);
+        cx.notify();
+    });
+    fx.cx.run_until_parked();
+    fx.shot("db-table-row-menu");
+}
+
 /// The Activity page of an advanced connection's admin tab, seeded with rounds, at a wide, a mid
 /// and a narrow window, for PostgreSQL and SQL Server. `KUBIQ_SHOTS` names the folder.
 #[test]
