@@ -48,20 +48,38 @@ impl AppState {
 }
 
 impl AppState {
-    /// Ask what each login the listed agents use has left, once per login.
+    /// The logins the Dashboard shows the plan of: every harness entry on offer, then any other one
+    /// a listed agent runs on, each once. Only a harness that is installed and reports a quota.
+    pub(crate) fn control_logins(&self, rows: &[ControlAgent]) -> Vec<(String, String)> {
+        let workbench = &self.workbench;
+        let offered = workbench
+            .offered_entries(&workbench.settings.accounts)
+            .into_iter()
+            .map(|(index, account)| (&workbench.agent_types[index], account))
+            .filter(|(info, _)| info.available)
+            .map(|(info, account)| (info.id.clone(), account.unwrap_or_default()));
+        let running = rows
+            .iter()
+            .map(|row| (row.harness.clone(), row.account.clone()));
+        let mut logins: Vec<(String, String)> = Vec::new();
+        for login in offered.chain(running) {
+            let reports = workbench
+                .agent_type(&login.0)
+                .is_some_and(|info| info.quota.reports());
+            if reports && !logins.contains(&login) {
+                logins.push(login);
+            }
+        }
+        logins
+    }
+
+    /// Ask what each of [`Self::control_logins`] has left, once per login.
     ///
     /// The store is one entry per `(harness, account)`, so four agents on one login are one
     /// question. A pair is skipped when it has a reading or an error, when its harness cannot be
     /// probed or when the question is already out.
     pub(crate) fn ask_control_quotas(&mut self, cx: &App) {
-        let mut pairs: Vec<(String, String)> = Vec::new();
-        for row in self.control_agents(cx) {
-            let pair = (row.harness, row.account);
-            if !pairs.contains(&pair) {
-                pairs.push(pair);
-            }
-        }
-        for (harness, account) in pairs {
+        for (harness, account) in self.control_logins(&self.control_agents(cx)) {
             self.ask_quota_once(&harness, &account);
         }
     }

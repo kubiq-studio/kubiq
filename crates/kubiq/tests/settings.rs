@@ -2365,6 +2365,63 @@ fn add_agent_is_unavailable_where_the_only_harness_cannot_converse(cx: &mut Test
     });
 }
 
+/// The Dashboard shows the plan of every entry on offer, so it asks for each with no agent running:
+/// not for a hidden one, nor for a harness that states no limit.
+#[gpui::test]
+fn the_dashboard_asks_the_plan_of_every_entry_on_offer_once(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let probed = |id: &str| {
+        let mut info = a_shared_home_harness(id, id);
+        info.quota = kubiq_proto::quota::QuotaSource::Probe;
+        info
+    };
+    fixture.host.send(
+        To::Everyone,
+        Message::AgentTypes {
+            agent_types: vec![
+                probed("codex"),
+                probed("copilot"),
+                a_shared_home_harness("opencode", "OpenCode"),
+            ],
+        },
+    );
+    fixture.host.send(
+        To::Everyone,
+        Message::Accounts {
+            accounts: vec![kubiq_proto::messages::AccountInfo {
+                id: "work".to_string(),
+                logged_in: vec!["codex".to_string()],
+                harnesses: vec!["codex".to_string()],
+            }],
+        },
+    );
+    cx.run_until_parked();
+    fixture.state.update(cx, |state, cx| {
+        state.toggle_harness_hidden("copilot".to_string(), String::new(), cx)
+    });
+    let _ = fixture.said();
+
+    fixture.state.update(cx, |state, cx| {
+        state.set_rail_mode(kubiq::state::RailMode::CONTROL, cx)
+    });
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    cx.run_until_parked();
+    let asked: Vec<(String, String)> = fixture
+        .said()
+        .into_iter()
+        .filter_map(|it| match it {
+            Message::QueryQuota {
+                account, harness, ..
+            } => Some((harness, account)),
+            _ => None,
+        })
+        .collect();
+    let pair = |harness: &str, account: &str| (harness.to_string(), account.to_string());
+    assert_eq!(asked, vec![pair("codex", ""), pair("codex", "work")]);
+}
+
 /// The page asks the host to read each harness, and keeps why one could not be read until a later
 /// read works.
 #[gpui::test]

@@ -3370,6 +3370,10 @@ fn seed_harnesses(fx: &mut Fx) {
 }
 
 fn harness_scenes(fx: &mut Fx, tag: &str) {
+    fx.mode(RailMode::CONTROL);
+    fx.shot(&format!("{tag}-dashboard-limits"));
+    fx.mode(RailMode::EXPLORER);
+
     use kubiq::state::settings::{HarnessTab, SettingsSection};
 
     update(fx, |s, _, cx| {
