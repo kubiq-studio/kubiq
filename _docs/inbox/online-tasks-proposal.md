@@ -3,7 +3,7 @@ id: inbox-online-tasks
 title: Proposal — online tasks, with the remote tracker as the main task handler
 kind: proposal
 status: proposal
-summary: The Tasks mode draws boards of two kinds — a Kubiq board and a remote board that reads and writes the tracker directly, with no copy to sync. An activity joins one work item, one branch, one workspace, one pull request and its agents, and it is derived from evidence rather than stored. Two provider traits, a tracker and a forge, hold Azure DevOps and GitHub and leave room for Jira with Bitbucket. Reviews are drafted locally by a person or an agent and published by a person.
+summary: The Tasks mode draws boards of two kinds — a Kubiq board and a remote board that reads and writes the tracker directly, with no copy to sync. An activity joins one work item, one branch, one workspace, one pull request and its agents, and it is derived from evidence rather than stored. Two provider traits, a tracker and a forge, are built for GitHub and Azure DevOps together and leave room for Jira with Bitbucket. Reviews are drafted locally by a person or an agent and published by a person.
 read_when: you are designing remote work items or issues in the Tasks mode, pull requests, reviews, or how a workspace relates to a remote item
 updated: 2026-12-22
 depends_on: [inbox-task-sources, feat-workbench, feat-connectors, tech-transport, tech-version-control, tech-decisions, inbox-editions]
@@ -242,40 +242,58 @@ by Kubiq refreshes its own item at once.
 notification for a review request needs one slow poll per connection, which is off until the user
 turns it on.
 
-### O12 — The layer and GitHub are base work
+### O12 — GitHub and Azure DevOps come first, together
 
-GitHub is the first provider of path C: the base has the sign-in, its API is open to every user, and
-one connection answers both traits. Azure DevOps then implements the same two traits through the
-registries, and tests the design with real states, a hierarchy and conditional writes.
+Neither provider is the pilot for the other. A slice that adds a remote call is done when both
+providers pass it. GitHub is in the base: its API is open to every user, and one connection answers
+both traits. Azure DevOps implements the same two traits through the registries.
 
-*Recommended.* Two unlike providers from the start keep the traits honest. **Cost:**
-[`editions-proposal`](./editions-proposal.md) §7 lists GitHub as an example of a paid task source, so
-the owner decides this row before slice 2.
+*The order is settled. The base is recommended.* Two unlike providers from the first slice keep the
+traits honest: Azure DevOps has real states, a hierarchy and conditional writes, and GitHub has none
+of the three. **Cost:** each slice is larger. [`editions-proposal`](./editions-proposal.md) §7 lists
+GitHub as an example of a paid task source, so the owner confirms this row before slice 2.
 
-## 5. Staging
+## 5. The two first providers
+
+| Need | GitHub | Azure DevOps | What the layer takes from it |
+|---|---|---|---|
+| Address | The cloud, or an Enterprise URL. The repository comes from the git remote | An organization URL and a project. A repository is inside the project | The connection holds the address. The binding holds the container |
+| Sign-in | Pasted token, or a device code | Pasted token, or Entra through another connection | `Identity` hides the difference from both traits |
+| Item | Issue. Its type is a label | Work item, with a type from the project's process | The type is text, and `kind_hint` maps it |
+| States | Open and closed | A list for each type, with a category | `lanes()`, plus the category of `O2` |
+| Filter | Search syntax | WIQL | Shared fields, plus one text field in the provider's own language |
+| Safe write | No precondition: read again, then write | The server refuses an old revision | `Revision`, and a flag that says how strong it is |
+| Item to pull request | A closing reference | An artifact link | Row 2 of `O4` |
+| Checks | Check runs and commit statuses | Branch policies and builds | One `Check`: name, state, required, URL |
+| Verdict | Approve, or request changes | A vote with five values | Approve, approve with notes, wait, reject. A flag for each |
+| Thread | Resolved or not. A change to that needs GraphQL | A status on each thread | Open or resolved. `thread_resolve` is a flag |
+| Merge | Merge, squash or rebase. Auto-merge | The same, and a rebase with a merge commit. Auto-complete | The list of strategies in `ForgeCaps` |
+
+**One contract test runs against both.** Each provider has recorded answers for the same scenario: list,
+open, change a state, meet a conflict, read a pull request, publish a review. A need that only one
+provider can express becomes a capability flag, and never a branch on the provider's name.
+
+## 6. Staging
 
 | # | Slice | Path | Useful alone |
 |---|---|---|---|
-| 0 | Connections: an organization for each Azure DevOps flow (`G633`), Trello in the picker (`G441`), and the clone token sent only to its own host | A | Yes |
+| 0 | Connections: an organization for each Azure DevOps connection (`G633`), Trello in the picker (`G441`), and the clone token sent only to its own host | A | Yes |
 | 1 | A card model between the board view and `TaskRecord`. A source on each board | C | No |
-| 2 | The GitHub tracker, and a read-only remote board with filters, a list and the detail | B, C | Yes. The same client gives path B its GitHub sync |
-| 3 | Writes on a remote board: state, assignee, comment and new item | C | Yes |
+| 2 | The tracker half of both providers, and a read-only remote board with filters, a list and the detail | B, C | Yes. The same client gives path B its GitHub sync |
+| 3 | Writes on a remote board, for both: state, assignee, comment and new item | C | Yes |
 | 4 | Activities: the evidence join, `WorkspaceBinding::Remote`, **Start** and **Finish** | C | Yes. This is the slice that makes the paradigm visible |
-| 5 | The forge trait with GitHub: the pull request lists, detail and checks, then **Open pull request** and merge | C | Yes |
-| 6 | Azure DevOps on both traits | C | Yes |
-| 7 | The review draft, publish, and **Address the threads** | C | Yes |
-| 8 | The MCP server and missions from an item (`O7`, `O10`) | C | Yes |
+| 5 | The forge trait, with both providers: the pull request lists, detail and checks, then **Open pull request** and merge | C | Yes |
+| 6 | The review draft, publish, and **Address the threads** | C | Yes |
+| 7 | The MCP server and missions from an item (`O7`, `O10`) | C | Yes |
 
 Path B's own remainder runs beside these: the per-card **Sync now** and **Unlink**, comments and
 checklists, default lane maps, and an HTML body turned into markdown. Slice 2 needs the last one too.
 
-## 6. For the owner to decide
+## 7. For the owner to decide
 
 1. **O1** — remote boards are live views with no Kubiq task behind them.
 2. **O12** — GitHub and the forge trait are in the base.
-3. **Order** — GitHub first as in §5, or Azure DevOps first because that is the daily tracker. Azure
-   DevOps first moves slice 6 before slice 2 and leaves the base with no user of the layer.
-4. **O6** — whether Start sets the item's state and assignee with no question.
+3. **O6** — whether Start sets the item's state and assignee with no question.
 
 ## Related docs
 
@@ -288,5 +306,5 @@ checklists, default lane maps, and an HTML body turned into markdown. Slice 2 ne
 
 ## Next steps
 
-- Settle §6, then cut slice 0 and slice 1 as cards
+- Settle §7, then cut slice 0 and slice 1 as cards
 - Check the evidence rows of `O4` against a real Azure DevOps project and a real GitHub repository
