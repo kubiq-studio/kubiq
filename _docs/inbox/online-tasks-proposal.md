@@ -3,7 +3,7 @@ id: inbox-online-tasks
 title: Proposal — online tasks, with the remote tracker as the main task handler
 kind: proposal
 status: proposal
-summary: The Tasks mode draws boards of two kinds — a Kubiq board and a remote board that reads and writes the tracker directly, with no copy to sync. An activity joins one work item, one branch, one workspace, one pull request and its agents, and it is derived from evidence rather than stored. Two provider traits, a tracker and a forge, are built for GitHub and Azure DevOps together and leave room for Jira with Bitbucket. Reviews are drafted locally by a person or an agent and published by a person.
+summary: One model for local and remote work, from two questions — who owns the item, and who owns its steps. It gives four ways to work, chosen for each item — Local, Copy, Live, and Live with disposable local steps — and missions run unchanged in the three that have a Kubiq task. An activity joins one item, one branch, one workspace, one pull request and its agents. A tracker trait and a forge trait are built for GitHub and Azure DevOps together, reviews are drafted locally and published by a person, and the connect page is restructured.
 read_when: you are designing remote work items or issues in the Tasks mode, pull requests, reviews, or how a workspace relates to a remote item
 updated: 2026-12-22
 depends_on: [inbox-task-sources, feat-workbench, feat-connectors, tech-transport, tech-version-control, tech-decisions, inbox-editions]
@@ -15,17 +15,43 @@ A team that runs its work in Azure DevOps or GitHub has its task list there. For
 the place where the work on those items happens. This proposal makes the remote tracker the source of
 truth, and makes the pull request a part of the same picture.
 
-Decisions are `O1` to `O13`. Each one has a recommendation and a cost.
+Decisions are `O1` to `O14`. Each one has a recommendation and a cost.
 
-## 1. Three paths
+## 1. One model: who owns the item, and who owns its steps
 
-| Path | What it is | Who it is for |
+There are not four systems. There are two questions about each piece of work, and each one has two
+answers. The **item** is the thing the team talks about: a story, a bug, an issue. The **steps** are how
+Kubiq and its agents split it: the subtasks of a mission.
+
+| Way to work | The item lives in | The steps live in | Kubiq task | For |
+|---|---|---|---|---|
+| **Local** | Kubiq | Kubiq | Yes, with no link | Work with no tracker |
+| **Copy** | Kubiq, with a link to the original | Kubiq | Yes, the user's own to edit | Taking an item away to work on it, and updating the tracker sometimes |
+| **Live** | The tracker | None | None | An item one person or one agent does in one go |
+| **Live with steps** | The tracker | Kubiq, and disposable | A thin one that stands for the item | An item big enough for a plan and several agents |
+
+**The way to work belongs to the item, and not to the project.** One project can have all four at once.
+A project setting picks only the board that opens first. Nobody has to choose a mode before they start:
+every item from a tracker is **Live**, and one action moves it:
+
+| Action | From | To |
 |---|---|---|
-| **A. Connections** | A sign-in that works for each provider, with the right address and scopes | Both paths below |
-| **B. Task sync** | The layer of [`task-sources-proposal`](./task-sources-proposal.md): a Kubiq task with a linked remote item | A person who wants the Kubiq board, missions and plans, and mirrors some items |
-| **C. Online** | This document: the remote item itself, on a board, with no Kubiq task | A person whose team lives in the tracker |
+| **Break down** | Live | Live with steps |
+| **Discard steps** | Live with steps | Live |
+| **Copy to Kubiq** | Live, or Live with steps. The steps come along | Copy |
+| **Push**, then **Unlink copy** | Copy | Live. The user picks whether the Kubiq task stays as Local |
+| **Publish** | Local | Live, or Live with steps when it has subtasks |
 
-Path C does not replace path B. The two share the connection, the provider clients and the settings.
+**Missions work in three of the four, with no change to their logic.** A mission is a Kubiq task with
+subtasks, and only **Live** has no Kubiq task. **Break down** makes one at the moment it is needed (`O7`).
+
+Three pieces of work follow, and the rest of this document names them:
+
+| Path | What it is |
+|---|---|
+| **A. Connections** | A sign-in that works for each provider, with the right address and scopes |
+| **B. Copy** | The layer of [`task-sources-proposal`](./task-sources-proposal.md): a Kubiq task with a linked remote item |
+| **C. Live** | The remote item itself on a board, with or without local steps |
 
 ## 2. What exists
 
@@ -68,7 +94,7 @@ workflow, over Azure DevOps and GitHub.
        └───────────────────── one activity ─────────────────┘
 ```
 
-### O1 — A remote board has no copy, so it has no sync
+### O1 — A live item has no copy, so it has no sync
 
 A remote board shows `RemoteItem`s. The host keeps a **read cache** of the last answer for each board,
 and no `TaskRecord` exists. A write goes to the provider first, with the item's revision where the
@@ -79,8 +105,8 @@ refuses.
 **Cost:** offline, the board is read-only and says how old it is. A provider with no conditional write
 can overwrite a change made in the same second.
 
-*The alternative* is path B with automatic import. It gives every remote item a task, and every item
-the conflict rules of a copy. A tracker with ten thousand items makes that a bad default.
+**Copy is the other choice, and the user makes it item by item.** An automatic import of a whole tracker
+is not a way to work: it gives every item a second version and the conflict rules of a copy (`O14`).
 
 ### O2 — The columns are the tracker's own states
 
@@ -173,15 +199,46 @@ of the project. There is no Hold: the user opens another workspace. **Cost:** th
 starts at the first push, not at Start as in `fm`, because GitHub refuses a pull request with no
 commits.
 
-### O7 — An item becomes a Kubiq task only for local decomposition
+### O7 — Break down gives a live item local steps
 
-A workspace, an agent and a pull request need no `TaskRecord`. A **mission** does: its plan, its
-subtasks and its runner live on the default board. **Start a mission** on a remote item creates one
-Kubiq mission linked to the item through path B's link table. Its subtasks stay local.
+**Break down** on a live item makes one Kubiq mission that **stands for** the item, and opens it for
+planning. It is a thin task: a link, and what the mission runner needs.
 
-*Recommended.* This is the one bridge between paths B and C. The tracker keeps the item, and Kubiq
-keeps how agents split it. **Cost:** a mission's progress is not visible in the tracker, except for
-the comment that Kubiq offers to post.
+| Part | Owner | In Kubiq |
+|---|---|---|
+| Title, description, assignee, labels | The tracker | Shown, and locked. The task form already locks a pull-only task |
+| State of the item | The tracker | Shown with the tracker's word. Kubiq offers a change, and does not map its lanes |
+| Phase of the mission: planning, running, review | Kubiq | The mission's own status. The tracker never sees it |
+| Plan, steps, prerequisites, runs, agents | Kubiq | Unchanged mission logic |
+
+The steps are **disposable**. They never appear on the live board as items. The item's card shows them as
+progress: *3 of 7 steps*. When the mission ends, Kubiq offers three things: change the item's state, post
+a summary as a comment, and discard the steps. **Discard** archives the mission. **Publish as child items**
+sends chosen steps to the tracker when the team needs to see them, and each one then is a live item.
+
+*Recommended.* The mission runner sees a normal Kubiq mission, so its code does not learn about trackers.
+**Cost:** the item can change while a mission runs. Kubiq marks the mission *The item changed* and shows
+the difference. It does not rewrite the plan. Another person's machine does not see the steps.
+
+### O14 — A copy moves only when the user says so
+
+**Copy to Kubiq** makes a normal Kubiq task from the item, with its link. From then on Kubiq owns it: every
+field can change, it can become a mission, and it works offline. Two actions talk to the tracker:
+
+- **Push** shows what changed in Kubiq and writes the fields the user keeps ticked. The steps stay local.
+- **Pull** shows what changed in the tracker and takes the fields the user keeps ticked.
+
+A field that changed on both sides shows both values, and the user picks one. The card carries a mark when
+either side is ahead.
+
+*Recommended.* One rule replaces three settings. The task-source layer decides with a direction, an
+authority and a lane map, and it runs on a timer. Those stay as **Keep in step automatically**, an option of
+the binding that is off for a new one. **Cost:** a copy gets old when nobody pulls. That is the meaning of
+a copy, and the mark says it.
+
+*Why keep it beside Live with steps:* the two differ in one point, which is who owns the item's own fields.
+Live with steps is the default for a team. Copy is for work offline, for a rewrite of the item before
+anyone sees it, and for a tracker where the user can read but not write.
 
 ## 4. The interface
 
@@ -197,11 +254,15 @@ board opens first. A project that works only online hides the default board.
 | Views | Board | Board, and a list for long results |
 | Filter | Local | The provider's, saved per tab: *Mine*, *This iteration*, a query |
 | Card | Task marks | Type, key, state, assignee, then the activity line: branch, pull request, checks |
-| Detail | The task form | The item's fields, its comments, and its activity with the verbs of `O6` |
+| Detail | The task form | The item's fields, its comments, its activity with the verbs of `O6`, and its steps |
+| Holds | Local tasks, copies, and the missions of live items | Live items |
 
 **Pull requests** is another tab of the same mode, with the lists *Needs my review*, *Mine* and *All
 open*. A row opens a pull request tab: the description, the checks, the reviewers, the threads and the
 changed files.
+
+A mission that stands for a live item is on the Kubiq board with the item's key, and its progress is on the
+item's card on the remote board. A click on either opens the same mission.
 
 *Recommended.* **Cost:** the board view reads `TaskRecord` directly, so it needs a small card model
 that both sources fill. That refactor is the first slice, and it changes no behaviour.
@@ -362,19 +423,22 @@ provider can express becomes a capability flag, and never a branch on the provid
 | 2 | The tracker half of both providers, and a read-only remote board with filters, a list and the detail | B, C | Yes. The same client gives path B its GitHub sync |
 | 3 | Writes on a remote board, for both: state, assignee, comment and new item | C | Yes |
 | 4 | Activities: the evidence join, `WorkspaceBinding::Remote`, **Start** and **Finish** | C | Yes. This is the slice that makes the paradigm visible |
-| 5 | The forge trait, with both providers: the pull request lists, detail and checks, then **Open pull request** and merge | C | Yes |
-| 6 | The review draft, publish, and **Address the threads** | C | Yes |
-| 7 | The MCP server and missions from an item (`O7`, `O10`) | C | Yes |
+| 5 | **Break down** and the end of a mission (`O7`), then **Copy to Kubiq**, **Push** and **Pull** (`O14`) | B, C | Yes. The four ways to work are complete |
+| 6 | The forge trait, with both providers: the pull request lists, detail and checks, then **Open pull request** and merge | C | Yes |
+| 7 | The review draft, publish, and **Address the threads** | C | Yes |
+| 8 | The MCP server (`O10`), and **Publish** for a local task or a step | C | Yes |
 
-Path B's own remainder runs beside these: the per-card **Sync now** and **Unlink**, comments and
-checklists, default lane maps, and an HTML body turned into markdown. Slice 2 needs the last one too.
+Path B's own remainder runs beside these: **Unlink** on a card, comments and checklists, default lane maps
+for the automatic option, and an HTML body turned into markdown. Slice 2 needs the last one too.
 
 ## 7. For the owner to decide
 
-1. **O1** — remote boards are live views with no Kubiq task behind them.
-2. **O12** — GitHub and the forge trait are in the base.
-3. **O6** — whether Start sets the item's state and assignee with no question.
-4. **O13** — whether the connect page is the two steps above. The check at the end can come later.
+1. **§1** — the four ways to work, chosen for each item, with **Live** as the start for a tracker item.
+2. **O7** — the steps of a live item are disposable, and only a chosen one is published.
+3. **O14** — a copy moves only by **Push** and **Pull**, and the automatic sync is an option.
+4. **O12** — GitHub and the forge trait are in the base.
+5. **O6** — whether Start sets the item's state and assignee with no question.
+6. **O13** — whether the connect page is the two steps above. The check at the end can come later.
 
 ## Related docs
 
