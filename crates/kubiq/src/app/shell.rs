@@ -2117,6 +2117,7 @@ impl Render for AppState {
         self.sync_catalog_fields(window, cx);
         self.sync_policy_fields(window, cx);
         self.skip_opens();
+        self.raise_waiting_figure(cx);
         self.refresh_image_zoom(cx);
         // Made anonymous straight away so the frame stops borrowing the window: the queue below
         // is drained on the same `&mut self` the tree was built from.

@@ -896,6 +896,35 @@ fn the_oldest_picture_goes_with_its_pixels(cx: &mut TestAppContext) {
     });
 }
 
+/// A click before the picture is read opens the dialog when it is, and not after a close.
+#[gpui::test]
+fn the_dialog_opens_when_its_picture_is_read(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    cx.executor().allow_parking();
+    let home = Home::Agent(fixture.agent);
+    let svg = |size: u32| {
+        let source = format!(r#"<svg viewBox="0 0 {size} 40"><rect width="9" height="9"/></svg>"#);
+        figure("svg", FigureState::Ready, vec![Drawn::source_only(Format::Svg, source)])
+    };
+    for (size, close) in [(80, false), (90, true)] {
+        let record = svg(size);
+        fixture.state.update(cx, |state, cx| {
+            state.close_image_zoom(cx);
+            state.open_figure(home, record, 0, None, cx);
+            assert!(state.figure_dialog().is_none(), "nothing has read it yet");
+            if close {
+                state.close_image_zoom(cx);
+            }
+        });
+        for _ in 0..5 {
+            fixture.act(cx, |_, _, cx| cx.notify());
+        }
+        fixture.state.read_with(cx, |state, _| {
+            assert_eq!(state.figure_dialog().is_some(), !close);
+        });
+    }
+}
+
 /// A fork of an agent has figures with the same ids. Its redraw is not the dialog's.
 #[gpui::test]
 fn a_fork_does_not_change_the_open_dialog(cx: &mut TestAppContext) {

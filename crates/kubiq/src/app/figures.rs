@@ -201,7 +201,12 @@ impl AppState {
             }
             Picture::Drawing(drawing) => ImageZoom::new(key, title, ZoomPicture::Drawing(drawing)),
             Picture::Blocks(blocks) => ImageZoom::new(key, title, ZoomPicture::Blocks(blocks)),
-            Picture::Pending | Picture::Refused(_) | Picture::Unsupported(_) => return,
+            Picture::Pending => {
+                self.figures.raising = Some(node);
+                cx.notify();
+                return;
+            }
+            Picture::Refused(_) | Picture::Unsupported(_) => return,
         };
         crate::state::archify::ui(cx)
             .view(&target.camera_key())
@@ -212,6 +217,24 @@ impl AppState {
             )),
             cx,
         );
+    }
+
+    /// Show the figure that was asked for while its picture was still being read. Run from `render`,
+    /// before the tree.
+    pub(super) fn raise_waiting_figure(&mut self, cx: &mut Context<Self>) {
+        let Some(node) = self.figures.raising.take() else {
+            return;
+        };
+        let Some(dialog) = &self.figures.dialog else {
+            return;
+        };
+        let at = dialog.revision;
+        let waits = dialog.record.revisions.get(at).is_some()
+            && matches!(self.figure_picture(&dialog.record, at), Picture::Pending);
+        match waits {
+            true => self.figures.raising = Some(node),
+            false => self.raise_figure(node, cx),
+        }
     }
 
     /// The nearest revision this window can draw, `by` steps from the one in the dialog. `None`

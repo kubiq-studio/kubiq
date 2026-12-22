@@ -308,6 +308,8 @@ pub struct Figures {
     /// The figures of terminal panes, each with the project its tab is in.
     pub shown: HashMap<FigureId, (ProjectId, Shared)>,
     pub dialog: Option<Dialog>,
+    /// The dialog's figure waits for its picture, with the node to select. It opens when it is read.
+    pub raising: Option<Option<String>>,
     pub menu: Option<Menu>,
     /// Counts the runs of the playback.
     pub runs: u64,

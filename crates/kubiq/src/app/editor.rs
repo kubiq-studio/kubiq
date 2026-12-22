@@ -399,6 +399,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.drop_sharp_zoom(cx);
+        self.figures.raising = None;
         self.workbench.image_zoom = Some(target);
         cx.notify();
     }
@@ -408,6 +409,7 @@ impl AppState {
     /// reader left it, on the same terms a diagram panel does.
     pub fn close_image_zoom(&mut self, cx: &mut Context<Self>) {
         self.drop_sharp_zoom(cx);
+        self.figures.raising = None;
         self.workbench.image_zoom = None;
         cx.notify();
     }
