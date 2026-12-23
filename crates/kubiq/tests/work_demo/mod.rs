@@ -348,6 +348,7 @@ fn file(path: &str, start: u32, lines: &[&str]) -> ChangedFile {
 }
 
 /// The number, title, author, source, repository, checks, open threads, minutes.
+#[allow(clippy::too_many_arguments)]
 fn pull(
     number: u64,
     title: &str,

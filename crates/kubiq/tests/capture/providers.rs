@@ -240,7 +240,6 @@ fn description() -> Description {
         id: name.into(),
         name: name.into(),
         me,
-        ..Person::default()
     };
     Description {
         teams: vec![facet("Web"), facet("Mobile"), facet("Platform")],
