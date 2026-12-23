@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: Named authenticated identities at GitHub, GitLab, Gitea, Azure DevOps, Atlassian, Google Workspace, Microsoft Entra ID and Trello — cloud or self-hosted, several per provider — created by completing a flow, with the token in the OS keychain and an untrusted certificate resolved by pinning one confirmed fingerprint to the instance.
 read_when: you are changing how Kubiq authenticates against an external service, where those tokens live, or how a browser-based login reaches the application
-updated: 2026-12-22
+updated: 2026-12-23
 verified: 2026-12-22
-code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/refresh.rs, crates/kubiq/src/state/connect.rs, crates/kubiq/src/app/connect.rs, crates/kubiq/src/ui/connect.rs, crates/kubiq/tests/providers.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-host/src/repos/lend.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
+code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/refresh.rs, crates/kubiq/src/state/connect.rs, crates/kubiq/src/app/connect.rs, crates/kubiq/src/ui/connect.rs, crates/kubiq/tests/providers.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-host/src/connectors/az.rs, crates/kubiq-host/src/connectors/own.rs, crates/kubiq/src/ext/connector.rs, crates/kubiq-host/src/repos/lend.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
 depends_on: [tech-transport, tech-agent-manager, feat-workbench]
 review_cycle: quarterly
 ---
@@ -74,6 +74,21 @@ because a pasted Entra token lasts one hour and serves one resource.
 `az account get-access-token`, and the CLI keeps the credential. A signed-out CLI reads as not
 signed in. A resource that needs consent returns the consent URL to the caller, and the interface
 opens it. The authority host is fixed to `login.microsoftonline.com`.
+
+**A `Cli` connection can own its sign-in** (`Connection::own_cli`, `D308`). The CLI then keeps the
+credential in a folder of that connection, `<config root>/connectors/azure-cli/<connection id>`, and
+each run gets the folder in `AZURE_CONFIG_DIR`. Two such connections hold two identities at once,
+and the user's own `az` sign-in is not touched. An edition makes these connections and opens their
+sign-in in a terminal. The base makes none, but it lists, renames, checks and deletes them, and
+every consumer of an Entra connection redeems them with no change of its own. Deleting the
+connection deletes the folder. **Reconnect** refuses such a connection, because that flow would sign
+it in as the user's own `az`. `Cli` with no folder of its own stays the user's own sign-in.
+
+**`az` runs there as in the user's terminal.** The host asks the user's login, interactive shell for
+its environment. It looks for `az` on that `PATH`, then where any program is looked for, and runs it
+with those variables. A proxy, a certificate bundle and the `AZURE_*` options of a shell file
+therefore apply in a window that a desktop launcher started. `AZURE_CONFIG_DIR` is the exception: it
+is always the connection's own folder.
 
 **An Azure DevOps connection can sign in through an Entra connection** (`AuthKind::Entra`, `D290`).
 The flow is offered for Azure DevOps Services only. A server on premises keeps the token flow. The
@@ -307,11 +322,28 @@ same check. The consumers are the object-store service (`crates/kubiq-host/src/d
 family of the transport contract) and the Databricks and
 Cosmos DB drivers in [`workbench-db.md`](./workbench-db.md).
 
+`connectors/az.rs` finds the Azure CLI for a connection that owns its sign-in. `discover` starts
+`$SHELL -l -i`, reads its environment (`shells::ask_user_env`, ten seconds at most) and keeps it for
+the process. It asks again only while `az` is not found, so a CLI installed later needs no restart.
+It blocks, so a caller is a worker thread. `az_token` and an edition's terminals use the `Az` it
+returns. Off unix there is no such shell, and Kubiq's own environment is used.
+`connectors/own.rs` is what an edition's handler gets in `ext::Ctx::connections`. `OwnSignIns` adds a
+connection that owns its sign-in, notes who signed in, gives its folder (mode 0700) and a token, and
+drops the cached tokens after a new sign-in. It reaches no other connection.
+
 `connectors/app.rs` decides which application a flow authenticates as, over four sources in order of
 how specific they are: the connection's own client id, the registration the connection or the flow
 names, a registration matching the provider and origin, and the id compiled into the build.
 `ClientIdSource` says which answered and carries the registration where one did, so the client
 secret and the client id are never resolved by two different rules.
+
+`crates/kubiq/src/ext/connector.rs` is the section's container (`D308`), empty in the base. An
+edition's `ConnectorSpec` adds a flow to one provider's **Sign in with** on the connect page, which
+asks for the address and the name. The button then calls the edition's `start` and sends no
+`BeginConnect`. The page stays up with what was typed until the edition calls
+`AppState::close_connect`, so a refusal costs no typing. The edition draws the rows of the
+connections it `owns`, a notice over the list and over the page, and a page in place of the section
+while it has one to show.
 
 `crates/kubiq/src/ui/settings.rs` draws the section with three tabs: *Connections*, *Certificates*
 and *App registrations*. `connection_row` draws one connection. `ui/connect.rs` draws the connect
@@ -379,6 +411,10 @@ token to `git2` once, and checks the URL again in the callback.
 - **A refresh is refused, or the provider does not answer.** The call uses the old token. A token
   that expired fails at the provider, and the row reads `Expired`. A refusal with `invalid_grant`
   also drops the refresh token, so the row reads `Expired` at once.
+- **The Azure CLI is missing, for a connection that owns its sign-in.** The redeem fails with a line
+  that says where `az` was looked for. It never falls back to the user's own sign-in.
+- **The login shell does not answer in ten seconds.** Kubiq's own environment is used, and the next
+  request asks the shell again.
 - **The Entra connection of an Azure DevOps connection is deleted or signed out.** The Azure DevOps
   connection has no token. A deleted one reads `Missing` with a line that says so. A signed-out one
   reads the Entra connection's own status. Creating one through a signed-out Entra connection fails

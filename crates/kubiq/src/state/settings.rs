@@ -772,6 +772,8 @@ pub struct ConnectState {
     pub token_for: Option<String>,
     /// What is wrong, by row.
     pub faults: crate::state::connect::ConnectFaults,
+    /// An edition's flow (`ext::connector`), picked in place of an [`AuthKind`].
+    pub ext: Option<crate::ext::SlotId>,
     pub step: ConnectStep,
 }
 
@@ -795,6 +797,7 @@ impl ConnectState {
             forget_address: false,
             token_for: None,
             faults: Default::default(),
+            ext: None,
             step: ConnectStep::Choosing {
                 provider: None,
                 auth: None,

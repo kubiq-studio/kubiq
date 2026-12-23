@@ -11,8 +11,12 @@
 
 use std::path::PathBuf;
 
-use kubiq_proto::bus::{ClientId, Mailbox};
+use kubiq_proto::bus::{ClientId, Mailbox, Voice};
 use kubiq_proto::ext::ExtMessage;
+use kubiq_proto::ids::PaneId;
+use kubiq_proto::messages::Message;
+
+use crate::pty::Program;
 
 /// Where to answer, and what the host knows that a handler needs.
 pub struct Ctx {
@@ -29,6 +33,59 @@ pub struct Ctx {
     /// tunnels (`crate::db::DbReach`). Host side only: nothing it gives crosses the bus.
     #[cfg(feature = "db")]
     pub db: crate::db::DbReach,
+    /// The Kubiq connections that own a CLI sign-in ([`crate::connectors::own`]).
+    pub connections: crate::connectors::own::OwnSignIns,
+    /// Opens a terminal for the asking window.
+    pub panes: PaneOpener,
+}
+
+/// A terminal a handler asks the host to open: a program, and the handler's own name for it.
+pub struct PaneRequest {
+    /// Given back in [`Handler::pane_opened`] and [`Handler::pane_ended`].
+    pub tag: String,
+    pub program: Program,
+    pub cwd: Option<PathBuf>,
+}
+
+/// A [`PaneRequest`] on its way to the coordinator: the window it is for, and whose it is.
+pub(crate) struct PaneAsk {
+    pub client: ClientId,
+    pub ext: String,
+    pub request: PaneRequest,
+}
+
+/// Takes the terminals a handler asks for, for the window it answers. The coordinator opens each
+/// one on its own thread, so a handler's worker thread may keep this and ask when it is ready.
+#[derive(Clone)]
+pub struct PaneOpener {
+    pub(crate) client: ClientId,
+    pub(crate) ext: String,
+    pub(crate) asks: flume::Sender<PaneAsk>,
+    pub(crate) voice: Voice,
+}
+
+impl PaneOpener {
+    /// Ask for a terminal. The answer is [`Handler::pane_opened`]. A window that has gone gets
+    /// none, and the handler hears nothing.
+    pub fn open(&self, request: PaneRequest) {
+        let ask = PaneAsk {
+            client: self.client,
+            ext: self.ext.clone(),
+            request,
+        };
+        if self.asks.send(ask).is_ok() {
+            // Wakes the run loop, which drains the asks after every event.
+            self.voice.say(Message::ListTools { project_id: None });
+        }
+    }
+}
+
+/// A terminal that was opened, and its size in cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenedPane {
+    pub pane_id: PaneId,
+    pub cols: u16,
+    pub rows: u16,
 }
 
 /// One edition's handler for the messages of one extension id.
@@ -37,6 +94,13 @@ pub trait Handler: Send {
     fn id(&self) -> &str;
     /// Answer one message. Runs on the coordinator's thread, so it must return at once.
     fn handle(&mut self, ctx: Ctx, message: ExtMessage);
+    /// The terminal asked for as `tag` is open, or why it is not. Called before its first output,
+    /// so a handler that tells its window here is in time. The message must name the pane
+    /// ([`ExtMessage::pane_id`]): the window routes its keystrokes by it.
+    fn pane_opened(&mut self, _ctx: Ctx, _tag: &str, _opened: Result<OpenedPane, String>) {}
+    /// The terminal `pane` is gone: its program ended and the window closed it, the user closed
+    /// it, or the window went. `code` is the exit code of a program that ended by itself.
+    fn pane_ended(&mut self, _ctx: Ctx, _tag: &str, _pane: PaneId, _code: Option<i32>) {}
 }
 
 /// The handlers this build registered, by extension id. Empty in the base.

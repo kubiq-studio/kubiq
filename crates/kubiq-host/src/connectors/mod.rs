@@ -16,12 +16,16 @@
 //! - `http`: the requests a flow makes, one agent per request
 //! - `flow`: one authentication on a thread, and the channel that is its whole cancel story
 //! - `app`: which OAuth application a flow authenticates as
+//! - `az`: where the Azure CLI is, and the environment the user's terminal gives it
+//! - `own`: what an edition's handler may do with the connections that own a CLI sign-in
 //! - `store`: where a token lives, and what it says about itself
 //! - `refresh`: a token refreshed on use, one refresh at a time for each credential
 
 pub mod app;
+pub mod az;
 pub mod flow;
 pub mod http;
+pub mod own;
 pub mod providers;
 pub mod refresh;
 pub mod store;
@@ -141,6 +145,17 @@ impl Connectors {
             .name("kubiq-connector-delete".to_string())
             .spawn(move || {
                 let _gate = store.hold(&refresh::gate(connection));
+                refresh::forget(connection);
+                if record.own_cli {
+                    // The CLI folder is the credential of this connection. No keychain item exists.
+                    if let Some(home) = store.cli_home(connection)
+                        && let Err(error) = std::fs::remove_dir_all(&home)
+                        && error.kind() != std::io::ErrorKind::NotFound
+                    {
+                        tracing::warn!("a connection's CLI folder was not deleted: {error}");
+                    }
+                    return;
+                }
                 if let Err(reason) = store.delete(record.provider, connection) {
                     // The record goes anyway: a connection whose token could not be removed is
                     // still a connection the user asked to be rid of, and leaving the row would
@@ -381,6 +396,11 @@ impl Connectors {
         self.store.clone()
     }
 
+    /// The connections as an extension handler reaches them ([`crate::ext::Ctx`]).
+    pub fn own_sign_ins(&self) -> own::OwnSignIns {
+        own::OwnSignIns::new(self.settings.clone(), self.store.clone())
+    }
+
     /// Every connection as the interface is told about it.
     pub fn connections(&self) -> Vec<ConnectionInfo> {
         infos(&self.settings.host(), Some(&self.store), flow::now_ms())
@@ -454,18 +474,27 @@ impl Connectors {
         }
         match written {
             Err(reason) => vec![error(&reason)],
-            Ok(host) => vec![
-                Reply::Everyone(Message::Settings {
-                    layer: SettingsLayer::Host,
-                    value: serde_json::to_string(&host).ok(),
-                }),
-                Reply::Everyone(Message::Connections {
-                    connections: infos(&host, Some(&self.store), flow::now_ms()),
-                    bundled: providers::bundled(),
-                }),
-            ],
+            Ok(host) => announcement(&host, &self.store)
+                .into_iter()
+                .map(Reply::Everyone)
+                .collect(),
         }
     }
+}
+
+/// What every window is told after the records changed: the settings blob they live in, then the
+/// list drawn from it.
+fn announcement(host: &HostSettings, store: &Store) -> [Message; 2] {
+    [
+        Message::Settings {
+            layer: SettingsLayer::Host,
+            value: serde_json::to_string(host).ok(),
+        },
+        Message::Connections {
+            connections: infos(host, Some(store), flow::now_ms()),
+            bundled: providers::bundled(),
+        },
+    ]
 }
 
 /// The records, with what the store and the pin list add to them.
@@ -508,9 +537,10 @@ pub fn status(
 ) -> LoginStatus {
     match connection.auth {
         AuthKind::Entra => match via(settings, connection) {
-            Some(entra) => store.status(entra.provider, entra.id, now_ms),
+            Some(entra) => status(settings, store, entra, now_ms),
             None => LoginStatus::Missing,
         },
+        AuthKind::Cli if connection.own_cli => store.cli_status(connection.id),
         _ => store.status(connection.provider, connection.id, now_ms),
     }
 }
@@ -540,6 +570,12 @@ pub fn renews(
     if held.provider != provider {
         return refused(
             "This connection is for another provider. Add a new one for this provider.",
+        );
+    }
+    // A flow of this host would sign in as whoever the user's own CLI is signed in as (`D308`).
+    if held.own_cli {
+        return refused(
+            "This connection has an Azure CLI sign-in of its own. Sign it in where it was made.",
         );
     }
     // An Azure DevOps connection from before the organization was required names none.

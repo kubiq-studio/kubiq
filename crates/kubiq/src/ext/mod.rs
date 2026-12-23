@@ -7,6 +7,7 @@
 //!
 //! See `_docs/tech/decisions.md` `D177`–`D178`.
 
+pub mod connector;
 pub mod db_admin;
 pub mod drone;
 pub mod facet;

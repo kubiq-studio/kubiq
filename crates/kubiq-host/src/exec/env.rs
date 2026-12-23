@@ -80,7 +80,7 @@ fn capture() -> Option<BTreeMap<String, String>> {
 }
 
 /// `NAME=value` records separated by NUL, less the probe's own variables.
-fn parse(out: &str) -> BTreeMap<String, String> {
+pub(crate) fn parse(out: &str) -> BTreeMap<String, String> {
     out.split('\0')
         .filter_map(|record| record.split_once('='))
         .filter(|(name, _)| !name.is_empty() && !PROBE_ONLY.contains(name))

@@ -510,6 +510,11 @@ pub struct Connection {
     /// [`AuthKind::Entra`]. `None` for every other flow.
     #[serde(default)]
     pub via: Option<ConnectionId>,
+    /// An [`AuthKind::Cli`] connection whose command-line tool keeps its sign-in in a folder of
+    /// this connection's own, apart from the user's terminal and from every other connection. The
+    /// host derives the folder from [`Self::id`], so no path is written down or crosses the bus.
+    #[serde(default)]
+    pub own_cli: bool,
 }
 
 /// An OAuth application Kubiq authenticates *as*, registered by the user rather than built in.
@@ -929,6 +934,7 @@ mod tests {
         let backed = Connection {
             auth: AuthKind::Entra,
             via: Some(entra),
+            own_cli: false,
             ..connection
         };
         let again: Connection =

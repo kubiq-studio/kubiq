@@ -534,6 +534,7 @@ impl Renewal {
                     client_id: None,
                     oauth_app: None,
                     via: None,
+                    own_cli: false,
                 })
             })
             .unwrap();

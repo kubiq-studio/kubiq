@@ -642,8 +642,11 @@ impl AppState {
 
     /// Asked on arrival for the same reason the shortcut is: a flow that finished in another
     /// window has to show up, and the answer is a list the host already holds.
-    pub(crate) fn on_show_connectors(&mut self, _cx: &mut Context<Self>) {
+    pub(crate) fn on_show_connectors(&mut self, cx: &mut Context<Self>) {
         self.bus.send(Message::ListConnections);
+        for flow in crate::ext::connector::flows() {
+            (flow.on_show)(self, cx);
+        }
     }
 
     /// The machine-wide rows ride the Host layer, so a tool added in another window shows up

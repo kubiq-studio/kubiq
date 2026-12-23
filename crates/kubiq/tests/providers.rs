@@ -362,6 +362,7 @@ fn held(id: ConnectionId, provider: ProviderId) -> ConnectionInfo {
             client_id: None,
             oauth_app: None,
             via: None,
+            own_cli: false,
         },
         status: LoginStatus::Unknown,
         pinned: false,

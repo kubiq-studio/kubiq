@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-22
+updated: 2026-12-23
 verified: 2026-12-22
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -7246,6 +7246,36 @@ which kept Trello out of the picker. The secret is still a key and a token, join
 **Why:** no other screen made a Trello connection, so a project could not reach a board.
 
 **Cost:** the user still pastes two strings into one field. `token_words` says how.
+
+### D308 — A CLI sign-in can belong to one connection, and an edition opens the terminal for it
+
+The `Cli` flow of `D281` uses the one sign-in of the user's Azure CLI. A person with two tenants
+switches it by hand, and every connection moves with it. So a connection can own its sign-in:
+`Connection::own_cli` gives it an `AZURE_CONFIG_DIR` of its own under the config root. It stays an
+ordinary Entra connection, so the object stores, Databricks, Cosmos DB and Azure DevOps redeem it
+unchanged. An edition makes these connections. The base gives it three seams. `connectors::own`
+reaches only the connections that own a sign-in. `ext::PaneOpener` opens a terminal for the window
+that asked. `ext::connector`, in the interface, adds a flow to Settings › Connectors and draws the
+rows of the connections that the flow made.
+
+- **The folder is derived from the connection's id.** No path is stored and none crosses the bus.
+- **`az` is found and run through the login shell's environment**, asked for with `$SHELL -l -i`.
+  A desktop launcher gives Kubiq neither the `PATH` nor the proxy that the user's shell files set.
+- **A missing CLI, or a missing folder, is an error.** It never falls back to the user's own
+  sign-in, because that is another identity.
+- **Connections stay in one section.** An edition's flow is one more choice in **Sign in with**, not a
+  settings page of its own.
+- **A pane of an edition is not a dock panel.** The edition draws it in its own screen, as the
+  harness sign-in does.
+
+**Why:** the CLI does device codes, conditional access and brokers, and `AZURE_CONFIG_DIR`
+is its own way to hold two sign-ins. A second token store would repeat that work. A pane seam serves
+every edition that has a command to run, and it keeps the pane's bytes in the pane family.
+
+**Cost:** `HOST_SETTINGS_SCHEMA` 31. The credential is in the CLI's own files, which it encrypts only
+on Windows. Kubiq makes the folder readable by the user only. The first use waits for the user's
+shell to start, ten seconds at most. A shell file that sets `AZURE_CONFIG_DIR` itself wins inside an
+interactive shell, because it runs after Kubiq sets the variable.
 
 ## Related docs
 

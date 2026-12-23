@@ -6128,6 +6128,10 @@ fn connectors(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
     if settings.connect.is_some() {
         return crate::ui::connect::page(app, window, cx);
     }
+    let flows = crate::ext::connector::flows();
+    if let Some(page) = flows.iter().find_map(|flow| (flow.page)(app, window, cx)) {
+        return page;
+    }
     let tab = settings.connector_tab;
     let tabs = section_tabs(
         "app-settings-connector-tabs",
@@ -6179,9 +6183,15 @@ fn connectors(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
         ConnectorTab::Connections => {
             let now_ms = chrono::Utc::now().timestamp_millis();
             let connections = &settings.host.connections;
+            body.extend(flows.iter().filter_map(|flow| (flow.banner)(app, cx)));
             let rows = connections
                 .iter()
-                .map(|connection| crate::ui::connect::connection_row(app, connection, now_ms, window, cx))
+                .map(
+                    |connection| match flows.iter().find(|flow| (flow.owns)(connection)) {
+                        Some(flow) => (flow.row)(app, connection, window, cx),
+                        None => crate::ui::connect::connection_row(app, connection, now_ms, window, cx),
+                    },
+                )
                 .collect();
             body.push(note(
                 "The accounts Kubiq signs in with. Project providers of every project use them.",
@@ -6223,7 +6233,7 @@ fn connectors(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
 }
 
 /// The `row_confirm` key of a connection row while its label is edited in place.
-pub(crate) fn connection_rename_key(id: kubiq_proto::ids::ConnectionId) -> String {
+pub fn connection_rename_key(id: kubiq_proto::ids::ConnectionId) -> String {
     format!("app-settings-connection-{id}-rename")
 }
 

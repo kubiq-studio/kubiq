@@ -299,6 +299,13 @@ type SettledWrites = (
     flume::Receiver<(AgentId, String)>,
 );
 
+/// One pane an extension handler asked for (`Coordinator::ext_panes`).
+struct ExtPane {
+    ext: String,
+    tag: String,
+    exit: Arc<std::sync::OnceLock<i32>>,
+}
+
 struct Coordinator {
     host: HostEnd,
     /// What this process serves to remote clients besides its windows (`D232`), kept matching
@@ -607,6 +614,15 @@ struct Coordinator {
     /// its process has exited, so what the answer needs is parked here until then — the same
     /// shape `active_searches` uses, and forgotten the same way.
     logins: HashMap<PaneId, PendingLogin>,
+    /// The panes an extension handler asked for (`crate::ext::PaneOpener`): whose they are, the
+    /// handler's own tag, and the exit code once there is one. They belong to no project.
+    ext_panes: HashMap<PaneId, ExtPane>,
+    /// The panes extension handlers and their threads ask for, drained by
+    /// [`Self::collect_ext_panes`] every turn of the run loop.
+    ext_pane_asks: (
+        flume::Sender<crate::ext::PaneAsk>,
+        flume::Receiver<crate::ext::PaneAsk>,
+    ),
     /// The device-code sign-ins under way, by harness and account, and the window that asked —
     /// the one their outcome goes to. A second ask for the same pair replaces the first's window.
     device_logins: HashMap<(String, String), ClientId>,
@@ -1840,6 +1856,8 @@ impl Coordinator {
             shares: crate::share::Shares::new(),
             pending_conversations,
             logins: HashMap::new(),
+            ext_panes: HashMap::new(),
+            ext_pane_asks: flume::unbounded(),
             device_logins: HashMap::new(),
             started: Instant::now(),
             tasks_synced: Instant::now(),
@@ -1946,6 +1964,7 @@ impl Coordinator {
             self.collect_workspace_asks();
             self.collect_provider_asks();
             self.collect_code_asks();
+            self.collect_ext_panes();
             self.start_illustrators();
             self.start_canvas_agents();
             self.reap_navs();
@@ -2319,6 +2338,7 @@ impl Coordinator {
         // count below both find nothing — what it owns is the answer to whether it captured
         // anything, and this is the only moment that answer exists.
         self.login_gone(client, pane_id);
+        self.ext_pane_gone(client, pane_id);
         self.pane_addresses.remove(&pane_id);
         self.pane_sessions.remove(&pane_id);
         // A single-instance tool's next run is allowed the moment its pane is gone, so this goes
@@ -2541,8 +2561,9 @@ impl Coordinator {
                     },
                 );
             }
-            // A finished runner scan waking the loop (see `scan_runners`): `collect_scans` runs
-            // after this turn and does the whole of it.
+            // A finished runner scan waking the loop (see `scan_runners`), or an extension's ask
+            // for a pane: `collect_scans` and `collect_ext_panes` run after this turn and do the
+            // whole of it.
             Message::ListTools { .. } if client.is_host_voice() => {}
             Message::ListTools { project_id } => {
                 match project_id {
@@ -6144,13 +6165,7 @@ impl Coordinator {
                     .project_id
                     .map(|project_id| self.kb_project_path(project_id))
                     .unwrap_or_default();
-                let ctx = crate::ext::Ctx {
-                    client,
-                    asker: self.host.mailbox(To::Client(client)),
-                    everyone: self.host.mailbox(To::Everyone),
-                    project_path,
-                    db: self.db.reach(),
-                };
+                let ctx = self.ext_ctx(client, &ext.ext, project_path);
                 let asker = ctx.asker.clone();
                 match self.exts.get_mut(&ext.ext) {
                     Some(handler) => {
@@ -12303,6 +12318,109 @@ impl Coordinator {
         });
     }
 
+    /// What the handler of `ext` is handed for `client`.
+    fn ext_ctx(&self, client: ClientId, ext: &str, project_path: PathBuf) -> crate::ext::Ctx {
+        crate::ext::Ctx {
+            client,
+            asker: self.host.mailbox(To::Client(client)),
+            everyone: self.host.mailbox(To::Everyone),
+            project_path,
+            db: self.db.reach(),
+            connections: self.connectors.own_sign_ins(),
+            panes: crate::ext::PaneOpener {
+                client,
+                ext: ext.to_string(),
+                asks: self.ext_pane_asks.0.clone(),
+                voice: self.host.voice(),
+            },
+        }
+    }
+
+    /// Open the panes extension handlers asked for. A window that went meanwhile gets none: its
+    /// pane would run with nobody to close it.
+    fn collect_ext_panes(&mut self) {
+        while let Ok(ask) = self.ext_pane_asks.1.try_recv() {
+            if self.host.attached().contains(&ask.client) {
+                self.open_ext_pane(ask.client, &ask.ext, ask.request);
+            }
+        }
+    }
+
+    /// Tell the handler of `ext` about one of its panes. A handler that panics is logged, as in
+    /// the `Message::Ext` arm.
+    fn tell_ext_pane(
+        &mut self,
+        client: ClientId,
+        ext: &str,
+        tell: impl FnOnce(&mut dyn crate::ext::Handler, crate::ext::Ctx),
+    ) {
+        let ctx = self.ext_ctx(client, ext, PathBuf::new());
+        let Some(handler) = self.exts.get_mut(ext) else {
+            return;
+        };
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tell(handler, ctx))).is_err() {
+            tracing::error!("the extension handler for {ext} panicked over a pane");
+        }
+    }
+
+    /// Open a pane an extension handler asked for. Like a sign-in pane it belongs to no project,
+    /// and the handler hears of it before its first output and once when it is gone.
+    fn open_ext_pane(&mut self, client: ClientId, ext: &str, request: crate::ext::PaneRequest) {
+        let crate::ext::PaneRequest { tag, program, cwd } = request;
+        let spawned = pty::spawn(&program, cwd.as_deref(), INITIAL_COLS, INITIAL_ROWS);
+        let (pane, child) = match spawned {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                let error = format!("{error:#}");
+                tracing::warn!("a pane for {ext} was not opened: {error}");
+                return self.tell_ext_pane(client, ext, |handler, ctx| {
+                    handler.pane_opened(ctx, &tag, Err(error))
+                });
+            }
+        };
+        let pane_id = PaneId::generate();
+        let exit = Arc::new(std::sync::OnceLock::new());
+        self.owners.insert(pane_id, client);
+        self.ext_panes.insert(
+            pane_id,
+            ExtPane {
+                ext: ext.to_string(),
+                tag: tag.clone(),
+                exit: exit.clone(),
+            },
+        );
+        self.tell_ext_pane(client, ext, |handler, ctx| {
+            let opened = crate::ext::OpenedPane {
+                pane_id,
+                cols: INITIAL_COLS,
+                rows: INITIAL_ROWS,
+            };
+            handler.pane_opened(ctx, &tag, Ok(opened))
+        });
+        let mailbox = self.host.mailbox(To::Client(client));
+        let reading = pane.forward_output(pane_id, mailbox.clone(), false);
+        pty::reap_noting(&pane, pane_id, child, mailbox, Some(exit));
+        if let Err(error) = reading {
+            tracing::warn!("pane {pane_id} of {ext} cannot be read: {error:#}");
+            self.owners.remove(&pane_id);
+            self.pane_gone(client, pane_id, Some(pane));
+            return;
+        }
+        self.panes.insert(pane_id, pane);
+        tracing::info!("pane {pane_id} opened for {ext} and {client}");
+    }
+
+    /// A pane is gone: when an extension handler asked for it, that handler is told.
+    fn ext_pane_gone(&mut self, client: ClientId, pane_id: PaneId) {
+        let Some(held) = self.ext_panes.remove(&pane_id) else {
+            return;
+        };
+        let code = held.exit.get().copied();
+        self.tell_ext_pane(client, &held.ext, |handler, ctx| {
+            handler.pane_ended(ctx, &held.tag, pane_id, code)
+        });
+    }
+
     /// A sign-in pane has ended: say whether it signed the entry in. Nothing is captured. A clean
     /// exit is a sign-in. So is a login that is there now and was not, or changed, while the pane
     /// ran.
@@ -13033,6 +13151,88 @@ mod tests {
         assert!(answers[1].refused.is_some());
         assert_eq!(answers[2].ext, "test.boom");
         assert!(answers[2].refused.is_some());
+    }
+
+    /// An extension handler that opens a pane for each message, and reports what it is told.
+    #[cfg(unix)]
+    struct Opens;
+
+    #[cfg(unix)]
+    impl crate::ext::Handler for Opens {
+        fn id(&self) -> &str {
+            "test.opens"
+        }
+
+        fn handle(&mut self, ctx: crate::ext::Ctx, message: kubiq_proto::ext::ExtMessage) {
+            let program: String = message.decode().unwrap();
+            ctx.panes.open(crate::ext::PaneRequest {
+                tag: "t".into(),
+                program: pty::Program::plain(program, vec!["-c".into(), "exit 3".into()]),
+                cwd: None,
+            });
+        }
+
+        fn pane_opened(
+            &mut self,
+            ctx: crate::ext::Ctx,
+            tag: &str,
+            opened: Result<crate::ext::OpenedPane, String>,
+        ) {
+            let mut said =
+                kubiq_proto::ext::ExtMessage::new("test.opens", &(tag, opened.is_ok())).unwrap();
+            said.pane_id = opened.ok().map(|opened| opened.pane_id);
+            ctx.asker.send(Message::Ext(said));
+        }
+
+        fn pane_ended(&mut self, ctx: crate::ext::Ctx, tag: &str, _: PaneId, code: Option<i32>) {
+            let said = kubiq_proto::ext::ExtMessage::new("test.opens", &(tag, code)).unwrap();
+            ctx.asker.send(Message::Ext(said));
+        }
+    }
+
+    /// `D308`: a pane a handler asks for is announced to it, belongs to the asking window, and is
+    /// reported once with its exit code when the window closes it.
+    #[cfg(unix)]
+    #[test]
+    fn an_extension_opens_a_pane_and_hears_of_its_end() {
+        let (mut coordinator, client) = test_coordinator();
+        coordinator.exts.register(Box::new(Opens));
+        let ask = |program: &str| {
+            Message::Ext(kubiq_proto::ext::ExtMessage::new("test.opens", &program).unwrap())
+        };
+        let said = |messages: Vec<Message>| -> Vec<kubiq_proto::ext::ExtMessage> {
+            messages
+                .into_iter()
+                .filter_map(|message| match message {
+                    Message::Ext(ext) => Some(ext),
+                    _ => None,
+                })
+                .collect()
+        };
+        coordinator.dispatch(client.id(), ask("/no/such/program"));
+        coordinator.collect_ext_panes();
+        let refused = said(drain_all(&client));
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert_eq!(refused[0].decode(), Ok(("t".to_string(), false)));
+
+        coordinator.dispatch(client.id(), ask("/bin/sh"));
+        coordinator.collect_ext_panes();
+        let opened = said(drain_all(&client));
+        assert_eq!(opened[0].decode(), Ok(("t".to_string(), true)));
+        let pane_id = opened[0].pane_id.unwrap();
+        assert_eq!(coordinator.owners.get(&pane_id), Some(&client.id()));
+        let exit = coordinator.ext_panes[&pane_id].exit.clone();
+        for _ in 0..500 {
+            if exit.get().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        coordinator.dispatch(client.id(), Message::CloseWorkspace { pane_id });
+        let ended = said(drain_all(&client));
+        assert_eq!(ended.len(), 1, "{ended:?}");
+        assert_eq!(ended[0].decode(), Ok(("t".to_string(), Some(3))));
+        assert!(coordinator.ext_panes.is_empty());
     }
 
     /// A `Store*` request reaches the store family, and its answer reaches the asker.

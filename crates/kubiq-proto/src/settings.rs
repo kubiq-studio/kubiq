@@ -1033,7 +1033,10 @@ pub enum RemoteScheme {
 ///
 /// Thirty adds [`HostSettings::unload_idle_minutes`]. An older build drops it on its next write,
 /// and a user who had set another time, or never, goes back to one hour.
-pub const HOST_SETTINGS_SCHEMA: u32 = 30;
+///
+/// Thirty-one adds `own_cli` to a connection (`D308`). An older build drops it on its next write,
+/// and the connection silently signs in as whoever the user's own Azure CLI is signed in as.
+pub const HOST_SETTINGS_SCHEMA: u32 = 31;
 
 fn figures_default() -> bool {
     true

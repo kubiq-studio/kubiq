@@ -613,6 +613,7 @@ fn desk(items: Vec<RemoteItem>) -> (Desk, Binding) {
                 client_id: None,
                 oauth_app: None,
                 via: None,
+                own_cli: false,
             });
         })
         .unwrap();
@@ -3145,6 +3146,7 @@ fn an_agent_proposes_and_writes_only_what_the_user_lets_it() {
                 client_id: None,
                 oauth_app: None,
                 via: None,
+                own_cli: false,
             });
         })
         .unwrap();
