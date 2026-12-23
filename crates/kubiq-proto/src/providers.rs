@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{BindingId, ConnectionId, DraftEntryId, ProjectId, TaskId, TaskSrcQueryId};
 use crate::tasksrc::{
     Binding, FacetValue, ProviderInfo, RemoteCheckId, RemoteContainer, RemoteItem, RemoteItemId,
+    Revision,
 };
 
 fn yes() -> bool {
@@ -216,6 +217,30 @@ pub struct Person {
     /// Whether this is the account that the connection signs in as. The host sets it.
     #[serde(default)]
     pub me: bool,
+}
+
+/// Who has an item: the ids of everybody it is assigned to. A request carries the owners that the
+/// user saw, so the host can tell whether the answer of the user is about the item as it is now.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Owners {
+    /// In lower case and in order, so two of them compare.
+    pub ids: Vec<String>,
+    /// Whether anybody read who has it. With no ids it is then nobody's.
+    #[serde(default)]
+    pub read: bool,
+}
+
+impl Owners {
+    pub fn of(item: &RemoteItem) -> Self {
+        let people = &item.facts.people;
+        let mut ids: Vec<String> = people.iter().map(|one| one.id.to_lowercase()).collect();
+        ids.sort();
+        ids.dedup();
+        Self {
+            read: item.facts.people_read || !people.is_empty(),
+            ids,
+        }
+    }
 }
 
 /// A priority: the provider's word, and a rank that every provider shares. 1 is the highest.
@@ -1155,6 +1180,13 @@ pub struct WorkPlan {
     /// The agent works on the mission itself, with no plan.
     #[serde(default)]
     pub skip_plan: bool,
+    /// The owners that the dialog showed. `None` showed nobody, and answers no question.
+    #[serde(default)]
+    pub owners: Option<Owners>,
+    /// The item that the dialog showed. A write that would replace another value is refused.
+    /// `None` showed no value, so a write that replaces one is refused.
+    #[serde(default)]
+    pub revision: Option<Revision>,
 }
 
 /// What **Finish** does.
@@ -1165,6 +1197,12 @@ pub struct FinishPlan {
     pub remove_workspace: bool,
     pub delete_branch: bool,
     pub archive: bool,
+    /// As in [`WorkPlan::owners`].
+    #[serde(default)]
+    pub owners: Option<Owners>,
+    /// As in [`WorkPlan::revision`].
+    #[serde(default)]
+    pub revision: Option<Revision>,
 }
 
 /// One field of a copy that is not the same on the two sides.
@@ -1689,8 +1727,9 @@ impl TestReport {
 /// What the interface asks of the project providers of one project.
 ///
 /// `ask` names the question. The interface mints it, and an answer to a question nobody waits for
-/// is dropped. `confirmed` says that a person answered the dialog of an [`Right::Ask`] action. The
-/// host refuses such a write without it.
+/// is dropped. `confirmed` says that a person answered the dialog of an [`Right::Ask`] action, and
+/// `owners` says whose item that dialog showed. The host refuses such a write without both, and
+/// when the item has other owners now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProvidersRequest {
@@ -1756,6 +1795,13 @@ pub enum ProvidersRequest {
         write: ItemWrite,
         #[serde(default)]
         confirmed: bool,
+        /// Whose item the user confirmed, as in [`WorkPlan::owners`].
+        #[serde(default)]
+        owners: Option<Owners>,
+        /// The item that the change was made from, as in [`WorkPlan::revision`]. The answer is
+        /// `Conflict` when the written field has another value since.
+        #[serde(default)]
+        revision: Option<Revision>,
     },
     Create {
         ask: TaskSrcQueryId,
@@ -1764,6 +1810,9 @@ pub enum ProvidersRequest {
         /// The user said yes, for a step below an item of another person.
         #[serde(default)]
         confirmed: bool,
+        /// The owners of the parent, as in [`WorkPlan::owners`].
+        #[serde(default)]
+        owners: Option<Owners>,
     },
     /// Make or repair the branch, the workspace and the mission, then write what is ticked.
     WorkOn {
@@ -1803,6 +1852,12 @@ pub enum ProvidersRequest {
         task: TaskId,
         push: Vec<String>,
         pull: Vec<String>,
+        /// The ones of [`ProvidersEvent::CopyDiff`].
+        #[serde(default)]
+        owners: Option<Owners>,
+        /// The one of [`ProvidersEvent::CopyDiff`], as in [`WorkPlan::revision`].
+        #[serde(default)]
+        revision: Option<Revision>,
     },
     /// The user saw that the item of a mission changed, and keeps the plan.
     KeepPlan {
@@ -1842,6 +1897,12 @@ pub enum ProvidersRequest {
         new: Box<NewPull>,
         /// The state to set on the item, by id.
         state: Option<String>,
+        /// As in [`WorkPlan::owners`].
+        #[serde(default)]
+        owners: Option<Owners>,
+        /// As in [`WorkPlan::revision`].
+        #[serde(default)]
+        revision: Option<Revision>,
     },
     /// Open the head of a pull request in a workspace.
     CheckOut {
@@ -1885,6 +1946,9 @@ pub enum ProvidersEvent {
         /// What this build has.
         infos: Vec<ProviderInfo>,
     },
+    /// The file of the project providers cannot be read, and `why`. [`ProvidersEvent::Config`] is
+    /// then empty, and Kubiq saves nothing, so the file is not lost.
+    Unreadable { why: String },
     Containers {
         ask: TaskSrcQueryId,
         rows: Vec<RemoteContainer>,
@@ -1949,6 +2013,15 @@ pub enum ProvidersEvent {
         ask: TaskSrcQueryId,
         task: TaskId,
         fields: Vec<CopyField>,
+        /// Who has the item now. [`ProvidersRequest::CopyMove`] says it back.
+        #[serde(default)]
+        owners: Option<Owners>,
+        /// The item that the fields are from. [`ProvidersRequest::CopyMove`] says it back.
+        #[serde(default)]
+        revision: Option<Revision>,
+        /// `Chen's item`, for the user to read before a push. Empty when the user needs no yes.
+        #[serde(default)]
+        whose: Option<String>,
     },
     Pulls {
         ask: TaskSrcQueryId,
@@ -1970,11 +2043,29 @@ pub enum ProvidersEvent {
     ItemChanged { item: Box<ItemView> },
 }
 
+/// What a [`Note`] is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotePart {
+    State,
+    Comment,
+    Assignee,
+    Branch,
+    Workspace,
+    /// The mission, or the task of a copy.
+    Mission,
+    PullRequest,
+    Steps,
+}
+
 /// What one part of a verb did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Note {
     pub ok: bool,
     pub text: String,
+    /// `None` when no part of a dialog is meant.
+    #[serde(default)]
+    pub part: Option<NotePart>,
 }
 
 impl Note {
@@ -1982,6 +2073,7 @@ impl Note {
         Self {
             ok: true,
             text: text.into(),
+            part: None,
         }
     }
 
@@ -1989,7 +2081,13 @@ impl Note {
         Self {
             ok: false,
             text: text.into(),
+            part: None,
         }
+    }
+
+    pub fn about(mut self, part: NotePart) -> Self {
+        self.part = Some(part);
+        self
     }
 }
 

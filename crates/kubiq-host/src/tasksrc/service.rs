@@ -40,6 +40,7 @@ use chrono::Utc;
 use kubiq_proto::bus::Mailbox;
 use kubiq_proto::ids::{ConnectionId, ProjectId, TaskId, TaskSrcQueryId};
 use kubiq_proto::messages::Message;
+use kubiq_proto::providers::Owners;
 use kubiq_proto::tasksrc::{Binding, DriftSide, RemoteItemId, SyncScope, SyncState, TaskLink};
 
 use super::line::{Line, Lines, Own, Turn};
@@ -302,6 +303,7 @@ impl TaskSrc {
         project_id: ProjectId,
         task_id: TaskId,
         side: DriftSide,
+        owners: Option<Owners>,
         everyone: Mailbox,
     ) {
         spawn(
@@ -313,17 +315,32 @@ impl TaskSrc {
                 let (who, provider) = ctx.provider(&binding)?;
                 let held = hold(&ctx.gate);
                 let mut file = store::load(&ctx.path);
-                let pass = ctx.reconcile(provider, &who).resolve(
+                let before = file.link(task_id).cloned();
+                let settled = ctx.reconcile(provider, &who).resolve(
                     &binding,
                     &mut file,
                     task_id,
                     side,
+                    owners.as_ref(),
                     Utc::now(),
-                )?;
-                let saved = store::save(&ctx.path, &file);
+                );
+                let link = file.link(task_id).cloned();
+                // A refusal that changed the row has a newer value to show.
+                if settled.is_ok() || link != before {
+                    store::save(&ctx.path, &file)?;
+                }
                 drop(held);
-                saved?;
-                Ok(ctx.announce(pass, &file))
+                match settled {
+                    Ok(pass) => Ok(ctx.announce(pass, &file)),
+                    Err(why) => Ok(vec![
+                        Message::TaskLinkChanged {
+                            project_id,
+                            task_id,
+                            link: link.map(Box::new),
+                        },
+                        failed(project_id, &file, format!("{why:#}")),
+                    ]),
+                }
             },
         );
     }

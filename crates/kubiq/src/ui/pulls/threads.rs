@@ -254,24 +254,22 @@ pub fn thread(
                         }),
                     )
                 }))
-                .children(
-                    (resolve.drawn() && thread.resolvable && !resolved).then(|| {
-                        ghost_button_if(
-                            eid("pull-resolve", &id),
-                            None,
-                            "Resolve",
-                            off.is_none(),
-                            off.clone().unwrap_or_default(),
-                            click(view, move |this, _, cx| {
-                                let write = PullWrite::Resolve {
-                                    thread: tid.clone(),
-                                    resolved: true,
-                                };
-                                this.write_pull(to.clone(), write, cx)
-                            }),
-                        )
-                    }),
-                ),
+                .children((resolve.drawn() && thread.resolvable).then(|| {
+                    ghost_button_if(
+                        eid("pull-resolve", &id),
+                        None,
+                        if resolved { "Reopen" } else { "Resolve" },
+                        off.is_none(),
+                        off.clone().unwrap_or_default(),
+                        click(view, move |this, _, cx| {
+                            let write = PullWrite::Resolve {
+                                thread: tid.clone(),
+                                resolved: !resolved,
+                            };
+                            this.write_pull(to.clone(), write, cx)
+                        }),
+                    )
+                })),
         )
         .into_any_element()
 }

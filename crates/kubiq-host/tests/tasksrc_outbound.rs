@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use anyhow::{Result, bail};
 use chrono::Utc;
 use serde_json::Value;
+use kubiq_host::mission::prompts::data;
 use kubiq_host::store::memory::MemoryTaskStore;
 use kubiq_host::tasksrc::store::{TasksrcFile, seed_lanes};
 use kubiq_host::tasksrc::sync::{Pass, Reconcile};
@@ -48,6 +49,9 @@ const CARDS: &str = include_str!("fixtures/trello/cards.json");
 const BOARD: &str = "5f2a7b1c9d0e4a0012345601";
 const DOING: &str = "6a1b2c3d4e5f60007000a102";
 const DONE: &str = "6a1b2c3d4e5f60007000a103";
+
+/// The member who has the card that the tests change. The connection signs in as this person.
+const ADA: &str = "8c3d4e5f607008000900e302";
 
 // ── the board that remembers ─────────────────────────────────────────
 
@@ -272,7 +276,7 @@ fn who() -> Identity {
     Identity {
         provider: ProviderId::Trello,
         instance: None,
-        account: "ada".to_string(),
+        account: ADA.to_string(),
         token: None,
         pin: None,
     }
@@ -351,7 +355,7 @@ impl Runner<'_> {
         side: DriftSide,
     ) -> Pass {
         self.reconcile()
-            .resolve(binding, file, task, side, Utc::now())
+            .resolve(binding, file, task, side, None, Utc::now())
             .expect("the board answers")
     }
 
@@ -760,6 +764,59 @@ fn with_rights(mut binding: Binding) -> Binding {
     binding
 }
 
+/// A binding from before the settings of a project provider has the same rule as the others
+/// (`D306`): a pass sends nothing to the item of another person, and says why.
+#[test]
+fn an_old_binding_leaves_the_items_of_other_people_alone() {
+    let board = Board::new(trello_caps());
+    let work = work();
+    let project = ProjectId::generate();
+    let runner = run(&board, &work, project);
+    let mut file = TasksrcFile::empty();
+    let binding = binding();
+    assert_eq!(binding.setup, kubiq_proto::providers::Setup::default());
+    let (task, item) = imported(&runner, &binding, &mut file);
+    let person = |id: &str| Person {
+        id: id.into(),
+        name: id.into(),
+        me: false,
+    };
+    for (n, (people, read, why)) in [
+        (vec![person("chen")], true, Some("chen's item")),
+        (vec![person(ADA)], true, None),
+        (Vec::new(), true, None),
+        (Vec::new(), false, Some("not known")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        board.edited_at_the_remote(&item, |card| {
+            card.assignees.clear();
+            card.facts.people = people;
+            card.facts.people_read = read;
+        });
+        let (before, title) = (board.card(&item).title, format!("Local {n}"));
+        work.lock()
+            .update(project, task, Some(title.clone()), None, None);
+        let ran = runner.pass(&binding, &mut file);
+        let row = link_of(&file, task);
+        assert_eq!(ran.pushed.is_empty(), why.is_some(), "{n}");
+        let held = tasks(&work, project);
+        let local = held.iter().find(|held| held.id == task).expect("the task");
+        assert_eq!(local.title, title);
+        match why {
+            Some(why) => {
+                assert_eq!(board.card(&item).title, before);
+                assert_eq!(row.state, LinkState::Drifted);
+                let drift = row.drift.iter().find(|one| one.field == "title");
+                let note = &drift.expect("the title waits").note;
+                assert!(note.contains(why), "{note}");
+            }
+            None => assert_eq!(board.card(&item).title, title),
+        }
+    }
+}
+
 /// Two tasks changed. The account is asked for once, and a provider that does not answer is not
 /// asked for the second one.
 #[test]
@@ -835,5 +892,6 @@ fn a_change_that_was_held_back_still_knows_what_the_remote_changed() {
         .expect("still there");
     assert_eq!(board.card(&item).title, "mine");
     let mut said = record.comments.iter();
-    assert!(said.any(|one| one.text.contains("theirs")));
+    // Agents read it, so it stands as data.
+    assert!(said.any(|one| one.text.contains(&data("theirs"))));
 }

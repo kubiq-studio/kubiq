@@ -664,11 +664,14 @@ fn capture(job: &Job, token: Token, account: String, scopes: Vec<String>) -> Res
         oauth_app: job.oauth_app,
         via: (job.auth == AuthKind::Entra).then_some(job.via).flatten(),
     };
+    let mut deleted = false;
     let settings = job
         .settings
         .update_host(
             |host| match host.connections.iter_mut().find(|held| held.id == id) {
                 Some(held) => *held = connection.clone(),
+                // A delete writes the record without the gate. It wins over the renewal.
+                None if job.replaces.is_some() => deleted = true,
                 None => host.connections.push(connection.clone()),
             },
         )
@@ -681,6 +684,13 @@ fn capture(job: &Job, token: Token, account: String, scopes: Vec<String>) -> Res
             }
             Failure::Connect(ConnectError::Http(error))
         })?;
+    if deleted {
+        job.store.keep_unsaved(id, None);
+        if let Err(reason) = job.store.delete(job.provider, id) {
+            tracing::warn!("the token of a deleted connection was not deleted: {reason}");
+        }
+        super::renews(&settings, id, job.provider, job.instance.as_deref())?;
+    }
     if job.replaces.is_some() {
         job.store.keep_unsaved(id, None);
         refresh::forget(id);

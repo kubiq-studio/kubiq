@@ -7,8 +7,10 @@
 //! | `toolbar` | the two rows over the work items |
 //! | `list` | *My work* and *List* |
 //! | `board` | the columns, their cards and the drag |
-//! | `preview` | the item on the right |
+//! | `preview` | the item on the right, and the edits of its title and its text |
+//! | `properties` | its properties, each one a control |
 //! | `dialogs` | every dialog, on one rung |
+//! | `compare` | the dialogs that show an item beside its copy |
 //! | `browser` | the dialog that finds an item for its caller |
 //! | `body` | a text that other people wrote |
 //! | `parts` | what the others share |
@@ -110,7 +112,7 @@ fn items(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElem
     }
     let choice = app.items_choice(cx);
     let list = &app.items.list;
-    let rows = list.rows(&app.items.known);
+    let none = app.items.order(list).is_empty();
     let troubles: Vec<AnyElement> = list
         .parts
         .iter()
@@ -121,7 +123,7 @@ fn items(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElem
         })
         .collect();
     let waiting = !list.waiting.is_empty() || list.asked.is_none();
-    let body = if rows.is_empty() && waiting {
+    let body = if none && waiting {
         div()
             .flex()
             .flex_1()
@@ -132,7 +134,7 @@ fn items(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElem
                 Some("Reading the work items\u{2026}"),
             ))
             .into_any_element()
-    } else if rows.is_empty() && choice.layout != ItemsLayout::Board {
+    } else if none && choice.layout != ItemsLayout::Board {
         empty_page(
             "No item matches",
             "The filters hide every item. Widen the assignee filter, or set the cycle to Any.",
@@ -152,9 +154,9 @@ fn items(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElem
         .into_any_element()
     } else {
         match choice.layout {
-            ItemsLayout::My => list::my(app, &rows, cx),
-            ItemsLayout::Board => board::render(app, &rows, cx),
-            ItemsLayout::List => list::all(app, &rows, cx),
+            ItemsLayout::My => list::my(app, cx),
+            ItemsLayout::Board => board::render(app, cx),
+            ItemsLayout::List => list::all(app, cx),
         }
     };
     div()

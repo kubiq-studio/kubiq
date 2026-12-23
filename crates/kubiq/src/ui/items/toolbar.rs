@@ -66,7 +66,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
             IconName::RefreshCw,
             read,
             false,
-            click(&view, |this, _, cx| this.refresh_work(cx)),
+            click(&view, |this, _, cx| this.refresh_work_now(cx)),
         ))
         .child(icon_button(
             "items-settings",

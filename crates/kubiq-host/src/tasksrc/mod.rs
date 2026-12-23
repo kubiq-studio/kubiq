@@ -113,7 +113,7 @@ pub struct ItemPage {
 /// connector family is `G363`.
 ///
 /// Held for the length of a call and never written to a file.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Identity {
     pub provider: ProviderId,
     /// `None` is the provider's own cloud. Trello has only that.
@@ -125,6 +125,18 @@ pub struct Identity {
     pub token: Option<String>,
     /// The certificate vouched for at this instance's origin, if one was.
     pub pin: Option<String>,
+}
+
+impl std::fmt::Debug for Identity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Identity")
+            .field("provider", &self.provider)
+            .field("instance", &self.instance)
+            .field("account", &self.account)
+            .field("token", &self.token.as_ref().map(|_| "(hidden)"))
+            .field("pin", &self.pin)
+            .finish()
+    }
 }
 
 /// What a provider must answer.
@@ -369,7 +381,8 @@ pub trait TaskProvider: Send + Sync {
 
     /// Make one change, and answer the item as it is afterwards, on [`Self::open`]'s terms.
     /// `expect` is the revision that the person saw. A change that is made never answers a plain
-    /// error: when the read after it fails, the error is [`Unread`].
+    /// error: when the read after it fails, the error is [`Unread`]. A new step whose read before
+    /// the change fails answers [`Unsent`], and so does [`Self::make`].
     fn write(
         &self,
         who: &Identity,
@@ -478,6 +491,28 @@ impl std::error::Error for Unread {}
 /// The error of the read after a change that is made.
 pub fn unread(error: anyhow::Error) -> anyhow::Error {
     Unread(refusal(&error)).into()
+}
+
+/// A change that failed in a read before it. The provider was asked to change nothing, so the same
+/// change can be asked for again.
+#[derive(Debug)]
+pub struct Unsent(pub Refusal);
+
+impl std::fmt::Display for Unsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for Unsent {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+/// The error of a read before a change.
+pub fn unsent(error: impl Into<anyhow::Error>) -> anyhow::Error {
+    Unsent(refusal(&error.into())).into()
 }
 
 /// A change of more than one call that stopped between them. The item is not what the user saw and

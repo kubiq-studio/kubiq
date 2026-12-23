@@ -12,7 +12,8 @@ use crate::state::items::{AgentStart, WorkTab, toggle_provider, web};
 use crate::state::items_dialogs::ItemsDialog;
 use crate::state::providers::Ask;
 use crate::state::pulls::{
-    CheckedOut, CodeRef, DraftTool, PullPage, PullsAsk, PullsChoice, anchor, threads_prompt,
+    CheckedOut, CodeRef, DraftTool, MOVED, PullPage, PullsAsk, PullsChoice, anchor, decides,
+    threads_prompt, with_typed,
 };
 use crate::state::settings::Status as Tone;
 
@@ -174,7 +175,10 @@ impl AppState {
                     }
                     ProvidersEvent::Refused { why, .. } if wrote => self.pull_refused(at, why, cx),
                     ProvidersEvent::Refused { why, .. } => {
-                        self.pulls.views.entry(at).or_default().trouble = Some(why)
+                        let view = self.pulls.views.entry(at).or_default();
+                        view.trouble = Some(why);
+                        // A later read must not change the head with no click.
+                        view.reload = false;
                     }
                     _ => {}
                 }
@@ -214,12 +218,13 @@ impl AppState {
         cx.notify();
     }
 
-    /// A write was refused. A conflict means that the user decided on changes that are not the last
-    /// ones, so the page says it until they read it again.
+    /// A write was refused. A conflict can mean that the user decided on changes that are not the
+    /// last ones, so the pull request is read again, and the head says whether somebody pushed.
     fn pull_refused(&mut self, at: PullRef, why: Refusal, cx: &mut Context<Self>) {
         match why {
             Refusal::Conflict(why) => {
-                self.pulls.views.entry(at).or_default().moved = Some(why);
+                self.pulls.views.entry(at.clone()).or_default().conflict = Some(why);
+                self.ask_pull(at);
             }
             why => self.toast(Tone::Error, &why.to_string(), cx),
         }
@@ -227,7 +232,7 @@ impl AppState {
 
     pub fn reload_pull(&mut self, at: PullRef, cx: &mut Context<Self>) {
         if let Some(view) = self.pulls.views.get_mut(&at) {
-            view.moved = None;
+            view.reload = true;
         }
         self.ask_pull(at);
         cx.notify();
@@ -255,6 +260,10 @@ impl AppState {
         let Some(view) = self.pulls.views.get(&at) else {
             return;
         };
+        if view.moved && decides(write.action()) {
+            self.toast(Tone::Warning, MOVED, cx);
+            return;
+        }
         let head = view.head();
         match view.rights.of(write.action()).clone() {
             Right::Absent => {}
@@ -282,6 +291,11 @@ impl AppState {
         confirmed: bool,
         cx: &mut Context<Self>,
     ) {
+        // A question can be on screen while somebody pushes.
+        if decides(write.action()) && self.pulls.views.get(&at).is_some_and(|view| view.moved) {
+            self.toast(Tone::Warning, MOVED, cx);
+            return;
+        }
         let what = match &write {
             PullWrite::Reply { thread, .. } | PullWrite::Resolve { thread, .. } => thread.clone(),
             PullWrite::Rerun { check } => check.clone(),
@@ -472,7 +486,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.keep_entry(cx);
-        self.pulls.editing = Some((at.clone(), entry.id));
+        self.pulls.editing = Some((at.clone(), entry.clone()));
         self.pulls.tool = None;
         if let Some(inputs) = &self.items.inputs {
             let field = inputs.entry.clone();
@@ -493,27 +507,34 @@ impl AppState {
             .unwrap_or_default()
     }
 
-    /// Send the text that is edited to the draft, and end the edit. An entry that the user edited
-    /// is one that the user accepts.
+    /// The draft of a pull request as *Publish* sends it, with the text that is typed now.
+    pub fn draft_now(&self, at: &PullRef, cx: &App) -> Option<ReviewDraft> {
+        let draft = self.pulls.drafts.get(at)?;
+        match &self.pulls.editing {
+            Some((held, entry)) if held == at => {
+                Some(with_typed(draft, entry.id, &self.entry_text(cx)))
+            }
+            _ => Some(draft.clone()),
+        }
+    }
+
+    /// Send the text that is edited to the draft, and end the edit. An edit is no acceptance: an
+    /// entry keeps its state.
     pub fn keep_entry(&mut self, cx: &mut Context<Self>) {
         self.pulls.tool = None;
-        let Some((at, id)) = self.pulls.editing.take() else {
+        let Some((at, start)) = self.pulls.editing.take() else {
             return;
         };
         let text = self.entry_text(cx);
-        let held = self
+        let mut entry = self
             .pulls
             .drafts
             .get(&at)
-            .and_then(|draft| draft.entries.iter().find(|entry| entry.id == id))
-            .cloned();
-        if let Some(mut entry) = held
-            && entry.text != text
-        {
+            .and_then(|draft| draft.entries.iter().find(|entry| entry.id == start.id))
+            .cloned()
+            .unwrap_or(start);
+        if entry.text != text {
             entry.text = text;
-            if entry.invalid.is_none() {
-                entry.state = DraftState::Accepted;
-            }
             self.edit_draft(&at, DraftEdit::Put(entry), cx);
         }
         cx.notify();
@@ -571,26 +592,49 @@ impl AppState {
         cx.notify();
     }
 
-    /// Put a text at the end of the entry that is edited.
+    /// Put a text at the cursor of the entry that is edited, as a word of its own.
     pub fn insert_text(&mut self, what: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let mut text = self.entry_text(cx);
-        if !text.is_empty() && !text.ends_with(char::is_whitespace) {
-            text.push(' ');
-        }
-        text.push_str(what);
-        text.push(' ');
+        let text = self.entry_text(cx);
         if let Some(inputs) = &self.items.inputs {
             let field = inputs.entry.clone();
             field.update(cx, |state, cx| {
-                state.set_value(text, window, cx);
+                let picked = state.selected_range();
+                let before = text.get(..picked.start).unwrap_or(&text);
+                let after = text.get(picked.end..).unwrap_or_default();
+                let gap = |open: bool| if open { " " } else { "" };
+                let word = format!(
+                    "{}{what}{}",
+                    gap(before.ends_with(|c: char| !c.is_whitespace())),
+                    gap(!after.starts_with(char::is_whitespace)),
+                );
+                state.insert(word, window, cx);
                 state.focus(window, cx);
             });
         }
     }
 
+    /// Forget the whole draft. The panel asked before.
+    pub fn discard_draft(&mut self, at: &PullRef, cx: &mut Context<Self>) {
+        // The entry of another pull request can be in the field.
+        self.pulls.editing.take_if(|(held, _)| held == at);
+        self.pulls.discarding = None;
+        self.leave_review(at, cx);
+        self.edit_draft(at, DraftEdit::Discard, cx);
+    }
+
+    /// Why *Publish* cannot send the verdict of the draft: it would be about older changes.
+    pub fn verdict_is_old(&self, at: &PullRef) -> bool {
+        let verdict = self
+            .pulls
+            .drafts
+            .get(at)
+            .is_some_and(|draft| draft.verdict.is_some());
+        verdict && self.pulls.views.get(at).is_some_and(|view| view.moved)
+    }
+
     pub fn publish_draft(&mut self, at: &PullRef, cx: &mut Context<Self>) {
         self.keep_entry(cx);
-        if self.publishing(at) {
+        if self.publishing(at) || self.verdict_is_old(at) {
             return;
         }
         self.pulls.unsent.remove(at);

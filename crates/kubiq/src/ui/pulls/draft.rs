@@ -10,14 +10,13 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 use kubiq_proto::providers::{
-    Action, BodyFormat, DraftAt, DraftBy, DraftEdit, DraftEntry, DraftState, PullDetail, PullRef,
-    Right,
+    Action, BodyFormat, DraftAt, DraftBy, DraftEntry, DraftState, PullDetail, PullRef, Right,
 };
 
 use super::threads::{place, references};
 use crate::app::AppState;
 use crate::state::items::WorkMenu;
-use crate::state::pulls::{CheckedOut, DraftTool, can_publish, changed_lines, goes};
+use crate::state::pulls::{CheckedOut, DraftTool, PullView, can_publish, goes};
 use crate::state::settings::Status as Tone;
 use crate::theme::{self, Family, Role};
 use crate::ui::empty::empty_page;
@@ -25,7 +24,7 @@ use crate::ui::items::body::body as written;
 use crate::ui::items::parts::{chip, click, faint, muted, state_mark, strong, text};
 use crate::ui::items::scroll;
 use crate::ui::kit::{
-    Picker, PickerStyle, Width, check_box_if, ghost_button, mono, primary_button,
+    Picker, PickerStyle, Width, check_box_if, ghost_button, inline_confirm, mono, primary_button,
     primary_button_if, status_line, text_area, text_field,
 };
 use crate::ui::{eid, eid2, handler, indexed};
@@ -138,7 +137,7 @@ pub fn render(
                 this.open_draft_tool(Some(DraftTool::NewLine), window, cx)
             }),
         )))
-        .children(line.then(|| lines(app, at, detail, &view, window, cx)));
+        .children(line.then(|| lines(app, at, &view, window, cx)));
 
     div()
         .size_full()
@@ -147,7 +146,7 @@ pub fn render(
         .min_h(px(0.))
         .bg(theme::pane_bg())
         .child(body)
-        .child(footer(app, at, provider, &view))
+        .child(footer(app, at, provider, &view, cx))
         .into_any_element()
 }
 
@@ -165,7 +164,7 @@ fn entry(
         .pulls
         .editing
         .as_ref()
-        .is_some_and(|(held, entry)| held == at && *entry == id);
+        .is_some_and(|(held, entry)| held == at && entry.id == id);
     let agent = matches!(one.by, DraftBy::Agent(_));
     let by = match &one.by {
         DraftBy::Me => strong("Me"),
@@ -270,7 +269,7 @@ fn entry(
         root = root.child(text_area(eid("draft-text", id), &inputs.entry, window, cx));
         root = root.child(tools(app, view));
         root = match app.pulls.tool {
-            Some(DraftTool::Reference) => root.child(lines(app, at, detail, view, window, cx)),
+            Some(DraftTool::Reference) => root.child(lines(app, at, view, window, cx)),
             Some(DraftTool::Link) => root.child(link(app, detail, view, window, cx)),
             _ => root,
         };
@@ -391,19 +390,19 @@ fn tools(app: &AppState, view: &Entity<AppState>) -> AnyElement {
 fn lines(
     app: &AppState,
     at: &PullRef,
-    detail: Option<&PullDetail>,
     view: &Entity<AppState>,
     window: &Window,
     cx: &gpui::App,
 ) -> AnyElement {
-    let (Some(detail), Some(inputs)) = (detail, &app.items.inputs) else {
+    let held: Option<&PullView> = app.pulls.views.get(at);
+    let (Some(held), Some(inputs)) = (held, &app.items.inputs) else {
         return div().into_any_element();
     };
-    let found = changed_lines(detail, &inputs.tool.read(cx).value());
+    let found = held.changed_lines(&inputs.tool.read(cx).value());
     let more = found.len().saturating_sub(LINES_MAX);
     let mut last = String::new();
     let mut rows: Vec<AnyElement> = Vec::new();
-    for (ix, (reference, code)) in found.into_iter().take(LINES_MAX).enumerate() {
+    for (ix, (reference, code)) in found.iter().take(LINES_MAX).cloned().enumerate() {
         if reference.path != last {
             last = reference.path.clone();
             rows.push(faint(last.clone()).pt_1().into_any_element());
@@ -540,8 +539,16 @@ fn link(
         .into_any_element()
 }
 
-fn footer(app: &AppState, at: &PullRef, provider: &str, view: &Entity<AppState>) -> AnyElement {
-    let draft = app.pulls.drafts.get(at);
+fn footer(
+    app: &AppState,
+    at: &PullRef,
+    provider: &str,
+    view: &Entity<AppState>,
+    cx: &gpui::App,
+) -> AnyElement {
+    let draft = app.draft_now(at, cx);
+    let draft = draft.as_ref();
+    let old = app.verdict_is_old(at);
     let traits = app
         .binding(at.provider)
         .and_then(|held| app.providers.info(held))
@@ -622,6 +629,24 @@ fn footer(app: &AppState, at: &PullRef, provider: &str, view: &Entity<AppState>)
             words.join(" or ")
         )));
     }
+    if app.pulls.discarding.as_ref() == Some(at) && draft.is_some() {
+        let (gone, kept) = (at.clone(), view.clone());
+        return root
+            .debug_selector(|| "draft-discard-sure".into())
+            .child(inline_confirm(
+                "draft-discard",
+                "Discard the whole draft?",
+                "Discard",
+                "Keep",
+                true,
+                click(view, move |this, _, cx| this.discard_draft(&gone, cx)),
+                click(&kept, |this, _, cx| {
+                    this.pulls.discarding = None;
+                    cx.notify();
+                }),
+            ))
+            .into_any_element();
+    }
     root.children(
         (!traits.review_whole).then(|| faint(format!("{provider} takes the entries one by one."))),
     )
@@ -634,16 +659,17 @@ fn footer(app: &AppState, at: &PullRef, provider: &str, view: &Entity<AppState>)
             .child(div().flex_1())
             .children(draft.is_some().then(|| {
                 let to = at.clone();
-                ghost_button(
-                    "draft-discard",
-                    None,
-                    "Discard",
-                    click(view, move |this, _, cx| {
-                        this.pulls.editing = None;
-                        this.leave_review(&to, cx);
-                        this.edit_draft(&to, DraftEdit::Discard, cx)
-                    }),
-                )
+                div()
+                    .debug_selector(|| "draft-discard".into())
+                    .child(ghost_button(
+                        "draft-discard",
+                        None,
+                        "Discard",
+                        click(view, move |this, _, cx| {
+                            this.pulls.discarding = Some(to.clone());
+                            cx.notify();
+                        }),
+                    ))
             }))
             .child(primary_button_if(
                 "draft-publish",
@@ -654,9 +680,11 @@ fn footer(app: &AppState, at: &PullRef, provider: &str, view: &Entity<AppState>)
                     1 => "Publish 1 entry".to_string(),
                     n => format!("Publish {n} entries"),
                 },
-                can_publish(draft) && !busy,
+                can_publish(draft) && !busy && !old,
                 if busy {
                     "The review is on its way"
+                } else if old {
+                    "Somebody pushed. Reload, and look at the changes again"
                 } else {
                     "Accept or write an entry first"
                 },

@@ -5,7 +5,7 @@ use kubiq_host::tasksrc::forge::Forge;
 use kubiq_host::tasksrc::github::{self, CLOSED, Github};
 use kubiq_host::tasksrc::scenario::{ReviewCase, Scenario, Script, entry, run};
 use kubiq_host::tasksrc::wire::encode;
-use kubiq_host::tasksrc::{Binding, Halfway, Identity, TaskProvider, refusal};
+use kubiq_host::tasksrc::{Binding, Halfway, Identity, TaskProvider, Unsent, refusal};
 use kubiq_proto::connectors::ProviderId;
 use kubiq_proto::ids::ConnectionId;
 use kubiq_proto::providers::{
@@ -298,7 +298,7 @@ fn github_passes_the_scenario() {
     script.get("/repos/acme/shop/issues/88", is.clone());
     // The comment.
     let said = json!({ "id": 5, "user": { "login": "ada" }, "body": "Looking.", "created_at": IS });
-    script.on(
+    script.get("/repos/acme/shop/issues/88", is.clone()).on(
         "POST",
         "/repos/acme/shop/issues/88/comments",
         json!({ "body": "Looking." }),
@@ -693,6 +693,164 @@ fn a_new_reason_that_stops_halfway_says_that_the_issue_is_open() {
     assert!(refusal(&error).to_string().contains("open now"));
 }
 
+/// The answer to the first half is lost, so the issue can be open.
+#[test]
+fn a_new_reason_whose_first_answer_is_lost_is_read_again() {
+    let path = "/repos/acme/shop/issues/88";
+    let closed = with(
+        with(issue(88, "Retry", &[], &[], WAS), "state", json!("closed")),
+        "state_reason",
+        json!("completed"),
+    );
+    let script = script();
+    script.get(path, closed);
+    script.lose("PATCH", path, json!({ "state": "open" }));
+    let error = write(&script, ItemWrite::State("not_planned".into())).expect_err("lost");
+    script.done();
+    assert!(error.downcast_ref::<Halfway>().is_some());
+}
+
+/// The repository of the binding does not have it any more, so nothing is written to it.
+#[test]
+fn an_issue_that_moved_to_another_repository_is_missing() {
+    let path = "/repos/acme/shop/issues/88";
+    let moved = with(
+        issue(5, "Moved", &[], &[], WAS),
+        "url",
+        json!("https://api.github.com/repos/acme/plan/issues/5"),
+    );
+    let script = script();
+    let here = || json!({ "full_name": "acme/shop" });
+    for _ in 0..3 {
+        script
+            .get(path, moved.clone())
+            .get("/repos/acme/shop", here());
+    }
+    let id = RemoteItemId::new("88");
+    let opened = TaskProvider::open(&provider(&script), &who(), &binding(), &id);
+    assert!(matches!(
+        refusal(&opened.expect_err("moved")),
+        Refusal::Missing(_)
+    ));
+    for one in [
+        ItemWrite::Title("New".into()),
+        ItemWrite::Comment("Hi".into()),
+    ] {
+        let error = write(&script, one).expect_err("moved");
+        assert!(matches!(refusal(&error), Refusal::Missing(_)));
+    }
+    script.done();
+    // The case of the name is not another repository.
+    let mut upper = binding();
+    upper.container = kubiq_proto::tasksrc::RemoteContainerId::new("Acme/Shop");
+    let mut graph = links(88);
+    graph["variables"]["owner"] = json!("Acme");
+    graph["variables"]["name"] = json!("Shop");
+    let script = self::script();
+    script
+        .get(
+            "/repos/Acme/Shop/issues/88",
+            issue(88, "Retry", &[], &[], WAS),
+        )
+        .on("POST", "/graphql", graph, no_links());
+    TaskProvider::open(&provider(&script), &who(), &upper, &id).expect("the issue");
+}
+
+/// GitHub sends every request for the old name of a repository to another address. The issues are
+/// still there, so no read says that one is gone and none has the new name.
+#[test]
+fn a_repository_with_a_new_name_is_said_and_loses_no_issue() {
+    let gone = || json!({ "message": "Moved Permanently", "url": "https://api.github.com/repositories/7" });
+    let renamed = |script: &Script, path: &str, read: &dyn Fn(&Github) -> anyhow::Error| {
+        script.refuse("GET", path, Value::Null, 301, gone()).refuse(
+            "GET",
+            "/repos/acme/shop",
+            Value::Null,
+            301,
+            gone(),
+        );
+        let why = refusal(&read(&provider(script)));
+        assert_eq!(
+            why,
+            Refusal::Other(
+                "The repository has a new name. Choose it again in the settings.".into()
+            )
+        );
+        script.done();
+    };
+    let one = "/repos/acme/shop/issues/88";
+    let id = RemoteItemId::new("88");
+    let list = "/repos/acme/shop/issues?state=open&per_page=100";
+    renamed(&script(), list, &|github| {
+        github.query(&who(), &binding()).expect_err("renamed")
+    });
+    renamed(&script(), one, &|github| {
+        let ids = std::slice::from_ref(&id);
+        github.fetch(&who(), &binding(), ids).expect_err("renamed")
+    });
+    renamed(&script(), one, &|github| {
+        TaskProvider::open(github, &who(), &binding(), &id).expect_err("renamed")
+    });
+    let milestones = "/repos/acme/shop/milestones?state=open&per_page=100";
+    renamed(&script(), milestones, &|github| {
+        let query = ItemQuery::default();
+        let page = github.page(&who(), &binding(), &query, None);
+        page.map(|page| page.items).expect_err("renamed")
+    });
+    // The same when something on the way follows the address.
+    let new = with(
+        issue(88, "Retry", &[], &[], WAS),
+        "url",
+        json!("https://api.github.com/repos/acme/store/issues/88"),
+    );
+    for (path, answer) in [(one, new.clone()), (list, json!([new]))] {
+        let script = script();
+        script
+            .get(path, answer)
+            .get("/repos/acme/shop", json!({ "full_name": "acme/store" }));
+        let github = provider(&script);
+        let read = match path == one {
+            true => github.fetch(&who(), &binding(), std::slice::from_ref(&id)),
+            false => github.query(&who(), &binding()),
+        };
+        assert!(matches!(
+            refusal(&read.expect_err("renamed")),
+            Refusal::Other(why) if why.contains("a new name")
+        ));
+        script.done();
+    }
+    // The repository is where it was, and one issue is not.
+    let script = script();
+    script
+        .refuse("GET", one, Value::Null, 301, gone())
+        .get("/repos/acme/shop", json!({ "full_name": "Acme/Shop" }));
+    let read = provider(&script).fetch(&who(), &binding(), std::slice::from_ref(&id));
+    assert!(read.expect("the pass goes on").is_empty());
+    script.done();
+}
+
+/// A new child whose first read fails can be asked for again. After the request for it, it cannot.
+#[test]
+fn a_new_step_says_whether_it_was_sent() {
+    let path = "/repos/acme/shop/issues/88";
+    let step = || ItemWrite::CreateStep { title: "S".into() };
+    let unsent = |script: &Script| {
+        let error = write(script, step()).expect_err("no answer");
+        script.done();
+        assert!(matches!(refusal(&error), Refusal::Unreachable(_)));
+        error.is::<Unsent>()
+    };
+    let first = script();
+    first.lose("GET", path, Value::Null);
+    assert!(unsent(&first));
+    let second = script();
+    second
+        .get(path, issue(88, "Retry", &[], &[], WAS))
+        .get(&format!("{path}/sub_issues?per_page=1"), json!([]))
+        .lose("POST", "/repos/acme/shop/issues", json!({ "title": "S" }));
+    assert!(!unsent(&second));
+}
+
 /// A pass reads the issues that have a link. GitHub answers a moved one from its new repository.
 #[test]
 fn a_fetch_has_the_owners_and_leaves_out_an_issue_that_moved() {
@@ -708,6 +866,7 @@ fn a_fetch_has_the_owners_and_leaves_out_an_issue_that_moved() {
             issue(88, "Retry", &[], &["ada"], WAS),
         )
         .get("/repos/acme/shop/issues/89", moved)
+        .get("/repos/acme/shop", json!({ "full_name": "acme/shop" }))
         .get("/user", json!({ "login": "ada", "name": "Ada" }));
     let ids = ["88", "89"].map(RemoteItemId::new);
     let github = provider(&script);

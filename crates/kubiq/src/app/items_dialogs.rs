@@ -16,13 +16,26 @@ use crate::state::providers::Ask;
 impl AppState {
     pub(super) fn show_items_dialog(&mut self, dialog: ItemsDialog, cx: &mut Context<Self>) {
         self.close_menu(cx);
+        self.items.dialog_ask = None;
+        self.items.dialog_refused = None;
         self.items.dialog = Some(dialog);
         cx.notify();
     }
 
+    /// Close the menu of the dialog. The editor of a custom field is behind the dialog, and keeps
+    /// what is typed.
+    fn close_dialog_menu(&mut self, cx: &mut Context<Self>) {
+        let menu = &self.workbench.open_menu;
+        if !matches!(menu, Some(MenuId::Work(WorkMenu::Field(_)))) {
+            self.close_menu(cx);
+        }
+    }
+
     pub fn close_items_dialog(&mut self, cx: &mut Context<Self>) {
-        self.close_menu(cx);
+        self.close_dialog_menu(cx);
         self.items.dialog = None;
+        self.items.dialog_ask = None;
+        self.items.dialog_refused = None;
         cx.notify();
     }
 
@@ -78,7 +91,7 @@ impl AppState {
         }
     }
 
-    fn dialog_text(&self, cx: &App) -> (String, String) {
+    pub(super) fn dialog_text(&self, cx: &App) -> (String, String) {
         self.items
             .inputs
             .as_ref()
@@ -196,11 +209,20 @@ impl AppState {
         let Some(dialog) = self.items.dialog.clone() else {
             return;
         };
-        self.close_menu(cx);
+        if self.items.dialog_ask.is_some() {
+            return;
+        }
+        self.close_dialog_menu(cx);
         match dialog {
-            ItemsDialog::Confirm { item, write, .. } => {
+            ItemsDialog::Confirm {
+                item,
+                write,
+                owners,
+                from,
+                ..
+            } => {
                 self.items.dialog = None;
-                self.send_item_write(item, write, true, cx);
+                self.send_item_write(item, write, Some(owners), from, cx);
             }
             ItemsDialog::ConfirmPull {
                 pull, write, head, ..
@@ -221,11 +243,11 @@ impl AppState {
             }
             ItemsDialog::Work(held) => {
                 let plan = held.plan();
-                self.ask_verb(held.item, |ask, item| ProvidersRequest::WorkOn {
-                    ask,
-                    item,
-                    plan,
-                });
+                self.ask_from_dialog(
+                    held.item,
+                    |ask, item| ProvidersRequest::WorkOn { ask, item, plan },
+                    cx,
+                );
             }
             ItemsDialog::OpenPull(held) => {
                 let (title, body) = self.dialog_text(cx);
@@ -233,27 +255,37 @@ impl AppState {
                     return;
                 }
                 let (new, state) = held.plan(&title, &body);
-                self.ask_verb(held.item, |ask, item| ProvidersRequest::OpenPull {
-                    ask,
-                    item,
-                    new: Box::new(new),
-                    state,
-                });
+                self.ask_from_dialog(
+                    held.item,
+                    |ask, item| ProvidersRequest::OpenPull {
+                        ask,
+                        item,
+                        new: Box::new(new),
+                        state,
+                        owners: Some(held.owners),
+                        revision: Some(held.revision),
+                    },
+                    cx,
+                );
             }
             ItemsDialog::Finish(held) => {
                 let plan = held.plan(&self.dialog_text(cx).1);
-                self.ask_verb(held.item, |ask, item| ProvidersRequest::Finish {
-                    ask,
-                    item,
-                    plan,
-                });
+                self.ask_from_dialog(
+                    held.item,
+                    |ask, item| ProvidersRequest::Finish { ask, item, plan },
+                    cx,
+                );
             }
             ItemsDialog::Link { item, branch } => {
-                self.ask_verb(item, |ask, item| ProvidersRequest::LinkBranch {
-                    ask,
+                self.ask_from_dialog(
                     item,
-                    branch: Some(branch),
-                });
+                    |ask, item| ProvidersRequest::LinkBranch {
+                        ask,
+                        item,
+                        branch: Some(branch),
+                    },
+                    cx,
+                );
             }
             ItemsDialog::Merge {
                 pull,
@@ -292,6 +324,8 @@ impl AppState {
                         task,
                         push,
                         pull,
+                        owners: held.owners,
+                        revision: held.revision,
                     }
                 });
             }
@@ -331,8 +365,14 @@ impl AppState {
             .binding(provider)
             .map(|binding| binding.setup.new_values.clone())
             .unwrap_or_default();
-        // A new item made under a filter must not vanish behind it.
-        values.extend(self.items.fields.clone());
+        // A new item made under a filter must not vanish behind it. The filter is about the only
+        // provider of the list.
+        if self
+            .only(&self.items_choice(cx))
+            .is_some_and(|one| one.id == provider)
+        {
+            values.extend(self.items.fields.clone());
+        }
         let new = held.plan(&title, &body, values);
         self.ask_providers(ask, |ask| ProvidersRequest::Create {
             ask,
@@ -340,6 +380,7 @@ impl AppState {
             new: Box::new(new),
             // The dialog makes no step, and only a step asks.
             confirmed: false,
+            owners: None,
         });
     }
 

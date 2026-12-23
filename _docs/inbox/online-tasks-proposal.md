@@ -11,6 +11,10 @@ depends_on: [inbox-upstream-projects, inbox-task-sources, feat-workbench, tech-t
 
 # Proposal — online tasks, how a person works with remote items and pull requests
 
+**Built (`D301` to `D307`):** the four ways to work, the three kinds of tab, the browser, the pull requests, the
+review draft and the agent tools, for GitHub, with the tracker half for Trello.
+**Not built:** the other providers (`G640`), the poll for review requests (`G641`) and the chat `@` menu (`G650`).
+
 A team that runs its work in Azure DevOps, GitHub, GitLab, Jira or Trello has its task list there. This
 proposal makes that tracker the source of truth, and makes Kubiq the place where the work on its items
 happens.

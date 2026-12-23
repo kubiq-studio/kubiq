@@ -149,6 +149,22 @@ impl Fixture {
         );
     }
 
+    /// Whether an element with this debug selector is on screen.
+    pub fn drawn(&self, cx: &TestAppContext, selector: &'static str) -> bool {
+        gpui::VisualTestContext::from_window(self.window.into(), cx)
+            .debug_bounds(selector)
+            .is_some()
+    }
+
+    /// Click the middle of the element with this debug selector.
+    #[allow(dead_code)]
+    pub fn click(&self, cx: &mut TestAppContext, selector: &'static str) {
+        let mut cx = gpui::VisualTestContext::from_window(self.window.into(), cx);
+        let bounds = cx.debug_bounds(selector).expect("the element is drawn");
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+
     /// The provider requests said since the last look.
     pub fn requests(&self) -> Vec<ProvidersRequest> {
         self.said()

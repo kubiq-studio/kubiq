@@ -11,6 +11,12 @@ depends_on: [inbox-online-tasks, inbox-task-sources, feat-connectors, tech-trans
 
 # Proposal — upstream projects, the common ground of the providers and how a project is configured
 
+**Built (`D301` to `D307`):** the list of providers, their settings pages, the roles, the categories, custom
+fields, rights, the two traits, the scenario test and the two-step connect page. The interface calls an upstream a
+*project provider*.
+**Not built:** GitLab, Jira and Gitea as providers (`G640`), and Bitbucket. `ItemWrite` cannot change the priority,
+the cycle, the area or the estimate (`G638`). No provider was tried with a real account (`G634`).
+
 [`online-tasks-proposal`](./online-tasks-proposal.md) says how a person works with a remote item, and holds the
 staging and what the owner settled. This document says how a Kubiq project is connected to the places those items
 come from, and what they have in common. Its decisions are `U1` to `U9`.

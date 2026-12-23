@@ -169,6 +169,17 @@ pub fn plain(name: &str) -> &str {
     name.strip_prefix("refs/heads/").unwrap_or(name)
 }
 
+/// A branch as its own repository names it: `origin/main` is `main` when `origin` is a remote here.
+pub fn without_remote(root: &Path, name: &str) -> String {
+    let name = plain(name);
+    let name = name.strip_prefix("refs/remotes/").unwrap_or(name);
+    remotes(root)
+        .iter()
+        .find_map(|(remote, _)| name.strip_prefix(remote.as_str())?.strip_prefix('/'))
+        .unwrap_or(name)
+        .to_string()
+}
+
 /// Whether the source of a pull request is in a fork: `owner:branch`.
 pub fn is_fork(source: &str) -> bool {
     source.contains(':')
@@ -245,6 +256,22 @@ pub fn remotes(root: &Path) -> Vec<(String, String)> {
             let push = remote.pushurl().ok().flatten().map(str::to_string);
             let url = push.or_else(|| remote.url().ok().map(str::to_string))?;
             Some((name.to_string(), url))
+        })
+        .collect()
+}
+
+/// The branch that each remote starts from, when this repository knows it.
+pub fn default_branches(root: &Path) -> Vec<String> {
+    let Ok(repo) = open(root) else {
+        return Vec::new();
+    };
+    remotes(root)
+        .iter()
+        .filter_map(|(remote, _)| {
+            let head = repo.find_reference(&format!("refs/remotes/{remote}/HEAD"));
+            let full = head.ok()?.symbolic_target().ok()??.to_string();
+            let name = full.strip_prefix(&format!("refs/remotes/{remote}/"))?;
+            Some(name.to_string())
         })
         .collect()
 }

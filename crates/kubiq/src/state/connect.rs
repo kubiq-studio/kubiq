@@ -102,6 +102,13 @@ impl ConnectForm {
             .and_then(|app| app.origin.clone())
     }
 
+    /// The server that a typed token is for. `None` is the cloud, or an own server with no
+    /// address yet.
+    pub fn token_place(&self) -> Option<String> {
+        let address = self.instance()?;
+        Some(origin(&address).unwrap_or(address))
+    }
+
     /// The address that decides which ways in work. An own server with no address yet is still an
     /// own server, so the provider's example stands for it.
     fn located(&self) -> Option<String> {
@@ -293,10 +300,9 @@ impl ConnectForm {
                     self.host()
                 ),
             ),
-            (
-                ConnectError::BadInstance | ConnectError::Tls(_) | ConnectError::NotRenewed(_),
-                _,
-            ) => (address, note),
+            (ConnectError::BadInstance | ConnectError::Tls(_) | ConnectError::NotRenewed(_), _) => {
+                (address, note)
+            }
             (ConnectError::Http(detail), _) if detail.contains("404") => (address, note),
             (ConnectError::NoApplication, _) => (
                 if self.asks_client_id() {

@@ -45,6 +45,8 @@ pub mod image_edit;
 pub mod item;
 pub mod items;
 pub mod items_dialogs;
+pub mod items_edit;
+pub mod items_rows;
 pub mod kb;
 pub mod layout;
 pub mod logs;

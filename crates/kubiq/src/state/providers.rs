@@ -16,8 +16,8 @@ use kubiq_proto::providers::{ProviderRow, ProvidersEvent, Work};
 use kubiq_proto::tasksrc::{Binding, ProviderInfo};
 
 use crate::state::items::ItemsAsk;
-use crate::state::pulls::PullsAsk;
 use crate::state::providers_page::{Explore, ProviderPage, ProvidersMenu, SettingsAsk};
+use crate::state::pulls::PullsAsk;
 
 /// What a question was asked for, which is who gets its answer. A new consumer adds a variant here
 /// and its arm in `AppState::apply_providers_answer`.
@@ -48,10 +48,9 @@ impl Ask {
                         ) | Ask::Pulls(PullsAsk::List)
                     )
             }
-            ProvidersEvent::Item { .. } => matches!(
-                self,
-                Ask::Items(ItemsAsk::Verb(_) | ItemsAsk::Copy(_))
-            ),
+            ProvidersEvent::Item { .. } => {
+                matches!(self, Ask::Items(ItemsAsk::Verb(_) | ItemsAsk::Copy(_)))
+            }
             _ => false,
         }
     }
@@ -103,6 +102,23 @@ impl ProvidersState {
         self.rows.iter().filter(|row| !row.binding.setup.draft)
     }
 
+    /// How many providers in use answer, and which ones refused. `true` when one did.
+    pub fn count_line(&self) -> Option<(String, bool)> {
+        let all = self.active().count();
+        let refused: Vec<&str> = self
+            .active()
+            .filter(|row| row.refused.is_some())
+            .map(|row| row.binding.title())
+            .collect();
+        let live = all - refused.len();
+        let noun = if all == 1 { "provider" } else { "providers" };
+        let mut line = format!("{live} of {all} project {noun}");
+        if !refused.is_empty() {
+            line.push_str(&format!(" \u{b7} {} refused", refused.join(", ")));
+        }
+        (all > 0).then_some((line, !refused.is_empty()))
+    }
+
     /// The provider of this build that a connection signs in to.
     pub fn info_for(&self, connection: &Connection) -> Option<&ProviderInfo> {
         self.infos
@@ -120,6 +136,16 @@ impl ProvidersState {
     /// Whether copies are kept in step. One switch for the project, kept on each provider.
     pub fn keeps_in_step(&self) -> bool {
         self.rows.iter().any(|row| row.binding.setup.keep_in_step)
+    }
+}
+
+/// A product with the name of an account at it. A connection that has the name of its product says
+/// it once.
+pub fn named(product: &str, account: &str) -> String {
+    if product.trim().to_lowercase() == account.trim().to_lowercase() {
+        product.to_string()
+    } else {
+        format!("{product} \u{b7} {account}")
     }
 }
 
@@ -141,6 +167,7 @@ pub fn answers(event: &ProvidersEvent) -> Option<TaskSrcQueryId> {
         | ProvidersEvent::Pulls { ask, .. }
         | ProvidersEvent::Pull { ask, .. } => Some(*ask),
         ProvidersEvent::Config { .. }
+        | ProvidersEvent::Unreadable { .. }
         | ProvidersEvent::Draft { .. }
         | ProvidersEvent::ItemChanged { .. } => None,
     }

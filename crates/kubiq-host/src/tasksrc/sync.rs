@@ -61,12 +61,13 @@ use super::service::hold;
 use super::store::{self, TasksrcFile};
 use super::{Binding, Direction, Identity, LinkState, Registry, SyncState, TaskLink, TaskProvider};
 use crate::connectors::store::Store;
+use crate::mission::prompts;
 use crate::reply::Reply;
 use crate::settings::Settings;
 use crate::store::project_dir::ProjectDirs;
 use crate::work::Work;
 use kubiq_proto::ids::BindingId;
-use kubiq_proto::providers::{Action, Person, Refusal, Right, Setup, Way};
+use kubiq_proto::providers::{Owners, Person, Refusal, Right, Way};
 
 // ── the per-field hash keys ──────────────────────────────────────────
 
@@ -180,6 +181,28 @@ impl Pass {
             && self.drifted.is_empty()
             && self.conflicted.is_empty()
     }
+}
+
+/// Put the value that the item has now in each difference that a push replaces. Answers whether
+/// the row showed another one.
+fn show_now(binding: &Binding, item: &RemoteItem, row: &mut TaskLink) -> bool {
+    let mut other = false;
+    for held in &mut row.drift {
+        let now = outbound::remote_text(binding, item, &held.field);
+        if outbound::is_writable(&held.field) && held.remote != now {
+            held.remote = now;
+            other = true;
+        }
+    }
+    other
+}
+
+/// A person who settles the fields that differ one way.
+struct Force<'a> {
+    side: DriftSide,
+    fields: Vec<String>,
+    /// Who had the item when the person said so.
+    shown: Option<&'a Owners>,
 }
 
 /// What one item's pass did to one task.
@@ -334,48 +357,29 @@ impl<'a> Reconcile<'a> {
             .collect()
     }
 
-    /// The fields of a push that the user has no right to make without a question. A timer cannot
-    /// ask, and `forced` is a person who chose this side.
-    ///
-    /// A binding from before the settings of a project provider pushes as it always did.
-    fn withheld(
+    /// Why the changes of the user do not go to this item, when it is not the user's to change
+    /// (`D306`). A timer cannot ask, and `shown` is who had the item when a person chose this side.
+    fn held_back(
         &self,
         binding: &Binding,
         item: &RemoteItem,
-        fields: &[&'static str],
-        forced: bool,
-    ) -> Vec<&'static str> {
-        if fields.is_empty() || binding.setup == Setup::default() {
-            return Vec::new();
-        }
-        let mut item = item.clone();
+        shown: Option<&Owners>,
+    ) -> Option<String> {
         let Some(me) = self.me() else {
-            return fields.to_vec();
+            return Some("Not sent: it is not known who the connection signs in as.".into());
         };
+        let mut item = item.clone();
+        // A pass reads what the provider answers, and an older provider names people only.
+        super::fill_facts(&mut item, me);
         rights::mark_me(&mut item, me);
-        let rights = rights::of_item(
-            binding,
-            &self.provider.traits(),
-            None,
-            &BTreeMap::new(),
-            &Right::Absent,
-            &item,
-        );
-        fields
-            .iter()
-            .copied()
-            .filter(|field| {
-                let action = match *field {
-                    FIELD_TITLE => Action::Title,
-                    FIELD_BODY => Action::Body,
-                    FIELD_LANE => Action::State,
-                    FIELD_LABELS => Action::Labels,
-                    // No provider takes the others, and the patch leaves them out itself.
-                    _ => return false,
-                };
-                rights::enforce(rights.of(action), forced).is_err()
-            })
-            .collect()
+        match rights::of_owner(binding, &item) {
+            Right::Ask(_) if rights::answered(shown, &item) => None,
+            Right::Ask(whose) => Some(format!(
+                "Not sent: {whose}. Compare the two sides at the task to send it."
+            )),
+            Right::Denied(why) => Some(format!("Not sent: {why}")),
+            Right::Allowed | Right::Absent => None,
+        }
     }
 
     /// What the fetched set means for the project's tasks and the binding's link rows.
@@ -403,6 +407,7 @@ impl<'a> Reconcile<'a> {
         let present: HashSet<TaskId> = tasks.iter().map(|task| task.id).collect();
         file.links
             .retain(|row| row.binding != binding.id || present.contains(&row.task));
+        file.remote_text.retain(|task| present.contains(task));
 
         let linked: HashMap<String, TaskId> = file
             .links
@@ -532,12 +537,16 @@ impl<'a> Reconcile<'a> {
     /// A forced push is made even on a [`Direction::Pull`] binding. `R13` exists to stop a first
     /// binding writing to somebody's board *silently*, and a button pressed beside the two values
     /// is the opposite of silent.
+    ///
+    /// The button is about the values beside it. When the item has another one now, a push is
+    /// refused, and the row in `file` has the new value.
     pub fn resolve(
         &self,
         binding: &Binding,
         file: &mut TasksrcFile,
         task: TaskId,
         side: DriftSide,
+        shown: Option<&Owners>,
         now: DateTime<Utc>,
     ) -> Result<Pass> {
         let fields: Vec<String> = file
@@ -551,7 +560,12 @@ impl<'a> Reconcile<'a> {
         if side == DriftSide::Push {
             binding.direction = Direction::TwoWay;
         }
-        self.one_forcing(&binding, file, task, Some((side, fields)), now)
+        let force = Force {
+            side,
+            fields,
+            shown,
+        };
+        self.one_forcing(&binding, file, task, Some(&force), now)
     }
 
     fn one_forcing(
@@ -559,7 +573,7 @@ impl<'a> Reconcile<'a> {
         binding: &Binding,
         file: &mut TasksrcFile,
         task: TaskId,
-        force: Option<(DriftSide, Vec<String>)>,
+        force: Option<&Force>,
         now: DateTime<Utc>,
     ) -> Result<Pass> {
         let mut pass = Pass::default();
@@ -589,7 +603,23 @@ impl<'a> Reconcile<'a> {
         let Some(record) = record else {
             return Ok(pass);
         };
-        let applied = self.apply_forcing(binding, file, &item, &record, force.as_ref(), now);
+        if let Some(force) = force.filter(|force| force.side == DriftSide::Push)
+            && let Some(why) = self.held_back(binding, &item, force.shown)
+        {
+            return Err(Refusal::Denied(why).into());
+        }
+        if force.is_some_and(|force| force.side == DriftSide::Push)
+            && let Some(held) = file.links.iter_mut().find(|held| held.task == task)
+            && show_now(binding, &item, held)
+        {
+            return Err(Refusal::Conflict(
+                "Somebody changed this at the project provider after it was shown here. Look at \
+                 the new value first."
+                    .into(),
+            )
+            .into());
+        }
+        let applied = self.apply_forcing(binding, file, &item, &record, force, now);
         if !applied.messages.is_empty() {
             pass.updated.push(task);
         }
@@ -629,7 +659,7 @@ impl<'a> Reconcile<'a> {
         file: &mut TasksrcFile,
         item: &RemoteItem,
         record: &TaskRecord,
-        force: Option<&(DriftSide, Vec<String>)>,
+        force: Option<&Force>,
         now: DateTime<Utc>,
     ) -> Applied {
         let caps = self.provider.caps();
@@ -653,7 +683,7 @@ impl<'a> Reconcile<'a> {
             let decision = match force {
                 // A hand resolution overrides the table for the fields somebody was shown, and
                 // for those only.
-                Some((side, forced)) if forced.iter().any(|held| held == field) => match side {
+                Some(force) if force.fields.iter().any(|held| held == field) => match force.side {
                     DriftSide::Push => Decision::Push,
                     DriftSide::Pull => Decision::Pull,
                 },
@@ -674,11 +704,17 @@ impl<'a> Reconcile<'a> {
             .filter(|(_, decision)| matches!(decision.side(), Some(DriftSide::Push)))
             .map(|(field, _)| *field)
             .collect();
-        let withheld = if binding.writes() {
-            self.withheld(binding, item, &wanted, force.is_some())
-        } else {
-            Vec::new()
+        // No provider takes the other fields, and the patch leaves them out itself.
+        let mut withheld: Vec<&str> = wanted.clone();
+        withheld
+            .retain(|field| matches!(*field, FIELD_TITLE | FIELD_BODY | FIELD_LANE | FIELD_LABELS));
+        let held_back = match binding.writes() && !withheld.is_empty() {
+            true => self.held_back(binding, item, force.and_then(|force| force.shown)),
+            false => None,
         };
+        if held_back.is_none() {
+            withheld.clear();
+        }
         wanted.retain(|field| !withheld.contains(field));
         let planned = outbound::push_patch(binding, &caps, record, &wanted);
         let mut pushed = false;
@@ -719,7 +755,10 @@ impl<'a> Reconcile<'a> {
         let mut drift: Vec<FieldDrift> = Vec::new();
         let mut losers: Vec<String> = Vec::new();
         for (field, decision) in &decisions {
-            let row = outbound::row(binding, &caps, record, item, field, *decision);
+            let mut row = outbound::row(binding, &caps, record, item, field, *decision);
+            if let Some(why) = held_back.as_ref().filter(|_| withheld.contains(field)) {
+                row.note = why.clone();
+            }
             let stands = match decision {
                 // Both sides moved: the switch settled it, and the row is the record of what was
                 // replaced — which is what makes the force buttons safe to press.
@@ -734,7 +773,8 @@ impl<'a> Reconcile<'a> {
                         },
                         match side {
                             DriftSide::Pull => row.local.clone(),
-                            DriftSide::Push => row.remote.clone(),
+                            // Agents read the comments of a task, and other people wrote this one.
+                            DriftSide::Push => prompts::data(&row.remote),
                         }
                     ));
                     true
@@ -1192,17 +1232,29 @@ fn pass(job: &Job, project: ProjectId, binding: Binding) {
     };
     let gate = job.lines.of(&path).gate;
     let held = hold(&gate);
-    file = store::load(&path);
+    file = match store::read(&path) {
+        Ok(file) => file,
+        Err(why) => {
+            job.everyone
+                .send(super::service::failed(project, &file, why));
+            return;
+        }
+    };
     // The settings can change during the fetch. A provider that was removed or paused since gets
     // nothing.
     if !file.binding(binding.id).is_some_and(in_step) {
         return;
     }
-    let pass = run.reconcile(&binding, &mut file, &items, Utc::now());
-    if let Err(error) = store::save(&path, &file) {
+    let mut pass = run.reconcile(&binding, &mut file, &items, Utc::now());
+    let unsaved = store::save(&path, &file).err().map(|error| {
         tracing::warn!("a task source could not be written: {error}");
-    }
+        // The links are still the old ones, so nobody hears of the new ones.
+        pass.links.clear();
+        file = store::load(&path);
+        format!("The links of the tasks could not be written: {error}")
+    });
     drop(held);
+    let error = unsaved.or(pass.stopped.map(|why| why.to_string()));
 
     for message in pass.messages {
         job.everyone.send(message);
@@ -1216,13 +1268,13 @@ fn pass(job: &Job, project: ProjectId, binding: Binding) {
     }
     job.everyone.send(Message::TaskSourceState {
         project_id: project,
-        state: match pass.stopped {
+        state: match error {
             Some(_) => SyncState::Failed,
             None => SyncState::Idle,
         },
         last_sync: Some(Utc::now()),
         drifted: drifted(&file),
-        error: pass.stopped.map(|why| why.to_string()),
+        error,
     });
 }
 

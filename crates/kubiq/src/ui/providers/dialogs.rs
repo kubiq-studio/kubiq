@@ -9,6 +9,7 @@ use kubiq_proto::ids::ConnectionId;
 use super::{Choice, click, faint};
 use crate::app::AppState;
 use crate::state::Layer;
+use crate::state::providers::named;
 use crate::state::providers_page::{ExploreTab, ProvidersMenu};
 use crate::state::settings::Status;
 use crate::theme::{self, Family, Role};
@@ -35,7 +36,7 @@ pub fn add_dialog(
     let ids: Vec<ConnectionId> = offered.iter().map(|one| one.id).collect();
     let mut items: Vec<String> = offered
         .iter()
-        .map(|one| format!("{} \u{b7} {}", one.provider.label(), one.label))
+        .map(|one| named(one.provider.label(), &one.label))
         .collect();
     items.push("New connection\u{2026}".into());
     let selected = ids.iter().position(|id| Some(*id) == picked);

@@ -1,13 +1,14 @@
 //! The pull requests of the Tasks mode: the lists, each one that is open, and the review draft.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use gpui::{ListAlignment, ListState, px};
 use kubiq_proto::ids::{BindingId, DraftEntryId, ProjectId, TaskSrcQueryId};
 use kubiq_proto::providers::{
-    Anchor, CheckState, DraftAt, PatchLine, PullDetail, PullFilter, PullRef, PullRow, Refusal,
-    ReviewDraft, Rights, Side, Thread, patch_lines,
+    Action, Anchor, CheckState, DraftAt, DraftEntry, PatchLine, PullDetail, PullFilter, PullRef,
+    PullRow, Refusal, ReviewDraft, Rights, Side, Thread, patch_lines,
 };
 use serde::{Deserialize, Serialize};
 
@@ -71,9 +72,13 @@ pub struct PullView {
     pub detail: Option<PullDetail>,
     pub rights: Rights,
     pub trouble: Option<Refusal>,
-    /// The host refused a vote or a merge because the head moved, and why it says so. It stays
-    /// until the user reloads, so a refresh that comes on its own does not hide it.
-    pub moved: Option<String>,
+    /// Somebody pushed after the detail was read. The detail stays the one that the user read until
+    /// a reload, and nothing is decided on it.
+    pub moved: bool,
+    /// The provider refused a write as a conflict. It stays until a reload.
+    pub conflict: Option<String>,
+    /// The user asked for the last changes, so the next answer replaces the detail.
+    pub reload: bool,
     pub page: PullPage,
     /// The rows of the Files page. They are made once for each answer, because a patch can be long.
     pub rows: Rc<Vec<FileRow>>,
@@ -81,7 +86,12 @@ pub struct PullView {
     pub widest: usize,
     pub list: ListState,
     pub lit: Option<usize>,
+    lines: RefCell<ChangedLines>,
 }
+
+/// The changed lines for one search, because a patch can be long and the search is drawn each
+/// frame.
+type ChangedLines = Option<(String, Rc<Vec<(CodeRef, String)>>)>;
 
 impl Default for PullView {
     fn default() -> Self {
@@ -89,12 +99,15 @@ impl Default for PullView {
             detail: None,
             rights: Rights::default(),
             trouble: None,
-            moved: None,
+            moved: false,
+            conflict: None,
+            reload: false,
             page: PullPage::default(),
             rows: Rc::default(),
             widest: 0,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             lit: None,
+            lines: RefCell::default(),
         }
     }
 }
@@ -108,7 +121,32 @@ impl PullView {
             .unwrap_or_default()
     }
 
+    /// The changed lines that a comment can name, for one search text.
+    pub fn changed_lines(&self, query: &str) -> Rc<Vec<(CodeRef, String)>> {
+        let mut held = self.lines.borrow_mut();
+        if let Some((last, lines)) = &*held
+            && last == query
+        {
+            return lines.clone();
+        }
+        let detail = self.detail.as_ref();
+        let lines = Rc::new(detail.map_or_else(Vec::new, |one| changed_lines(one, query)));
+        *held = Some((query.to_string(), lines.clone()));
+        lines
+    }
+
+    /// Take an answer. One with another head waits for the user, who decides on what is on screen.
     pub fn take(&mut self, detail: PullDetail, rights: Rights) {
+        if !self.reload && self.detail.is_some() && self.head() != detail.head {
+            self.moved = true;
+            return;
+        }
+        if self.reload {
+            self.reload = false;
+            self.moved = false;
+            self.conflict = None;
+        }
+        self.lines.take();
         let rows = file_rows(&detail);
         if rows.len() != self.rows.len() {
             self.list = ListState::new(rows.len(), ListAlignment::Top, px(400.));
@@ -254,7 +292,7 @@ pub fn code_refs(text: &str) -> Vec<CodeRef> {
 }
 
 /// The changed lines of a pull request that a comment can name, for the code reference tool.
-pub fn changed_lines(detail: &PullDetail, query: &str) -> Vec<(CodeRef, String)> {
+fn changed_lines(detail: &PullDetail, query: &str) -> Vec<(CodeRef, String)> {
     let query = query.trim().to_lowercase();
     let mut out = Vec::new();
     for file in &detail.files {
@@ -288,6 +326,15 @@ pub fn anchor(at: &CodeRef) -> DraftAt {
     })
 }
 
+/// The draft with the text that is typed now, which *Publish* keeps before it sends.
+pub fn with_typed(draft: &ReviewDraft, entry: DraftEntryId, text: &str) -> ReviewDraft {
+    let mut out = draft.clone();
+    if let Some(entry) = out.entries.iter_mut().find(|one| one.id == entry) {
+        entry.text = text.into();
+    }
+    out
+}
+
 /// How many entries *Publish* sends.
 pub fn goes(draft: Option<&ReviewDraft>) -> usize {
     draft.map_or(0, |draft| {
@@ -298,6 +345,14 @@ pub fn goes(draft: Option<&ReviewDraft>) -> usize {
 /// Whether *Publish* has something to send: an entry or a verdict.
 pub fn can_publish(draft: Option<&ReviewDraft>) -> bool {
     goes(draft) > 0 || draft.is_some_and(|draft| draft.verdict.is_some())
+}
+
+/// Said when a decision would be about changes that are not the last ones.
+pub const MOVED: &str = "Somebody pushed. Look at the changes again.";
+
+/// Whether a write decides on the changes, so it needs the last head.
+pub fn decides(action: Action) -> bool {
+    matches!(action, Action::Vote | Action::Merge | Action::AutoMerge)
 }
 
 /// The threads with the open ones first. The order of the provider stays inside each half.
@@ -376,8 +431,10 @@ pub struct PullsState {
     pub unsent: BTreeMap<PullRef, Vec<String>>,
     /// The pull requests whose draft is on the right.
     pub reviewing: BTreeSet<PullRef>,
-    /// The entry that is edited.
-    pub editing: Option<(PullRef, DraftEntryId)>,
+    /// The entry that is edited, as it was at the start. Its draft can arrive later.
+    pub editing: Option<(PullRef, DraftEntry)>,
+    /// *Discard* was pressed, and asks before it does it.
+    pub discarding: Option<PullRef>,
     pub tool: Option<DraftTool>,
     /// The address in the link tool is not one that opens.
     pub bad_link: bool,
@@ -387,7 +444,35 @@ pub struct PullsState {
     pub here: BTreeMap<PullRef, ProjectId>,
 }
 
+impl PullsAsk {
+    /// The provider whose pull requests the answer is about.
+    pub fn provider(&self) -> Option<BindingId> {
+        match self {
+            PullsAsk::List => None,
+            PullsAsk::Open(at)
+            | PullsAsk::Write(at, _)
+            | PullsAsk::CheckOut(at, _)
+            | PullsAsk::Publish(at) => Some(at.provider),
+        }
+    }
+}
+
 impl PullsState {
+    /// Forget every pull request of a provider. The host has the drafts, so they are read again.
+    pub fn forget(&mut self, id: BindingId) {
+        self.views.retain(|at, _| at.provider != id);
+        self.drafts.retain(|at, _| at.provider != id);
+        self.unsent.retain(|at, _| at.provider != id);
+        self.reviewing.retain(|at| at.provider != id);
+        self.strategy.retain(|at, _| at.provider != id);
+        self.here.retain(|at, _| at.provider != id);
+        self.rows.remove(&id);
+        self.trouble.remove(&id);
+        self.picked.take_if(|at| at.provider == id);
+        self.editing.take_if(|(at, _)| at.provider == id);
+        self.discarding.take_if(|at| at.provider == id);
+    }
+
     /// The reviews that wait for the user, over every provider.
     pub fn needs_me(&self) -> usize {
         self.rows

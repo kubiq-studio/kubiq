@@ -221,6 +221,78 @@ fn connect_marks_every_row_that_needs_an_answer(cx: &mut TestAppContext) {
     assert!(faults.contains_key(&ConnectField::Token));
 }
 
+/// What was typed for one provider, or one server, never goes to another one.
+#[gpui::test]
+fn a_typed_token_does_not_follow_to_another_place(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let typed = |cx: &TestAppContext| {
+        fixture.state.read_with(cx, |state, cx| {
+            [
+                &state.connect_secret_input,
+                &state.connect_instance_input,
+                &state.connect_client_id_input,
+            ]
+            .map(|input| input.read(cx).value().to_string())
+        })
+    };
+    let fill = |cx: &mut TestAppContext| {
+        fixture.type_in(cx, |state| state.connect_secret_input.clone(), "not-real");
+        fixture.type_in(
+            cx,
+            |state| state.connect_instance_input.clone(),
+            "a.example",
+        );
+        fixture.type_in(cx, |state| state.connect_client_id_input.clone(), "client");
+    };
+    fixture.with(cx, |state, window, cx| {
+        state.open_connect(window, cx);
+        state.pick_connect_provider(ProviderId::Github, cx);
+    });
+    fill(cx);
+    fixture.with(cx, |state, _, cx| state.set_connect_own_server(true, cx));
+    assert_eq!(typed(cx), ["", "a.example", "client"]);
+    fill(cx);
+    fixture.with(cx, |state, _, cx| {
+        state.pick_connect_provider(ProviderId::Github, cx)
+    });
+    fixture.with(cx, |state, _, cx| {
+        state.pick_connect_provider(ProviderId::AzureDevops, cx)
+    });
+    assert_eq!(typed(cx), ["", "", ""]);
+
+    // The same provider again starts at its cloud, so a token for an own server goes.
+    let own = |cx: &mut TestAppContext, address: &'static str| {
+        fixture.with(cx, |state, _, cx| {
+            state.pick_connect_provider(ProviderId::Gitlab, cx);
+            state.set_connect_own_server(true, cx);
+        });
+        let pick = |state: &AppState| state.connect_instance_input.clone();
+        fixture.type_in(cx, pick, address);
+        fixture.type_in(cx, |state| state.connect_secret_input.clone(), "not-real");
+    };
+    own(cx, "https://a.example");
+    fixture.with(cx, |state, _, cx| state.connect_other_provider(cx));
+    fixture.with(cx, |state, _, cx| {
+        state.pick_connect_provider(ProviderId::Gitlab, cx)
+    });
+    assert_eq!(typed(cx), ["", "https://a.example", ""]);
+
+    // Nobody said yet which server the token is for.
+    own(cx, "");
+    fixture.with(cx, |state, _, cx| {
+        state.pick_connect_provider(ProviderId::Gitlab, cx)
+    });
+    assert_eq!(typed(cx)[0], "");
+
+    // Another path is the same server. Another host is not.
+    own(cx, "https://a.example");
+    let pick = |state: &AppState| state.connect_instance_input.clone();
+    fixture.type_in(cx, pick, "https://a.example/git");
+    assert_eq!(typed(cx)[0], "not-real");
+    fixture.type_in(cx, pick, "https://b.example/git");
+    assert_eq!(typed(cx)[0], "");
+}
+
 /// The token in the form answers the flow's question by itself, and only once. A refusal comes back
 /// to the form, beside the token, and the token is still in its field.
 #[gpui::test]
@@ -296,16 +368,15 @@ fn held(id: ConnectionId, provider: ProviderId) -> ConnectionInfo {
     }
 }
 
-/// A connection that exists is checked at once, and *Reconnect* moves the project's providers to
-/// the new one.
+/// *Reconnect* renews the connection. It keeps its id, so no provider of the project is saved again,
+/// and what it can reach is checked at once.
 #[gpui::test]
-fn a_reconnect_checks_the_reach_and_moves_the_providers(cx: &mut TestAppContext) {
-    let (fixture, old) = with_providers(cx);
-    let binding = active(old);
-    fixture.event(cx, config(vec![row(&binding)]));
+fn a_reconnect_renews_the_connection_and_checks_its_reach(cx: &mut TestAppContext) {
+    let (fixture, id) = with_providers(cx);
+    fixture.event(cx, config(vec![row(&active(id))]));
     fixture.with(cx, |state, window, cx| {
         state.open_connectors_settings(cx);
-        state.reconnect(old, window, cx);
+        state.reconnect(id, window, cx);
     });
     fixture.type_in(
         cx,
@@ -314,25 +385,35 @@ fn a_reconnect_checks_the_reach_and_moves_the_providers(cx: &mut TestAppContext)
     );
     let _ = fixture.said();
     fixture.with(cx, |state, _, cx| state.start_connect(cx));
-    let (connect_id, ..) = begun(fixture.said()).expect("the flow begins");
+    let begun = fixture
+        .said()
+        .into_iter()
+        .find_map(|message| match message {
+            Message::BeginConnect {
+                connect_id,
+                replaces,
+                ..
+            } => Some((connect_id, replaces)),
+            _ => None,
+        });
+    let (connect_id, replaces) = begun.expect("the flow begins");
+    assert_eq!(replaces, Some(id));
 
-    let new = ConnectionId::generate();
     fixture.hear(
         cx,
         Message::ConnectCaptured {
             connect_id,
-            connection: held(new, ProviderId::Github),
+            connection: held(id, ProviderId::Github),
         },
     );
     let said = fixture.said();
     assert!(
         said.iter()
-            .any(|m| matches!(m, Message::CheckReach { connection } if *connection == new))
+            .any(|m| matches!(m, Message::CheckReach { connection } if *connection == id))
     );
-    assert!(said.iter().any(|m| matches!(
+    assert!(!said.iter().any(|m| matches!(
         m,
-        Message::Providers { request, .. }
-            if matches!(&**request, ProvidersRequest::Save { provider } if provider.connection == new && provider.id == binding.id)
+        Message::Providers { request, .. } if matches!(&**request, ProvidersRequest::Save { .. })
     )));
 
     let reach = vec![
@@ -350,12 +431,12 @@ fn a_reconnect_checks_the_reach_and_moves_the_providers(cx: &mut TestAppContext)
     fixture.hear(
         cx,
         Message::ConnectionReach {
-            connection: new,
+            connection: id,
             reach: reach.clone(),
         },
     );
     fixture.state.read_with(cx, |state, _| {
-        assert_eq!(state.workbench.settings.reach.get(&new), Some(&Some(reach)));
+        assert_eq!(state.workbench.settings.reach.get(&id), Some(&Some(reach)));
     });
 }
 

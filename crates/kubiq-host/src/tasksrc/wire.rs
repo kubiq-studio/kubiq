@@ -113,6 +113,11 @@ impl Answer {
         (200..300).contains(&self.status)
     }
 
+    /// Whether the server sent the request to another address. Nothing follows it.
+    pub fn redirects(&self) -> bool {
+        (300..400).contains(&self.status)
+    }
+
     /// The JSON of a good answer, or why it is refused. An empty body is `null`.
     pub fn json(&self) -> Result<Value, Refusal> {
         if !self.ok() {
@@ -130,6 +135,7 @@ impl Answer {
     pub fn refusal(&self) -> Refusal {
         let note = self.words();
         match self.status {
+            _ if self.redirects() => Refusal::Other(http::REDIRECTED.into()),
             401 => Refusal::Auth(note),
             403 | 429 => match self.wait() {
                 None if self.status == 403 => Refusal::Denied(note),

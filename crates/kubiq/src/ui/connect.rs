@@ -20,6 +20,7 @@ use crate::app::AppState;
 use crate::state::connect::{
     ConnectFaults, ConnectField, ConnectForm, reach_line, sign_in_refused,
 };
+use crate::state::providers::named;
 use crate::state::settings::{ConnectApp, ConnectStep, describe_status};
 use crate::theme::{self, Family, Role};
 use crate::ui::handler;
@@ -96,7 +97,11 @@ pub(super) fn connection_row(
         .instance
         .clone()
         .or_else(|| connection.provider.cloud_url().map(str::to_string));
-    let detail: Vec<String> = std::iter::once(connection.provider.label().to_string())
+    // The row's title is the name of the connection. One with the name of its product says it once.
+    let product = connection.provider.label();
+    let detail: Vec<String> = (named(product, &connection.label) != product)
+        .then(|| product.to_string())
+        .into_iter()
         .chain(place)
         .chain(std::iter::once(way))
         .collect();

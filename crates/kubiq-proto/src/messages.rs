@@ -1310,10 +1310,17 @@ pub enum Message {
     /// interface would have to have minted, and it discards a reply naming an id it does not hold.
     /// Every project-scoped ask in this family — this, `SyncTaskSource`, `ImportRemoteItems` —
     /// reports the same way.
+    ///
+    /// A push to an item that needs a yes is refused when `owners` is not who has the item now. A
+    /// push is refused also when the item has another value than the link says. The link then has
+    /// the new value.
     ResolveTaskDrift {
         project_id: ProjectId,
         task_id: TaskId,
         side: DriftSide,
+        /// The owners that the user saw. `None` is that nobody was shown.
+        #[serde(default)]
+        owners: Option<crate::providers::Owners>,
     },
     /// Drop one task's link row. The task keeps its content and its history (`R9`).
     UnlinkTask {

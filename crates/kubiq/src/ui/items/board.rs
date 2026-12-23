@@ -12,6 +12,7 @@ use super::list::more;
 use super::parts::{self, click, faint, item_id, muted};
 use crate::app::AppState;
 use crate::state::items::{Carry, Lane, lanes};
+use crate::state::items_rows::ItemsRow;
 use crate::theme::{self, Family, Role};
 use crate::ui::eid;
 use crate::ui::kit::{card, slab};
@@ -36,7 +37,10 @@ impl Render for Ghost {
     }
 }
 
-pub fn render(app: &AppState, rows: &[&ItemView], cx: &mut Context<AppState>) -> AnyElement {
+/// A column with more cards than this draws only the ones on screen, and it is as tall as the board.
+const LONG: usize = 40;
+
+pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let choice = app.items_choice(cx);
     let one = app
         .only(&choice)
@@ -60,11 +64,11 @@ pub fn render(app: &AppState, rows: &[&ItemView], cx: &mut Context<AppState>) ->
                 .gap_3()
                 .p_3()
                 .overflow_x_scroll()
-                .children(lanes.iter().map(|lane| {
-                    let held: Vec<&ItemView> =
-                        rows.iter().copied().filter(|one| lane.holds(one)).collect();
-                    column(app, lane, &held, carry.as_ref(), &view, cx)
-                })),
+                .children(
+                    lanes
+                        .iter()
+                        .map(|lane| column(app, lane, carry.as_ref(), &view, cx)),
+                ),
         )
         .child(more(app, false, &view))
         .into_any_element()
@@ -73,12 +77,28 @@ pub fn render(app: &AppState, rows: &[&ItemView], cx: &mut Context<AppState>) ->
 fn column(
     app: &AppState,
     lane: &Lane,
-    rows: &[&ItemView],
     carry: Option<&Carry>,
     view: &Entity<AppState>,
     cx: &App,
 ) -> AnyElement {
     let key = lane.key();
+    let list = &app.items.list;
+    let (rows, scroll) = app.items.scrolls.borrow_mut().follow(
+        &format!("board {:?}", lane.target),
+        app.items.rows_key(list),
+        || {
+            let order = app.items.order(list);
+            order
+                .iter()
+                .filter(|at| {
+                    let one = app.items.known.get(at);
+                    one.is_some_and(|one| lane.holds(one))
+                })
+                .map(|at| ItemsRow::Item(at.clone()))
+                .collect()
+        },
+    );
+    let long = rows.len() > LONG;
     let lit = carry.is_some_and(|carry| carry.over.as_ref() == Some(&key));
     let target = lane.target.clone();
     let over = key.clone();
@@ -91,6 +111,7 @@ fn column(
         .flex_none()
         .w(px(272.))
         .max_h_full()
+        .when(long, |this| this.h_full())
         .bg(if lit {
             theme::accent_soft()
         } else {
@@ -136,7 +157,23 @@ fn column(
                 )
                 .children(lane.label.then(|| faint("Label used as a state"))),
         )
-        .child(
+        .child(if long {
+            let view = view.clone();
+            gpui::list(scroll, move |ix, _, cx| {
+                div()
+                    .w_full()
+                    .px_2()
+                    .pt_2()
+                    .children(
+                        rows.get(ix)
+                            .and_then(|row| card_of(view.read(cx), row, &view, cx)),
+                    )
+                    .into_any_element()
+            })
+            .flex_1()
+            .min_h(px(0.))
+            .into_any_element()
+        } else {
             div()
                 .id(eid("items-column-body", &key))
                 .flex()
@@ -149,9 +186,22 @@ fn column(
                     rows.is_empty()
                         .then(|| faint("Drop an item here").py_4().text_center()),
                 )
-                .children(rows.iter().map(|one| draw(app, one, view, cx))),
-        )
+                .children(rows.iter().filter_map(|row| card_of(app, row, view, cx)))
+                .into_any_element()
+        })
         .into_any_element()
+}
+
+fn card_of(
+    app: &AppState,
+    row: &ItemsRow,
+    view: &Entity<AppState>,
+    cx: &App,
+) -> Option<AnyElement> {
+    let ItemsRow::Item(at) = row else {
+        return None;
+    };
+    Some(draw(app, app.items.known.get(at)?, view, cx))
 }
 
 /// The shape of a category alone, for a head that has the word already.
@@ -176,7 +226,7 @@ fn draw(app: &AppState, view: &ItemView, entity: &Entity<AppState>, cx: &App) ->
         .filter_map(|(key, _)| facts.fields.get(key).cloned())
         .filter(|value| !value.is_empty())
         .collect();
-    let activity = parts::activity(app, view);
+    let activity = parts::activity(app, view, cx);
     let saving = app.item_saving(&at);
     let movable = view.rights.of(Action::State).usable() && !saving;
     let title = SharedString::from(view.item.title.clone());
@@ -210,7 +260,7 @@ fn draw(app: &AppState, view: &ItemView, entity: &Entity<AppState>, cx: &App) ->
                 .gap_x_3()
                 .gap_y_1()
                 .child(parts::state(view))
-                .child(parts::people(&facts.people))
+                .child(parts::people(facts))
                 .children(facts.cycle.as_ref().map(|cycle| muted(cycle.name.clone())))
                 .children(steps.map(muted))
                 .children(extra.into_iter().map(muted)),

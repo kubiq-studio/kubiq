@@ -26,7 +26,7 @@ use super::items::parts::{
 };
 use super::items::scroll;
 use crate::app::AppState;
-use crate::state::pulls::{CheckedOut, PullPage, PullView, open_threads};
+use crate::state::pulls::{CheckedOut, MOVED, PullPage, PullView, open_threads};
 use crate::state::settings::Status as Tone;
 use crate::theme::{self, Family, Role};
 use crate::ui::empty::empty_page;
@@ -135,7 +135,9 @@ fn troubles(
     detail: &PullDetail,
     view: &Entity<AppState>,
 ) -> Option<AnyElement> {
-    let moved = held.moved.as_ref().map(|why| {
+    let conflict = held.conflict.as_deref();
+    let said = held.moved.then_some(MOVED).or(conflict);
+    let moved = said.map(|said| {
         let to = at.clone();
         div()
             .flex()
@@ -146,10 +148,7 @@ fn troubles(
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(status_line(
-                        Tone::Error,
-                        "Somebody pushed. Look at the changes again.",
-                    ))
+                    .child(status_line(Tone::Error, said))
                     .child(secondary_button(
                         "pull-reload",
                         None,
@@ -157,7 +156,11 @@ fn troubles(
                         click(view, move |this, _, cx| this.reload_pull(to.clone(), cx)),
                     )),
             )
-            .child(faint(why.clone()))
+            .children(
+                conflict
+                    .filter(|_| held.moved)
+                    .map(|why| faint(why.to_string())),
+            )
             .into_any_element()
     });
     let mut lines: Vec<AnyElement> = held

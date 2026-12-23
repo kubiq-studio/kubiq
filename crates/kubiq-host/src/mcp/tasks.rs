@@ -1241,6 +1241,10 @@ mod tests {
         };
         assert_eq!(note(&copy), json!(crate::mission::prompts::DATA));
         assert_eq!(note(&own), Value::Null);
+        // The text stays when the link goes, and so does the mark.
+        file.links.clear();
+        save(&file_path, &file).unwrap();
+        assert_eq!(note(&copy), json!(crate::mission::prompts::DATA));
     }
 
     #[test]

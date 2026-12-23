@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use kubiq_proto::providers::{
-    Action, Description, Others, Person, PullDetail, PullState, Refusal, Right, Rights,
+    Action, Description, Others, Owners, Person, PullDetail, PullState, Refusal, Right, Rights,
     StandardField, Traits,
 };
 use kubiq_proto::tasksrc::{Binding, RemoteItem};
@@ -77,6 +77,17 @@ pub fn others(item: &RemoteItem) -> Option<String> {
     Some(format!("{name}'s item"))
 }
 
+/// What the owner of an item leaves to the user, by the settings of the provider.
+pub fn of_owner(binding: &Binding, item: &RemoteItem) -> Right {
+    match (others(item), binding.setup.others) {
+        (None, _) => Right::Allowed,
+        (Some(whose), Others::Ask) => Right::Ask(whose),
+        (Some(whose), Others::Never) => Right::Denied(format!(
+            "{whose}. The settings of this project provider do not let you change it."
+        )),
+    }
+}
+
 /// The rights on one item. `denied` is what the provider refused before. `open_pull` is the answer
 /// of the project's pull request providers, because the code can be somewhere else than the item.
 pub fn of_item(
@@ -88,7 +99,7 @@ pub fn of_item(
     item: &RemoteItem,
 ) -> Rights {
     let mut rights = Rights::default();
-    let whose = others(item);
+    let owned = of_owner(binding, item);
     for action in ON_ITEM {
         if !traits.actions.contains(&action) {
             continue;
@@ -98,16 +109,9 @@ pub fn of_item(
         } else if action == Action::Comment && item.facts.locked {
             Right::Denied("The conversation is locked.".into())
         } else {
-            match (&whose, binding.setup.others) {
-                (Some(whose), setting)
-                    if changes(action) && (setting == Others::Ask || unknown(item)) =>
-                {
-                    Right::Ask(whose.clone())
-                }
-                (Some(whose), Others::Never) if changes(action) => Right::Denied(format!(
-                    "{whose}. The settings of this project provider do not let you change it."
-                )),
-                _ => Right::Allowed,
+            match changes(action) {
+                true => owned.clone(),
+                false => Right::Allowed,
             }
         };
         rights.set(action, right);
@@ -168,6 +172,11 @@ pub fn of_pull(traits: &Traits, denied: &BTreeMap<Action, String>, detail: &Pull
         rights.set(action, reason.map_or(Right::Allowed, Right::Denied));
     }
     rights
+}
+
+/// Whether the yes of a person holds for this item: the owners that the person saw have it now.
+pub fn answered(shown: Option<&Owners>, item: &RemoteItem) -> bool {
+    shown.is_some_and(|shown| *shown == Owners::of(item))
 }
 
 /// Refuse a write whose right does not allow it. `confirmed` says that a person answered.

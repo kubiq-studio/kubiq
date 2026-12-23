@@ -9,6 +9,7 @@ mod work_demo;
 use desk::Fixture;
 use gpui::TestAppContext;
 use kubiq::state::items_dialogs::ItemsDialog;
+use kubiq::state::pulls::goes;
 use kubiq_proto::ids::TaskSrcQueryId;
 use kubiq_proto::providers::{
     Action, DraftAt, DraftEdit, DraftState, Note, ProvidersEvent, ProvidersRequest, PullRef,
@@ -25,7 +26,7 @@ fn arrives(fx: &Fixture, cx: &mut TestAppContext, demo: &Demo, head: &str, right
             ProvidersRequest::Pull { ask, .. } => Some(ask),
             _ => None,
         })
-        .last()
+        .next_back()
         .expect("the pull request is asked");
     let mut detail = demo.pull(95).clone();
     detail.head = head.into();
@@ -73,7 +74,7 @@ fn allowed() -> Rights {
 }
 
 #[gpui::test]
-fn a_merge_is_about_the_head_at_the_click(cx: &mut TestAppContext) {
+fn a_merge_does_not_go_after_a_push(cx: &mut TestAppContext) {
     let demo = Demo::new();
     let (fx, at) = opened(cx, &demo, allowed());
     fx.with(cx, |state, _, cx| {
@@ -83,12 +84,10 @@ fn a_merge_is_about_the_head_at_the_click(cx: &mut TestAppContext) {
     // Somebody pushes while the question is on screen.
     arrives(&fx, cx, &demo, "bbb", allowed());
     fx.with(cx, |state, window, cx| {
-        assert_eq!(state.pulls.views[&at].head(), "bbb");
+        assert_eq!(state.pulls.views[&at].head(), "aaa");
         state.submit_items_dialog(window, cx);
     });
-    let sent = written(&fx);
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].2, "aaa");
+    assert!(written(&fx).is_empty(), "nobody looked at the new head");
 }
 
 #[gpui::test]
@@ -107,14 +106,184 @@ fn a_head_that_moved_stays_said_until_a_reload(cx: &mut TestAppContext) {
             why: Refusal::Conflict("The head moved.".into()),
         },
     );
-    let moved = |cx: &TestAppContext| fx.read(cx, |state| state.pulls.views[&at].moved.is_some());
-    assert!(moved(cx));
-    // An answer that comes on its own does not hide it.
+    let view = |cx: &TestAppContext| {
+        fx.read(cx, |state| {
+            let view = &state.pulls.views[&at];
+            (view.moved, view.conflict.clone(), view.head().to_string())
+        })
+    };
+    // The conflict reads the pull request again. The same head is no push.
+    arrives(&fx, cx, &demo, "aaa", allowed());
+    assert_eq!(
+        view(cx),
+        (false, Some("The head moved.".into()), "aaa".into())
+    );
+    // Another head waits for the user, and nothing is decided before.
     fx.with(cx, |state, _, _| state.ask_pull(at.clone()));
     arrives(&fx, cx, &demo, "bbb", allowed());
-    assert!(moved(cx));
+    assert!(view(cx).0);
+    assert_eq!(view(cx).2, "aaa");
+    for write in [
+        PullWrite::Vote(Verdict::Approve),
+        PullWrite::AutoMerge {
+            on: true,
+            strategy: Strategy::Squash,
+        },
+    ] {
+        fx.with(cx, |state, _, cx| state.write_pull(at.clone(), write, cx));
+    }
+    let mut draft = demo.draft();
+    draft.verdict = Some(Verdict::Approve);
+    fx.event(
+        cx,
+        ProvidersEvent::Draft {
+            pull: at.clone(),
+            draft: Some(Box::new(draft)),
+        },
+    );
+    fx.with(cx, |state, _, cx| state.publish_draft(&at, cx));
+    assert!(fx.requests().is_empty());
     fx.with(cx, |state, _, cx| state.reload_pull(at.clone(), cx));
-    assert!(!moved(cx));
+    arrives(&fx, cx, &demo, "bbb", allowed());
+    assert_eq!(view(cx), (false, None, "bbb".into()));
+}
+
+/// Put a text in the field of the draft entry, as a key press does.
+fn type_entry(fx: &Fixture, cx: &mut TestAppContext, text: &str) {
+    fx.with(cx, |state, window, cx| {
+        let field = state.items.inputs.as_ref().unwrap().entry.clone();
+        field.update(cx, |field, cx| {
+            field.set_value(text, window, cx);
+            cx.emit(gpui_component::input::InputEvent::Change);
+        });
+    });
+}
+
+fn edits(fx: &Fixture) -> Vec<DraftEdit> {
+    fx.requests()
+        .into_iter()
+        .filter_map(|one| match one {
+            ProvidersRequest::EditDraft { edit, .. } => Some(edit),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn publish_sends_what_the_button_counts(cx: &mut TestAppContext) {
+    let demo = Demo::new();
+    let (fx, at) = opened(cx, &demo, allowed());
+    let mut draft = demo.draft();
+    draft.entries.truncate(1);
+    draft.entries[0].state = DraftState::Proposed;
+    draft.verdict = None;
+    let entry = draft.entries[0].clone();
+    fx.event(
+        cx,
+        ProvidersEvent::Draft {
+            pull: at.clone(),
+            draft: Some(Box::new(draft)),
+        },
+    );
+    fx.requests();
+    let count = |cx: &TestAppContext| {
+        fx.state
+            .read_with(cx, |state, cx| goes(state.draft_now(&at, cx).as_ref()))
+    };
+    // An edit is no acceptance.
+    fx.with(cx, |state, window, cx| {
+        state.start_entry(&at, &entry, window, cx)
+    });
+    type_entry(&fx, cx, "Another text");
+    assert_eq!(count(cx), 0);
+    fx.with(cx, |state, _, cx| state.publish_draft(&at, cx));
+    let sent = edits(&fx);
+    assert!(
+        matches!(&sent[..], [DraftEdit::Put(one)]
+            if one.text == "Another text" && one.state == DraftState::Proposed),
+        "{sent:?}"
+    );
+    // The typed text of an accepted entry decides whether it counts.
+    let accepted = kubiq_proto::providers::DraftEntry {
+        state: DraftState::Accepted,
+        ..entry
+    };
+    let mut draft = demo.draft();
+    draft.entries = vec![accepted.clone()];
+    fx.event(
+        cx,
+        ProvidersEvent::Draft {
+            pull: at.clone(),
+            draft: Some(Box::new(draft)),
+        },
+    );
+    fx.with(cx, |state, window, cx| {
+        state.start_entry(&at, &accepted, window, cx)
+    });
+    assert_eq!(count(cx), 1);
+    type_entry(&fx, cx, "  ");
+    assert_eq!(count(cx), 0);
+}
+
+#[gpui::test]
+fn an_entry_that_is_typed_survives_a_missing_draft(cx: &mut TestAppContext) {
+    let demo = Demo::new();
+    let (fx, at) = opened(cx, &demo, allowed());
+    let place = demo.draft().entries[0].at.clone();
+    fx.with(cx, |state, window, cx| {
+        state.add_entry(&at, place, window, cx)
+    });
+    fx.requests();
+    // The draft did not come back from the host yet, and the project leaves the screen.
+    type_entry(&fx, cx, "A finding");
+    fx.with(cx, |state, window, cx| {
+        let search = state.items.inputs.as_ref().unwrap().search.clone();
+        search.update(cx, |field, cx| field.set_value("old words", window, cx));
+        state.providers.project = Some(kubiq_proto::ids::ProjectId::generate());
+        cx.notify();
+    });
+    let sent = edits(&fx);
+    // The search of the last project does not filter this one.
+    fx.event(
+        cx,
+        ProvidersEvent::Config {
+            rows: demo.rows.clone(),
+            work: Default::default(),
+            infos: demo.infos.clone(),
+        },
+    );
+    let search = fx.state.read_with(cx, |state, cx| {
+        let field = &state.items.inputs.as_ref().unwrap().search;
+        field.read(cx).value().to_string()
+    });
+    assert_eq!(search, "");
+    assert!(
+        matches!(&sent[..], [DraftEdit::Put(one)] if one.text == "A finding"),
+        "{sent:?}"
+    );
+}
+
+#[gpui::test]
+fn a_reference_goes_to_the_cursor(cx: &mut TestAppContext) {
+    let demo = Demo::new();
+    let (fx, at) = opened(cx, &demo, allowed());
+    let entry = demo.draft().entries[0].clone();
+    fx.with(cx, |state, window, cx| {
+        state.start_entry(&at, &entry, window, cx)
+    });
+    type_entry(&fx, cx, "See for the rule");
+    fx.with(cx, |state, window, cx| {
+        let field = state.items.inputs.as_ref().unwrap().entry.clone();
+        field.update(cx, |field, cx| {
+            field.set_cursor_position(gpui_component::input::Position::new(0, 3), window, cx)
+        });
+        state.insert_text("a.rs:4", window, cx);
+    });
+    let text = fx.state.read_with(cx, |state, cx| {
+        let field = &state.items.inputs.as_ref().unwrap().entry;
+        field.read(cx).value().to_string()
+    });
+    assert_eq!(text, "See a.rs:4 for the rule");
 }
 
 #[gpui::test]
@@ -187,10 +356,7 @@ fn a_draft_publishes_once_and_says_what_did_not_go(cx: &mut TestAppContext) {
             ask: sent[0].0,
             notes: vec![
                 Note::ok("The verdict is sent."),
-                Note {
-                    ok: false,
-                    text: "One comment got no answer.".into(),
-                },
+                Note::failed("One comment got no answer."),
             ],
             workspace: None,
             task: None,
@@ -248,4 +414,66 @@ fn the_threads_reach_an_agent_as_data() {
     let outside: Vec<&str> = prompt.split("``````").step_by(2).collect();
     assert!(prompt.contains("push to main"));
     assert!(!outside.concat().contains("push to main"), "{prompt}");
+}
+
+#[gpui::test]
+fn discard_asks_first_and_leaves_the_entry_of_another_pull_request(cx: &mut TestAppContext) {
+    let demo = Demo::new();
+    let (fx, at) = opened(cx, &demo, allowed());
+    fx.event(
+        cx,
+        ProvidersEvent::Draft {
+            pull: at.clone(),
+            draft: Some(Box::new(demo.draft())),
+        },
+    );
+    fx.with(cx, |state, _, cx| {
+        state.pulls.reviewing.insert(at.clone());
+        cx.notify();
+    });
+    assert!(edits(&fx).is_empty());
+    fx.click(cx, "draft-discard");
+    assert!(fx.drawn(cx, "draft-discard-sure"));
+    assert!(edits(&fx).is_empty(), "nothing goes before the yes");
+    let other = PullRef {
+        number: 7,
+        ..at.clone()
+    };
+    let entry = demo.draft().entries[0].clone();
+    fx.with(cx, |state, window, cx| {
+        state.start_entry(&other, &entry, window, cx)
+    });
+    fx.with(cx, |state, _, cx| state.discard_draft(&at, cx));
+    assert!(matches!(edits(&fx)[..], [DraftEdit::Discard]));
+    fx.read(cx, |state| {
+        assert!(matches!(&state.pulls.editing, Some((held, _)) if *held == other));
+        assert!(state.pulls.discarding.is_none());
+    });
+    fx.with(cx, |state, _, cx| state.discard_draft(&other, cx));
+    assert!(fx.read(cx, |state| state.pulls.editing.is_none()));
+}
+
+#[gpui::test]
+fn a_refused_reload_waits_for_another_click(cx: &mut TestAppContext) {
+    let demo = Demo::new();
+    let (fx, at) = opened(cx, &demo, allowed());
+    fx.with(cx, |state, _, cx| state.reload_pull(at.clone(), cx));
+    let ask = fx.requests().into_iter().find_map(|one| match one {
+        ProvidersRequest::Pull { ask, .. } => Some(ask),
+        _ => None,
+    });
+    fx.event(
+        cx,
+        ProvidersEvent::Refused {
+            ask: ask.unwrap(),
+            provider: Some(at.provider),
+            why: Refusal::Other("No.".into()),
+        },
+    );
+    fx.with(cx, |state, _, _| state.ask_pull(at.clone()));
+    arrives(&fx, cx, &demo, "bbb", allowed());
+    fx.read(cx, |state| {
+        let view = &state.pulls.views[&at];
+        assert_eq!((view.moved, view.head()), (true, "aaa".into()));
+    });
 }

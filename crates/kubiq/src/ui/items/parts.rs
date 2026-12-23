@@ -12,11 +12,12 @@ use gpui::{
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 use kubiq_proto::ids::BindingId;
 use kubiq_proto::providers::{
-    Action, CheckState, Evidence, ItemRef, ItemView, Person, Refusal, Whose,
+    Action, CheckState, Evidence, Facts, ItemRef, ItemView, Person, Refusal, Whose,
 };
 
 use crate::app::AppState;
 use crate::state::items::{WorkMenu, age, short_name};
+use crate::state::status::{agent_word, conversation_status};
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{
     Action as Handler, KubiqIcon, MultiPicker, elided, ghost_button, meter, mono,
@@ -284,13 +285,21 @@ pub fn globe(app: &AppState, id: &str, what: &str, url: &str, at: BindingId) -> 
     })
 }
 
+/// Whether nobody read who has the item. Then an empty list does not mean *Unassigned*.
+pub fn unread(facts: &Facts) -> bool {
+    facts.people.is_empty() && !facts.people_read
+}
+
 /// Everybody the item is assigned to.
-pub fn people(people: &[Person]) -> Div {
+pub fn people(facts: &Facts) -> Div {
     let row = div().flex().flex_none().items_center().gap_2();
-    if people.is_empty() {
+    if unread(facts) {
+        return row.child(muted("Unknown"));
+    }
+    if facts.people.is_empty() {
         return row.child(muted("Unassigned"));
     }
-    row.children(people.iter().map(|one| person(one, false)))
+    row.children(facts.people.iter().map(|one| person(one, false)))
 }
 
 /// The way to the page at the provider, by the provider's name.
@@ -375,21 +384,22 @@ pub fn checks(state: CheckState) -> Div {
 }
 
 /// The agent of the workspace, by its state.
-pub fn agent_state(app: &AppState, view: &ItemView) -> Option<(kubiq_proto::work::AgentId, Div)> {
-    let (id, held) = app.workspace_agent(view.activity.workspace?)?;
+pub fn agent_state(
+    app: &AppState,
+    view: &ItemView,
+    cx: &App,
+) -> Option<(kubiq_proto::work::AgentId, Div)> {
+    let (_, id, held) = app.workspace_agent(view.activity.workspace?, cx)?;
+    let word = agent_word(conversation_status(held));
     Some((
         id,
-        cue(
-            KubiqIcon::ModeAgents,
-            held.run.label(),
-            theme::agent_controlled(),
-        ),
+        cue(KubiqIcon::ModeAgents, word, theme::agent_controlled()),
     ))
 }
 
 /// The workspace, the branch, the pull request, the checks and the agent of an item, as far as
 /// each is there.
-pub fn activity(app: &AppState, view: &ItemView) -> Vec<AnyElement> {
+pub fn activity(app: &AppState, view: &ItemView, cx: &App) -> Vec<AnyElement> {
     let held = &view.activity;
     let mut out: Vec<AnyElement> = Vec::new();
     if held.workspace.is_some() {
@@ -424,7 +434,7 @@ pub fn activity(app: &AppState, view: &ItemView) -> Vec<AnyElement> {
         }
         _ => {}
     }
-    out.extend(agent_state(app, view).map(|(_, drawn)| drawn.into_any_element()));
+    out.extend(agent_state(app, view, cx).map(|(_, drawn)| drawn.into_any_element()));
     out
 }
 
@@ -471,6 +481,9 @@ pub fn updated(view: &ItemView) -> String {
 
 // ── controls that two screens share ─────────────────────────────────
 
+/// A press on a provider of the selector. `None` is *All*.
+pub type PickProvider = Rc<dyn Fn(&mut AppState, Option<BindingId>, &mut Context<AppState>)>;
+
 /// *All*, and one toggle for each provider. A provider that did not answer is red, with a warning
 /// glyph and the reason on the hover.
 pub fn provider_selector(
@@ -479,7 +492,7 @@ pub fn provider_selector(
     offered: &[BindingId],
     picked: &[BindingId],
     trouble: impl Fn(BindingId) -> Option<Refusal>,
-    on_pick: Rc<dyn Fn(&mut AppState, Option<BindingId>, &mut Context<AppState>)>,
+    on_pick: PickProvider,
     view: &Entity<AppState>,
 ) -> Div {
     use gpui::StatefulInteractiveElement as _;
@@ -636,6 +649,7 @@ pub fn assignee_filter(
     };
     let query = inputs.person.read(cx).value().trim().to_lowercase();
     let mut offered = vec![Whose::Me, Whose::Unassigned, Whose::Team, Whose::Everyone];
+    let starts = offered.clone();
     // A person who was picked stays in the list, whatever the search is.
     offered.extend(
         whose
@@ -665,6 +679,20 @@ pub fn assignee_filter(
         .filter(|(_, one)| whose.contains(one))
         .map(|(at, _)| at)
         .collect();
+    // The headings stand over the first row of each group.
+    let first = offered.iter().filter(|one| starts.contains(one)).count();
+    let (reset, mut names) = (
+        offered.len(),
+        offered
+            .iter()
+            .map(|one| one.label().to_string())
+            .collect::<Vec<_>>(),
+    );
+    let mut captions = vec![(0, "Start"), (first, "Team")];
+    if query.is_empty() {
+        names.push("Me and unassigned".into());
+        captions.push((reset, ""));
+    }
     use gpui::Focusable as _;
     let focused = inputs.person.read(cx).focus_handle(cx).is_focused(window);
     let mut picker = MultiPicker::new(
@@ -675,7 +703,8 @@ pub fn assignee_filter(
         },
         "Anyone",
     )
-    .items(offered.iter().map(|one| one.label().to_string()))
+    .items(names)
+    .captions(captions)
     .selected(ticked)
     .open(app.work_menu_open(menu))
     .search(&inputs.person, focused)
@@ -684,8 +713,10 @@ pub fn assignee_filter(
     }))
     .on_dismiss(handler(view, |this, _, cx| this.close_menu(cx)))
     .on_pick(indexed(view, move |this, at, _, cx| {
-        if let Some(one) = offered.get(at) {
-            this.toggle_items_whose(browse, one.clone(), cx);
+        match offered.get(at) {
+            Some(one) => this.toggle_items_whose(browse, one.clone(), cx),
+            None if at == reset => this.reset_items_whose(browse, cx),
+            None => {}
         }
     }));
     if browse {

@@ -7,9 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use kubiq_proto::ids::{BindingId, TaskId, TaskSrcQueryId};
 use kubiq_proto::providers::{
-    Action, Category, CopyField, FinishPlan, ItemRef, ItemView, ItemWrite, NewItem, NewPull,
-    PullRef, PullWrite, Refusal, Right, Setup, StateOption, Strategy, Way, WorkPlan,
+    Action, Category, CopyField, FinishPlan, ItemRef, ItemView, ItemWrite, NewItem, NewPull, Note,
+    NotePart, Owners, PullRef, PullWrite, Refusal, Right, Setup, StateOption, Strategy, Way,
+    WorkPlan,
 };
+use kubiq_proto::tasksrc::Revision;
 
 use crate::state::items::{ItemsChoice, Listing};
 
@@ -20,6 +22,9 @@ pub enum ItemsDialog {
         item: ItemRef,
         write: ItemWrite,
         who: String,
+        owners: Owners,
+        /// The item that the user changed.
+        from: Revision,
     },
     /// The same for a pull request.
     ConfirmPull {
@@ -66,6 +71,28 @@ pub enum ItemsDialog {
     },
 }
 
+impl ItemsDialog {
+    /// The provider of the one item or pull request that the dialog is about.
+    pub fn provider(&self) -> Option<BindingId> {
+        match self {
+            ItemsDialog::Confirm { item, .. }
+            | ItemsDialog::PickState { item, .. }
+            | ItemsDialog::Link { item, .. } => Some(item.provider),
+            ItemsDialog::Work(held) => Some(held.item.provider),
+            ItemsDialog::OpenPull(held) => Some(held.item.provider),
+            ItemsDialog::Finish(held) => Some(held.item.provider),
+            ItemsDialog::ConfirmPull { pull, .. } | ItemsDialog::Merge { pull, .. } => {
+                Some(pull.provider)
+            }
+            ItemsDialog::New(held) => Some(held.provider),
+            ItemsDialog::Browse(_)
+            | ItemsDialog::Changed { .. }
+            | ItemsDialog::Copy(_)
+            | ItemsDialog::Publish { .. } => None,
+        }
+    }
+}
+
 /// A state write with its tick.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StateTick {
@@ -105,6 +132,10 @@ impl StateTick {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkDialog {
     pub item: ItemRef,
+    /// Who had the item when the dialog opened. The yes of the user is about them.
+    pub owners: Owners,
+    /// The item that the dialog shows. The host replaces no newer value.
+    pub revision: Revision,
     pub way: Way,
     /// `None` when the item is the user's, or when it cannot be assigned.
     pub assign: Option<bool>,
@@ -129,6 +160,8 @@ impl WorkDialog {
         };
         Self {
             item: view.re(),
+            owners: Owners::of(&view.item),
+            revision: view.item.revision.clone(),
             way,
             assign: (may_assign && way != Way::Copy).then_some(setup.work_assign),
             state,
@@ -142,6 +175,8 @@ impl WorkDialog {
             assign: self.assign == Some(true),
             state: self.state.state(),
             skip_plan: self.skip_plan && self.way == Way::LocalSteps,
+            owners: Some(self.owners.clone()),
+            revision: Some(self.revision.clone()),
         }
     }
 }
@@ -150,6 +185,9 @@ impl WorkDialog {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PullDialog {
     pub item: ItemRef,
+    /// As in [`WorkDialog`].
+    pub owners: Owners,
+    pub revision: Revision,
     pub draft: bool,
     pub state: StateTick,
 }
@@ -158,6 +196,8 @@ impl PullDialog {
     pub fn new(view: &ItemView, setup: &Setup) -> Self {
         Self {
             item: view.re(),
+            owners: Owners::of(&view.item),
+            revision: view.item.revision.clone(),
             draft: true,
             state: StateTick::new(view, Category::Review, setup.pull_state.as_deref(), false),
         }
@@ -180,6 +220,9 @@ impl PullDialog {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FinishDialog {
     pub item: ItemRef,
+    /// As in [`WorkDialog`].
+    pub owners: Owners,
+    pub revision: Revision,
     pub state: StateTick,
     /// `None` when comments are not allowed.
     pub comment: Option<bool>,
@@ -195,6 +238,8 @@ impl FinishDialog {
         let done = view.state.category.closed();
         Self {
             item: view.re(),
+            owners: Owners::of(&view.item),
+            revision: view.item.revision.clone(),
             state: StateTick::new(view, Category::Done, setup.end_state.as_deref(), !done),
             // The tick is on when there is a summary of a mission to post.
             comment: view
@@ -218,7 +263,41 @@ impl FinishDialog {
             remove_workspace: gone,
             delete_branch: gone && self.branch == Some(true),
             archive: self.archive == Some(true),
+            owners: Some(self.owners.clone()),
+            revision: Some(self.revision.clone()),
         }
+    }
+
+    /// A part was not done. Take out what the notes say is done, so that the rest can go again.
+    /// `false` when nothing is left.
+    pub fn keep_rest(&mut self, view: &ItemView, comment: &str, notes: &[Note]) -> bool {
+        let done = |part| {
+            let mut about = notes
+                .iter()
+                .filter(|note| note.part == Some(part))
+                .peekable();
+            about.peek().is_some() && about.all(|note| note.ok)
+        };
+        if done(NotePart::Comment) {
+            self.comment = self.comment.map(|_| false);
+        }
+        if done(NotePart::State) {
+            self.state = StateTick::default();
+        }
+        // The user read why, and the dialog is about the item as it is now.
+        self.revision = view.item.revision.clone();
+        if done(NotePart::Workspace) {
+            self.workspace = None;
+        }
+        // A branch is only deleted with its workspace.
+        if self.workspace.is_none() || done(NotePart::Branch) {
+            self.branch = None;
+        }
+        if done(NotePart::Mission) {
+            self.archive = None;
+        }
+        let rest = self.plan(comment);
+        rest.state.is_some() || rest.comment.is_some() || rest.remove_workspace || rest.archive
     }
 }
 
@@ -294,7 +373,8 @@ pub enum Jump {
     #[default]
     None,
     Asked(TaskSrcQueryId),
-    Found(ItemRef),
+    /// The item, and a number for the row that shows it.
+    Found(ItemRef, u64),
     Nothing,
     Refused(Refusal),
 }
@@ -353,6 +433,12 @@ pub enum Pick {
 pub struct CopyDialog {
     pub task: TaskId,
     pub fields: Option<Vec<CopyField>>,
+    /// Who had the item when the table was made.
+    pub owners: Option<Owners>,
+    /// The item that the table is from.
+    pub revision: Option<Revision>,
+    /// `Chen's item`, when it is not the user's.
+    pub whose: Option<String>,
     /// The ticked fields, each with its side.
     pub picks: BTreeMap<String, Pick>,
 }
@@ -371,6 +457,9 @@ impl CopyDialog {
         Self {
             task,
             fields: None,
+            owners: None,
+            revision: None,
+            whose: None,
             picks: BTreeMap::new(),
         }
     }

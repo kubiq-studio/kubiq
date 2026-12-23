@@ -178,6 +178,16 @@ impl Status {
     }
 }
 
+/// What a work item says about the agent of its workspace. An agent whose turn ended waits for the
+/// user as much as one that asked something.
+pub fn agent_word(status: Status) -> &'static str {
+    match status.bucket() {
+        Bucket::Running => "Running",
+        Bucket::Waiting => "Waiting for you",
+        _ => status.lifecycle.label(),
+    }
+}
+
 /// Whether an agent linked to a task can be talked to now, brought back, or neither — what the
 /// task panel's footer decides its offer from (T-321).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

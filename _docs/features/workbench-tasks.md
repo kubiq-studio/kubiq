@@ -3,11 +3,11 @@ id: feat-workbench-tasks
 title: Tasks mode — the board
 kind: feature
 status: draft
-summary: The rail's Tasks mode — a column per status, a card per task, what a drag means, the labels and the filter that narrow it, missions — a parent task worked by a deterministic runner — and the children they spawn, the task panel that reports one task whole and edits it a field at a time, the plan a mission opens as a tab, and the project providers, which bring remote work items into the project.
-read_when: you are changing the tasks board — its columns, its cards, what a drag means, the task panel, a task's attachments or labels, a mission, the plan surface and its annotations, or what Kubiq does with a work item of a project provider
+summary: The rail's Tasks mode — a column per status, a card per task, what a drag means, the labels and the filter that narrow it, missions — a parent task worked by a deterministic runner — and the children they spawn, the task panel that reports one task whole and edits it a field at a time, the plan a mission opens as a tab, and the project providers — their settings pages, the Work items and Pull requests tabs, the preview, the dialogs and the review draft.
+read_when: you are changing the tasks board — its columns, its cards, what a drag means, the task panel, a task's attachments or labels, a mission, the plan surface and its annotations, or what Kubiq does with a work item or a pull request of a project provider
 updated: 2026-12-22
 verified: 2026-12-15
-code_anchors: [crates/kubiq/src/state/board.rs, crates/kubiq/src/app/board.rs, crates/kubiq/src/ui/board/mod.rs, crates/kubiq/src/state/tasksrc.rs, crates/kubiq/src/app/tasksrc.rs, crates/kubiq/src/ui/tasksrc.rs, crates/kubiq/tests/tasksrc.rs, crates/kubiq/src/ui/board/detail.rs, crates/kubiq/src/ui/board/form.rs, crates/kubiq/tests/board.rs, crates/kubiq/src/state/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-host/src/store/file.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/plan/service.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq-host/src/plan/blocks.rs, crates/kubiq-proto/src/blocks.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq/src/app/plan.rs, crates/kubiq/src/app/editor.rs, crates/kubiq/src/state/plan.rs, crates/kubiq/src/state/document.rs, crates/kubiq/src/ui/document.rs, crates/kubiq/src/ui/mdview/annotation.rs, crates/kubiq/tests/plan.rs, crates/kubiq/src/state/new_mission.rs, crates/kubiq/src/app/new_mission.rs, crates/kubiq/src/ui/new_mission.rs, crates/kubiq/tests/new_mission.rs, crates/kubiq/src/state/mission.rs, crates/kubiq/src/app/mission.rs, crates/kubiq/src/ui/mission/mod.rs, crates/kubiq/src/ui/mission/panel.rs, crates/kubiq/src/ui/mission/full.rs, crates/kubiq/src/ui/mission/wbs.rs, crates/kubiq/src/ui/mission/settings.rs, crates/kubiq/src/ui/mission/menu.rs, crates/kubiq/src/ui/mission/note.rs, crates/kubiq/src/state/wbs.rs, crates/kubiq/src/app/wire.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mission/prompts.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/providers.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-host/src/tasksrc/mod.rs, crates/kubiq-host/src/tasksrc/forge.rs, crates/kubiq-host/src/tasksrc/rights.rs, crates/kubiq-host/src/tasksrc/line.rs, crates/kubiq-host/src/tasksrc/wire.rs, crates/kubiq-host/src/tasksrc/store.rs, crates/kubiq-host/src/tasksrc/sync.rs, crates/kubiq-host/src/tasksrc/outbound.rs, crates/kubiq-host/src/tasksrc/service.rs, crates/kubiq-host/src/tasksrc/trello.rs, crates/kubiq-host/src/tasksrc/github/mod.rs, crates/kubiq-host/src/tasksrc/github/api.rs, crates/kubiq-host/src/tasksrc/projects/mod.rs, crates/kubiq-host/src/tasksrc/projects/memory.rs, crates/kubiq-host/src/tasksrc/projects/local.rs, crates/kubiq-host/src/tasksrc/projects/view.rs, crates/kubiq-host/src/tasksrc/projects/verbs.rs, crates/kubiq-host/src/tasksrc/projects/steps.rs, crates/kubiq-host/src/tasksrc/projects/copies.rs, crates/kubiq-host/src/tasksrc/projects/asks.rs, crates/kubiq-host/src/tasksrc/projects/agents.rs]
+code_anchors: [crates/kubiq/src/state/board.rs, crates/kubiq/src/app/board.rs, crates/kubiq/src/ui/board/mod.rs, crates/kubiq/src/state/tasksrc.rs, crates/kubiq/src/app/tasksrc.rs, crates/kubiq/src/ui/tasksrc.rs, crates/kubiq/tests/tasksrc.rs, crates/kubiq/src/ui/board/detail.rs, crates/kubiq/src/ui/board/form.rs, crates/kubiq/tests/board.rs, crates/kubiq/src/state/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-host/src/store/file.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/plan/service.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq-host/src/plan/blocks.rs, crates/kubiq-proto/src/blocks.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq/src/app/plan.rs, crates/kubiq/src/app/editor.rs, crates/kubiq/src/state/plan.rs, crates/kubiq/src/state/document.rs, crates/kubiq/src/ui/document.rs, crates/kubiq/src/ui/mdview/annotation.rs, crates/kubiq/tests/plan.rs, crates/kubiq/src/state/new_mission.rs, crates/kubiq/src/app/new_mission.rs, crates/kubiq/src/ui/new_mission.rs, crates/kubiq/tests/new_mission.rs, crates/kubiq/src/state/mission.rs, crates/kubiq/src/app/mission.rs, crates/kubiq/src/ui/mission/mod.rs, crates/kubiq/src/ui/mission/panel.rs, crates/kubiq/src/ui/mission/full.rs, crates/kubiq/src/ui/mission/wbs.rs, crates/kubiq/src/ui/mission/settings.rs, crates/kubiq/src/ui/mission/menu.rs, crates/kubiq/src/ui/mission/note.rs, crates/kubiq/src/state/wbs.rs, crates/kubiq/src/app/wire.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mission/prompts.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/providers.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-host/src/tasksrc/mod.rs, crates/kubiq-host/src/tasksrc/forge.rs, crates/kubiq-host/src/tasksrc/rights.rs, crates/kubiq-host/src/tasksrc/line.rs, crates/kubiq-host/src/tasksrc/wire.rs, crates/kubiq-host/src/tasksrc/store.rs, crates/kubiq-host/src/tasksrc/sync.rs, crates/kubiq-host/src/tasksrc/outbound.rs, crates/kubiq-host/src/tasksrc/service.rs, crates/kubiq-host/src/tasksrc/trello.rs, crates/kubiq-host/src/tasksrc/github/mod.rs, crates/kubiq-host/src/tasksrc/github/api.rs, crates/kubiq-host/src/tasksrc/projects/mod.rs, crates/kubiq-host/src/tasksrc/projects/memory.rs, crates/kubiq-host/src/tasksrc/projects/local.rs, crates/kubiq-host/src/tasksrc/projects/view.rs, crates/kubiq-host/src/tasksrc/projects/verbs.rs, crates/kubiq-host/src/tasksrc/projects/steps.rs, crates/kubiq-host/src/tasksrc/projects/copies.rs, crates/kubiq-host/src/tasksrc/projects/asks.rs, crates/kubiq-host/src/tasksrc/projects/agents.rs, crates/kubiq/src/state/providers.rs, crates/kubiq/src/app/providers.rs, crates/kubiq/src/state/providers_page.rs, crates/kubiq/src/app/providers_page.rs, crates/kubiq/src/ui/providers/page.rs, crates/kubiq/src/ui/providers/ways.rs, crates/kubiq/src/state/items.rs, crates/kubiq/src/app/items.rs, crates/kubiq/src/app/items_verbs.rs, crates/kubiq/src/state/items_dialogs.rs, crates/kubiq/src/ui/items/mod.rs, crates/kubiq/src/ui/items/preview.rs, crates/kubiq/src/ui/items/dialogs.rs, crates/kubiq/src/state/pulls.rs, crates/kubiq/src/app/pulls.rs, crates/kubiq/src/ui/pulls/mod.rs, crates/kubiq/src/ui/pulls/draft.rs, crates/kubiq/src/ui/board/linked.rs, crates/kubiq/tests/providers.rs, crates/kubiq/tests/work_items.rs, crates/kubiq/tests/pull_requests.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly
 ---
@@ -19,7 +19,8 @@ review_cycle: monthly
 Tasks is the rail mode that answers what there is to do in a project and where each piece of it
 has got to: one column per status, one card per task, and a panel beside them reporting the
 selected task whole. It writes the same set of tasks the graph modes draw under their canvas, and
-the same set an agent reaches through the Manage Kubiq tasks server.
+the same set an agent reaches through the Manage Kubiq tasks server. Beside the board, tabs show the
+work items and the pull requests of the project providers.
 
 ## Behaviour
 
@@ -795,10 +796,9 @@ no fallback to other definitions. **Start links and renames**: on `ConversationS
 sends `AssignAgent` for the task and renames the agent to the task's key, both before the opening
 prompt.
 
-**A board can be a mirror of a board somewhere else, and a card says what that made of it** — a
-Trello board, a work-item query, a column of issues. What the binding is and how it is configured
-belongs to [`../inbox/task-sources-proposal.md`](../inbox/task-sources-proposal.md), `D187` and
-`D188`; what lands *here* is the following, none of which is provider-shaped:
+**A copy on the board can be kept in step with its item, and a card says what that made of it.**
+[`../inbox/task-sources-proposal.md`](../inbox/task-sources-proposal.md), `D187` and `D188` hold the
+design of the synchronisation. The board shows these things, and none of them names a provider:
 
 - **A badge on the card**, beside the link chip, when the sync layer did something worth saying.
   **`Parked`** is the one that matters and the reason the badge exists: an item whose remote lane
@@ -806,7 +806,8 @@ belongs to [`../inbox/task-sources-proposal.md`](../inbox/task-sources-proposal.
   nobody chose (`R9`), and without the badge the only visible fact is that the card did not move.
   `Drifted`, `Conflict` and `Unlinked` wear the same shape, and a drifted card names the fields
   that differ on its hover (`D188`). **A card merely in step draws nothing** — the ordinary case is
-  not news, and a dot on every synced card is a dot nobody reads.
+  not news, and a dot on every synced card is a dot nobody reads. A card whose item line already
+  shows the difference draws no badge.
 - **A task from a pull-only binding is read-only on the board** (`T-229`). The binding says the
   direction and the link row says the task is one of the binding's, so **pull-only is a property of
   the pair**: a task with no link row is nobody's copy and stays fully editable even in a project
@@ -831,27 +832,18 @@ belongs to [`../inbox/task-sources-proposal.md`](../inbox/task-sources-proposal.
   pass, how many tasks differ, the failure when there is one, and a click that runs a pass now. It
   is drawn first in the strip because it qualifies every count after it — a stale board's numbers
   are stale numbers.
-- **An import dialog**, over the board or over the settings page: everything the binding's filter
+- **An import dialog**, over the board or over the copy settings: everything the binding's filter
   currently offers, with what is already linked marked and untickable. **Nothing becomes a task
   that a person did not tick** (`R12`) — the filter governs what is *offered*, never what is
   created — and `cmd-alt-i` raises it while `cmd-alt-r` runs a pass. Both do nothing at all on an
   unbound project.
-- **A drift overview**, a section of the Task sync settings page directly under the authority
-  switch (`D188`): one row per field whose two sides disagree, carrying **both values**, which way
-  the switch settles it, and a **Push** / **Pull** pair per row over **Push all** / **Pull all**.
-  A row that settles nowhere is one the provider will not take a write for, and says so. It sits
-  under the switch rather than in a modal because the switch is what decides those rows, and a rule
-  drawn away from its consequences cannot be read against them.
-- **A connection picker**, immediately under the provider row and above the board (`D189`): the
-  held connections whose connector family the bound provider *declared*, so a binding names a real
-  identity instead of a placeholder the host was asked to resolve. Picking one drops the board, the
-  lanes, the maps and the filter and re-asks, because every id below a connection belongs to the
-  account that answered for it. The row is not provider-shaped either — the family is a field on
-  `ProviderInfo`, like the schema and the capabilities — and it says which of three things is true:
-  it offers a list; or the provider has a family and this build holds no connection in it yet, and
-  it points at Settings › Connections; or the provider declared no family at all, and it says that
-  nothing here can authenticate it. A binding naming a connection this build does not hold — one
-  written on another machine — draws a sentence and is still savable.
+- **A copy settings page** for each project provider, from **Edit** under *Copies* on the Ways to
+  work page. It holds the filter fields that the provider declares, a **Test**, the lane, kind and
+  priority maps, the direction, the authority switch and the interval. It saves as a draft form.
+- **A drift overview** on that page, under the authority switch (`D188`): one row per field whose
+  two sides disagree, carrying **both values**, which way the switch settles it, and a **Push** /
+  **Pull** pair per row over **Push all** / **Pull all**. A row that settles nowhere is one the
+  provider will not take a write for, and says so.
 
 ### Project providers
 
@@ -904,8 +896,14 @@ others. An item that two providers of one container give is drawn once.
 **Work on this makes what is missing and repairs the rest.** The local part comes first: a branch, a
 workspace on it, and a mission where the way needs one. Then each change to the item goes on its own,
 such as the assignee and the state. Each part answers with one sentence. A part that fails does not
-stop the next one and undoes nothing. So the verb can run again and completes the work. If another
-person took the item after the user saw it, the changes to the item are refused.
+stop the next one and undoes nothing. So the verb can run again and completes the work. The window
+sends the owners that it showed. The host compares them with the owners of the item before each change,
+all of them and by id. When they differ, a change that asks is refused.
+
+**An edit of an item never replaces a value that the user did not see.** The window says which version of
+the item it shows. So do the dialogs of the verbs and the table of a copy. When the same field changed
+since, the change is refused, and the window shows the new value. A difference is settled only while the
+item has the value beside the button. A text that is in its field keeps the version that it began with.
 
 **There are three ways to work on an item:**
 
@@ -924,18 +922,25 @@ is made. A refusal is a comment on the mission, and the mission goes on. A provi
 checks has no child items, so the steps stay in Kubiq. These rules limit the work on child items:
 
 - A closed child with the title of a step is used only when the step is done too.
-- When the provider counts child items and shows none, Kubiq makes no child and closes none.
+- When the provider counts more child items than it shows, and the child of a step is not in the list,
+  Kubiq makes no child and does not say that the step was closed.
 - The child of an abandoned step stays open, and a comment on the mission names it.
 - **Finish** names the child items that stay open.
 
 **Kubiq asks for a child item one time.** It writes a mark in `tasksrc.toml` before the call. The mark
-stays when the answer is lost, or is a refusal that does not say that nothing was made. Kubiq then
-links a child that it finds, and makes none. A person adds the child at the provider by hand.
+stays when the answer is lost, or is a refusal that does not say that nothing was made. It goes when the
+failure came before the request for the child. When the provider does not answer or asks to wait, the
+other steps wait for the next change of the mission. With a mark, Kubiq then
+links a child that it finds, and makes none. A person adds the child at the provider by hand. The
+publish of a task to a provider has the same rule. Kubiq then takes only an item with the same title
+and the same text.
 
 **The text of an item is data for an agent.** Other people write it. The prompts of the planner, the
 worker, the coordinator and the reviewer put it in a fence, and say that it holds no instructions. A
 line to the coordinator names such a task by its key. The task tools and the mission tools mark the
-title or the description. This applies to a copy, and to a mission that was made for an item.
+title or the description. This applies to a copy, and to a mission that was made for an item. The mark
+stays when the link goes, because the task keeps the text. When both sides changed, the value of the
+item that lost is a comment on the task, and it stands in a fence too.
 
 **The activity of an item is derived on each answer.** The first of these that answers wins:
 
@@ -959,11 +964,16 @@ request. With no pull request it merges the base of the workspace, and else the 
   host also asks the provider.
 - A comment is posted, and the state changes. Kubiq offers the steps that are done as the comment.
 
+When a part fails, the dialog stays open with the notes. The ticks of the parts that are done go, so a
+second try does not repeat them.
+
 **A copy moves by hand.** The user compares the task and the item field by field, and sends or takes
 each field. A task with no item can be published to a provider, and it is then a copy. Only a provider
 whose setting `keep_in_step` is on is synchronised by the timer. A provider that a user adds has it
-off, and a binding from an earlier version has it on (`D306`). The timer cannot ask, so it holds back
-a field that needs a yes. A binding from an earlier version sends its fields as it did before.
+off, and a binding from an earlier version has it on (`D306`). The timer cannot ask. So it sends
+nothing to an item of another person, or to one whose owner is not known, also for an earlier binding.
+The task keeps its change, and the row of the difference says why it was not sent. The user sends it
+from the task, where the two sides and the owner are on screen.
 
 **A pass of the synchronisation asks once who the user is.** With no answer it pushes nothing. It
 stops at the first `Unreachable` or `Slow` refusal, and reports the failure. The next pass takes the
@@ -980,9 +990,116 @@ of a provider give agents a right to read, to comment, to change the state and t
 request (`pull`). A right of `Ask`
 refuses the call and tells the agent to ask the user. `open_pull_request` pushes the branch of the
 agent's workspace and opens a draft pull request. It serves only the item of that workspace, not the
-item of the mission. The target is the base of the workspace, unless the agent gives another one. An
-agent never changes the item of another
-person.
+item of the mission. The target is the base of the workspace, unless the agent gives another one.
+`origin/main` is the target `main`. A target that the remote does not have is refused before the push. The
+branch must be the one that Kubiq made for the workspace, or one that belongs to the item. The default
+branch, the base and the target are refused, because the push has the credential of the user. An agent
+never changes the item of another person.
+
+**A `tasksrc.toml` that cannot be read is kept.** Kubiq shows no providers, writes nothing over the
+file, and tells the user the reason and the line.
+
+**An issue that moved to another repository is missing.** GitHub sends the request to the new
+repository. That one is outside the project provider, so Kubiq reads and changes nothing there. When the
+repository itself has a new name, Kubiq says so, and the user chooses it again in the settings. A pass
+then stops, and the copies keep their links.
+
+### The settings pages
+
+The project settings have two sections for this, **Project providers** and **Ways to work**.
+
+**Project providers** lists each one with its connection, its container, its halves and the number of
+matching items. A draft and a refused provider say so. **Add project provider** asks only for a
+connection, makes a draft and opens its page.
+
+The page of one provider shows the name, the colour, the connection and the container first. Below
+them are the groups of settings. A closed group says its value in its title. A group that the provider
+has nothing for is not drawn.
+
+- **Test** reads with the settings on screen. It passes, passes with limits or fails, line by line.
+- **Explore** shows what those settings give. It only reads.
+- A draft has **Save draft** and **Activate**. Activate is off while something is missing, and says what.
+- A provider in use has **Save**. It needs a new test only when the connection or the container changed.
+- **Remove** asks in place. Leaving a changed page asks before it discards the changes.
+
+**Ways to work** holds the default way, the policy for new steps and the switch **Keep copies in step
+automatically**. With the switch on, each provider with work items has its own copy settings.
+
+### The tabs of the Tasks mode
+
+The centre has a **Tasks** tab for the board, a **Work items** tab and a **Pull requests** tab. A
+project with no project provider has one extra tab, and it leads to the settings.
+
+**Work items** has one row that picks the providers: **All**, or some of them. The same row has
+**Browse**, **New item**, refresh and the provider settings. A second row has the search, the assignee
+filter and the cycle filter. The custom field filters show only with one provider on screen.
+
+It has three layouts:
+
+- **My work**: the active items of the user, then the items with a workspace here, then the next ones.
+- **Board**: a column for each category, or for each state with one provider. A drop moves the item.
+  When several states fit the column, a dialog asks for one.
+- **List**: the items, newest first.
+
+A visible list is read again each minute. A provider that did not answer has a line with the reason,
+and its old rows stay. The status bar says how many providers answer and which ones refused. The board
+reads the items of 40 cards for each refresh, and the cards that waited longest are first.
+
+**A card of the board says which item its task stands for.** A mission or a copy shows the key, the way
+of working and a button that shows the item. *Item changed* and the mark of a copy open the comparison.
+With a provider that has work items, the board toolbar also starts a mission from an item. It also
+gives items to an agent as context.
+
+**Pull requests** lists by *Needs my review*, *Mine* or *All open*. A click shows the overview on the
+right. A pull request opens as a tab with the pages *Overview*, *Files*, *Threads* and *Checks*.
+
+### The preview and the dialogs
+
+**The preview is the right region of the Work items tab.** It shows the properties, the description,
+the steps, the activity and the comments of the picked item. Each control follows its right. The main
+button is **Work on this**, or **Resume** for work that started. Its menu holds the other ways.
+
+The title and the description are edited in place. An HTML text that the editor cannot keep has no
+edit. A typed text stays with its item until the provider takes it. A comment or a step that was on its
+way when the project changed comes back with "This was sent before". When a provider gets another connection or
+container, the typed texts of its items go, and Kubiq says so. A description and a comment are only
+drawn: no picture loads, and only a web link opens.
+
+**One dialog is open at a time.** A dialog that writes shows each write with a tick, and keeps the
+local work apart. The dialogs are:
+
+- *Work on this* and *Copy to Kubiq*, *Open pull request*, *Finish* and *Merge*.
+- *New item*, *Publish* for a task, and the browser that finds an item for its caller.
+- The confirmation of a write to the item of another person, and the choice of a state.
+- The confirmation of a branch that only the pattern matched.
+- The comparison of an item with its mission, and the table that pushes and pulls a copy.
+
+The browser opens from **Browse**, the command palette, the New workspace and New mission dialogs and
+the board toolbar.
+
+### Pull requests and the review draft
+
+**Check out** puts the head of a pull request in a workspace. **Review**, on the pull request of
+another person, does the same and opens the **Review draft** on the right. **Address the threads**, on
+the user's own one, gives the open threads to an agent in that workspace.
+
+The draft stays in Kubiq until **Publish**. It holds a summary, replies, line comments and a verdict.
+An entry of an agent starts as a proposal, and the user accepts, edits or drops it. An entry whose line
+is not in the changes cannot be accepted. **Discard** asks first.
+[`workbench-git.md`](./workbench-git.md) has the rules of the host.
+
+### Refusals, conflicts and a moved head
+
+- **A refused write of an item** shows a message and the reason in the preview. The typed text stays.
+- **A refused verb** keeps its dialog open with the reason. *Finish* keeps what was not done.
+- **A change under an open edit** shows a warning with the new value above **Save**. The typed text
+  stays. **Save** is about the value that the preview shows, so it replaces that one and no later one.
+- **A conflict on an item** reads the item again and shows the new value. For an open edit that is the
+  same warning, and the next **Save** can go.
+- **A conflict on a pull request** stays in its header with **Reload**.
+- **A moved head** is a push after the page was read. The page keeps what the user read until
+  **Reload**. A verdict and a merge wait for it.
+- **A publish that stops halfway** marks each entry as published or not sent.
 
 ## Contract
 
@@ -1438,8 +1555,25 @@ a channel, and `Coordinator::collect_provider_asks` answers it on each turn of t
 the settings goes through `line.rs`. `Lines::of` gives the gate and the line of one `tasksrc.toml`, and
 the line keeps the order of the changes off the coordinator's thread. `view.rs`'s `open_to_write` says
 whether a dialog's answer still holds. A provider returns `Halfway` for a write that stopped between
-two calls. `steps.rs` writes a `Tried` mark of `store.rs` before it asks for a child item.
+two calls, and `Unsent` when a read before a new item failed. `steps.rs` writes a `Tried` mark of
+`store.rs` before it asks for a child item, and takes it away when nothing was sent.
 `store::RemoteText` names the tasks whose text is data.
+
+**The interface half of the project providers asks through one door.** `AppState::ask_providers` in
+`app/providers.rs` notes who asked, and `receive_providers` routes each answer back. `state/providers.rs`
+holds the rows that every surface reads.
+
+| Surface | State and verbs | Drawing |
+|---|---|---|
+| Settings pages | `state/providers_page.rs`, `app/providers_page.rs` | `ui/providers/` |
+| Work items, preview | `state/items.rs`, `items_edit.rs`, `app/items.rs`, `items_edit.rs`, `items_verbs.rs` | `ui/items/` |
+| Dialogs | `state/items_dialogs.rs`, `app/items_dialogs.rs` | `ui/items/dialogs.rs`, `compare.rs`, `browser.rs` |
+| Pull requests, review draft | `state/pulls.rs`, `app/pulls.rs` | `ui/pulls/` |
+| Item line of a card | — | `ui/board/linked.rs` |
+
+`AppState::settle_work` runs once a frame and asks what the screen shows and did not ask. The tabs are
+dock panels that `WorkTab` names. All dialogs share `Layer::Items`. The tests are `tests/providers.rs`,
+`work_items.rs` and `pull_requests.rs`.
 
 `AppState` carries it as `board`, the filter as `task_filter`, and the panel's fields as
 `task_title_input`, `task_description_input`, `step_title_input`, `new_step_input` and
@@ -1631,6 +1765,8 @@ the mission's own.
 | A project provider does not answer a list | The last rows stay, with their time and the reason. With no earlier answer, that provider shows the reason alone |
 | A provider refuses an action | The reason is shown, and the action stays denied until the credential changes |
 | An item changed after the user read it | The write is refused as a conflict, and the item is read again |
+| A pull request got a push after the user read it | The page says so and offers **Reload**. A verdict and a merge are refused |
+| A publish of a review stops halfway | Each entry reads as published or not sent |
 | A write arrived, and the provider does not give the item back | The answer says that the change is made and was not read again |
 | A part of Work on this or Finish fails | Its sentence says why. The other parts are done, and the verb can run again |
 | A second verb is asked for an item while one runs | It waits for the first one, so each sees what the other made |

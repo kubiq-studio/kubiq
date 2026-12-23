@@ -67,6 +67,13 @@ pub fn right_note(right: &Right) -> Option<String> {
     }
 }
 
+/// [`right_note`] as a line. A test finds it by its place.
+pub fn whose(place: &str, right: &Right) -> Option<gpui::Div> {
+    use gpui::InteractiveElement as _;
+    let place = place.to_string();
+    right_note(right).map(|note| faint(note).debug_selector(move || format!("whose-{place}")))
+}
+
 pub fn properties(
     app: &AppState,
     view: &ItemView,
@@ -133,23 +140,7 @@ pub fn properties(
             _ => {}
         }
     }
-    if !view.item.labels.is_empty() {
-        rows.push(property(
-            "Labels",
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_1()
-                .children(
-                    view.item
-                        .labels
-                        .iter()
-                        .map(|label| chip(label.clone(), theme::text_muted())),
-                )
-                .into_any_element(),
-            None,
-        ));
-    }
+    rows.extend(labels(app, view, still, cx));
     for (at, field) in fields.iter().enumerate() {
         let shown = setup
             .and_then(|setup| setup.fields.get(&field.key))
@@ -183,8 +174,16 @@ fn state(app: &AppState, view: &ItemView, still: bool, cx: &mut Context<AppState
     let right = view.rights.of(Action::State);
     let category = view.state.category;
     let why = view.state.derived.clone();
-    if still || !right.usable() || view.states.is_empty() {
-        let note = right_note(right).filter(|_| !still).or(why);
+    // After a refusal the control is off, with the words of the provider. A refresh, or a change of
+    // the item, turns it on again.
+    let refused = app
+        .items
+        .refused
+        .get(&view.re())
+        .filter(|one| !still && one.action == Action::State)
+        .map(|one| one.why.clone());
+    if still || !right.usable() || view.states.is_empty() || refused.is_some() {
+        let note = refused.or(right_note(right).filter(|_| !still)).or(why);
         return property(
             "State",
             category_cue(category, &view.state.name).into_any_element(),
@@ -237,6 +236,63 @@ fn state(app: &AppState, view: &ItemView, still: bool, cx: &mut Context<AppState
     )
 }
 
+/// The labels: the ones that the provider offers and the ones that the item has.
+fn labels(
+    app: &AppState,
+    view: &ItemView,
+    still: bool,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    let held = &view.item.labels;
+    let right = view.rights.of(Action::Labels);
+    let mut offered = held.clone();
+    let described = app.items.described.get(&view.provider);
+    for label in described.into_iter().flat_map(|one| &one.labels) {
+        if !offered.contains(label) {
+            offered.push(label.clone());
+        }
+    }
+    if still || !right.usable() || offered.is_empty() {
+        return (!held.is_empty()).then(|| {
+            let chips = held
+                .iter()
+                .map(|label| chip(label.clone(), theme::text_muted()));
+            property(
+                "Labels",
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(chips)
+                    .into_any_element(),
+                right_note(right).filter(|_| !still),
+            )
+        });
+    }
+    let entity = cx.entity();
+    let at = view.re();
+    let picker = MultiPicker::new("item-labels", "None")
+        .items(&offered)
+        .selected(0..held.len())
+        .style(PickerStyle::Chip)
+        .open(app.work_menu_open(WorkMenu::Labels))
+        .on_toggle(handler(&entity, |this, _, cx| {
+            this.open_work_menu(WorkMenu::Labels, cx)
+        }))
+        .on_dismiss(handler(&entity, |this, _, cx| this.close_menu(cx)))
+        .on_pick(indexed(&entity, move |this, picked, _, cx| {
+            this.close_menu(cx);
+            if let Some(label) = offered.get(picked) {
+                this.toggle_label(at.clone(), label, cx);
+            }
+        }));
+    Some(property(
+        "Labels",
+        picker.into_any_element(),
+        right_note(right),
+    ))
+}
+
 fn assignee(
     app: &AppState,
     view: &ItemView,
@@ -247,8 +303,9 @@ fn assignee(
     let entity = cx.entity();
     let right = view.rights.of(Action::Assign);
     let held = &view.item.facts.people;
+    let unknown = parts::unread(&view.item.facts);
     let names = if held.is_empty() {
-        plain("Unassigned")
+        plain(if unknown { "Unknown" } else { "Unassigned" })
     } else {
         div()
             .flex()
@@ -261,9 +318,15 @@ fn assignee(
         .items
         .inputs
         .as_ref()
-        .filter(|_| !still && right.usable())
+        // A write replaces everybody, so nobody is picked over people that were not read.
+        .filter(|_| !still && right.usable() && !unknown)
     else {
-        let note = right_note(right).filter(|_| !still);
+        let note = if unknown {
+            Some("The project provider did not say who has it".into())
+        } else {
+            right_note(right)
+        };
+        let note = note.filter(|_| !still);
         return property("Assignee", names, note);
     };
     let query = inputs.person.read(cx).value().trim().to_lowercase();
@@ -383,9 +446,12 @@ fn custom(
     let Some(inputs) = app.items.inputs.as_ref().filter(|_| words) else {
         return property(label.to_string(), plain(shown), note);
     };
-    if !app.work_menu_open(menu) {
+    // The field is one for every item, so its text is about the item it was opened for.
+    let held = (at.clone(), key.clone());
+    if !app.work_menu_open(menu) || app.items.field.as_ref() != Some(&held) {
         let edit = click(&entity, move |this, window, cx| {
             this.open_work_menu(menu, cx);
+            this.items.field = Some(held.clone());
             if let Some(inputs) = &this.items.inputs {
                 let field = inputs.value.clone();
                 let value = value.clone();
@@ -424,20 +490,7 @@ fn custom(
                 eid("item-field-save", ix),
                 None,
                 "Save",
-                click(&entity, move |this, _, cx| {
-                    let value = this
-                        .items
-                        .inputs
-                        .as_ref()
-                        .map(|inputs| inputs.value.read(cx).value().trim().to_string())
-                        .unwrap_or_default();
-                    this.close_menu(cx);
-                    let write = ItemWrite::Field {
-                        key: key.clone(),
-                        value,
-                    };
-                    this.write_item(at.clone(), write, cx);
-                }),
+                click(&entity, |this, _, cx| this.save_item_field(cx)),
             ))
             .into_any_element(),
         note,

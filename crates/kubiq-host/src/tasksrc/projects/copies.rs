@@ -5,14 +5,15 @@ use std::collections::BTreeMap;
 use chrono::Utc;
 use kubiq_proto::ids::{BindingId, TaskId, TaskSrcQueryId};
 use kubiq_proto::providers::{
-    Category, CopyField, Depth, ItemWrite, NewItem, Note, ProvidersEvent, Refusal, Right,
-    StateInfo, Way,
+    Category, CopyField, CycleFilter, Depth, ItemQuery, ItemWrite, NewItem, Note, Owners,
+    ProvidersEvent, Refusal, Right, StateInfo, Way,
 };
-use kubiq_proto::tasksrc::{Binding, LinkState, RemoteItem, TaskLink};
+use kubiq_proto::tasksrc::{Binding, LinkState, RemoteItem, Revision, TaskLink};
 use kubiq_proto::work::{Status, TaskRecord};
 
 use super::{Call, Side};
 use crate::tasksrc::outbound::{local_hashes, local_text, remote_text};
+use crate::tasksrc::rights;
 use crate::tasksrc::sync::{
     FIELD_BODY, FIELD_LABELS, FIELD_LANE, FIELD_TITLE, Pass, Reconcile, hashes,
 };
@@ -64,11 +65,45 @@ fn differs(old: &BTreeMap<String, String>, new: &BTreeMap<String, String>, field
 }
 
 impl Call {
-    /// Store a link row and tell every window.
+    /// Store a new link row and tell every window. Its provider can be removed since it was read.
     pub fn put_link(&self, row: TaskLink) -> Result<(), Refusal> {
-        self.edit(|file| file.put_link(row.clone()))
+        let held = self
+            .edit(|file| {
+                let held = file.binding(row.binding).is_some();
+                if held {
+                    file.put_link(row.clone());
+                }
+                held
+            })
             .ok_or_else(unsaved)?;
+        if !held {
+            return Err(Refusal::Missing(
+                "This project provider is no longer in the project.".into(),
+            ));
+        }
         self.sinks.everyone.send(self.link_message(row));
+        Ok(())
+    }
+
+    /// Change the link row that is there now, and tell every window. `read` is the row as it was
+    /// when the work on it started. When that link is gone, or is to another item, nothing changes.
+    pub fn change_link(
+        &self,
+        read: &TaskLink,
+        change: impl FnOnce(&mut TaskLink),
+    ) -> Result<(), Refusal> {
+        let row = self
+            .edit(|file| {
+                let row = file.links.iter_mut().find(|row| {
+                    (row.task, row.binding, &row.item) == (read.task, read.binding, &read.item)
+                })?;
+                change(row);
+                Some(row.clone())
+            })
+            .ok_or_else(unsaved)?;
+        if let Some(row) = row {
+            self.sinks.everyone.send(self.link_message(row));
+        }
         Ok(())
     }
 
@@ -161,7 +196,14 @@ impl Call {
         let (row, record, side) = self.linked(task)?;
         let item = side.open(&row.item)?;
         let fields = self.fields(&row, &record, &side, &item);
-        self.tell(ProvidersEvent::CopyDiff { ask, task, fields });
+        self.tell(ProvidersEvent::CopyDiff {
+            ask,
+            task,
+            fields,
+            owners: Some(Owners::of(&item)),
+            revision: Some(item.revision.clone()),
+            whose: rights::others(&item),
+        });
         Ok(())
     }
 
@@ -206,19 +248,23 @@ impl Call {
     }
 
     /// Move the named fields. The user picked each one beside its two values and the owner of the
-    /// item, and that is the confirmation, as long as the owner is the same now. A field that fails
-    /// stays as it was, and the others go on.
+    /// item, and that is the confirmation, as long as `owners` still have it. A pushed field must
+    /// have the value of `revision` still. A field that fails stays as it was, and the others go on.
     pub fn copy_move(
         &self,
         ask: TaskSrcQueryId,
         task: TaskId,
         push: Vec<String>,
         pull: Vec<String>,
+        owners: Option<Owners>,
+        revision: Option<Revision>,
     ) -> Result<(), Refusal> {
         let (row, record, side) = self.linked(task)?;
         let mut notes = Vec::new();
         let mut moved = Vec::new();
-        let (mut item, confirmed) = side.open_to_write(&row.item)?;
+        let mut item = side.open(&row.item)?;
+        // The writes here change the item, and those changes are not a surprise.
+        let before = item.clone();
         let local = self.local(&[]);
         for name in &push {
             let field = FIELDS.iter().find(|(wire, _)| wire == name);
@@ -229,7 +275,10 @@ impl Call {
                 notes.push(Note::failed(format!("The {name} cannot be pushed.")));
                 continue;
             };
-            match side.write(&local, &item, &write, confirmed) {
+            let answer = side
+                .same(&write, revision.as_ref(), &before)
+                .and_then(|()| side.write(&local, &item, &write, owners.as_ref()));
+            match answer {
                 Ok(after) => {
                     item = after;
                     moved.push(*field);
@@ -318,36 +367,37 @@ impl Call {
             return Ok(());
         };
         let (here, there) = (local_hashes(&record), hashes(binding, item));
-        let mut row = self.file().link(row.task).cloned().unwrap_or(row.clone());
-        for field in moved {
-            for (held, now) in [(&mut row.local, &here), (&mut row.hash, &there)] {
-                if let Some(value) = now.get(*field) {
-                    held.insert(field.to_string(), value.clone());
+        self.change_link(row, |row| {
+            for field in moved {
+                for (held, now) in [(&mut row.local, &here), (&mut row.hash, &there)] {
+                    if let Some(value) = now.get(*field) {
+                        held.insert(field.to_string(), value.clone());
+                    }
                 }
             }
-        }
-        row.drift
-            .retain(|held| !moved.contains(&held.field.as_str()));
-        row.revision = item.revision.clone();
-        row.synced_at = Utc::now();
-        if row.drift.is_empty() && row.state != LinkState::Parked {
-            row.state = LinkState::Linked;
-        }
-        row.changed = row.way == Way::LocalSteps
-            && [FIELD_TITLE, FIELD_BODY]
-                .iter()
-                .any(|field| differs(&row.hash, &there, field));
-        self.put_link(row)
+            row.drift
+                .retain(|held| !moved.contains(&held.field.as_str()));
+            row.revision = item.revision.clone();
+            row.synced_at = Utc::now();
+            if row.drift.is_empty() && row.state != LinkState::Parked {
+                row.state = LinkState::Linked;
+            }
+            row.changed = row.way == Way::LocalSteps
+                && [FIELD_TITLE, FIELD_BODY]
+                    .iter()
+                    .any(|field| differs(&row.hash, &there, field));
+        })
     }
 
     /// The user read the changes and keeps the plan. The item as it is now is the new start.
     pub fn keep_plan(&self, ask: TaskSrcQueryId, task: TaskId) -> Result<(), Refusal> {
-        let (mut row, _, side) = self.linked(task)?;
+        let (row, _, side) = self.linked(task)?;
         let item = side.open(&row.item)?;
-        row.hash = hashes(&side.binding, &item);
-        row.revision = item.revision.clone();
-        row.changed = false;
-        self.put_link(row)?;
+        self.change_link(&row, |row| {
+            row.hash = hashes(&side.binding, &item);
+            row.revision = item.revision.clone();
+            row.changed = false;
+        })?;
         self.done(
             ask,
             vec![Note::ok("The plan stays.")],
@@ -382,7 +432,7 @@ impl Call {
             values: side.binding.setup.new_values.clone(),
             ..NewItem::default()
         };
-        let item = side.make(&self.local(&[]), new, false)?;
+        let item = self.publish(&side, &record, new)?;
         let name = item.key.clone().unwrap_or_else(|| item.id.to_string());
         // The link comes first. Without it, a second try makes a second item.
         self.put_link(link_row(&side.binding, &record, &item, Way::Copy))
@@ -397,6 +447,45 @@ impl Call {
             None,
         );
         Ok(())
+    }
+
+    /// Ask for the item of a task, one time, as for the child item of a step. When nobody knows
+    /// what came of the first time, only an item with the same title and text is taken.
+    fn publish(
+        &self,
+        side: &Side,
+        record: &TaskRecord,
+        new: NewItem,
+    ) -> Result<RemoteItem, Refusal> {
+        if self.tried(record.id) {
+            let query = ItemQuery {
+                text: record.title.trim().to_string(),
+                cycle: CycleFilter::Any,
+                ..ItemQuery::default()
+            };
+            let file = self.file();
+            let same = |one: &str, other: &str| one.split_whitespace().eq(other.split_whitespace());
+            for found in side.page(&query, None)?.items {
+                let linked =
+                    |row: &TaskLink| row.binding == side.binding.id && row.item == found.id;
+                if !same(&found.title, &record.title) || file.links.iter().any(linked) {
+                    continue;
+                }
+                let item = side.open(&found.id)?;
+                if same(&item.body, &record.description) {
+                    return Ok(item);
+                }
+            }
+            return Err(Refusal::Conflict(
+                "Kubiq asked for this item before, and it does not know whether it was made. It \
+                 does not ask again. Look at the project provider. When the item is there, copy it \
+                 to Kubiq. When it is not there, publish a new task."
+                    .into(),
+            ));
+        }
+        // A provider that does not answer at all gets no call that needs a mark.
+        side.run(None, |at| at.provider.whoami(&at.who))?;
+        self.once(side, record.id, || side.make(&self.local(&[]), new, None))
     }
 
     /// Write the key and the address of an item on its task.

@@ -29,6 +29,7 @@ use crate::ext::settings::{
     SectionCtx, SectionGate, SettingsContainer, SettingsSectionSpec, Tier, register,
 };
 use crate::ext::{Registry, ids};
+use crate::state::providers::named;
 use crate::state::providers_page::{ProvidersMenu, container_name, to_do, totals_line};
 use crate::state::settings::Status;
 use crate::theme::{self, Family, Role};
@@ -303,11 +304,8 @@ fn list_row(app: &AppState, row: &ProviderRow, view: &Entity<AppState>) -> AnyEl
     let connection = app
         .connection(binding.connection)
         .map_or("connection not found", |held| held.label.as_str());
-    let mut detail = vec![
-        info.map_or(binding.provider.as_str(), |info| info.label)
-            .to_string(),
-        connection.to_string(),
-    ];
+    let product = info.map_or(binding.provider.as_str(), |info| info.label);
+    let mut detail = vec![named(product, connection)];
     if !binding.container.as_str().is_empty() {
         detail.push(format!(
             "{} {}",

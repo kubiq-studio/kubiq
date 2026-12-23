@@ -10,7 +10,11 @@
 //! A child is asked for once. The step is marked as [`Tried`] before the call, and the mark stays
 //! when nobody knows what came of it. Such a step only gets a child that is there.
 //!
+//! When the provider does not answer or asks to wait, the other steps wait for the next change.
+//!
 //! A refusal is a comment on the mission. The mission goes on.
+
+use std::sync::atomic::Ordering;
 
 use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::messages::TaskField;
@@ -33,19 +37,24 @@ fn passes(why: &Refusal) -> bool {
     )
 }
 
+/// Whether the provider takes no call now, so the next one fails too.
+fn halts(why: &Refusal) -> bool {
+    matches!(why, Refusal::Unreachable(_) | Refusal::Slow { .. })
+}
+
 /// Whether a refused call for a new child surely made none. After any other refusal the child can
 /// be there, or be there without its parent.
 fn made_none(why: &Refusal) -> bool {
     !matches!(why, Refusal::Unreachable(_) | Refusal::Other(_))
 }
 
-/// Refuse when the provider says that there are children and did not show them. A child that is
-/// there would be made again.
+/// Refuse when the provider says that there are more children than it showed. It is asked for a
+/// child that is not in the list: that one can be there, and it would be made again.
 fn children_read(item: &RemoteItem) -> Result<(), Refusal> {
     let facts = &item.facts;
-    if facts.steps.is_empty() && facts.steps_total > 0 {
+    if (facts.steps.len() as u32) < facts.steps_total {
         return Err(Refusal::Unreachable(
-            "The project provider did not show the child items of this item.".into(),
+            "The project provider did not show all the child items of this item.".into(),
         ));
     }
     Ok(())
@@ -136,17 +145,26 @@ impl Call {
             Ok(opened) => opened,
             Err(why) => return self.say(mission, &why.to_string()),
         };
+        let mut halted = false;
         for task in new {
             if let Err(why) = self.child(&side, &mut item, task) {
                 let what = format!("The step \"{}\" has no child item: {why}", task.title);
                 self.refused_step(mission, task.id, &why, &what);
+                halted = halts(&why);
+                if halted {
+                    break;
+                }
             }
         }
         for id in over {
+            if halted {
+                break;
+            }
             if let Err(why) = self.close_child(&side, &mut item, mission, id) {
                 let title = self.task(id).map(|task| task.title).unwrap_or_default();
                 let what = format!("The child item of \"{title}\" stays open: {why}");
                 self.refused_step(mission, id, &why, &what);
+                halted = halts(&why);
             }
         }
         self.tell_all(ProvidersEvent::ItemChanged {
@@ -156,8 +174,8 @@ impl Call {
 
     /// Give a step its child item: the one that is there with its title, or a new one.
     fn child(&self, side: &Side, item: &mut RemoteItem, task: &TaskRecord) -> Result<(), Refusal> {
-        children_read(item)?;
         if self.free_child(side, item, task).is_none() {
+            children_read(item)?;
             self.make_child(side, item, task)?;
         }
         let child = self.free_child(side, item, task).ok_or_else(|| {
@@ -204,31 +222,39 @@ impl Call {
                     .into(),
             ));
         }
-        let mark = Tried {
-            binding: side.binding.id,
-            task: task.id,
-        };
-        self.edit(|file| file.tried.push(mark.clone()))
-            .ok_or_else(super::copies::unsaved)?;
         let write = ItemWrite::CreateStep {
             title: task.title.trim().to_string(),
         };
         // Not confirmed: nobody is there to answer.
-        match side.write(&self.local(&[]), item, &write, false) {
-            Ok(after) => {
-                *item = after;
-                Ok(())
-            }
-            Err(why) => {
-                if made_none(&why) {
-                    self.edit(|file| file.tried.retain(|held| *held != mark));
-                }
-                Err(why)
-            }
-        }
+        *item = self.once(side, task.id, || {
+            side.write(&self.local(&[]), item, &write, None)
+        })?;
+        Ok(())
     }
 
-    fn tried(&self, task: TaskId) -> bool {
+    /// Make a call for a new item of a task, with a mark in the file before it. The mark goes when
+    /// nothing was sent, when the call surely made nothing, and when the task gets its link.
+    pub fn once(
+        &self,
+        side: &Side,
+        task: TaskId,
+        call: impl FnOnce() -> Result<RemoteItem, Refusal>,
+    ) -> Result<RemoteItem, Refusal> {
+        let mark = Tried {
+            binding: side.binding.id,
+            task,
+        };
+        self.edit(|file| file.tried.push(mark.clone()))
+            .ok_or_else(super::copies::unsaved)?;
+        side.sent.store(false, Ordering::Relaxed);
+        call().inspect_err(|why| {
+            if made_none(why) || !side.sent.load(Ordering::Relaxed) {
+                self.edit(|file| file.tried.retain(|held| *held != mark));
+            }
+        })
+    }
+
+    pub fn tried(&self, task: TaskId) -> bool {
         self.file().tried.iter().any(|held| held.task == task)
     }
 
@@ -261,12 +287,13 @@ impl Call {
         task: TaskId,
     ) -> Result<(), Refusal> {
         // No link is a child that was not made now. That was said already.
-        let (Some(mut row), Some(record)) = (self.file().link(task).cloned(), self.task(task))
-        else {
+        let (Some(row), Some(record)) = (self.file().link(task).cloned(), self.task(task)) else {
             return Ok(());
         };
-        children_read(item)?;
         let step = item.facts.steps.iter().find(|step| step.id == row.item);
+        if step.is_none() {
+            children_read(item)?;
+        }
         if let Some(step) = step.filter(|step| !step.category.closed()).cloned() {
             if record.status == Status::Abandoned {
                 let (key, title) = (named(&step), &record.title);
@@ -278,32 +305,37 @@ impl Call {
                 );
             } else {
                 let write = ItemWrite::Step { step, done: true };
-                *item = side.write(&self.local(&[]), item, &write, false)?;
+                *item = side.write(&self.local(&[]), item, &write, None)?;
             }
         }
-        row.local = local_hashes(&record);
-        row.synced_at = chrono::Utc::now();
-        self.put_link(row)
+        self.change_link(&row, |row| {
+            row.local = local_hashes(&record);
+            row.synced_at = chrono::Utc::now();
+        })
     }
 
-    /// The child items of a mission that are still open, by their numbers.
+    /// The child items of a mission that are still open, by their numbers. One that the provider
+    /// did not show counts, unless its step was closed before.
     pub fn open_children(&self, mission: TaskId, item: &RemoteItem) -> Vec<String> {
         let file = self.file();
         let (_, tasks) = self.shared.work.lock().tasks(self.project);
-        item.facts
-            .steps
+        let hidden = children_read(item).is_err();
+        file.links
             .iter()
-            .filter(|step| step.check.is_none() && !step.category.closed())
-            .filter(|step| {
-                file.links.iter().any(|row| {
-                    row.way == Way::Live
-                        && row.item == step.id
-                        && tasks
-                            .iter()
-                            .any(|task| task.id == row.task && task.parent == Some(mission))
-                })
+            .filter(|row| row.way == Way::Live)
+            .filter_map(|row| {
+                let task = tasks
+                    .iter()
+                    .find(|task| task.id == row.task && task.parent == Some(mission))?;
+                match item.facts.steps.iter().find(|step| step.id == row.item) {
+                    Some(step) => (!step.category.closed()).then(|| named(step)),
+                    None => {
+                        let closed = task.status == Status::Done
+                            && row.local.get(FIELD_LANE) == local_hashes(task).get(FIELD_LANE);
+                        (hidden && !closed).then(|| row.item.to_string())
+                    }
+                }
             })
-            .map(named)
             .collect()
     }
 

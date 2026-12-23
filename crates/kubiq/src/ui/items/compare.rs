@@ -9,6 +9,7 @@ use kubiq_proto::providers::CopyField;
 
 use super::dialogs::{buttons, task_title};
 use super::parts::{click, faint, muted, strong, text};
+use super::properties::whose;
 use crate::app::AppState;
 use crate::state::Layer;
 use crate::state::items_dialogs::{CopyDialog, ItemsDialog, Pick, side_of};
@@ -71,6 +72,7 @@ fn caption(word: &str) -> AnyElement {
 }
 
 fn wide(
+    app: &AppState,
     title: &str,
     body: AnyElement,
     confirm: &str,
@@ -87,7 +89,7 @@ fn wide(
         title,
         None,
         body,
-        buttons(confirm, off, &view),
+        buttons(app, confirm, off, &view),
         dismiss(&view, Layer::Items, |this, _, cx| {
             this.close_items_dialog(cx)
         }),
@@ -132,6 +134,7 @@ pub fn changed(
         })),
     };
     wide(
+        app,
         &title,
         body.into_any_element(),
         "Keep the plan",
@@ -156,6 +159,11 @@ pub fn copy(
         "Tick the fields to move. A field changed on both sides shows both values: pick the one \
          to keep.",
     ));
+    if let Some(whose) = &held.whose {
+        body = body.child(modal_note(&format!(
+            "{whose}. Push a field only when you want to change it there."
+        )));
+    }
     body = match &held.fields {
         None => body.child(loading(
             "items-dialog-loading",
@@ -184,6 +192,7 @@ pub fn copy(
         if on { "on" } else { "off" }
     )));
     wide(
+        app,
         &title,
         body.into_any_element(),
         "Move the ticked fields",
@@ -262,7 +271,7 @@ fn copy_field(held: &CopyDialog, field: &CopyField, view: &Entity<AppState>) -> 
                 .p_2()
                 .child(strong(field_name(&field.field)))
                 .child(muted(word))
-                .children(why.clone().map(faint)),
+                .children(whose(&field.field, &field.push)),
         )
         .child(cell(
             shown(Pick::Push, &field.local),

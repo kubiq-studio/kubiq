@@ -23,9 +23,8 @@ use kubiq_proto::ids::{BindingId, ProjectId, TaskId, TaskSrcQueryId};
 use kubiq_proto::messages::Message;
 use kubiq_proto::providers::ProvidersRequest;
 use kubiq_proto::tasksrc::{
-    Authority, Binding, ConfigFieldKind, Direction, DriftSide, Facets, POLL_FLOOR,
-    RemoteItem, RemoteItemId, RemoteLane, SyncScope, SyncState,
-    TaskLink,
+    Authority, Binding, ConfigFieldKind, Direction, DriftSide, Facets, POLL_FLOOR, RemoteItem,
+    RemoteItemId, RemoteLane, SyncScope, SyncState, TaskLink,
 };
 use kubiq_proto::work::{Kind, Priority, Status};
 
@@ -321,6 +320,8 @@ impl AppState {
             project_id,
             task_id,
             side,
+            // The overview shows no owner, so the host refuses a push that needs a yes.
+            owners: None,
         });
         cx.notify();
     }

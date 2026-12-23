@@ -1418,8 +1418,7 @@ pub struct AppState {
     /// The example that [`Self::connect_instance_input`] shows while it is empty.
     pub(crate) connect_example: &'static str,
     pub connect_client_id_input: Entity<InputState>,
-    // ponytail: this kit has no masked field, so a pasted token is on screen until the modal
-    // closes. Add masking to `kit::field` if that ceiling ever matters.
+    /// The token of the connect form. The page masks it, and an eye shows it.
     pub connect_secret_input: Entity<InputState>,
     /// The "Paste the redirect URL" box of a sign-in waiting for its browser callback — a
     /// connector's or an MCP server's (`G490`). Cleared when it is submitted or the flow ends.
@@ -1681,6 +1680,7 @@ mod image_edit;
 pub use db::{DbPageRequest, DbQueryReply, DbQueryRequest, UtilityRun};
 mod items;
 mod items_dialogs;
+mod items_edit;
 mod items_verbs;
 mod kb;
 mod mark;

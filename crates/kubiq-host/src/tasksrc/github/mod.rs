@@ -42,7 +42,7 @@ use kubiq_proto::tasksrc::{
 use serde_json::{Value, json};
 
 use super::wire::{Net, Wire, encode};
-use super::{Binding, Halfway, Identity, ItemPage, TaskProvider, forge::Forge, unread};
+use super::{Binding, Halfway, Identity, ItemPage, TaskProvider, forge::Forge, unread, unsent};
 use api::{Api, soft};
 
 /// The provider's stable key, which is what a binding names.
@@ -566,7 +566,7 @@ impl Github {
 
     /// Read an issue and refuse when it is not the one that the person saw.
     fn unchanged(&self, api: &Api, path: &str, expect: &Revision) -> Result<Value, Refusal> {
-        let issue = api.get(path)?;
+        let issue = here(api, api.get(path)?, path)?;
         let now = text(&issue, "/updated_at");
         if !expect.as_str().is_empty() && now != expect.as_str() {
             return Err(Refusal::Conflict(
@@ -586,7 +586,14 @@ impl Github {
             && text(was, "/state") == "closed"
             && was.get("state_reason") != reason;
         if opens {
-            api.send("PATCH", path, &json!({ "state": "open" }))?;
+            api.send("PATCH", path, &json!({ "state": "open" }))
+                .map_err(|why| match why {
+                    // Nobody knows whether it is open now, so it is read again.
+                    Refusal::Unreachable(_) | Refusal::Other(_) => {
+                        anyhow::Error::from(Halfway(why))
+                    }
+                    why => why.into(),
+                })?;
         }
         let sent = api.send("PATCH", path, body);
         let closed = sent
@@ -781,9 +788,16 @@ impl TaskProvider for Github {
     /// what is there now and the search can be some seconds behind.
     fn query(&self, who: &Identity, binding: &Binding) -> Result<Vec<RemoteItem>> {
         let repo = repo_path(binding.container.as_str())?;
-        let (rows, _) = self
-            .api(who)?
-            .all(&format!("{repo}/issues?state=open"), "")?;
+        let api = self.api(who)?;
+        let (rows, _) = api.all(&format!("{repo}/issues?state=open"), "")?;
+        // An item with the name of another repository is not the one that a copy has.
+        let ours = |issue: &Value| {
+            let held = repo_of_url(&text(issue, "/url"));
+            held.is_empty() || held.eq_ignore_ascii_case(binding.container.as_str())
+        };
+        if !rows.iter().all(ours) {
+            return Err(api.moved(&repo).into());
+        }
         Ok(rows
             .iter()
             .filter_map(|issue| item(issue, binding, who, None))
@@ -799,13 +813,11 @@ impl TaskProvider for Github {
         let api = self.api(who)?;
         let mut items = Vec::with_capacity(ids.len());
         for id in ids {
-            match api.get(&issue_path(binding, id)?) {
-                // GitHub answers a moved issue from its new repository. That one was not asked for.
-                Ok(issue) => items.extend(
-                    item(&issue, binding, who, None)
-                        .filter(|item| item.id.as_str().eq_ignore_ascii_case(id.as_str())),
-                ),
-                // An issue that is gone is not in the answer, which is how a link learns it.
+            let path = issue_path(binding, id)?;
+            match api.get(&path).and_then(|issue| here(&api, issue, &path)) {
+                Ok(issue) => items.extend(item(&issue, binding, who, None)),
+                // An issue that is gone or in another repository is not in the answer, which is how
+                // a link learns it.
                 Err(Refusal::Missing(_)) => {}
                 Err(refused) => return Err(refused.into()),
             }
@@ -867,9 +879,10 @@ impl TaskProvider for Github {
         id: &RemoteItemId,
         text: &str,
     ) -> Result<RemoteComment> {
+        let api = self.api(who)?;
         let path = issue_path(binding, id)?;
-        let made = self
-            .api(who)?
+        here(&api, api.get(&path)?, &path)?;
+        let made = api
             .send(
                 "POST",
                 &format!("{path}/comments"),
@@ -1136,7 +1149,7 @@ impl TaskProvider for Github {
         let (repo, at) = locate(binding, id)?;
         let repo_path = repo_path(&repo)?;
         let path = format!("{repo_path}/issues/{at}");
-        let issue = api.get(&path)?;
+        let issue = here(&api, api.get(&path)?, &path)?;
         let cycles = match issue.get("milestone") {
             Some(milestone) if milestone.is_object() => self.milestones(&api, &repo_path)?,
             _ => Vec::new(),
@@ -1272,8 +1285,9 @@ impl TaskProvider for Github {
                 self.patch(&api, &path, &step, &body)?;
             }
             ItemWrite::CreateStep { title } => {
-                self.unchanged(&api, &path, expect)?;
-                self.has_steps(&api, &path)?;
+                self.unchanged(&api, &path, expect)
+                    .and_then(|_| self.has_steps(&api, &path))
+                    .map_err(unsent)?;
                 let (repo, _) = locate(binding, id)?;
                 let made = api.send(
                     "POST",
@@ -1307,7 +1321,7 @@ impl TaskProvider for Github {
             .map(|parent| issue_path(binding, parent))
             .transpose()?;
         if let Some(path) = &parent {
-            self.has_steps(&api, path)?;
+            self.has_steps(&api, path).map_err(unsent)?;
         }
         let made = api.send("POST", &format!("{repo}/issues"), &body)?;
         // From here on the issue exists. Nothing after this can lose it.
@@ -1333,6 +1347,17 @@ impl TaskProvider for Github {
 
     fn forge(&self) -> Option<&dyn Forge> {
         Some(self)
+    }
+}
+
+/// The issue, when it is the one of the path. An answer from another repository can be outside the
+/// binding.
+fn here(api: &Api, issue: Value, path: &str) -> Result<Value, Refusal> {
+    let url = text(&issue, "/url");
+    let asked = path.strip_prefix("/repos/").unwrap_or(path);
+    match url.split_once("/repos/") {
+        Some((_, found)) if !found.eq_ignore_ascii_case(asked) => Err(api.moved(path)),
+        _ => Ok(issue),
     }
 }
 

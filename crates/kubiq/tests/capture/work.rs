@@ -1,11 +1,15 @@
 //! The Tasks mode over the project providers: the lists, the preview, the dialogs, the browser, the
 //! cards of the board, and the pull requests.
 
-use kubiq::state::items::{ItemsAsk, ItemsLayout, WorkTab};
-use kubiq::state::items_dialogs::BrowseFor;
+use kubiq::state::items::{ItemsAsk, ItemsLayout, Target, WorkMenu, WorkTab};
+use kubiq::state::items_dialogs::{BrowseFor, ItemsDialog};
+use kubiq::state::items_edit::EditPart;
 use kubiq::state::providers::Ask;
 use kubiq::state::pulls::{PullPage, PullsAsk};
-use kubiq_proto::providers::{CopyField, CycleFilter, ProvidersEvent, Right, Way, Whose, Work};
+use kubiq_proto::providers::{
+    Action, Category, CopyField, CycleFilter, ItemWrite, ProvidersEvent, PullWrite, Right,
+    Strategy, Way, Whose, Work,
+};
 use kubiq_proto::work::Level;
 
 use super::provider_shots::tell;
@@ -57,7 +61,13 @@ fn pump(fx: &mut Fx, demo: &Demo) {
                         );
                     }
                 }
-                Ask::Items(ItemsAsk::People(_)) => {}
+                Ask::Items(ItemsAsk::People(_)) => tell(
+                    fx,
+                    ProvidersEvent::People {
+                        ask,
+                        rows: demo.description(SHOP).people,
+                    },
+                ),
                 Ask::Items(ItemsAsk::Open(at) | ItemsAsk::Card(at)) => {
                     let item = Box::new(demo.item(at.item.as_str()).clone());
                     tell(fx, ProvidersEvent::Item { ask, item });
@@ -69,7 +79,17 @@ fn pump(fx: &mut Fx, demo: &Demo) {
                 }
                 Ask::Items(ItemsAsk::CopyDiff(task)) => {
                     let fields = differences(task == demo.mission);
-                    tell(fx, ProvidersEvent::CopyDiff { ask, task, fields });
+                    tell(
+                        fx,
+                        ProvidersEvent::CopyDiff {
+                            ask,
+                            task,
+                            fields,
+                            owners: None,
+                            revision: None,
+                            whose: Some("Chen's item".into()),
+                        },
+                    );
                 }
                 Ask::Pulls(PullsAsk::List) => {
                     for (at, row) in demo.rows.iter().enumerate().take(LAUNCH) {
@@ -149,6 +169,14 @@ fn enter(fx: &mut Fx, demo: &Demo) {
         },
     );
     fx.mode(RailMode::TASKS);
+}
+
+fn agents(fx: &mut Fx, demo: &Demo) {
+    let mut project = snapshot();
+    project.record.id = fx.project;
+    for message in demo.agents(project) {
+        fx.send(message);
+    }
 }
 
 /// A mission that stands for an item, a copy that differs, and two tasks of the project alone.
@@ -234,6 +262,84 @@ fn scenes(fx: &mut Fx, demo: &Demo, copied: TaskId, tag: &str) {
     fx.shot(&name("work"));
     update(fx, |s, window, cx| {
         s.close_items_dialog(cx);
+        s.open_finish(first.clone(), window, cx);
+    });
+    fx.shot(&name("finish"));
+    update(fx, |s, _, cx| {
+        s.items.dialog_refused = Some(
+            "Changed the state. The comment was not posted: the project provider refused it. \
+             The workspace stays: an agent still runs in it."
+                .into(),
+        );
+        cx.notify();
+    });
+    fx.shot(&name("finish-rest"));
+    update(fx, |s, _, cx| {
+        s.close_items_dialog(cx);
+        s.pick_item(gift.clone(), cx);
+        s.items.typed.insert(
+            gift.clone(),
+            kubiq::state::items_edit::Typed {
+                comment: "A comment".into(),
+                step: "Check the refund".into(),
+                edit: None,
+            },
+        );
+        for (action, text) in [
+            (Action::Comment, "A comment"),
+            (Action::CreateStep, "Check the refund"),
+        ] {
+            s.items.unsure.insert((gift.clone(), action), text.into());
+        }
+        s.items.refill = true;
+    });
+    pump(fx, demo);
+    fx.shot(&name("sent-before"));
+    update(fx, |s, _, _| {
+        s.items.typed.clear();
+        s.items.unsure.clear();
+        s.items.refill = true;
+    });
+    // The item of another person: its confirm, and a column with two states.
+    let theirs = demo.at("4702");
+    update(fx, |s, _, cx| {
+        s.close_items_dialog(cx);
+        s.pick_item(theirs.clone(), cx);
+    });
+    pump(fx, demo);
+    update(fx, |s, _, cx| {
+        s.write_item(theirs.clone(), ItemWrite::State("Closed".into()), cx)
+    });
+    fx.shot(&name("confirm"));
+    update(fx, |s, _, cx| {
+        s.close_items_dialog(cx);
+        s.move_item(first.clone(), Target::Category(Category::Proposed), cx);
+    });
+    fx.shot(&name("state"));
+    update(fx, |s, window, cx| {
+        s.close_items_dialog(cx);
+        s.edit_item(theirs.clone(), EditPart::Body, window, cx);
+    });
+    fx.shot(&name("edit"));
+    let mut changed = demo.item("4702").clone();
+    changed.item.body.push_str("\n\nOne more line from Chen.");
+    changed.item.revision = kubiq_proto::tasksrc::Revision::new("2");
+    tell(
+        fx,
+        ProvidersEvent::ItemChanged {
+            item: Box::new(changed),
+        },
+    );
+    fx.shot(&name("edit-changed"));
+    update(fx, |s, window, cx| {
+        s.stop_item_edit(cx);
+        let shown = s.trackers();
+        s.open_people_menu(WorkMenu::Assignee, shown, window, cx);
+    });
+    pump(fx, demo);
+    fx.shot(&name("whose"));
+    update(fx, |s, window, cx| {
+        s.close_menu(cx);
         s.open_new_item(window, cx);
     });
     pump(fx, demo);
@@ -282,6 +388,25 @@ fn scenes(fx: &mut Fx, demo: &Demo, copied: TaskId, tag: &str) {
         update(fx, |s, _, cx| s.show_pull_page(&at, page, cx));
         fx.shot(&name(what));
     }
+    update(fx, |s, _, cx| {
+        s.open_merge(at.clone(), Strategy::Squash, cx)
+    });
+    fx.shot(&name("merge"));
+    update(fx, |s, _, cx| {
+        s.close_items_dialog(cx);
+        s.items.dialog = Some(ItemsDialog::ConfirmPull {
+            pull: at.clone(),
+            who: "Dario\u{2019}s thread".into(),
+            write: PullWrite::Resolve {
+                thread: "t1".into(),
+                resolved: true,
+            },
+            head: "9f3c1e".into(),
+        });
+        cx.notify();
+    });
+    fx.shot(&name("confirm-pull"));
+    update(fx, |s, _, cx| s.close_items_dialog(cx));
     tell(
         fx,
         ProvidersEvent::Draft {
@@ -294,6 +419,18 @@ fn scenes(fx: &mut Fx, demo: &Demo, copied: TaskId, tag: &str) {
         s.show_pull_page(&at, PullPage::Files, cx);
     });
     fx.shot(&name("review"));
+    // Somebody pushed, and the user discards the draft.
+    update(fx, |s, _, cx| {
+        s.pulls.views.get_mut(&at).unwrap().moved = true;
+        s.pulls.discarding = Some(at.clone());
+        s.show_pull_page(&at, PullPage::Overview, cx);
+    });
+    fx.shot(&name("moved"));
+    update(fx, |s, _, cx| {
+        s.pulls.views.get_mut(&at).unwrap().moved = false;
+        s.pulls.discarding = None;
+        cx.notify();
+    });
     update(fx, |s, _, cx| {
         s.leave_review(&at, cx);
         s.show_work_tab(WorkTab::Items, cx);
@@ -307,9 +444,36 @@ fn work_capture() {
     let mut fx = open();
     enter(&mut fx, &demo);
     let copied = board(&mut fx, &demo);
+    agents(&mut fx, &demo);
     for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
         fx.theme(theme);
         scenes(&mut fx, &demo, copied, tag);
+    }
+
+    // A thousand items: the lists and the columns draw the ones on screen.
+    let mut many = Demo::new();
+    let one = many.item("4702").clone();
+    many.items = (0..1000)
+        .map(|n| {
+            let mut one = one.clone();
+            one.item.id = kubiq_proto::tasksrc::RemoteItemId::new(n.to_string());
+            one.item.key = Some(format!("#{n}"));
+            one.item.updated_at -= chrono::Duration::minutes(n);
+            one
+        })
+        .collect();
+    let mut fx = open();
+    enter(&mut fx, &many);
+    for (layout, what) in [
+        (ItemsLayout::List, "many-list"),
+        (ItemsLayout::Board, "many-board"),
+    ] {
+        update(&mut fx, |s, _, cx| {
+            s.show_work_tab(WorkTab::Items, cx);
+            s.set_items_layout(layout, cx);
+        });
+        pump(&mut fx, &many);
+        fx.shot(&format!("work-{what}"));
     }
 
     // A narrow window, and a project with no project provider.

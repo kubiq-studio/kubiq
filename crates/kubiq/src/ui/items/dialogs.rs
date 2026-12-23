@@ -6,11 +6,12 @@
 use gpui::{AnyElement, Context, Entity, IntoElement, ParentElement, Styled, Window, div, px};
 use gpui_component::{Icon, Sizable as _, Size};
 use kubiq_proto::ids::{BindingId, TaskId};
-use kubiq_proto::providers::{Category, ItemRef, ItemView, PullRef, Strategy, Way};
+use kubiq_proto::providers::{Action, Category, ItemRef, ItemView, PullRef, Strategy, Way};
 
 use super::browser;
 use super::compare::{changed, copy};
 use super::parts::{click, faint, framed, muted, strong, text};
+use super::properties::{right_note, whose};
 use crate::app::AppState;
 use crate::state::Layer;
 use crate::state::items::WorkMenu;
@@ -36,6 +37,7 @@ pub fn render(
         ItemsDialog::Confirm { item, who, .. } => {
             let key = key_of(app, item);
             shell(
+                app,
                 &format!("Change {who}?"),
                 modal_note(&format!(
                     "{key} is not assigned to you. The change goes to {} at once.",
@@ -49,6 +51,7 @@ pub fn render(
             )
         }
         ItemsDialog::ConfirmPull { pull, who, .. } => shell(
+            app,
             &format!("Change {who}?"),
             modal_note(&format!(
                 "The change goes to {} at once.",
@@ -67,12 +70,21 @@ pub fn render(
             picked,
         } => {
             let names: Vec<&str> = options.iter().map(|one| one.name.as_str()).collect();
-            pick_state(&key_of(app, item), *category, &names, *picked, window, cx)
+            pick_state(
+                app,
+                &key_of(app, item),
+                *category,
+                &names,
+                *picked,
+                window,
+                cx,
+            )
         }
         ItemsDialog::Work(held) => work(app, held, window, cx),
         ItemsDialog::OpenPull(held) => open_pull(app, held, window, cx),
         ItemsDialog::Finish(held) => finish(app, held, window, cx),
         ItemsDialog::Link { item, branch } => shell(
+            app,
             &format!("Link {} to its branch?", key_of(app, item)),
             modal_note(&format!(
                 "Kubiq matched {branch} by its name. With the link, the branch and its workspace \
@@ -111,8 +123,10 @@ fn item<'a>(app: &'a AppState, at: &ItemRef) -> Option<&'a ItemView> {
 
 // ── the frame ───────────────────────────────────────────────────────
 
-/// A dialog with *Cancel* and one button. `off` says why the button is off.
+/// A dialog with *Cancel* and one button. `off` says why the button is off. A refusal, or what was
+/// not done, is under the body, where a long text has room.
 fn shell(
+    app: &AppState,
     title: &str,
     body: AnyElement,
     confirm: &str,
@@ -121,6 +135,7 @@ fn shell(
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let view = cx.entity();
+    let refused = app.items.dialog_refused.as_deref();
     modal(
         "items-dialog",
         theme::accent(),
@@ -130,8 +145,9 @@ fn shell(
             .flex_col()
             .gap_3()
             .child(body)
+            .children(refused.map(|why| status_line(Tone::Error, why)))
             .into_any_element(),
-        buttons(confirm, off, &view),
+        buttons(app, confirm, off, &view),
         dismiss(&view, Layer::Items, |this, _, cx| {
             this.close_items_dialog(cx)
         }),
@@ -139,8 +155,16 @@ fn shell(
     )
 }
 
-/// *Cancel*, and the button that does it.
-pub fn buttons(confirm: &str, off: Option<&str>, view: &Entity<AppState>) -> AnyElement {
+/// *Cancel*, and the button that does it. A dialog whose verb is on its way waits.
+pub fn buttons(
+    app: &AppState,
+    confirm: &str,
+    off: Option<&str>,
+    view: &Entity<AppState>,
+) -> AnyElement {
+    let busy = app.items.dialog_ask.is_some();
+    let confirm = if busy { "Sending\u{2026}" } else { confirm };
+    let off = if busy { Some("It is on its way") } else { off };
     div()
         .flex()
         .flex_1()
@@ -179,14 +203,21 @@ fn group(title: &str, rows: Vec<AnyElement>) -> AnyElement {
 const AT_PROVIDER: &str = "Written to the project provider \u{b7} ticked writes run together";
 const HERE: &str = "In Kubiq, on this machine";
 
+/// Whose item it is, for a write that needs a confirm.
+fn asks(view: &ItemView, action: Action) -> Option<String> {
+    right_note(view.rights.of(action))
+}
+
 /// One write with its tick.
 fn tick(
     id: &'static str,
     label: String,
     on: bool,
+    note: Option<String>,
     view: &Entity<AppState>,
     change: impl Fn(&mut ItemsDialog) + 'static,
 ) -> AnyElement {
+    use gpui::InteractiveElement as _;
     framed()
         .child(check_label(
             id,
@@ -197,6 +228,7 @@ fn tick(
                 this.change_items_dialog(|dialog| change(dialog), cx)
             }),
         ))
+        .children(note.map(|note| faint(note).debug_selector(move || format!("whose-{id}"))))
         .into_any_element()
 }
 
@@ -226,7 +258,7 @@ fn local_line(icon: impl Into<Icon>, words: String) -> AnyElement {
 fn state_tick(
     app: &AppState,
     held: &StateTick,
-    from: &str,
+    one: &ItemView,
     view: &Entity<AppState>,
 ) -> Option<AnyElement> {
     if held.options.is_empty() {
@@ -242,13 +274,14 @@ fn state_tick(
         framed()
             .child(check_label(
                 "items-dialog-state",
-                format!("Change the state from {from} to"),
+                format!("Change the state from {} to", one.state.name),
                 held.on,
                 true,
                 click(view, |this, _, cx| {
                     this.change_dialog_state(|state| state.on = !state.on, cx)
                 }),
             ))
+            .children(whose("items-dialog-state", one.rights.of(Action::State)))
             .child(div().flex_1())
             .child(
                 Picker::new("items-dialog-state-pick", label)
@@ -278,6 +311,7 @@ fn state_tick(
 // ── a move ──────────────────────────────────────────────────────────
 
 fn pick_state(
+    app: &AppState,
     key: &str,
     category: Category,
     names: &[&str],
@@ -313,6 +347,7 @@ fn pick_state(
         }))
         .into_any_element();
     shell(
+        app,
         &format!("Which {} state?", category.label().to_lowercase()),
         body,
         "Move",
@@ -334,6 +369,7 @@ fn work(
     let key = key_of(app, &held.item);
     let Some(one) = item(app, &held.item) else {
         return shell(
+            app,
             &key,
             modal_note("The item is gone.").into_any_element(),
             "Start",
@@ -344,6 +380,7 @@ fn work(
     };
     if held.way == Way::Copy {
         return shell(
+            app,
             &format!("Copy {key} to Kubiq"),
             div()
                 .flex()
@@ -370,13 +407,20 @@ fn work(
             Some(person) => format!("Assign to me \u{b7} takes it from {}", person.name),
             None => "Assign to me".to_string(),
         };
-        writes.push(tick("items-dialog-assign", label, on, &view, |dialog| {
-            if let ItemsDialog::Work(held) = dialog {
-                held.assign = held.assign.map(|on| !on);
-            }
-        }));
+        writes.push(tick(
+            "items-dialog-assign",
+            label,
+            on,
+            asks(one, Action::Assign),
+            &view,
+            |dialog| {
+                if let ItemsDialog::Work(held) = dialog {
+                    held.assign = held.assign.map(|on| !on);
+                }
+            },
+        ));
     }
-    writes.extend(state_tick(app, &held.state, &one.state.name, &view));
+    writes.extend(state_tick(app, &held.state, one, &view));
     if writes.is_empty() {
         writes.push(faint("Nothing changes there.").into_any_element());
     }
@@ -433,6 +477,7 @@ fn work(
         ));
     }
     shell(
+        app,
         &format!("Work on {key}"),
         div()
             .flex()
@@ -474,6 +519,7 @@ fn open_pull(
             "items-dialog-draft",
             format!("Open it as a draft, linked to {key}"),
             held.draft,
+            None,
             &view,
             |dialog| {
                 if let ItemsDialog::OpenPull(held) = dialog {
@@ -482,7 +528,7 @@ fn open_pull(
             },
         ),
     ];
-    writes.extend(one.and_then(|one| state_tick(app, &held.state, &one.state.name, &view)));
+    writes.extend(one.and_then(|one| state_tick(app, &held.state, one, &view)));
     let fields = app.items.inputs.as_ref().map(|inputs| {
         div()
             .flex()
@@ -502,6 +548,7 @@ fn open_pull(
         .as_ref()
         .is_some_and(|inputs| inputs.title.read(cx).value().trim().is_empty());
     shell(
+        app,
         &format!("Open a pull request for {key}"),
         div()
             .flex()
@@ -527,7 +574,7 @@ fn finish(
     let key = key_of(app, &held.item);
     let one = item(app, &held.item);
     let mut writes: Vec<AnyElement> = one
-        .and_then(|one| state_tick(app, &held.state, &one.state.name, &view))
+        .and_then(|one| state_tick(app, &held.state, one, &view))
         .into_iter()
         .collect();
     if let Some(on) = held.comment {
@@ -535,6 +582,7 @@ fn finish(
             "items-dialog-comment",
             "Post a summary as a comment".into(),
             on,
+            one.and_then(|one| asks(one, Action::Comment)),
             &view,
             |dialog| {
                 if let ItemsDialog::Finish(held) = dialog {
@@ -556,6 +604,7 @@ fn finish(
             "items-dialog-workspace",
             "Remove the workspace".into(),
             on,
+            None,
             &view,
             |dialog| {
                 if let ItemsDialog::Finish(held) = dialog {
@@ -572,6 +621,7 @@ fn finish(
             "items-dialog-branch",
             format!("Delete the branch {branch} here"),
             on,
+            None,
             &view,
             |dialog| {
                 if let ItemsDialog::Finish(held) = dialog {
@@ -585,6 +635,7 @@ fn finish(
             "items-dialog-archive",
             "Archive the mission and discard its local steps".into(),
             on,
+            None,
             &view,
             |dialog| {
                 if let ItemsDialog::Finish(held) = dialog {
@@ -597,6 +648,7 @@ fn finish(
         local.push(faint("Nothing to clean up here.").into_any_element());
     }
     shell(
+        app,
         &format!("Finish {key}"),
         div()
             .flex()
@@ -625,6 +677,7 @@ fn merge(
 ) -> AnyElement {
     let Some(row) = app.pulls.row(pull) else {
         return shell(
+            app,
             "Merge",
             modal_note("The pull request is gone.").into_any_element(),
             "Merge",
@@ -634,6 +687,7 @@ fn merge(
         );
     };
     shell(
+        app,
         &format!("Merge {}", row.key),
         div()
             .flex()
@@ -756,6 +810,7 @@ fn new_item(
             "items-dialog-mine",
             "Assign to me".into(),
             held.assign,
+            None,
             &view,
             |dialog| {
                 if let ItemsDialog::New(held) = dialog {
@@ -815,6 +870,7 @@ fn new_item(
          current filters.",
     ));
     shell(
+        app,
         "New item",
         body.into_any_element(),
         if creating {
@@ -858,6 +914,7 @@ fn publish(
         .map(|task| task.title.clone())
         .unwrap_or_default();
     shell(
+        app,
         &title,
         div()
             .flex()

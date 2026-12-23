@@ -3616,10 +3616,11 @@ impl Coordinator {
                 project_id,
                 task_id,
                 side,
+                owners,
             } => {
                 let (_, everyone) = self.sinks(client);
                 self.tasksrc_service
-                    .resolve(project_id, task_id, side, everyone);
+                    .resolve(project_id, task_id, side, owners, everyone);
             }
             Message::UnlinkTask {
                 project_id,

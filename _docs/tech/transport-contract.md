@@ -4155,7 +4155,7 @@ no binding. It sits after the repository family, whose shape it follows exactly.
 | `ListRemoteItems` | UI → host | `query_id`, `project_id`, `binding` | `RemoteItems` or `TaskSourceError` |
 | `ImportRemoteItems` | UI → host | `project_id`, `items` | `TaskCreated` ×n, to everyone |
 | `SyncTaskSource` | UI → host | `project_id`, `scope` | `TaskSourceState`, then `TaskChanged` ×n |
-| `ResolveTaskDrift` | UI → host | `project_id`, `task_id`, `side` | `TaskChanged`, `TaskLinkChanged` |
+| `ResolveTaskDrift` | UI → host | `project_id`, `task_id`, `side`, `owners` | `TaskChanged`, `TaskLinkChanged` |
 | `UnlinkTask` | UI → host | `project_id`, `task_id` | `TaskLinkChanged` |
 | `TaskProviders` | host → UI | `query_id`, `providers` | — |
 | `RemoteContainers` | host → UI | `query_id`, `containers` | — |
@@ -4217,7 +4217,9 @@ same way.
 happens when nobody is looking; this is somebody reading the two values the drift row carries and
 choosing, so `side` wins whatever the binding says — and a forced `Push` is made even on a
 pull-only binding, because `R13` exists to stop a *silent* first write. Only the fields already on
-the link row's `drift` list move.
+the link row's `drift` list move. A `Push` to an item of another person needs the `owners` that the
+user saw, as a verb does. Without them it is refused. A `Push` is also refused when the item has another
+value than the `remote` of the row. `TaskLinkChanged` then brings the row with the new value.
 
 **Drift travels on the link row, not in a message of its own.** `TaskLink::drift` is a list of
 `FieldDrift` — the field, both values as text, which way the switch settles it, and one sentence
@@ -4267,13 +4269,13 @@ family. The records are in `crates/kubiq-proto/src/providers.rs`. The host half 
 | `Items { ask, providers, query, after }` | One `Items` for each provider |
 | `Find { ask, text }`, `Item { ask, item }` | `Item`, or `NotFound` for a `Find` |
 | `People { ask, provider, text }` | `People` |
-| `Write { ask, item, write, confirmed }`, `Create { ask, provider, new, confirmed }` | `Item` |
+| `Write { ask, item, write, confirmed, owners, revision }`, `Create { ask, provider, new, confirmed, owners }` | `Item` |
 | `WorkOn`, `BreakDown`, `Update`, `Finish`, `LinkBranch`, each with `ask` and `item` | `Done` |
 | `CopyDiff { ask, task }` | `CopyDiff` |
 | `CopyMove`, `KeepPlan`, `PublishTask`, each with `ask` and `task` | `Done` |
 | `Pulls { ask, providers }` | One `Pulls` for each provider |
 | `Pull { ask, pull }`, `PullWrite { ask, pull, write, head, confirmed }` | `Pull` |
-| `OpenPull { ask, item, new, state }`, `CheckOut { ask, pull }` | `Done` |
+| `OpenPull { ask, item, new, state, owners, revision }`, `CheckOut { ask, pull }` | `Done` |
 | `Draft { pull }`, `EditDraft { pull, edit }` | `Draft` |
 | `PublishDraft { ask, pull, head }` | `Done`, then `Draft` |
 
@@ -4287,8 +4289,10 @@ refusal changes. A shorter `after` is no change.
 `Conflict`, `Missing`, `Slow { note, after }`, `Absent`, `Unreachable` or `Other`. `after` is the
 number of seconds that the provider asked for.
 
-**`Done` carries one `Note { ok, text }` for each part.** A verb has several parts, and one part can
-fail while the others are done. `Done` also names the workspace, the task and the pull request that
+**`Done` carries one `Note { ok, text, part }` for each part.** A verb has several parts, and one part can
+fail while the others are done. `part` is a `NotePart`: `State`, `Comment`, `Assignee`, `Branch`,
+`Workspace`, `Mission`, `PullRequest` or `Steps`. `WorkOn`, `Finish` and `OpenPull` fill it in.
+`Finish` has a note for each part that the plan asks for, also when there was nothing to do. `Done` also names the workspace, the task and the pull request that
 the verb made.
 
 **A list says how old it is.** `Items` carries `read_at`. When the provider does not answer, the host
@@ -4307,8 +4311,23 @@ right of its own. `Rights` maps each `Action` to a `Right`:
 **The host enforces the rights again on each write.** A write with the right `Ask` and with
 `confirmed: false` is refused. See `D304`.
 
-**A verb carries no `confirmed`.** The host takes the answer of the dialog for the owner that the user
-saw. When the item has another owner, a change that asks is refused.
+**A yes is about the owners that the user saw.** `Owners` holds the ids of the people, and whether the
+provider read them. `Write`, `Create`, `CopyMove`, `OpenPull`, `WorkPlan`, `FinishPlan` and
+`ResolveTaskDrift` carry `owners`. A verb carries no `confirmed`, because its dialog is the question.
+Before each change the host compares `owners` with the item. When they differ, or when `owners` is
+absent, a change that asks is refused. `CopyDiff` answers with the owners, with the `revision`, and with
+`whose`, the words that the dialog shows when the item is not the user's.
+
+**`Unreadable { why }` says that the file of the providers cannot be read.** It follows a `Config` that
+is then empty. A `Save` to such a file changes nothing, and answers with `Unreadable` again.
+
+**A change carries the `revision` of the item that the user saw.** `Write`, `CopyMove`, `OpenPull`,
+`WorkPlan` and `FinishPlan` have it. The host can have read a newer one since, for an agent or for another
+window. When the written field has another value in the two, when the host no longer has the old one, or
+when `revision` is absent, the change is refused. The answer to a `Write` is then `Conflict`, and a verb
+says it in a note. A comment, a new step and a link replace nothing, so they are not compared. A read that
+brings another revision of a known item sends `ItemChanged` to every window. An answer that is older than
+the item that the host has does not replace it.
 
 **`Facts::people_read` says that the provider read who has the item.** Without it, an empty `people`
 means an unknown owner, and a change asks.

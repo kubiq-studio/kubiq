@@ -878,6 +878,60 @@ mod tests {
             .expect("on the board")
     }
 
+    /// The title of a copy is the text of a work item, in the list of a mission and in its brief.
+    #[test]
+    fn the_title_of_a_copy_is_marked_as_data() {
+        use crate::store::project_dir::ProjectDirs;
+        use crate::tasksrc::store::{RemoteText, TasksrcFile, path, save};
+
+        let root = tempfile::TempDir::new().unwrap();
+        let (mut access, project, mission, _hub, host) =
+            board(Phase::Running, MissionSettings::default());
+        access.remote = RemoteText::new(root.path().to_path_buf());
+        let made = create_mission_tasks(
+            &json!({"tasks": [{"title": "copy"}, {"title": "own"}]}),
+            project,
+            mission,
+            Some(&access),
+        )
+        .unwrap();
+        let ids = [0, 1].map(|at| -> TaskId {
+            let id = made["created"][at]["task_id"].as_str().unwrap();
+            id.parse().unwrap()
+        });
+        let links = kubiq_proto::messages::TaskField::References(ids.to_vec());
+        access.work.lock().set_field(project, mission, links);
+        let mut file = TasksrcFile::empty();
+        file.remote_text = vec![ids[0]];
+        let held = path(&ProjectDirs::new(root.path().to_path_buf()), project);
+        std::fs::create_dir_all(held.parent().unwrap()).unwrap();
+        save(&held, &file).unwrap();
+
+        let store = crate::store::plan::FilePlanStore::new(root.path().to_path_buf());
+        let plans = crate::plan::Plans::open(store, access.work.clone());
+        let missions = crate::mission::Missions::open(
+            access.work.clone(),
+            crate::plan::Handle::new(plans),
+            root.path().to_path_buf(),
+            host.voice(),
+        );
+        let reach = MissionReach {
+            missions: crate::mission::Handle::new(missions),
+            everyone: host.mailbox(bus::To::Everyone),
+        };
+        let seen = overview(project, mission, &reach, Some(&access)).unwrap();
+        let brief = read_brief(project, mission, Some(&access)).unwrap();
+        let note = |list: &Value, title: &str| {
+            let list = list.as_array().unwrap();
+            let one = list.iter().find(|one| one["title"] == json!(title));
+            one.expect("the task")["title_is_data"].clone()
+        };
+        for list in [&seen["tasks"]["list"], &brief["linked_tasks"]] {
+            assert_eq!(note(list, "copy"), json!(crate::mission::prompts::DATA));
+            assert_eq!(note(list, "own"), Value::Null);
+        }
+    }
+
     #[test]
     fn a_review_waits_on_what_it_reviews_even_when_no_prerequisite_is_named() {
         let (access, project, mission, _hub, _host) =

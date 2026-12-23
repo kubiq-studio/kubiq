@@ -7221,20 +7221,22 @@ carries a token follows no redirect. Any other remote uses the user's own keys a
 **Why:** a repository that a user clones can name any address. Without the rule, a token for one server
 is sent to another one.
 
-**Cost:** a server that redirects a clone fails with a token. A second address of one server is another
-host, and Azure DevOps Services has the only exception.
+**Cost:** a server that redirects a clone or a request fails with a token. A second address of one
+server is another host, and Azure DevOps Services has the only exception.
 
 ### D306 — An earlier binding stays in step, and a new project provider does not
 
 `Setup::keep_in_step` says whether the timer moves changes between a copy and its item. A record from an
-earlier version has no `setup`, so it reads as on, and its passes push as they did. `Setup::draft` turns
-it off for a provider that a user adds. The timer touches only a link whose way is `Copy`.
+earlier version has no `setup`, so it reads as on. `Setup::draft` turns it off for a provider that a user
+adds. The timer touches only a link whose way is `Copy`. One rule holds for each binding, with or without
+a `setup`: a pass sends nothing to an item of another person, or to one whose owner is not known.
 
 **Why:** a project that depends on the sync must not lose it with an update. For a new provider the item
-itself is on screen, so a copy in step is a special case that a user turns on.
+itself is on screen, so a copy in step is a special case that a user turns on. A timer cannot ask, and the
+item of another person needs a yes (`D304`).
 
-**Cost:** two behaviours for one kind of record. A pass of a new provider holds back a field that needs a
-yes, and a pass of an earlier binding does not ask.
+**Cost:** an update changes what an earlier binding sends. A change to the item of another person waits as
+a difference until the user sends it, and the difference says why.
 
 ### D307 — The connections screen offers Trello
 

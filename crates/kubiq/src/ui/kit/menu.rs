@@ -16,7 +16,7 @@ use gpui_component::{Icon, IconName, Sizable as _, Size};
 
 use crate::theme;
 use crate::theme::{Family, Role};
-use crate::ui::kit::{Action, IndexedAction, elided, field};
+use crate::ui::kit::{Action, IndexedAction, elided, field, section_label};
 
 /// Where a dropdown is painted: above the shell, below a modal.
 pub const MENU_LAYER: usize = 1;
@@ -322,6 +322,7 @@ impl RenderOnce for Picker {
                 .filter(|(_, label)| query.is_empty() || label.to_lowercase().contains(&query))
                 .map(|(ix, label)| PanelRow {
                     index: ix,
+                    caption: None,
                     // A picker's own current value is never the row it disables, whatever the
                     // caller passed — the one row a picker cannot let you leave unpicked is the
                     // one already picked.
@@ -421,6 +422,8 @@ fn chevron() -> Icon {
 /// the numbering the caller handed in.
 struct PanelRow {
     index: usize,
+    /// The heading of a group, over the group's first row.
+    caption: Option<SharedString>,
     label: SharedString,
     selected: bool,
     disabled: bool,
@@ -490,6 +493,7 @@ fn menu_panel(
         rows.into_iter()
             .map(|item| {
                 let ix = item.index;
+                let caption = item.caption;
                 if item.separator {
                     return div()
                         .id(("menu-separator", ix))
@@ -578,7 +582,19 @@ fn menu_panel(
                         );
                     }
                 }
-                row.into_any_element()
+                let Some(caption) = caption else {
+                    return row.into_any_element();
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(if caption.is_empty() {
+                        div().my_1().h(px(1.)).flex_none().bg(theme::border())
+                    } else {
+                        div().px_2().pt_2().pb_1().child(section_label(&caption))
+                    })
+                    .child(row)
+                    .into_any_element()
             })
             .collect()
     };
@@ -671,6 +687,7 @@ pub struct MultiPicker {
     selected: Vec<usize>,
     /// A status colour per row, parallel to `items`. Empty for a list whose values have none.
     dots: Vec<Rgba>,
+    captions: Vec<(usize, SharedString)>,
     open: bool,
     anchor: Anchor,
     style: PickerStyle,
@@ -695,6 +712,7 @@ impl MultiPicker {
             items: Vec::new(),
             selected: Vec::new(),
             dots: Vec::new(),
+            captions: Vec::new(),
             open: false,
             anchor: Anchor::TopLeft,
             style: PickerStyle::Chip,
@@ -725,6 +743,20 @@ impl MultiPicker {
     /// frame has an empty control.
     pub fn selected(mut self, indices: impl IntoIterator<Item = usize>) -> Self {
         self.selected = indices.into_iter().collect();
+        self
+    }
+
+    /// Group the rows under headings: each one with the index of its first item. An empty heading
+    /// is a line. The groups are the
+    /// order then, so the ticked rows are not pinned to the top.
+    pub fn captions<S: Into<SharedString>>(
+        mut self,
+        captions: impl IntoIterator<Item = (usize, S)>,
+    ) -> Self {
+        self.captions = captions
+            .into_iter()
+            .map(|(at, caption)| (at, caption.into()))
+            .collect();
         self
     }
 
@@ -869,6 +901,7 @@ impl RenderOnce for MultiPicker {
             items,
             selected,
             dots,
+            captions,
             open,
             anchor,
             style,
@@ -917,11 +950,23 @@ impl RenderOnce for MultiPicker {
             let query = search
                 .as_ref()
                 .map(|(state, _)| state.read(cx).value().to_string());
-            let rows = multi_order(items.len(), &selected, query.as_deref())
+            let query = query.as_deref().filter(|_| captions.is_empty());
+            let group = |ix: usize| captions.iter().rev().find(|(at, _)| *at <= ix);
+            let mut last = None;
+            let rows = multi_order(items.len(), &selected, query)
                 .into_iter()
                 .filter(|ix| own_query.is_empty() || items[*ix].to_lowercase().contains(&own_query))
-                .map(|ix| PanelRow {
+                .map(|ix| {
+                    let group = group(ix);
+                    let first = group.is_some() && group != std::mem::replace(&mut last, group);
+                    (
+                        ix,
+                        group.filter(|_| first).map(|(_, caption)| caption.clone()),
+                    )
+                })
+                .map(|(ix, caption)| PanelRow {
                     index: ix,
+                    caption,
                     label: items[ix].clone(),
                     selected: selected.contains(&ix),
                     disabled: false,

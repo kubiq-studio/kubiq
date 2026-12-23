@@ -16,17 +16,33 @@ use crate::state::settings::Status as Tone;
 const ITEM_TOOLS: &str = "kubiq-items";
 
 impl AppState {
-    /// Send a verb and close its dialog. The item is marked until the answer.
+    /// Send a verb. The item is marked until the answer. `None` when another change of the item is
+    /// on its way.
     pub(super) fn ask_verb(
         &mut self,
         at: ItemRef,
         request: impl FnOnce(TaskSrcQueryId, ItemRef) -> ProvidersRequest,
-    ) {
-        self.items.dialog = None;
+        cx: &mut Context<Self>,
+    ) -> Option<TaskSrcQueryId> {
+        if self.item_busy(&at, cx) {
+            return None;
+        }
         self.items.refused.remove(&at);
-        self.ask_providers(Ask::Items(ItemsAsk::Verb(at.clone())), |ask| {
-            request(ask, at)
-        });
+        let ask = Ask::Items(ItemsAsk::Verb(at.clone()));
+        Some(self.ask_providers(ask, |ask| request(ask, at)))
+    }
+
+    /// Send the verb of the dialog that is open. The dialog waits for its end.
+    pub(super) fn ask_from_dialog(
+        &mut self,
+        at: ItemRef,
+        request: impl FnOnce(TaskSrcQueryId, ItemRef) -> ProvidersRequest,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ask) = self.ask_verb(at, request, cx) {
+            self.items.dialog_refused = None;
+            self.items.dialog_ask = Some(ask);
+        }
     }
 
     /// The first button of an item: work on it, or go to the work.
@@ -66,7 +82,11 @@ impl AppState {
         match verb {
             Verb::Work(way) => self.open_work_on(at, way, cx),
             Verb::BreakDown => {
-                self.ask_verb(at, |ask, item| ProvidersRequest::BreakDown { ask, item })
+                self.ask_verb(
+                    at,
+                    |ask, item| ProvidersRequest::BreakDown { ask, item },
+                    cx,
+                );
             }
             Verb::OpenPull => self.open_pull_for(at, window, cx),
             Verb::Finish => self.open_finish(at, window, cx),
@@ -75,7 +95,7 @@ impl AppState {
     }
 
     pub fn update_item_workspace(&mut self, at: ItemRef, cx: &mut Context<Self>) {
-        self.ask_verb(at, |ask, item| ProvidersRequest::Update { ask, item });
+        self.ask_verb(at, |ask, item| ProvidersRequest::Update { ask, item }, cx);
         cx.notify();
     }
 
@@ -93,12 +113,49 @@ impl AppState {
         self.toast(tone, &text.join(" "), cx);
     }
 
+    /// *Finish* did not do everything. The dialog stays, with the notes and what is left. `false`
+    /// for another dialog, and when there is nothing left to try.
+    fn keep_finish(&mut self, notes: &[Note], cx: &App) -> bool {
+        if notes.iter().all(|note| note.ok) {
+            return false;
+        }
+        let comment = self.dialog_text(cx).1;
+        let Some(ItemsDialog::Finish(held)) = &self.items.dialog else {
+            return false;
+        };
+        let mut held = held.clone();
+        let Some(view) = self.items.known.get(&held.item) else {
+            return false;
+        };
+        if !held.keep_rest(view, &comment, notes) {
+            return false;
+        }
+        self.items.dialog = Some(ItemsDialog::Finish(held));
+        let notes: Vec<&str> = notes.iter().map(|note| note.text.as_str()).collect();
+        self.items.dialog_refused = Some(notes.join(" "));
+        true
+    }
+
     pub(super) fn apply_verb(
         &mut self,
+        id: TaskSrcQueryId,
         ask: ItemsAsk,
         event: ProvidersEvent,
         cx: &mut Context<Self>,
     ) {
+        if self.items.dialog_ask == Some(id) {
+            self.items.dialog_ask = None;
+            match &event {
+                ProvidersEvent::Refused { why, .. } => {
+                    self.items.dialog_refused = Some(why.to_string())
+                }
+                ProvidersEvent::Done { notes, .. } if self.keep_finish(notes, cx) => {
+                    cx.notify();
+                    return;
+                }
+                _ => self.close_items_dialog(cx),
+            }
+        }
         match (ask, event) {
             (
                 ItemsAsk::Verb(_) | ItemsAsk::Copy(_) | ItemsAsk::Made,
@@ -110,16 +167,28 @@ impl AppState {
                     self.open_pull_tab(pull, cx);
                 }
             }
-            (ItemsAsk::CopyDiff(task), ProvidersEvent::CopyDiff { fields, .. }) => {
-                match &mut self.items.dialog {
-                    Some(ItemsDialog::Copy(held)) if held.task == task => held.fill(fields),
-                    Some(ItemsDialog::Changed {
-                        task: held,
-                        fields: slot,
-                    }) if *held == task => *slot = Some(fields),
-                    _ => {}
+            (
+                ItemsAsk::CopyDiff(task),
+                ProvidersEvent::CopyDiff {
+                    fields,
+                    owners,
+                    revision,
+                    whose,
+                    ..
+                },
+            ) => match &mut self.items.dialog {
+                Some(ItemsDialog::Copy(held)) if held.task == task => {
+                    held.owners = owners;
+                    held.revision = revision;
+                    held.whose = whose;
+                    held.fill(fields)
                 }
-            }
+                Some(ItemsDialog::Changed {
+                    task: held,
+                    fields: slot,
+                }) if *held == task => *slot = Some(fields),
+                _ => {}
+            },
             (ask, ProvidersEvent::Refused { why, .. }) => {
                 let why = why.to_string();
                 self.toast(Tone::Error, &why, cx);
@@ -171,15 +240,42 @@ impl AppState {
 
     // ── agents ──────────────────────────────────────────────────────
 
-    /// The newest running agent of a workspace that this window holds.
-    pub fn workspace_agent(&self, root: ProjectId) -> Option<(AgentId, &Conversation)> {
+    /// The newest running agent of a workspace that this window has, with the root that holds its
+    /// conversation. An agent of a workspace that is not on screen can be held by the project's
+    /// own root: then its session names the workspace.
+    pub fn workspace_agent(
+        &self,
+        root: ProjectId,
+        cx: &App,
+    ) -> Option<(ProjectId, AgentId, &Conversation)> {
+        let registry = WindowRegistry::read(cx);
+        let workspaces = registry
+            .project(registry.project_of(root))
+            .map(|held| held.record.workspaces.as_slice())
+            .unwrap_or_default();
+        let place = |holder: ProjectId, open: &OpenProject, agent: AgentId| {
+            let work = &open.work;
+            work.agent(agent)
+                .and_then(|one| work.sessions.iter().find(|held| held.id == one.session))
+                .filter(|session| session.worktree)
+                .and_then(|session| {
+                    workspaces.iter().find(|one| {
+                        one.name == session.name
+                            || (!session.branch.is_empty()
+                                && one.branch.as_deref() == Some(session.branch.as_str()))
+                    })
+                })
+                .map_or(holder, |one| one.id)
+        };
         self.projects
-            .get(&root)?
-            .conversations
             .iter()
-            .filter(|(_, held)| held.running())
-            .max_by_key(|(id, _)| **id)
-            .map(|(id, held)| (*id, held))
+            .flat_map(|(holder, open)| {
+                let held = open.conversations.iter();
+                held.map(move |(id, one)| (*holder, open, *id, one))
+            })
+            .filter(|(holder, open, id, one)| one.running() && place(*holder, open, *id) == root)
+            .max_by_key(|(_, _, id, _)| *id)
+            .map(|(holder, _, id, one)| (holder, id, one))
     }
 
     /// Items as context: the New agent dialog opens with them in its first prompt, and the user
@@ -225,9 +321,9 @@ impl AppState {
     /// there with the text as its first prompt.
     fn start_agent_with(&mut self, start: AgentStart, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(root) = start.workspace
-            && let Some((agent, _)) = self.workspace_agent(root)
+            && let Some((holder, agent, _)) = self.workspace_agent(root, cx)
         {
-            self.prompt_or_hold(root, agent, start.prompt);
+            self.prompt_or_hold(holder, agent, start.prompt);
             self.toast(Tone::Ok, "The agent of the workspace has the task", cx);
             return;
         }

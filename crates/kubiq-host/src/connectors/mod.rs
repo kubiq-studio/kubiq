@@ -124,6 +124,15 @@ impl Connectors {
         else {
             return vec![error("no such connection")];
         };
+        // The record goes first. A refresh that ends now finds no connection to store a token for.
+        let said = self.change(|host| {
+            host.connections.retain(|held| held.id != connection);
+            Ok(())
+        });
+        let host = self.settings.host();
+        if host.connections.iter().any(|held| held.id == connection) {
+            return said;
+        }
         // The token goes on a thread of its own, under the connection's refresh gate: a refresh
         // in flight ([`refresh::access_token`]) finishes first and cannot store the token again
         // after the delete, and this thread never waits for it or for the keychain.
@@ -142,10 +151,7 @@ impl Connectors {
         if let Err(error) = deleted {
             tracing::warn!("a connection's token was not deleted: {error}");
         }
-        self.change(|host| {
-            host.connections.retain(|held| held.id != connection);
-            Ok(())
-        })
+        said
     }
 
     /// What a connection's token says about itself.

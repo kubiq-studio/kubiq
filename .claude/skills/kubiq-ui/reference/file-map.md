@@ -17,6 +17,8 @@ Re-exports live in `state/mod.rs`; the work's own records are **not** re-exporte
 | `agents.rs` | The agents screen's view of the work: who is on screen, how they spread across parallel columns, who is on the bench. Owns `COLUMN_MIN_WIDTH`, `COLUMNS_MAX`, the composer row constants |
 | `board.rs` | The tasks board's *view* state — filter text, which session, the form (`BoardState`, `Field`, `TaskForm`) |
 | `chat.rs` | One entry per open chat tab (`ChatTab`, `ChatPick`, `ChatPicks`, `attach_choices`, `StartOffer`) |
+| `connect.rs`, `providers.rs`, `providers_page.rs` | The connect form's rules, the project providers of the window, and the draft of a provider page |
+| `items.rs`, `items_dialogs.rs`, `items_edit.rs`, `items_rows.rs`, `pulls.rs` | The work items and their dialogs, and the pull requests with the review draft |
 | `clone.rs` | Cloning a project, as held while the modal is up |
 | `conversation.rs` | One live agent's conversation (`Conversation`, `ConvBlock`, `Pending`, `Run`) — the largest state module |
 | `figures.rs` | Agents' figures: the shared record (`Shared`), the pictures of a revision, the dialog and its steps, the Copy and Save menu, `fit`, `closed_mermaid`, the composer texts |
@@ -99,6 +101,8 @@ this far: a pane is an ID, a title, and an emulator reading one end of the bus.
 | `api/` | API mode's behaviour — `mod.rs` (the requests and the answers), `tab.rs`, `settings.rs`, `widgets.rs` |
 | `db/` | DB mode's behaviour — `mod.rs` (every `Db*` request has one sender here; `receive_db` is called from `wire.rs`), `explorer.rs`, `table.rs`, `sql.rs`, `settings.rs` (the connection form, Test, New database) |
 | `graph.rs`, `board.rs` | Orchestration and the tasks board |
+| `connect.rs`, `providers.rs`, `providers_page.rs` | The connect page, the questions to the project providers, and their settings pages |
+| `items.rs`, `items_dialogs.rs`, `items_edit.rs`, `items_verbs.rs`, `pulls.rs` | The Work items and Pull requests tabs of the Tasks mode |
 | `settings.rs` | Application and project settings, connectors, accounts, AI providers |
 | `size.rs` | The two size axes as the window acts on them: the active preset, the saved list, the name prompt, and `sync_size_sliders` |
 | `themes.rs` | Author-made themes as the window acts on them: the fork, the token being written, the hex field, the name prompt, and the delete that falls back to the base (`D152`) |
@@ -133,7 +137,11 @@ process, a path on disk or a file descriptor.
 | Module | Draws |
 |---|---|
 | `agents/` | `mod.rs` the screen, `column.rs` one parallel column of conversation, `sidebar.rs` every session and agent down the side |
-| `board/` | `mod.rs` the cards in columns, `detail.rs` the panel beside them, `form.rs` its editable half |
+| `board/` | `mod.rs` the cards in columns, `detail.rs` the panel beside them, `form.rs` its editable half, `linked.rs` the item line of a card |
+| `providers/` | The settings pages of the project providers: `mod.rs` (the shared parts and the list), `page.rs`, `dialogs.rs`, `ways.rs` |
+| `items/` | The Work items tab: `toolbar.rs`, `list.rs`, `board.rs`, `preview.rs`, `properties.rs`, `dialogs.rs`, `compare.rs`, `browser.rs`, `body.rs`, `parts.rs` |
+| `pulls/` | The Pull requests tabs: `list.rs`, `overview.rs`, `files.rs`, `threads.rs`, `draft.rs` |
+| `connect.rs` | The connect page of Settings › Connectors |
 | `teams/` | `mod.rs` the screen and toolbar, `graph.rs` cards on a dotted ground joined to whoever spawned them, `status.rs` the hexagonal mark, `tasks.rs` the drawer under it |
 | `git/` | `mod.rs`, `refs.rs` the ref sidebar, `history.rs` the log and its lanes, `changes.rs` what the selected row is about, `diff.rs` what the selected path changed |
 | `browser.rs`, `web_view.rs` | The browser tab: the action bar (address field and history dropdown, loader/Stop, ⋯ menu) over a raw native webview; `open_browser` is `web_view`'s browser-configured open |

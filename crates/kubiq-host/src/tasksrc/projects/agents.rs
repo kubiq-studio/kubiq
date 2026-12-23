@@ -17,7 +17,7 @@ use kubiq_proto::providers::{
 use kubiq_proto::workspace::WorkspaceRecord;
 use serde_json::{Value, json};
 
-use super::{Call, Projects, Side, Sinks, drafts, item_name, local::plain};
+use super::{Call, Projects, Side, Sinks, drafts, item_name, local, local::plain};
 use crate::mcp::catalogue::KUBIQ_ITEMS;
 use crate::mcp::{AgentFacts, ServiceReach};
 
@@ -137,6 +137,49 @@ impl Place {
             branch: here.map_or(local.main_branch.clone(), |held| held.branch.clone()),
             workspace: here.cloned(),
         }
+    }
+
+    /// Why an agent cannot push the branch that it has checked out. An agent can check out any
+    /// branch, and the push has the credential of the user.
+    fn not_its_own(
+        &self,
+        call: &Call,
+        side: &Side,
+        at: &ItemRef,
+        branch: &str,
+        base: Option<&str>,
+    ) -> Option<String> {
+        let local = call.local(&[]);
+        let shared = base == Some(branch)
+            || local.main_branch.as_deref() == Some(branch)
+            || local::default_branches(&local.main).contains(&plain(branch).to_string());
+        if shared {
+            return Some(format!(
+                "{branch} is a branch that other work starts from. Make a branch for the work first."
+            ));
+        }
+        let workspace = self.workspace.as_ref().map(|held| held.id);
+        // The branch that Kubiq wrote down, and not the one that is checked out now.
+        let written = call.worktrees().and_then(|held| {
+            let mut records = held.records.into_iter();
+            records
+                .find(|held| Some(held.id) == workspace)
+                .and_then(|held| held.branch)
+        });
+        let of_item = || {
+            let item = side.seen(&at.item).ok()?;
+            let shared = local.shared_branch(&side.binding, &item);
+            shared.map(|(name, _, _)| name)
+        };
+        let its = written.as_deref() == Some(branch)
+            || local.file.branch_of(at) == Some(branch)
+            || of_item().as_deref() == Some(branch);
+        (!its).then(|| {
+            format!(
+                "{branch} is not the branch of this workspace or of its work item. Kubiq does not \
+                 push it for an agent."
+            )
+        })
     }
 
     fn item(&self) -> Result<&ItemRef, String> {
@@ -291,10 +334,15 @@ fn write(call: &Call, place: &Place, write: ItemWrite) -> Result<Value, String> 
     };
     gate(right, what)?;
     let local = call.local(&[]);
-    let seen = side.seen(&at.item).map_err(|why| why.to_string())?;
+    // A state replaces the one that is there, and nobody looked at that one.
+    let seen = match &write {
+        ItemWrite::State(_) => side.open(&at.item),
+        _ => side.seen(&at.item),
+    }
+    .map_err(|why| why.to_string())?;
     // Not confirmed: an item of another person asks, and only a person can answer.
     let after = side
-        .write(&local, &seen, &write, false)
+        .write(&local, &seen, &write, None)
         .map_err(|why| why.to_string())?;
     call.tell_all(kubiq_proto::providers::ProvidersEvent::ItemChanged {
         item: Box::new(side.view(&local, &after)),
@@ -317,10 +365,15 @@ fn open_pull(call: &Call, place: &Place, arguments: &Value) -> Result<Value, Str
         .clone()
         .ok_or("This workspace has no branch checked out.")?;
     // Always a name, so the verb can compare it with the source before it pushes.
+    let base = workspace.and_then(|held| held.base.as_deref());
+    let base = base.map(|base| local::without_remote(&call.local(&[]).main, base));
     let target = text(arguments, "target")
         .ok()
-        .or_else(|| workspace.and_then(|held| held.base.clone()))
+        .or_else(|| base.clone())
         .ok_or("The base branch is not known. Give a 'target' argument.")?;
+    if let Some(why) = place.not_its_own(call, &side, at, &source, base.as_deref()) {
+        return Err(why);
+    }
     let new = NewPull {
         source,
         target: target.trim().to_string(),
@@ -331,7 +384,7 @@ fn open_pull(call: &Call, place: &Place, arguments: &Value) -> Result<Value, Str
     };
     let _busy = call.busy(item_name(at));
     let row = call
-        .open_pull(TaskSrcQueryId::generate(), at, new, None)
+        .open_pull(TaskSrcQueryId::generate(), at, new, None, (None, None))
         .map_err(|why| why.to_string())?;
     Ok(json!({
         "key": row.key,

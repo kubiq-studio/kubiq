@@ -7,7 +7,7 @@ summary: Named authenticated identities at GitHub, GitLab, Gitea, Azure DevOps, 
 read_when: you are changing how Kubiq authenticates against an external service, where those tokens live, or how a browser-based login reaches the application
 updated: 2026-12-22
 verified: 2026-12-22
-code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/refresh.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-host/src/repos/lend.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
+code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/refresh.rs, crates/kubiq/src/state/connect.rs, crates/kubiq/src/app/connect.rs, crates/kubiq/src/ui/connect.rs, crates/kubiq/tests/providers.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-host/src/repos/lend.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
 depends_on: [tech-transport, tech-agent-manager, feat-workbench]
 review_cycle: quarterly
 ---
@@ -40,7 +40,25 @@ wire by a record that carries no material.
 **The Connectors settings section is experimental.** It is in the nav only while Settings ›
 Experimental › *Enable experimental settings* is on (`Tier::Experimental`, off by default). Off
 hides the section only: existing connections stay on the host, and a consumer that picks one
-(the clone modal, a task binding) still lists them.
+(the clone modal, a project provider) still lists them.
+
+**The *Connections* tab lists one row for each connection.** A row shows the name, the provider, the
+address and the way in. It shows who is signed in and what the last check could reach. It has one
+verb: **Check again**, or **Reconnect** when the sign-in is refused. It also renames the connection and
+disconnects it, and a disconnect asks first.
+
+**Add connection is a page with two steps.**
+
+1. A card for each provider, with what Kubiq uses it for.
+2. One form with only what this provider and this way in need.
+
+**Connect** is always enabled. A press marks each row that needs an answer, and a refusal stays beside
+its row. A way in that cannot work is disabled, with the reason under it. The name has a suggestion. A
+changed form asks before the user leaves it.
+
+**The last step says what the account can reach**, one line for each kind of thing. It can also start a
+project provider on the new connection, in the project on screen. **Reconnect** opens the same form
+with the values of the connection and an empty credential.
 
 **Microsoft Entra ID is an identity that data connections redeem**. One sign-in gives a
 token for any Azure resource the user consented to, such as storage, Databricks or Cosmos DB. The connection
@@ -93,7 +111,8 @@ the sign-in line only.
 the same scheme, host and port as the connection's instance, or with the cloud host of its provider.
 A clone from a connection at another host is refused with a message. A pasted https URL is cloned
 with no connection, and an ssh URL uses the user's own keys. A clone that uses a token follows no
-redirect.
+redirect, and no request of a connector or a project provider follows one. The error then says to
+check the server URL.
 
 **Deleting an Entra connection leaves its Azure DevOps connections in place, signed out.** The
 Disconnect question counts the Azure DevOps connections that sign in through it. Such a connection
@@ -170,7 +189,7 @@ machine it runs on. When the host runs on another machine, nothing listens there
 shows an error page. The user copies that page's URL and pastes it, and the flow reads it exactly
 as it reads a callback: the `state` is checked first, and then the code is exchanged. The loopback
 listener stays bound while the flow waits, so on one machine either path finishes the flow
-(`G490`). The connect modal's `Waiting for the browser` step draws the link and a `Paste the redirect
+(`G490`). The connect page's `Waiting for the browser` step draws the link and a `Paste the redirect
 URL` field with `Submit`, which sends `SubmitConnectRedirect`. The field is cleared at once, because
 the URL carries the code.
 
@@ -196,8 +215,9 @@ refresh. A refresh that fails gives the old token to the call, and the connectio
 until the user reconnects it. A refresh that the provider refuses with `invalid_grant` drops the
 refresh token, so the row reads `Expired` and no later call asks the provider again. A refreshed
 token that the keychain does not take is kept in memory, because the provider may have replaced
-the refresh token, and the next call stores it. Deleting a connection waits for a refresh in
-flight, on a thread of its own, so the refresh cannot store the token again.
+the refresh token, and the next call stores it. Deleting a connection takes its record away first. Then
+a thread of its own waits for a refresh in flight and deletes the token, so the refresh cannot store the
+token again. When the record cannot be taken away, the token stays.
 
 **Reconnect renews a connection and keeps its id.** `BeginConnect` names the connection in
 `replaces`. Everything that uses the connection goes on with the new credential. The old credential
@@ -293,17 +313,11 @@ names, a registration matching the provider and origin, and the id compiled into
 `ClientIdSource` says which answered and carries the registration where one did, so the client
 secret and the client id are never resolved by two different rules.
 
-`crates/kubiq/src/ui/settings.rs` draws the section as a list, not a form: one row per connection with
-its status, a "Connect…" control opening a modal that draws whatever the current stage says, an
-"App registration…" control beside it opening the registration form, and below them the pinned
-certificates and the registrations. The registrations are drawn whether or not there are any, since
-a section that vanishes when the list is empty is a section with no way to add the first row. The
-form's provider picker is drawn over the modal holding it, which a picker inside a modal has to ask
-for; the four fields it draws are the connect modal's own, because the two modals occlude each other
-and a fifth buffer for the same four questions is a buffer that goes stale. The certificate dialog is the
-one place the interface asks the user to take a risk, so it states what failed, shows the facts to
-check against, names the instance the answer applies to, and its confirming action is named for what
-it does.
+`crates/kubiq/src/ui/settings.rs` draws the section with three tabs: *Connections*, *Certificates*
+and *App registrations*. `connection_row` draws one connection. `ui/connect.rs` draws the connect
+page, `state/connect.rs` holds the rules of its form, and `app/connect.rs` sends the flow. The
+certificate question replaces the page until the user answers it. It states what failed, shows the
+facts to check, and names the instance that the answer applies to.
 
 `flow.rs`'s `needs_organization` is the refusal of an Azure DevOps flow with no URL, and
 `flow::reach` is the sign-in line of `CheckReach`. The coordinator asks the project providers first
@@ -328,7 +342,7 @@ token to `git2` once, and checks the URL again in the callback.
   redirect URL with `SubmitConnectRedirect`, and the flow finishes from it.
 - **Port 47821 busy.** The flow fails by name before the browser opens. Nothing partial, and no
   fallback port — another port is a redirect URI no provider will accept.
-- **The user closes the modal, or the window.** The flow is dropped. No record, no token; one that
+- **The user leaves the connect page, or closes the window.** The flow is dropped. No record, no token; one that
   arrives after the cancel is discarded rather than stored, because a connection nobody asked for is
   worse than a flow to repeat.
 - **No secure credential store.** The flow fails before any browser opens. The application never
@@ -348,6 +362,8 @@ token to `git2` once, and checks the URL again in the callback.
   the token is not sent.
 - **A connection is renewed for another provider or server, or it is deleted.** The flow fails with
   `NotRenewed`, and the held connection does not change.
+- **A connection is deleted while its new token is stored.** The delete wins. The new token is deleted
+  too, and the flow fails with `NotRenewed`.
 - **An untrusted certificate.** The flow stops and waits. Cancelling leaves nothing; trusting pins
   that certificate to the instance and resumes.
 - **A pinned certificate is replaced.** Validation fails again and the dialog is raised again with

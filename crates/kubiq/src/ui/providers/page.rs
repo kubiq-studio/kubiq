@@ -20,6 +20,7 @@ use kubiq_proto::tasksrc::{FacetValue, ProviderInfo};
 use super::{Choice, category_cue, click, faint};
 use crate::app::AppState;
 use crate::app::{AgentAct, WorkEnd};
+use crate::state::providers::named;
 use crate::state::providers_page::{
     Group, ProviderPage, ProvidersMenu, Test, container_name, container_word, count_line, text_key,
 };
@@ -350,7 +351,7 @@ impl Draw<'_> {
         let ids: Vec<ConnectionId> = offered.iter().map(|one| one.id).collect();
         let mut items: Vec<String> = offered
             .iter()
-            .map(|one| format!("{} \u{b7} {}", one.provider.label(), one.label))
+            .map(|one| named(one.provider.label(), &one.label))
             .collect();
         items.push("New connection\u{2026}".into());
         let selected = ids

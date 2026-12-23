@@ -764,6 +764,12 @@ pub struct ConnectState {
     pub replaces: Option<ConnectionId>,
     /// The name the page last suggested. A name that is not this one is the user's.
     pub auto_name: String,
+    /// The typed token belongs to another place, and leaves with the next frame.
+    pub forget_token: bool,
+    /// The same for the address and the client id.
+    pub forget_address: bool,
+    /// The server that the address named when the token was typed.
+    pub token_for: Option<String>,
     /// What is wrong, by row.
     pub faults: crate::state::connect::ConnectFaults,
     pub step: ConnectStep,
@@ -785,6 +791,9 @@ impl ConnectState {
             token_sent: false,
             replaces: None,
             auto_name: String::new(),
+            forget_token: false,
+            forget_address: false,
+            token_for: None,
             faults: Default::default(),
             step: ConnectStep::Choosing {
                 provider: None,

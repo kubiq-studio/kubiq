@@ -6,10 +6,12 @@
 
 use super::*;
 
-use kubiq_proto::ids::TaskSrcQueryId;
-use kubiq_proto::providers::{ProvidersEvent, ProvidersRequest};
+use kubiq_proto::ids::{BindingId, TaskSrcQueryId};
+use kubiq_proto::providers::{ProviderRow, ProvidersEvent, ProvidersRequest};
+use kubiq_proto::tasksrc::Binding;
 
 use crate::state::providers::{Ask, ProvidersState, answers};
+use crate::state::settings::Status as Tone;
 
 impl AppState {
     /// Follow the project on screen: drop what was about the last one, and ask for this one's
@@ -20,6 +22,7 @@ impl AppState {
         if self.providers.project == project {
             return;
         }
+        self.leave_work(cx);
         self.providers = ProvidersState {
             project,
             ..ProvidersState::default()
@@ -114,6 +117,7 @@ impl AppState {
         let event = match event {
             ProvidersEvent::ItemChanged { item } => return self.items.learn(*item),
             ProvidersEvent::Draft { pull, draft } => return self.take_draft(pull, draft),
+            ProvidersEvent::Unreadable { why } => return self.toast(Tone::Error, &why, cx),
             other => other,
         };
         if let ProvidersEvent::Config { rows, work, infos } = event {
@@ -124,12 +128,38 @@ impl AppState {
             {
                 *saved = row.binding.clone();
             }
+            // A refusal that comes or goes changes the row alone. The lists are asked again only for
+            // another configuration, or a provider that refuses would be asked without an end.
+            let bindings = |rows: &[ProviderRow]| -> Vec<Binding> {
+                rows.iter().map(|row| row.binding.clone()).collect()
+            };
+            let moved: Vec<BindingId> = (self.providers.rows.iter())
+                .filter(|old| {
+                    let old = &old.binding;
+                    rows.iter().any(|row| {
+                        let now = &row.binding;
+                        now.id == old.id
+                            && (now.connection, &now.provider, &now.container)
+                                != (old.connection, &old.provider, &old.container)
+                    })
+                })
+                .map(|old| old.binding.id)
+                .collect();
+            let changed = !self.providers.loaded
+                || self.providers.work != work
+                || self.providers.infos != infos
+                || bindings(&self.providers.rows) != bindings(&rows);
             self.providers.rows = rows;
             self.providers.work = work;
             self.providers.infos = infos;
             self.providers.loaded = true;
             self.settle_provider_page(cx);
-            self.work_config_changed(cx);
+            if !moved.is_empty() {
+                self.forget_moved(&moved, cx);
+            }
+            if changed {
+                self.work_config_changed(cx);
+            }
         }
     }
 }

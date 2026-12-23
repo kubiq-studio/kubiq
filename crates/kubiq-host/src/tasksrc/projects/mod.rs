@@ -35,6 +35,7 @@ pub mod view;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -143,6 +144,7 @@ impl Projects {
             // On the line too, so it never answers with what a change before it replaces.
             Ask::Get => line.push(move || {
                 call.tell(call.config());
+                call.tell_unreadable();
                 for row in &call.file().links {
                     call.sinks.asker.send(call.link_message(row.clone()));
                 }
@@ -218,11 +220,20 @@ impl Projects {
                 item,
                 write,
                 confirmed,
+                owners,
+                revision,
             } => call.asked(ask, Some(item.provider), move |call| {
                 let side = call.side_of(item.provider)?;
-                let seen = side.seen(&item.item)?;
+                let seen = side.as_shown(&item.item, &write, revision.as_ref())?;
                 let local = call.local(&[]);
-                let after = side.write(&local, &seen, &write, confirmed)?;
+                let after = side
+                    .write(&local, &seen, &write, owners.filter(|_| confirmed).as_ref())
+                    .inspect_err(|why| {
+                        // The windows get the item that the change did not fit.
+                        if matches!(why, Refusal::Conflict(_)) {
+                            let _ = side.open(&item.item);
+                        }
+                    })?;
                 call.changed(ask, &side, &local, &after);
                 Ok(())
             }),
@@ -231,11 +242,12 @@ impl Projects {
                 provider,
                 new,
                 confirmed,
+                owners,
             } => call.asked(ask, Some(provider), move |call| {
                 let side = call.side_of(provider)?;
                 let local = call.local(&[]);
                 let below = new.parent.is_some();
-                let made = side.make(&local, *new, confirmed)?;
+                let made = side.make(&local, *new, owners.filter(|_| confirmed).as_ref())?;
                 call.changed(ask, &side, &local, &made);
                 if below && made.parent.is_none() {
                     let note = "It is made, and it was not added to its parent.";
@@ -263,8 +275,11 @@ impl Projects {
                 item,
                 new,
                 state,
+                owners,
+                revision,
             } => call.verb(ask, item, move |call, item| {
-                call.open_pull(ask, &item, *new, state).map(drop)
+                call.open_pull(ask, &item, *new, state, (owners, revision))
+                    .map(drop)
             }),
             Ask::CopyDiff { ask, task } => {
                 call.asked(ask, None, move |call| call.copy_diff(ask, task))
@@ -274,7 +289,11 @@ impl Projects {
                 task,
                 push,
                 pull,
-            } => call.asked(ask, None, move |call| call.copy_move(ask, task, push, pull)),
+                owners,
+                revision,
+            } => call.asked(ask, None, move |call| {
+                call.copy_move(ask, task, push, pull, owners, revision)
+            }),
             Ask::KeepPlan { ask, task } => {
                 call.asked(ask, None, move |call| call.keep_plan(ask, task))
             }
@@ -408,6 +427,8 @@ pub struct Side<'a> {
     print: u64,
     /// `None` inside is a provider that did not answer.
     description: OnceLock<Option<Description>>,
+    /// Whether the last write or new item can have reached the provider.
+    sent: AtomicBool,
 }
 
 impl Call {
@@ -497,8 +518,16 @@ impl Call {
                     &before,
                     error.to_string(),
                 ));
+                self.tell_unreadable();
                 None
             }
+        }
+    }
+
+    /// Say why the file cannot be read, when it cannot.
+    fn tell_unreadable(&self) {
+        if let Err(why) = store::read(&self.path) {
+            self.tell(ProvidersEvent::Unreadable { why });
         }
     }
 
@@ -660,6 +689,7 @@ impl Call {
             who,
             print: hasher.finish(),
             description: OnceLock::new(),
+            sent: AtomicBool::new(false),
         })
     }
 
@@ -856,8 +886,10 @@ impl Call {
                 .collect()
         };
         if stale.is_none() {
-            for item in &items {
-                side.saw(item);
+            for item in items.iter().filter(|item| side.saw(item)) {
+                self.tell_all(ProvidersEvent::ItemChanged {
+                    item: Box::new(side.view(&local, item)),
+                });
             }
         }
         let read = items.len();

@@ -28,7 +28,8 @@ struct Step {
     url: String,
     /// `Null` is a request with no body. A body that is not JSON is a string.
     body: Value,
-    answer: Answer,
+    /// `None` is a request that gets no answer.
+    answer: Option<Answer>,
 }
 
 struct Inner {
@@ -75,11 +76,22 @@ impl Script {
             method,
             url: format!("{}{path}", self.0.base),
             body,
-            answer: Answer {
+            answer: Some(Answer {
                 status,
                 body: raw.unwrap_or_else(|| answer.to_string().into_bytes()),
                 ..Answer::default()
-            },
+            }),
+        });
+        self
+    }
+
+    /// Expect a request, and lose its answer.
+    pub fn lose(&self, method: &'static str, path: &str, body: Value) -> &Self {
+        self.0.steps.lock().unwrap().push_back(Step {
+            method,
+            url: format!("{}{path}", self.0.base),
+            body,
+            answer: None,
         });
         self
     }
@@ -88,7 +100,8 @@ impl Script {
     pub fn header(&self, name: &str, value: &str) -> &Self {
         let mut steps = self.0.steps.lock().unwrap();
         let last = steps.back_mut().expect("a step to give a header to");
-        last.answer.headers.insert(name.into(), value.into());
+        let answer = last.answer.as_mut().expect("an answer with headers");
+        answer.headers.insert(name.into(), value.into());
         drop(steps);
         self
     }
@@ -133,7 +146,8 @@ impl Wire for Script {
             call.method,
             call.url
         );
-        Ok(step.answer)
+        step.answer
+            .ok_or_else(|| Refusal::Unreachable("no answer".into()))
     }
 }
 

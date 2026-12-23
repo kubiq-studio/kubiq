@@ -3,21 +3,23 @@
 //! Everything here can be asked again, so a restart loses nothing. One lock guards it, and nobody
 //! holds that lock across a network call.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use kubiq_proto::ids::{BindingId, ConnectionId, ProjectId, TaskId};
 use kubiq_proto::providers::{
-    Action, Description, ItemRef, Person, PullDetail, PullRef, PullRow, Refusal,
+    Action, Depth, Description, ItemRef, Person, PullDetail, PullRef, PullRow, Refusal,
 };
-use kubiq_proto::tasksrc::RemoteItem;
+use kubiq_proto::tasksrc::{RemoteItem, Revision};
 
 /// How long a description of a container is good.
 pub const DESCRIBED_FOR: Duration = Duration::from_secs(600);
 /// How long the open pull requests are good, when they only say what belongs to an item.
 pub const PULLS_FOR: Duration = Duration::from_secs(60);
+/// How many versions of one item stay.
+const VERSIONS: usize = 8;
 /// A ceiling on each map that grows with use. Over it, the map starts again.
 const MOST: usize = 5_000;
 
@@ -57,6 +59,8 @@ pub struct Held {
     pub described: HashMap<BindingId, (Instant, Description)>,
     /// Each item as it was last shown. Its revision is what a write expects.
     pub seen: HashMap<ItemRef, RemoteItem>,
+    /// The last versions of each item, with the one in `seen`. A window can still show an old one.
+    versions: HashMap<ItemRef, VecDeque<RemoteItem>>,
     pub pulls: HashMap<BindingId, OpenPulls>,
     pub details: HashMap<PullRef, PullDetail>,
     /// Which provider showed an item first, for each query.
@@ -76,6 +80,7 @@ impl Held {
         self.denied.retain(|(held, _), _| *held != id);
         self.lists.retain(|(held, _), _| *held != id);
         self.seen.retain(|item, _| item.provider != id);
+        self.versions.retain(|item, _| item.provider != id);
         self.details.retain(|pull, _| pull.provider != id);
         self.refused.remove(&id);
         self.described.remove(&id);
@@ -100,10 +105,36 @@ impl Held {
         used.into_values().collect()
     }
 
-    /// Remember an item as it was shown, in every list that has it too.
-    pub fn see(&mut self, item: ItemRef, remote: &RemoteItem) {
+    /// Remember an item as it was shown, in every list that has it too. Answers whether it was
+    /// known with another revision. An answer that is older than the held item changes nothing and
+    /// is `None`. A row of a list does not replace the same item that was opened.
+    pub fn see(&mut self, item: ItemRef, remote: &RemoteItem) -> Option<bool> {
         if self.seen.len() > MOST {
             self.seen.clear();
+            self.versions.clear();
+        }
+        let versions = self.versions.entry(item.clone()).or_default();
+        match versions
+            .iter_mut()
+            .find(|held| held.revision == remote.revision)
+        {
+            // A row of a list has less than an item that was opened.
+            Some(held) if held.facts.depth == Depth::Full && remote.facts.depth == Depth::Short => {
+            }
+            Some(held) => *held = remote.clone(),
+            None => versions.push_back(remote.clone()),
+        }
+        if versions.len() > VERSIONS {
+            versions.pop_front();
+        }
+        if let Some(held) = self.seen.get(&item) {
+            if held.updated_at > remote.updated_at {
+                return None;
+            }
+            let short = held.facts.depth == Depth::Full && remote.facts.depth == Depth::Short;
+            if short && held.revision == remote.revision {
+                return Some(false);
+            }
         }
         for ((provider, _), list) in &mut self.lists {
             if *provider == item.provider {
@@ -112,7 +143,14 @@ impl Held {
                 }
             }
         }
-        self.seen.insert(item, remote.clone());
+        let before = self.seen.insert(item, remote.clone());
+        Some(before.is_some_and(|held| held.revision != remote.revision))
+    }
+
+    /// An item as it was at a revision, when that is still known.
+    pub fn version(&self, item: &ItemRef, revision: &Revision) -> Option<RemoteItem> {
+        let mut versions = self.versions.get(item)?.iter();
+        versions.find(|held| held.revision == *revision).cloned()
     }
 
     pub fn keep_list(&mut self, key: (BindingId, String), list: Listed) {
@@ -182,6 +220,50 @@ impl Drop for Busy<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_answer_and_a_short_row_do_not_replace_what_is_known() {
+        let at = ItemRef {
+            provider: BindingId::generate(),
+            item: kubiq_proto::tasksrc::RemoteItemId::new("1"),
+        };
+        let item = |revision: &str, seconds: i64, depth: Depth| {
+            let mut item: RemoteItem = serde_json::from_value(serde_json::json!({
+                "id": "1", "key": null, "url": "", "lane": "open", "title": "One", "body": "",
+                "labels": [], "assignees": [], "kind_hint": null, "priority_hint": null,
+                "parent": null, "checklist": [], "comments": [], "revision": revision,
+                "updated_at": chrono::DateTime::from_timestamp(seconds, 0),
+            }))
+            .unwrap();
+            item.facts.depth = depth;
+            item
+        };
+        let mut held = Held::default();
+        let now = |held: &Held| {
+            let item = &held.seen[&at];
+            (item.revision.as_str().to_string(), item.facts.depth)
+        };
+        let open = ("2".to_string(), Depth::Full);
+        assert_eq!(
+            held.see(at.clone(), &item("2", 20, Depth::Full)),
+            Some(false)
+        );
+        // An answer that was on its way for a long time.
+        assert_eq!(held.see(at.clone(), &item("1", 10, Depth::Full)), None);
+        assert_eq!(now(&held), open);
+        // A window can show it, so a write from there can still be compared.
+        assert!(held.version(&at, &Revision::new("1")).is_some());
+        assert_eq!(
+            held.see(at.clone(), &item("2", 20, Depth::Short)),
+            Some(false)
+        );
+        assert_eq!(now(&held), open);
+        assert_eq!(
+            held.see(at.clone(), &item("3", 30, Depth::Short)),
+            Some(true)
+        );
+        assert_eq!(now(&held), ("3".to_string(), Depth::Short));
+    }
 
     #[test]
     fn a_renewed_connection_forgets_what_its_old_credential_was_refused() {

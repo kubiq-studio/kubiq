@@ -291,6 +291,7 @@ fn merge(
     let right = held.rights.of(Action::Merge);
     let auto = held.rights.of(Action::AutoMerge);
     let blocked = match (right, &detail.blocked) {
+        _ if held.moved => Some("Somebody pushed. Reload first".to_string()),
         (Right::Denied(why), _) => Some(why.clone()),
         (_, Some(why)) => Some(why.clone()),
         _ if detail.row.draft => Some("It is a draft".to_string()),
@@ -345,7 +346,7 @@ fn merge(
                 "pull-auto-merge",
                 "Merge when ready",
                 on,
-                auto.usable() && !busy,
+                auto.usable() && !busy && !held.moved,
                 click(view, move |this, _, cx| {
                     let write = PullWrite::AutoMerge { on: !on, strategy };
                     this.write_pull(when.clone(), write, cx)
@@ -359,5 +360,9 @@ fn merge(
         .gap_1p5()
         .child(row)
         .children(blocked.map(muted))
+        .children(match auto {
+            Right::Denied(why) => Some(muted(format!("Merge when ready: {why}"))),
+            _ => None,
+        })
         .into_any_element()
 }

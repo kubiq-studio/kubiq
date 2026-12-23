@@ -2,15 +2,17 @@
 
 use std::cell::Cell;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use kubiq_proto::ids::{BindingId, TaskSrcQueryId};
 use kubiq_proto::providers::{
     Action, Category, Depth, Description, ItemLink, ItemQuery, ItemRef, ItemShort, ItemView,
-    ItemWrite, NewItem, Person, ProvidersEvent, PullState, Refusal, Right, Role, StateOption,
-    StateView, States, Traits, Way,
+    ItemWrite, NewItem, Owners, Person, ProvidersEvent, PullState, Refusal, Right, Role,
+    StateOption, StateView, States, Traits, Way,
 };
-use kubiq_proto::tasksrc::{RemoteComment, RemoteItem, RemoteItemId};
+use kubiq_proto::tasksrc::{RemoteComment, RemoteItem, RemoteItemId, Revision};
+use serde_json::{Value, json};
 
 use super::local::{self, Local, Open};
 use super::memory::{OpenPulls, PULLS_FOR};
@@ -18,7 +20,7 @@ use super::{Call, Side, asks};
 use crate::git::worktree::head_branch;
 use crate::mcp::WorkspaceAsk;
 use crate::tasksrc::rights::{self, mark_me};
-use crate::tasksrc::{Halfway, Unread, fill_standard};
+use crate::tasksrc::{Halfway, Unread, Unsent, fill_standard};
 
 /// The query that a provider is asked.
 ///
@@ -40,6 +42,25 @@ pub fn widened(traits: &Traits, labelled: bool, query: &ItemQuery) -> ItemQuery 
     query
 }
 
+/// The part of an item that a write replaces. `None` is a write that replaces nothing.
+fn written(write: &ItemWrite, item: &RemoteItem) -> Option<Value> {
+    Some(match write {
+        ItemWrite::State(_) => json!(item.lane),
+        ItemWrite::Assign(_) | ItemWrite::AssignMe => json!(Owners::of(item)),
+        ItemWrite::Title(_) => json!(item.title),
+        ItemWrite::Body(_) => json!(item.body),
+        ItemWrite::Labels(_) => json!(item.labels),
+        ItemWrite::Field { key, .. } => json!(item.facts.fields.get(key)),
+        ItemWrite::Step { step, .. } => {
+            let mut steps = item.facts.steps.iter();
+            json!(steps.find(|held| held.id == step.id))
+        }
+        ItemWrite::Comment(_) | ItemWrite::CreateStep { .. } | ItemWrite::LinkPull { .. } => {
+            return None;
+        }
+    })
+}
+
 impl Side<'_> {
     pub fn at(&self, id: &RemoteItemId) -> ItemRef {
         ItemRef {
@@ -53,25 +74,57 @@ impl Side<'_> {
         let me = self.me()?;
         let mut item = self.run(None, |at| at.provider.open(&at.who, &at.binding, id))?;
         mark_me(&mut item, &me);
-        self.saw(&item);
+        if self.saw(&item) {
+            self.call.tell_all(ProvidersEvent::ItemChanged {
+                item: Box::new(self.full_view(&self.call.local(&[]), &item)),
+            });
+        }
         Ok(item)
     }
 
-    /// One item for a verb that writes to it, read now, and whether the answer that the user gave
-    /// in the dialog still holds. It does not when the item belongs to somebody else since the
-    /// user saw it.
-    pub fn open_to_write(&self, id: &RemoteItemId) -> Result<(RemoteItem, bool), Refusal> {
-        let before = self
-            .call
-            .shared
-            .memory
-            .lock()
-            .seen
-            .get(&self.at(id))
-            .map(rights::others);
-        let item = self.open(id)?;
-        let confirmed = before.is_some_and(|before| before == rights::others(&item));
-        Ok((item, confirmed))
+    /// The item that a window writes to. `shown` is the revision on its screen. Something else can
+    /// have read a newer one since.
+    pub fn as_shown(
+        &self,
+        id: &RemoteItemId,
+        write: &ItemWrite,
+        shown: Option<&Revision>,
+    ) -> Result<RemoteItem, Refusal> {
+        let seen = self.seen(id)?;
+        if shown == Some(&seen.revision) || written(write, &seen).is_none() {
+            return Ok(seen);
+        }
+        // A row of a list does not have every field.
+        let now = match seen.facts.depth {
+            Depth::Full => seen,
+            Depth::Short => self.open(id)?,
+        };
+        self.same(write, shown, &now)?;
+        Ok(now)
+    }
+
+    /// Refuse a write that replaces a value which the user did not see. `shown` is the revision
+    /// that they saw, and `now` is the whole item before any write.
+    pub fn same(
+        &self,
+        write: &ItemWrite,
+        shown: Option<&Revision>,
+        now: &RemoteItem,
+    ) -> Result<(), Refusal> {
+        let value = written(write, now);
+        if value.is_none() || shown == Some(&now.revision) {
+            return Ok(());
+        }
+        let at = self.at(&now.id);
+        let was = shown.and_then(|shown| self.call.shared.memory.lock().version(&at, shown));
+        if was.is_some_and(|was| written(write, &was) == value) {
+            return Ok(());
+        }
+        Err(Refusal::Conflict(
+            "Somebody changed this at the project provider after it was shown here. Look at the \
+             new value first."
+                .into(),
+        ))
     }
 
     /// The item as the user saw it last. What a write expects.
@@ -91,10 +144,13 @@ impl Side<'_> {
     }
 
     /// Remember an item that was read, and mark its mission when the item is not the one that the
-    /// plan was made for.
-    pub fn saw(&self, item: &RemoteItem) {
-        self.call.shared.memory.lock().see(self.at(&item.id), item);
-        self.call.note_change(&self.binding, item);
+    /// plan was made for. Answers whether the windows can show an older one.
+    pub fn saw(&self, item: &RemoteItem) -> bool {
+        let moved = self.call.shared.memory.lock().see(self.at(&item.id), item);
+        if moved.is_some() {
+            self.call.note_change(&self.binding, item);
+        }
+        moved == Some(true)
     }
 
     /// The description, or `None` when the provider did not answer. It is asked once for each
@@ -204,17 +260,18 @@ impl Side<'_> {
         view
     }
 
-    /// Make one change, after its right was checked. `seen` is the item that the user looked at.
+    /// Make one change, after its right was checked. `seen` is the item that the write is about, and
+    /// `shown` is who had it when a person said yes. `None` is that nobody was asked.
     pub fn write(
         &self,
         local: &Local,
         seen: &RemoteItem,
         write: &ItemWrite,
-        confirmed: bool,
+        shown: Option<&Owners>,
     ) -> Result<RemoteItem, Refusal> {
         let action = write.action();
         let rights = self.rights(local, seen);
-        rights::enforce(rights.of(action), confirmed)?;
+        rights::enforce(rights.of(action), rights::answered(shown, seen))?;
         if let ItemWrite::Field { key, .. } = write
             && self
                 .described()
@@ -226,17 +283,18 @@ impl Side<'_> {
         if let ItemWrite::Step { step, .. } = write
             && step.check.is_none()
         {
-            self.step_right(local, step, confirmed)?;
+            self.step_right(local, step, shown)?;
         }
         // A step is an item of its own, or a tick. A refusal about it says nothing about others.
         let learns = (action != Action::Step).then_some(action);
         let me = self.me()?;
         let halfway = Cell::new(false);
         let answer = self.run(learns, |at| {
-            match at
+            let answer = at
                 .provider
-                .write(&at.who, &at.binding, &seen.id, write, &seen.revision)
-            {
+                .write(&at.who, &at.binding, &seen.id, write, &seen.revision);
+            at.note_sent(&answer);
+            match answer {
                 Err(error) if error.is::<Unread>() => {
                     tracing::warn!("{error}");
                     Ok(None)
@@ -263,9 +321,20 @@ impl Side<'_> {
         Ok(after)
     }
 
+    /// Remember whether the provider was asked to change something.
+    fn note_sent<T>(&self, answer: &anyhow::Result<T>) {
+        let unsent = answer.as_ref().is_err_and(|error| error.is::<Unsent>());
+        self.sent.store(!unsent, Ordering::Relaxed);
+    }
+
     /// The right to change a step that is an item: the step can belong to another person than its
     /// parent.
-    fn step_right(&self, local: &Local, step: &ItemShort, confirmed: bool) -> Result<(), Refusal> {
+    fn step_right(
+        &self,
+        local: &Local,
+        step: &ItemShort,
+        shown: Option<&Owners>,
+    ) -> Result<(), Refusal> {
         let me = self.me()?;
         let ids = std::slice::from_ref(&step.id);
         let mut item = self
@@ -274,7 +343,10 @@ impl Side<'_> {
             .find(|held| held.id == step.id)
             .ok_or_else(|| Refusal::Missing("The step is not there any more.".into()))?;
         mark_me(&mut item, &me);
-        rights::enforce(self.rights(local, &item).of(Action::State), confirmed)
+        rights::enforce(
+            self.rights(local, &item).of(Action::State),
+            rights::answered(shown, &item),
+        )
     }
 
     /// An item with a change in it that the provider made and did not show.
@@ -352,12 +424,12 @@ impl Side<'_> {
         item
     }
 
-    /// Make an item. `confirmed` is for a step below an item of another person.
+    /// Make an item. `shown` is as in [`Self::write`], for a step below an item of another person.
     pub fn make(
         &self,
         local: &Local,
         new: NewItem,
-        confirmed: bool,
+        shown: Option<&Owners>,
     ) -> Result<RemoteItem, Refusal> {
         if new.title.trim().is_empty() {
             return Err(Refusal::Other("A new item needs a title.".into()));
@@ -375,11 +447,16 @@ impl Side<'_> {
         }
         if let Some(parent) = &new.parent {
             let parent = self.open(parent)?;
-            rights::enforce(self.rights(local, &parent).of(action), confirmed)?;
+            rights::enforce(
+                self.rights(local, &parent).of(action),
+                rights::answered(shown, &parent),
+            )?;
         }
         let me = self.me()?;
         let mut made = self.run(Some(action), |at| {
-            at.provider.make(&at.who, &at.binding, &new)
+            let answer = at.provider.make(&at.who, &at.binding, &new);
+            at.note_sent(&answer);
+            answer
         })?;
         mark_me(&mut made, &me);
         self.saw(&made);

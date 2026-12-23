@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 
 use chrono::{Duration, Utc};
 use kubiq_proto::connectors::ProviderId;
-use kubiq_proto::ids::{ConnectionId, DraftEntryId, ProjectId, TaskId};
+use kubiq_proto::conversation::{ConvContent, ConvUpdate, StopReason};
+use kubiq_proto::ids::{ConnectionId, DraftEntryId, ProjectId, SessionId, TaskId};
+use kubiq_proto::messages::Message;
+use kubiq_proto::projects::ProjectSnapshot;
 use kubiq_proto::providers::{
     Action, Activity, Anchor, BodyFormat, Category, ChangedFile, Check, CheckState, Cycle, Depth,
     Description, DraftAt, DraftBy, DraftEntry, DraftState, Evidence, FieldInfo, FieldKind,
@@ -21,6 +24,8 @@ use kubiq_proto::tasksrc::{
     Binding, ProviderCaps, ProviderInfo, RemoteComment, RemoteContainerId, RemoteItem,
     RemoteItemId, RemoteLaneId, Revision, TaskLink,
 };
+use kubiq_proto::work::{AgentId, WorkAgent, WorkSession};
+use kubiq_proto::workspace::{WorkspaceOrigin, WorkspaceRecord};
 
 pub const SHOP: usize = 0;
 pub const WEB: usize = 1;
@@ -78,6 +83,7 @@ const ITEM: &[Action] = &[
     Action::Assign,
     Action::Title,
     Action::Body,
+    Action::Labels,
     Action::Comment,
     Action::Create,
     Action::Step,
@@ -227,6 +233,8 @@ fn item(rows: &[ProviderRow], say: Say) -> ItemView {
             state: say.state.into(),
             category,
             people: people(say.who),
+            // One item whose people the provider did not say.
+            people_read: say.n != "4720",
             priority: known(say.priority).map(|name| PriorityFact {
                 rank: name.parse().unwrap_or(3),
                 name,
@@ -716,8 +724,97 @@ impl Demo {
                 Vec::new()
             },
             people: people(&["Ada Novak", "Bea Lindqvist", "Chen Wei", "Dario Ferri"]),
+            labels: ["checkout", "emails", "i18n"].map(String::from).to_vec(),
             ..Description::default()
         }
+    }
+
+    /// The project with the workspaces of two items, and an agent in each one: the agent of #4711
+    /// works, and the one of #91 ended its turn.
+    pub fn agents(&self, mut snapshot: ProjectSnapshot) -> Vec<Message> {
+        let project_id = snapshot.record.id;
+        let mut out = Vec::new();
+        for (key, works) in [("4711", true), ("91", false)] {
+            let activity = &self.item(key).activity;
+            let branch = activity.branch.clone().unwrap();
+            snapshot.record.workspaces.push(WorkspaceRecord {
+                id: activity.workspace.unwrap(),
+                name: format!("item-{key}"),
+                path: format!("/tmp/kubiq.worktrees/item-{key}"),
+                branch: Some(branch.clone()),
+                base: Some("main".into()),
+                origin: WorkspaceOrigin::Created,
+                binding: None,
+                item: None,
+            });
+            let session = WorkSession {
+                id: SessionId::generate(),
+                name: format!("item-{key}"),
+                branch: branch.clone(),
+                worktree: true,
+            };
+            let agent = WorkAgent {
+                id: AgentId::generate(),
+                session: session.id,
+                task: None,
+                parent: None,
+                name: format!("agent-{key}"),
+                summary: None,
+                title: None,
+                definition: None,
+                activity: kubiq_proto::work::Activity::Thinking,
+                branch,
+                tokens: 0.0,
+                harness: "Claude Code".into(),
+                account: "work".into(),
+                model: "claude-opus".into(),
+                context_pct: 10,
+                persistent: false,
+                accept_all: false,
+                restorable: false,
+                debug_dump: None,
+                run_dir: None,
+                config_dir: None,
+                thread: Vec::new(),
+            };
+            let agent_id = agent.id;
+            out.push(Message::ConversationStarted {
+                project_id,
+                agent: Box::new(agent),
+                session,
+                accepts_input: true,
+            });
+            let mut updates = vec![ConvUpdate::Started {
+                session_id: None,
+                model: None,
+                mode: None,
+                tools: Vec::new(),
+                agents: Vec::new(),
+                steers: false,
+            }];
+            updates.push(ConvUpdate::AgentChunk {
+                content: ConvContent::Text("I read the item.".into()),
+                message_id: Some("m1".into()),
+                subagent: None,
+                at: None,
+            });
+            if !works {
+                updates.push(ConvUpdate::TurnEnded {
+                    stop_reason: StopReason::EndTurn,
+                    error: None,
+                });
+            }
+            out.extend(updates.into_iter().zip(1..).map(|(update, seq)| {
+                Message::ConversationUpdate {
+                    agent_id,
+                    seq,
+                    update: Box::new(update),
+                    raw: None,
+                }
+            }));
+        }
+        out.insert(0, Message::ProjectChanged { project: snapshot });
+        out
     }
 
     /// The draft of the review of the pull request 95: two entries of an agent, and one that does

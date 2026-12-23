@@ -10,10 +10,10 @@ use kubiq_proto::ids::{ProjectId, TaskId, TaskSrcQueryId};
 use kubiq_proto::messages::Message;
 use kubiq_proto::mission::{InitialPlan, MissionSettings, MissionWorkspace, NewMission};
 use kubiq_proto::providers::{
-    Action, Activity, Evidence, FinishPlan, ItemRef, ItemWrite, NewPull, Note, PullRef, PullRow,
-    PullState, Refusal, Way, WorkPlan,
+    Action, Activity, Evidence, FinishPlan, ItemRef, ItemWrite, NewPull, Note, NotePart, Owners,
+    PullRef, PullRow, PullState, Refusal, Way, WorkPlan,
 };
-use kubiq_proto::tasksrc::RemoteItem;
+use kubiq_proto::tasksrc::{RemoteItem, Revision};
 use kubiq_proto::work::Status;
 use kubiq_proto::workspace::{
     BranchDelete, BranchSpec, NewWorkspace, WorkspaceBinding, WorkspaceRefusal,
@@ -67,45 +67,55 @@ impl Call {
         plan: WorkPlan,
     ) -> Result<(), Refusal> {
         let side = self.side_of(at.provider)?;
-        let (mut item, confirmed) = side.open_to_write(&at.item)?;
+        let mut item = side.open(&at.item)?;
         let mut notes = Vec::new();
         let (mut workspace, mut task) = (None, None);
         if plan.way == Way::Copy {
             let (copy, made) = self.copy_of(&side, &item)?;
             task = Some(copy);
-            notes.push(Note::ok(if made {
-                format!("Made a task from {}.", name(&item))
-            } else {
-                format!("{} has a task already.", name(&item))
-            }));
+            notes.push(
+                Note::ok(if made {
+                    format!("Made a task from {}.", name(&item))
+                } else {
+                    format!("{} has a task already.", name(&item))
+                })
+                .about(NotePart::Mission),
+            );
         } else {
             let local = self.local(&[at.provider]);
             let activity = local.activity(&side.binding, &item);
             match self.workspace_for(&side, &item, &local, &activity) {
                 Ok((id, note)) => {
                     workspace = Some(id);
-                    notes.push(Note::ok(note));
+                    notes.push(Note::ok(note).about(NotePart::Workspace));
                 }
-                Err(why) => notes.push(Note::failed(format!("No workspace was made: {why}"))),
+                Err(why) => notes.push(
+                    Note::failed(format!("No workspace was made: {why}"))
+                        .about(NotePart::Workspace),
+                ),
             }
             // A mission that is there stays, also when the item is worked on live now.
             let held = self.mission_of(&local, at);
             if let Some(mission) = held {
                 task = Some(mission);
                 self.bind(at, workspace, mission, &mut notes);
-                notes.push(Note::ok("The mission is there already."));
+                notes.push(Note::ok("The mission is there already.").about(NotePart::Mission));
             } else if plan.way == Way::LocalSteps && workspace.is_none() {
                 // Its agents would work in the main workspace, among the user's own changes.
-                notes.push(Note::failed(
-                    "No mission was made, because the item has no workspace.",
-                ));
+                notes.push(
+                    Note::failed("No mission was made, because the item has no workspace.")
+                        .about(NotePart::Mission),
+                );
             } else if plan.way == Way::LocalSteps {
                 match self.mission_for(&side, &item, workspace, plan.skip_plan) {
                     Ok(mission) => {
                         task = Some(mission);
-                        notes.push(Note::ok("Made a mission."));
+                        notes.push(Note::ok("Made a mission.").about(NotePart::Mission));
                     }
-                    Err(why) => notes.push(Note::failed(format!("No mission was made: {why}"))),
+                    Err(why) => notes.push(
+                        Note::failed(format!("No mission was made: {why}"))
+                            .about(NotePart::Mission),
+                    ),
                 }
             }
         }
@@ -116,7 +126,8 @@ impl Call {
         if let Some(state) = plan.state.filter(|state| *state != item.lane.as_str()) {
             writes.push((ItemWrite::State(state), "Changed the state.".to_string()));
         }
-        self.write_all(&side, &mut item, writes, confirmed, &mut notes);
+        let shown = (plan.owners.as_ref(), plan.revision.as_ref());
+        self.write_all(&side, &mut item, writes, shown, &mut notes);
         self.changed(ask, &side, &self.local(&[]), &item);
         self.done(ask, notes, workspace, task, None);
         Ok(())
@@ -134,35 +145,39 @@ impl Call {
         )
     }
 
-    /// Send each write. The user ticked them in a dialog that names them, so an action that asks
-    /// was answered there. `confirmed` is false when the item is no longer the one of that dialog.
+    /// Send each write. The user ticked them in a dialog that names them and the owners, so an
+    /// action that asks was answered there, as long as the owners in `shown` have the item. A write
+    /// replaces only a value of the revision in `shown`.
     fn write_all(
         &self,
         side: &Side,
         item: &mut RemoteItem,
         writes: Vec<(ItemWrite, String)>,
-        confirmed: bool,
+        shown: (Option<&Owners>, Option<&Revision>),
         notes: &mut Vec<Note>,
     ) {
         if writes.is_empty() {
             return;
         }
         let local = self.local(&[]);
+        let (owners, revision) = shown;
+        // The writes here change the item, and those changes are not a surprise.
+        let before = item.clone();
         for (write, done) in writes {
-            match side.write(&local, item, &write, confirmed) {
+            let (part, what) = match write.action() {
+                Action::Assign => (NotePart::Assignee, "It was not assigned to you"),
+                Action::State => (NotePart::State, "The state did not change"),
+                _ => (NotePart::Comment, "The comment was not posted"),
+            };
+            let answer = side
+                .same(&write, revision, &before)
+                .and_then(|()| side.write(&local, item, &write, owners));
+            match answer {
                 Ok(after) => {
                     *item = after;
-                    notes.push(Note::ok(done));
+                    notes.push(Note::ok(done).about(part));
                 }
-                Err(why) => {
-                    let what = match write.action() {
-                        Action::Assign => "It was not assigned to you",
-                        Action::State => "The state did not change",
-                        Action::Comment => "The comment was not posted",
-                        _ => "The change was not made",
-                    };
-                    notes.push(Note::failed(format!("{what}: {why}")));
-                }
+                Err(why) => notes.push(Note::failed(format!("{what}: {why}")).about(part)),
             }
         }
     }
@@ -289,9 +304,10 @@ impl Call {
         };
         let binding = Some(WorkspaceBinding::Mission(mission));
         if let Err(why) = self.bind_item(at, workspace, binding) {
-            notes.push(Note::failed(format!(
-                "The mission did not get the workspace: {why}"
-            )));
+            notes.push(
+                Note::failed(format!("The mission did not get the workspace: {why}"))
+                    .about(NotePart::Mission),
+            );
         }
     }
 
@@ -430,10 +446,13 @@ impl Call {
         plan: FinishPlan,
     ) -> Result<(), Refusal> {
         let side = self.side_of(at.provider)?;
-        let (mut item, confirmed) = side.open_to_write(&at.item)?;
+        let mut item = side.open(&at.item)?;
         let local = self.local(&[at.provider]);
         let activity = local.activity(&side.binding, &item);
         let mut notes = Vec::new();
+        if plan.archive && activity.task.is_none() {
+            notes.push(Note::ok("There is no mission.").about(NotePart::Mission));
+        }
         if plan.archive
             && let Some(task) = activity.task
         {
@@ -448,10 +467,10 @@ impl Call {
                 // The archive takes the links away, and with them who the children are.
                 let open = self.open_children(task, &item);
                 if !open.is_empty() {
-                    notes.push(Note::failed(format!(
-                        "These child items stay open: {}.",
-                        open.join(", ")
-                    )));
+                    notes.push(
+                        Note::failed(format!("These child items stay open: {}.", open.join(", ")))
+                            .about(NotePart::Steps),
+                    );
                 }
                 self.archive_steps(task, &mut notes);
             }
@@ -459,19 +478,24 @@ impl Call {
         if plan.remove_workspace {
             self.remove_workspace(&local, &activity, &mut notes);
         }
-        if plan.delete_branch
-            && let Some(branch) = &activity.branch
-        {
-            self.remove_branch(&local, branch, &mut notes);
+        if plan.delete_branch {
+            self.remove_branch(&local, activity.branch.as_deref(), &mut notes);
         }
         let mut writes = Vec::new();
         if let Some(text) = plan.comment.filter(|text| !text.trim().is_empty()) {
             writes.push((ItemWrite::Comment(text), "Posted the comment.".to_string()));
         }
-        if let Some(state) = plan.state.filter(|state| *state != item.lane.as_str()) {
-            writes.push((ItemWrite::State(state), "Changed the state.".to_string()));
+        match plan.state {
+            Some(state) if state == item.lane.as_str() => {
+                notes.push(Note::ok("The state is set already.").about(NotePart::State));
+            }
+            Some(state) => {
+                writes.push((ItemWrite::State(state), "Changed the state.".to_string()));
+            }
+            None => {}
         }
-        self.write_all(&side, &mut item, writes, confirmed, &mut notes);
+        let shown = (plan.owners.as_ref(), plan.revision.as_ref());
+        self.write_all(&side, &mut item, writes, shown, &mut notes);
         self.changed(ask, &side, &self.local(&[]), &item);
         self.done(ask, notes, None, activity.task, None);
         Ok(())
@@ -507,7 +531,7 @@ impl Call {
                 file.links.retain(|row| !gone.contains(&row.task));
                 file.tried.retain(|held| !gone.contains(&held.task));
             });
-            notes.push(Note::ok(format!("Archived {} steps.", gone.len())));
+            notes.push(Note::ok(format!("Archived {} steps.", gone.len())).about(NotePart::Steps));
         }
     }
 
@@ -535,12 +559,12 @@ impl Call {
             .task(task)
             .is_none_or(|held| matches!(held.status, Status::Done | Status::Abandoned));
         if closed {
-            notes.push(Note::ok("The task is done already."));
+            notes.push(Note::ok("The task is done already.").about(NotePart::Mission));
             return;
         }
         if way != Some(Way::LocalSteps) {
             self.work(|work| work.move_task(self.project, task, Status::Done, None));
-            notes.push(Note::ok("Marked the task done."));
+            notes.push(Note::ok("Marked the task done.").about(NotePart::Mission));
             return;
         }
         let answer = self
@@ -551,15 +575,19 @@ impl Call {
                 answer,
             })
             .and_then(|answer| answer);
-        notes.push(match answer {
-            Ok(()) => Note::ok("Marked the mission done."),
-            Err(why) => Note::failed(format!("The mission is not done: {why}")),
-        });
+        notes.push(
+            match answer {
+                Ok(()) => Note::ok("Marked the mission done."),
+                Err(why) => Note::failed(format!("The mission is not done: {why}")),
+            }
+            .about(NotePart::Mission),
+        );
     }
 
     /// Remove the workspace. Changes that nobody committed are never thrown away.
     fn remove_workspace(&self, local: &Local, activity: &Activity, notes: &mut Vec<Note>) {
         let Some(record) = activity.workspace.and_then(|id| local.workspace(id)) else {
+            notes.push(Note::ok("There is no workspace.").about(NotePart::Workspace));
             return;
         };
         let until = Instant::now() + STOPPING;
@@ -572,7 +600,7 @@ impl Call {
             });
             match answer {
                 Ok(Ok(())) => {
-                    notes.push(Note::ok("Removed the workspace."));
+                    notes.push(Note::ok("Removed the workspace.").about(NotePart::Workspace));
                     return;
                 }
                 // The agents of the mission were told to stop a moment ago.
@@ -580,26 +608,37 @@ impl Call {
                     std::thread::sleep(Duration::from_millis(250));
                 }
                 Ok(Err(why)) => {
-                    notes.push(Note::failed(format!("The workspace stays: {why}")));
+                    notes.push(
+                        Note::failed(format!("The workspace stays: {why}"))
+                            .about(NotePart::Workspace),
+                    );
                     return;
                 }
                 Err(why) => {
-                    notes.push(Note::failed(format!("The workspace stays: {why}")));
+                    notes.push(
+                        Note::failed(format!("The workspace stays: {why}"))
+                            .about(NotePart::Workspace),
+                    );
                     return;
                 }
             }
         }
     }
 
-    fn remove_branch(&self, local: &Local, branch: &str, notes: &mut Vec<Note>) {
-        if !local.branches.iter().any(|name| name == branch) {
+    fn remove_branch(&self, local: &Local, branch: Option<&str>, notes: &mut Vec<Note>) {
+        let held = branch.filter(|name| local.branches.iter().any(|one| one == name));
+        let Some(branch) = held else {
+            notes.push(Note::ok("There is no branch.").about(NotePart::Branch));
             return;
-        }
+        };
         let merged = self.merged(local, branch);
-        notes.push(match local::delete_branch(&local.main, branch, merged) {
-            Ok(()) => Note::ok(format!("Deleted the branch {branch}.")),
-            Err(why) => Note::failed(format!("The branch {branch} stays: {why}")),
-        });
+        notes.push(
+            match local::delete_branch(&local.main, branch, merged) {
+                Ok(()) => Note::ok(format!("Deleted the branch {branch}.")),
+                Err(why) => Note::failed(format!("The branch {branch} stays: {why}")),
+            }
+            .about(NotePart::Branch),
+        );
     }
 
     /// Whether a provider merged exactly the commits that the local branch has. A squash leaves no
@@ -679,6 +718,34 @@ impl Call {
         }))
     }
 
+    /// Refuse a target that the remote does not have. A refusal after the push is too late.
+    fn at_remote(
+        &self,
+        local: &Local,
+        forge: &Side,
+        remote: &Remote,
+        target: &str,
+    ) -> Result<(), Refusal> {
+        let name = &remote.name;
+        let full = format!("refs/remotes/{name}/{target}");
+        if local::tip(&local.main, &full).is_some() {
+            return Ok(());
+        }
+        let lent = self.lend(forge, &remote.url);
+        let from = format!("refs/heads/{target}");
+        let fetched = local::fetch(&local.main, name, &from, &full, &lent);
+        if fetched.is_ok() && local::tip(&local.main, &full).is_some() {
+            return Ok(());
+        }
+        let why = fetched
+            .err()
+            .map(|why| format!(" {why}"))
+            .unwrap_or_default();
+        Err(Refusal::Missing(format!(
+            "There is no target branch {target} at {name}.{why}"
+        )))
+    }
+
     /// Push the branch of an item and open its pull request. An open one is used again. The answer
     /// is its row.
     pub fn open_pull(
@@ -687,9 +754,10 @@ impl Call {
         at: &ItemRef,
         mut new: NewPull,
         state: Option<String>,
+        shown: (Option<Owners>, Option<Revision>),
     ) -> Result<PullRow, Refusal> {
         let side = self.side_of(at.provider)?;
-        let (mut item, confirmed) = side.open_to_write(&at.item)?;
+        let mut item = side.open(&at.item)?;
         let local = self.local(&[at.provider]);
         rights::enforce(&local.open_pull, true)?;
         let activity = local.activity(&side.binding, &item);
@@ -699,17 +767,21 @@ impl Call {
         }
         .ok_or_else(|| Refusal::Missing("The item has no branch.".into()))?;
         let (forge, remote) = self.forge_here(new.repo.trim())?;
-        if branch == plain(&new.target) {
+        new.target = local::without_remote(&local.main, new.target.trim());
+        if branch == new.target {
             return Err(Refusal::Other(format!(
                 "{branch} is the target branch. Make a branch for the work first."
             )));
+        }
+        if !new.target.is_empty() {
+            self.at_remote(&local, &forge, &remote, &new.target)?;
         }
         let mut notes = Vec::new();
         if local.branches.contains(&branch) {
             let lent = self.lend(&forge, &remote.url);
             local::push(&local.main, &remote.name, &branch, &lent)
                 .map_err(|why| Refusal::Other(format!("{branch} was not pushed: {why}")))?;
-            notes.push(Note::ok(format!("Pushed {branch}.")));
+            notes.push(Note::ok(format!("Pushed {branch}.")).about(NotePart::Branch));
         } else if !local.remote_branches.contains(&branch) {
             return Err(Refusal::Missing(format!("There is no branch {branch}.")));
         }
@@ -719,7 +791,9 @@ impl Call {
             .find(|row| row.state == PullState::Open);
         let row = match open {
             Some(row) => {
-                notes.push(Note::ok(format!("{} is open already.", row.key)));
+                notes.push(
+                    Note::ok(format!("{} is open already.", row.key)).about(NotePart::PullRequest),
+                );
                 row
             }
             None => {
@@ -738,7 +812,7 @@ impl Call {
                 let row = forge.forge(Some(Action::OpenPull), |held, api| {
                     api.open(&held.who, &held.binding, &new)
                 })?;
-                notes.push(Note::ok(format!("Opened {}.", row.key)));
+                notes.push(Note::ok(format!("Opened {}.", row.key)).about(NotePart::PullRequest));
                 row
             }
         };
@@ -754,7 +828,8 @@ impl Call {
             .map(|state| (ItemWrite::State(state), "Changed the state.".to_string()))
             .into_iter()
             .collect();
-        self.write_all(&side, &mut item, writes, confirmed, &mut notes);
+        let shown = (shown.0.as_ref(), shown.1.as_ref());
+        self.write_all(&side, &mut item, writes, shown, &mut notes);
         self.changed(ask, &side, &self.local(&[forge.binding.id]), &item);
         self.done(ask, notes, activity.workspace, activity.task, Some(pull));
         Ok(row)

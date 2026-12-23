@@ -10,14 +10,15 @@ use super::*;
 
 use kubiq_proto::ids::{BindingId, TaskSrcQueryId};
 use kubiq_proto::providers::{
-    Action, Category, CycleFilter, Description, ItemQuery, ItemRef, ItemView, ItemWrite, Person,
-    ProvidersEvent, ProvidersRequest, Right, Whose,
+    Action, Category, CycleFilter, Description, ItemQuery, ItemRef, ItemView, ItemWrite, Owners,
+    Person, ProvidersEvent, ProvidersRequest, Refusal, Right, Whose,
 };
-use kubiq_proto::tasksrc::Binding;
+use kubiq_proto::tasksrc::{Binding, Revision};
 
 use crate::state::items::{
     Carry, ItemInputs, ItemsAsk, ItemsChoice, ItemsLayout, ItemsState, Listing, Move, Part,
-    Question, Refused, Target, WorkMenu, WorkTab, key_of, offered, plan_move, toggle_provider, web,
+    Question, Refused, Target, WorkMenu, WorkTab, key_of, offered, plan_move, revision,
+    toggle_provider, web,
 };
 use crate::state::items_dialogs::{Browse, BrowseFor, ItemsDialog, Jump, names_item};
 use crate::state::providers::Ask;
@@ -172,8 +173,6 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let offered = self.trackers();
-        // The fields belong to one provider.
-        self.items.fields.clear();
         self.change_items(
             browse,
             |choice, _| {
@@ -188,6 +187,11 @@ impl AppState {
 
     pub fn toggle_items_whose(&mut self, browse: bool, whose: Whose, cx: &mut Context<Self>) {
         self.change_items(browse, |choice, one| choice.toggle_whose(one, whose), cx);
+    }
+
+    /// Back to the user's own items and the free ones.
+    pub fn reset_items_whose(&mut self, browse: bool, cx: &mut Context<Self>) {
+        self.change_items(browse, |choice, _| choice.whose = Some(Whose::start()), cx);
     }
 
     pub fn set_items_cycle(&mut self, browse: bool, cycle: CycleFilter, cx: &mut Context<Self>) {
@@ -227,11 +231,31 @@ impl AppState {
 
     // ── asking ──────────────────────────────────────────────────────
 
+    /// The project leaves the screen: what is typed is kept, and an entry of a draft goes to its
+    /// draft while the messages still go to that project.
+    pub(super) fn leave_work(&mut self, cx: &mut Context<Self>) {
+        self.keep_entry(cx);
+        self.keep_typed(cx);
+    }
+
     /// Everything here follows the project on screen. The tab stays: the dock says which one it is.
+    /// The typed texts stay too, because each one is under an item of its own project.
     pub(super) fn reset_work(&mut self) {
+        // The answers are not heard any more. A comment or a step can be there twice if it goes
+        // again.
+        let mut unsure = std::mem::take(&mut self.items.unsure);
+        unsure.extend(
+            std::mem::take(&mut self.items.sent)
+                .into_iter()
+                .filter(|((_, action), _)| matches!(action, Action::Comment | Action::CreateStep)),
+        );
         self.items = ItemsState {
+            unsure,
             tab: std::mem::take(&mut self.items.tab),
             inputs: self.items.inputs.take(),
+            typed: std::mem::take(&mut self.items.typed),
+            refill: true,
+            clear_search: true,
             ..ItemsState::default()
         };
         self.pulls = Default::default();
@@ -244,6 +268,45 @@ impl AppState {
         self.items.described.clear();
         self.items.minute = None;
         self.pulls.asked = None;
+        // A provider that is gone has no rows and no count.
+        let forges = self.forges();
+        self.pulls.rows.retain(|id, _| forges.contains(id));
+        self.pulls.trouble.retain(|id, _| forges.contains(id));
+        if let Some(ItemsDialog::Browse(held)) = &mut self.items.dialog {
+            held.list = Listing::default();
+        }
+    }
+
+    /// These providers have another connection, provider or container now, so their numbers name
+    /// other items and pull requests.
+    pub(super) fn forget_moved(&mut self, moved: &[BindingId], cx: &mut Context<Self>) {
+        self.keep_entry(cx);
+        self.keep_typed(cx);
+        for id in moved {
+            self.providers.asking.retain(|_, ask| match ask {
+                Ask::Items(ask) => ask.provider() != Some(*id),
+                Ask::Pulls(ask) => ask.provider() != Some(*id),
+                Ask::Settings(_) => true,
+            });
+            self.pulls.forget(*id);
+            if self.items.forget(*id) {
+                let text = format!(
+                    "{} has another place now. The text that you typed for its work items is gone.",
+                    self.provider_label(*id)
+                );
+                self.toast(Tone::Warning, &text, cx);
+            }
+        }
+    }
+
+    /// The custom fields filter one provider. With another one on screen, or several, they go.
+    fn settle_fields(&mut self, cx: &App) {
+        let one = self.only(&self.items_choice(cx)).map(|held| held.id);
+        if self.items.fields_of != one {
+            self.items.fields_of = one;
+            self.items.fields.clear();
+            self.items.filtering = None;
+        }
     }
 
     fn items_question(&self, cx: &App) -> Option<Question> {
@@ -338,6 +401,7 @@ impl AppState {
         } else {
             ItemsAsk::More
         };
+        let asked = after.keys().copied().collect();
         let id = self.ask_providers(Ask::Items(ask), |ask| ProvidersRequest::Items {
             ask,
             providers: after.keys().copied().collect(),
@@ -346,14 +410,21 @@ impl AppState {
         });
         if let Some(list) = self.listing(browse) {
             list.more = Some(id);
+            list.more_waiting = asked;
         }
         cx.notify();
+    }
+
+    /// The user reads what is on screen again, and can try again what was refused.
+    pub fn refresh_work_now(&mut self, cx: &mut Context<Self>) {
+        self.items.refused.clear();
+        self.refresh_work(cx);
     }
 
     /// Read what is on screen again.
     pub fn refresh_work(&mut self, cx: &mut Context<Self>) {
         match self.work_tab(cx) {
-            WorkTab::Tasks => self.items.cards.clear(),
+            WorkTab::Tasks => self.items.card_turn += 1,
             WorkTab::Items => {
                 if let Some(question) = self.items_question(cx) {
                     self.ask_items(question, false);
@@ -380,6 +451,7 @@ impl AppState {
         }
         self.ensure_item_inputs(window, cx);
         self.settle_agent_start(window, cx);
+        self.settle_fields(cx);
         self.settle_browse();
         let on = self.workbench.rail_mode == RailMode::TASKS;
         let trackers = self.trackers();
@@ -466,22 +538,28 @@ impl AppState {
         });
     }
 
-    /// The items behind the missions and the copies that are on the board, once each.
+    /// The items behind the missions and the copies that are on the board. A refresh starts another
+    /// turn. The ones that waited longest are first, so with many cards each one gets its turn.
     fn settle_cards(&mut self, cx: &mut Context<Self>) {
         let Some(open) = self.open_project(cx) else {
             return;
         };
-        let wanted: Vec<ItemRef> = open
+        let turn = self.items.card_turn;
+        let asked = self.items.cards.values().filter(|one| **one == turn);
+        let left = CARDS_MAX.saturating_sub(asked.count());
+        let mut wanted: Vec<ItemRef> = open
             .work
             .tasks
             .iter()
             .filter(|task| !matches!(task.status, Status::Done | Status::Abandoned))
             .filter_map(|task| self.item_of_task(task.id))
-            .filter(|at| !self.items.cards.contains(at) && !self.items.known.contains_key(at))
-            .take(CARDS_MAX.saturating_sub(self.items.cards.len()))
+            .filter(|at| self.items.cards.get(at) != Some(&turn))
             .collect();
-        for at in wanted {
-            self.items.cards.insert(at.clone());
+        wanted.sort_by_key(|at| (self.items.cards.get(at).copied(), at.clone()));
+        // Two tasks can be about one item.
+        wanted.dedup();
+        for at in wanted.into_iter().take(left) {
+            self.items.cards.insert(at.clone(), turn);
             self.ask_providers(Ask::Items(ItemsAsk::Card(at.clone())), |ask| {
                 ProvidersRequest::Item { ask, item: at }
             });
@@ -550,20 +628,18 @@ impl AppState {
                 self.toast(Tone::Ok, &format!("{key} saved in {label}"), cx);
             }
             (ItemsAsk::Write(at, action), ProvidersEvent::Refused { why, .. }) => {
-                let key = self
-                    .items
-                    .known
-                    .get(&at)
-                    .map_or_else(|| at.item.to_string(), |view| self.item_key(view));
-                let why = why.to_string();
-                self.toast(Tone::Error, &format!("{key} was refused: {why}"), cx);
-                self.items.refused.insert(at, Refused { action, why });
+                self.item_refused(at, action, &why, cx)
+            }
+            (ItemsAsk::CreateStep(at), ProvidersEvent::Refused { why, .. }) => {
+                self.item_refused(at, Action::CreateStep, &why, cx)
+            }
+            (ItemsAsk::CreateStep(at), ProvidersEvent::Item { item, .. }) => {
+                self.providers.asking.insert(id, Ask::Items(ItemsAsk::Made));
+                self.step_created(at, *item, cx);
             }
             (ItemsAsk::Card(_), ProvidersEvent::Item { item, .. }) => self.items.learn(*item),
             (ItemsAsk::Card(_), _) => {}
-            (ask, ProvidersEvent::Item { item, .. })
-                if matches!(ask, ItemsAsk::Verb(_) | ItemsAsk::Copy(_)) =>
-            {
+            (ItemsAsk::Verb(_) | ItemsAsk::Copy(_), ProvidersEvent::Item { item, .. }) => {
                 self.items.learn(*item)
             }
             (ItemsAsk::Create(_), ProvidersEvent::Item { item, .. }) => {
@@ -571,7 +647,7 @@ impl AppState {
                 self.providers.asking.insert(id, Ask::Items(ItemsAsk::Made));
                 self.created(*item, cx);
             }
-            (ask, event) => self.apply_verb(ask, event, cx),
+            (ask, event) => self.apply_verb(id, ask, event, cx),
         }
     }
 
@@ -585,6 +661,7 @@ impl AppState {
             self.drop_ask(Some(id));
             return;
         }
+        let mut done = false;
         match event {
             ProvidersEvent::Items {
                 provider,
@@ -610,7 +687,7 @@ impl AppState {
                 if let Some(list) = self.listing(browse) {
                     if more {
                         list.answer_more(provider, part);
-                        list.more = None;
+                        done = list.more_answered(Some(provider));
                     } else {
                         list.answer(provider, part, &known);
                     }
@@ -621,11 +698,14 @@ impl AppState {
                 if let Some(list) = self.listing(browse) {
                     list.refuse(provider, why);
                     if more {
-                        list.more = None;
+                        done = list.more_answered(provider);
                     }
                 }
             }
             _ => {}
+        }
+        if done {
+            self.drop_ask(Some(id));
         }
     }
 
@@ -636,7 +716,17 @@ impl AppState {
         self.items.trouble = None;
         // What is typed is about the item it was typed under, so it does not follow to another.
         if self.items.picked.as_ref() != Some(&at) {
-            self.items.clear_comment = true;
+            self.keep_typed(cx);
+            if matches!(self.workbench.open_menu, Some(MenuId::Work(_))) {
+                self.close_menu(cx);
+            }
+            self.items.field = None;
+            self.items.editing = self
+                .items
+                .typed
+                .get(&at)
+                .and_then(|typed| typed.edit.clone());
+            self.items.refill = true;
         }
         self.items.picked = Some(at.clone());
         self.ask_item(at);
@@ -655,48 +745,113 @@ impl AppState {
     /// Write one thing at an item. The rights of the item decide: a write to an item of somebody
     /// else asks the user first, and the host refuses it without the answer.
     pub fn write_item(&mut self, at: ItemRef, write: ItemWrite, cx: &mut Context<Self>) {
+        if self.item_busy(&at, cx) {
+            return;
+        }
         let Some(view) = self.items.known.get(&at) else {
             return;
         };
+        // An edit is a change of the text that was shown under it.
+        let editing = self.items.editing.as_ref();
+        let from = editing
+            .filter(|edit| edit.sends(&at, write.action()))
+            .map_or(&view.item.revision, |edit| &edit.revision)
+            .clone();
         match view.rights.of(write.action()).clone() {
             Right::Absent => {}
             Right::Denied(why) => self.toast(Tone::Warning, &why, cx),
             Right::Ask(who) => {
-                self.items.dialog = Some(ItemsDialog::Confirm {
+                let question = ItemsDialog::Confirm {
+                    owners: Owners::of(&view.item),
                     item: at,
                     write,
                     who,
-                });
-                cx.notify();
+                    from,
+                };
+                self.ask_in_dialog(question, cx);
             }
-            Right::Allowed => self.send_item_write(at, write, false, cx),
+            Right::Allowed => self.send_item_write(at, write, None, from, cx),
         }
     }
 
+    /// Ask about an item. The answer that leads here can be late, and must not replace the dialog
+    /// that the user is in.
+    fn ask_in_dialog(&mut self, question: ItemsDialog, cx: &mut Context<Self>) {
+        if self.items.dialog.is_some() {
+            self.toast(
+                Tone::Warning,
+                "The item did not move, because a dialog is open. Move it again.",
+                cx,
+            );
+        } else {
+            // The editor of a field stays open under the question.
+            self.items.dialog = Some(question);
+            cx.notify();
+        }
+    }
+
+    /// `confirmed` is who the user was asked about, and said yes. `from` is the item that the user
+    /// changed.
     pub(super) fn send_item_write(
         &mut self,
         at: ItemRef,
         write: ItemWrite,
-        confirmed: bool,
+        confirmed: Option<Owners>,
+        from: Revision,
         cx: &mut Context<Self>,
     ) {
+        if self.item_busy(&at, cx) {
+            return;
+        }
         self.items.refused.remove(&at);
+        self.note_sent(&at, &write, cx);
+        if let ItemWrite::CreateStep { title } = &write
+            && self.steps_are_items(at.provider)
+        {
+            self.create_step(at, title.clone(), confirmed);
+            cx.notify();
+            return;
+        }
         let ask = Ask::Items(ItemsAsk::Write(at.clone(), write.action()));
         self.ask_providers(ask, |ask| ProvidersRequest::Write {
             ask,
             item: at,
             write,
-            confirmed,
+            confirmed: confirmed.is_some(),
+            owners: confirmed,
+            revision: Some(from),
         });
         cx.notify();
     }
 
-    /// A write arrived. The comment field is emptied only now, so a refusal keeps the text.
-    fn wrote(&mut self, at: &ItemRef, action: Action, cx: &mut Context<Self>) {
-        if action == Action::Comment && self.items.picked.as_ref() == Some(at) {
-            self.items.clear_comment = true;
-            cx.notify();
+    fn item_refused(&mut self, at: ItemRef, action: Action, why: &Refusal, cx: &mut Context<Self>) {
+        let key = self
+            .items
+            .known
+            .get(&at)
+            .map_or_else(|| at.item.to_string(), |view| self.item_key(view));
+        self.items.sent.remove(&(at.clone(), action));
+        // The user needs the new value to decide again.
+        if matches!(why, Refusal::Conflict(_)) {
+            self.ask_item(at.clone());
         }
+        let why = why.to_string();
+        self.toast(Tone::Error, &format!("{key} was refused: {why}"), cx);
+        self.items.refused.insert(at, Refused { action, why });
+    }
+
+    /// A second write is made from what the item had before the first one, so it would undo it.
+    /// It waits for the user until the first one is answered.
+    pub(super) fn item_busy(&mut self, at: &ItemRef, cx: &mut Context<Self>) -> bool {
+        let busy = self.item_saving(at);
+        if busy {
+            self.toast(
+                Tone::Warning,
+                "The last change of this item is on its way",
+                cx,
+            );
+        }
+        busy
     }
 
     pub fn comment_item(&mut self, at: ItemRef, cx: &mut Context<Self>) {
@@ -781,12 +936,13 @@ impl AppState {
             Move::Nothing => {}
             Move::To(option) => self.write_item(at, ItemWrite::State(option.id), cx),
             Move::Pick(options) => {
-                self.items.dialog = Some(ItemsDialog::PickState {
+                let question = ItemsDialog::PickState {
                     item: at,
                     category: options[0].category,
                     options,
                     picked: 0,
-                });
+                };
+                self.ask_in_dialog(question, cx);
             }
             Move::No(why) => self.toast(Tone::Warning, &why, cx),
         }
@@ -884,7 +1040,7 @@ impl AppState {
         match event {
             ProvidersEvent::Item { item, .. } => {
                 let at = item.re();
-                held.jump = Jump::Found(at.clone());
+                held.jump = Jump::Found(at.clone(), revision());
                 held.at = Some(at);
                 self.items.learn(*item);
             }
@@ -955,12 +1111,7 @@ impl AppState {
     }
 
     fn ensure_item_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.items.clear_comment)
-            && let Some(inputs) = &self.items.inputs
-        {
-            let field = inputs.comment.clone();
-            field.update(cx, |state, cx| state.set_value("", window, cx));
-        }
+        self.refill_typed(window, cx);
         if self.items.inputs.is_some() {
             return;
         }
@@ -970,7 +1121,7 @@ impl AppState {
         let area = |hint: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| {
                 TextareaState::new(window, cx)
-                    .auto_grow(3, 10)
+                    .auto_grow(3, 16)
                     .placeholder(hint)
             })
         };
@@ -979,6 +1130,9 @@ impl AppState {
             person: line("Find a person\u{2026}", window, cx),
             value: line("Value\u{2026}", window, cx),
             comment: area("Write a comment\u{2026}", window, cx),
+            edit_title: line("Title", window, cx),
+            edit_body: area("Description", window, cx),
+            step: line("Add a step\u{2026}", window, cx),
             browse: line("Search title or #id, or paste a URL\u{2026}", window, cx),
             title: line("What needs doing?", window, cx),
             text: area("More, if it helps", window, cx),
@@ -1021,8 +1175,22 @@ impl AppState {
         .detach();
         cx.subscribe(&inputs.tool, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
-        cx.subscribe(&inputs.title, |_, _, _: &InputEvent, cx| cx.notify())
+        // The count of *Publish* follows the entry that is typed.
+        cx.subscribe(&inputs.entry, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
+        for field in [&inputs.title, &inputs.edit_title] {
+            cx.subscribe(field, |_, _, _: &InputEvent, cx| cx.notify())
+                .detach();
+        }
+        cx.subscribe(&inputs.step, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. })
+                && let Some(at) = this.items.picked.clone()
+            {
+                this.add_step(at, cx);
+            }
+            cx.notify();
+        })
+        .detach();
         self.items.inputs = Some(inputs);
     }
 }

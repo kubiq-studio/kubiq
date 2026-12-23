@@ -40,7 +40,7 @@ use kubiq_proto::tasksrc::{
 use serde_json::Value;
 
 use super::wire::{Call, Net, USER_AGENT, Wire, encode};
-use super::{Binding, Identity, ItemPage, TaskProvider, category_of_name, matches, unread};
+use super::{Binding, Identity, ItemPage, TaskProvider, category_of_name, matches, unread, unsent};
 
 /// The provider's stable key, which is what a binding names.
 pub const ID: &str = "trello";
@@ -1177,7 +1177,7 @@ impl TaskProvider for Trello {
         if new.parent.is_some() {
             return Err(Refusal::Absent.into());
         }
-        let lists = self.lanes(who, binding)?;
+        let lists = self.lanes(who, binding).map_err(unsent)?;
         let list = first_open(&lists, &binding.setup)
             .ok_or_else(|| Refusal::Other("The board has no list for a new card.".into()))?;
         let name = lists
@@ -1191,7 +1191,7 @@ impl TaskProvider for Trello {
             ("desc", new.body.clone()),
         ];
         if new.assign_me {
-            fields.push(("idMembers", self.whoami(who)?.id));
+            fields.push(("idMembers", self.whoami(who).map_err(unsent)?.id));
         }
         let fields: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let made = self.request(who, "POST", "/1/cards", &fields)?;

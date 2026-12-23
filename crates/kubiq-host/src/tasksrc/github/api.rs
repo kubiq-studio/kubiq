@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::super::Identity;
 use super::super::wire::{Answer, Call, USER_AGENT, Wire};
+use crate::connectors::http::REDIRECTED;
 use crate::connectors::providers;
 
 /// The most pages that one list reads. A list that is longer says so.
@@ -80,12 +81,43 @@ impl<'a> Api<'a> {
     }
 
     pub fn get(&self, path: &str) -> Result<Value, Refusal> {
-        self.answer(path)?.json()
+        self.read(path, &self.answer(path)?)
+    }
+
+    fn read(&self, path: &str, answer: &Answer) -> Result<Value, Refusal> {
+        if answer.redirects() {
+            return Err(self.moved(path));
+        }
+        answer.json()
+    }
+
+    /// Why GitHub has the thing at `path` at another address now: its repository has a new name, or
+    /// the issue is in another repository.
+    pub fn moved(&self, path: &str) -> Refusal {
+        let rest = path.strip_prefix("/repos/").unwrap_or_default();
+        let mut parts = rest.split(['/', '?']);
+        let (Some(owner), Some(name)) = (parts.next(), parts.next()) else {
+            return Refusal::Other(REDIRECTED.into());
+        };
+        let answer = match self.answer(&format!("/repos/{owner}/{name}")) {
+            Ok(answer) if answer.redirects() => return renamed(),
+            Ok(answer) => answer.json(),
+            Err(why) => return why,
+        };
+        let repo = match answer {
+            Ok(repo) => repo,
+            Err(why) => return why,
+        };
+        let now = repo.get("full_name").and_then(Value::as_str);
+        if now.is_some_and(|now| !now.eq_ignore_ascii_case(&format!("{owner}/{name}"))) {
+            return renamed();
+        }
+        Refusal::Missing("This issue moved to another repository on GitHub.".into())
     }
 
     pub fn send(&self, method: &'static str, path: &str, body: &Value) -> Result<Value, Refusal> {
-        self.call(method, format!("{}{path}", self.rest), Some(body))?
-            .json()
+        let answer = self.call(method, format!("{}{path}", self.rest), Some(body))?;
+        self.read(path, &answer)
     }
 
     /// Every row of a list, and whether there are more than were read. `key` is where the rows are
@@ -96,7 +128,7 @@ impl<'a> Api<'a> {
         let mut rows = Vec::new();
         for _ in 0..PAGES {
             let answer = self.call("GET", url, None)?;
-            let body = answer.json()?;
+            let body = self.read(path, &answer)?;
             let page = body.get(key).unwrap_or(&body);
             rows.extend(page.as_array().cloned().unwrap_or_default());
             match answer.headers.get("link").and_then(|link| next(link)) {
@@ -156,10 +188,18 @@ fn next(link: &str) -> Option<&str> {
         .map(|(url, _)| url)
 }
 
-/// A part that this token cannot read, as `None`. A failure of the connection itself stays one.
+/// The old name can be of another repository later, so nothing follows it by itself. It is not
+/// [`Refusal::Missing`]: the items are still there.
+fn renamed() -> Refusal {
+    Refusal::Other("The repository has a new name. Choose it again in the settings.".into())
+}
+
+/// A part that this token cannot read, as `None`. A failure of the connection itself stays one, and
+/// so does a repository with a new name.
 pub fn soft<T>(result: Result<T, Refusal>) -> Result<Option<T>, Refusal> {
     match result {
         Ok(value) => Ok(Some(value)),
+        Err(refused) if refused == renamed() => Err(refused),
         Err(
             Refusal::Denied(_) | Refusal::Missing(_) | Refusal::Conflict(_) | Refusal::Other(_),
         ) => Ok(None),

@@ -9,74 +9,107 @@ use gpui_component::IconName;
 use kubiq_proto::providers::ItemView;
 
 use super::parts::{self, click, faint, item_id, muted};
-use super::scroll;
 use crate::app::AppState;
 use crate::state::items::my_work;
+use crate::state::items_rows::{ItemsRow, my_rows};
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{elided, ghost_button_if, section_label};
 
-pub fn my(app: &AppState, rows: &[&ItemView], cx: &mut Context<AppState>) -> AnyElement {
-    let groups = my_work(rows);
-    let view = cx.entity();
-    let group = |title: &str, none: &'static str, rows: &[&ItemView], cx: &App| {
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .pt_3()
-                    .pb_1()
-                    .child(section_label(title))
-                    .child(div().flex_1())
-                    .child(faint(rows.len().to_string())),
-            )
-            .children(rows.is_empty().then(|| muted(none).px_3().py_3()))
-            .children(rows.iter().map(|one| row(app, one, &view, cx)))
-    };
-    scroll("items-my")
-        .child(group(
-            "Active and mine",
-            "Nothing active is yours.",
-            &groups.active,
-            cx,
-        ))
-        .child(group(
-            "With a workspace on this machine",
-            "No other item has a workspace here.",
-            &groups.here,
-            cx,
-        ))
-        .child(group(
-            "Next",
-            "Nothing proposed is yours or unassigned.",
-            &groups.next,
-            cx,
-        ))
-        .child(more(app, false, &view))
+/// A list that draws only the rows on screen. `make` gives the rows when `key` is a new one.
+pub fn rows(
+    app: &AppState,
+    name: &'static str,
+    key: (u64, u64),
+    make: impl FnOnce() -> Vec<ItemsRow>,
+    draw: impl Fn(&AppState, &ItemsRow, &Entity<AppState>, &App) -> AnyElement + 'static,
+    view: &Entity<AppState>,
+) -> AnyElement {
+    let (rows, state) = app.items.scrolls.borrow_mut().follow(name, key, make);
+    let view = view.clone();
+    div()
+        .id(name)
+        .flex()
+        .flex_1()
+        .min_h(px(0.))
+        .min_w(px(0.))
         .child(
-            faint("Done and dropped items are on the board.")
-                .p_3()
-                .text_center(),
+            gpui::list(state, move |ix, _, cx| match rows.get(ix) {
+                Some(row) => div()
+                    .w_full()
+                    .child(draw(view.read(cx), row, &view, cx))
+                    .into_any_element(),
+                None => div().into_any_element(),
+            })
+            .size_full(),
         )
         .into_any_element()
 }
 
-pub fn all(app: &AppState, rows: &[&ItemView], cx: &mut Context<AppState>) -> AnyElement {
-    let view = cx.entity();
-    let count = match app.items.list.total() {
-        Some(total) => format!("{} of {total} items \u{b7} newest first", rows.len()),
-        None => format!("{} items \u{b7} newest first", rows.len()),
+pub fn my(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let list = &app.items.list;
+    let make = || {
+        let order = app.items.order(list);
+        let held: Vec<&ItemView> = order
+            .iter()
+            .filter_map(|at| app.items.known.get(at))
+            .collect();
+        my_rows(&my_work(&held))
     };
-    scroll("items-all")
-        .child(faint(count).px_3().pt_2().pb_1())
-        .children(rows.iter().map(|one| row(app, one, &view, cx)))
-        .child(more(app, false, &view))
-        .into_any_element()
+    rows(
+        app,
+        "items-my",
+        app.items.rows_key(list),
+        make,
+        draw,
+        &cx.entity(),
+    )
+}
+
+pub fn all(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let list = &app.items.list;
+    let make = || {
+        let order = app.items.order(list);
+        let count = match list.total() {
+            Some(total) => format!("{} of {total} items \u{b7} newest first", order.len()),
+            None => format!("{} items \u{b7} newest first", order.len()),
+        };
+        std::iter::once(ItemsRow::Count(count))
+            .chain(order.iter().cloned().map(ItemsRow::Item))
+            .chain([ItemsRow::More])
+            .collect()
+    };
+    rows(
+        app,
+        "items-all",
+        app.items.rows_key(list),
+        make,
+        draw,
+        &cx.entity(),
+    )
+}
+
+fn draw(app: &AppState, one: &ItemsRow, view: &Entity<AppState>, cx: &App) -> AnyElement {
+    match one {
+        ItemsRow::Head(title, count) => div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .pt_3()
+            .pb_1()
+            .child(section_label(title))
+            .child(div().flex_1())
+            .child(faint(count.to_string()))
+            .into_any_element(),
+        ItemsRow::None(none) => muted(*none).px_3().py_3().into_any_element(),
+        ItemsRow::Item(at) => match app.items.known.get(at) {
+            Some(one) => row(app, one, view, cx),
+            None => div().into_any_element(),
+        },
+        ItemsRow::More => more(app, false, view),
+        ItemsRow::Note(note) => faint(note.clone()).p_3().text_center().into_any_element(),
+        ItemsRow::Count(count) => faint(count.clone()).px_3().pt_2().pb_1().into_any_element(),
+    }
 }
 
 /// *Load more*, while a provider has a next page.
@@ -109,11 +142,11 @@ pub fn more(app: &AppState, browse: bool, view: &Entity<AppState>) -> AnyElement
         .into_any_element()
 }
 
-fn row(app: &AppState, view: &ItemView, entity: &Entity<AppState>, _: &App) -> AnyElement {
+fn row(app: &AppState, view: &ItemView, entity: &Entity<AppState>, cx: &App) -> AnyElement {
     let at = view.re();
     let selected = app.items.picked.as_ref() == Some(&at);
     let mut side = parts::marks(app, view);
-    side.extend(parts::activity(app, view));
+    side.extend(parts::activity(app, view, cx));
     line(app, "item-row", view, selected, true, None, side)
         .on_click(click(entity, move |this, _, cx| {
             this.pick_item(at.clone(), cx)
@@ -195,7 +228,7 @@ pub fn line(
                         .items_center()
                         .gap_x_2()
                         .child(parts::state(view))
-                        .child(parts::people(&facts.people))
+                        .child(parts::people(facts))
                         .children(facts.cycle.as_ref().map(|one| muted(one.name.clone())))
                         .children(aged.then(|| muted(parts::updated(view)))),
                 ),

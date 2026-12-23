@@ -5,7 +5,10 @@
 //! question moves the item in every view. Nothing here draws, and nothing here asks which provider
 //! an item is from.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{DateTime, Utc};
 use gpui::{Entity, Task};
@@ -18,7 +21,9 @@ use kubiq_proto::providers::{
 use kubiq_proto::tasksrc::Binding;
 use serde::{Deserialize, Serialize};
 
-use crate::state::items_dialogs::ItemsDialog;
+use crate::state::items_dialogs::{ItemsDialog, Jump};
+use crate::state::items_edit::{Base, EditPart, Editing, Typed};
+use crate::state::items_rows::Scrolls;
 
 /// A tab of the Tasks mode. The Kubiq boards are [`WorkTab::Tasks`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -206,8 +211,22 @@ pub struct Listing {
     /// The newest question. An answer to an older one is dropped.
     pub ask: Option<TaskSrcQueryId>,
     pub more: Option<TaskSrcQueryId>,
+    /// The providers that did not answer for the next page yet.
+    pub more_waiting: BTreeSet<BindingId>,
     pub waiting: BTreeSet<BindingId>,
     pub parts: BTreeMap<BindingId, Part>,
+    /// It changes with the rows. No two lists have the same one.
+    pub revision: u64,
+    order: RefCell<Order>,
+}
+
+/// The rows in their order, and the revisions of the list and of the items that they are from.
+type Order = ((u64, u64), Rc<Vec<ItemRef>>);
+
+/// A number that nothing else has.
+pub fn revision() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 impl Listing {
@@ -217,15 +236,18 @@ impl Listing {
         self.waiting = question.providers.iter().copied().collect();
         if self.asked.as_ref() != Some(&question) {
             self.parts.clear();
+            self.revision = revision();
             self.asked = Some(question);
         }
         self.ask = Some(ask);
         self.more = None;
+        self.more_waiting.clear();
     }
 
     /// Take the first page of one provider. Rows that came with *Load more* stay under it.
     pub fn answer(&mut self, provider: BindingId, part: Part, known: &BTreeMap<ItemRef, ItemView>) {
         self.waiting.remove(&provider);
+        self.revision = revision();
         let age = |at: &ItemRef| known.get(at).map(|view| view.item.updated_at);
         let oldest = part.rows.iter().filter_map(age).min();
         let mut part = part;
@@ -248,6 +270,7 @@ impl Listing {
 
     /// Take the next page of one provider.
     pub fn answer_more(&mut self, provider: BindingId, part: Part) {
+        self.revision = revision();
         let held = self.parts.entry(provider).or_default();
         for row in part.rows {
             if !held.rows.contains(&row) {
@@ -261,7 +284,7 @@ impl Listing {
     pub fn refuse(&mut self, provider: Option<BindingId>, why: Refusal) {
         let who: Vec<BindingId> = match provider {
             Some(one) => vec![one],
-            None => self.waiting.iter().copied().collect(),
+            None => self.waiting.union(&self.more_waiting).copied().collect(),
         };
         for one in who {
             self.waiting.remove(&one);
@@ -277,8 +300,28 @@ impl Listing {
             .collect()
     }
 
-    /// Every item of the list, newest first over all providers.
-    pub fn rows<'a>(&self, known: &'a BTreeMap<ItemRef, ItemView>) -> Vec<&'a ItemView> {
+    /// A provider answered for the next page. `true` when it was the last one.
+    pub fn more_answered(&mut self, provider: Option<BindingId>) -> bool {
+        match provider {
+            Some(provider) => {
+                self.more_waiting.remove(&provider);
+            }
+            None => self.more_waiting.clear(),
+        }
+        if self.more_waiting.is_empty() {
+            self.more = None;
+        }
+        self.more.is_none()
+    }
+
+    /// Every item of the list, newest first over all providers. The order is made again only when
+    /// the rows or the items changed.
+    fn order(&self, known: &BTreeMap<ItemRef, ItemView>, items: u64) -> Rc<Vec<ItemRef>> {
+        let key = (self.revision, items);
+        let mut held = self.order.borrow_mut();
+        if held.0 == key {
+            return held.1.clone();
+        }
         let mut rows: Vec<&ItemView> = self
             .parts
             .values()
@@ -286,7 +329,8 @@ impl Listing {
             .filter_map(|at| known.get(at))
             .collect();
         rows.sort_by_key(|view| std::cmp::Reverse(view.item.updated_at));
-        rows
+        *held = (key, Rc::new(rows.into_iter().map(ItemView::re).collect()));
+        held.1.clone()
     }
 
     /// How many items match at the providers, when each of them said so.
@@ -473,7 +517,9 @@ pub enum WorkMenu {
     FilterValue,
     State,
     AssignTo,
-    /// The value of the custom field at this place in the preview.
+    Labels,
+    /// The value of the custom field at this place in the preview. [`ItemsState::field`] says of
+    /// which item.
     Field(usize),
     /// The chevron of *Work on this*.
     Verbs,
@@ -499,6 +545,8 @@ pub enum ItemsAsk {
     Describe(BindingId),
     Write(ItemRef, Action),
     Create(BindingId),
+    /// A new item below this one.
+    CreateStep(ItemRef),
     /// The item is made. A note can still come, about a part that was not done.
     Made,
     /// Work on this, Break down, Update, Finish, Link and Open pull request.
@@ -514,7 +562,21 @@ impl ItemsAsk {
     /// The item that a write is on its way to.
     pub fn saving(&self) -> Option<&ItemRef> {
         match self {
-            ItemsAsk::Write(at, _) | ItemsAsk::Verb(at) => Some(at),
+            ItemsAsk::Write(at, _) | ItemsAsk::CreateStep(at) | ItemsAsk::Verb(at) => Some(at),
+            _ => None,
+        }
+    }
+
+    /// The provider whose items the answer is about.
+    pub fn provider(&self) -> Option<BindingId> {
+        match self {
+            ItemsAsk::Open(at)
+            | ItemsAsk::Move(at, _)
+            | ItemsAsk::Write(at, _)
+            | ItemsAsk::CreateStep(at)
+            | ItemsAsk::Verb(at)
+            | ItemsAsk::Card(at) => Some(at.provider),
+            ItemsAsk::People(id) | ItemsAsk::Describe(id) | ItemsAsk::Create(id) => Some(*id),
             _ => None,
         }
     }
@@ -533,6 +595,10 @@ pub struct ItemInputs {
     pub person: Entity<InputState>,
     pub value: Entity<InputState>,
     pub comment: Entity<TextareaState>,
+    /// The preview: the title or the text that is edited, and the title of a new step.
+    pub edit_title: Entity<InputState>,
+    pub edit_body: Entity<TextareaState>,
+    pub step: Entity<InputState>,
     pub browse: Entity<InputState>,
     /// The title and the text of the dialog that is open.
     pub title: Entity<InputState>,
@@ -546,6 +612,8 @@ pub struct ItemInputs {
 pub struct ItemsState {
     pub tab: WorkTab,
     pub known: BTreeMap<ItemRef, ItemView>,
+    /// It changes with [`Self::known`].
+    pub revision: u64,
     pub list: Listing,
     /// The search text that the list was asked with. The field is ahead of it while somebody types.
     pub text: String,
@@ -553,6 +621,8 @@ pub struct ItemsState {
     pub fields: BTreeMap<String, String>,
     /// The field whose values the filter offers.
     pub filtering: Option<String>,
+    /// The provider that these fields are of.
+    pub fields_of: Option<BindingId>,
     pub picked: Option<ItemRef>,
     /// Why the open item could not be read.
     pub trouble: Option<Refusal>,
@@ -563,15 +633,33 @@ pub struct ItemsState {
     pub people_for: Option<String>,
     pub described: BTreeMap<BindingId, Description>,
     pub dialog: Option<ItemsDialog>,
+    /// The verb that the open dialog sent. The dialog stays until its end, so a refusal keeps
+    /// what was typed.
+    pub dialog_ask: Option<TaskSrcQueryId>,
+    pub dialog_refused: Option<String>,
     pub inputs: Option<ItemInputs>,
-    /// The items that were asked for a card of the board.
-    pub cards: BTreeSet<ItemRef>,
+    /// The items that were asked for a card of the board, each with the turn that it was last in.
+    pub cards: BTreeMap<ItemRef, u64>,
+    pub card_turn: u64,
     /// The timer that reads the tab on screen again each minute. A hidden tab has none.
     pub minute: Option<(WorkTab, Task<()>)>,
     /// The tabs that were on screen before, which are read again when they come back.
     pub seen: Vec<WorkTab>,
-    /// A comment arrived, and its field is emptied with the next frame.
-    pub clear_comment: bool,
+    /// What is typed under each item that is not on screen.
+    pub typed: BTreeMap<ItemRef, Typed>,
+    /// The text of each write that is on its way.
+    pub sent: BTreeMap<(ItemRef, Action), String>,
+    /// The comments and the steps that were on their way when their project left the screen. Nobody
+    /// knows if they arrived.
+    pub unsure: BTreeMap<(ItemRef, Action), String>,
+    /// The fields of the preview get their text from [`Self::typed`] with the next frame.
+    pub refill: bool,
+    pub clear_search: bool,
+    pub editing: Option<Editing>,
+    /// The item and the key of the custom field that is edited.
+    pub field: Option<(ItemRef, String)>,
+    /// Where each list is scrolled to. A frame follows the rows, so it is behind a cell.
+    pub scrolls: RefCell<Scrolls>,
     pub typing: Option<Task<()>>,
     pub person_typing: Option<Task<()>>,
     /// An agent start that waits for a frame, because it needs the window.
@@ -593,8 +681,88 @@ impl ItemsState {
         let mut view = view;
         if let Some(held) = self.known.get(&at) {
             keep_detail(&mut view, held);
+            if *held == view {
+                return;
+            }
+            // The refusal was about the item as it was.
+            if held.item.updated_at != view.item.updated_at {
+                self.refused.remove(&at);
+            }
         }
         self.known.insert(at, view);
+        self.revision = revision();
+    }
+
+    /// What the item has now under the edit that is open.
+    pub fn edit_base(&self) -> Option<Base> {
+        let held = self.editing.as_ref()?;
+        // A row of a list can have a part of the text, so a text comes from the whole item.
+        let whole = |view: &&ItemView| {
+            held.part == EditPart::Title
+                || view.item.facts.depth == kubiq_proto::providers::Depth::Full
+        };
+        let now = self.known.get(&held.item).filter(whole);
+        let (value, revision) = match (now, held.part) {
+            (None, _) => (&held.was, &held.revision),
+            (Some(view), EditPart::Title) => (&view.item.title, &view.item.revision),
+            (Some(view), EditPart::Body) => (&view.item.body, &view.item.revision),
+        };
+        Some(Base {
+            changed: *value != held.was,
+            value: value.clone(),
+            revision: revision.clone(),
+        })
+    }
+
+    /// Whether this text was sent before, and nobody knows if it arrived.
+    pub fn was_sent(&self, at: &ItemRef, action: Action, text: &str) -> bool {
+        let sent = self.unsure.get(&(at.clone(), action));
+        sent.is_some_and(|sent| sent == text.trim())
+    }
+
+    /// Forget every item of a provider: its numbers name other items now. `true` when something
+    /// that was typed goes with them.
+    pub fn forget(&mut self, id: BindingId) -> bool {
+        let mut lost = self.typed.keys().any(|at| at.provider == id);
+        self.known.retain(|at, _| at.provider != id);
+        self.refused.retain(|at, _| at.provider != id);
+        self.typed.retain(|at, _| at.provider != id);
+        self.cards.retain(|at, _| at.provider != id);
+        self.sent.retain(|(at, _), _| at.provider != id);
+        self.unsure.retain(|(at, _), _| at.provider != id);
+        self.people.remove(&id);
+        self.people_for = None;
+        self.fields_of = None;
+        self.carry = None;
+        if self.picked.as_ref().is_some_and(|at| at.provider == id) {
+            self.picked = None;
+            self.trouble = None;
+            self.editing = None;
+            self.field = None;
+            self.refill = true;
+        }
+        if let Some(ItemsDialog::Browse(held)) = &mut self.dialog {
+            held.at.take_if(|at| at.provider == id);
+            held.picked.retain(|at| at.provider != id);
+            held.jump = Jump::None;
+        } else if self.dialog.as_ref().and_then(ItemsDialog::provider) == Some(id) {
+            self.dialog = None;
+            self.dialog_ask = None;
+            self.dialog_refused = None;
+            lost = true;
+        }
+        self.revision = revision();
+        lost
+    }
+
+    /// The items of a list in their order.
+    pub fn order(&self, list: &Listing) -> Rc<Vec<ItemRef>> {
+        list.order(&self.known, self.revision)
+    }
+
+    /// What the rows of a list are made from. The same key has the same rows.
+    pub fn rows_key(&self, list: &Listing) -> (u64, u64) {
+        (list.revision, self.revision)
     }
 }
 

@@ -20,7 +20,7 @@ use kubiq_host::store::memory::{
 use kubiq_host::tasksrc::forge::Forge;
 use kubiq_host::tasksrc::github::{self, Github};
 use kubiq_host::tasksrc::scenario::Script;
-use kubiq_host::tasksrc::{Identity, ItemPage, Registry, TaskProvider, matches};
+use kubiq_host::tasksrc::{Identity, ItemPage, Registry, TaskProvider, matches, unsent};
 use kubiq_host::work::Work;
 use kubiq_proto::bus::{self, Client, Hub};
 use kubiq_proto::connectors::{AuthKind, Connection, ProviderId};
@@ -65,6 +65,12 @@ struct World {
     pushed: Mutex<Option<Vec<String>>>,
     /// The commit of each vote and merge that arrived.
     heads: Mutex<Vec<String>>,
+    /// No new step gets as far as the provider: the read before it fails.
+    cut: AtomicBool,
+    /// The next closed step hands its parent to Chen.
+    taken: AtomicBool,
+    /// A file that is no TOML any more after the next push of a pass.
+    breaks: Mutex<Option<PathBuf>>,
 }
 
 struct Fake(Arc<World>);
@@ -81,6 +87,14 @@ fn chen() -> Person {
     Person {
         id: "chen".into(),
         name: "Chen Li".into(),
+        me: false,
+    }
+}
+
+fn dan() -> Person {
+    Person {
+        id: "dan".into(),
+        name: "Dan".into(),
         me: false,
     }
 }
@@ -237,6 +251,9 @@ impl TaskProvider for Fake {
         _: &Revision,
     ) -> Result<RemoteItem> {
         self.0.stop();
+        if let Some(path) = self.0.breaks.lock().unwrap().take() {
+            std::fs::write(path, "half a [file").unwrap();
+        }
         match &mut *self.0.pushed.lock().unwrap() {
             Some(pushed) => pushed.push(id.to_string()),
             None => panic!("the sync worker wrote to an item"),
@@ -352,6 +369,7 @@ impl TaskProvider for Fake {
         write: &ItemWrite,
         expect: &Revision,
     ) -> Result<RemoteItem> {
+        self.0.stop();
         self.0.writes.fetch_add(1, Ordering::SeqCst);
         if self.0.mute.load(Ordering::SeqCst) && write.action() == Action::Comment {
             return Err(Refusal::Denied("You cannot comment here.".into()).into());
@@ -364,6 +382,9 @@ impl TaskProvider for Fake {
         }
         let half = self.0.half.swap(false, Ordering::SeqCst);
         if let ItemWrite::CreateStep { title } = write {
+            if self.0.cut.load(Ordering::SeqCst) {
+                return Err(unsent(Refusal::Unreachable("no route".into())));
+            }
             let lost = self.0.lost.swap(false, Ordering::SeqCst);
             if lost || half {
                 let alone = self::item("77", title, vec![me()]);
@@ -395,6 +416,9 @@ impl TaskProvider for Fake {
                 } else {
                     Category::Proposed
                 };
+                if self.0.taken.swap(false, Ordering::SeqCst) {
+                    held.facts.people = vec![chen()];
+                }
             }
             other => panic!("not expected: {other:?}"),
         });
@@ -419,8 +443,12 @@ impl TaskProvider for Fake {
         Ok(item)
     }
     fn make(&self, _: &Identity, _: &Binding, new: &NewItem) -> Result<RemoteItem> {
-        let made = item("90", &new.title, vec![me()]);
+        let mut made = item("90", &new.title, vec![me()]);
+        made.body = new.body.clone();
         self.0.items.lock().unwrap().push(made.clone());
+        if self.0.lost.swap(false, Ordering::SeqCst) {
+            return Err(Refusal::Unreachable("no answer".into()).into());
+        }
         Ok(made)
     }
     fn forge(&self) -> Option<&dyn Forge> {
@@ -742,6 +770,8 @@ impl Desk {
                 item: item.clone(),
                 write,
                 confirmed,
+                owners: self.shown(item),
+                revision: self.revision(item),
             },
             item_of,
         )
@@ -768,7 +798,19 @@ impl Desk {
         })
     }
 
-    fn work_on(&self, item: &ItemRef, plan: WorkPlan) -> Did {
+    /// The owners that a dialog shows, when it opens now.
+    fn shown(&self, item: &ItemRef) -> Option<Owners> {
+        Some(Owners::of(&self.world.item(item.item.as_str())))
+    }
+
+    /// The item that a dialog shows, when it opens now.
+    fn revision(&self, item: &ItemRef) -> Option<Revision> {
+        Some(self.world.item(item.item.as_str()).revision)
+    }
+
+    fn work_on(&self, item: &ItemRef, mut plan: WorkPlan) -> Did {
+        plan.owners = plan.owners.or(self.shown(item));
+        plan.revision = plan.revision.or(self.revision(item));
         self.verb(|ask| ProvidersRequest::WorkOn {
             ask,
             item: item.clone(),
@@ -851,6 +893,8 @@ fn local_steps(state: Option<&str>) -> WorkPlan {
         assign: true,
         state: state.map(str::to_string),
         skip_plan: true,
+        owners: None,
+        revision: None,
     }
 }
 
@@ -1082,6 +1126,8 @@ fn finish_does_every_part_and_keeps_work_that_is_not_merged() {
         remove_workspace: true,
         delete_branch: true,
         archive: true,
+        owners: desk.shown(&one),
+        revision: desk.revision(&one),
     };
     let finish = |plan: FinishPlan| {
         desk.verb(|ask| ProvidersRequest::Finish {
@@ -1094,6 +1140,23 @@ fn finish_does_every_part_and_keeps_work_that_is_not_merged() {
     let done = finish(plan.clone());
     let failed: Vec<&Note> = done.notes.iter().filter(|note| !note.ok).collect();
     assert_eq!(failed.len(), 1, "{done:?}");
+    // Each part of the dialog has a note, so the dialog knows what is left.
+    assert_eq!(failed[0].part, Some(NotePart::Branch));
+    let parts = |done: &Did| -> Vec<Option<NotePart>> {
+        let all = [
+            NotePart::Mission,
+            NotePart::Workspace,
+            NotePart::Branch,
+            NotePart::Comment,
+            NotePart::State,
+        ];
+        let has = |part: &NotePart| done.notes.iter().any(|note| note.part == Some(*part));
+        all.into_iter()
+            .filter(|part| !has(part))
+            .map(Some)
+            .collect()
+    };
+    assert_eq!(parts(&done), Vec::new(), "{done:?}");
     assert!(desk.has_branch("feature/1-one"));
     assert!(!Path::new(&folder).exists());
     assert_eq!(desk.world.item("1").lane.as_str(), "closed");
@@ -1122,6 +1185,8 @@ fn finish_does_every_part_and_keeps_work_that_is_not_merged() {
     });
     let again = finish(plan);
     assert!(again.all_ok(), "{again:?}");
+    // Also when there was nothing to do.
+    assert_eq!(parts(&again), Vec::new(), "{again:?}");
     assert!(!desk.has_branch("feature/1-one"));
 }
 
@@ -1147,6 +1212,8 @@ fn a_pull_request_is_pushed_opened_once_and_reviewed() {
                 ..NewPull::default()
             }),
             state: None,
+            owners: None,
+            revision: None,
         })
         .unwrap()
     };
@@ -1238,7 +1305,10 @@ fn a_copy_moves_one_field_at_a_time() {
         desk.ask(
             |ask| ProvidersRequest::CopyDiff { ask, task },
             |event| match event {
-                ProvidersEvent::CopyDiff { fields, .. } => Some(fields),
+                ProvidersEvent::CopyDiff { fields, whose, .. } => {
+                    assert_eq!(whose, None);
+                    Some(fields)
+                }
                 _ => None,
             },
         )
@@ -1255,6 +1325,8 @@ fn a_copy_moves_one_field_at_a_time() {
             task,
             push: vec!["title".into()],
             pull: vec!["body".into()],
+            owners: desk.shown(&one),
+            revision: desk.revision(&one),
         })
         .unwrap();
     assert!(moved.all_ok(), "{moved:?}");
@@ -1329,6 +1401,46 @@ fn a_local_task_becomes_an_item_once() {
     assert_eq!(desk.task(task).key.as_deref(), Some("#90"));
     assert!(publish().is_err());
     assert_eq!(desk.world.items.lock().unwrap().len(), 1);
+}
+
+/// The answer to the first try is lost. The item is there, or nobody knows.
+#[test]
+fn a_task_whose_publish_was_lost_makes_no_second_item() {
+    let (desk, binding) = desk(Vec::new());
+    desk.ui.send(Message::CreateTask {
+        project_id: desk.project,
+        title: "Mine".into(),
+        session: None,
+    });
+    let task = wait_for(&desk.ui, |m| match m {
+        Message::TaskCreated { task, .. } => Some(task.id),
+        _ => None,
+    });
+    let publish = || {
+        desk.verb(|ask| ProvidersRequest::PublishTask {
+            ask,
+            task,
+            provider: binding.id,
+        })
+    };
+    // A provider that answers nothing gets no call, so the task is free for the next try.
+    desk.world.down.store(true, Ordering::SeqCst);
+    assert!(publish().is_err());
+    assert!(desk.file().tried.is_empty());
+    desk.world.down.store(false, Ordering::SeqCst);
+
+    desk.world.lost.store(true, Ordering::SeqCst);
+    assert!(matches!(publish(), Err(Refusal::Unreachable(_))));
+    assert_eq!(desk.file().tried.len(), 1);
+    // An item with the title and another text can be somebody else's.
+    desk.world.change("90", |held| held.body = "Other".into());
+    assert!(matches!(publish(), Err(Refusal::Conflict(_))));
+    assert_eq!(desk.world.items.lock().unwrap().len(), 1);
+    desk.world.change("90", |held| held.body = String::new());
+    assert!(publish().unwrap().all_ok());
+    assert_eq!(desk.world.items.lock().unwrap().len(), 1);
+    assert_eq!(desk.file().link(task).unwrap().item.as_str(), "90");
+    assert!(desk.file().tried.is_empty());
 }
 
 // ── the review draft ─────────────────────────────────────────────────
@@ -1542,6 +1654,7 @@ fn only_a_missing_permission_is_remembered() {
     let script = Script::new("https://api.github.com", "Bearer ghp_secret");
     // A 422 is about the text, so the next text goes out. A 403 is about the account.
     for (text, status) in [("long", 422), ("short", 403)] {
+        script.get("/repos/acme/shop/issues/88", serde_json::json!({}));
         script.refuse(
             "POST",
             "/repos/acme/shop/issues/88/comments",
@@ -1567,14 +1680,14 @@ fn an_item_with_an_unknown_owner_is_not_free_to_change() {
     let mut one = item("1", "One", Vec::new());
     one.facts.people_read = false;
     let (desk, mut binding) = desk(vec![one]);
-    binding.setup.others = Others::Never;
     binding.direction = Direction::TwoWay;
-    desk.save(&binding);
     let one = at(&binding, "1");
-    assert!(matches!(
-        desk.item(&one).rights.of(Action::Title),
-        Right::Ask(_)
-    ));
+    let right = |desk: &Desk| desk.item(&one).rights.of(Action::Title).clone();
+    assert!(matches!(right(&desk), Right::Ask(why) if why.contains("not known")));
+    // No answer lifts a setting that says never.
+    binding.setup.others = Others::Never;
+    desk.save(&binding);
+    assert!(matches!(right(&desk), Right::Denied(why) if why.contains("not known")));
     let task = desk.copy(&one);
     desk.rename(task, "Renamed");
     desk.sync();
@@ -1591,55 +1704,95 @@ fn a_dialog_answers_a_question_and_never_lifts_a_refusal() {
     let one = at(&binding, "1");
     let task = desk.copy(&one);
     desk.rename(task, "Renamed");
-    let push = |desk: &Desk| {
+    type Verb<'a> = &'a dyn Fn(&Desk, Option<Owners>) -> bool;
+    let push = |desk: &Desk, owners: Option<Owners>| {
         let did = desk.verb(|ask| ProvidersRequest::CopyMove {
             ask,
             task,
             push: vec!["title".into()],
             pull: Vec::new(),
+            owners,
+            revision: desk.revision(&one),
         });
         did.unwrap().all_ok()
     };
-    let finish = |desk: &Desk| {
+    let finish = |desk: &Desk, owners: Option<Owners>| {
         let did = desk.verb(|ask| ProvidersRequest::Finish {
             ask,
             item: one.clone(),
             plan: FinishPlan {
                 state: Some("closed".into()),
+                owners,
+                revision: desk.revision(&one),
                 ..FinishPlan::default()
             },
         });
         did.unwrap().all_ok()
     };
-    let work = |desk: &Desk| {
-        let plan = WorkPlan {
-            state: Some("closed".into()),
-            ..WorkPlan::default()
-        };
-        desk.work_on(&one, plan).all_ok()
+    let work = |desk: &Desk, owners: Option<Owners>| {
+        let did = desk.verb(|ask| ProvidersRequest::WorkOn {
+            ask,
+            item: one.clone(),
+            plan: WorkPlan {
+                state: Some("closed".into()),
+                owners,
+                revision: desk.revision(&one),
+                ..WorkPlan::default()
+            },
+        });
+        did.unwrap().all_ok()
     };
-    // Chen took the item after the user looked at it.
-    for verb in [&push as &dyn Fn(&Desk) -> bool, &finish, &work] {
-        desk.world
-            .change("1", |held| held.facts.people = vec![me()]);
+    let write = |desk: &Desk, owners: Option<Owners>| {
+        let write = |ask| ProvidersRequest::Write {
+            ask,
+            item: one.clone(),
+            write: ItemWrite::Title("Written".into()),
+            confirmed: true,
+            owners,
+            revision: desk.revision(&one),
+        };
+        desk.ask(write, item_of).is_ok()
+    };
+    let verbs: [Verb; 4] = [&push, &finish, &work, &write];
+    let namesake = Person {
+        id: "chen2".into(),
+        name: "Chen Wu".into(),
+        me: false,
+    };
+    let owners = |people: &[Person]| {
+        let mut held = item("1", "One", people.to_vec());
+        held.facts.people_read = true;
+        Some(Owners::of(&held))
+    };
+    // The item has another owner than the dialog showed. That holds too when something else, such
+    // as an agent, read the item in between.
+    for (shown, now) in [
+        (owners(&[me()]), vec![chen()]),
+        (owners(&[]), vec![chen()]),
+        (owners(&[chen()]), vec![namesake]),
+        (owners(&[chen()]), vec![chen(), dan()]),
+        (None, vec![chen()]),
+    ] {
+        desk.world.change("1", |held| held.facts.people = now);
         desk.item(&one);
-        desk.world
-            .change("1", |held| held.facts.people = vec![chen()]);
-        assert!(!verb(&desk));
+        for verb in verbs {
+            assert!(!verb(&desk, shown.clone()), "{shown:?}");
+        }
     }
-    // The user knows it, and the settings say never.
+    // The user knows the owner, and the settings say never.
+    desk.world
+        .change("1", |held| held.facts.people = vec![chen()]);
     binding.setup.others = Others::Never;
     desk.save(&binding);
-    for verb in [&push as &dyn Fn(&Desk) -> bool, &finish, &work] {
-        desk.item(&one);
-        assert!(!verb(&desk));
+    desk.item(&one);
+    for verb in verbs {
+        assert!(!verb(&desk, desk.shown(&one)));
     }
     assert_eq!(desk.world.writes.load(Ordering::SeqCst), 0);
     // With a question, the dialog is the answer.
     binding.setup.others = Others::Ask;
     desk.save(&binding);
-    desk.item(&one);
-    assert!(push(&desk));
+    assert!(push(&desk, desk.shown(&one)));
     assert_eq!(desk.world.item("1").title, "Renamed");
 }
 
@@ -1683,9 +1836,11 @@ fn a_write_that_stopped_halfway_is_read_again() {
     let (mut seen, mut why) = (None, None);
     desk.send(ProvidersRequest::Write {
         ask: TaskSrcQueryId::generate(),
-        item: one,
+        item: one.clone(),
         write: ItemWrite::Title("New".into()),
         confirmed: false,
+        owners: None,
+        revision: desk.revision(&one),
     });
     while seen.is_none() || why.is_none() {
         desk.event(|event| {
@@ -1839,6 +1994,7 @@ fn a_step_has_the_rights_of_its_parent_and_its_own() {
                     ..NewItem::default()
                 }),
                 confirmed,
+                owners: desk.shown(&theirs),
             },
             item_of,
         )
@@ -1847,7 +2003,20 @@ fn a_step_has_the_rights_of_its_parent_and_its_own() {
     assert_eq!(desk.world.writes.load(Ordering::SeqCst), 0);
     assert_eq!(desk.world.items.lock().unwrap().len(), 2);
     create(true).unwrap();
-    desk.write(&mine, tick(), true).unwrap();
+    // The owner of the parent is not the owner of the step.
+    let tick = |owners| {
+        let write = |ask| ProvidersRequest::Write {
+            ask,
+            item: mine.clone(),
+            write: tick(),
+            confirmed: true,
+            owners,
+            revision: desk.revision(&mine),
+        };
+        desk.ask(write, item_of)
+    };
+    assert!(tick(desk.shown(&mine)).is_err());
+    tick(desk.shown(&theirs)).unwrap();
 }
 
 #[test]
@@ -1967,6 +2136,344 @@ fn a_pass_does_not_write_to_the_item_of_another_person() {
     }
     assert_eq!(desk.world.item("1").title, "Theirs");
     assert_eq!(desk.task(task).title, "Renamed");
+}
+
+/// A person settles a difference by hand. The item is Chen's, and only a yes about Chen counts.
+#[test]
+fn a_difference_is_settled_only_with_the_owner_that_was_shown() {
+    let (desk, mut binding) = desk(vec![item("1", "One", vec![chen()])]);
+    binding.direction = Direction::TwoWay;
+    desk.save(&binding);
+    let one = at(&binding, "1");
+    let task = desk.copy(&one);
+    desk.rename(task, "Renamed");
+    desk.sync();
+    desk.synced();
+    assert!(!desk.file().link(task).unwrap().drift.is_empty());
+    let whose = desk.ask(
+        |ask| ProvidersRequest::CopyDiff { ask, task },
+        |event| match event {
+            ProvidersEvent::CopyDiff { whose, .. } => Some(whose),
+            _ => None,
+        },
+    );
+    assert_eq!(whose.unwrap().as_deref(), Some("Chen's item"));
+    let mut other = item("1", "One", vec![dan()]);
+    other.facts.people_read = true;
+    let shown = Some(Owners::of(&other));
+    *desk.world.pushed.lock().unwrap() = Some(Vec::new());
+    let settle = |owners: Option<Owners>| {
+        desk.ui.send(Message::ResolveTaskDrift {
+            project_id: desk.project,
+            task_id: task,
+            side: DriftSide::Push,
+            owners,
+        });
+        wait_for(&desk.ui, |m| match m {
+            Message::TaskSourceState { error, .. } => Some(error),
+            _ => None,
+        })
+    };
+    for owners in [None, shown] {
+        let why = settle(owners).expect("a refusal");
+        assert!(why.contains("Chen's item"), "{why}");
+        assert_eq!(desk.world.item("1").title, "One");
+    }
+    assert_eq!(settle(desk.shown(&one)), None);
+    assert_eq!(desk.world.item("1").title, "Renamed");
+}
+
+/// The window shows an old item, and something else read the new one, such as an agent.
+#[test]
+fn a_write_compares_with_the_item_that_the_window_shows() {
+    let (desk, binding) = desk(vec![item("1", "One", vec![me()])]);
+    let one = at(&binding, "1");
+    let shown = desk.item(&one).item.revision;
+    let write = |write: ItemWrite, revision: &Revision| {
+        desk.ask(
+            |ask| ProvidersRequest::Write {
+                ask,
+                item: one.clone(),
+                write,
+                confirmed: false,
+                owners: None,
+                revision: Some(revision.clone()),
+            },
+            item_of,
+        )
+    };
+    desk.world.change("1", |held| held.title = "Theirs".into());
+    // The read tells every window, also one that did not ask.
+    desk.send(ProvidersRequest::Item {
+        ask: TaskSrcQueryId::generate(),
+        item: one.clone(),
+    });
+    desk.event(|event| match event {
+        ProvidersEvent::ItemChanged { item } => (item.item.title == "Theirs").then_some(()),
+        _ => None,
+    });
+    desk.event(item_of);
+    let writes = desk.world.writes.load(Ordering::SeqCst);
+    let title = || ItemWrite::Title("Mine".into());
+    assert!(matches!(write(title(), &shown), Err(Refusal::Conflict(_))));
+    let unknown = Revision::new("0");
+    assert!(matches!(
+        write(title(), &unknown),
+        Err(Refusal::Conflict(_))
+    ));
+    assert_eq!(desk.world.writes.load(Ordering::SeqCst), writes);
+    assert_eq!(desk.world.item("1").title, "Theirs");
+    // Another field did not change, and a comment replaces nothing.
+    write(ItemWrite::State("closed".into()), &shown).unwrap();
+    write(ItemWrite::Comment("Hello".into()), &shown).unwrap();
+    // The window shows the new one.
+    let now = desk.world.item("1").revision;
+    assert_eq!(write(title(), &now).unwrap().item.title, "Mine");
+}
+
+/// A dialog or a table was open while somebody changed the item. Each verb replaces only what was
+/// on the screen, and a verb that says no version replaces nothing.
+#[test]
+fn a_verb_replaces_only_the_value_that_it_showed() {
+    let (desk, binding) = desk(vec![item("1", "One", vec![me()])]);
+    let one = at(&binding, "1");
+    let task = desk.copy(&one);
+    desk.rename(task, "Renamed");
+    desk.work_on(
+        &one,
+        WorkPlan {
+            way: Way::Live,
+            ..WorkPlan::default()
+        },
+    );
+    let state = || Some("closed".to_string());
+    let work = |revision| {
+        let (item, state) = (one.clone(), state());
+        desk.verb(|ask| ProvidersRequest::WorkOn {
+            ask,
+            item,
+            plan: WorkPlan {
+                state,
+                revision,
+                ..WorkPlan::default()
+            },
+        })
+    };
+    let finish = |revision| {
+        let (item, state) = (one.clone(), state());
+        desk.verb(|ask| ProvidersRequest::Finish {
+            ask,
+            item,
+            plan: FinishPlan {
+                state,
+                revision,
+                ..FinishPlan::default()
+            },
+        })
+    };
+    let open = |revision| {
+        desk.verb(|ask| ProvidersRequest::OpenPull {
+            ask,
+            item: one.clone(),
+            new: Box::new(NewPull {
+                title: "One".into(),
+                ..NewPull::default()
+            }),
+            state: state(),
+            owners: None,
+            revision,
+        })
+    };
+    let push = |revision| {
+        desk.verb(|ask| ProvidersRequest::CopyMove {
+            ask,
+            task,
+            push: vec!["title".into()],
+            pull: Vec::new(),
+            owners: None,
+            revision,
+        })
+    };
+    type Verb<'a> = &'a dyn Fn(Option<Revision>) -> Result<Did, Refusal>;
+    let verbs: [Verb; 4] = [&work, &finish, &open, &push];
+    for verb in verbs {
+        desk.world.change("1", |held| {
+            held.lane = RemoteLaneId::new("open");
+            held.title = "One".into();
+        });
+        let shown = desk.item(&one).item.revision;
+        desk.world.change("1", |held| {
+            held.lane = RemoteLaneId::new("doing");
+            held.title = "Theirs".into();
+        });
+        let writes = desk.world.writes.load(Ordering::SeqCst);
+        for revision in [Some(shown), None] {
+            let did = verb(revision).unwrap();
+            let refused = did.notes.iter().find(|note| !note.ok).expect("a note");
+            assert!(refused.text.contains("Somebody changed this"), "{did:?}");
+        }
+        assert_eq!(desk.world.writes.load(Ordering::SeqCst), writes);
+        // A change of something else is not a reason.
+        let shown = desk.item(&one).item.revision;
+        desk.world.change("1", |held| held.body.push('.'));
+        let did = verb(Some(shown)).unwrap();
+        assert!(did.all_ok(), "{did:?}");
+        assert_eq!(desk.world.writes.load(Ordering::SeqCst), writes + 1);
+    }
+    assert_eq!(desk.world.item("1").title, "Renamed");
+}
+
+/// The table of a copy says which item it is from.
+#[test]
+fn the_sides_of_a_copy_have_the_version_of_the_item() {
+    let (desk, binding) = desk(vec![item("1", "One", vec![me()])]);
+    let task = desk.copy(&at(&binding, "1"));
+    desk.world.change("1", |held| held.title = "Theirs".into());
+    let revision = desk.ask(
+        |ask| ProvidersRequest::CopyDiff { ask, task },
+        |event| match event {
+            ProvidersEvent::CopyDiff { revision, .. } => Some(revision),
+            _ => None,
+        },
+    );
+    assert_eq!(revision.unwrap(), Some(desk.world.item("1").revision));
+}
+
+/// The value beside the button is not the one that the item has now.
+#[test]
+fn a_difference_is_settled_only_with_the_value_that_was_shown() {
+    let (desk, mut binding) = desk(vec![item("1", "One", vec![me()])]);
+    binding.direction = Direction::TwoWay;
+    binding.authority = Authority::RemoteWins;
+    desk.save(&binding);
+    let task = desk.copy(&at(&binding, "1"));
+    desk.rename(task, "Mine");
+    desk.world.change("1", |held| held.title = "Second".into());
+    desk.sync();
+    desk.synced();
+    let drift = |desk: &Desk| {
+        let file = desk.file();
+        let drift = &file.link(task).unwrap().drift;
+        drift.iter().find(|one| one.field == "title").cloned()
+    };
+    assert_eq!(drift(&desk).unwrap().remote, "Second");
+    desk.rename(task, "Mine again");
+    desk.world.change("1", |held| held.title = "Third".into());
+    *desk.world.pushed.lock().unwrap() = Some(Vec::new());
+    let settle = || {
+        desk.ui.send(Message::ResolveTaskDrift {
+            project_id: desk.project,
+            task_id: task,
+            side: DriftSide::Push,
+            owners: None,
+        });
+        let mut link = None;
+        let error = wait_for(&desk.ui, |m| match m {
+            Message::TaskLinkChanged { link: now, .. } => {
+                link = now;
+                None
+            }
+            Message::TaskSourceState { error, .. } => Some(error),
+            _ => None,
+        });
+        (error, link)
+    };
+    let (error, link) = settle();
+    assert!(error.unwrap().contains("Somebody changed this"));
+    assert_eq!(desk.world.item("1").title, "Third");
+    // The window and the file have the new value, and the same button is about that one.
+    let shown = link.expect("the row").drift;
+    assert!(shown.iter().any(|one| one.remote == "Third"), "{shown:?}");
+    assert_eq!(drift(&desk).unwrap().remote, "Third");
+    assert_eq!(settle().0, None);
+    assert_eq!(desk.world.item("1").title, "Mine again");
+}
+
+/// The user unlinks the task while its push is at the provider.
+#[test]
+fn a_verb_does_not_bring_back_a_link_that_was_removed() {
+    let (desk, binding) = desk(vec![item("1", "One", vec![me()])]);
+    let one = at(&binding, "1");
+    let task = desk.copy(&one);
+    desk.rename(task, "Renamed");
+    desk.world.stops.store(true, Ordering::SeqCst);
+    let ask = TaskSrcQueryId::generate();
+    desk.send(ProvidersRequest::CopyMove {
+        ask,
+        task,
+        push: vec!["title".into()],
+        pull: Vec::new(),
+        owners: desk.shown(&one),
+        revision: desk.revision(&one),
+    });
+    desk.world.wait_until_stopped();
+    desk.ui.send(Message::UnlinkTask {
+        project_id: desk.project,
+        task_id: task,
+    });
+    desk.until("the link is gone", |desk| desk.file().link(task).is_none());
+    desk.world.go.store(true, Ordering::SeqCst);
+    desk.event(|event| matches!(event, ProvidersEvent::Done { .. }).then_some(()));
+    assert!(desk.file().link(task).is_none());
+    // The task keeps the text of the item, and the mark that says so.
+    assert_eq!(desk.file().remote_text, [task]);
+}
+
+/// A file that nobody can read is not a project without providers, and nothing writes over it.
+#[test]
+fn a_file_that_cannot_be_read_is_kept_and_the_user_hears_why() {
+    let (desk, binding) = desk(vec![item("1", "One", vec![me()])]);
+    let dirs = kubiq_host::store::project_dir::ProjectDirs::new(desk.root.clone());
+    let path = kubiq_host::tasksrc::store::path(&dirs, desk.project);
+    let good = std::fs::read_to_string(&path).unwrap();
+    let bad = format!("{good}\nhalf a [line");
+    std::fs::write(&path, &bad).unwrap();
+    let hears = || {
+        desk.event(|event| match event {
+            ProvidersEvent::Unreadable { why } => Some(why),
+            _ => None,
+        })
+    };
+    desk.send(ProvidersRequest::Get);
+    let why = hears();
+    assert!(
+        why.contains("tasksrc.toml") && why.contains("line"),
+        "{why}"
+    );
+    desk.send(ProvidersRequest::Save {
+        provider: Box::new(binding),
+    });
+    hears();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+}
+
+/// The timer pushed a change, and then it could not write the links.
+#[test]
+fn a_pass_that_cannot_save_is_a_failed_pass() {
+    let (desk, mut binding) = desk(vec![item("1", "One", vec![me()])]);
+    let task = desk.copy(&at(&binding, "1"));
+    desk.rename(task, "Renamed");
+    desk.task(task);
+    let dirs = kubiq_host::store::project_dir::ProjectDirs::new(desk.root.clone());
+    let path = kubiq_host::tasksrc::store::path(&dirs, desk.project);
+    *desk.world.breaks.lock().unwrap() = Some(path);
+    *desk.world.pushed.lock().unwrap() = Some(Vec::new());
+    binding.direction = Direction::TwoWay;
+    binding.setup.keep_in_step = true;
+    desk.save(&binding);
+    let error = wait_for(&desk.ui, |m| match m {
+        Message::TaskSourceState { state, error, .. } if state != SyncState::Idle => {
+            assert_eq!(state, SyncState::Failed);
+            error
+        }
+        Message::TaskSourceState { error: None, .. }
+            if desk.world.breaks.lock().unwrap().is_none() =>
+        {
+            panic!("the pass says that it is done")
+        }
+        _ => None,
+    });
+    assert!(error.contains("could not be written"), "{error}");
 }
 
 #[test]
@@ -2291,6 +2798,7 @@ fn the_steps_of_a_mission_become_child_items_once_and_close() {
             plan: FinishPlan {
                 state: Some("closed".into()),
                 archive: true,
+                revision: desk.revision(&one),
                 ..FinishPlan::default()
             },
         })
@@ -2358,6 +2866,30 @@ fn a_child_whose_second_call_failed_is_not_made_again() {
     assert!(desk.world.item("1").facts.steps.is_empty());
 }
 
+/// The connection is gone between the read of the item and the first new child. The other steps are
+/// not tried, and the provider made nothing, so each step can be asked for later.
+#[test]
+fn a_provider_that_goes_away_stops_the_steps_and_leaves_no_mark() {
+    let (desk, binding) = desk(vec![item("1", "One", vec![me()])]);
+    let mission = desk.mission(&at(&binding, "1"));
+    let steps = ["Write the code", "Write the test"].map(|title| desk.child(mission, title));
+    let writes = desk.world.writes.load(Ordering::SeqCst);
+    desk.world.cut.store(true, Ordering::SeqCst);
+    desk.start(mission);
+    desk.until("the note", |desk| desk.says(mission, "no child item") > 0);
+    // Time for the other step, if it were tried.
+    std::thread::sleep(Duration::from_millis(300));
+    desk.world.cut.store(false, Ordering::SeqCst);
+    assert_eq!(desk.world.writes.load(Ordering::SeqCst), writes + 1);
+    desk.until("no mark", |desk| desk.file().tried.is_empty());
+    desk.done(steps[1]);
+    desk.until("each step has its item", |desk| {
+        steps.iter().all(|task| desk.file().link(*task).is_some())
+    });
+    assert_eq!(desk.says(mission, "no child item"), 1);
+    assert_eq!(desk.world.items.lock().unwrap().len(), 3);
+}
+
 #[test]
 fn an_old_closed_child_is_not_the_child_of_a_new_step() {
     let mut one = item("1", "One", vec![me()]);
@@ -2389,6 +2921,98 @@ fn no_child_is_made_when_the_children_were_not_read() {
     desk.until("the note", |desk| desk.says(mission, "did not show") == 1);
     assert!(desk.world.item("1").facts.steps.is_empty());
     assert!(desk.file().tried.is_empty());
+}
+
+/// The provider shows one of two children. The other one can be the child of the step.
+#[test]
+fn a_child_that_is_not_shown_is_not_made_again_and_not_closed() {
+    let mut one = item("1", "One", vec![me()]);
+    one.facts.steps = vec![ItemShort {
+        id: RemoteItemId::new("55"),
+        title: "Another".into(),
+        ..ItemShort::default()
+    }];
+    let (desk, binding) = desk(vec![one]);
+    let one = at(&binding, "1");
+    let mission = desk.mission(&one);
+    let code = desk.child(mission, "Write the code");
+    desk.world.change("1", |held| held.facts.steps_total = 2);
+    desk.start(mission);
+    desk.until("the note", |desk| desk.says(mission, "did not show") == 1);
+    assert_eq!(desk.world.item("1").facts.steps.len(), 1);
+
+    // It is shown one time and gets its link. Then it is hidden when the step is done.
+    let hidden = ItemShort {
+        id: RemoteItemId::new("56"),
+        title: "Write the code".into(),
+        ..ItemShort::default()
+    };
+    desk.world.change("1", |held| held.facts.steps.push(hidden));
+    desk.ui.send(Message::UpdateTask {
+        project_id: desk.project,
+        task_id: code,
+        title: None,
+        description: Some("More".into()),
+        priority: None,
+    });
+    desk.until("the step has its item", |desk| {
+        desk.file().link(code).is_some()
+    });
+    desk.world.change("1", |held| held.facts.steps.clear());
+    let before = desk.file().link(code).unwrap().local.clone();
+    desk.done(code);
+    desk.until("the second note", |desk| {
+        desk.says(mission, "stays open") == 1
+    });
+    assert_eq!(desk.file().link(code).unwrap().local, before);
+    let finished = desk
+        .verb(|ask| ProvidersRequest::Finish {
+            ask,
+            item: one.clone(),
+            plan: FinishPlan {
+                archive: true,
+                revision: desk.revision(&one),
+                ..FinishPlan::default()
+            },
+        })
+        .unwrap();
+    let open = finished.notes.iter().find(|note| !note.ok).expect("a note");
+    assert!(open.text.contains("56"), "{finished:?}");
+}
+
+/// The item changes hands while **Finish** closes the steps.
+#[test]
+fn finish_asks_who_has_the_item_again_after_the_steps() {
+    let (desk, binding) = desk(vec![item("1", "One", vec![me()])]);
+    let one = at(&binding, "1");
+    let mission = desk.mission(&one);
+    let code = desk.child(mission, "Write the code");
+    desk.start(mission);
+    desk.until("the step has its item", |desk| {
+        desk.file().link(code).is_some()
+    });
+    desk.steps_policy(StepsPolicy::Disposable);
+    desk.done(code);
+    desk.task(code);
+    desk.steps_policy(StepsPolicy::Upstream);
+    desk.world.taken.store(true, Ordering::SeqCst);
+    let finished = desk
+        .verb(|ask| ProvidersRequest::Finish {
+            ask,
+            item: one.clone(),
+            plan: FinishPlan {
+                state: Some("closed".into()),
+                archive: true,
+                owners: desk.shown(&one),
+                revision: desk.revision(&one),
+                ..FinishPlan::default()
+            },
+        })
+        .unwrap();
+    assert!(!desk.world.taken.load(Ordering::SeqCst), "{finished:?}");
+    let refused = finished.notes.iter().find(|note| !note.ok).expect("a note");
+    assert!(refused.text.contains("Chen's item"), "{finished:?}");
+    assert_eq!(desk.world.item("1").lane.as_str(), "open");
 }
 
 #[test]
@@ -2424,6 +3048,7 @@ fn a_child_that_stays_open_is_named() {
             plan: FinishPlan {
                 state: Some("closed".into()),
                 archive: true,
+                revision: desk.revision(&one),
                 ..FinishPlan::default()
             },
         })
@@ -2462,7 +3087,10 @@ fn an_agent_proposes_and_writes_only_what_the_user_lets_it() {
             ..WorkPlan::default()
         },
     );
-    let records = desk.workspaces();
+    let mut records = desk.workspaces();
+    for held in &mut records {
+        held.base = Some("origin/main".into());
+    }
     let place = |id: Option<ProjectId>| {
         let held = records.iter().find(|held| Some(held.id) == id).unwrap();
         AgentFacts {
@@ -2618,8 +3246,11 @@ fn an_agent_proposes_and_writes_only_what_the_user_lets_it() {
     open.setup.agents.pull = AgentRight::Allowed;
     desk.save(&open);
     // The branch of the workspace is the target.
-    let same = json!({"title": "One", "target": "feature/1-one"});
-    assert!(call("open_pull_request", same, &mine).is_err());
+    for target in ["feature/1-one", "origin/feature/1-one", "gone"] {
+        let bad = json!({"title": "One", "target": target});
+        let why = call("open_pull_request", bad, &mine).unwrap_err();
+        assert!(why.contains("target branch"), "{why}");
+    }
     // The main workspace has no item.
     let main = AgentFacts {
         cwd: desk.main.to_string_lossy().into_owned(),
@@ -2628,6 +3259,37 @@ fn an_agent_proposes_and_writes_only_what_the_user_lets_it() {
     assert!(call("open_pull_request", title(), &main).is_err());
     assert!(!pushed("feature/1-one"));
     assert!(desk.world.pulls.lock().unwrap().is_empty());
+
+    // An agent can check out any branch. Only the one of its workspace is pushed for it.
+    let folder = Repository::open(&mine.cwd).unwrap();
+    let tip = folder.head().unwrap().peel_to_commit().unwrap();
+    folder.branch("release/1.0", &tip, false).unwrap();
+    folder.set_head("refs/heads/release/1.0").unwrap();
+    let other_branch = call("open_pull_request", title(), &mine).unwrap_err();
+    assert!(
+        other_branch.contains("not the branch of this workspace"),
+        "{other_branch}"
+    );
+    // Not the branch that the repository starts from either, also when it is linked to the item.
+    let link = |branch: Option<&str>| {
+        desk.verb(|ask| ProvidersRequest::LinkBranch {
+            ask,
+            item: at(&binding, "1"),
+            branch: branch.map(str::to_string),
+        })
+        .unwrap()
+    };
+    link(Some("release/1.0"));
+    let head = "refs/remotes/origin/HEAD";
+    folder
+        .reference_symbolic(head, "refs/remotes/origin/release/1.0", true, "t")
+        .unwrap();
+    let start = call("open_pull_request", title(), &mine).unwrap_err();
+    assert!(start.contains("other work starts from"), "{start}");
+    assert!(!pushed("release/1.0"));
+    folder.find_reference(head).unwrap().delete().unwrap();
+    link(None);
+    folder.set_head("refs/heads/feature/1-one").unwrap();
 
     // Another item, another repository, a state and a pull request that is ready are not its to say.
     let more = json!({
@@ -2650,4 +3312,9 @@ fn an_agent_proposes_and_writes_only_what_the_user_lets_it() {
     // A second call uses the open one.
     call("open_pull_request", title(), &mine).unwrap();
     assert_eq!(desk.world.pulls.lock().unwrap().len(), 1);
+
+    // The item changed after the last read of it, and a state is about the item as it is now.
+    desk.world.change("1", |held| held.body.push('.'));
+    call("set_item_state", json!({"state": "closed"}), &mine).unwrap();
+    assert_eq!(desk.world.item("1").lane.as_str(), "closed");
 }

@@ -144,6 +144,11 @@ impl AppState {
             .find(|held| held.provider == ProviderId::Entra)
             .map(|held| held.id);
         if let Some(connect) = &mut self.workbench.settings.connect {
+            // What was typed was for the other provider. A token must never reach this one.
+            // The picked provider starts at its cloud, so a token for an own server goes too.
+            let another = connect.provider != provider;
+            connect.forget_token |= another || connect.own_server;
+            connect.forget_address |= another;
             connect.provider = provider;
             connect.own_server = false;
             connect.faults.clear();
@@ -185,6 +190,7 @@ impl AppState {
     /// *Where*: the provider's cloud, or an own server.
     pub fn set_connect_own_server(&mut self, own: bool, cx: &mut Context<Self>) {
         if let Some(connect) = &mut self.workbench.settings.connect {
+            connect.forget_token |= connect.own_server != own;
             connect.own_server = own;
             connect.faults.clear();
         }
@@ -279,13 +285,44 @@ impl AppState {
     /// Keep the suggested name in the name field until the user types one. Run once a frame from
     /// `Render`, where there is a window. No `cx.notify()`: the value is drawn by this same frame.
     pub(super) fn settle_connect_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut gone = Vec::new();
+        if let Some(connect) = &mut self.workbench.settings.connect {
+            if std::mem::take(&mut connect.forget_token) {
+                gone.push(&self.connect_secret_input);
+            }
+            if std::mem::take(&mut connect.forget_address) {
+                gone.extend([&self.connect_instance_input, &self.connect_client_id_input]);
+            }
+        }
+        for input in gone {
+            input.update(cx, |state, cx| state.set_value("", window, cx));
+        }
         let Some(form) = self.connect_form(cx) else {
             return;
         };
         let Some(connect) = &mut self.workbench.settings.connect else {
             return;
         };
-        if !matches!(connect.step, ConnectStep::Choosing { .. }) || connect.replaces.is_some() {
+        if !matches!(connect.step, ConnectStep::Choosing { .. }) {
+            return;
+        }
+        // While the first address is typed, its host changes with each key.
+        let typing = self
+            .connect_instance_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
+        let place = form.token_place();
+        if form.token.is_empty() {
+            connect.token_for = None;
+        } else if connect.token_for.is_none() && !typing {
+            connect.token_for = place;
+        } else if connect.token_for.is_some() && connect.token_for != place {
+            connect.token_for = None;
+            self.connect_secret_input
+                .update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        if connect.replaces.is_some() {
             return;
         }
         let suggested = form.suggested_name();
@@ -330,7 +367,9 @@ impl AppState {
         let browses = form.browses();
         let client_id = match &form.registration {
             Some(app) => Some(app.client_id.clone()),
-            None => Some(form.client_id.trim().to_string()).filter(|_| form.asks_client_id()),
+            None => form
+                .asks_client_id()
+                .then(|| form.client_id.trim().to_string()),
         };
         self.bus.send(Message::BeginConnect {
             connect_id: connect.connect_id,

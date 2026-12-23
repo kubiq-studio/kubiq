@@ -3,18 +3,18 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, ParentElement, StatefulInteractiveElement as _,
+    AnyElement, App, Context, Entity, IntoElement, ParentElement, StatefulInteractiveElement as _,
     Styled, Window, div, px,
 };
 use gpui_component::IconName;
-use kubiq_proto::providers::ItemView;
 
 use super::dialogs::{buttons, open_or_any};
 use super::parts::{self, assignee_filter, click, faint, item_id, provider_selector, trouble_line};
-use super::{list, preview, scroll, toolbar};
+use super::{list, preview, toolbar};
 use crate::app::AppState;
 use crate::state::Layer;
-use crate::state::items_dialogs::{Browse, Jump};
+use crate::state::items_dialogs::{Browse, ItemsDialog, Jump};
+use crate::state::items_rows::ItemsRow;
 use crate::state::settings::Status as Tone;
 use crate::theme;
 use crate::ui::dismiss;
@@ -45,12 +45,12 @@ pub fn render(
 
     // An item that the text named is alone in the list, outside the filters.
     let jumped = match &held.jump {
-        Jump::Found(at) => app.items.known.get(at),
+        Jump::Found(at, row) => app.items.known.get(at).map(|view| (view, *row)),
         _ => None,
     };
-    let rows: Vec<&ItemView> = match jumped {
-        Some(view) => vec![view],
-        None => held.list.rows(&app.items.known),
+    let (rows, key) = match jumped {
+        Some((view, row)) => (Rc::new(vec![view.re()]), (row, app.items.revision)),
+        None => (app.items.order(&held.list), app.items.rows_key(&held.list)),
     };
 
     let filters = div()
@@ -93,7 +93,7 @@ pub fn render(
         );
 
     let note = match &held.jump {
-        Jump::Found(_) => Some(status_line(
+        Jump::Found(..) => Some(status_line(
             Tone::Ok,
             "Went straight to the item, outside the filters.",
         )),
@@ -122,22 +122,34 @@ pub fn render(
         .collect();
 
     let waiting = !held.list.waiting.is_empty();
-    let left = scroll("browse-list")
-        .children(rows.iter().map(|one| row(app, held, one, &view)))
-        .children((rows.is_empty() && waiting).then(|| {
-            div().p_4().child(loading(
+    let left = if !rows.is_empty() {
+        let items = rows.clone();
+        list::rows(
+            app,
+            "browse-list",
+            key,
+            move || items.iter().cloned().map(ItemsRow::Item).collect(),
+            row,
+            &view,
+        )
+    } else if waiting {
+        div()
+            .flex_1()
+            .p_4()
+            .child(loading(
                 "browse-loading",
                 Some("Reading the work items\u{2026}"),
             ))
-        }))
-        .children((rows.is_empty() && !waiting).then(|| {
-            empty_page(
-                "No item matches",
-                "Widen the filters, or paste the id or the URL of the item.",
-                IconName::Inbox,
-                None,
-            )
-        }));
+            .into_any_element()
+    } else {
+        empty_page(
+            "No item matches",
+            "Widen the filters, or paste the id or the URL of the item.",
+            IconName::Inbox,
+            None,
+        )
+        .into_any_element()
+    };
 
     let narrow = f32::from(window.viewport_size().width) <= NARROW;
     let right = (!narrow).then(|| {
@@ -195,6 +207,7 @@ pub fn render(
         .child(faint(count).flex_none())
         .children(jumped.is_none().then(|| list::more(app, true, &view)))
         .child(buttons(
+            app,
             &held.purpose.confirm(picks),
             (picks == 0).then_some("Pick an item first"),
             &view,
@@ -217,7 +230,13 @@ pub fn render(
     )
 }
 
-fn row(app: &AppState, held: &Browse, view: &ItemView, entity: &Entity<AppState>) -> AnyElement {
+fn row(app: &AppState, row: &ItemsRow, entity: &Entity<AppState>, _: &App) -> AnyElement {
+    let (Some(ItemsDialog::Browse(held)), ItemsRow::Item(at)) = (&app.items.dialog, row) else {
+        return div().into_any_element();
+    };
+    let Some(view) = app.items.known.get(at) else {
+        return div().into_any_element();
+    };
     let at = view.re();
     let lit = held.at.as_ref() == Some(&at);
     let (shown, tick) = (at.clone(), at.clone());
