@@ -311,6 +311,10 @@ pub struct Contributions {
     /// half of [`Self::ext_handlers`]. Empty in the base. See `kubiq::ext::message`.
     #[cfg(feature = "ui")]
     pub ext_receivers: kubiq::ext::Registry<kubiq::ext::message::ExtReceiverSpec>,
+    /// The ways to sign a connection in that an edition adds to Settings › Connectors (`D308`).
+    /// Empty in the base. See `kubiq::ext::connector`.
+    #[cfg(feature = "ui")]
+    pub connectors: kubiq::ext::Registry<kubiq::ext::connector::ConnectorSpec>,
     /// The Admin group's rows and the right-click entries of an advanced PostgreSQL connection
     /// (`D265`). Seeded with the base's own four rows — Activity, Roles, Tablespaces, Settings;
     /// the menu group is empty in the base. See `kubiq::ext::db_admin`.
@@ -358,6 +362,8 @@ impl Default for Contributions {
             ext_panels: kubiq::ext::panel::base_registry(),
             #[cfg(feature = "ui")]
             ext_receivers: kubiq::ext::message::base_registry(),
+            #[cfg(feature = "ui")]
+            connectors: kubiq::ext::connector::base_registry(),
             #[cfg(feature = "ui")]
             db_admin_providers: kubiq::ext::db_admin::base_registry(),
         }
@@ -687,6 +693,7 @@ pub fn run(boot: Boot) {
         kubiq::ext::titlebar::install(boot.contributions.titlebar_items);
         kubiq::ext::panel::install(boot.contributions.ext_panels);
         kubiq::ext::message::install(boot.contributions.ext_receivers);
+        kubiq::ext::connector::install(boot.contributions.connectors);
         kubiq::ext::db_admin::install(boot.contributions.db_admin_providers);
         window(hub, paths, listener);
     }

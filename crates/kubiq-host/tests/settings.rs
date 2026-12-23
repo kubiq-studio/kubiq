@@ -180,6 +180,7 @@ fn a_ui_write_keeps_its_own_fields_and_leaves_the_hosts_alone() {
                 client_id: None,
                 oauth_app: None,
                 via: None,
+                own_cli: false,
             });
         })
         .unwrap();

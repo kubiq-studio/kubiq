@@ -79,6 +79,7 @@ fn connection(provider: ProviderId, label: &str, instance: Option<&str>) -> Conn
             client_id: None,
             oauth_app: None,
             via: None,
+            own_cli: false,
         },
         status: LoginStatus::Unknown,
         pinned: false,

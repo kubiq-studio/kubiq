@@ -5,7 +5,7 @@ kind: tech
 status: draft
 summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, API, store, browser, figure, canvas, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, project provider, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
-updated: 2026-12-22
+updated: 2026-12-23
 verified: 2026-12-22
 code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/ext.rs, crates/kubiq-host/src/ext.rs, crates/kubiq-host/src/mcp/ext.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/exec.rs, crates/kubiq-host/src/exec/mod.rs, crates/kubiq-host/src/exec/store.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/figure.rs, crates/kubiq-host/src/figures/mod.rs, crates/kubiq-host/src/figures/placing.rs, crates/kubiq-host/src/figures/illustrator.rs, crates/kubiq-host/src/mcp/figure.rs, crates/kubiq-proto/src/canvas.rs, crates/kubiq-host/src/canvas/mod.rs, crates/kubiq-host/src/canvas/page.rs, crates/kubiq-host/src/canvas/runs.rs, crates/kubiq-host/src/canvas/store.rs, crates/kubiq-host/src/canvas/save.rs, crates/kubiq-host/src/mcp/canvas.rs, crates/kubiq-host/src/shelf.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-proto/src/publish.rs, crates/kubiq-host/src/publish.rs, crates/kubiq/src/app/publish.rs, crates/kubiq-proto/src/share.rs, crates/kubiq-host/src/share/mod.rs, crates/kubiq-host/src/share/send.rs, crates/kubiq-host/src/share/pack.rs, crates/kubiq/src/app/share.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/tests.rs, crates/kubiq-host/src/tests/mod.rs, crates/kubiq-host/src/mcp/testing.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/providers.rs, crates/kubiq-host/src/tasksrc/projects/mod.rs, crates/kubiq-host/src/tasksrc/rights.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs, crates/kubiq-proto/src/api.rs]
 depends_on: [tech-architecture]
@@ -3839,6 +3839,11 @@ file on every question it asks of it and a minted fill would answer a different 
 `HOST_SETTINGS_SCHEMA` is 6 for the change, so a build that predates it refuses the file rather than
 rewriting it without the ids the keychain is now keyed by.
 
+`Connection.own_cli` marks a connection whose Azure CLI sign-in is in a folder of its own (`D308`).
+The folder is derived from the id on the host, so no path crosses the bus. `HOST_SETTINGS_SCHEMA` is
+31 for the field: an older build drops it on its next write, and the connection then signs in as
+whoever the user's own CLI is signed in as.
+
 **A saved remote host carries a name and an address, and never its token.** `HostSettings` grows a
 `remote_hosts` of `SavedRemoteHost`, so a host reached once can be offered again after a restart —
 but a token is credential material, and the rule that keeps it off a record is the same one
@@ -4735,7 +4740,8 @@ sets it.
 
 **The host hands it to one handler.** `kubiq_host::ext::Registry` holds the edition's handlers by
 id, empty in the base. The handler gets the asker's and every window's mailbox, the project's
-folder and `DbReach`, and it chooses the address of its answer. An edition's MCP server
+folder and `DbReach`, the connections that own a CLI sign-in (`connectors::own::OwnSignIns`) and a
+`PaneOpener`, and it chooses the address of its answer. An edition's MCP server
 (`kubiq_host::mcp::ext`, `D268`) can send `Ext` too: it gets every window's mailbox, and a draft an
 agent proposes reaches a window unasked. The handler runs on the coordinator's thread
 and must not block. **A message the host cannot hand on gets a refusal**
@@ -4748,6 +4754,16 @@ drops and logs one with no receiver. The base registers one demo receiver, `kubi
 one demo panel, `kubiq.ext-demo-panel` (home region Bottom). The kitchen sink's extension page sends
 `kubiq.ext-demo`, which no host handler serves, so the refusal comes back to the receiver and the
 page shows it.
+
+**A handler can open a terminal** (`PaneOpener`, `D308`). It gives a program and a tag of its own,
+from its thread or from the coordinator's. The coordinator starts the pane for the window that asked
+and calls `Handler::pane_opened` before the first output. The handler answers its window with an
+`Ext` that names the pane in `pane_id`. The window adopts the pane with
+`AppState::open_ext_terminal`, and from there the pane family carries its bytes. The pane belongs to
+no project, and it gets no dock panel. A program that ends leaves its last screen until the window
+closes the pane with `AppState::close_ext_terminal`. `Handler::pane_ended` says once that the pane
+is gone, with the exit code of a program that ended by itself. A window that went before the pane
+opened gets none.
 
 ## The tunnel channel — not a family
 

@@ -369,11 +369,15 @@ pub(super) fn page(app: &AppState, window: &Window, cx: &mut Context<AppState>) 
         }
     };
 
+    let ext_banner = connect
+        .ext
+        .and_then(crate::ext::connector::flow)
+        .and_then(|flow| (flow.banner)(app, cx));
     detail_page_at(
         PREFIX,
         &crumbs,
         move |_, window, cx| view.update(cx, |this, cx| this.connect_back(window, cx)),
-        detail_banners([confirm, connectors_banner(app, cx)]),
+        detail_banners([confirm, connectors_banner(app, cx), ext_banner]),
         body,
         footer,
         Some(&app.connect_scroll),
@@ -507,6 +511,7 @@ fn form(
     // ── Sign in with ────────────────────────────────────────────────
     // A way that cannot work stays in the row, disabled. Its reason names it.
     let ways = form.ways();
+    let picked = app.connect_ext().and_then(crate::ext::connector::flow);
     let pills = ways.iter().copied().map(|(kind, blocked)| {
         let view = view.clone();
         choice_group(
@@ -518,11 +523,34 @@ fn form(
         )
         .into_any_element()
     });
+    // An edition's flows follow the ways of the provider. A renewal keeps the way it had.
+    let again = app
+        .workbench
+        .settings
+        .connect
+        .as_ref()
+        .is_some_and(|connect| connect.replaces.is_some());
+    let flows = crate::ext::connector::flows()
+        .iter()
+        .filter(|flow| flow.provider == provider && !again)
+        .map(|flow| {
+            let view = view.clone();
+            let id = flow.id;
+            choice_group(
+                ElementId::Name(format!("{PREFIX}-ext-{}", id.0).into()),
+                &[(flow.label, None)],
+                usize::from(picked.is_none_or(|picked| picked.id != id)),
+                true,
+                move |_, _, cx| view.update(cx, |this, cx| this.pick_connect_ext(id, cx)),
+            )
+            .into_any_element()
+        });
     let ways = div()
         .flex()
         .flex_col()
         .gap_1()
-        .child(pill_row(pills))
+        .child(pill_row(pills.chain(flows)))
+        .children(picked.map(|flow| faint(flow.note)))
         .children(ways.iter().filter_map(|(kind, blocked)| {
             let label = way_label(*kind, provider);
             blocked.map(|why| faint(&format!("\u{201c}{label}\u{201d} cannot be used. {why}")))

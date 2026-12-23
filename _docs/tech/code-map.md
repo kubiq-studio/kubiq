@@ -159,7 +159,9 @@ crates/kubiq-host/src/
 │   ├── providers.rs
 │   ├── store.rs
 │   ├── tls.rs
-│   └── refresh.rs
+│   ├── refresh.rs
+│   ├── az.rs
+│   └── own.rs
 ├── index/
 │   ├── admit.rs
 │   ├── ceiling.rs
@@ -1019,7 +1021,8 @@ crates/kubiq/src/
 │   ├── db_admin.rs
 │   ├── message.rs
 │   ├── panel.rs
-│   └── facet.rs
+│   ├── facet.rs
+│   └── connector.rs
 └── devtools/
     ├── codec.rs
     ├── detect.rs
@@ -1194,8 +1197,10 @@ the documents in its row.
 | `crates/kubiq-host/src/cells.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
 | `crates/kubiq-host/src/cli_shortcut.rs` | [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq-host/src/connectors/app.rs` | [`features/connectors.md`](../features/connectors.md), [`wip/clone-a-project.md`](../wip/clone-a-project.md) |
+| `crates/kubiq-host/src/connectors/az.rs` | [`features/connectors.md`](../features/connectors.md) |
 | `crates/kubiq-host/src/connectors/flow.rs` | [`features/connectors.md`](../features/connectors.md) |
 | `crates/kubiq-host/src/connectors/mod.rs` | [`features/connectors.md`](../features/connectors.md) |
+| `crates/kubiq-host/src/connectors/own.rs` | [`features/connectors.md`](../features/connectors.md) |
 | `crates/kubiq-host/src/connectors/providers.rs` | [`features/connectors.md`](../features/connectors.md) |
 | `crates/kubiq-host/src/connectors/refresh.rs` | [`features/connectors.md`](../features/connectors.md) |
 | `crates/kubiq-host/src/connectors/store.rs` | [`features/connectors.md`](../features/connectors.md), [`wip/db-explorer.md`](../wip/db-explorer.md) |
@@ -1553,6 +1558,7 @@ the documents in its row.
 | `crates/kubiq/src/devtools/mod.rs` | [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/devtools/time.rs` | [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/devtools/uuids.rs` | [`features/workbench.md`](../features/workbench.md) |
+| `crates/kubiq/src/ext/connector.rs` | [`features/connectors.md`](../features/connectors.md) |
 | `crates/kubiq/src/ext/db_admin.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq/src/ext/facet.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md), [`architecture.md`](./architecture.md) |
 | `crates/kubiq/src/ext/id.rs` | [`architecture.md`](./architecture.md) |

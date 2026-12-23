@@ -105,6 +105,7 @@ impl AppState {
         Some(ConnectForm {
             provider: connect.provider,
             auth,
+            ext: connect.ext.is_some(),
             own_server: connect.own_server,
             app: connect.app,
             registration: match connect.app {
@@ -151,6 +152,7 @@ impl AppState {
             connect.forget_address |= another;
             connect.provider = provider;
             connect.own_server = false;
+            connect.ext = None;
             connect.faults.clear();
             // The first Microsoft connection is the likely one, so it is picked for the user.
             connect.via = first_entra;
@@ -218,8 +220,33 @@ impl AppState {
             && let ConnectStep::Choosing { auth, .. } = &mut connect.step
         {
             *auth = Some(kind);
+            connect.ext = None;
             connect.faults.clear();
         }
+        cx.notify();
+    }
+
+    /// Pick an edition's flow (`ext::connector`) in place of a way of the provider.
+    pub fn pick_connect_ext(&mut self, flow: crate::ext::SlotId, cx: &mut Context<Self>) {
+        if let Some(connect) = &mut self.workbench.settings.connect
+            && matches!(connect.step, ConnectStep::Choosing { .. })
+        {
+            connect.ext = Some(flow);
+            connect.faults.clear();
+        }
+        cx.notify();
+    }
+
+    /// The edition's flow picked on the page, while the page is up.
+    pub fn connect_ext(&self) -> Option<crate::ext::SlotId> {
+        self.workbench.settings.connect.as_ref()?.ext
+    }
+
+    /// Close the page. For an edition's flow that took over: the host has no flow to cancel, and
+    /// the next visit clears the fields.
+    pub fn close_connect(&mut self, cx: &mut Context<Self>) {
+        self.workbench.settings.connect = None;
+        self.workbench.settings.detail.confirm_back = false;
         cx.notify();
     }
 
@@ -355,6 +382,17 @@ impl AppState {
             return;
         }
         connect.faults = faults;
+        if let Some(flow) = connect.ext.and_then(crate::ext::connector::flow) {
+            if connect.faults.is_empty() {
+                let draft = crate::ext::connector::ConnectDraft {
+                    label: form.name.trim().to_string(),
+                    instance: form.instance().unwrap_or_default(),
+                };
+                (flow.start)(self, draft, cx);
+            }
+            cx.notify();
+            return;
+        }
         let Some(auth) = form.way().filter(|_| connect.faults.is_empty()) else {
             cx.notify();
             return;

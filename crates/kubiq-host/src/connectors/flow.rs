@@ -426,13 +426,13 @@ fn cli(job: &Job) -> Result<(), Failure> {
         return Err(ConnectError::NoApplication.into());
     }
     pending(job, ConnectStage::Exchanging);
-    let account = whoami(job, &cli_token(job)?, job.auth)?;
+    let account = whoami(job, &cli_token(job, None)?, job.auth)?;
     capture(job, Token::default(), account, Vec::new())
 }
 
-/// A Graph token from the Azure CLI, for the tenant the job names.
-fn cli_token(job: &Job) -> Result<String, Failure> {
-    refresh::az_token(job.instance.as_deref(), refresh::GRAPH)
+/// A Graph token from the Azure CLI, for the tenant the job names, out of the CLI folder `home`.
+fn cli_token(job: &Job, home: Option<&std::path::Path>) -> Result<String, Failure> {
+    refresh::az_token(job.instance.as_deref(), refresh::GRAPH, home)
         .map(|(token, _)| token)
         .map_err(|error| match error {
             refresh::TokenError::NotSignedIn => ConnectError::Denied.into(),
@@ -550,18 +550,19 @@ pub fn reach(settings: &Settings, store: &Store, id: ConnectionId) -> Vec<Reach>
 /// through the CLI is checked with a fresh token from the CLI.
 fn probe(job: &Job) -> Result<(), Failure> {
     let id = job.connection.ok_or(ConnectError::BadInstance)?;
-    let auth = job
-        .settings
-        .host()
+    let host = job.settings.host();
+    let record = host
         .connections
         .iter()
         .find(|held| held.id == id)
-        .map(|held| held.auth)
         .ok_or(ConnectError::BadInstance)?;
+    let auth = record.auth;
     let token = match auth {
         AuthKind::Cli => {
             pending(job, ConnectStage::Exchanging);
-            cli_token(job)?
+            let home = refresh::cli_home(&job.store, record)
+                .map_err(|error| ConnectError::Http(error.to_string()))?;
+            cli_token(job, home.as_deref())?
         }
         AuthKind::Entra => {
             pending(job, ConnectStage::Exchanging);
@@ -663,6 +664,7 @@ fn capture(job: &Job, token: Token, account: String, scopes: Vec<String>) -> Res
         client_id: job.client_id.clone(),
         oauth_app: job.oauth_app,
         via: (job.auth == AuthKind::Entra).then_some(job.via).flatten(),
+        own_cli: false,
     };
     let mut deleted = false;
     let settings = job

@@ -740,7 +740,7 @@ impl AppState {
                 // the host would never be told the pane is over — and being told is what makes
                 // it report the outcome. Ending it here is the whole of the successful path: a
                 // harness that finishes its own sign-in exits by itself.
-                if self.login_pane() == Some(pane_id) {
+                if self.login_pane() == Some(pane_id) || self.ext_terminals.contains(&pane_id) {
                     self.bus.send(Message::CloseWorkspace { pane_id });
                     return None;
                 }

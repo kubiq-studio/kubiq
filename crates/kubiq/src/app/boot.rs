@@ -2023,6 +2023,7 @@ impl AppState {
             session: SessionId::generate(),
             bus,
             terminals: HashMap::new(),
+            ext_terminals: HashSet::new(),
             geometry,
             pending_focus: None,
             settings_up: false,

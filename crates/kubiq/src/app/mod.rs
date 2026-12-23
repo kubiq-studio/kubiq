@@ -767,6 +767,9 @@ pub struct AppState {
     bus: Bus,
     /// One emulator per pane, keyed the way every message is.
     terminals: HashMap<PaneId, PaneTerminal>,
+    /// The emulators an edition draws itself (`open_ext_terminal`). Their panes belong to no
+    /// project and no dock.
+    ext_terminals: HashSet<PaneId>,
     /// Geometry an emulator measured for itself, on its way back into `PaneState`.
     geometry: flume::Sender<(PaneId, u16, u16)>,
     /// Whoever the keyboard is owed to, once there is a window to give it with.

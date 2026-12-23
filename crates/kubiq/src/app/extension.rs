@@ -120,6 +120,37 @@ impl AppState {
         self.bus.send(Message::Ext(message));
     }
 
+    /// Adopt a pane the edition's host half opened (`kubiq_host::ext::PaneOpener`): its emulator is
+    /// built and takes the keyboard. The edition draws it with `ui::terminal::pane`, in one place,
+    /// and drops it with [`Self::close_ext_terminal`]. The pane gets no dock panel.
+    pub fn open_ext_terminal(
+        &mut self,
+        pane_id: PaneId,
+        cols: u16,
+        rows: u16,
+        cx: &mut Context<Self>,
+    ) {
+        self.ext_terminals.insert(pane_id);
+        self.open_terminal(pane_id, cols, rows, theme::content_base(), cx);
+        self.pending_focus = Some(pane_id);
+        self.bus.send(Message::Focus { pane_id });
+        cx.notify();
+    }
+
+    /// Stop drawing an edition's pane, and stop what runs in it. Its host half then hears that the
+    /// pane ended. Safe on a pane that has already ended.
+    pub fn close_ext_terminal(&mut self, pane_id: PaneId, cx: &mut Context<Self>) {
+        if !self.ext_terminals.remove(&pane_id) {
+            return;
+        }
+        self.terminals.remove(&pane_id);
+        if self.pending_focus == Some(pane_id) {
+            self.pending_focus = None;
+        }
+        self.bus.send(Message::CloseWorkspace { pane_id });
+        cx.notify();
+    }
+
     /// An inbound `Message::Ext`: the receiver registered under its id takes it.
     pub(super) fn receive_ext(
         &mut self,

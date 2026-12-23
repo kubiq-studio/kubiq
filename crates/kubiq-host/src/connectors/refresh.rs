@@ -19,6 +19,7 @@
 //! Everything here talks to a network. A caller is a worker thread, never the coordinator's.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
@@ -342,7 +343,11 @@ pub fn token_for(
         return Ok(token);
     }
     let (token, expires_at) = match connection.auth {
-        AuthKind::Cli => az_token(connection.instance.as_deref(), resource)?,
+        AuthKind::Cli => az_token(
+            connection.instance.as_deref(),
+            resource,
+            cli_home(store, connection)?.as_deref(),
+        )?,
         _ => entra_token(settings, store, connection, resource)?,
     };
     cache().put(connection.id, resource, &token, expires_at);
@@ -541,17 +546,44 @@ fn cache() -> &'static TokenCache {
 
 // ── the Azure CLI ────────────────────────────────────────────────────
 
+/// The variable that names the Azure CLI's configuration folder, its sign-in included.
+pub const AZURE_CONFIG_DIR: &str = "AZURE_CONFIG_DIR";
+
+/// The CLI folder `connection` signs in from: its own when it owns one, `None` for the user's.
+/// A connection that owns one and has no folder is an error, never the user's own sign-in.
+pub fn cli_home(store: &Store, connection: &Connection) -> Result<Option<PathBuf>, TokenError> {
+    if !connection.own_cli {
+        return Ok(None);
+    }
+    store.cli_home(connection.id).map(Some).ok_or_else(|| {
+        TokenError::Failed("this host keeps no Azure CLI folder for the connection".to_string())
+    })
+}
+
 /// A token for `resource` from the Azure CLI (`az account get-access-token`), and its expiry in
 /// epoch seconds. The tenant comes from the instance when it names one, and is left to the CLI's
 /// own default when it is `organizations` or `common`.
 ///
+/// `home` is the CLI configuration folder to use (`AZURE_CONFIG_DIR`). `None` is the user's own.
+///
 /// Blocking: the CLI is a process. A caller is a worker thread.
-pub fn az_token(instance: Option<&str>, resource: &str) -> Result<(String, i64), TokenError> {
+pub fn az_token(
+    instance: Option<&str>,
+    resource: &str,
+    home: Option<&Path>,
+) -> Result<(String, i64), TokenError> {
     let resource = resource.trim();
     if resource.is_empty() || resource.starts_with('-') || resource.chars().any(char::is_control) {
         return Err(TokenError::Failed(format!("not a resource: {resource:?}")));
     }
-    let mut command = Command::new(if cfg!(windows) { "az.cmd" } else { "az" });
+    // A connection's own sign-in ran as the user's terminal runs the CLI, so its tokens are asked
+    // for the same way (`super::az`).
+    let mut command = match home {
+        Some(home) => super::az::discover()
+            .ok_or_else(|| TokenError::Failed(super::az::MISSING.to_string()))?
+            .command(home),
+        None => Command::new(if cfg!(windows) { "az.cmd" } else { "az" }),
+    };
     command.args([
         "account",
         "get-access-token",
@@ -735,6 +767,7 @@ mod tests {
             client_id: None,
             oauth_app: None,
             via,
+            own_cli: false,
         }
     }
 
@@ -798,7 +831,7 @@ mod tests {
     #[test]
     fn a_resource_that_reads_as_an_option_never_reaches_the_cli() {
         assert!(matches!(
-            az_token(None, "--debug"),
+            az_token(None, "--debug", None),
             Err(TokenError::Failed(_))
         ));
     }

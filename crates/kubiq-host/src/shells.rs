@@ -564,6 +564,49 @@ fn ask_user_path(budget: std::time::Duration) -> Option<Vec<PathBuf>> {
     )
 }
 
+/// The whole environment the user's own terminal starts with: the login, interactive shell's
+/// (`$SHELL`, else zsh, else sh), as NUL-separated `NAME=value` records. `None` when the probe
+/// failed or ran past `budget`, and off unix, where a window inherits the user's environment.
+/// Blocking: call it from a worker thread.
+#[cfg_attr(not(feature = "listener"), allow(dead_code))]
+pub(crate) fn ask_user_env(budget: std::time::Duration) -> Option<String> {
+    #[cfg(unix)]
+    {
+        let shell = [default_program(), "/bin/zsh".into(), "/bin/sh".into()]
+            .into_iter()
+            .find(|shell| Path::new(shell).is_file())?;
+        let out = run_bounded(
+            std::process::Command::new(shell).args([
+                "-l",
+                "-i",
+                "-c",
+                &format!("printf '%s' '{PATH_BEGIN}'; env -0; printf '%s' '{PATH_END}'"),
+            ]),
+            budget,
+        )?;
+        let start = out.find(PATH_BEGIN)? + PATH_BEGIN.len();
+        let len = out[start..].rfind(PATH_END)?;
+        Some(out[start..start + len].to_string())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = budget;
+        None
+    }
+}
+
+/// `name` in the folders of `path`, a `PATH` value.
+#[cfg_attr(not(feature = "listener"), allow(dead_code))]
+pub(crate) fn locate_on(name: &str, path: &OsStr) -> Option<PathBuf> {
+    let names = file_names(name);
+    std::env::split_paths(path).find_map(|dir| {
+        names
+            .iter()
+            .map(|file| dir.join(file))
+            .find(|candidate| is_executable(candidate))
+    })
+}
+
 /// Run `cmd` with no stdin and stderr dropped, and return its stdout — or `None` when it could not
 /// start or ran past `budget`, in which case it is killed. Stdout is drained on a thread of its own
 /// so a chatty rc file cannot fill the pipe and wedge the child, and is waited for only for what

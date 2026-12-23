@@ -35,6 +35,8 @@ pub struct ConnectForm {
     pub provider: ProviderId,
     /// The way in that the user picked. [`Self::way`] is the one that is used.
     pub auth: Option<AuthKind>,
+    /// An edition's flow signs in (`ext::connector`), so no way of the provider is used.
+    pub ext: bool,
     /// *Own server*, where the provider asks.
     pub own_server: bool,
     pub app: ConnectApp,
@@ -55,7 +57,11 @@ impl ConnectForm {
     }
 
     /// The way in that is used: the picked one while it is on offer, otherwise the first that works.
+    /// None while an edition's flow is picked.
     pub fn way(&self) -> Option<AuthKind> {
+        if self.ext {
+            return None;
+        }
         let ways = self.ways();
         let open = |kind: AuthKind| {
             ways.iter()
@@ -150,7 +156,7 @@ impl ConnectForm {
     pub fn check(&self) -> ConnectFaults {
         let mut faults = ConnectFaults::new();
         let way = self.way();
-        if way.is_none() {
+        if way.is_none() && !self.ext {
             faults.insert(
                 ConnectField::Way,
                 "No way to sign in works at this address.".into(),

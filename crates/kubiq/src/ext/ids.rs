@@ -267,6 +267,12 @@ pub const CANVAS_PANEL: SlotId = SlotId::new("kubiq.canvas");
 /// only the kitchen sink's demo receiver.
 pub const EXT_RECEIVER: SlotId = SlotId::new("ext-receiver");
 
+// ── The connector container (`ext::connector`, `D308`) ─────────────
+
+/// The ways to sign a connection in that an edition adds to Settings › Connectors — one group,
+/// empty in the base.
+pub const CONNECTOR_FLOW: SlotId = SlotId::new("connector-flow");
+
 // ── The database admin container (`ext::db_admin`, `D265`) ──────────
 
 /// The rows of the explorer's Admin group under an advanced connection. Each row names the

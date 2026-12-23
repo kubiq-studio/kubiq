@@ -21,7 +21,7 @@
 //! a blob's JSON, so `expires_at` is found without either half knowing about the other.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use agent_manager::Validity;
@@ -90,12 +90,46 @@ pub struct Store {
     /// provider may have rotated the refresh token, so the new one is kept here and stored at the
     /// next use ([`super::refresh::access_token`]).
     unsaved: Mutex<HashMap<ConnectionId, Token>>,
+    /// Where the connections that own a CLI sign-in keep it, one folder for each. `None` for a
+    /// store with no config root ([`Self::with_secrets`]).
+    cli_homes: Option<PathBuf>,
 }
 
 impl Store {
     /// The store under Kubiq's config root. Constructing does no I/O.
     pub fn open(root: &Path) -> Self {
-        Self::with_secrets(Box::new(OsSecretStore::new(root.join("keychain"))))
+        Self {
+            cli_homes: Some(root.join("connectors").join("azure-cli")),
+            ..Self::with_secrets(Box::new(OsSecretStore::new(root.join("keychain"))))
+        }
+    }
+
+    /// The Azure CLI's configuration folder (`AZURE_CONFIG_DIR`) of connection `id`, for one that
+    /// owns its CLI sign-in (`Connection::own_cli`). The folder may not exist yet.
+    pub fn cli_home(&self, id: ConnectionId) -> Option<PathBuf> {
+        self.cli_homes
+            .as_ref()
+            .map(|root| root.join(id.to_string()))
+    }
+
+    /// What the CLI folder of connection `id` says about its sign-in: `Unknown` when the CLI's
+    /// profile names an account, for the profile records no expiry, and `Missing` otherwise. A
+    /// file read, never a run of the CLI.
+    pub fn cli_status(&self, id: ConnectionId) -> LoginStatus {
+        let signed_in = self
+            .cli_home(id)
+            .and_then(|home| std::fs::read_to_string(home.join("azureProfile.json")).ok())
+            // The CLI writes the file with a byte order mark.
+            .and_then(|text| {
+                serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')).ok()
+            })
+            .and_then(|profile| Some(!profile.get("subscriptions")?.as_array()?.is_empty()))
+            .unwrap_or(false);
+        if signed_in {
+            LoginStatus::Unknown
+        } else {
+            LoginStatus::Missing
+        }
     }
 
     /// The store over another secret store. For a test, which gives it a memory store: the
@@ -106,6 +140,7 @@ impl Store {
             usable: OnceLock::new(),
             flights: Arc::default(),
             unsaved: Mutex::default(),
+            cli_homes: None,
         }
     }
 
