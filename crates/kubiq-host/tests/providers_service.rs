@@ -67,6 +67,8 @@ struct World {
     heads: Mutex<Vec<String>>,
     /// No new step gets as far as the provider: the read before it fails.
     cut: AtomicBool,
+    /// The titles of the new steps that `cut` stopped.
+    cut_off: Mutex<Vec<String>>,
     /// The next closed step hands its parent to Chen.
     taken: AtomicBool,
     /// A file that is no TOML any more after the next push of a pass.
@@ -383,6 +385,7 @@ impl TaskProvider for Fake {
         let half = self.0.half.swap(false, Ordering::SeqCst);
         if let ItemWrite::CreateStep { title } = write {
             if self.0.cut.load(Ordering::SeqCst) {
+                self.0.cut_off.lock().unwrap().push(title.clone());
                 return Err(unsent(Refusal::Unreachable("no route".into())));
             }
             let lost = self.0.lost.swap(false, Ordering::SeqCst);
@@ -2873,14 +2876,19 @@ fn a_provider_that_goes_away_stops_the_steps_and_leaves_no_mark() {
     let (desk, binding) = desk(vec![item("1", "One", vec![me()])]);
     let mission = desk.mission(&at(&binding, "1"));
     let steps = ["Write the code", "Write the test"].map(|title| desk.child(mission, title));
-    let writes = desk.world.writes.load(Ordering::SeqCst);
     desk.world.cut.store(true, Ordering::SeqCst);
     desk.start(mission);
     desk.until("the note", |desk| desk.says(mission, "no child item") > 0);
     // Time for the other step, if it were tried.
     std::thread::sleep(Duration::from_millis(300));
     desk.world.cut.store(false, Ordering::SeqCst);
-    assert_eq!(desk.world.writes.load(Ordering::SeqCst), writes + 1);
+    // The start changes the mission two times, so there can be two passes. Each one stops at the
+    // first step.
+    let cut_off = desk.world.cut_off.lock().unwrap().clone();
+    assert!(
+        cut_off.iter().all(|title| title == "Write the code"),
+        "{cut_off:?}"
+    );
     desk.until("no mark", |desk| desk.file().tried.is_empty());
     desk.done(steps[1]);
     desk.until("each step has its item", |desk| {
