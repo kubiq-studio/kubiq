@@ -236,7 +236,7 @@ GitLab, Jira, Bitbucket and Gitea follow as rows of the same table, with no new 
 | First view (`O6`, `U2`) | A searchable assignee filter that starts on *Me* and *Unassigned* |
 | Types that are tasks (`U3`) | A setting of each upstream. It starts with User Story, Bug and Product Backlog Item |
 | Connect page (`U8`) | Two steps |
-| Edition | The provider layer, GitHub and the pull requests are in the base |
+| Edition | The provider layer, the screens, the pull requests, GitHub and Trello are in the base. The Azure DevOps provider is not: it registers through the same registries. The Azure DevOps sign-in stays in the base |
 
 ## Related docs
 
