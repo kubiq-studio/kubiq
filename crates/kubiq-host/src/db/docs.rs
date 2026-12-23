@@ -177,11 +177,15 @@ pub fn run(o: &Origin, live: &mut DocLive, job: Job) -> bool {
         Job::Tree { node } => {
             let result = tree(&mut *live.conn, &node);
             let keep = keeps(&result);
+            if let Ok(listing) = &result {
+                o.keep(&node, listing);
+            }
             o.say(Message::DbTreeListing {
                 project_id: o.project,
                 conn: o.conn,
                 node,
                 result,
+                kept: None,
             });
             keep
         }
@@ -207,7 +211,10 @@ pub fn tree(conn: &mut dyn DocConnection, node: &DbNode) -> Result<DbListing, Db
         DbNode::Databases => conn.databases().map(DbListing::Names),
         DbNode::Collections { database } => conn.collections(database).map(DbListing::Collections),
         DbNode::Indexes { coll } => conn.indexes(coll).map(DbListing::Indexes),
-        DbNode::Schemas { .. } | DbNode::Objects { .. } | DbNode::Columns { .. } => {
+        DbNode::Schemas { .. }
+        | DbNode::Objects { .. }
+        | DbNode::Columns { .. }
+        | DbNode::Table { .. } => {
             return Err(not_relational(conn.kind()));
         }
     };
@@ -519,6 +526,7 @@ mod tests {
             files: store::Files {
                 list: root.join("db.toml"),
                 agents: root.join("db-agents.toml"),
+                structure: root.join("db-structure.sqlite"),
             },
             secrets: Arc::new(Secrets::new(root.clone(), Arc::new(MemoryKeys::new()))),
             runs: Arc::new(Runs::default()),
@@ -528,6 +536,7 @@ mod tests {
             closed: Default::default(),
             announce: false,
             dialled: None,
+            identity: None,
             activity_pid: Default::default(),
             ms_server: Default::default(),
             workspace: None,

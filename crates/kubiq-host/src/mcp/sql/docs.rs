@@ -130,7 +130,7 @@ pub fn listing_value(conn: &AgentConn, listing: DbListing) -> Result<Value, Stri
                 .collect();
             json!({"connection": conn.name, "indexes": rows})
         }
-        DbListing::Objects(_) | DbListing::Columns(_) => {
+        DbListing::Objects(_) | DbListing::Columns(_) | DbListing::Table { .. } => {
             return Err("unexpected listing".to_string());
         }
     })

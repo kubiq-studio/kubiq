@@ -1334,7 +1334,9 @@ fn refusal(message: &Message) -> Option<Message> {
             project_id,
             conn,
             node,
+            ..
         } => DbTreeListing {
+            kept: None,
             project_id: *project_id,
             conn: *conn,
             node: node.clone(),

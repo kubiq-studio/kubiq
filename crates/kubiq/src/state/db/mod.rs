@@ -266,6 +266,14 @@ impl DbState {
             }
             _ => {}
         }
+        match &state {
+            DbConnState::Connected { .. } => self.tree.set_up(conn, true),
+            // A tab dials a session of its own while the tree's may be up.
+            DbConnState::Connecting => {}
+            DbConnState::Idle | DbConnState::NeedsPassword | DbConnState::Failed(_) => {
+                self.tree.set_up(conn, false)
+            }
+        }
         self.states.insert(conn, state);
     }
 

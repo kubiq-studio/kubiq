@@ -541,7 +541,9 @@ fn list_objects(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result
                 .collect();
             json!({"connection": conn.name, "objects": rows})
         }
-        DbListing::Columns(_) => return Err("unexpected listing".to_string()),
+        DbListing::Columns(_) | DbListing::Table { .. } => {
+            return Err("unexpected listing".to_string());
+        }
         listing @ (DbListing::Collections(_) | DbListing::Indexes(_)) => {
             docs::listing_value(&conn, listing)?
         }

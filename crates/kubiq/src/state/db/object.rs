@@ -73,7 +73,7 @@ pub fn object_ref(node: &super::tree::Node) -> Option<PgObjectRef> {
                     schema,
                     name,
                 }),
-                ObjectKind::Function => Some(PgObjectRef::Function {
+                ObjectKind::Function | ObjectKind::Procedure => Some(PgObjectRef::Function {
                     database,
                     schema,
                     name,

@@ -121,6 +121,7 @@ fn node(id: &str, conn: DbConnId, kind: NodeKind, label: &str, children: Vec<Nod
         expanded: true,
         load: Load::Done,
         children,
+        kept: None,
     }
 }
 

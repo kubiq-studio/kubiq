@@ -20,7 +20,7 @@ use gpui::{
 use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 
-use kubiq_proto::db::{DbConnState, DbKeystore, ObjectKind};
+use kubiq_proto::db::{DbConnState, DbKeystore, ObjectKind, PartKind};
 
 use crate::app::AppState;
 use crate::state::MenuId;
@@ -242,6 +242,15 @@ fn add_page(cx: &mut Context<AppState>) -> AnyElement {
     .into_any_element()
 }
 
+/// What a connection that is down says about the tree under it.
+fn kept_tip(at: chrono::DateTime<chrono::Utc>) -> String {
+    let at = at.with_timezone(&chrono::Local);
+    format!(
+        "Not connected. Structure read {}",
+        at.format("%Y-%m-%d %H:%M")
+    )
+}
+
 /// The mark a row leads with, and its colour.
 fn mark(node: &Node, state: &DbConnState) -> (Icon, Rgba) {
     match &node.kind {
@@ -261,19 +270,31 @@ fn mark(node: &Node, state: &DbConnState) -> (Icon, Rgba) {
             ObjectKind::Table => (Icon::new(IconName::LayoutDashboard), theme::accent()),
             ObjectKind::Synonym => (Icon::new(IconName::ExternalLink), theme::text_muted()),
             ObjectKind::Sequence => (Icon::new(IconName::SortAscending), theme::text_muted()),
-            ObjectKind::Function => (Icon::new(IconName::SquareTerminal), theme::text_muted()),
+            ObjectKind::Function => (Icon::new(KubiqIcon::DbFunction), theme::text_muted()),
+            ObjectKind::Procedure => (Icon::new(KubiqIcon::DbProcedure), theme::text_muted()),
+            ObjectKind::Type => (Icon::new(KubiqIcon::DbType), theme::text_muted()),
+            ObjectKind::Event => (Icon::new(KubiqIcon::DbEvent), theme::text_muted()),
             _ => (Icon::new(IconName::Eye), theme::info()),
         },
-        NodeKind::Column { pk: true } => (Icon::new(IconName::Asterisk), theme::warning()),
+        NodeKind::Folder(_) => (Icon::new(IconName::Folder), theme::text_faint()),
+        NodeKind::Column { pk: true } => (Icon::new(KubiqIcon::DbPrimaryKey), theme::warning()),
         NodeKind::Column { pk: false } => (Icon::new(IconName::Dash), theme::text_faint()),
+        NodeKind::Part(part) => match part {
+            PartKind::PrimaryKey => (Icon::new(KubiqIcon::DbPrimaryKey), theme::warning()),
+            PartKind::ForeignKey => (Icon::new(KubiqIcon::DbForeignKey), theme::info()),
+            PartKind::Unique | PartKind::Check => {
+                (Icon::new(KubiqIcon::DbConstraint), theme::text_muted())
+            }
+            PartKind::UniqueIndex => (Icon::new(KubiqIcon::DbIndex), theme::warning()),
+            PartKind::Index => (Icon::new(KubiqIcon::DbIndex), theme::text_muted()),
+            PartKind::Trigger => (Icon::new(KubiqIcon::DbTrigger), theme::text_muted()),
+        },
         NodeKind::Note => (Icon::new(IconName::Dash), theme::text_faint()),
         NodeKind::Admin => (Icon::new(IconName::Settings), theme::text_faint()),
         NodeKind::Collection { .. } => (Icon::new(IconName::Inbox), theme::accent()),
         NodeKind::Indexes(_) => (Icon::new(IconName::Folder), theme::text_faint()),
-        NodeKind::Index { unique: true } => (Icon::new(IconName::SortAscending), theme::warning()),
-        NodeKind::Index { unique: false } => {
-            (Icon::new(IconName::SortAscending), theme::text_muted())
-        }
+        NodeKind::Index { unique: true } => (Icon::new(KubiqIcon::DbIndex), theme::warning()),
+        NodeKind::Index { unique: false } => (Icon::new(KubiqIcon::DbIndex), theme::text_muted()),
         // The entry's own mark (`ext::db_admin`), in the one colour every Admin row takes.
         NodeKind::AdminPanel(id) => (
             crate::ext::db_admin::entry(*id)
@@ -309,6 +330,10 @@ fn line(
         false => Disclosure::Gap,
     };
     let (icon, tint) = mark(node, &state);
+    // The tree of a connection that is down, as the host kept it.
+    let kept = matches!(node.kind, NodeKind::Connection)
+        .then(|| db.tree.kept_at(conn))
+        .flatten();
 
     let failed = match &node.load {
         Load::Failed(message) => Some(message.clone()),
@@ -319,8 +344,13 @@ fn line(
         (NodeKind::Connection, _, DbConnState::Connected { server }) if !server.is_empty() => {
             (theme::text(), format!("{} \u{b7} {server}", node.label))
         }
+        (NodeKind::Connection, _, _) if let Some(at) = kept => (
+            theme::text(),
+            format!("{} \u{b7} {}", node.label, kept_tip(at)),
+        ),
         (
             NodeKind::Column { .. }
+            | NodeKind::Folder(_)
             | NodeKind::Group(_)
             | NodeKind::Note
             | NodeKind::Admin
@@ -338,14 +368,34 @@ fn line(
                 false => format!("{} \u{b7} {}", node.label, node.detail),
             },
         ),
+        (NodeKind::Part(part), _, _) => (
+            theme::text(),
+            match node.detail.is_empty() {
+                true => format!("{} \u{b7} {}", node.label, part.label()),
+                false => format!(
+                    "{} \u{b7} {} \u{b7} {}",
+                    node.label,
+                    part.label(),
+                    node.detail
+                ),
+            },
+        ),
         _ => (theme::text(), node.label.clone()),
     };
-    // A synonym's own name is never the part that gives: it keeps its width, and the target
-    // beside it takes what is left and truncates, with the full `db.schema.object` as its tooltip.
-    let alias = matches!(&node.kind, NodeKind::Object(obj) if obj.kind == ObjectKind::Synonym)
-        && node.detail.starts_with("-> ");
-    let tooltip = match (alias, &failed) {
-        (true, None) => format!("{} {}", node.label, node.detail),
+    // A name with a detail that can be long is never the part that gives: it keeps its width, and
+    // the detail beside it takes what is left and truncates, with the whole of it as its tooltip.
+    // A synonym's is its target, shown without what it shares with the synonym and told in full.
+    let target = match &node.kind {
+        NodeKind::Object(obj) => obj.target.as_ref(),
+        _ => None,
+    };
+    let beside = match (&node.kind, target) {
+        (_, Some(target)) => Some(target.to_string()),
+        (NodeKind::Part(_), _) if !node.detail.is_empty() => Some(node.detail.clone()),
+        _ => None,
+    };
+    let tooltip = match (target, &failed) {
+        (Some(target), None) => format!("{} -> {target}", node.label),
         _ => tooltip,
     };
     let name = elided_with(("db-name", ix), node.label.clone(), tooltip, text, px(font));
@@ -358,7 +408,11 @@ fn line(
         font,
         disclosure,
         icon.with_size(Size::XSmall).text_color(tint),
-        if alias { name.flex_none() } else { name },
+        if beside.is_some() {
+            name.flex_none()
+        } else {
+            name
+        },
     )
     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
         this.click_db_row(conn, click_id.clone(), event.click_count(), window, cx);
@@ -391,12 +445,11 @@ fn line(
         _ => RootStatus::Idle,
     };
     let status_slot = root_status(("db-status", ix), status);
-    if alias {
-        let target = node.detail.clone();
+    if let Some(whole) = beside {
         line = line.child(elided_with(
             ("db-target", ix),
-            target.clone(),
-            target.trim_start_matches("-> ").to_string(),
+            node.detail.clone(),
+            whole,
             theme::text_faint(),
             meta,
         ));
@@ -419,6 +472,20 @@ fn line(
                     .bg(theme::db_read_only_soft())
                     .child(badge("read-only", theme::db_read_only())),
             );
+        }
+        if let Some(at) = kept
+            && matches!(state, DbConnState::Idle)
+        {
+            line = line.child(icon_button_if(
+                ("db-connect", ix),
+                IconName::RotateCw,
+                format!("Connect \u{b7} {}", kept_tip(at)),
+                true,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.connect_db(conn, cx);
+                }),
+            ));
         }
         if matches!(state, DbConnState::Failed(_)) {
             line = line.child(icon_button_if(

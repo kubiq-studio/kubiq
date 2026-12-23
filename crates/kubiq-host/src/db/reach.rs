@@ -209,6 +209,7 @@ impl DbReach {
             closed: Default::default(),
             announce: false,
             dialled: None,
+            identity: None,
             activity_pid: Default::default(),
             ms_server: Default::default(),
             workspace: None,

@@ -6,7 +6,7 @@ status: draft
 summary: The rail's opt-in DB mode — the project's saved database connections (PostgreSQL, MySQL/MariaDB, SQLite, SQL Server, Databricks, MongoDB, Azure Cosmos DB) and the Databases section that edits them, the explorer tree, table tabs that page, filter and edit rows, SQL tabs with a timer, Stop, Explain and a read-only guard enforced in three layers by the host, the DBML export, where `db.toml` and the sealed passwords live, and the `kubiq-db` engine and host sessions behind it.
 read_when: you are changing the DB mode — the explorer, a table or SQL tab, the connection form, the Databases settings section, the host's database sessions, how a password is kept, or the `kubiq-db` engine
 updated: 2026-12-17
-verified: 2026-12-22
+verified: 2026-12-23
 code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-db/src/doc.rs, crates/kubiq-db/src/driver/doc.rs, crates/kubiq-db/src/driver/mongo.rs, crates/kubiq-db/src/driver/cosmos.rs, crates/kubiq-db/src/conn/mongo.rs, crates/kubiq-db/src/conn/cosmos.rs, crates/kubiq-host/src/db/docs.rs, crates/kubiq-host/src/mcp/sql/docs.rs, crates/kubiq-host/src/mcp/store/mod.rs, crates/kubiq-host/src/mcp/store/confirm.rs, crates/kubiq-host/src/data/agent.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs, crates/kubiq-host/src/db/queries.rs, crates/kubiq/src/state/db/queries.rs, crates/kubiq/src/app/db/queries.rs, crates/kubiq/src/ui/db/queries.rs, crates/kubiq/tests/db_queries.rs, crates/kubiq/src/state/db/docs.rs, crates/kubiq/src/state/db/form.rs, crates/kubiq/src/app/db/docs.rs, crates/kubiq/src/app/db/explorer.rs, crates/kubiq/src/app/db/settings.rs, crates/kubiq/src/ui/db/docs.rs]
 depends_on: [feat-workbench, tech-transport, tech-ui, tech-architecture]
 review_cycle: monthly
@@ -150,15 +150,41 @@ a copied config root — is never an error: the explorer prompts for it, and ans
 *Remember* seals it again.
 
 **The explorer is a lazy tree.** `connection → database → [schema] → object group → object →
-column`, one request per first expansion, and a filter bar over it that narrows what is *loaded* by
+folder → column or part`, one request per first expansion, and a filter bar over it that narrows what is *loaded* by
 name, case-insensitive, keeping each match's ancestors, and never fetches. A connection row says
 where it stands with `kit::root_status`, a small decorator at the row's right end: a spinner while it connects or loads, a green dot when connected, a red triangle on failure (with a retry) and a struck eye when it needs a password, each with a tooltip. A `read-only` tag shows too. Every explorer section (databases, storage, knowledge base) uses the same decorator, and the same `kit::section_loading` row while its list loads. The empty pages scroll when the section is short. A and a table row
-carries its approximate row count, right-aligned (`~12.3k`); a synonym's own name is never truncated — its `-> target` label shrinks instead, with the full `db.schema.object` in its tooltip. Double-click on a table or view opens
+carries its approximate row count, right-aligned (`~12.3k`); a synonym's own name is never truncated — its `-> target` label shrinks instead. The label leaves out the database, and then the schema, that the target shares with the synonym. The tooltip has the full `db.schema.object`. Double-click on a table or view opens
 its tab. The right-click menu is per row: a connection offers Connect or Disconnect (with New SQL
 editor and Refresh when connected), Edit connection…, **Enable advanced mode** or **Disable advanced mode** (connected or idle, only on a PostgreSQL or SQL Server connection that is not read-only) and Remove; a database or schema, New SQL
 editor and Refresh counts; a table or view, Open data, Open in SQL editor (its `SELECT`
-prefilled), Copy name and Refresh; a column, Copy name. Down and Tab step from the filter onto the
+prefilled), Copy name and Refresh; a column, a constraint, an index, a trigger or a type, Copy name. Down and Tab step from the filter onto the
 tree, Escape clears the query, Enter opens what the query landed on.
+
+**The object groups follow the engine** (`DbKind::object_kinds`). An empty group is left out.
+
+| Engine | Groups |
+|---|---|
+| PostgreSQL | Tables, Views, Materialized views, Sequences, Functions, Procedures, Types |
+| SQL Server | Tables, Views, Synonyms, Sequences, Functions, Procedures, Types |
+| MySQL, MariaDB | Tables, Views, Functions, Procedures, Events |
+| Databricks | Tables, Views, Functions |
+| SQLite | Tables, Views |
+
+**A table opens on folders.** One `DbNode::Table` listing fills Columns, which starts open, and
+Constraints, Indexes and Triggers. An empty folder is left out. A view and a synonym open the same
+way, and a synonym has its target's. Each kind of row has its own icon, from the `db` category of
+`assets/icons/icons.yaml`. What each engine lists is the table in `driver/parts.rs`. SQLite lists no
+check constraints. Databricks lists keys only.
+
+**The structure opens with no connection.** The host keeps each listing (`db/kept.rs`), and an
+expansion while the connection is down takes the kept one. It dials only when nothing is kept. The
+connection's tooltip says when the structure was read, and a Connect button is on the row. A
+disconnect leaves the tree as it is. When the connection comes up, the open rows are read again in
+place. Refresh always asks the server. While the tree's session is quiet, the host reads in the
+background the connection's own database and the tables of each schema that opens. It does not do
+this for Databricks, where a query keeps a billed warehouse awake, nor for a document store. A
+connection that now names another server, database or user finds nothing kept. Removing a connection
+removes what was kept for it.
 
 **A table opens in one object tab.** A double-click on a table or view row, or **Open data**,
 opens the object's tab on **Data** (`PanelKind::DbItem`, `state/db/item.rs`). An object that is
@@ -320,6 +346,7 @@ The messages, ids and failure kinds are the database family of
 | Password key | one per install, 32 bytes, in the OS keychain as `db` / `secrets-key` |
 | Sealing | AES-256-GCM through `ring`, a fresh 96-bit nonce per write, associated data `kubiq-db:v1:<project id>:<connection id>` |
 | Log | target `kubiq_db::sql` and `kubiq_host::db`, subsystem Database; SQL cut at 2 000 characters; no connection string or password |
+| Kept structure | `<config root>/projects/<ulid>/local/db-structure.sqlite`, one row per listing, by connection and `DbNode`, under a hash of what the connection reaches. A cache: private, never in the project folder, and made again when it is lost |
 | Query store | `<data dir>/local/queries/`, one file per query, store paths relative to it with `/`; private, never tracked |
 | Connection cache | `<data dir>/local/query-connections.toml`, `version = 1`, a `[connections]` table from a query file's address (`queries/<path>` or `files/<path>`) to a connection id, and a `[databases]` table from an address to the database it selects first; missing or broken reads as empty |
 | Query address | `kubiq://<project>/queries/<path>` (`View::Query`), opened in the DB lens |
@@ -338,7 +365,7 @@ parsing and `DatabricksAuth`), `value.rs` (`DataType`, `Value`, `parse_input`), 
 `validate_fragment`, `RowEdit`, `render_batch`). The `drivers` feature adds `driver/` — the
 `Connection` trait, `connect` and the engines (`sqlite.rs`, `postgres.rs`, `mysql.rs`,
 `mssql.rs`) and the Databricks driver (`databricks.rs`, REST over blocking `ureq`, no JDBC), plus the `EXPLAIN` parsers in `driver/plan.rs` and the structure queries in
-`driver/structure.rs`. `dbml.rs` is the structure model and `to_dbml`, in the default half. The interface links the default half
+`driver/structure.rs`, and the constraints, indexes and triggers of a table in `driver/parts.rs`. `dbml.rs` is the structure model and `to_dbml`, in the default half. The interface links the default half
 and `just ui` fails if a driver crate reaches its tree; only the host enables `drivers`.
 `crates/kubiq-proto/src/db.rs` re-exports the model and adds the records the contract owns.
 
@@ -354,7 +381,8 @@ the same `TokenLookup` as Databricks, for the resource `https://cosmos.azure.com
 **The host, `crates/kubiq-host/src/db/`.** `mod.rs` is `Db`, a concrete service the coordinator owns
 behind the `db` feature (part of `full`), and installs `aws-lc-rs` as the process's default TLS
 provider (`D200`). `store.rs` reads and writes `db.toml`; `secrets.rs` seals and opens passwords, with the
-key taken from the connector family's secret store (`connectors/store.rs`). `session.rs` is one
+key taken from the connector family's secret store (`connectors/store.rs`). `kept.rs` is the kept structure
+and the background read that fills it. `session.rs` is one
 worker thread per table or SQL tab, plus one *meta* session per `(window, connection)` for the tree,
 each holding one driver connection and a job queue, connecting on its first job; the list itself
 runs on one ordered admin thread, and Test and file creation on one-off threads. `jobs.rs` turns

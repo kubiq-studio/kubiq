@@ -465,6 +465,7 @@ fn a_document_job_on_a_sql_connection_is_unsupported() {
         node: DbNode::Collections {
             database: "main".into(),
         },
+        kept: false,
     });
     let listed = rig.next(|m| match m {
         Message::DbTreeListing { result, .. } => Some(result),
@@ -550,6 +551,7 @@ fn the_tree_lists_databases_objects_and_columns() {
             project_id: rig.project,
             conn,
             node,
+            kept: false,
         });
         rig.next(|m| match m {
             Message::DbTreeListing { result, .. } => Some(result),
@@ -580,6 +582,101 @@ fn the_tree_lists_databases_objects_and_columns() {
         ["id", "name"]
     );
     assert!(columns[0].is_pk);
+}
+
+/// Ask one node of the tree, and answer its listing and when a kept one was read.
+fn ask_tree(
+    rig: &Rig,
+    conn: DbConnId,
+    node: DbNode,
+    kept: bool,
+) -> (
+    Result<DbListing, DbFailure>,
+    Option<chrono::DateTime<chrono::Utc>>,
+) {
+    rig.send(Message::DbTree {
+        project_id: rig.project,
+        conn,
+        node: node.clone(),
+        kept,
+    });
+    rig.next(|m| match m {
+        Message::DbTreeListing {
+            node: of,
+            result,
+            kept,
+            ..
+        } if of == node => Some((result, kept)),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_structure_is_kept_and_answers_without_the_database() {
+    let rig = Rig::new();
+    let conn = rig.people();
+    let person = DbNode::Table { table: person() };
+    // Nothing is kept: the ask goes to the database, and the walk follows it down.
+    let (listing, kept) = ask_tree(&rig, conn, DbNode::Databases, true);
+    assert!(listing.is_ok() && kept.is_none());
+    let file = rig
+        .dir
+        .path()
+        .join("config/projects")
+        .join(rig.project.to_string())
+        .join("local")
+        .join(super::kept::FILE);
+    let started = Instant::now();
+    loop {
+        let rows: i64 = rusqlite::Connection::open(&file)
+            .and_then(|db| {
+                db.query_row(
+                    "SELECT count(*) FROM listing_1 WHERE node LIKE '%\"person\"%'",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap_or_default();
+        if rows > 0 {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the walk never kept the table"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    rig.send(Message::DbDisconnect {
+        project_id: rig.project,
+        conn,
+    });
+    std::fs::remove_file(rig.dir.path().join("people.sqlite")).unwrap();
+    let (listing, kept) = ask_tree(&rig, conn, person.clone(), true);
+    let Ok(DbListing::Table { columns, parts }) = listing else {
+        panic!("{listing:?}")
+    };
+    assert!(kept.is_some(), "it says when it was read");
+    assert_eq!(columns.len(), 2);
+    assert!(
+        parts
+            .iter()
+            .any(|p| p.kind == kubiq_db::PartKind::PrimaryKey && p.detail == "(id)")
+    );
+    // The same ask without `kept` needs the database, which is gone.
+    let (listing, _) = ask_tree(&rig, conn, person, false);
+    assert!(listing.is_err());
+
+    rig.send(Message::DeleteDbConnection {
+        project_id: rig.project,
+        id: conn,
+    });
+    rig.listed();
+    let left: i64 = rusqlite::Connection::open(&file)
+        .unwrap()
+        .query_row("SELECT count(*) FROM listing_1", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(left, 0, "a removed connection leaves nothing");
 }
 
 #[test]
@@ -1095,6 +1192,7 @@ fn a_batch_of_edits_is_one_transaction_and_a_failure_rolls_all_of_it_back() {
         project_id: rig.project,
         conn,
         node: DbNode::Columns { table: person() },
+        kept: false,
     });
     let DbListing::Columns(columns) = rig
         .next(|m| match m {
@@ -1206,6 +1304,7 @@ fn a_password_that_cannot_be_opened_is_a_prompt_and_the_answer_connects() {
         project_id: rig.project,
         conn,
         node: DbNode::Databases,
+        kept: false,
     });
     let result = rig.next(|m| match m {
         Message::DbTreeListing { result, .. } => Some(result),

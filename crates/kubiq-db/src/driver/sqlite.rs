@@ -20,8 +20,9 @@ use rusqlite::{Connection as Db, InterruptHandle, OpenFlags, Statement, types::V
 
 use super::{
     CancelHandle, ColumnMeta, Connection, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind,
-    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableRef, Watchdog, canonical,
-    database_or_current, log_statement, loggable, plan, strip_terminator, structure,
+    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TablePart, TableRef, Watchdog,
+    canonical, database_or_current, log_statement, loggable, parts, plan, strip_terminator,
+    structure,
 };
 use crate::conn::{ConnectionConfig, DbKind, ParseError};
 use crate::value::{DataType, Value};
@@ -475,33 +476,48 @@ impl Connection for Sqlite {
         log_statement(DbKind::Sqlite, what, sql, self.read_only, started, result)
     }
 
+    fn parts(
+        &mut self,
+        database: &str,
+        _schema: Option<&str>,
+        table: Option<&str>,
+    ) -> Result<Vec<(String, TablePart)>> {
+        let db = database_or_current(Some(self.current.clone()), database)?;
+        parts::read(DbKind::Sqlite, &db, None, table, |sql| {
+            text_rows(&self.db, sql)
+        })
+    }
+
     fn structure(&mut self, database: &str, scope: &StructureScope) -> Result<Structure> {
         let db = database_or_current(Some(self.current.clone()), database)?;
         if !self.database_names()?.contains(&db) {
             return Err(DbError::NotFound(format!("database {db}")));
         }
-        structure::introspect(DbKind::Sqlite, &db, scope, |sql| {
-            let mut stmt = self.db.prepare(sql).map_err(query_err)?;
-            let width = stmt.column_count();
-            stmt.query_map([], |r| {
-                (0..width)
-                    .map(|i| {
-                        Ok(match r.get_ref(i)? {
-                            ValueRef::Null => None,
-                            ValueRef::Integer(n) => Some(n.to_string()),
-                            ValueRef::Real(x) => Some(x.to_string()),
-                            ValueRef::Text(t) | ValueRef::Blob(t) => {
-                                Some(String::from_utf8_lossy(t).into_owned())
-                            }
-                        })
-                    })
-                    .collect()
-            })
-            .map_err(query_err)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(query_err)
-        })
+        structure::introspect(DbKind::Sqlite, &db, scope, |sql| text_rows(&self.db, sql))
     }
+}
+
+/// A catalog query with every cell as text.
+fn text_rows(db: &Db, sql: &str) -> Result<structure::Rows> {
+    let mut stmt = db.prepare(sql).map_err(query_err)?;
+    let width = stmt.column_count();
+    stmt.query_map([], |r| {
+        (0..width)
+            .map(|i| {
+                Ok(match r.get_ref(i)? {
+                    ValueRef::Null => None,
+                    ValueRef::Integer(n) => Some(n.to_string()),
+                    ValueRef::Real(x) => Some(x.to_string()),
+                    ValueRef::Text(t) | ValueRef::Blob(t) => {
+                        Some(String::from_utf8_lossy(t).into_owned())
+                    }
+                })
+            })
+            .collect()
+    })
+    .map_err(query_err)?
+    .collect::<rusqlite::Result<Vec<_>>>()
+    .map_err(query_err)
 }
 
 fn cell(v: ValueRef<'_>, meta: &ColumnMeta) -> Value {

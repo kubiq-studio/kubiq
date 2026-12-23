@@ -123,6 +123,7 @@ And the derived half, under `local/`:
             ├── data-secrets.toml  that project's sealed object-store secret parts, under the database key
             ├── data-local.toml    the machine's part of an object-store connection: its SSH profile and Kubiq connection ids, its ambient choice
             ├── db-agents.toml     what agents may do with each database connection, this machine's
+            ├── db-structure.sqlite    the structure each database connection last listed, a cache
             ├── reviews.json       this person's review drafts that are not published
             ├── queries/           the query store: this person's private query files, never committed
             ├── query-connections.toml   the connection each query file last ran on, a cache

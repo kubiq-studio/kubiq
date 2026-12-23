@@ -71,6 +71,8 @@ pub struct Files {
     pub list: PathBuf,
     /// `<config root>/projects/<ulid>/local/db-agents.toml`, this machine's.
     pub agents: PathBuf,
+    /// The kept structure ([`super::kept`]), beside it: this machine's.
+    pub structure: PathBuf,
 }
 
 impl Files {
@@ -78,11 +80,11 @@ impl Files {
     /// is always under the config root — never in `.kubiq/`, inside the project's folder, where the
     /// agents it governs work and could grant themselves access.
     pub fn of(root: &Path, dirs: &ProjectDirs, project: ProjectId) -> Self {
+        let local = ProjectData::under_config(root, project).local();
         Self {
             list: dirs.data(project).db_connections(),
-            agents: ProjectData::under_config(root, project)
-                .local()
-                .join(AGENTS_FILE),
+            agents: local.join(AGENTS_FILE),
+            structure: local.join(super::kept::FILE),
         }
     }
 }
@@ -359,6 +361,7 @@ mod tests {
         Files {
             list: path.to_path_buf(),
             agents: path.with_file_name("local").join(AGENTS_FILE),
+            structure: path.with_file_name("local").join(super::super::kept::FILE),
         }
     }
 

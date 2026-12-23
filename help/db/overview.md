@@ -22,7 +22,7 @@ a project asks for it: open the project's settings, go to **General**, and light
 | **+** (**Add connection**) in the explorer header | Opens the connection form |
 | The gear (**Database settings**) | Opens the project's settings on **Databases**, which lists every connection with **Test**, **Edit** and **Remove**; see [Project databases](settings-project-databases) |
 | The filter above the tree | Narrows what is already loaded, by name |
-| The tree | Connections, then databases, schemas, tables and views, then columns; each level loads when first opened |
+| The tree | Connections, then databases, schemas, and one folder for each kind of object: tables, views, synonyms, sequences, functions, procedures, types and events, as the engine has them. A table opens on **Columns**, **Constraints**, **Indexes** and **Triggers**. Each level loads when first opened. Kubiq keeps what it read, so the tree also opens when the connection is down |
 | A table row | Double-click to open its tab on **Data**; its approximate row count sits at the right. A table that is open already brings its tab forward |
 | **Data**, **Structure**, **DDL** (advanced connections) | The subtabs of an object's tab. **Data** is the grid. **Structure** is the properties, with its own row of views. **DDL** is the statement that creates the object. A function, a sequence, a schema or a database has no **Data** |
 | An **Admin** row (advanced connections) | Opens the connection's **Admin** tab on that page. The tab has one subtab for each page the server offers: **Activity**, **Roles** (**Logins and users** on SQL Server), **Tablespaces**, **Settings** |
@@ -32,6 +32,10 @@ a project asks for it: open the project's settings, go to **General**, and light
 | **Inline**, **Form** | Edit in the grid, or one whole row at a time in a side form |
 | **Run**, **Run all**, **Explain**, **Analyze**, **Stop** | The SQL tab's toolbar |
 | **READ-ONLY** | Marks a tab that cannot write |
+
+Kubiq keeps the structure of each connection on this computer. You can open and explore it with no
+connection. The tooltip of the connection says when the structure was read. Press **Connect** on the
+row to connect and read it again.
 
 Right-click a row for its menu. A connection that is not connected offers **Connect**, **Edit
 connection…** and **Remove**; once connected it offers **New SQL editor**, **Refresh**,

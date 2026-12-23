@@ -46,6 +46,24 @@ pub enum KubiqIcon {
     BoardComment,
     /// photograph this window into an editable tab — the picture, not just a frame
     CaptureWindow,
+    /// a rule each row must pass — a shield with a check
+    DbConstraint,
+    /// a statement the server runs on a schedule — a clock
+    DbEvent,
+    /// a key that points at another table — a key over an arrow
+    DbForeignKey,
+    /// a stored function — the italic f of f(x), between its brackets
+    DbFunction,
+    /// an index over a table — lines of a page with a pointer into them
+    DbIndex,
+    /// the primary key of a table — a key
+    DbPrimaryKey,
+    /// a stored procedure — a gear, work the server does when it is called
+    DbProcedure,
+    /// code that fires when a row changes — a lightning bolt
+    DbTrigger,
+    /// a type the user made — a capital T on its base line
+    DbType,
     /// the explorer tracks the file in the active editor — a crosshair locating it
     ExplorerFollow,
     /// a notification from a connector
@@ -227,6 +245,15 @@ impl IconNamed for KubiqIcon {
             Self::AnnotateText => "icons/annotate-text.svg",
             Self::BoardComment => "icons/board-comment.svg",
             Self::CaptureWindow => "icons/capture-window.svg",
+            Self::DbConstraint => "icons/db-constraint.svg",
+            Self::DbEvent => "icons/db-event.svg",
+            Self::DbForeignKey => "icons/db-foreign-key.svg",
+            Self::DbFunction => "icons/db-function.svg",
+            Self::DbIndex => "icons/db-index.svg",
+            Self::DbPrimaryKey => "icons/db-primary-key.svg",
+            Self::DbProcedure => "icons/db-procedure.svg",
+            Self::DbTrigger => "icons/db-trigger.svg",
+            Self::DbType => "icons/db-type.svg",
             Self::ExplorerFollow => "icons/explorer-follow.svg",
             Self::FamilyConnectors => "icons/family-connectors.svg",
             Self::FamilyKubiq => "icons/family-kubiq.svg",
@@ -329,6 +356,15 @@ pub const ALL: &[KubiqIcon] = &[
     KubiqIcon::AnnotateText,
     KubiqIcon::BoardComment,
     KubiqIcon::CaptureWindow,
+    KubiqIcon::DbConstraint,
+    KubiqIcon::DbEvent,
+    KubiqIcon::DbForeignKey,
+    KubiqIcon::DbFunction,
+    KubiqIcon::DbIndex,
+    KubiqIcon::DbPrimaryKey,
+    KubiqIcon::DbProcedure,
+    KubiqIcon::DbTrigger,
+    KubiqIcon::DbType,
     KubiqIcon::ExplorerFollow,
     KubiqIcon::FamilyConnectors,
     KubiqIcon::FamilyKubiq,
@@ -441,6 +477,15 @@ pub fn bytes(path: &str) -> Option<&'static [u8]> {
         "icons/annotate-text.svg" => ours!("annotate-text"),
         "icons/board-comment.svg" => ours!("board-comment"),
         "icons/capture-window.svg" => ours!("capture-window"),
+        "icons/db-constraint.svg" => ours!("db-constraint"),
+        "icons/db-event.svg" => ours!("db-event"),
+        "icons/db-foreign-key.svg" => ours!("db-foreign-key"),
+        "icons/db-function.svg" => ours!("db-function"),
+        "icons/db-index.svg" => ours!("db-index"),
+        "icons/db-primary-key.svg" => ours!("db-primary-key"),
+        "icons/db-procedure.svg" => ours!("db-procedure"),
+        "icons/db-trigger.svg" => ours!("db-trigger"),
+        "icons/db-type.svg" => ours!("db-type"),
         "icons/explorer-follow.svg" => ours!("explorer-follow"),
         "icons/family-connectors.svg" => ours!("family-connectors"),
         "icons/family-kubiq.svg" => ours!("family-kubiq"),

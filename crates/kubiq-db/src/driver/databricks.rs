@@ -38,8 +38,8 @@ use serde_json::{Value as Json, json};
 
 use super::{
     CancelHandle, ColumnMeta, Connection, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind,
-    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableRef, canonical,
-    database_or_current, log_statement, loggable, strip_terminator, structure,
+    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TablePart, TableRef, canonical,
+    database_or_current, log_statement, loggable, parts, strip_terminator, structure,
 };
 use crate::conn::databricks::{self as cfgx, DatabricksAuth};
 use crate::conn::{ConnectionConfig, DbKind};
@@ -784,8 +784,30 @@ impl Connection for Databricks {
             quote_ident(DbKind::Databricks, &cat),
             lit(schema)
         );
-        Ok(self
-            .catalog_rows(&sql)?
+        let tables = self.catalog_rows(&sql)?;
+        // Unity Catalog only: another catalog has no such view, and lists its tables.
+        let functions = self
+            .catalog_rows(&format!(
+                "SELECT routine_name, comment FROM {}.information_schema.routines \
+                 WHERE routine_schema = {} ORDER BY routine_name",
+                quote_ident(DbKind::Databricks, &cat),
+                lit(schema)
+            ))
+            .unwrap_or_default();
+        let functions = functions.into_iter().filter_map(|r| {
+            let mut it = r.into_iter();
+            Some(DbObject {
+                kind: ObjectKind::Function,
+                name: it.next().flatten()?,
+                schema: Some(schema.to_string()),
+                database: Some(cat.clone()),
+                target: None,
+                comment: it.next().flatten().filter(|c| !c.is_empty()),
+                approx_rows: None,
+                args: None,
+            })
+        });
+        Ok(tables
             .into_iter()
             .filter_map(|r| {
                 let mut it = r.into_iter();
@@ -802,6 +824,7 @@ impl Connection for Databricks {
                     args: None,
                 })
             })
+            .chain(functions)
             .collect())
     }
 
@@ -959,6 +982,18 @@ impl Connection for Databricks {
             started,
             result,
         )
+    }
+
+    fn parts(
+        &mut self,
+        database: &str,
+        schema: Option<&str>,
+        table: Option<&str>,
+    ) -> Result<Vec<(String, TablePart)>> {
+        let cat = database_or_current(self.catalog.clone(), database)?;
+        parts::read(DbKind::Databricks, &cat, schema, table, |sql| {
+            self.catalog_rows(sql)
+        })
     }
 
     fn structure(&mut self, database: &str, scope: &StructureScope) -> Result<Structure> {

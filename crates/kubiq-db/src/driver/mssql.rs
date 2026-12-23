@@ -48,8 +48,8 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 use super::{
     CancelHandle, ColumnMeta, Connection, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind,
-    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableRef, database_or_current,
-    log_statement, loggable, plan, structure,
+    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TablePart, TableRef,
+    database_or_current, log_statement, loggable, parts, plan, structure,
 };
 use crate::conn::{ConnectionConfig, DbKind, ParseError, SslMode};
 use crate::mssql::{MsPrincipals, MsServer};
@@ -404,8 +404,10 @@ impl Connection for MsSql {
             None => String::new(),
         };
         let rows = self.rows(&format!(
-            "SELECT CAST(o.name AS nvarchar(128)), CAST(CASE o.type WHEN 'U' THEN N'table' \
-                    ELSE N'view' END AS nvarchar(10)), CAST(s.name AS nvarchar(128)), \
+            "SELECT CAST(o.name AS nvarchar(128)), CAST(CASE WHEN o.type = 'U' THEN N'table' \
+                    WHEN o.type = 'V' THEN N'view' WHEN o.type = 'SO' THEN N'sequence' \
+                    WHEN o.type IN ('P', 'PC') THEN N'procedure' ELSE N'function' END \
+                    AS nvarchar(10)), CAST(s.name AS nvarchar(128)), \
                     CAST(ep.value AS nvarchar(4000)), CAST(NULL AS nvarchar(1035)), \
                     CAST(CASE WHEN o.type = 'U' THEN pr.n END AS bigint) \
              FROM {db}.sys.objects o JOIN {db}.sys.schemas s ON s.schema_id = o.schema_id \
@@ -415,14 +417,22 @@ impl Connection for MsSql {
              LEFT JOIN (SELECT object_id, SUM(rows) AS n FROM {db}.sys.partitions \
                         WHERE index_id IN (0, 1) GROUP BY object_id) pr \
                     ON pr.object_id = o.object_id \
-             WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0{} \
+             WHERE o.type IN ('U', 'V', 'SO', 'P', 'PC', 'FN', 'IF', 'TF', 'FS', 'FT') \
+               AND o.is_ms_shipped = 0{} \
              UNION ALL \
              SELECT CAST(sy.name AS nvarchar(128)), N'synonym', CAST(s.name AS nvarchar(128)), \
                     CAST(NULL AS nvarchar(4000)), CAST(sy.base_object_name AS nvarchar(1035)), \
                     CAST(NULL AS bigint) \
              FROM {db}.sys.synonyms sy JOIN {db}.sys.schemas s ON s.schema_id = sy.schema_id \
              WHERE 1 = 1{} \
+             UNION ALL \
+             SELECT CAST(ty.name AS nvarchar(128)), N'type', CAST(s.name AS nvarchar(128)), \
+                    CAST(NULL AS nvarchar(4000)), CAST(NULL AS nvarchar(1035)), \
+                    CAST(NULL AS bigint) \
+             FROM {db}.sys.types ty JOIN {db}.sys.schemas s ON s.schema_id = ty.schema_id \
+             WHERE ty.is_user_defined = 1{} \
              ORDER BY 3, 1",
+            only("s"),
             only("s"),
             only("s"),
         ))?;
@@ -433,6 +443,10 @@ impl Connection for MsSql {
                 let kind = match text(r, 1)?.as_str() {
                     "table" => ObjectKind::Table,
                     "synonym" => ObjectKind::Synonym,
+                    "sequence" => ObjectKind::Sequence,
+                    "procedure" => ObjectKind::Procedure,
+                    "function" => ObjectKind::Function,
+                    "type" => ObjectKind::Type,
                     _ => ObjectKind::View,
                 };
                 let sch = text(r, 2)?;
@@ -456,21 +470,7 @@ impl Connection for MsSql {
     }
 
     fn columns(&mut self, table: &TableRef) -> Result<Vec<ColumnMeta>> {
-        let mut table = table.clone();
-        // a synonym stands for its target (and a target may itself be a synonym)
-        for _ in 0..4 {
-            let db = match table.database.clone() {
-                Some(d) => d,
-                None => text(&self.rows("SELECT CAST(DB_NAME() AS nvarchar(128))")?[0], 0)
-                    .ok_or_else(|| DbError::NotFound("no database selected".into()))?,
-            };
-            let schema = table.schema.clone().unwrap_or_else(|| "dbo".into());
-            table = TableRef::new(Some(&db), Some(&schema), &table.name);
-            match self.synonym_target(&table, &db, &schema)? {
-                Some(target) => table = target,
-                None => break,
-            }
-        }
+        let table = self.resolve_synonym(table)?;
         let (db, schema) = (
             table.database.as_deref().unwrap_or(""),
             table.schema.as_deref().unwrap_or("dbo"),
@@ -611,6 +611,38 @@ impl Connection for MsSql {
         log_statement(DbKind::MsSql, what, sql, self.read_only, started, result)
     }
 
+    fn parts(
+        &mut self,
+        database: &str,
+        schema: Option<&str>,
+        table: Option<&str>,
+    ) -> Result<Vec<(String, TablePart)>> {
+        let db = self.database_or_current(database)?;
+        // A synonym has the parts of its target.
+        let at = table.map(|t| TableRef::new(Some(&db), schema, t));
+        let (db, schema) = match at {
+            None => (db, schema.map(str::to_string)),
+            Some(at) => {
+                let at = self.resolve_synonym(&at)?;
+                let named = table.unwrap_or_default().to_string();
+                let db = at.database.clone().unwrap_or(db);
+                return Ok(parts::read(
+                    DbKind::MsSql,
+                    &db,
+                    at.schema.as_deref(),
+                    Some(&at.name),
+                    |sql| self.text_rows(sql),
+                )?
+                .into_iter()
+                .map(|(_, part)| (named.clone(), part))
+                .collect());
+            }
+        };
+        parts::read(DbKind::MsSql, &db, schema.as_deref(), None, |sql| {
+            self.text_rows(sql)
+        })
+    }
+
     fn structure(&mut self, database: &str, scope: &StructureScope) -> Result<Structure> {
         let db = match database_or_current(self.current.clone(), database) {
             Ok(db) => db,
@@ -691,6 +723,26 @@ fn left(deadline: Option<Instant>) -> Option<Duration> {
 }
 
 impl MsSql {
+    /// The table or view `table` names, with its database and schema filled in. A synonym stands
+    /// for its target, and a target may itself be a synonym.
+    fn resolve_synonym(&mut self, table: &TableRef) -> Result<TableRef> {
+        let mut table = table.clone();
+        for _ in 0..4 {
+            let db = match table.database.clone() {
+                Some(d) => d,
+                None => text(&self.rows("SELECT CAST(DB_NAME() AS nvarchar(128))")?[0], 0)
+                    .ok_or_else(|| DbError::NotFound("no database selected".into()))?,
+            };
+            let schema = table.schema.clone().unwrap_or_else(|| "dbo".into());
+            table = TableRef::new(Some(&db), Some(&schema), &table.name);
+            match self.synonym_target(&table, &db, &schema)? {
+                Some(target) => table = target,
+                None => break,
+            }
+        }
+        Ok(table)
+    }
+
     /// A catalog query with every cell as text (each cell is cast to `nvarchar` by the query).
     fn text_rows(&mut self, sql: &str) -> Result<Vec<Vec<Option<String>>>> {
         Ok(self
