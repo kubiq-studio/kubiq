@@ -1328,6 +1328,13 @@ impl AppState {
         if self.workbench.kb_edit.is_some() {
             self.close_kb_edit(cx);
         }
+        // The pages of the project providers, on the same terms.
+        if self.providers.page.is_some() {
+            self.close_provider_page(cx);
+        }
+        if self.tasksrc.copies.is_some() {
+            self.close_copy_settings(cx);
+        }
         cx.notify();
     }
 

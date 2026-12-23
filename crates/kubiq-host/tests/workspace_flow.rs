@@ -121,6 +121,7 @@ fn new_branch(name: &str) -> NewWorkspace {
             base: None,
         },
         binding: None,
+        item: None,
     }
 }
 
@@ -193,7 +194,8 @@ fn git_write(ui: &Client, project_id: ProjectId, op: GitWriteOp) -> Result<(), S
     })
 }
 
-fn spawn_shell(ui: &Client, project_id: ProjectId, script: &str) -> PaneId {
+/// The pane, and what it printed before the host said that it exists: a fast shell can be first.
+fn spawn_shell(ui: &Client, project_id: ProjectId, script: &str) -> (PaneId, String) {
     ui.send(Message::SpawnWorkspace {
         session_id: SessionId::generate(),
         project_id,
@@ -202,14 +204,20 @@ fn spawn_shell(ui: &Client, project_id: ProjectId, script: &str) -> PaneId {
         args: vec!["-c".to_string(), script.to_string()],
         picks: AgentPicks::default(),
     });
-    wait_for(ui, |m| match m {
+    let mut early = String::new();
+    let pane = wait_for(ui, |m| match m {
         Message::WorkspaceSpawned { workspace } => {
             assert_eq!(workspace.project_id, project_id);
             Some(workspace.id)
         }
+        Message::TerminalOutput { bytes, .. } => {
+            early.push_str(&String::from_utf8_lossy(&bytes));
+            None
+        }
         Message::ProjectError { .. } => panic!("the spawn was refused: {m:?}"),
         _ => None,
-    })
+    });
+    (pane, early)
 }
 
 #[test]
@@ -241,6 +249,7 @@ fn a_workspace_is_started_worked_in_merged_and_closed() {
                 name: "main".to_string(),
             },
             binding: None,
+            item: None,
         },
     )
     .unwrap_err();
@@ -254,17 +263,18 @@ fn a_workspace_is_started_worked_in_merged_and_closed() {
     );
 
     // A terminal in the workspace starts in its folder, and stays live for step 4.
-    let pane = spawn_shell(&ui, w, "pwd; exec sleep 120");
+    let (pane, mut seen) = spawn_shell(&ui, w, "pwd; exec sleep 120");
     let want = w_path.canonicalize().unwrap();
-    let mut seen = String::new();
-    wait_for(&ui, |m| match m {
-        Message::TerminalOutput { bytes, .. } => {
-            seen.push_str(&String::from_utf8_lossy(&bytes));
-            seen.contains(&*want.to_string_lossy()).then_some(())
-        }
-        Message::PaneExited { .. } => panic!("the shell ended: {seen:?}"),
-        _ => None,
-    });
+    if !seen.contains(&*want.to_string_lossy()) {
+        wait_for(&ui, |m| match m {
+            Message::TerminalOutput { bytes, .. } => {
+                seen.push_str(&String::from_utf8_lossy(&bytes));
+                seen.contains(&*want.to_string_lossy()).then_some(())
+            }
+            Message::PaneExited { .. } => panic!("the shell ended: {seen:?}"),
+            _ => None,
+        });
+    }
 
     // ── 2. Work ──────────────────────────────────────────────────────────────────────────────
     ui.send(Message::WriteProjectFile {

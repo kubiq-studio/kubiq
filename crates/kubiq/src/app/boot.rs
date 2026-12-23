@@ -471,11 +471,11 @@ impl AppState {
         // The connect modal's fields. Cleared when a flow is cancelled or captured, and kept
         // when one fails, so "Try again" is a retry rather than a re-type.
         let connect_instance_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("https://gitlab.example.com"));
+            cx.new(|cx| InputState::new(window, cx));
         let connect_client_id_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Application id"));
         let connect_secret_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Paste the token\u{2026}"));
+            cx.new(|cx| InputState::new(window, cx).masked(true));
         let connect_redirect_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("http://127.0.0.1:\u{2026}/callback?code=\u{2026}")
@@ -2173,6 +2173,9 @@ impl AppState {
             kb_filter_inputs: HashMap::new(),
             db_filter,
             tasksrc: crate::state::tasksrc::TaskSrcState::default(),
+            providers: crate::state::providers::ProvidersState::default(),
+            items: Default::default(),
+            pulls: Default::default(),
             tasksrc_subs: HashMap::new(),
             sink_buffers,
             a2ui_buffer,
@@ -2214,6 +2217,8 @@ impl AppState {
             ask_notes_input,
             ask_focus: cx.focus_handle(),
             connect_instance_input,
+            connect_scroll: gpui::ScrollHandle::new(),
+            connect_example: "",
             connect_client_id_input,
             connect_secret_input,
             connect_redirect_input,

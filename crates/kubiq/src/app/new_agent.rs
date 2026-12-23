@@ -1445,6 +1445,7 @@ impl AppState {
                         },
                         // A task assignment's new workspace is the task's (D252, by hand).
                         binding: form.for_task.map(WorkspaceBinding::Task),
+                        item: None,
                     }),
                 ))
             }

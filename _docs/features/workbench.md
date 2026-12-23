@@ -551,8 +551,8 @@ untouched.
 
 **The project dialog has no dialog-wide footer.** Two sections are draft forms with their own pinned
 `draft_footer` (Cancel, and Save or **Create project**): General holds the name, the colour and the
-initials, and Remote holds the folder on the other machine and the drone. Task sync is a draft form
-with its own footer. Every other project setting applies on change. The dialog keeps one leave
+initials, and Remote holds the folder on the other machine and the drone. The page of a project
+provider and its copy settings are draft forms with their own footers. Every other project setting applies on change. The dialog keeps one leave
 guard. `AppState::project_draft()` lists the values of the two dialog drafts, and the Cancel, the
 close, an outside click and a nav switch ask "Discard unsaved changes?" in the footer when they
 differ (`leave_project_settings()`). A drill-in page on screen answers first, with its own Back. A project has no description field: the record stores
@@ -629,16 +629,10 @@ the colour. The home directory is abbreviated to `~` for display
 a row the live dialog does not have (`T-231`). Save writes the name and colour through
 `UpdateProject`.
 
-**Task sync is the dialog's ninth row**, between Remote and the knowledge base, and it is the
-container's second genuine contribution rather than a converted enum variant (`D187`, after M4's
-demo): it registers from `ui/tasksrc.rs` through `ext::settings::register` with nothing in
-`ext/settings.rs` or `ui/sink/project.rs` touched to add it. What it draws is **one renderer over a
-schema the bound provider declared** — a text box, a tick, a single-choice picker or a row of
-toggles per field, with a **Test** that runs the filter and reports what came back — plus the lane,
-kind and priority maps, the direction, the authority switch and the interval, which are the same
-fields for every provider. **Nothing in it names a tracker**, and what a provider cannot do is
-greyed with the reason beside it rather than removed, so two providers' pages are the same shape.
-[`workbench-tasks.md`](./workbench-tasks.md) has what the board does with the result.
+**Project providers and Ways to work are two sections of the dialog.** Both register from
+`ui/providers/mod.rs` through `ext::settings::register`, with nothing in `ui/sink/project.rs` for
+them. No code in either names a provider. [`workbench-tasks.md`](./workbench-tasks.md) has what the
+pages hold.
 
 **Skills and MCP servers are two more sections under Agents, and each has a project twin.** The
 application's pair sits after Agent definitions (`kubiq.settings.skills`, `kubiq.settings.mcp-servers`);
@@ -1541,7 +1535,7 @@ implementation, and its furniture is in `ui/kit/settings.rs`. The rollout plan i
 |---|---|---|
 | Immediate | A check box, a choice group, a picker | On change |
 | Immediate, committed | A plain text setting | On Enter or blur, with a transient "Saved" status under the row, or an error status when the value is not valid |
-| Draft | Anything edited in a form: a record editor, the project's General identity, the Task sync binding, the project's Remote | On Save, in a `detail_page` with a pinned `detail_footer` |
+| Draft | Anything edited in a form: a record editor, the project's General identity, a project provider and its copy settings, the project's Remote | On Save, in a `detail_page` with a pinned `detail_footer` |
 | Secret | A key, a token or a password edited on its own | On Save. The row shows only "Set" or "Not set", with "Change…" and "Clear". "Change…" opens a masked field with Cancel and Save. Clear confirms inline |
 
 A secret never commits on blur and is never shown. A password that belongs to a record (a database

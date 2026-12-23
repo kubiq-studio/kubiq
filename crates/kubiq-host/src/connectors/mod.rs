@@ -29,7 +29,7 @@ pub mod tls;
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use kubiq_proto::bus::{ClientId, Mailbox};
 use kubiq_proto::connectors::{
@@ -52,7 +52,12 @@ pub struct Connectors {
     /// [`Store::usable`], asked before any flow opens anything.
     store: Arc<Store>,
     flows: HashMap<ConnectId, Flow>,
+    /// Told when a connection got a new credential, before any window is.
+    renewed: Arc<OnceLock<Renewed>>,
 }
+
+/// What wants to know that a connection has a new credential.
+pub type Renewed = Box<dyn Fn(ConnectionId) + Send + Sync>;
 
 /// One running flow, from the coordinator's side: who is watching it, and the one way to talk to it.
 ///
@@ -64,11 +69,22 @@ struct Flow {
 
 impl Connectors {
     pub fn new(settings: Arc<Settings>, root: &Path) -> Self {
+        Self::with_store(settings, Store::open(root))
+    }
+
+    /// The family over another secret store. For a test.
+    pub fn with_store(settings: Arc<Settings>, store: Store) -> Self {
         Self {
             settings,
-            store: Arc::new(Store::open(root)),
+            store: Arc::new(store),
             flows: HashMap::new(),
+            renewed: Arc::default(),
         }
+    }
+
+    /// Say who learns that a connection was renewed. One listener, set while the host starts.
+    pub fn on_renewed(&self, told: impl Fn(ConnectionId) + Send + Sync + 'static) {
+        let _ = self.renewed.set(Box::new(told));
     }
 
     /// Every connection, with what its stored token claims about itself.
@@ -108,6 +124,15 @@ impl Connectors {
         else {
             return vec![error("no such connection")];
         };
+        // The record goes first. A refresh that ends now finds no connection to store a token for.
+        let said = self.change(|host| {
+            host.connections.retain(|held| held.id != connection);
+            Ok(())
+        });
+        let host = self.settings.host();
+        if host.connections.iter().any(|held| held.id == connection) {
+            return said;
+        }
         // The token goes on a thread of its own, under the connection's refresh gate: a refresh
         // in flight ([`refresh::access_token`]) finishes first and cannot store the token again
         // after the delete, and this thread never waits for it or for the keychain.
@@ -126,10 +151,7 @@ impl Connectors {
         if let Err(error) = deleted {
             tracing::warn!("a connection's token was not deleted: {error}");
         }
-        self.change(|host| {
-            host.connections.retain(|held| held.id != connection);
-            Ok(())
-        })
+        said
     }
 
     /// What a connection's token says about itself.
@@ -172,9 +194,24 @@ impl Connectors {
             oauth_app,
             Some(connection),
             record.via,
+            None,
             asker,
             everyone,
         )
+    }
+
+    /// Ask the provider who a connection is, for a kind that no project provider signs in with.
+    pub fn reach(&self, connection: ConnectionId, asker: Mailbox) {
+        let (settings, store) = (self.settings.clone(), self.store.clone());
+        let spawned = std::thread::Builder::new()
+            .name("connector-reach".to_string())
+            .spawn(move || {
+                let reach = flow::reach(&settings, &store, connection);
+                asker.send(Message::ConnectionReach { connection, reach });
+            });
+        if let Err(error) = spawned {
+            tracing::error!("a connection could not be tried: {error}");
+        }
     }
 
     /// Drop a pin. The next request to that origin validates normally.
@@ -298,12 +335,19 @@ impl Connectors {
         client_id: Option<String>,
         oauth_app: Option<OauthAppId>,
         via: Option<ConnectionId>,
+        replaces: Option<ConnectionId>,
         asker: Mailbox,
         everyone: Mailbox,
     ) -> Vec<Reply> {
+        // Refused before a browser opens. The flow asks again before it writes.
+        if let Some(id) = replaces
+            && let Err(error) = renews(&self.settings.host(), id, provider, instance.as_deref())
+        {
+            return vec![Reply::Asker(Message::ConnectFailed { connect_id, error })];
+        }
         self.start(
             client, connect_id, provider, instance, label, auth, client_id, oauth_app, None, via,
-            asker, everyone,
+            replaces, asker, everyone,
         )
     }
 
@@ -356,6 +400,7 @@ impl Connectors {
         oauth_app: Option<OauthAppId>,
         connection: Option<ConnectionId>,
         via: Option<ConnectionId>,
+        replaces: Option<ConnectionId>,
         asker: Mailbox,
         everyone: Mailbox,
     ) -> Vec<Reply> {
@@ -383,6 +428,8 @@ impl Connectors {
             oauth_app,
             connection,
             via,
+            replaces,
+            renewed: self.renewed.clone(),
             answers: queue,
             settings: self.settings.clone(),
             store: self.store.clone(),
@@ -476,6 +523,39 @@ pub fn via<'a>(settings: &'a HostSettings, connection: &Connection) -> Option<&'
         .connections
         .iter()
         .find(|held| held.id == id && held.provider == ProviderId::Entra)
+}
+
+/// The connection that a flow renews, or why it cannot. Everything that uses a connection keeps ids
+/// of its server, so the new credential must be one for the same provider and the same server.
+pub fn renews(
+    settings: &HostSettings,
+    id: ConnectionId,
+    provider: ProviderId,
+    instance: Option<&str>,
+) -> Result<Connection, ConnectError> {
+    let refused = |why: &str| Err(ConnectError::NotRenewed(why.to_string()));
+    let Some(held) = settings.connections.iter().find(|held| held.id == id) else {
+        return refused("This connection was deleted. Add a new one.");
+    };
+    if held.provider != provider {
+        return refused(
+            "This connection is for another provider. Add a new one for this provider.",
+        );
+    }
+    // An Azure DevOps connection from before the organization was required names none.
+    let unnamed = provider == ProviderId::AzureDevops && held.instance.is_none();
+    let place = |instance: Option<&str>| {
+        let address = instance.unwrap_or_default().trim().trim_end_matches('/');
+        let address = address.to_lowercase();
+        // The cloud's own address is the cloud.
+        Some(address).filter(|address| {
+            !address.is_empty() && *address != providers::of(provider).cloud_web.to_lowercase()
+        })
+    };
+    if !unnamed && place(held.instance.as_deref()) != place(instance) {
+        return refused("This connection is for another server. Add a new one for this server.");
+    }
+    Ok(held.clone())
 }
 
 /// One registration by id. A secret can only be set on a registration that exists, since the id it

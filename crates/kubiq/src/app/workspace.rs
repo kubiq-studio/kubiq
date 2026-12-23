@@ -1126,6 +1126,7 @@ impl AppState {
             spec: NewWorkspace {
                 branch: BranchSpec::New { name, base: None },
                 binding: Some(WorkspaceBinding::Task(task_id)),
+                item: None,
             },
         });
         cx.notify();
@@ -1304,6 +1305,7 @@ impl AppState {
             spec: NewWorkspace {
                 branch: spec,
                 binding: None,
+                item: None,
             },
         });
         cx.notify();

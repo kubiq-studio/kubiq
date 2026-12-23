@@ -176,6 +176,8 @@ pub struct WorkAccess {
     /// [`kubiq_proto::messages::Message::AskUser`] (`D138`). It names the task, not the mission:
     /// nothing here has to know whether the task is in one.
     pub wake: kubiq_proto::bus::Voice,
+    /// Which tasks have the text of a work item, so a tool says that it is data.
+    pub remote: crate::tasksrc::store::RemoteText,
 }
 
 /// How the `kubiq-doc` tools reach a task's plan or a project file, and how they tell every window what changed.

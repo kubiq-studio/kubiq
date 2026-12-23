@@ -6,6 +6,7 @@
 //! person looking at the same project stay on one list.
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 
 use serde_json::{Value, json};
 use kubiq_proto::ids::{ProjectId, StepId, TaskId};
@@ -613,12 +614,38 @@ fn project_id(facts: &AgentFacts) -> Result<ProjectId, String> {
         .map_err(|_| "this agent has no project".to_string())
 }
 
-fn load_tasks(access: &WorkAccess, project: ProjectId) -> Result<Vec<TaskRecord>, String> {
+/// The tasks of a project, and which of them have the text of a work item.
+struct Board {
+    tasks: Vec<TaskRecord>,
+    remote: HashSet<TaskId>,
+}
+
+impl std::ops::Deref for Board {
+    type Target = [TaskRecord];
+
+    fn deref(&self) -> &[TaskRecord] {
+        &self.tasks
+    }
+}
+
+impl Board {
+    /// The note that goes with the title and the description of a task that other people wrote.
+    fn data_note(&self, task: &TaskRecord) -> Option<&'static str> {
+        self.remote
+            .contains(&task.id)
+            .then_some(crate::mission::prompts::DATA)
+    }
+}
+
+fn load_tasks(access: &WorkAccess, project: ProjectId) -> Result<Board, String> {
     let (_replies, tasks) = {
         let mut work = access.work.lock();
         work.tasks(project)
     };
-    Ok(tasks)
+    Ok(Board {
+        tasks,
+        remote: access.remote.of(project),
+    })
 }
 
 fn load_labels(access: &WorkAccess, project: ProjectId) -> Result<Vec<Label>, String> {
@@ -712,7 +739,7 @@ fn created_id(replies: &[Reply]) -> Option<TaskId> {
     })
 }
 
-fn task_result(messages: &[Message], tasks: &[TaskRecord]) -> Result<Value, String> {
+fn task_result(messages: &[Message], tasks: &Board) -> Result<Value, String> {
     for message in messages.iter().rev() {
         match message {
             Message::TaskCreated { task, .. } | Message::TaskChanged { task, .. } => {
@@ -737,11 +764,12 @@ fn last_changed(messages: &[Message]) -> Result<TaskRecord, String> {
 
 // ── json ────────────────────────────────────────────────────────────
 
-fn task_json(task: &TaskRecord, tasks: &[TaskRecord]) -> Value {
+fn task_json(task: &TaskRecord, tasks: &Board) -> Value {
     json!({
         "id": task.id.to_string(),
         "title": task.title,
         "description": task.description,
+        "description_is_data": tasks.data_note(task),
         "status": task.status.label(),
         "priority": priority_name(task.priority),
         "kind": task.kind.map(|kind| kind.label()),
@@ -766,11 +794,12 @@ fn task_json(task: &TaskRecord, tasks: &[TaskRecord]) -> Value {
     })
 }
 
-fn task_summary(task: &TaskRecord, tasks: &[TaskRecord]) -> Value {
+fn task_summary(task: &TaskRecord, tasks: &Board) -> Value {
     json!({
         "id": task.id.to_string(),
         "key": task.key,
         "title": task.title,
+        "title_is_data": tasks.data_note(task),
         "status": task.status.label(),
         "priority": priority_name(task.priority),
         "complexity": task.complexity.map(|complexity| complexity.label()),
@@ -1126,6 +1155,7 @@ mod tests {
             work,
             everyone: host.mailbox(bus::To::Everyone),
             wake: host.voice(),
+            remote: Default::default(),
         };
         (access, hub, host)
     }
@@ -1165,6 +1195,56 @@ mod tests {
         assert_eq!(b["task"]["prerequisites"], json!([a_key]));
         assert_eq!(b["task"]["ready"], json!(false));
         assert_eq!(b["task"]["waiting_on"], json!([a_key]));
+    }
+
+    /// Other people wrote the text of a work item. An agent must hear that.
+    #[test]
+    fn the_text_of_a_copy_is_marked_as_data() {
+        use crate::store::project_dir::ProjectDirs;
+        use crate::tasksrc::store::{RemoteText, TasksrcFile, path, save};
+        use kubiq_proto::ids::BindingId;
+        use kubiq_proto::providers::Way;
+        use kubiq_proto::tasksrc::{
+            LinkState, RemoteContainerId, RemoteItemId, Revision, TaskLink,
+        };
+
+        let root = tempfile::TempDir::new().unwrap();
+        let (mut access, _hub, _host) = access();
+        access.remote = RemoteText::new(root.path().to_path_buf());
+        let made = |title: &str| {
+            let made = manage_call("create_task", &json!({"title": title}), &facts(), &access);
+            task_id(&made.unwrap())
+        };
+        let (copy, own) = (made("Copy"), made("Own"));
+        let mut file = TasksrcFile::empty();
+        file.put_link(TaskLink {
+            binding: BindingId::generate(),
+            task: copy.parse().unwrap(),
+            item: RemoteItemId::new("1"),
+            container: RemoteContainerId::new("board"),
+            revision: Revision::new("1"),
+            hash: Default::default(),
+            local: Default::default(),
+            drift: Vec::new(),
+            synced_at: chrono::Utc::now(),
+            state: LinkState::Linked,
+            way: Way::Copy,
+            changed: false,
+        });
+        let file_path = path(&ProjectDirs::new(root.path().to_path_buf()), project());
+        std::fs::create_dir_all(file_path.parent().unwrap()).unwrap();
+        save(&file_path, &file).unwrap();
+
+        let note = |id: &str| {
+            let held = get_task(&json!({"task_id": id}), project(), &access).unwrap();
+            held["task"]["description_is_data"].clone()
+        };
+        assert_eq!(note(&copy), json!(crate::mission::prompts::DATA));
+        assert_eq!(note(&own), Value::Null);
+        // The text stays when the link goes, and so does the mark.
+        file.links.clear();
+        save(&file_path, &file).unwrap();
+        assert_eq!(note(&copy), json!(crate::mission::prompts::DATA));
     }
 
     #[test]

@@ -1,20 +1,28 @@
 //! Connections to external services: the URL a provider's instance is reached at, the table behind
 //! it, and the one thing in the family that is a security boundary rather than a convenience.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use agent_manager::credentials::{
+    CredentialBlob, CredentialId, CredentialMeta, MemorySecretStore, SecretStore,
+};
 use rustls::client::danger::ServerCertVerifier;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use tempfile::TempDir;
+use kubiq_host::connectors::flow::Answer;
 use kubiq_host::connectors::providers::{self, api_url};
 use kubiq_host::connectors::{Connectors, app, store, tls};
 use kubiq_host::reply::Reply;
 use kubiq_host::settings::Settings;
 use kubiq_host::store::memory::MemorySettingsStore;
-use kubiq_proto::connectors::{ConnectError, OauthApp, ProviderId};
-use kubiq_proto::ids::{OauthAppId, SshProfileId};
-use kubiq_proto::messages::{LoginStatus, Message};
-use kubiq_proto::settings::HostSettings;
+use kubiq_host::store::{SettingsStore, StoreError};
+use kubiq_proto::bus::{self, Client, Hub, To};
+use kubiq_proto::connectors::{AuthKind, ConnectError, Connection, OauthApp, ProviderId};
+use kubiq_proto::ids::{ConnectId, ConnectionId, OauthAppId, SshProfileId};
+use kubiq_proto::messages::{LoginStatus, Message, Secret};
+use kubiq_proto::settings::{HostSettings, SettingsLayer};
 
 /// A leaf nothing on any machine trusts, generated once and committed:
 ///
@@ -368,4 +376,350 @@ fn an_ssh_secret_round_trips_and_is_pruned_with_its_profile() {
     assert!(!store.has_ssh_secret(profile));
     assert_eq!(store.ssh_secret(profile), None);
     assert!(store.has_ssh_secret(other));
+}
+
+// ── a connection that is renewed ─────────────────────────────────────
+
+/// What a test does at the moment that a new token is written.
+type OnPut = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+/// Secrets in memory, with a stop before a write or a delete.
+struct HookedSecrets(MemorySecretStore, OnPut);
+
+impl SecretStore for HookedSecrets {
+    fn list(&self) -> anyhow::Result<Vec<CredentialMeta>> {
+        self.0.list()
+    }
+
+    fn get(&self, id: &CredentialId) -> anyhow::Result<Option<Vec<CredentialBlob>>> {
+        self.0.get(id)
+    }
+
+    fn set(&self, id: &CredentialId, blobs: &[CredentialBlob]) -> anyhow::Result<()> {
+        if let Some(run) = self.1.lock().unwrap().take() {
+            run();
+        }
+        self.0.set(id, blobs)
+    }
+
+    fn delete(&self, id: &CredentialId) -> anyhow::Result<()> {
+        if let Some(run) = self.1.lock().unwrap().take() {
+            run();
+        }
+        self.0.delete(id)
+    }
+
+    fn rename(&self, from: &CredentialId, to_name: &str) -> anyhow::Result<()> {
+        self.0.rename(from, to_name)
+    }
+}
+
+/// While a token is taken away, nothing can find the connection to store another one for it.
+#[test]
+fn a_deleted_connection_has_no_record_when_its_token_goes() {
+    let held = Renewal::new();
+    let (settings, id) = (held.settings.clone(), held.id);
+    let (tell, told) = std::sync::mpsc::channel();
+    *held.on_put.lock().unwrap() = Some(Box::new(move || {
+        let known = settings.host().connections.iter().any(|one| one.id == id);
+        tell.send(known).unwrap();
+    }));
+    held.connectors.delete(id);
+    assert_eq!(told.recv_timeout(Duration::from_secs(10)), Ok(false));
+}
+
+/// A record that cannot be taken away keeps its token.
+#[test]
+fn a_connection_that_stays_keeps_its_token() {
+    let held = Renewal::new();
+    held.disk.fail_writes(true);
+    held.connectors.delete(held.id);
+    std::thread::sleep(Duration::from_millis(100));
+    let token = held.connectors.store().token(ProviderId::Gitlab, held.id);
+    assert!(token.is_some());
+}
+
+#[test]
+fn a_secret_is_not_in_a_debug_text() {
+    let token = store::Token {
+        access_token: "ghp_secret".into(),
+        refresh_token: Some("ghr_secret".into()),
+        ..Default::default()
+    };
+    let who = kubiq_host::tasksrc::Identity {
+        provider: ProviderId::Github,
+        instance: None,
+        account: "ada".into(),
+        token: Some("ghp_secret".into()),
+        pin: None,
+    };
+    let text = format!("{token:?} {who:?}");
+    assert!(text.contains("ada") && !text.contains("secret"), "{text}");
+}
+
+/// Settings in memory that the test can still reach, to make a write fail.
+struct SharedSettings(Arc<MemorySettingsStore>);
+
+impl SettingsStore for SharedSettings {
+    fn get(&self, layer: SettingsLayer) -> Result<Option<String>, StoreError> {
+        self.0.get(layer)
+    }
+
+    fn set(&self, layer: SettingsLayer, value: &str) -> Result<(), StoreError> {
+        self.0.set(layer, value)
+    }
+
+    fn clear(&self, layer: SettingsLayer) -> Result<(), StoreError> {
+        self.0.clear(layer)
+    }
+}
+
+/// One GitLab connection with an old token, and a server that takes the token `good` only.
+struct Renewal {
+    _hub: Hub,
+    ui: Client,
+    host: bus::HostEnd,
+    settings: Arc<Settings>,
+    connectors: Connectors,
+    id: ConnectionId,
+    base: String,
+    /// The server answers only after this is set.
+    go: Arc<AtomicBool>,
+    asked: Arc<AtomicBool>,
+    renewed: Arc<Mutex<Vec<ConnectionId>>>,
+    disk: Arc<MemorySettingsStore>,
+    on_put: OnPut,
+}
+
+impl Renewal {
+    fn new() -> Self {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!(
+            "http://127.0.0.1:{}",
+            server.server_addr().to_ip().unwrap().port()
+        );
+        let (go, asked) = (
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (gate, seen) = (go.clone(), asked.clone());
+        std::thread::spawn(move || {
+            for request in server.incoming_requests() {
+                seen.store(true, Ordering::SeqCst);
+                while !gate.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let good = request
+                    .headers()
+                    .iter()
+                    .any(|one| one.value.as_str().ends_with("good"));
+                let answer = tiny_http::Response::from_string(r#"{"username":"ada"}"#)
+                    .with_status_code(if good { 200 } else { 401 });
+                let _ = request.respond(answer);
+            }
+        });
+        let disk = Arc::new(MemorySettingsStore::default());
+        let settings = Arc::new(Settings::open(Box::new(SharedSettings(disk.clone()))));
+        let id = ConnectionId::generate();
+        settings
+            .update_host(|host| {
+                host.connections.push(Connection {
+                    id,
+                    provider: ProviderId::Gitlab,
+                    label: "work".into(),
+                    instance: Some(base.clone()),
+                    auth: AuthKind::Token,
+                    scopes: Vec::new(),
+                    account: "old".into(),
+                    client_id: None,
+                    oauth_app: None,
+                    via: None,
+                })
+            })
+            .unwrap();
+        let on_put = OnPut::default();
+        let secrets = HookedSecrets(MemorySecretStore::new(), on_put.clone());
+        let connectors = Connectors::with_store(
+            settings.clone(),
+            store::Store::with_secrets(Box::new(secrets)),
+        );
+        let old = store::Token {
+            access_token: "old".into(),
+            ..Default::default()
+        };
+        connectors
+            .store()
+            .put(ProviderId::Gitlab, id, &old)
+            .unwrap();
+        let renewed = Arc::new(Mutex::new(Vec::new()));
+        let told = renewed.clone();
+        connectors.on_renewed(move |id| told.lock().unwrap().push(id));
+        let (hub, host) = bus::hub();
+        let ui = hub.connect();
+        Self {
+            _hub: hub,
+            ui,
+            host,
+            settings,
+            connectors,
+            id,
+            base,
+            go,
+            asked,
+            renewed,
+            disk,
+            on_put,
+        }
+    }
+
+    fn begin(&mut self, provider: ProviderId, instance: &str) -> (ConnectId, Vec<Reply>) {
+        let (client, flow) = (self.ui.id(), ConnectId::generate());
+        let replies = self.connectors.begin(
+            client,
+            flow,
+            provider,
+            Some(instance.to_string()),
+            "new name".into(),
+            AuthKind::Token,
+            None,
+            None,
+            None,
+            Some(self.id),
+            self.host.mailbox(To::Everyone),
+            self.host.mailbox(To::Everyone),
+        );
+        (flow, replies)
+    }
+
+    /// Type a token into a flow that waits for one.
+    fn paste(&mut self, flow: ConnectId, token: &str) {
+        self.wait(|message| matches!(message, Message::ConnectPending { .. }));
+        let answer = Answer::Secret(Secret::new(token));
+        assert!(self.connectors.answer(flow, answer).is_empty());
+    }
+
+    fn wait(&self, done: impl Fn(&Message) -> bool) -> Message {
+        loop {
+            let left = Duration::from_secs(20);
+            let message = self.ui.from_host().recv_timeout(left).expect("a message");
+            if done(&message) {
+                return message;
+            }
+        }
+    }
+
+    fn token(&self) -> String {
+        let held = self.connectors.store().token(ProviderId::Gitlab, self.id);
+        held.expect("a token").access_token
+    }
+
+    /// Nothing of the held connection changed.
+    fn assert_untouched(&self) {
+        let held = self.settings.host().connections;
+        assert_eq!(held.len(), 1);
+        assert_eq!((held[0].id, held[0].account.as_str()), (self.id, "old"));
+        assert_eq!(held[0].label, "work");
+        assert_eq!(self.token(), "old");
+        assert!(self.renewed.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_renewed_connection_keeps_its_id_and_gets_the_new_token() {
+    let mut desk = Renewal::new();
+    let base = format!("{}/", desk.base);
+    let (flow, _) = desk.begin(ProviderId::Gitlab, &base);
+    desk.paste(flow, "good");
+    let done = desk.wait(|message| matches!(message, Message::ConnectCaptured { .. }));
+    let Message::ConnectCaptured { connection, .. } = done else {
+        unreachable!()
+    };
+    assert_eq!(connection.connection.id, desk.id);
+    let held = desk.settings.host().connections;
+    assert_eq!(held.len(), 1);
+    assert_eq!((held[0].id, held[0].account.as_str()), (desk.id, "ada"));
+    assert_eq!(held[0].label, "new name");
+    assert_eq!(desk.token(), "good");
+    assert_eq!(*desk.renewed.lock().unwrap(), [desk.id]);
+}
+
+#[test]
+fn a_renewal_that_fails_or_is_cancelled_changes_nothing() {
+    let mut desk = Renewal::new();
+    let base = desk.base.clone();
+    let (flow, _) = desk.begin(ProviderId::Gitlab, &base);
+    desk.paste(flow, "bad");
+    desk.wait(|message| matches!(message, Message::ConnectFailed { .. }));
+    desk.assert_untouched();
+
+    // Cancelled while the server looks at a good token.
+    desk.go.store(false, Ordering::SeqCst);
+    desk.asked.store(false, Ordering::SeqCst);
+    let (flow, _) = desk.begin(ProviderId::Gitlab, &base);
+    desk.paste(flow, "good");
+    while !desk.asked.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    desk.connectors.cancel(flow);
+    desk.go.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(300));
+    desk.assert_untouched();
+}
+
+/// The new token was written, and then the record could not be.
+#[test]
+fn a_renewal_whose_record_is_not_saved_puts_the_old_token_back() {
+    let mut desk = Renewal::new();
+    let base = desk.base.clone();
+    let (flow, _) = desk.begin(ProviderId::Gitlab, &base);
+    desk.disk.fail_writes(true);
+    desk.paste(flow, "good");
+    desk.wait(|message| matches!(message, Message::ConnectFailed { .. }));
+    desk.assert_untouched();
+}
+
+/// The user deletes the connection while its new token is written.
+#[test]
+fn a_renewal_does_not_bring_back_a_deleted_connection() {
+    let mut desk = Renewal::new();
+    let base = desk.base.clone();
+    let (flow, _) = desk.begin(ProviderId::Gitlab, &base);
+    let settings = desk.settings.clone();
+    *desk.on_put.lock().unwrap() = Some(Box::new(move || {
+        settings
+            .update_host(|host| host.connections.clear())
+            .unwrap();
+    }));
+    desk.paste(flow, "good");
+    desk.wait(|message| matches!(message, Message::ConnectFailed { .. }));
+    assert!(desk.settings.host().connections.is_empty());
+    let held = desk.connectors.store().token(ProviderId::Gitlab, desk.id);
+    assert!(held.is_none(), "the new token is gone too");
+    assert!(desk.renewed.lock().unwrap().is_empty());
+}
+
+/// What uses the connection has ids of its server, so another server is another connection.
+#[test]
+fn a_renewal_for_another_server_or_provider_is_refused() {
+    let mut desk = Renewal::new();
+    let base = desk.base.clone();
+    for (provider, instance) in [
+        (ProviderId::Gitlab, "https://gitlab.example.com"),
+        (ProviderId::Gitlab, &format!("{base}/other") as &str),
+        (ProviderId::Gitea, &base),
+    ] {
+        let (_, replies) = desk.begin(provider, instance);
+        assert!(
+            matches!(
+                replies.as_slice(),
+                [Reply::Asker(Message::ConnectFailed {
+                    error: ConnectError::NotRenewed(_),
+                    ..
+                })]
+            ),
+            "{replies:?}"
+        );
+    }
+    assert!(!desk.asked.load(Ordering::SeqCst));
+    desk.assert_untouched();
 }

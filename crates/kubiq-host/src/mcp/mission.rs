@@ -90,6 +90,7 @@ fn overview(
         .find(|task| task.id == mission && task.level == Some(Level::Mission))
         .ok_or_else(|| "this mission's task is gone".to_string())?;
     let settings = crate::mission::runner::settings_of(parent);
+    let remote = access.remote.of(project);
     let mut counts = serde_json::Map::new();
     let mut children = 0usize;
     let mut list = Vec::new();
@@ -99,6 +100,7 @@ fn overview(
             "task_id": task.id.to_string(),
             "key": task.key,
             "title": task.title,
+            "title_is_data": remote.contains(&task.id).then_some(crate::mission::prompts::DATA),
             "status": task.status.label(),
             "prerequisites_met": task.ready(&tasks),
             "has_worker": task.worker.is_some(),
@@ -115,6 +117,7 @@ fn overview(
         "task_id": mission.to_string(),
         "title": parent.title,
         "description": parent.description,
+        "description_is_data": settings.from_item.then_some(crate::mission::prompts::DATA),
         "phase": Phase::of(parent.status).label(),
         "settings": {
             "driver": settings.driver.label(),
@@ -143,11 +146,19 @@ fn read_brief(
         .ok_or_else(|| "this mission's task is gone".to_string())?;
     // The referenced tasks by title and key rather than by id: an id is not something a model can
     // do anything with, and the point of a brief is to be read.
+    let remote = access.remote.of(project);
     let linked: Vec<Value> = anchor
         .references
         .iter()
         .filter_map(|id| tasks.iter().find(|task| task.id == *id))
-        .map(|task| json!({"task_id": task.id.to_string(), "key": task.key, "title": task.title}))
+        .map(|task| {
+            json!({
+                "task_id": task.id.to_string(),
+                "key": task.key,
+                "title": task.title,
+                "title_is_data": remote.contains(&task.id).then_some(crate::mission::prompts::DATA),
+            })
+        })
         .collect();
     Ok(json!({
         "in_mission": true,
@@ -155,6 +166,9 @@ fn read_brief(
         "key": anchor.key,
         "title": anchor.title,
         "description": anchor.description,
+        "description_is_data": crate::mission::runner::settings_of(anchor)
+            .from_item
+            .then_some(crate::mission::prompts::DATA),
         // The same shape `attach_document` answers with and the tasks server writes, `kind` and
         // all: one reading of an attachment across every surface a model sees.
         "attachments": anchor
@@ -851,6 +865,7 @@ mod tests {
             )))),
             everyone: host.mailbox(bus::To::Everyone),
             wake: host.voice(),
+            remote: Default::default(),
         };
         (access, project, mission, hub, host)
     }
@@ -861,6 +876,60 @@ mod tests {
             .into_iter()
             .find(|t| t.id.to_string() == id)
             .expect("on the board")
+    }
+
+    /// The title of a copy is the text of a work item, in the list of a mission and in its brief.
+    #[test]
+    fn the_title_of_a_copy_is_marked_as_data() {
+        use crate::store::project_dir::ProjectDirs;
+        use crate::tasksrc::store::{RemoteText, TasksrcFile, path, save};
+
+        let root = tempfile::TempDir::new().unwrap();
+        let (mut access, project, mission, _hub, host) =
+            board(Phase::Running, MissionSettings::default());
+        access.remote = RemoteText::new(root.path().to_path_buf());
+        let made = create_mission_tasks(
+            &json!({"tasks": [{"title": "copy"}, {"title": "own"}]}),
+            project,
+            mission,
+            Some(&access),
+        )
+        .unwrap();
+        let ids = [0, 1].map(|at| -> TaskId {
+            let id = made["created"][at]["task_id"].as_str().unwrap();
+            id.parse().unwrap()
+        });
+        let links = kubiq_proto::messages::TaskField::References(ids.to_vec());
+        access.work.lock().set_field(project, mission, links);
+        let mut file = TasksrcFile::empty();
+        file.remote_text = vec![ids[0]];
+        let held = path(&ProjectDirs::new(root.path().to_path_buf()), project);
+        std::fs::create_dir_all(held.parent().unwrap()).unwrap();
+        save(&held, &file).unwrap();
+
+        let store = crate::store::plan::FilePlanStore::new(root.path().to_path_buf());
+        let plans = crate::plan::Plans::open(store, access.work.clone());
+        let missions = crate::mission::Missions::open(
+            access.work.clone(),
+            crate::plan::Handle::new(plans),
+            root.path().to_path_buf(),
+            host.voice(),
+        );
+        let reach = MissionReach {
+            missions: crate::mission::Handle::new(missions),
+            everyone: host.mailbox(bus::To::Everyone),
+        };
+        let seen = overview(project, mission, &reach, Some(&access)).unwrap();
+        let brief = read_brief(project, mission, Some(&access)).unwrap();
+        let note = |list: &Value, title: &str| {
+            let list = list.as_array().unwrap();
+            let one = list.iter().find(|one| one["title"] == json!(title));
+            one.expect("the task")["title_is_data"].clone()
+        };
+        for list in [&seen["tasks"]["list"], &brief["linked_tasks"]] {
+            assert_eq!(note(list, "copy"), json!(crate::mission::prompts::DATA));
+            assert_eq!(note(list, "own"), Value::Null);
+        }
     }
 
     #[test]

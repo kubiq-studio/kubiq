@@ -304,6 +304,20 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .as_ref()
                 .map(|_| crate::ui::tasksrc::import_dialog(app, window, cx)),
         )
+        .children(
+            app.providers
+                .adding
+                .map(|picked| crate::ui::providers::add_dialog(app, picked, window, cx)),
+        )
+        // The Explore dialog, over the project settings page that raises it.
+        .children(
+            app.providers
+                .explore
+                .as_ref()
+                .map(|_| crate::ui::providers::explore_dialog(app, window, cx)),
+        )
+        // The dialogs of the work items and the pull requests.
+        .children(crate::ui::items::dialogs::render(app, window, cx))
         // The discovery start dialog, on `Layer::Discovery`'s rung.
         .children(
             app.discovery

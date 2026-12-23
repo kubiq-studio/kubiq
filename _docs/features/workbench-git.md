@@ -3,11 +3,11 @@ id: feat-workbench-git
 title: Git mode — refs, history and changes
 kind: feature
 status: draft
-summary: The rail's Git mode — the refs explorer of branches, remotes, tags, stashes and submodules with the repositories a project holds above them, the paged commit history with its painted lanes, the conflicted, staged and unstaged change lists with the commit box, the diff under them, and the strip of icon actions and the HEAD pill.
-read_when: you are changing the Git screen — its refs, history, change lists, commit box or diff — or the strip above it
-updated: 2026-12-13
+summary: The rail's Git mode — the refs explorer of branches, remotes, tags, stashes and submodules with the repositories a project holds above them, the paged commit history with its painted lanes, the conflicted, staged and unstaged change lists with the commit box, the diff under them, and the strip of icon actions and the HEAD pill — and what Kubiq does with a pull request of a project provider.
+read_when: you are changing the Git screen — its refs, history, change lists, commit box or diff — or the strip above it, or how a pull request is read, reviewed, merged or checked out
+updated: 2026-12-22
 verified: 2026-12-22
-code_anchors: [crates/kubiq/src/state/git.rs, crates/kubiq/src/app/git.rs, crates/kubiq/src/ui/git/mod.rs, crates/kubiq/src/ui/git/refs.rs, crates/kubiq/src/ui/git/history.rs, crates/kubiq/src/ui/git/changes.rs, crates/kubiq/src/ui/git/diff.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/tests/git.rs]
+code_anchors: [crates/kubiq/src/state/git.rs, crates/kubiq/src/app/git.rs, crates/kubiq/src/ui/git/mod.rs, crates/kubiq/src/ui/git/refs.rs, crates/kubiq/src/ui/git/history.rs, crates/kubiq/src/ui/git/changes.rs, crates/kubiq/src/ui/git/diff.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/tests/git.rs, crates/kubiq-host/src/tasksrc/forge.rs, crates/kubiq-host/src/tasksrc/github/forge.rs, crates/kubiq-host/src/tasksrc/projects/pulls.rs, crates/kubiq-host/src/tasksrc/projects/drafts.rs, crates/kubiq-host/src/tasksrc/projects/local.rs, crates/kubiq-host/src/repos/lend.rs]
 depends_on: [feat-workbench, tech-ui, tech-version-control]
 review_cycle: monthly
 ---
@@ -216,6 +216,36 @@ on every row, the uncommitted one included; a long message truncates rather than
 across pages, keyed by the cursor and filters the next one arrives with, so a
 branch does not visually collapse and reopen at a page boundary.
 
+### Pull requests
+
+**The forge half of a project provider gives pull requests.** What a provider is, and how the host
+decides a right, is in [`workbench-tasks.md`](./workbench-tasks.md). A pull request is read live. Its
+detail holds the text, the reviewers, the changed files with their lines, the threads, the checks, and
+the reason why it cannot be merged. When the provider refuses one part, the rest is shown and the part
+is named.
+
+**Opening a pull request pushes the branch first.** A push is never forced. When the branch has an open
+pull request, Kubiq uses that one. When the item is at another provider than the code, the address of
+the item goes into the text of the pull request.
+
+**A vote and a merge are for the commit that the user looked at.** When the pull request has another
+head, the host refuses them as a conflict. A merge is denied while the pull request is a draft, is
+closed or is blocked. A user cannot vote on their own pull request. Each provider gives its own list of
+votes and of merge strategies.
+
+**A pull request can be checked out in a workspace.** The host fetches its head into
+`refs/kubiq/pull/<number>`, makes a branch with the name of the source, and opens a workspace on it. The
+branch is `pull/<number>` for a fork, and when a local branch with that name has other commits.
+
+**A review is a draft until a person publishes it.** The draft holds a verdict, a summary, comments on
+lines and replies to threads. A person or an agent adds an entry, and an entry of an agent enters as a
+proposal. Only a person accepts it, and only a person publishes. The host checks each entry against the
+pull request, and says which line or which thread is not there. Publish reads the pull request again
+and sends the accepted entries. An entry that arrived cannot change.
+
+**The draft is on this machine only**, in `local/reviews.json` of the project's data directory. A file
+that cannot be read is kept beside the new one.
+
 ## Contract
 
 **The git family is what the Git screen speaks:** `ProjectGit` and `RefreshProjectGit` for the
@@ -331,10 +361,17 @@ overview and the working tree together. `ProjectFileDiffed` feeds whichever of t
 tab was waiting on that path and base. The whole of it is tested without a frame in
 `crates/kubiq/tests/git.rs`.
 
+`crates/kubiq-host/src/tasksrc/projects/pulls.rs` reads, votes, merges and checks out, and `drafts.rs`
+holds the review draft. Both use the `Forge` trait of the provider, which makes no local git call. A
+push and a fetch are in `projects/local.rs`, and they sign in with the token of the connection only
+when the remote is on its host (`repos/lend.rs`).
+
 ## Failure
 
 | What happens | Result |
 |---|---|
+| A pull request has another head than the one on screen | A vote and a merge are refused, and the user reads the change first |
+| The answer to a published review is lost | The entries return to the proposals, and the answer says that the review may have arrived |
 | The Git screen is opened on a folder that is not a repository | The toolbar says so, the lists are empty and nothing is drawn as clean. No error to dismiss |
 | A repository is open and the working tree has nothing to say | The panel says there is nothing to commit, which is the answer clean gives and unread does not |
 | A changed path is picked and the host has not answered yet | The pane says it is reading. The last comparison is never left under the new name |

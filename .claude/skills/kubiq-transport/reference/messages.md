@@ -35,6 +35,7 @@ The test, in the order it is applied:
 | An **agent**, carrying something that agent said | conversation |
 | An **absolute path on the host's own filesystem**, no project yet | host browse |
 | A **connection** at an external service, or a flow authenticating one | connector |
+| A **project and a remote work item or pull request** | project provider |
 | A **remote repository** — listing or cloning one | repository |
 | A **subject Kubiq wants a sentence for**, carrying no prompt | assist |
 | A project **and a database connection**, or a session against one | database |
@@ -266,13 +267,15 @@ executable in the request, `supported: false` off Windows, the answer read back 
 
 `ListConnections`/`Connections`, `BeginConnect`/`ConnectPending`/`ConnectCaptured`/`ConnectFailed`,
 `CancelConnect`, `SubmitConnectSecret`, `RenameConnection`, `DeleteConnection`,
-`CheckConnection`/`ConnectionStatus`, `ConfirmCertificate`/`TrustCertificate`,
+`CheckConnection`/`ConnectionStatus`, `CheckReach`/`ConnectionReach` (one read for each kind of thing
+Kubiq uses, on a thread), `ConfirmCertificate`/`TrustCertificate`,
 `ForgetCertificate`, `SaveOauthApp`, `DeleteOauthApp`, `SetAppSecret`, `ClearAppSecret`,
 `ConnectorError`.
 
 **Two variants carry material** — `SubmitConnectSecret` and `SetAppSecret` — and the rule is the
 *type*, not the list: material crosses only in a `Secret` (`D65`). **Creating a connection is
-completing a flow**; an abandoned one leaves nothing. **A pin is answered, never assumed**:
+completing a flow**; an abandoned one leaves nothing. `BeginConnect.replaces` renews a connection and
+keeps its id, and `ConnectError::NotRenewed` refuses another provider or server. **A pin is answered, never assumed**:
 `TrustCertificate` must carry the same `sha256` the host offered. `OAUTH_REDIRECT` and
 `OAUTH_REDIRECT_PORT` are constants on the contract because the host binds the port and the
 interface shows the URL — a second spelling would drift.
@@ -330,6 +333,18 @@ broadcast. `BrowserReply` echoes `project_id` so a multi-host window routes it b
 `Exec(ExecMessage)` family (`exec.rs`). Each carries a project id, except `Exec`, which is per
 machine. Answered by `crates/kubiq-host/src/tests/`, `discovery/` and `exec/`. The rows are in
 `_docs/tech/transport-contract.md`. A run an agent starts through `kubiq-tests` reaches every window.
+
+### Project providers — remote items, pull requests and reviews
+
+`Providers { project_id, request }` and `ProvidersEvent { project_id, event }`
+(`crates/kubiq-proto/src/providers.rs`), one boxed enum each way, as the tests family. An `ask`
+(`TaskSrcQueryId`, minted by the interface) goes back to the asker. `Config`, `Draft` and
+`ItemChanged` report a change to every window. **A right is computed by the host** and rides each
+`ItemView` and `Pull`. A write with `Right::Ask` needs `confirmed`, and a vote or a merge needs the
+`head` that the user saw (`D304`). A verb carries no `confirmed`, and the dialog's answer holds only
+for the owner that the user saw. `Facts::people_read` false with no people is an unknown owner, which
+asks. `Config` goes out for a refusal only when the refusal changes. The older task-source family stays for the copies in step. Answered
+by `crates/kubiq-host/src/tasksrc/projects/`.
 
 ### 19. Canvas — a live page beside a conversation
 

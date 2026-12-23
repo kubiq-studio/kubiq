@@ -16,15 +16,18 @@
 //!   a later slice, can add a field beside a binding and a plain base can load, edit and save the
 //!   file without erasing it.
 //!
-//! The file is **binding-keyed from its first row** even though the setup surface allows one
-//! binding per project (`R4`): the cost of a second board is then a setup-surface change rather
-//! than a file migration.
+//! The file holds one binding for each project provider, the way the project works with their items
+//! ([`Work`]), the link of each task, and the branches a person linked by hand. A file from before
+//! the last three has none of them, and reads with their defaults.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use kubiq_proto::ids::{BindingId, ProjectId, TaskId};
+use kubiq_proto::providers::{ItemRef, Way, Work};
+use kubiq_proto::tasksrc::RemoteItemId;
 
 use super::{Binding, TaskLink};
 use crate::atomic::write_atomic;
@@ -52,6 +55,7 @@ const BINDING_FIELDS: &[&str] = &[
     "authority",
     "poll",
     "auto_import",
+    "setup",
 ];
 
 /// The same, for a link row. Keyed by `task` rather than `id`, because a link row *is* the pair
@@ -69,19 +73,58 @@ const LINK_FIELDS: &[&str] = &[
     "drift",
     "synced_at",
     "state",
+    "way",
+    "changed",
 ];
 
-/// The whole file: the binding, and the link table beneath it.
+/// The keys of a [`BranchLink`].
+const BRANCH_FIELDS: &[&str] = &["binding", "item", "branch"];
+
+/// The keys of the `[work]` table.
+const WORK_FIELDS: &[&str] = &["way", "steps"];
+
+/// The keys of a [`Tried`].
+const TRIED_FIELDS: &[&str] = &["binding", "task"];
+
+/// A step whose child item was asked for, and nobody knows what came of it. It is written before
+/// the call, so an answer that is lost, or a Kubiq that stops, does not make a second child.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tried {
+    pub binding: BindingId,
+    pub task: TaskId,
+}
+
+/// A branch that a person linked to an item by hand.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchLink {
+    pub binding: BindingId,
+    pub item: RemoteItemId,
+    pub branch: String,
+}
+
+/// The whole file: the bindings, how the project works with them, and the link tables.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TasksrcFile {
     pub version: u32,
-    /// One today. A list, so the second is a setup-surface change (`R4`).
+    /// One for each project provider.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bindings: Vec<Binding>,
     /// One row per linked task. Pruned on load against nothing here — the worker prunes rows whose
     /// task no longer exists, because only it can see the task list (`R1`'s stated cost).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<TaskLink>,
+    #[serde(default)]
+    pub work: Work,
+    /// The hand-made links between an item and a branch. One for each item.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<BranchLink>,
+    /// The steps with a call for a child item whose end is not known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tried: Vec<Tried>,
+    /// The tasks that had the text of an item and lost their link. The text stays, so the mark does
+    /// too. [`save`] keeps this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_text: Vec<TaskId>,
 }
 
 impl TasksrcFile {
@@ -91,16 +134,20 @@ impl TasksrcFile {
             version: TASKSRC_VERSION,
             bindings: Vec::new(),
             links: Vec::new(),
+            work: Work::default(),
+            branches: Vec::new(),
+            tried: Vec::new(),
+            remote_text: Vec::new(),
         }
     }
 
-    /// The binding a link row belongs to, or the only one there is.
+    /// The binding a link row belongs to.
     pub fn binding(&self, id: BindingId) -> Option<&Binding> {
         self.bindings.iter().find(|held| held.id == id)
     }
 
-    /// The project's binding, while there is one per project. `None` is a project nobody has
-    /// bound, which is most of them.
+    /// The binding that the older one-board messages speak about: the first one. `None` is a
+    /// project nobody has bound, which is most of them.
     pub fn only_binding(&self) -> Option<&Binding> {
         self.bindings.first()
     }
@@ -113,8 +160,92 @@ impl TasksrcFile {
     /// linked to two items in two bindings is not a thing the board can draw, and R4 is why.
     pub fn put_link(&mut self, row: TaskLink) {
         self.links.retain(|held| held.task != row.task);
+        self.tried.retain(|held| held.task != row.task);
         self.links.push(row);
     }
+
+    /// Add a binding, or replace the one with its id in place.
+    pub fn put_binding(&mut self, binding: Binding) {
+        match self.bindings.iter_mut().find(|held| held.id == binding.id) {
+            Some(held) => *held = binding,
+            None => self.bindings.push(binding),
+        }
+    }
+
+    /// Drop a binding with its link rows. Answers the tasks that lost their link. The tasks
+    /// themselves are not touched.
+    pub fn drop_binding(&mut self, id: BindingId) -> Vec<TaskId> {
+        self.bindings.retain(|held| held.id != id);
+        self.branches.retain(|held| held.binding != id);
+        self.tried.retain(|held| held.binding != id);
+        let gone = self
+            .links
+            .iter()
+            .filter(|row| row.binding == id)
+            .map(|row| row.task)
+            .collect();
+        self.links.retain(|row| row.binding != id);
+        gone
+    }
+
+    /// The link of the mission or the copy that stands for an item. A mission wins over a copy,
+    /// and the newest mission wins over one that is finished.
+    pub fn link_of(&self, item: &ItemRef) -> Option<&TaskLink> {
+        self.links
+            .iter()
+            .filter(|row| row.binding == item.provider && row.item == item.item)
+            .max_by_key(|row| row.way != Way::Copy)
+    }
+
+    /// The branch that a person linked to an item.
+    pub fn branch_of(&self, item: &ItemRef) -> Option<&str> {
+        self.branches
+            .iter()
+            .find(|row| row.binding == item.provider && row.item == item.item)
+            .map(|row| row.branch.as_str())
+    }
+
+    /// Link an item to a branch by hand, or drop that link with `None`.
+    pub fn put_branch(&mut self, item: &ItemRef, branch: Option<String>) {
+        self.branches
+            .retain(|row| row.binding != item.provider || row.item != item.item);
+        if let Some(branch) = branch {
+            self.branches.push(BranchLink {
+                binding: item.provider,
+                item: item.item.clone(),
+                branch,
+            });
+        }
+    }
+}
+
+/// Which tasks of a project have the text of a work item, for everything that shows a task to an
+/// agent. Other people wrote that text. The default one reads no file and names no task.
+#[derive(Clone, Default)]
+pub struct RemoteText(Option<Arc<ProjectDirs>>);
+
+impl RemoteText {
+    pub fn new(root: PathBuf) -> Self {
+        Self(Some(Arc::new(ProjectDirs::new(root))))
+    }
+
+    /// The copies, and the missions that were made for an item, also after their link is gone. A
+    /// step with a child item is the planner's own text, so it is not one of them.
+    pub fn of(&self, project: ProjectId) -> HashSet<TaskId> {
+        let Some(dirs) = &self.0 else {
+            return HashSet::new();
+        };
+        let file = load(&path(dirs, project));
+        with_text(&file).chain(file.remote_text.clone()).collect()
+    }
+}
+
+/// The linked tasks that have the text of an item.
+fn with_text(file: &TasksrcFile) -> impl Iterator<Item = TaskId> {
+    file.links
+        .iter()
+        .filter(|row| row.way != Way::Live)
+        .map(|row| row.task)
 }
 
 /// `<project data dir>/tasksrc.toml` — on the shared side, beside `tasks/`, wherever the project's
@@ -128,31 +259,50 @@ pub fn path(dirs: &ProjectDirs, project: ProjectId) -> PathBuf {
 /// A missing file is a project nobody bound, which is an empty default rather than an error —
 /// [`crate::kb::store::load`]'s own convention.
 ///
-/// **A file from a newer Kubiq is left alone and read as empty.** Believing half of it would be
-/// worse than not reading it, and returning empty means the next [`save`] is refused rather than
-/// overwriting what this build cannot hold — see [`save`].
+/// **A file that this build cannot read is left alone and read as empty**, one from a newer Kubiq
+/// too. Believing half of it would be worse than not reading it, and [`save`] refuses to write
+/// over it.
 pub fn load(path: &Path) -> TasksrcFile {
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return TasksrcFile::empty();
-    };
-    parse(&raw).unwrap_or_else(|| {
-        tracing::warn!("ignoring an unreadable task source at {}", path.display());
+    read(path).unwrap_or_else(|why| {
+        tracing::warn!("{why}");
         TasksrcFile::empty()
     })
 }
 
+/// The file, or why it cannot be read.
+pub fn read(path: &Path) -> Result<TasksrcFile, String> {
+    let why = match std::fs::read_to_string(path) {
+        Ok(raw) => match parse(&raw) {
+            Ok(file) => return Ok(file),
+            Err(why) => why,
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(TasksrcFile::empty());
+        }
+        Err(error) => error.to_string(),
+    };
+    Err(format!(
+        "{} cannot be read, so Kubiq does not change it: {why}. Repair the file, or move it away.",
+        path.display()
+    ))
+}
+
 /// The parse, split out so it can be exercised without a disk: what a file means is a pure
 /// function of its bytes.
-pub fn parse(raw: &str) -> Option<TasksrcFile> {
-    let file: TasksrcFile = toml::from_str(raw).ok()?;
+pub fn parse(raw: &str) -> Result<TasksrcFile, String> {
+    let file: TasksrcFile = toml::from_str(raw).map_err(|error| {
+        let line = error
+            .span()
+            .map_or(1, |span| raw[..span.start].matches('\n').count() + 1);
+        format!("line {line}: {}", error.message().replace('\n', " "))
+    })?;
     if file.version > TASKSRC_VERSION {
-        tracing::warn!(
-            "a task source is version {}, and this Kubiq understands {TASKSRC_VERSION}",
+        return Err(format!(
+            "it is version {}, and this Kubiq understands {TASKSRC_VERSION}",
             file.version
-        );
-        return None;
+        ));
     }
-    Some(file)
+    Ok(file)
 }
 
 /// Write the whole file, atomically, keeping every key this build does not know.
@@ -164,12 +314,26 @@ pub fn parse(raw: &str) -> Option<TasksrcFile> {
 /// `Option` is a value this save cleared, not one it forgot, and resurrecting it would undo the
 /// edit (`D179`, `store/mission.rs`'s own reasoning). Unknown keys at the top level are kept the
 /// same way.
+///
+/// It refuses to write over a file that this build cannot read. A task that had the text of an item
+/// in the old file, and has no such link in the new one, goes to [`TasksrcFile::remote_text`].
 pub fn save(path: &Path, file: &TasksrcFile) -> std::io::Result<()> {
+    let held =
+        read(path).map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidData, why))?;
     let existing = std::fs::read_to_string(path).unwrap_or_default();
+    let linked: HashSet<TaskId> = with_text(file).collect();
+    let mut remote_text = file.remote_text.clone();
+    remote_text.extend(with_text(&held));
+    let mut seen = linked;
+    remote_text.retain(|task| seen.insert(*task));
     let fresh = TasksrcFile {
         version: TASKSRC_VERSION,
         bindings: file.bindings.clone(),
         links: file.links.clone(),
+        work: file.work,
+        branches: file.branches.clone(),
+        tried: file.tried.clone(),
+        remote_text,
     };
     let toml::Value::Table(mut document) = toml::Value::try_from(&fresh)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?
@@ -181,10 +345,32 @@ pub fn save(path: &Path, file: &TasksrcFile) -> std::io::Result<()> {
     };
 
     if let Ok(old) = existing.parse::<toml::Table>() {
-        merge_rows(&mut document, &old, "bindings", "id", BINDING_FIELDS);
-        merge_rows(&mut document, &old, "links", "task", LINK_FIELDS);
+        merge_rows(&mut document, &old, "bindings", &["id"], BINDING_FIELDS);
+        merge_rows(&mut document, &old, "links", &["task"], LINK_FIELDS);
+        merge_rows(
+            &mut document,
+            &old,
+            "branches",
+            &["binding", "item"],
+            BRANCH_FIELDS,
+        );
+        merge_rows(
+            &mut document,
+            &old,
+            "tried",
+            &["binding", "task"],
+            TRIED_FIELDS,
+        );
+        if let (Some(toml::Value::Table(fresh)), Some(toml::Value::Table(old))) =
+            (document.get_mut("work"), old.get("work"))
+        {
+            merge_unknown(fresh, old, WORK_FIELDS);
+        }
         for (key, value) in &old {
-            if matches!(key.as_str(), "version" | "bindings" | "links") {
+            if matches!(
+                key.as_str(),
+                "version" | "bindings" | "links" | "work" | "branches" | "tried" | "remote_text"
+            ) {
                 continue;
             }
             document.entry(key.clone()).or_insert_with(|| value.clone());
@@ -196,7 +382,7 @@ pub fn save(path: &Path, file: &TasksrcFile) -> std::io::Result<()> {
     write_atomic(path, body.as_bytes())
 }
 
-/// Copy every unknown key of an old row onto the fresh row with the same key value.
+/// Copy every unknown key of an old row onto the fresh row with the same key values.
 ///
 /// `store/file.rs::merge_unknown_fields` does this for the catalogue keyed by `id`; a link row has
 /// no id of its own, so the key column is a parameter here rather than assumed.
@@ -204,7 +390,7 @@ fn merge_rows(
     document: &mut toml::Table,
     old: &toml::Table,
     array_key: &str,
-    key_field: &str,
+    key_fields: &[&str],
     known_fields: &[&str],
 ) {
     let Some(toml::Value::Array(old_rows)) = old.get(array_key) else {
@@ -217,19 +403,26 @@ fn merge_rows(
         let toml::Value::Table(table) = row else {
             continue;
         };
-        let Some(key) = table.get(key_field).cloned() else {
-            continue;
-        };
         let found = old_rows.iter().find_map(|value| match value {
-            toml::Value::Table(old) if old.get(key_field) == Some(&key) => Some(old),
+            toml::Value::Table(old)
+                if key_fields
+                    .iter()
+                    .all(|key| table.contains_key(*key) && old.get(*key) == table.get(*key)) =>
+            {
+                Some(old)
+            }
             _ => None,
         });
-        let Some(found) = found else { continue };
-        for (name, value) in found {
-            if known_fields.contains(&name.as_str()) {
-                continue;
-            }
-            table.entry(name.clone()).or_insert_with(|| value.clone());
+        if let Some(found) = found {
+            merge_unknown(table, found, known_fields);
+        }
+    }
+}
+
+fn merge_unknown(fresh: &mut toml::Table, old: &toml::Table, known_fields: &[&str]) {
+    for (name, value) in old {
+        if !known_fields.contains(&name.as_str()) {
+            fresh.entry(name.clone()).or_insert_with(|| value.clone());
         }
     }
 }
@@ -295,11 +488,14 @@ mod tests {
             drift: Vec::new(),
             synced_at: Utc::now(),
             state: LinkState::Linked,
+            way: kubiq_proto::providers::Way::Copy,
+            changed: false,
         };
         TasksrcFile {
             version: TASKSRC_VERSION,
             bindings: vec![binding],
             links: vec![link],
+            ..TasksrcFile::empty()
         }
     }
 
@@ -377,9 +573,99 @@ mod tests {
     }
 
     #[test]
-    fn a_file_from_a_newer_kubiq_is_read_as_empty_and_left_alone() {
-        let raw = format!("version = {}\n", TASKSRC_VERSION + 1);
-        assert!(parse(&raw).is_none());
+    fn a_file_with_one_binding_and_no_work_table_still_loads() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join(TASKSRC_FILE);
+        let original = file();
+        save(&path, &original).expect("it writes");
+        let mut raw: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+        raw.remove("work");
+        std::fs::write(&path, raw.to_string()).unwrap();
+        assert_eq!(load(&path), original);
+    }
+
+    #[test]
+    fn several_bindings_the_way_and_a_branch_round_trip_with_unknown_keys() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join(TASKSRC_FILE);
+        let mut held = file();
+        let first = held.bindings[0].id;
+        held.put_binding(Binding::new(
+            "other",
+            ConnectionId::generate(),
+            RemoteContainerId::new("two"),
+        ));
+        held.work.way = Way::Live;
+        let item = ItemRef {
+            provider: first,
+            item: RemoteItemId::new("card1"),
+        };
+        held.put_branch(&item, Some("fix/one".into()));
+        save(&path, &held).expect("it writes");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let raw = raw
+            .replace("[work]", "[work]\nstudio_pace = 3")
+            .replace("[[branches]]", "[[branches]]\nstudio_by = \"ada\"");
+        std::fs::write(&path, raw).unwrap();
+
+        let loaded = load(&path);
+        assert_eq!(loaded, held);
+        save(&path, &loaded).expect("it writes again");
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("studio_pace = 3"), "{after}");
+        assert!(after.contains("studio_by"), "{after}");
+
+        let mut loaded = load(&path);
+        assert_eq!(loaded.branch_of(&item), Some("fix/one"));
+        assert_eq!(loaded.drop_binding(first), vec![held.links[0].task]);
+        assert_eq!(loaded.bindings.len(), 1);
+        assert!(loaded.links.is_empty() && loaded.branches.is_empty());
+    }
+
+    #[test]
+    fn a_file_that_this_build_cannot_read_is_left_alone() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join(TASKSRC_FILE);
+        let newer = format!("version = {}\n", TASKSRC_VERSION + 1);
+        for raw in [newer.as_str(), "version = 1\n[[links"] {
+            std::fs::write(&path, raw).unwrap();
+            assert_eq!(load(&path), TasksrcFile::empty());
+            let why = save(&path, &file()).expect_err("it is refused").to_string();
+            assert!(why.contains(TASKSRC_FILE), "{why}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+        }
+    }
+
+    /// A binding from before the settings of a project provider. It reads with the defaults, and it
+    /// stays in step.
+    #[test]
+    fn a_binding_with_no_setup_loads_as_before() {
+        let original = file();
+        let mut raw = toml::Table::try_from(&original).unwrap();
+        let bindings = raw["bindings"].as_array_mut().unwrap();
+        bindings[0].as_table_mut().unwrap().remove("setup");
+        let loaded = parse(&raw.to_string()).expect("it reads");
+        assert_eq!(loaded, original);
+        assert!(loaded.bindings[0].setup.keep_in_step);
+    }
+
+    /// The task keeps the text of the item when its link goes, whatever takes the link away.
+    #[test]
+    fn a_task_that_lost_its_link_keeps_its_mark() {
+        let root = tempfile::tempdir().expect("a directory");
+        let project = ProjectId::generate();
+        let path = path(&ProjectDirs::new(root.path().to_path_buf()), project);
+        let mut held = file();
+        let task = held.links[0].task;
+        save(&path, &held).expect("it writes");
+        held.drop_binding(held.bindings[0].id);
+        // Two times, because the second one does not see the old link.
+        for _ in 0..2 {
+            save(&path, &held).expect("it writes");
+            held = load(&path);
+        }
+        let marked = RemoteText::new(root.path().to_path_buf()).of(project);
+        assert_eq!(marked, HashSet::from([task]));
     }
 
     #[test]

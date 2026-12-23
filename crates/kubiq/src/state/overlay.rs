@@ -62,9 +62,17 @@ pub enum Layer {
     /// the two is up at a time.
     Workspace,
     /// The task-import dialog: what the binding's filter currently offers, to tick. Above the
-    /// project settings page because the task-sync section raises it, and raisable from the board
+    /// project settings page because the copy settings raise it, and raisable from the board
     /// as well, which is why it is a rung of its own rather than a part of that page.
     TaskImport,
+    /// The *Add project provider* dialog, raised by the project settings page.
+    ProviderAdd,
+    /// The Explore dialog of one project provider. Above the project settings page, which raises
+    /// it.
+    ProviderExplore,
+    /// A dialog of the work items and the pull requests in Tasks mode, and the browser of work
+    /// items. One rung: only one of them is up at a time.
+    Items,
     /// The discovery start dialog: raised from the test explorer, its stale banner and the
     /// navigator.
     Discovery,

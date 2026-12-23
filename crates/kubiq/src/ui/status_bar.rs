@@ -20,6 +20,7 @@ use gpui_component::Icon;
 use crate::app::AppState;
 use crate::state::dock::PanelKind;
 use crate::state::editor::ViewerKind;
+use crate::state::items::{WorkTab, age};
 use crate::state::navigator::subsequence;
 use crate::state::ui_id;
 use crate::state::vim::VimMode;
@@ -163,6 +164,17 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
             .child(made_with_love());
     }
 
+    // The project provider tabs say how the providers are. They have no board to count.
+    if app.workbench.rail_mode == RailMode::TASKS && app.items.tab != WorkTab::Tasks {
+        return strip
+            .child(div().flex_1().min_w(px(0.)))
+            .children(providers_line(app))
+            .children(update_item(app, cx))
+            .child(size_control(app, cx))
+            .child(version_label())
+            .child(made_with_love());
+    }
+
     // The board is a screen about work rather than about a file, so the strip counts the work: how
     // many cards are in each column, how many sub-tasks are done across them, and how many of them
     // nobody can finish without the user. A count of zero is drawn as zero, for the reason the
@@ -189,6 +201,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                 )
             }))
             .child(div().flex_1().min_w(px(0.)))
+            .children(providers_line(app))
             .children(update_item(app, cx))
             .child(size_control(app, cx))
             .child(version_label())
@@ -477,4 +490,29 @@ fn caret_item(app: &AppState, cx: &App) -> Option<impl IntoElement> {
         format!("Ln {line}, Col {column}"),
         theme::text_muted(),
     ))
+}
+
+/// How many project providers answer, the ones that refused, and how old the item list is.
+fn providers_line(app: &AppState) -> Vec<AnyElement> {
+    let Some((words, refused)) = app.providers.count_line() else {
+        return Vec::new();
+    };
+    let colour = if refused {
+        theme::danger()
+    } else {
+        theme::text_muted()
+    };
+    let read = app
+        .items
+        .list
+        .read_at()
+        .filter(|_| app.items.tab == WorkTab::Items)
+        .map(|at| match age(at, chrono::Utc::now()).as_str() {
+            "now" => "Refreshed now".to_string(),
+            ago => format!("Refreshed {ago} ago"),
+        });
+    std::iter::once(mono(words, colour))
+        .chain(read.map(|read| mono(read, theme::text_faint())))
+        .map(IntoElement::into_any_element)
+        .collect()
 }

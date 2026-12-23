@@ -465,9 +465,10 @@ impl WorkbenchPanel {
             // One slot, two things in it: the tab says which, the way a file's tab says what it is
             // looking at.
             PanelKind::Task => TabInfo {
-                label: match app.board(cx).is_some_and(|board| board.draft) {
-                    true => "New task".into(),
-                    false => "Task".into(),
+                label: match crate::ui::items::side_label(app, cx) {
+                    Some(label) => label.into(),
+                    None if app.board(cx).is_some_and(|board| board.draft) => "New task".into(),
+                    None => "Task".into(),
                 },
                 ..TabInfo::default()
             },
@@ -475,6 +476,7 @@ impl WorkbenchPanel {
                 label: "Agents".into(),
                 ..TabInfo::default()
             },
+            PanelKind::Work(key) => crate::ui::items::tab(app, key),
             // A named board's tab is the board's own name, beside the default board's "Tasks".
             PanelKind::Board(key) => TabInfo {
                 label: app
@@ -693,6 +695,7 @@ impl BasePanel for WorkbenchPanel {
             && kind.browser_key().is_none()
             && kind.chat_id().is_none()
             && kind.ext_key().is_none()
+            && kind.work_key().is_none()
         {
             return;
         }
@@ -754,6 +757,7 @@ impl BasePanel for WorkbenchPanel {
                 PanelKind::ApiRequest(_) => app.closed_api_panel(&kind, cx),
                 PanelKind::Browser(_) => app.closed_browser_panel(&kind, cx),
                 PanelKind::Extension(_) => app.closed_ext_panel(&kind, cx),
+                PanelKind::Work(_) => app.closed_work_panel(&kind, cx),
                 PanelKind::Chat(id) => {
                     // The agent has to be read before the tab goes: `closed_chat_tab` takes the
                     // tab out of the project, and the attachment goes with it.
@@ -795,6 +799,7 @@ impl BasePanel for WorkbenchPanel {
             .or_else(|| self.kind.store_key())
             .or_else(|| self.kind.api_key())
             .or_else(|| self.kind.board_key())
+            .or_else(|| self.kind.work_key())
             .or_else(|| self.kind.ext_key())
             .or_else(|| self.kind.browser_key())
         {
@@ -913,7 +918,9 @@ fn body(
         PanelKind::StorePreview(key) => crate::ui::store::preview::render(app, key, cx),
         PanelKind::ApiRequest(key) => crate::ui::api::tab::render(app, key, window, cx),
         PanelKind::Browser(key) => browser::render(app, key, window, cx),
-        PanelKind::Task => board::panel(app, window, cx),
+        PanelKind::Task => crate::ui::items::side(app, window, cx)
+            .unwrap_or_else(|| board::panel(app, window, cx)),
+        PanelKind::Work(key) => crate::ui::items::render(app, key, window, cx),
         PanelKind::Board(_) => drop_target(centre(app, window, cx), cx),
         PanelKind::AgentsExplorer => agents::sidebar::render(app, cx).into_any_element(),
         PanelKind::Mission(task_id) => mission::render(app, *task_id, window, cx),
@@ -1790,6 +1797,12 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
             return None;
         };
         return key_from_payload(payload).map(PanelKind::Browser);
+    }
+    if name == PanelKind::WORK {
+        let PanelInfo::Panel(payload) = &state.info else {
+            return None;
+        };
+        return key_from_payload(payload).map(PanelKind::Work);
     }
     // An edition's panel rebuilds from its key, and only while this build has its spec. Whether it
     // was opened here in this process is the window's to say (`AppState::belongs_here`).

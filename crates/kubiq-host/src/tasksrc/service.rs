@@ -13,8 +13,11 @@
 //! | Answered here, inline | Answered on a thread of its own |
 //! |---|---|
 //! | `ListTaskProviders` — the registry, already in memory | `ListRemoteContainers`, `ListRemoteLanes` |
-//! | `GetTaskSource` / `SetTaskSource` — one file | `TestTaskSource`, `ListRemoteItems` |
-//! | `UnlinkTask` — one row of one file | `ImportRemoteItems`, `SyncTaskSource`, `ResolveTaskDrift` |
+//! | | `TestTaskSource`, `ListRemoteItems` |
+//! | | `ImportRemoteItems`, `SyncTaskSource`, `ResolveTaskDrift` |
+//!
+//! `GetTaskSource`, `SetTaskSource` and `UnlinkTask` read or change one file. They go on the
+//! [`Line`] in their order, because a pass can hold the gate while a provider answers.
 //!
 //! **A query-shaped ask answers its asker; a project-shaped one answers everybody.** A listing is
 //! for the window that typed the filter and carries a `TaskSrcQueryId` so a stale one is dropped;
@@ -22,9 +25,10 @@
 //! is also why a project-shaped failure comes back on `TaskSourceState` rather than on
 //! `TaskSourceError`, which is keyed by a query id nobody minted.
 //!
-//! **The sidecar is written under one gate**, shared with the polling worker. Two passes over one
-//! project's `tasksrc.toml` — the five-minute tick and a force button pressed during it — would
-//! otherwise be last-writer-wins over the link table, which is the `G29` shape one directory down.
+//! **The sidecar is written under the gate of its project**, shared with the polling worker. Two
+//! passes over one project's `tasksrc.toml` — the five-minute tick and a force button pressed
+//! during it — would otherwise be last-writer-wins over the link table, which is the `G29` shape
+//! one directory down.
 //!
 //! **Nothing here holds credential material.** Every call resolves a [`Identity`] from a
 //! `ConnectionId` for the length of that call, exactly as [`crate::repos`] does.
@@ -36,8 +40,10 @@ use chrono::Utc;
 use kubiq_proto::bus::Mailbox;
 use kubiq_proto::ids::{ConnectionId, ProjectId, TaskId, TaskSrcQueryId};
 use kubiq_proto::messages::Message;
+use kubiq_proto::providers::Owners;
 use kubiq_proto::tasksrc::{Binding, DriftSide, RemoteItemId, SyncScope, SyncState, TaskLink};
 
+use super::line::{Line, Lines, Own, Turn};
 use super::store::{self, TasksrcFile};
 use super::sync::{Pass, Reconcile, identity};
 use super::{Identity, Registry, TaskProvider};
@@ -61,11 +67,9 @@ pub struct TaskSrc {
     connections: Arc<Store>,
     dirs: ProjectDirs,
     work: crate::work::Handle,
-    /// Held across every read-modify-write of a `tasksrc.toml`, by this family and by the polling
-    /// worker both. One gate for every project rather than one per project: a pass is seconds of
-    /// network and milliseconds of file, so the contention is nil and the alternative is a map
-    /// whose entries nobody reaps.
-    gate: Arc<Mutex<()>>,
+    /// The gate and the line of each project, shared with the polling worker and with
+    /// [`super::projects`].
+    lines: Lines,
 }
 
 impl TaskSrc {
@@ -75,7 +79,7 @@ impl TaskSrc {
         connections: Arc<Store>,
         dirs: ProjectDirs,
         work: crate::work::Handle,
-        gate: Arc<Mutex<()>>,
+        lines: Lines,
     ) -> Self {
         Self {
             registry,
@@ -83,7 +87,7 @@ impl TaskSrc {
             connections,
             dirs,
             work,
-            gate,
+            lines,
         }
     }
 
@@ -101,21 +105,13 @@ impl TaskSrc {
 
     /// What this project is bound to, if anything, and what its binding is doing.
     pub fn get(&self, project_id: ProjectId, asker: &Mailbox) {
-        let file = self.read(project_id);
-        asker.send(source_message(project_id, &file));
-        // The link rows too, unasked: the card badges are drawn from them and a window that has
-        // just opened a project holds none. Cheap — a project has as many rows as it has linked
-        // tasks, and they are already in memory.
-        for row in &file.links {
-            asker.send(Message::TaskLinkChanged {
-                project_id,
-                task_id: row.task,
-                link: Some(Box::new(row.clone())),
-            });
-        }
+        let ctx = self.calling_for(project_id);
+        let asker = asker.clone();
+        ctx.line.clone().push(move || ctx.get(&asker));
     }
 
-    /// Write the binding this project is configured with, or unbind it.
+    /// Write the binding of the older one-board messages, or unbind it. It is the project's first
+    /// binding, and every other one stays as it is.
     ///
     /// **Unbinding deletes no task.** The binding and the link rows go and every task stays
     /// exactly as it is, with its content and its history (`R9`). A task that was linked simply
@@ -131,87 +127,19 @@ impl TaskSrc {
         asker: Mailbox,
         everyone: Mailbox,
     ) {
-        let path = store::path(&self.dirs, project_id);
-        let held = hold(&self.gate);
-        let mut file = store::load(&path);
-        let unbinding = binding.is_none();
-        let keep = binding.as_ref().map(|held| held.id);
-        match &binding {
-            Some(binding) => file.bindings = vec![binding.clone()],
-            None => file.bindings.clear(),
-        }
-        // Rows belonging to a binding that is gone are rows about nothing. The **tasks** they name
-        // are untouched, which is the whole of `R9` here.
-        let dropped: Vec<TaskId> = file
-            .links
-            .iter()
-            .filter(|row| keep != Some(row.binding))
-            .map(|row| row.task)
-            .collect();
-        file.links.retain(|row| keep == Some(row.binding));
-        let saved = store::save(&path, &file);
-        drop(held);
-
-        if let Err(error) = saved {
-            everyone.send(failed(project_id, &file, format!("{error}")));
-            return;
-        }
-        let answer = source_message(project_id, &file);
-        asker.send(answer.clone());
-        everyone.send(answer);
-        for task_id in dropped {
-            everyone.send(Message::TaskLinkChanged {
-                project_id,
-                task_id,
-                link: None,
-            });
-        }
-        if unbinding {
-            return;
-        }
-        let Some(binding) = binding.filter(|held| held.lanes.is_empty()) else {
-            return;
-        };
-        spawn(
-            "tasksrc-seed",
-            self.calling_for(project_id),
-            everyone,
-            move |ctx| {
-                let (who, provider) = ctx.provider(&binding)?;
-                let lanes = provider.lanes(&who, &binding)?;
-                let held = hold(&ctx.gate);
-                let mut file = store::load(&ctx.path);
-                if let Some(stored) = file.bindings.iter_mut().find(|held| held.id == binding.id)
-                    && stored.lanes.is_empty()
-                {
-                    store::seed_lanes(stored, &lanes);
-                }
-                let saved = store::save(&ctx.path, &file);
-                drop(held);
-                saved?;
-                Ok(vec![source_message(ctx.project, &file)])
-            },
-        );
+        let ctx = self.calling_for(project_id);
+        ctx.line
+            .clone()
+            .push(move || ctx.set(binding, asker, everyone));
     }
 
     /// Drop one task's link row. The task keeps its content and its history (`R9`).
     pub fn unlink(&self, project_id: ProjectId, task_id: TaskId, everyone: &Mailbox) {
-        let path = store::path(&self.dirs, project_id);
-        let held = hold(&self.gate);
-        let mut file = store::load(&path);
-        file.links.retain(|row| row.task != task_id);
-        let saved = store::save(&path, &file);
-        drop(held);
-        if let Err(error) = saved {
-            everyone.send(failed(project_id, &file, format!("{error}")));
-            return;
-        }
-        everyone.send(Message::TaskLinkChanged {
-            project_id,
-            task_id,
-            link: None,
-        });
-        everyone.send(state_message(project_id, &file, None));
+        let ctx = self.calling_for(project_id);
+        let everyone = everyone.clone();
+        ctx.line
+            .clone()
+            .push(move || ctx.unlink(task_id, &everyone));
     }
 
     // ── answered on a thread, because every one is a round trip ──────
@@ -241,7 +169,7 @@ impl TaskSrc {
     /// The bound container's lanes **and** every facet the declared fields draw from, in one ask,
     /// because the provider answers both off one container description.
     pub fn lanes(&self, query_id: TaskSrcQueryId, binding: Binding, asker: Mailbox) {
-        let ctx = self.calling_for(ProjectId::generate());
+        let ctx = self.calling(ProjectId::generate(), Own::default());
         query_thread(query_id, asker, move || {
             let (who, provider) = ctx.provider(&binding)?;
             Ok(Message::RemoteLanes {
@@ -254,7 +182,7 @@ impl TaskSrc {
 
     /// **Run the filter** (`R7`). Read-only, and emphatically not a syntax check.
     pub fn test(&self, query_id: TaskSrcQueryId, binding: Binding, asker: Mailbox) {
-        let ctx = self.calling_for(ProjectId::generate());
+        let ctx = self.calling(ProjectId::generate(), Own::default());
         query_thread(query_id, asker, move || {
             let (who, provider) = ctx.provider(&binding)?;
             let items = provider.query(&who, &binding)?;
@@ -301,7 +229,7 @@ impl TaskSrc {
             self.calling_for(project_id),
             everyone,
             move |ctx| {
-                let binding = ctx.binding()?;
+                let binding = ctx.binding(None)?;
                 let (who, provider) = ctx.provider(&binding)?;
                 // `fetch`, not `query`: the user picked these, and a pick is not the filter's to
                 // second-guess between the listing and the click.
@@ -339,14 +267,18 @@ impl TaskSrc {
             self.calling_for(project_id),
             everyone,
             move |ctx| {
-                let binding = ctx.binding()?;
+                let task = match scope {
+                    SyncScope::Task(task) => Some(task),
+                    SyncScope::All => None,
+                };
+                let binding = ctx.binding(task)?;
                 let (who, provider) = ctx.provider(&binding)?;
                 let run = ctx.reconcile(provider, &who);
                 let now = Utc::now();
                 // The provider call is made with the gate **not** held: it is the whole of the pass's
                 // latency, and the gate exists to order file writes, not round trips.
                 let items = match scope {
-                    SyncScope::All => Some(provider.query(&who, &binding)?),
+                    SyncScope::All => Some(run.read(&binding, &store::load(&ctx.path))?),
                     SyncScope::Task(_) => None,
                 };
                 let held = hold(&ctx.gate);
@@ -371,6 +303,7 @@ impl TaskSrc {
         project_id: ProjectId,
         task_id: TaskId,
         side: DriftSide,
+        owners: Option<Owners>,
         everyone: Mailbox,
     ) {
         spawn(
@@ -378,40 +311,58 @@ impl TaskSrc {
             self.calling_for(project_id),
             everyone,
             move |ctx| {
-                let binding = ctx.binding()?;
+                let binding = ctx.binding(Some(task_id))?;
                 let (who, provider) = ctx.provider(&binding)?;
                 let held = hold(&ctx.gate);
                 let mut file = store::load(&ctx.path);
-                let pass = ctx.reconcile(provider, &who).resolve(
+                let before = file.link(task_id).cloned();
+                let settled = ctx.reconcile(provider, &who).resolve(
                     &binding,
                     &mut file,
                     task_id,
                     side,
+                    owners.as_ref(),
                     Utc::now(),
-                )?;
-                let saved = store::save(&ctx.path, &file);
+                );
+                let link = file.link(task_id).cloned();
+                // A refusal that changed the row has a newer value to show.
+                if settled.is_ok() || link != before {
+                    store::save(&ctx.path, &file)?;
+                }
                 drop(held);
-                saved?;
-                Ok(ctx.announce(pass, &file))
+                match settled {
+                    Ok(pass) => Ok(ctx.announce(pass, &file)),
+                    Err(why) => Ok(vec![
+                        Message::TaskLinkChanged {
+                            project_id,
+                            task_id,
+                            link: link.map(Box::new),
+                        },
+                        failed(project_id, &file, format!("{why:#}")),
+                    ]),
+                }
             },
         );
     }
 
     // ── the pieces every arm above is built out of ──────────────────
 
-    fn read(&self, project: ProjectId) -> TasksrcFile {
-        store::load(&store::path(&self.dirs, project))
+    fn calling_for(&self, project: ProjectId) -> Calling {
+        self.calling(project, self.lines.of(&store::path(&self.dirs, project)))
     }
 
-    fn calling_for(&self, project: ProjectId) -> Calling {
+    /// `own` is the default one for a question that is about no project of the catalogue.
+    fn calling(&self, project: ProjectId, own: Own) -> Calling {
         Calling {
             registry: self.registry.clone(),
             settings: self.settings.clone(),
             connections: self.connections.clone(),
             work: self.work.clone(),
-            gate: self.gate.clone(),
+            gate: own.gate,
             path: store::path(&self.dirs, project),
             project,
+            turn: own.line.turn(),
+            line: own.line,
         }
     }
 }
@@ -428,9 +379,110 @@ pub struct Calling {
     gate: Arc<Mutex<()>>,
     path: std::path::PathBuf,
     project: ProjectId,
+    /// The changes of the settings.
+    line: Line,
+    /// The ones that came before this call.
+    turn: Turn,
 }
 
 impl Calling {
+    fn set(self, binding: Option<Binding>, asker: Mailbox, everyone: Mailbox) {
+        let project_id = self.project;
+        let held = hold(&self.gate);
+        let mut file = store::load(&self.path);
+        let unbinding = binding.is_none();
+        let shown = file.only_binding().map(|held| held.id);
+        let known = binding
+            .as_ref()
+            .is_some_and(|wanted| file.binding(wanted.id).is_some());
+        // Rows belonging to a binding that is gone are rows about nothing. The **tasks** they name
+        // are untouched, which is the whole of `R9` here.
+        let dropped: Vec<TaskId> = match shown.filter(|_| !known) {
+            Some(gone) => file.drop_binding(gone),
+            None => Vec::new(),
+        };
+        if let Some(binding) = &binding {
+            if known {
+                file.put_binding(binding.clone());
+            } else {
+                file.bindings.insert(0, binding.clone());
+            }
+        }
+        let saved = store::save(&self.path, &file);
+        drop(held);
+
+        if let Err(error) = saved {
+            everyone.send(failed(project_id, &file, format!("{error}")));
+            return;
+        }
+        let answer = source_message(project_id, &file);
+        asker.send(answer.clone());
+        everyone.send(answer);
+        for task_id in dropped {
+            everyone.send(Message::TaskLinkChanged {
+                project_id,
+                task_id,
+                link: None,
+            });
+        }
+        if unbinding {
+            return;
+        }
+        let Some(binding) = binding.filter(|held| held.lanes.is_empty()) else {
+            return;
+        };
+        spawn("tasksrc-seed", self, everyone, move |ctx| {
+            let (who, provider) = ctx.provider(&binding)?;
+            let lanes = provider.lanes(&who, &binding)?;
+            let held = hold(&ctx.gate);
+            let mut file = store::load(&ctx.path);
+            if let Some(stored) = file.bindings.iter_mut().find(|held| held.id == binding.id)
+                && stored.lanes.is_empty()
+            {
+                store::seed_lanes(stored, &lanes);
+            }
+            let saved = store::save(&ctx.path, &file);
+            drop(held);
+            saved?;
+            Ok(vec![source_message(ctx.project, &file)])
+        });
+    }
+
+    fn unlink(&self, task_id: TaskId, everyone: &Mailbox) {
+        let project_id = self.project;
+        let held = hold(&self.gate);
+        let mut file = store::load(&self.path);
+        file.links.retain(|row| row.task != task_id);
+        let saved = store::save(&self.path, &file);
+        drop(held);
+        if let Err(error) = saved {
+            everyone.send(failed(project_id, &file, format!("{error}")));
+            return;
+        }
+        everyone.send(Message::TaskLinkChanged {
+            project_id,
+            task_id,
+            link: None,
+        });
+        everyone.send(state_message(project_id, &file, None));
+    }
+
+    fn get(&self, asker: &Mailbox) {
+        let project_id = self.project;
+        let file = store::load(&self.path);
+        asker.send(source_message(project_id, &file));
+        // The link rows too, unasked: the card badges are drawn from them and a window that has
+        // just opened a project holds none. Cheap — a project has as many rows as it has linked
+        // tasks, and they are already in memory.
+        for row in &file.links {
+            asker.send(Message::TaskLinkChanged {
+                project_id,
+                task_id: row.task,
+                link: Some(Box::new(row.clone())),
+            });
+        }
+    }
+
     /// The provider a binding names, and the identity to call it as.
     ///
     /// Both can fail for reasons a person can act on — a build with no such provider, a connection
@@ -444,20 +496,18 @@ impl Calling {
         Ok((who, provider))
     }
 
-    fn binding(&self) -> Result<Binding> {
-        store::load(&self.path)
-            .only_binding()
+    /// The binding that a task is linked through, or the project's first one.
+    fn binding(&self, task: Option<TaskId>) -> Result<Binding> {
+        let file = store::load(&self.path);
+        task.and_then(|task| file.link(task))
+            .and_then(|row| file.binding(row.binding))
+            .or(file.only_binding())
             .cloned()
             .context("this project is not bound to a board")
     }
 
     fn reconcile<'a>(&'a self, provider: &'a dyn TaskProvider, who: &'a Identity) -> Reconcile<'a> {
-        Reconcile {
-            provider,
-            who,
-            work: &self.work,
-            project: self.project,
-        }
+        Reconcile::new(provider, who, &self.work, self.project)
     }
 
     /// What a finished pass tells every window: the task changes, then each link row it rewrote,
@@ -483,7 +533,10 @@ impl Calling {
                 });
             }
         }
-        out.push(state_message(self.project, file, Some(Utc::now())));
+        out.push(match pass.stopped {
+            Some(why) => failed(self.project, file, why.to_string()),
+            None => state_message(self.project, file, Some(Utc::now())),
+        });
         out
     }
 }
@@ -492,7 +545,7 @@ impl Calling {
 ///
 /// A panic in one pass must not stop every later pass from writing: the guarded resource is a file
 /// this code re-reads from disk every time, so there is no invariant a poisoned lock is protecting.
-fn hold(gate: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
+pub(super) fn hold(gate: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
     gate.lock().unwrap_or_else(|held| held.into_inner())
 }
 
@@ -532,16 +585,19 @@ fn spawn(
     let project = ctx.project;
     if let Err(error) = std::thread::Builder::new()
         .name(name.to_string())
-        .spawn(move || match run(&ctx) {
-            Ok(messages) => {
-                for message in messages {
-                    everyone.send(message);
+        .spawn(move || {
+            ctx.turn.wait();
+            match run(&ctx) {
+                Ok(messages) => {
+                    for message in messages {
+                        everyone.send(message);
+                    }
                 }
-            }
-            Err(error) => {
-                tracing::warn!("a task-source pass failed: {error:#}");
-                let file = store::load(&ctx.path);
-                everyone.send(failed(project, &file, format!("{error:#}")));
+                Err(error) => {
+                    tracing::warn!("a task-source pass failed: {error:#}");
+                    let file = store::load(&ctx.path);
+                    everyone.send(failed(project, &file, format!("{error:#}")));
+                }
             }
         })
     {
@@ -550,7 +606,7 @@ fn spawn(
 }
 
 /// The answer to `GetTaskSource` and to `SetTaskSource`.
-fn source_message(project_id: ProjectId, file: &TasksrcFile) -> Message {
+pub(super) fn source_message(project_id: ProjectId, file: &TasksrcFile) -> Message {
     Message::TaskSource {
         project_id,
         binding: file.only_binding().cloned().map(Box::new),
@@ -574,7 +630,7 @@ fn state_message(
     }
 }
 
-fn failed(project_id: ProjectId, file: &TasksrcFile, error: String) -> Message {
+pub(super) fn failed(project_id: ProjectId, file: &TasksrcFile, error: String) -> Message {
     Message::TaskSourceState {
         project_id,
         state: SyncState::Failed,

@@ -416,10 +416,10 @@ fn drill_ins() -> Vec<Step> {
                 s.open_db_conn_form(first, window, cx);
             });
         }),
-        step("project-task-sync-bound", |s, _, cx| {
-            project_section(s, ids::PROJECT_TASK_SYNC, cx);
-            if let Some(project) = s.project(cx) {
-                s.ask_task_source(project, cx);
+        step("project-providers-page", |s, _, cx| {
+            project_section(s, ids::PROJECT_PROVIDERS, cx);
+            if let Some(id) = s.providers.rows.first().map(|row| row.binding.id) {
+                s.open_provider(id, cx);
             }
         }),
         step("project-create-tools", |s, _, cx| {

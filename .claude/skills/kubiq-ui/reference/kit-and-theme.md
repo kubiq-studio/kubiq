@@ -255,7 +255,8 @@ must always offer a way out — the onboarding dialog is the one caller.
   comma-separated through `kit::elided` (truncation and tooltip are one string). `.selected(ixs)`
   is the preselection *and* the value — it holds nothing — `.dots(colours)` puts a status dot on
   each row, and `multi_order(len, selected, query)` draws the ticked rows first under an empty
-  query, nothing pinned under a typed one, and never reorders a list with no search field. First
+  query, nothing pinned under a typed one, and never reorders a list with no search field.
+  `.captions(pairs)` groups the rows under headings, and then the groups are the order. First
   caller: the Teams toolbar's states filter.
 - **Row detail**: `Picker::details(opts)`, `ContextItem::detail(text)` and `MenuEntry::detail(text)`
   draw faint secondary text after a row's own, same line, truncated first (`label_cell` in

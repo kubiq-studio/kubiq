@@ -44,7 +44,7 @@ const BLOB: &str = "token.json";
 /// Every field but the access token is optional because providers disagree about all of them: a
 /// personal access token has no refresh token and no expiry, and a device flow's answer may name a
 /// scope set that is not the one asked for.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Token {
     pub access_token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -57,6 +57,21 @@ pub struct Token {
     pub token_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
+}
+
+impl std::fmt::Debug for Token {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Token")
+            .field("access_token", &"(hidden)")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "(hidden)"),
+            )
+            .field("expires_at", &self.expires_at)
+            .field("token_type", &self.token_type)
+            .field("scope", &self.scope)
+            .finish()
+    }
 }
 
 /// The connector family's secret store.

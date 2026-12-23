@@ -87,12 +87,11 @@ pub const PROJECT_STORAGE: SlotId = SlotId::new("kubiq.project.storage");
 pub const PROJECT_API: SlotId = SlotId::new("kubiq.project.api");
 pub const PROJECT_DOCUMENTATION: SlotId = SlotId::new("kubiq.project.documentation");
 pub const PROJECT_INTEGRATIONS: SlotId = SlotId::new("kubiq.project.integrations");
-/// Task sync (`D187`): the provider, the board, the **rendered** `ConfigField` filter and the
-/// fields every binding has. Registered from `ui::tasksrc` through `ext::settings::register`,
-/// exactly the way a second edition registers its own and with neither container module touched —
-/// the second item on either container to arrive as a genuine contribution rather than as a
-/// conversion of a former enum variant.
-pub const PROJECT_TASK_SYNC: SlotId = SlotId::new("kubiq.project.task-sync");
+/// The project providers of a project: the list, and the page of each one. Registered from
+/// `ui::providers`.
+pub const PROJECT_PROVIDERS: SlotId = SlotId::new("kubiq.project.providers");
+/// How the project works with the items of its providers, and whether copies are kept in step.
+pub const PROJECT_WAYS: SlotId = SlotId::new("kubiq.project.ways");
 
 /// The internal browser's application page: default search engine, common profile.
 pub const BROWSER_APP: SlotId = SlotId::new("kubiq.app.browser");

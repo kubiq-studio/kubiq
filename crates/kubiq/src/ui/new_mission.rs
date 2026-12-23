@@ -200,6 +200,22 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .items_center()
         .justify_end()
         .gap_2()
+        .children((!app.trackers().is_empty()).then(|| {
+            ghost_button(
+                "new-mission-from-item",
+                Some(IconName::Search),
+                "From a work item\u{2026}",
+                cx.listener(|this, _, window, cx| {
+                    this.browse_items(
+                        crate::state::items_dialogs::BrowseFor::Work(
+                            kubiq_proto::providers::Way::LocalSteps,
+                        ),
+                        window,
+                        cx,
+                    )
+                }),
+            )
+        }))
         .child(ghost_button(
             "new-mission-cancel",
             None,

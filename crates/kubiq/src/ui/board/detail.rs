@@ -968,6 +968,22 @@ fn footer_actions(
                 cx.listener(move |this, _, _, cx| this.open_plan(task_id, cx)),
             )
         }))
+        // A task that stands for no item can become one. A step belongs to its mission.
+        .children(
+            (task.parent.is_none()
+                && !app.board_is_named(cx)
+                && !app.trackers().is_empty()
+                && app.item_of_task(task.id).is_none())
+            .then(|| {
+                let task_id = task.id;
+                ghost_button(
+                    "board-publish",
+                    Some(IconName::Globe),
+                    "Publish\u{2026}",
+                    cx.listener(move |this, _, _, cx| this.open_publish_task(task_id, cx)),
+                )
+            }),
+        )
         .child(div().flex_1().min_w(px(0.)))
         .child(form::delete(app, cx))
 }

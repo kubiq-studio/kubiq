@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
-use serde_json::Value;
 use kubiq_proto::connectors::{CertInfo, ConnectError};
+use serde_json::Value;
 
 use super::tls::{PinVerifier, Seen, lock};
 
@@ -53,6 +53,8 @@ pub fn agent(pin: Option<&str>, seen: &Seen) -> ureq::Agent {
         // A flow is a person waiting at a dialog. A request that has not answered in half a minute
         // is not going to.
         .timeout(Duration::from_secs(30))
+        // The token of a request is for this address only (`D305`).
+        .redirects(0)
         .tls_config(Arc::new(config))
         .build()
 }
@@ -113,8 +115,15 @@ pub fn post_form(pin: Option<&str>, url: &str, fields: &[(&str, &str)]) -> Resul
 /// The name the provider sees. GitHub refuses a request without one.
 const USER_AGENT: &str = concat!("kubiq/", env!("CARGO_PKG_VERSION"));
 
+/// What a redirect means. It is not followed.
+pub const REDIRECTED: &str =
+    "The server sent the request to another address. Check the server URL of the connection.";
+
 fn read(response: Result<ureq::Response, ureq::Error>, seen: &Seen) -> Result<Value, Failure> {
     match response {
+        Ok(response) if (300..400).contains(&response.status()) => Err(Failure::Connect(
+            ConnectError::Http(format!("HTTP {}: {REDIRECTED}", response.status())),
+        )),
         Ok(response) => response
             .into_json()
             .map_err(|error| Failure::Connect(ConnectError::Http(error.to_string()))),
@@ -159,6 +168,38 @@ mod tests {
     use super::super::providers;
     use super::*;
     use kubiq_proto::connectors::ProviderId;
+
+    /// The token of a request goes to the address that was asked, and to no other one.
+    #[test]
+    fn a_redirect_is_not_followed() {
+        use crate::tasksrc::wire::{Call, Net, Wire};
+
+        let server = tiny_http::Server::http(("127.0.0.1", 0)).unwrap();
+        let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let served = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            while let Ok(Some(request)) = server.recv_timeout(Duration::from_secs(2)) {
+                asked.push(request.url().to_string());
+                let to = tiny_http::Header::from_bytes("Location", "/other").unwrap();
+                let answer = tiny_http::Response::from_string("{}").with_status_code(302);
+                request.respond(answer.with_header(to)).unwrap();
+            }
+            asked
+        });
+        assert!(matches!(
+            get_json(None, &format!("{base}/first"), Some("pat")),
+            Err(Failure::Connect(ConnectError::Http(text))) if text.contains(REDIRECTED)
+        ));
+        let call = Call {
+            method: "GET",
+            url: format!("{base}/second"),
+            headers: Vec::new(),
+            body: None,
+        };
+        let answer = Net::default().send(None, call).unwrap();
+        assert!(answer.redirects() && answer.json().is_err());
+        assert_eq!(served.join().unwrap(), ["/first", "/second"]);
+    }
 
     /// The Azure DevOps token check, against a server that does what Azure DevOps does: 401 for a
     /// token sent as a bearer, and `connectionData` for the same token as a basic pair.

@@ -279,11 +279,10 @@ fn a_trello_credential_is_an_api_key_and_a_token() {
     assert!(trello::split_secret("0123456789abcdef").is_err());
 }
 
-/// Trello is a connector provider the connections screen does not offer: it offers the others.
+/// Trello is a provider that the connections screen offers (`G441`).
 #[test]
-fn trello_is_a_provider_the_connections_screen_does_not_offer() {
-    assert!(!ProviderId::Trello.pickable());
-    assert_eq!(ProviderId::all().len(), ProviderId::every().len() - 1);
+fn the_connections_screen_offers_trello() {
+    assert!(ProviderId::Trello.pickable());
     assert!(ProviderId::every().contains(&ProviderId::Trello));
 }
 

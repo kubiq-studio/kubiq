@@ -122,6 +122,7 @@ fn new_branch(name: &str) -> NewWorkspace {
             base: None,
         },
         binding: None,
+        item: None,
     }
 }
 
@@ -217,6 +218,7 @@ fn the_main_branch_is_refused_as_checked_out_in_the_project() {
                 name: "main".to_string(),
             },
             binding: None,
+            item: None,
         },
     )
     .unwrap_err();

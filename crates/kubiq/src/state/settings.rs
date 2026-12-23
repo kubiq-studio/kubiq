@@ -692,17 +692,16 @@ pub struct LoginState {
 /// Where a connect flow has got to. One at a time, and the user can leave any of them —
 /// leaving sends `CancelConnect`, and a flow that stored no token left nothing behind.
 ///
-/// Mirrors [`ConnectStage`](kubiq_proto::connectors::ConnectStage) one for one, plus the two ends
-/// the wire reports as their own messages and the picker the wire never sees.
+/// Mirrors [`ConnectStage`](kubiq_proto::connectors::ConnectStage), plus the form that the wire
+/// never sees and the result. A stage that asks for a token has no step: the form holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectStep {
-    /// Pick a provider and a flow, and name the identity. Nothing has been sent, so leaving
+    /// The provider cards, then the form of the picked one. Nothing has been sent, so leaving
     /// costs nothing.
     Choosing {
-        /// The provider picked, or none while the user has not chosen.
+        /// The provider picked, or none while the cards are up.
         provider: Option<ProviderId>,
-        /// The flow picked, or none. Cleared whenever the provider changes, because the flows
-        /// on offer are a property of the provider and the instance.
+        /// The way in that the user picked. `None` is the first one that works.
         auth: Option<AuthKind>,
     },
     /// `BeginConnect` is on its way and nothing has answered yet. Without this step the picker
@@ -720,55 +719,96 @@ pub enum ConnectStep {
     AwaitingCallback { port: u16, url: String },
     /// Trading a code, or a pasted token, for an identity.
     Exchanging,
-    /// Waiting for the user to paste something. `prompt` says what.
-    NeedSecret { prompt: String },
     /// Stopped on a certificate; the confirmation modal is up, or on its way.
     AwaitingCertificate,
-    /// The flow ended with nothing stored. Kept as a step rather than closing the modal, so the
-    /// user can read why and retry without retyping.
-    Failed { error: ConnectError },
+    /// The token is stored and the connection exists. The page shows what the account can reach.
+    Connected { connection: ConnectionId },
 }
 
 /// Which application a connect flow is to authenticate as.
 ///
-/// The one choice that replaces typing an instance URL, because a registration already knows where
-/// it lives: picking one sets the instance and the client id together, and neither can then
-/// disagree with the other.
+/// Asked only for a way in that opens a browser. A registration on an own server knows its address,
+/// so picking one answers that row too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectApp {
     /// The application this build ships. Offered only where the host says there is one.
     Bundled,
     /// One of the user's own registrations.
     Registration(OauthAppId),
-    /// Neither — a base URL typed by hand. Kept because a pasted token needs no application at
-    /// all, and refusing to reach a self-hosted install without one registered would be a
-    /// regression rather than a rule.
+    /// Neither: the application id is typed on the form.
     Instance,
 }
 
-/// The connect modal: which flow is running, and what it is for.
+/// The connect page: which flow is running, and what it is for.
 #[derive(Clone, Debug)]
 pub struct ConnectState {
     /// Minted here, and the only thing that lets a late stage be told from the flow on screen —
     /// anything naming another id is discarded rather than drawn.
     pub connect_id: ConnectId,
-    /// The user's name for the identity being made. Read out of the field when the flow starts
-    /// and kept afterwards so the outcome can name it.
-    pub label: String,
     pub provider: ProviderId,
-    /// The base URL the identity lives at, as typed. `None` is the provider's public cloud.
-    pub instance: Option<String>,
-    /// Which application the flow authenticates as. Seeded whenever the provider is picked, so the
-    /// modal never opens on a choice that provider does not offer.
+    /// *Own server*, for a provider that has a cloud and servers.
+    pub own_server: bool,
+    /// Which application a browser flow authenticates as.
     pub app: ConnectApp,
-    /// Whether the application picker's list is down. Held here because a picker over a modal
-    /// draws its own layer and the modal is redrawn from state on every frame.
+    /// Whether the application picker's list is down.
     pub app_open: bool,
     /// The Entra connection picked for [`AuthKind::Entra`], which signs the new connection in.
-    pub via: Option<kubiq_proto::ids::ConnectionId>,
+    pub via: Option<ConnectionId>,
     /// Whether the Entra connection picker's list is down.
     pub via_open: bool,
+    /// The way in that the running flow uses.
+    pub auth: Option<AuthKind>,
+    /// The token of this flow went out. A flow that asks again did not take it.
+    pub token_sent: bool,
+    /// The connection that *Reconnect* was pressed on. The flow renews it.
+    pub replaces: Option<ConnectionId>,
+    /// The name the page last suggested. A name that is not this one is the user's.
+    pub auto_name: String,
+    /// The typed token belongs to another place, and leaves with the next frame.
+    pub forget_token: bool,
+    /// The same for the address and the client id.
+    pub forget_address: bool,
+    /// The server that the address named when the token was typed.
+    pub token_for: Option<String>,
+    /// What is wrong, by row.
+    pub faults: crate::state::connect::ConnectFaults,
     pub step: ConnectStep,
+}
+
+impl ConnectState {
+    /// The page on its first step.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Self {
+            connect_id: ConnectId::generate(),
+            provider: ProviderId::Github,
+            own_server: false,
+            app: ConnectApp::Instance,
+            app_open: false,
+            via: None,
+            via_open: false,
+            auth: None,
+            token_sent: false,
+            replaces: None,
+            auto_name: String::new(),
+            forget_token: false,
+            forget_address: false,
+            token_for: None,
+            faults: Default::default(),
+            step: ConnectStep::Choosing {
+                provider: None,
+                auth: None,
+            },
+        }
+    }
+
+    /// Back to the form after a flow, with every value it had.
+    pub fn back_to_form(&mut self) {
+        self.step = ConnectStep::Choosing {
+            provider: Some(self.provider),
+            auth: self.auth,
+        };
+    }
 }
 
 /// The application-registration form, while it is up.
@@ -1058,6 +1098,9 @@ pub struct SettingsState {
     /// Whether an instance has a pinned certificate is not here at all: it is
     /// `host.trusted_certs` matched by origin, and deriving it keeps one truth.
     pub connection_status: HashMap<ConnectionId, LoginStatus>,
+    /// What the last check of each connection could reach. `None` is a check that runs now, and
+    /// an absent row was never checked by this window.
+    pub reach: HashMap<ConnectionId, Option<Vec<kubiq_proto::providers::Reach>>>,
     /// The `kubiq` command's shortcut, as the host last reported it. Absent until it answers.
     pub cli: Option<CliShortcut>,
     /// The file manager's *Open in Kubiq* entries, as the host last reported them. Absent until it
@@ -1788,6 +1831,7 @@ pub fn connect_error_note(error: &ConnectError) -> String {
         }
         ConnectError::Tls(detail) => format!("The connection itself failed: {detail}"),
         ConnectError::Http(detail) => format!("The provider answered: {detail}"),
+        ConnectError::NotRenewed(why) => why.clone(),
     }
 }
 

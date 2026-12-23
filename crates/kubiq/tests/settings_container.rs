@@ -54,10 +54,9 @@ fn the_overlay_draws_the_same_rows_in_the_same_order() {
 
 #[test]
 fn the_project_dialog_draws_the_same_rows_in_the_same_order() {
-    // M7 appends Task sync to the core group, the container's second genuine contribution — in
-    // through `ext::settings::register` from `ui::tasksrc`, with nothing in either container
-    // module touched to add it. The base's original eight are untouched and still in order, which
-    // is what this test was written to hold.
+    // Project providers and Ways to work are contributions, in through `ext::settings::register`
+    // from `ui::providers`. The base's original eight are untouched and still in order, which is
+    // what this test was written to hold.
     let rows: Vec<&str> = project_sections().iter().map(|spec| spec.label).collect();
     assert_eq!(
         rows,
@@ -69,7 +68,8 @@ fn the_project_dialog_draws_the_same_rows_in_the_same_order() {
             "MCP servers",
             "Tasks",
             "Remote",
-            "Task sync",
+            "Project providers",
+            "Ways to work",
             "Knowledge base",
             "Databases",
             "Storage",
@@ -242,7 +242,7 @@ fn the_tier_switches_decide_which_sections_are_listed() {
     };
     // "Remote" here is the project dialog's; the application's Remote section is stable (its SSH
     // profiles block is), and its experimental blocks are gated one by one (`ext::remote`).
-    let gated = ["Connectors", "Extensions demo"];
+    let gated = ["Extensions demo"];
     let mut ui = UiSettings::default();
     assert!(!ui.experimental && !ui.dev_settings);
     let off = listed(&ui);
@@ -252,6 +252,8 @@ fn the_tier_switches_decide_which_sections_are_listed() {
             "`{label}` is listed with both switches off"
         );
     }
+    // Project providers need a connection, so the connectors are never hidden.
+    assert!(off.contains(&"Connectors"));
     // The switches themselves are never hidden.
     assert!(off.contains(&"Experimental"));
     assert_eq!(
@@ -262,19 +264,17 @@ fn the_tier_switches_decide_which_sections_are_listed() {
 
     ui.experimental = true;
     let on = listed(&ui);
-    for label in ["Connectors", "Remote"] {
-        assert!(
-            on.contains(&label),
-            "`{label}` comes back with experimental on"
-        );
-    }
+    assert_eq!(
+        on.iter().filter(|label| **label == "Remote").count(),
+        2,
+        "the project's Remote comes back with experimental on"
+    );
     assert!(!on.contains(&"Extensions demo"));
 
     ui.experimental = false;
     ui.dev_settings = true;
     let dev = listed(&ui);
     assert!(dev.contains(&"Extensions demo"));
-    assert!(!dev.contains(&"Connectors"));
     assert!(ui.offers(Tier::Dev) && !ui.offers(Tier::Experimental) && ui.offers(Tier::Stable));
 }
 

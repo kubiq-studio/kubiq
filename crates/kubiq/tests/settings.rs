@@ -3030,25 +3030,25 @@ fn a_row_question_goes_with_the_project_dialog(cx: &mut TestAppContext) {
 /// A nav that stands on a section whose tier is switched off draws the first section still
 /// offered, so the body is never blank.
 #[gpui::test]
-fn a_hidden_experimental_section_falls_back_to_the_first_offered(cx: &mut TestAppContext) {
+fn a_hidden_dev_section_falls_back_to_the_first_offered(cx: &mut TestAppContext) {
     use kubiq::ext::ids;
     let fixture = Fixture::open(cx);
     fixture.with(cx, |state, _, cx| {
-        if !state.workbench.settings.ui.experimental {
-            state.toggle_experimental(cx);
+        if !state.workbench.settings.ui.dev_settings {
+            state.toggle_dev_settings(cx);
         }
-        state.set_settings_nav(section(ids::CONNECTORS), cx);
+        state.set_settings_nav(section(ids::EXT_DEMO_SETTINGS), cx);
     });
     fixture.state.read_with(cx, |state, _| {
         let shown = kubiq::ui::settings::shown_section(state).expect("a section is drawn");
-        assert_eq!(shown.id, ids::CONNECTORS);
+        assert_eq!(shown.id, ids::EXT_DEMO_SETTINGS);
     });
 
-    fixture.with(cx, |state, _, cx| state.toggle_experimental(cx));
+    fixture.with(cx, |state, _, cx| state.toggle_dev_settings(cx));
     fixture.state.read_with(cx, |state, _| {
-        assert_eq!(state.workbench.settings.nav, section(ids::CONNECTORS));
+        assert_eq!(state.workbench.settings.nav, section(ids::EXT_DEMO_SETTINGS));
         let shown = kubiq::ui::settings::shown_section(state).expect("a section is drawn");
-        assert_ne!(shown.id, ids::CONNECTORS, "the hidden section is not drawn");
+        assert_ne!(shown.id, ids::EXT_DEMO_SETTINGS, "the hidden section is not drawn");
         assert!(state.workbench.settings.ui.offers(shown.tier));
     });
 }

@@ -45,6 +45,17 @@ use kubiq_proto::workspace::{
     WorkspaceBinding, WorkspaceOrigin, WorkspaceRecord, WorkspaceRefusal, WorkspaceRow,
 };
 
+/// The connectors and the project providers. In a file of its own: `tests/providers.rs` is another
+/// test.
+#[path = "capture/providers.rs"]
+mod provider_shots;
+
+/// The Tasks mode over the project providers. `tests/work_items.rs` starts from the same project.
+#[path = "work_demo/mod.rs"]
+mod work_demo;
+#[path = "capture/work.rs"]
+mod work_shots;
+
 const W: f32 = 1440.;
 const H: f32 = 900.;
 
@@ -1259,6 +1270,7 @@ fn seed_task_workspaces(fx: &mut Fx, ws: ProjectId) -> TaskWorkspaces {
             base: Some("main".to_string()),
             origin: WorkspaceOrigin::Created,
             binding: Some(WorkspaceBinding::Task(ids.review)),
+            item: None,
         },
         WorkspaceRecord {
             id: mission_ws,
@@ -1268,6 +1280,7 @@ fn seed_task_workspaces(fx: &mut Fx, ws: ProjectId) -> TaskWorkspaces {
             base: Some("main".to_string()),
             origin: WorkspaceOrigin::Created,
             binding: Some(WorkspaceBinding::Mission(ids.mission)),
+            item: None,
         },
     ];
     fx.send(Message::ProjectChanged { project: snap });
@@ -1359,6 +1372,7 @@ fn seed_agent_workspaces(fx: &mut Fx, ws: ProjectId) {
         base: Some("main".to_string()),
         origin: WorkspaceOrigin::Created,
         binding: Some(WorkspaceBinding::Task(task)),
+        item: None,
     }];
     fx.send(Message::ProjectChanged { project: snap });
     let now = Utc::now();
@@ -1511,6 +1525,7 @@ fn seed_workspaces(fx: &mut Fx) -> ProjectId {
         base: Some("main".to_string()),
         origin: WorkspaceOrigin::Created,
         binding: None,
+        item: None,
     }];
     fx.send(Message::ProjectChanged { project: snap });
     fx.send(Message::Workspaces {

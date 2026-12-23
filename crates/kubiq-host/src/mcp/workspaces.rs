@@ -163,6 +163,7 @@ fn create(
     let spec = NewWorkspace {
         branch: BranchSpec::New { name: branch, base },
         binding,
+        item: None,
     };
     let record = ask(asks, wake, |answer| WorkspaceAsk::Create {
         project,
@@ -264,6 +265,7 @@ mod tests {
                         base,
                         origin: Default::default(),
                         binding: spec.binding,
+                        item: None,
                     }))
                     .unwrap();
             }

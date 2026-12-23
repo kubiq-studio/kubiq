@@ -866,6 +866,29 @@ impl Work {
     /// own rule, applied here instead of only at load, with a [`Message::TaskChanged`] for every
     /// record it actually touched.
     pub fn archive(&mut self, project: ProjectId) -> Vec<Reply> {
+        self.archive_where(project, |task| {
+            matches!(task.status, Status::Done | Status::Abandoned)
+        })
+    }
+
+    /// Move the steps of a finished mission into the archive, whatever column they are in: the
+    /// user said that the mission is over. The tasks in `keep` stay.
+    pub fn archive_steps(
+        &mut self,
+        project: ProjectId,
+        mission: TaskId,
+        keep: &[TaskId],
+    ) -> Vec<Reply> {
+        self.archive_where(project, |task| {
+            task.parent == Some(mission) && !keep.contains(&task.id)
+        })
+    }
+
+    fn archive_where(
+        &mut self,
+        project: ProjectId,
+        wanted: impl Fn(&TaskRecord) -> bool,
+    ) -> Vec<Reply> {
         let mut replies = self.prepare(project);
         let Some(list) = self.loaded.get_mut(&project) else {
             return replies;
@@ -873,8 +896,7 @@ impl Work {
 
         let mut archived = Vec::new();
         list.retain(|task| {
-            let eligible =
-                task.level.is_none() && matches!(task.status, Status::Done | Status::Abandoned);
+            let eligible = task.level.is_none() && wanted(task);
             if eligible {
                 archived.push(task.clone());
             }

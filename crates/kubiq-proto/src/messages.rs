@@ -932,6 +932,11 @@ pub enum Message {
         /// the connection as [`crate::connectors::Connection::via`].
         #[serde(default)]
         via: Option<ConnectionId>,
+        /// The connection to renew. It keeps its id, so everything that uses it goes on with the
+        /// new credential. The old credential stays until the new one is accepted, and a flow that
+        /// ends in any other way changes nothing. `None` makes a new connection.
+        #[serde(default)]
+        replaces: Option<ConnectionId>,
     },
     /// How far the flow named by `connect_id` has got. Any number of these, then exactly one of
     /// [`Message::ConnectCaptured`] or [`Message::ConnectFailed`].
@@ -1005,6 +1010,18 @@ pub enum Message {
     ConnectionStatus {
         connection: ConnectionId,
         status: LoginStatus,
+    },
+    /// Try what a connection can reach: one read for each kind of thing that Kubiq uses. The end
+    /// of the connect page, and **Check again** on a row. Answered with
+    /// [`Message::ConnectionReach`].
+    CheckReach {
+        connection: ConnectionId,
+    },
+    /// What [`Message::CheckReach`] found, to the asker. The first row is the sign-in. An empty
+    /// list is a provider that this build has nothing to try with.
+    ConnectionReach {
+        connection: ConnectionId,
+        reach: Vec<crate::providers::Reach>,
     },
     /// A flow stopped on a certificate that did not validate, and is waiting.
     ///
@@ -1293,10 +1310,17 @@ pub enum Message {
     /// interface would have to have minted, and it discards a reply naming an id it does not hold.
     /// Every project-scoped ask in this family — this, `SyncTaskSource`, `ImportRemoteItems` —
     /// reports the same way.
+    ///
+    /// A push to an item that needs a yes is refused when `owners` is not who has the item now. A
+    /// push is refused also when the item has another value than the link says. The link then has
+    /// the new value.
     ResolveTaskDrift {
         project_id: ProjectId,
         task_id: TaskId,
         side: DriftSide,
+        /// The owners that the user saw. `None` is that nobody was shown.
+        #[serde(default)]
+        owners: Option<crate::providers::Owners>,
     },
     /// Drop one task's link row. The task keeps its content and its history (`R9`).
     UnlinkTask {
@@ -2467,6 +2491,25 @@ pub enum Message {
     TestsEvent {
         project_id: ProjectId,
         event: Box<crate::tests::TestsEvent>,
+    },
+
+    // ── Project provider family: UI → host ──────────────────────────
+    // The remote projects a project works with: their settings, their work items and their pull
+    // requests. Project-scoped like the test family, and carried the same way: one variant holds
+    // the request enum (`providers::ProvidersRequest`). The older task-source family stays for the
+    // copies that are kept in step.
+    /// Ask something of a project's providers. See [`crate::providers::ProvidersRequest`].
+    Providers {
+        project_id: ProjectId,
+        request: Box<crate::providers::ProvidersRequest>,
+    },
+
+    // ── Project provider family: host → UI ──────────────────────────
+    /// What the providers answered: configuration, drafts and changed items to every window, and
+    /// everything that carries an `ask` to the asker.
+    ProvidersEvent {
+        project_id: ProjectId,
+        event: Box<crate::providers::ProvidersEvent>,
     },
 
     // ── Discovery family: UI → host ─────────────────────────────────
@@ -5271,6 +5314,8 @@ impl Message {
             | Message::RunbookEvent { project_id, .. }
             | Message::Tests { project_id, .. }
             | Message::TestsEvent { project_id, .. }
+            | Message::Providers { project_id, .. }
+            | Message::ProvidersEvent { project_id, .. }
             | Message::Discovery { project_id, .. }
             | Message::DiscoveryEvent { project_id, .. }
             | Message::BrowserHistoryGet { project_id }

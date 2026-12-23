@@ -11,8 +11,6 @@
 //! These assert what falls out of the schema: which control each field gets, which fields Test is
 //! offered for, which write rows are lit, and which caveats are owed.
 
-use kubiq::ext::ids;
-use kubiq::ext::settings::project_sections;
 use kubiq::state::tasksrc::{ABILITIES, CAVEATS, TaskSrcState};
 use std::collections::BTreeMap;
 
@@ -74,6 +72,7 @@ fn trello() -> ProviderInfo {
             },
         ],
         connector: Some(kubiq_proto::connectors::ProviderId::Trello),
+        traits: Default::default(),
     }
 }
 
@@ -126,6 +125,7 @@ fn ado() -> ProviderInfo {
             },
         ],
         connector: Some(kubiq_proto::connectors::ProviderId::AzureDevops),
+        traits: Default::default(),
     }
 }
 
@@ -273,40 +273,6 @@ fn only_the_states_worth_saying_get_a_badge() {
     assert!(LinkState::Parked.note().contains("lane map"));
 }
 
-/// Changing provider keeps the answers that are about *this project* and drops the ones that were
-/// about the tracker.
-#[test]
-fn switching_provider_keeps_what_is_not_provider_shaped() {
-    let mut state = bound(trello());
-    state.providers.push(ado());
-    if let Some(draft) = state.draft.as_mut() {
-        draft.poll = 900;
-        draft.filter.set("labels", vec!["bug".into()]);
-    }
-
-    // What `pick_task_provider` does, restated without a window: the interval survives, the
-    // provider-keyed filter does not.
-    let poll = state.draft.as_ref().map(|draft| draft.poll);
-    assert_eq!(poll, Some(900));
-    let fresh = Binding::new(
-        "ado",
-        ConnectionId::generate(),
-        RemoteContainerId::new(String::new()),
-    );
-    assert!(fresh.filter.fields.is_empty());
-}
-
-/// The section is registered through the container, under a group the container declares.
-#[test]
-fn the_section_is_a_contribution_to_the_project_container() {
-    let spec = project_sections()
-        .iter()
-        .find(|spec| spec.id == ids::PROJECT_TASK_SYNC)
-        .expect("task sync is registered");
-    assert_eq!(spec.label, "Task sync");
-    assert_eq!(spec.group, ids::SETTINGS_PROJECT_CORE);
-}
-
 // ── The drift surfaces (`D188`) ──────────────────────────────────────
 
 fn drifting(field: &str, settles: Option<DriftSide>) -> TaskLink {
@@ -327,6 +293,8 @@ fn drifting(field: &str, settles: Option<DriftSide>) -> TaskLink {
         }],
         synced_at: Utc::now(),
         state: LinkState::Drifted,
+        way: kubiq_proto::providers::Way::Copy,
+        changed: false,
     }
 }
 

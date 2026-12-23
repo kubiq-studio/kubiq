@@ -443,12 +443,12 @@ pub fn label_block(label: &str, note: &str) -> AnyElement {
                 .text_color(theme::text())
                 .child(SharedString::from(label.to_string())),
         )
-        .child(
+        .children((!note.is_empty()).then(|| {
             div()
                 .text_size(theme::font(Family::Chrome, Role::Meta))
                 .text_color(theme::text_muted())
-                .child(SharedString::from(note.to_string())),
-        )
+                .child(SharedString::from(note.to_string()))
+        }))
         .into_any_element()
 }
 
@@ -852,9 +852,19 @@ pub fn section_bar(
                 .items_end()
                 .child(tabs)
         }))
-        .child(div().flex_1())
-        .children(filter.map(|filter| div().w(px(200.)).min_w(px(80.)).child(filter)))
-        .children(primary.map(|primary| div().flex_none().child(primary)))
+        // At the right with a margin, not behind a spacer: a spacer takes a gap of its own, and that
+        // room cut the last tab.
+        .when(filter.is_some() || primary.is_some(), |this| {
+            this.child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .children(filter.map(|filter| div().w(px(200.)).min_w(px(80.)).child(filter)))
+                    .children(primary.map(|primary| div().flex_none().child(primary))),
+            )
+        })
         .into_any_element()
 }
 
@@ -1083,6 +1093,19 @@ pub fn detail_page(
     body: Vec<AnyElement>,
     footer: AnyElement,
 ) -> AnyElement {
+    detail_page_at(id, crumbs, on_back, banner, body, footer, None)
+}
+
+/// [`detail_page`] whose body scrolls on `scroll`, for a page that brings a row into view.
+pub fn detail_page_at(
+    id: &str,
+    crumbs: &[&str],
+    on_back: impl Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    banner: Option<AnyElement>,
+    body: Vec<AnyElement>,
+    footer: AnyElement,
+    scroll: Option<&ScrollHandle>,
+) -> AnyElement {
     // The same handler answers Escape (`AppState::escape`), whichever page this is.
     let on_back = std::rc::Rc::new(on_back);
     let for_escape = on_back.clone();
@@ -1147,6 +1170,7 @@ pub fn detail_page(
                 .py_3()
                 .pr_2()
                 .overflow_y_scroll()
+                .when_some(scroll, |this, scroll| this.track_scroll(scroll))
                 .children(body),
         )
         .child(

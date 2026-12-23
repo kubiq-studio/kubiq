@@ -85,7 +85,7 @@ pub use ribbon::{RIBBON_SIZE, Ribbon, RibbonCorner, ribbon};
 pub use settings::{
     DialogSpec, ListHeader, NavGroup, NavItem, Notice, OnClick, RECORD_LIST_FILTER_ABOVE,
     SecretClear, SecretState, SecretVerbs, Status, banner, clear_detail_back, column,
-    delete_control, detail_back, detail_banners, detail_footer, detail_page, dialog,
+    delete_control, detail_back, detail_banners, detail_footer, detail_page, detail_page_at, dialog,
     discard_confirm, draft_footer, form_group, form_page, heading, hint_row, inline_confirm,
     label_block, label_hint, list_header, list_row, list_row_marked, list_row_with, nav_item,
     plain_error, record_list, requires_record, row_delete_confirm, secret_row, section_bar,

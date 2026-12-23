@@ -230,6 +230,35 @@ fn header_text(hunk: &DiffHunk) -> SharedString {
     .into()
 }
 
+/// How wide a patch is drawn, from its longest line.
+pub(crate) fn patch_width(max_chars: usize) -> f32 {
+    content_width(max_chars, false)
+}
+
+/// One line of a patch that did not come from the host's own diff, such as a pull request's. `mark`
+/// is the patch's: `@`, `+`, `-` or a space.
+pub(crate) fn patch_row(
+    mark: char,
+    old_line: Option<u32>,
+    new_line: Option<u32>,
+    text: SharedString,
+    content_width: f32,
+) -> AnyElement {
+    let kind = match mark {
+        '@' => return header(text, content_width),
+        '+' => DiffRowKind::Added,
+        '-' => DiffRowKind::Removed,
+        _ => DiffRowKind::Context,
+    };
+    let line = Line {
+        kind,
+        old_line,
+        new_line,
+        text,
+    };
+    unified(&line, content_width)
+}
+
 fn header(text: SharedString, content_width: f32) -> AnyElement {
     div()
         .flex()

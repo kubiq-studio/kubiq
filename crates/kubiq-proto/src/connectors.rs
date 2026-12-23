@@ -38,11 +38,7 @@ pub const OAUTH_REDIRECT: &str = "http://127.0.0.1:47821/callback";
 /// Gitea fork with the same API surface and the same `/api/v1` base, so it connects as
 /// [`ProviderId::Gitea`] against its own instance rather than earning a row.
 ///
-/// **Seven of these are identities a user picks from the connections screen; [`ProviderId::Trello`]
-/// is not.** It is authenticated through the task-source layer's own setup surface, because it is
-/// a board a project's tasks are bound to rather than an account cloning and browsing read. The
-/// closed list the connections screen offers is a rule about what a *user* can add, and this enum
-/// is the base's own table (`R3`).
+/// A user can add an identity at each of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderId {
@@ -108,10 +104,8 @@ pub enum InstanceNeed {
 impl ProviderId {
     /// The providers the connections screen offers, in the order it offers them.
     ///
-    /// Seven, and [`ProviderId::Trello`] is deliberately not among them: a Trello identity is
-    /// obtained where a board is bound, so offering it here would be a second, unreachable way to
-    /// hold one. Use [`ProviderId::every`] for a question about the enum rather than about the
-    /// picker.
+    /// Every one of them, Trello included (`G441`): a project provider names a connection, and
+    /// this screen is the only place that makes one.
     pub fn all() -> &'static [ProviderId] {
         &[
             ProviderId::Github,
@@ -120,6 +114,7 @@ impl ProviderId {
             ProviderId::AzureDevops,
             ProviderId::Atlassian,
             ProviderId::Google,
+            ProviderId::Trello,
             ProviderId::Entra,
         ]
     }
@@ -244,6 +239,198 @@ impl ProviderId {
             && self_hosted
             && self.instance_need() != InstanceNeed::Tenant
     }
+}
+
+/// What the connect page asks for as the address of an instance, in the provider's own words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AddressWords {
+    pub label: &'static str,
+    pub example: &'static str,
+    pub note: &'static str,
+}
+
+/// What a pasted token needs, in the provider's own words. Text to maintain: a provider renames
+/// its permissions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TokenWords {
+    /// What the provider calls it.
+    pub label: &'static str,
+    /// The permissions it needs, as the provider's page names them.
+    pub permissions: &'static str,
+}
+
+impl ProviderId {
+    /// What Kubiq uses an identity here for: the line under the name in the provider list.
+    pub fn uses(self) -> &'static str {
+        match self {
+            ProviderId::Github => "Issues, pull requests, checks, clone",
+            ProviderId::Gitlab | ProviderId::Gitea => "Clone",
+            ProviderId::AzureDevops => "Work items, pull requests, pipelines",
+            ProviderId::Atlassian => "Identity",
+            ProviderId::Google => "Identity",
+            ProviderId::Trello => "Boards and cards",
+            ProviderId::Entra => "Azure storage, databases, Azure DevOps sign-in",
+        }
+    }
+
+    /// The address row of the connect page. `None` never shows one.
+    pub fn address(self) -> Option<AddressWords> {
+        Some(match self {
+            ProviderId::AzureDevops => AddressWords {
+                label: "Organization URL",
+                example: "https://dev.azure.com/contoso",
+                note: "The URL of a server collection works too.",
+            },
+            ProviderId::Github => AddressWords {
+                label: "Server URL",
+                example: "https://github.example.com",
+                note: "The address of your GitHub Enterprise server.",
+            },
+            ProviderId::Gitlab => AddressWords {
+                label: "Server URL",
+                example: "https://gitlab.example.com",
+                note: "The address of your own GitLab server.",
+            },
+            ProviderId::Gitea => AddressWords {
+                label: "Server URL",
+                example: "https://gitea.example.com",
+                note: "Gitea and Forgejo have no hosted service.",
+            },
+            ProviderId::Atlassian => AddressWords {
+                label: "Site URL",
+                example: "https://contoso.atlassian.net",
+                note: "",
+            },
+            ProviderId::Entra => AddressWords {
+                label: "Tenant",
+                example: "contoso.com",
+                note: "A domain or a tenant id. Empty accepts any work or school account.",
+            },
+            ProviderId::Google | ProviderId::Trello => return None,
+        })
+    }
+
+    /// Whether the connect page asks *cloud or own server* before it shows the address.
+    pub fn asks_where(self) -> bool {
+        matches!(self, ProviderId::Github | ProviderId::Gitlab)
+    }
+
+    /// Whether the address can be left empty.
+    pub fn address_optional(self) -> bool {
+        self == ProviderId::Entra
+    }
+
+    /// Whether this address is the provider's own cloud. An Azure DevOps organization and an
+    /// Atlassian site have an address of their own and are still in the cloud, so *an address was
+    /// given* does not mean *self-hosted*. The flows that work depend on this answer.
+    pub fn in_cloud(self, instance: Option<&str>) -> bool {
+        let Some(origin) = instance
+            .map(str::trim)
+            .filter(|address| !address.is_empty())
+        else {
+            return self.instance_need() != InstanceNeed::Required;
+        };
+        let Some(origin) = origin_host(origin) else {
+            return self.instance_need() == InstanceNeed::Tenant;
+        };
+        match self {
+            ProviderId::Github => origin == "github.com",
+            ProviderId::Gitlab => origin == "gitlab.com",
+            ProviderId::AzureDevops => {
+                origin == "dev.azure.com" || origin.ends_with(".visualstudio.com")
+            }
+            ProviderId::Atlassian => origin.ends_with(".atlassian.net"),
+            ProviderId::Gitea => false,
+            ProviderId::Google | ProviderId::Trello | ProviderId::Entra => true,
+        }
+    }
+
+    /// Every way in that the connect page shows for this address, in drawn order: the ones that
+    /// work, and the ones that cannot, each with its reason.
+    pub fn ways_in(self, instance: Option<&str>) -> Vec<(AuthKind, Option<&'static str>)> {
+        self.flows(!self.in_cloud(instance))
+            .iter()
+            .map(|&kind| (kind, self.blocked(kind)))
+            .collect()
+    }
+
+    /// Why a way in cannot work whatever the user does. `None` is one that can.
+    pub fn blocked(self, kind: AuthKind) -> Option<&'static str> {
+        (self == ProviderId::AzureDevops && kind == AuthKind::Oauth).then_some(
+            "Microsoft registers no new application for this flow. Use an access token, or \
+             sign in through Microsoft.",
+        )
+    }
+
+    /// What the token row says. `None` is a provider that takes no pasted token.
+    pub fn token_words(self) -> Option<TokenWords> {
+        Some(match self {
+            ProviderId::Github => TokenWords {
+                label: "Access token",
+                permissions: "Issues, pull requests and contents: read and write. Checks and \
+                              metadata: read.",
+            },
+            ProviderId::Gitlab => TokenWords {
+                label: "Access token",
+                permissions: "api, read_user, read_repository",
+            },
+            ProviderId::Gitea => TokenWords {
+                label: "Access token",
+                permissions: "Repository, issue and user: read and write",
+            },
+            ProviderId::AzureDevops => TokenWords {
+                label: "Access token",
+                permissions: "Work items and code: read and write. Build, project and team: read.",
+            },
+            ProviderId::Atlassian => TokenWords {
+                label: "API token",
+                permissions: "The token has the rights of your account.",
+            },
+            ProviderId::Trello => TokenWords {
+                label: "API key and token",
+                permissions: "Paste them as key:token. The page of the key has the link that \
+                              makes a token.",
+            },
+            ProviderId::Google | ProviderId::Entra => return None,
+        })
+    }
+
+    /// The page where the user makes a token, for this address.
+    pub fn token_page(self, instance: Option<&str>) -> Option<String> {
+        let base = instance
+            .map(str::trim)
+            .filter(|address| origin(address).is_some())
+            .map(|address| address.trim_end_matches('/').to_string());
+        Some(match self {
+            ProviderId::Github => format!(
+                "{}/settings/personal-access-tokens/new",
+                base.unwrap_or_else(|| "https://github.com".into())
+            ),
+            ProviderId::Gitlab => format!(
+                "{}/-/user_settings/personal_access_tokens",
+                base.unwrap_or_else(|| "https://gitlab.com".into())
+            ),
+            ProviderId::Gitea => format!("{}/user/settings/applications", base?),
+            ProviderId::AzureDevops => format!("{}/_usersSettings/tokens", base?),
+            ProviderId::Atlassian => {
+                "https://id.atlassian.com/manage-profile/security/api-tokens".into()
+            }
+            ProviderId::Trello => "https://trello.com/power-ups/admin".into(),
+            ProviderId::Google | ProviderId::Entra => return None,
+        })
+    }
+}
+
+/// The host name of an absolute address, with no port.
+fn origin_host(address: &str) -> Option<String> {
+    let origin = origin(address)?;
+    let host = origin.split_once("://")?.1;
+    Some(
+        host.rsplit_once(':')
+            .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
+            .map_or(host, |(name, _)| name)
+            .to_string(),
+    )
 }
 
 /// The scheme, host and port an instance lives at — the triple a browser scopes anything to, and
@@ -508,11 +695,49 @@ pub enum ConnectError {
     Tls(String),
     /// Anything else the provider said.
     Http(String),
+    /// A connection was to be renewed for another provider or another server, or it is gone. The
+    /// sentence says which. The held connection did not change.
+    NotRenewed(String),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_organization_has_an_address_and_is_still_in_the_cloud() {
+        let ado = ProviderId::AzureDevops;
+        assert!(ado.in_cloud(None));
+        assert!(ado.in_cloud(Some("https://dev.azure.com/contoso")));
+        assert!(ado.in_cloud(Some("https://contoso.visualstudio.com")));
+        assert!(!ado.in_cloud(Some("https://tfs.example.com/tfs/DefaultCollection")));
+        // Not a host that only ends like the cloud's.
+        assert!(!ado.in_cloud(Some("https://dev.azure.com.example.org/x")));
+        assert!(!ProviderId::Github.in_cloud(Some("https://github.example.com")));
+        assert!(!ProviderId::Gitea.in_cloud(None));
+        assert!(ProviderId::Entra.in_cloud(Some("contoso.com")));
+        let ways = ado.ways_in(Some("https://dev.azure.com/contoso"));
+        assert!(ways.contains(&(AuthKind::Entra, None)));
+        assert!(
+            ways.iter()
+                .any(|(kind, why)| *kind == AuthKind::Oauth && why.is_some())
+        );
+        assert_eq!(
+            ado.ways_in(Some("https://tfs.example.com/x")),
+            vec![(AuthKind::Token, None)]
+        );
+    }
+
+    #[test]
+    fn every_provider_with_a_token_flow_says_what_the_token_needs() {
+        for &provider in ProviderId::every() {
+            let cloud = !provider.flows(false).is_empty();
+            let takes = provider.flows(!cloud).contains(&AuthKind::Token);
+            assert_eq!(takes, provider.token_words().is_some(), "{provider:?}");
+            let address = provider.address().map(|words| words.example);
+            assert_eq!(takes, provider.token_page(address).is_some(), "{provider:?}");
+        }
+    }
 
     #[test]
     fn an_origin_is_scheme_host_and_a_port_that_is_not_the_default() {
@@ -591,14 +816,14 @@ mod tests {
         }
     }
 
-    /// The seventh provider is the base's own, not the user's: it authenticates a bound board,
-    /// so the connections screen never offers it and the enum still has to cover it everywhere.
+    /// `G441`: a project provider on a Trello board needs a connection, and the connections screen
+    /// is where one is made.
     #[test]
-    fn trello_is_a_provider_the_picker_does_not_offer() {
-        assert!(!ProviderId::Trello.pickable());
-        assert!(!ProviderId::all().contains(&ProviderId::Trello));
-        assert!(ProviderId::every().contains(&ProviderId::Trello));
-        assert_eq!(ProviderId::every().len(), ProviderId::all().len() + 1);
+    fn the_picker_offers_every_provider_trello_included() {
+        for provider in ProviderId::every() {
+            assert!(provider.pickable(), "{provider:?}");
+        }
+        assert_eq!(ProviderId::every().len(), ProviderId::all().len());
         // A pasted pair, against one cloud, and no browser flow to open.
         assert_eq!(ProviderId::Trello.flows(false), &[AuthKind::Token]);
         assert!(ProviderId::Trello.flows(true).is_empty());

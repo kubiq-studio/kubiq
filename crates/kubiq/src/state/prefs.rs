@@ -501,6 +501,14 @@ pub struct ViewPrefs {
     /// every mission. Stored and pruned exactly as `board_session` is.
     #[serde(default)]
     pub board_mission: Option<String>,
+    /// What the *Work items* tab, the browser of work items and the *Pull requests* tab were left
+    /// on. Each one remembers its own.
+    #[serde(default)]
+    pub work_items: crate::state::items::ItemsChoice,
+    #[serde(default)]
+    pub work_browse: crate::state::items::ItemsChoice,
+    #[serde(default)]
+    pub work_pulls: crate::state::pulls::PullsChoice,
     /// Whether the Teams canvas stops drawing the delegates that have finished — see
     /// `state::teams::TeamsView::hide_done`.
     ///
@@ -560,6 +568,9 @@ impl Default for ViewPrefs {
             board_labels: Vec::new(),
             board_ready_only: false,
             board_mission: None,
+            work_items: Default::default(),
+            work_browse: Default::default(),
+            work_pulls: Default::default(),
             teams_hide_done: false,
             db_sql_drafts: Vec::new(),
             api_environment: None,

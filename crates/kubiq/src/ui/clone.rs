@@ -20,6 +20,7 @@ use kubiq_proto::repos::RemoteRepo;
 
 use crate::app::AppState;
 use crate::state::clone::{CloneMode, CloneState, check_url, clone_error_note, stage_note};
+use crate::state::providers::named;
 use crate::state::{Layer, MenuId};
 use crate::theme;
 use crate::ui::kit::{
@@ -109,7 +110,7 @@ fn connector_picker(
     let view = cx.entity();
     let labels: Vec<String> = connections
         .iter()
-        .map(|c| format!("{} \u{b7} {}", c.provider.label(), c.label))
+        .map(|c| named(c.provider.label(), &c.label))
         .collect();
     let at = connections
         .iter()

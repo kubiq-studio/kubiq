@@ -224,14 +224,9 @@ fn pass(
     file: &mut TasksrcFile,
 ) -> Pass {
     let who = who();
-    Reconcile {
-        provider,
-        who: &who,
-        work,
-        project,
-    }
-    .run(binding, file, Utc::now())
-    .expect("the fixture provider answers")
+    Reconcile::new(provider, &who, work, project)
+        .run(binding, file, Utc::now())
+        .expect("the fixture provider answers")
 }
 
 // ── the filter, by its effect ────────────────────────────────────────

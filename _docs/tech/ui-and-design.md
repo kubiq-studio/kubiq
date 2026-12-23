@@ -840,7 +840,8 @@ the list stays down until it is dismissed, and that the closed trigger says ever
 ticked — comma-separated in the list's own order, elided through `kit::elided` so the truncation
 and the hover are one string. The selection goes *in* as well as out (`.selected(indices)`), which
 is what lets one control be a filter preselected with what is narrowing the screen and a form
-preselected with what a record holds. Row order is `kit::multi_order`: with the search field empty
+preselected with what a record holds. `.captions(pairs)` groups the rows under headings, and then
+the groups are the order. Row order is otherwise `kit::multi_order`: with the search field empty
 the ticked rows are drawn first, under a query nothing is pinned — a ticked row lifted above better
 matches reads as a match it is not — and a list with no search field is never reordered at all.
 `tech/components.md` carries the rest, including the states filter that is its first use.

@@ -179,6 +179,7 @@ fn a_workspace(name: &str, branch: &str, binding: Option<WorkspaceBinding>) -> W
         base: Some("main".to_string()),
         origin: WorkspaceOrigin::Created,
         binding,
+        item: None,
     }
 }
 
@@ -302,6 +303,7 @@ fn new_workspace_asks_the_host_with_the_prefilled_branch(cx: &mut TestAppContext
                 base: Some("main".to_string()),
             },
             binding: None,
+            item: None,
         })
     );
     assert_eq!(

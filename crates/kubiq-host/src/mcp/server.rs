@@ -1075,6 +1075,7 @@ mod tests {
             work,
             everyone: host.mailbox(kubiq_proto::bus::To::Everyone),
             wake: host.voice(),
+            remote: Default::default(),
         };
         let serving = start(
             registry,
