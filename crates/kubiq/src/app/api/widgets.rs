@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::state::api::tab::{Doc, Facet, FileLoad};
 use crate::state::api::widgets::{ApiWidgets, PairRow, Table};
+use crate::state::node::RootKind;
 use kubiq_http::edit::Field;
 use kubiq_http::model::{Auth, Body, Pair, Param, ParamKind, Part, PartValue, Variable};
 
@@ -115,7 +116,7 @@ impl AppState {
         };
         // The Explorer lens draws the section too, and a project's saved mode comes back with no
         // arrival, so the sources are asked for here. Only the first call sends.
-        if self.mode_enabled(RailMode::API, cx) {
+        if self.mode_enabled(RailMode::API, cx) || self.section_on(RootKind::Apis, cx) {
             self.ask_api_sources(project);
         }
         self.restore_api_tabs(project);

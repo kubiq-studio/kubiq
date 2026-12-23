@@ -45,6 +45,7 @@ fn a_blob_survives_the_round_trip() {
         expanded: Vec::new(),
         hidden_modes: Vec::new(),
         opted_in_modes: Vec::new(),
+        explorer_sections: [(kubiq::state::node::RootKind::Kb, true)].into(),
         browser_private: false,
         browser_persist: true,
         selected: None,
@@ -195,6 +196,10 @@ fn the_interface_blob_carries_the_palette() {
         last_start_by_project: Default::default(),
         onboarding_done: Default::default(),
         explorer_sections: Default::default(),
+        git_columns: kubiq::state::git::GitColumns {
+            author: 220.0,
+            ..Default::default()
+        },
         rest: Default::default(),
     };
     let back: InterfacePrefs = prefs::decode(&prefs::encode(&prefs_in)).expect("decodes");
@@ -279,6 +284,10 @@ fn the_interface_blob_carries_the_last_start() {
         .collect(),
         onboarding_done: Default::default(),
         explorer_sections: Default::default(),
+        git_columns: kubiq::state::git::GitColumns {
+            author: 220.0,
+            ..Default::default()
+        },
         rest: Default::default(),
     };
     let back: InterfacePrefs = prefs::decode(&prefs::encode(&prefs_in)).expect("decodes");

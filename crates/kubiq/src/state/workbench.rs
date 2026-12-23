@@ -1051,6 +1051,8 @@ pub struct WorkbenchState {
     /// The explorer's sections: which the user folded and how the open ones share the height.
     /// Global, and written to the interface's preferences (`InterfacePrefs::explorer_sections`).
     pub explorer_sections: crate::state::explorer::sections::ExplorerSections,
+    /// The column widths of the Git history. Global, as the explorer's sections are.
+    pub git_columns: crate::state::git::GitColumns,
     /// The workspace sections of the Explorer lens the user folded, by root id (§11). Memory only.
     pub folded_workspaces: std::collections::HashSet<kubiq_proto::ids::ProjectId>,
     /// The right-click menu of a row in the section of a workspace that is not on screen: the
@@ -1311,6 +1313,7 @@ impl Default for WorkbenchState {
             tab_menu: None,
             hidden_tabs: None,
             explorer_sections: Default::default(),
+            git_columns: Default::default(),
             folded_workspaces: std::collections::HashSet::new(),
             workspace_row_menu: None,
             file_dialog: None,

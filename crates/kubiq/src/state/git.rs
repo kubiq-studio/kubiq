@@ -39,6 +39,8 @@ use kubiq_proto::git::{
     GitNested, GitPathChange, GitRef, GitRefKind, GitResetMode, GitSubmodule, RepoOverview,
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::state::when;
 
 /// The width of the ref sidebar, and of the uncommitted-changes panel on the other side.
@@ -46,11 +48,70 @@ pub const SIDEBAR_WIDTH: f32 = 280.0;
 pub const CHANGES_WIDTH: f32 = 380.0;
 /// The height of one commit row.
 pub const COMMIT_ROW: f32 = 26.0;
-/// Fixed trailing columns on a history row, so refs of different widths cannot shove author, when
-/// or the short id around.
-pub const AUTHOR_COL: f32 = 150.0;
-pub const WHEN_COL: f32 = 78.0;
-pub const SHA_COL: f32 = 70.0;
+/// The gap between two columns of a history row.
+pub const COL_GAP: f32 = 8.0;
+/// The space after the last column of a history row.
+pub const COL_END: f32 = 12.0;
+/// The smallest width a drag leaves a trailing column, and the message.
+pub const COL_MIN: f32 = 32.0;
+pub const MESSAGE_MIN: f32 = 80.0;
+
+/// A trailing column of the history. The message takes the room that these leave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitColumn {
+    Author,
+    When,
+    Sha,
+}
+
+/// How wide the trailing columns of the history are, in pixels. One width for every row, so refs
+/// of different widths cannot shove author, when or the short id around. The user drags the edges
+/// between them. Kept for every project (`InterfacePrefs::git_columns`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GitColumns {
+    pub author: f32,
+    pub when: f32,
+    pub sha: f32,
+}
+
+impl Default for GitColumns {
+    fn default() -> Self {
+        Self {
+            author: 150.0,
+            when: 78.0,
+            sha: 70.0,
+        }
+    }
+}
+
+impl GitColumns {
+    /// Move the left edge of `column` to the pointer. `right` is the right edge of the row and
+    /// `width` its width, less the graph. The edge moves between two columns, so the others keep
+    /// their sizes. The one before the author is the message, which takes what is left.
+    pub fn drag_edge(&mut self, column: GitColumn, right: f32, width: f32, pointer: f32) {
+        // From the pointer to the end of the last column. The edge is in the middle of the gap.
+        let reach = right - COL_END - pointer - COL_GAP / 2.0;
+        let share = |wanted: f32, pair: f32| wanted.min(pair - COL_MIN).max(COL_MIN);
+        match column {
+            GitColumn::Sha => {
+                let pair = self.when + self.sha;
+                self.sha = share(reach, pair);
+                self.when = (pair - self.sha).max(COL_MIN);
+            }
+            GitColumn::When => {
+                let pair = self.author + self.when;
+                self.when = share(reach - self.sha - COL_GAP, pair);
+                self.author = (pair - self.when).max(COL_MIN);
+            }
+            GitColumn::Author => {
+                let after = self.when + self.sha + 2.0 * COL_GAP;
+                let room = width - COL_END - after - COL_GAP - MESSAGE_MIN;
+                self.author = (reach - after).min(room).max(COL_MIN);
+            }
+        }
+    }
+}
 /// How far apart two lanes of the history graph sit, and how wide the lane gutter is.
 pub const LANE_PITCH: f32 = 14.0;
 pub const LANE_GUTTER: f32 = 72.0;

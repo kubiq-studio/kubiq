@@ -38,7 +38,8 @@ use crate::ui::store::listing::DraggedObjects;
 /// Each section follows its setting (`UiSettings::explorer_sections`). On `Auto`, the databases'
 /// and the queries' sections show only while the project draws the DB mode, which is opt-in, and
 /// the storage and API sections only while it draws the Storage and the API mode. `Show` drops
-/// that condition and `Hide` removes the section.
+/// that condition and `Hide` removes the section. In the Explorer lens, the project's own choice
+/// comes first (`AppState::section_on`).
 ///
 /// The KB lens draws the project files only when the project holds a KB folder, because the leaf
 /// filter leaves nothing else under the project row.
@@ -46,21 +47,9 @@ pub fn roots(app: &AppState, cx: &App) -> Vec<RootKind> {
     let Some(lens) = lens_on_screen(app) else {
         return vec![RootKind::Files];
     };
-    let shows = |root: RootKind| {
-        let mode_on = match root {
-            RootKind::Data | RootKind::Queries => app.mode_enabled(RailMode::DB, cx),
-            RootKind::Storage => app.mode_enabled(RailMode::STORAGE, cx),
-            RootKind::Apis => app.mode_enabled(RailMode::API, cx),
-            RootKind::Files | RootKind::Kb => true,
-        };
-        app.workbench
-            .settings
-            .ui
-            .explorer_sections
-            .get(&root)
-            .copied()
-            .unwrap_or_default()
-            .shows(mode_on)
+    let shows = |root: RootKind| match app.workbench.rail_mode {
+        RailMode::EXPLORER => app.section_on(root, cx),
+        _ => app.section_default(root, cx),
     };
     lens.roots
         .iter()
@@ -1271,27 +1260,23 @@ fn line(
             true => format!("{kind} (unreadable)").into(),
             false => format!("{kind} \u{2014} {}", repo.head).into(),
         };
-        let mut mark = div()
-            .id(eid("explorer-repo", &row.path))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(3.))
-            .child(
-                Icon::new(KubiqIcon::GitBranch)
-                    .with_size(Size::XSmall)
-                    .text_color(theme::text_faint()),
-            );
-        if !repo.head.is_empty() {
-            mark = mark.child(
-                mono(repo.head.clone(), theme::text_faint())
-                    .text_size(theme::font(theme::Family::Content, theme::Role::Meta))
-                    .flex_none(),
-            );
-        }
-        line = line.child(mark.tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-        }));
+        // The icon alone, with the branch in its tooltip: a branch name beside it took the width
+        // that the folder's own name needs.
+        line = line.child(
+            div()
+                .id(eid("explorer-repo", &row.path))
+                .flex()
+                .flex_none()
+                .items_center()
+                .child(
+                    Icon::new(KubiqIcon::GitBranch)
+                        .with_size(Size::XSmall)
+                        .text_color(theme::text_faint()),
+                )
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                }),
+        );
     }
 
     if shared {

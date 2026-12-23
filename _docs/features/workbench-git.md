@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's Git mode — the refs explorer of branches, remotes, tags, stashes and submodules with the repositories a project holds above them, the paged commit history with its painted lanes, the conflicted, staged and unstaged change lists with the commit box, the diff under them, and the strip of icon actions and the HEAD pill — and what Kubiq does with a pull request of a project provider.
 read_when: you are changing the Git screen — its refs, history, change lists, commit box or diff — or the strip above it, or how a pull request is read, reviewed, merged or checked out
-updated: 2026-12-22
+updated: 2026-12-23
 verified: 2026-12-22
 code_anchors: [crates/kubiq/src/state/git.rs, crates/kubiq/src/app/git.rs, crates/kubiq/src/ui/git/mod.rs, crates/kubiq/src/ui/git/refs.rs, crates/kubiq/src/ui/git/history.rs, crates/kubiq/src/ui/git/changes.rs, crates/kubiq/src/ui/git/diff.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/tests/git.rs, crates/kubiq-host/src/tasksrc/forge.rs, crates/kubiq-host/src/tasksrc/github/forge.rs, crates/kubiq-host/src/tasksrc/projects/pulls.rs, crates/kubiq-host/src/tasksrc/projects/drafts.rs, crates/kubiq-host/src/tasksrc/projects/local.rs, crates/kubiq-host/src/repos/lend.rs]
 depends_on: [feat-workbench, tech-ui, tech-version-control]
@@ -211,8 +211,13 @@ the one hollow dot a parent count could offer. The graph is painted as one canva
 straight line where the host says a lane lives, an elbow where a lane ends at a dot or a merge's
 extra-parent lane is born, and a hollow ring for a merge's dot. The rows read as a table: the
 gutter holds the graph, a Message label takes the flexible column, and Author, When and SHA are
-fixed on the right, each named by a faint header row once the history exists and each aligned with it
-on every row, the uncommitted one included; a long message truncates rather than pushing the columns. Lane state carries
+on the right, each named by a faint header row once the history exists and each aligned with it
+on every row, the uncommitted one included. A long message truncates rather than pushing the columns.
+**The user drags the edges in the header.** An edge moves the width between the columns at its two
+sides, and the one before Author gives to or takes from the message (`GitColumns::drag_edge`). A
+column keeps at least 32 pixels and the message 80. The widths are one record for every project, in the
+interface preferences (`InterfacePrefs::git_columns`). The graph's width follows its lanes. **Each cell
+gives its whole text on hover**, and the SHA cell gives the full id. Lane state carries
 across pages, keyed by the cursor and filters the next one arrives with, so a
 branch does not visually collapse and reopen at a page boundary.
 
@@ -277,8 +282,8 @@ pass, each path once — and `settle()` drops a selection whose path has gone cl
  `GraphCell` the loaded walk gave each — a search hides rows, it does not relayout the graph. The
  graph's cells are a projection of the host's lane data, not an interface topology.
 `Side::base()` is where a list's comparison base is decided, and `RefRow` and `CommitRow` are
-built from the host's answers by `ref_rows()` and `commit_rows()` in `state/git.rs`. Its four
-widths and the graph's lane pitch are constants there, the way the board's and the columns' are
+built from the host's answers by `ref_rows()` and `commit_rows()` in `state/git.rs`. The two
+panels' widths and the graph's lane pitch are constants there, the way the board's and the columns' are
 theirs. `last_error` holds a `GitError::Failed` reason until the next working-tree reply.
 
 `ui/git/` draws it, one file per panel: `refs.rs` the left region's sections and their rows — the

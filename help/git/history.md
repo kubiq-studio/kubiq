@@ -22,6 +22,7 @@ something is uncommitted, the top row reads **Uncommitted changes** with a count
 | **my commits** | Keeps only the commits you wrote |
 | `<n>` of `<m>` commits | How many rows the filters leave |
 | A commit row | Click to select it; its summary and files appear in [Changes](git-changes) |
+| The line before **Author**, **When** or **SHA** in the header | Drag it to make the columns beside it wider or narrower; the widths are the same in every project |
 | **Load more commits** | At the foot; the list also loads more as you scroll |
 
 Right-click a commit for **Copy SHA**, **Cherry-pick**, **Revert** and **Reset (soft)**,
@@ -31,6 +32,7 @@ Right-click a commit for **Copy SHA**, **Cherry-pick**, **Revert** and **Reset (
 
 - Read what a commit changed: select it, then pick one of its files to open the [diff](git-diff).
 - Compare two commits: [Comparing two commits](git-compare-commits).
+- Read a cell that is cut off: hold the pointer over it. The **SHA** cell shows the full id.
 - Jump to a branch or tag's commit: pick it in [Branches](git-refs).
 
 ## When something goes wrong

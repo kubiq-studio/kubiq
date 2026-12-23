@@ -29,6 +29,7 @@ use crate::ext::settings::{
 use crate::ext::{Registry, SlotId, ids};
 use crate::state::git::head_label;
 use crate::state::navigator::subsequence;
+use crate::state::node::RootKind;
 use crate::state::settings::ToolEditScope;
 use crate::state::sink::DroneField;
 use crate::state::sink::{
@@ -1529,6 +1530,11 @@ fn general(app: &AppState, window: &Window, cx: &mut Context<AppState>, form: Fo
             .then(|| modes_block(app, false, cx))
             .flatten(),
     );
+    content = content.children(
+        (form == Form::Live)
+            .then(|| sections_block(app, cx))
+            .flatten(),
+    );
 
     let id = format!("{prefix}-general");
     crate::ui::kit::form_page(
@@ -1662,6 +1668,39 @@ pub(crate) fn modes_block(
              while creating one it is the new project's, and the last one on cannot be \
              turned off."
         },
+        pill_row(tiles).into_any_element(),
+    ))
+}
+
+/// Which sections the Explorer lens shows for this project, one toggle pill for each. A section can
+/// show while its own mode is off. `None` with no project on screen, and while one is created.
+fn sections_block(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
+    let creating = matches!(
+        app.workbench.project_settings.as_ref().map(|s| &s.mode),
+        Some(ProjectSettingsMode::Create { .. })
+    );
+    if creating || app.project(cx).is_none() {
+        return None;
+    }
+    let sections = RootKind::ALL.map(|root| (root, app.section_on(root, cx)));
+    let lit = sections.iter().filter(|(_, on)| *on).count();
+    let tiles = sections.map(|(root, on)| {
+        toggle_pill_if(
+            ElementId::Name(format!("project-section-{}", root.label().to_lowercase()).into()),
+            root.label(),
+            theme::accent(),
+            on,
+            !(on && lit == 1),
+            "One section stays on.",
+            cx.listener(move |this, _, _, cx| this.toggle_section(root, cx)),
+        )
+        .into_any_element()
+    });
+    Some(stacked(
+        "Explorer sections",
+        "Which sections the Explorer mode shows for this project. A section can show while its own \
+         mode is off. A section you do not change follows its mode. The last one on cannot be \
+         turned off.",
         pill_row(tiles).into_any_element(),
     ))
 }

@@ -369,6 +369,17 @@ fn seed(fx: &mut Fx) {
     });
     fx.send(Message::ProjectTreeListing {
         project_id: p,
+        rel_path: "vendor".to_string(),
+        listings: vec![listing(
+            "vendor",
+            vec![
+                entry("vendor", "gpui-terminal", Dir),
+                entry("vendor", "zed-docs", Dir),
+            ],
+        )],
+    });
+    fx.send(Message::ProjectTreeListing {
+        project_id: p,
         rel_path: "crates".to_string(),
         listings: vec![listing(
             "crates",
@@ -544,6 +555,33 @@ fn capture() {
         fx.mode(RailMode::GIT);
         let img = fx.shot(&format!("{tag}-git"));
         crop(&img, &format!("{tag}-git-refs"), 0, 0, 420, 700);
+        // The columns of the history after a drag: a narrow author, a wide id.
+        let state = fx.state.clone();
+        state.update(&mut fx.cx, |s, _| {
+            s.workbench.git_columns.author = 60.;
+            s.workbench.git_columns.sha = 140.;
+        });
+        fx.shot(&format!("{tag}-git-columns"));
+        state.update(&mut fx.cx, |s, _| {
+            s.workbench.git_columns = Default::default()
+        });
+
+        // The Explorer lens with the KB mode off and its section on.
+        fx.mode(RailMode::EXPLORER);
+        state.update(&mut fx.cx, |s, cx| {
+            s.toggle_mode(RailMode::KB, cx);
+            if tag == "dark" {
+                s.toggle_folder("vendor".to_string(), cx);
+            }
+            s.open_edit_project(cx);
+        });
+        fx.shot(&format!("{tag}-project-general"));
+        scroll(&mut fx, -2000.);
+        fx.shot(&format!("{tag}-project-general-modes"));
+        state.update(&mut fx.cx, |s, cx| {
+            s.close_project_settings(cx);
+            s.toggle_mode(RailMode::KB, cx);
+        });
 
         fx.mode(RailMode::AGENTS);
         let img = fx.shot(&format!("{tag}-agents"));

@@ -41,6 +41,7 @@ impl AppState {
             last_start_by_project: self.workbench.last_start_by_project.clone(),
             onboarding_done: self.workbench.onboarding_done.clone(),
             explorer_sections: self.workbench.explorer_sections.clone(),
+            git_columns: self.workbench.git_columns,
             // Whatever the blob carried that this build does not name, put back as it was found.
             rest: self.workbench.interface_rest.clone(),
         };

@@ -270,6 +270,46 @@ fn cell(above: Vec<usize>, below: Vec<usize>, joins: Vec<usize>) -> GraphCell {
 
 /// A straight line: every commit's only lane is the one above and the one below it, and nothing
 /// converges except the commit itself. The tip has nothing above it and the root nothing below.
+/// An edge of the history follows the pointer, takes from the column before it only, and leaves
+/// every column wide enough to grab again.
+#[test]
+fn a_history_edge_moves_between_two_columns() {
+    use kubiq::state::git::{COL_END, COL_GAP, COL_MIN, GitColumn, GitColumns, MESSAGE_MIN};
+    let (right, width) = (1000.0, 800.0);
+    let start = GitColumns::default();
+    // Where the middle of the gap before each column is.
+    let sha = right - COL_END - start.sha - COL_GAP / 2.0;
+    let when = sha - COL_GAP - start.when;
+    let author = when - COL_GAP - start.author;
+    for (column, at) in [
+        (GitColumn::Sha, sha),
+        (GitColumn::When, when),
+        (GitColumn::Author, author),
+    ] {
+        let mut same = start;
+        same.drag_edge(column, right, width, at);
+        assert_eq!(same, start, "a press that does not move changes nothing");
+    }
+
+    let mut wide = start;
+    wide.drag_edge(GitColumn::Author, right, width, author - 100.0);
+    assert_eq!(wide.author, start.author + 100.0);
+    assert_eq!((wide.when, wide.sha), (start.when, start.sha));
+
+    let mut pair = start;
+    pair.drag_edge(GitColumn::When, right, width, when - 20.0);
+    assert_eq!(pair.when, start.when + 20.0);
+    assert_eq!(pair.author, start.author - 20.0);
+    assert_eq!(pair.sha, start.sha);
+
+    let mut end = start;
+    end.drag_edge(GitColumn::Sha, right, width, right);
+    assert_eq!(end.sha, COL_MIN);
+    end.drag_edge(GitColumn::Author, right, width, 0.0);
+    let used = end.author + end.when + end.sha + 3.0 * COL_GAP + COL_END;
+    assert_eq!(width - used, MESSAGE_MIN, "the message keeps its room");
+}
+
 #[test]
 fn graph_cells_trace_a_linear_history() {
     let commits = vec![
