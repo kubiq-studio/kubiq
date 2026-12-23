@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use chrono::Utc;
 use gpui::{AppContext as _, Entity, TestAppContext, WindowHandle};
-use kubiq::app::{AppState, BusHub};
+use kubiq::app::{AppState, BusHub, WorkEnd};
 use kubiq::state::WindowRegistry;
 use kubiq::state::connect::ConnectField;
-use kubiq::state::providers_page::{Group, Test, count_line, to_do};
-use kubiq::state::settings::ConnectStep;
+use kubiq::state::providers_page::{Group, Need, Test, count_line, to_do};
+use kubiq::state::settings::{ConnectReturn, ConnectStep};
 use kubiq_proto::bus::{self, FromClient, To};
 use kubiq_proto::connectors::{AuthKind, ConnectError, ConnectStage, Connection, ProviderId};
 use kubiq_proto::ids::{ConnectId, ConnectionId, ProjectId, TaskSrcQueryId};
@@ -807,6 +807,87 @@ fn another_container_drops_what_named_the_old_one() {
         Test::None,
         "the test was about the old container"
     );
+}
+
+/// A draft says what it has and what it needs, in the order of the page.
+#[test]
+fn a_draft_lists_what_it_needs() {
+    let traits = info().traits;
+    let binding = Binding::draft(&info(), ConnectionId::generate());
+    let mut page = kubiq::state::providers_page::ProviderPage::new(binding);
+    assert_eq!(page.missing(&traits), ["choose the project", "test"]);
+    page.set_container(&container());
+    let open = |page: &kubiq::state::providers_page::ProviderPage| -> Vec<Need> {
+        let needs = page.needs().into_iter().filter(|(_, done)| !done);
+        needs.map(|(need, _)| need).collect()
+    };
+    assert_eq!(open(&page), [Need::Test]);
+    page.binding.setup.branch_pattern = "feature".into();
+    assert_eq!(open(&page), [Need::Pattern, Need::Test]);
+}
+
+/// *Do not change it* turns the state off at the start and at the end. Another choice turns it on.
+#[gpui::test]
+fn a_point_of_the_work_can_leave_the_state_alone(cx: &mut TestAppContext) {
+    let (fixture, connection) = with_providers(cx);
+    let binding = active(connection);
+    fixture.event(cx, config(vec![row(&binding)]));
+    fixture.with(cx, |state, _, cx| {
+        state.open_provider(binding.id, cx);
+        state.set_provider_end(WorkEnd::Start, false, None, cx);
+        state.set_provider_end(WorkEnd::End, false, None, cx);
+        state.toggle_provider_area("Shop\\Web".into(), cx);
+        state.toggle_provider_area("Shop\\Mobile".into(), cx);
+        state.toggle_provider_area("Shop\\Web".into(), cx);
+    });
+    let setup = |fixture: &Fixture, cx: &mut TestAppContext| {
+        fixture.state.read_with(cx, |state, _| {
+            let page = state.providers.page.as_ref().expect("the page is open");
+            page.binding.setup.clone()
+        })
+    };
+    let held = setup(&fixture, cx);
+    assert!(!held.work_state && !held.finish_state);
+    assert_eq!(held.areas, ["Shop\\Mobile"]);
+    fixture.with(cx, |state, _, cx| {
+        state.set_provider_end(WorkEnd::Start, true, Some("doing".into()), cx);
+        state.set_provider_view_only(true, cx);
+    });
+    let held = setup(&fixture, cx);
+    assert!(held.work_state && held.view_only);
+    assert_eq!(held.start_state.as_deref(), Some("doing"));
+    assert!(!Group::NewItem.shown(&held), "nothing new is made");
+}
+
+/// A sign-in that was made for the form of another provider opens that form again, with the
+/// address that was typed and the connection that was made.
+#[gpui::test]
+fn a_sign_in_goes_back_to_the_form_that_asked(cx: &mut TestAppContext) {
+    let (fixture, _) = with_providers(cx);
+    let via = ConnectionId::generate();
+    let address = "https://dev.azure.com/contoso";
+    fixture.with(cx, |state, window, cx| {
+        state.open_connect(window, cx);
+        let stale = &state.login_account_input;
+        stale.update(cx, |input, cx| input.set_value("My CLI", window, cx));
+        state.connect_with(
+            ConnectReturn {
+                provider: ProviderId::AzureDevops,
+                address: address.into(),
+            },
+            via,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    fixture.state.read_with(cx, |state, cx| {
+        let form = state.connect_form(cx).expect("the form is open");
+        assert_eq!(form.provider, ProviderId::AzureDevops);
+        assert_eq!(form.way(), Some(AuthKind::Entra));
+        assert_eq!((form.via, form.address.as_str()), (Some(via), address));
+        assert!(form.check().is_empty(), "{:?}", form.check());
+        assert_ne!(form.name, "My CLI");
+    });
 }
 
 /// A standard field has one source.

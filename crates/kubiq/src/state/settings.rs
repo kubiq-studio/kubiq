@@ -774,7 +774,19 @@ pub struct ConnectState {
     pub faults: crate::state::connect::ConnectFaults,
     /// An edition's flow (`ext::connector`), picked in place of an [`AuthKind`].
     pub ext: Option<crate::ext::SlotId>,
+    /// The form that sent the user here for a sign-in, to go back to with it.
+    pub returns: Option<ConnectReturn>,
+    /// The page opened again for [`Self::returns`]: with the next frame the fields hold this
+    /// address and nothing else.
+    pub start_at: Option<String>,
     pub step: ConnectStep,
+}
+
+/// A form that waits for a sign-in made elsewhere: its provider, and the address typed there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectReturn {
+    pub provider: ProviderId,
+    pub address: String,
 }
 
 impl ConnectState {
@@ -798,6 +810,8 @@ impl ConnectState {
             token_for: None,
             faults: Default::default(),
             ext: None,
+            returns: None,
+            start_at: None,
             step: ConnectStep::Choosing {
                 provider: None,
                 auth: None,

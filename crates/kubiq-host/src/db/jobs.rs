@@ -28,6 +28,7 @@ use kubiq_proto::ids::{DbExportId, DbQueryId, DbSessionId};
 use kubiq_proto::messages::Message;
 
 use super::agent::{Panel, StmtResult};
+use super::kept::Walk;
 use super::session::Origin;
 use super::store;
 
@@ -269,6 +270,7 @@ impl Job {
         Some(match self {
             Job::Connect => return None,
             Job::Tree { node } => Message::DbTreeListing {
+                kept: None,
                 project_id,
                 conn: o.conn,
                 node: node.clone(),
@@ -468,14 +470,19 @@ pub fn failure(error: &DbError) -> DbFailure {
     DbFailure::new(kind, error.to_string())
 }
 
-/// Run one job. Answers whether the connection is still good: a `Disconnected` drops it.
-pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
+/// Run one job. A tree listing tells `walk` what to read next. Answers whether the connection is still good: a `Disconnected` drops it.
+pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, walk: &mut Walk, job: Job) -> bool {
     match job {
         Job::Connect => true,
         Job::Tree { node } => {
             let result = tree(conn, &node);
             let keep = keeps(&result);
+            if let Ok(listing) = &result {
+                walk.follow(o, conn.kind(), &node, listing, true);
+                o.keep(&node, listing);
+            }
             o.say(Message::DbTreeListing {
+                kept: None,
                 project_id: o.project,
                 conn: o.conn,
                 node,
@@ -1530,7 +1537,7 @@ fn ms(started: Instant) -> u64 {
 
 // ---- the tree -----------------------------------------------------------------------------------
 
-fn tree(conn: &mut Box<dyn Connection>, node: &DbNode) -> Result<DbListing, DbFailure> {
+pub(super) fn tree(conn: &mut Box<dyn Connection>, node: &DbNode) -> Result<DbListing, DbFailure> {
     let listing = match node {
         DbNode::Databases => conn.databases().map(DbListing::Names),
         DbNode::Schemas { database } => conn.schemas(database).map(DbListing::Names),
@@ -1538,6 +1545,14 @@ fn tree(conn: &mut Box<dyn Connection>, node: &DbNode) -> Result<DbListing, DbFa
             .objects(database, schema.as_deref())
             .map(DbListing::Objects),
         DbNode::Columns { table } => conn.columns(table).map(DbListing::Columns),
+        DbNode::Table { table } => conn.columns(table).and_then(|columns| {
+            let (database, schema) = (table.database.as_deref(), table.schema.as_deref());
+            let parts = conn.parts(database.unwrap_or_default(), schema, Some(&table.name))?;
+            Ok(DbListing::Table {
+                columns,
+                parts: parts.into_iter().map(|(_, part)| part).collect(),
+            })
+        }),
         DbNode::Collections { .. } | DbNode::Indexes { .. } => {
             return Err(super::docs::not_document(conn.kind()));
         }

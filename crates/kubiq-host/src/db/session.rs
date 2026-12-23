@@ -17,12 +17,13 @@ use kubiq_db::conn::{ConnectionConfig, DbKind};
 use kubiq_db::driver::{self, CancelHandle, Connection, DocConnection};
 use kubiq_db::mssql::MsServer;
 use kubiq_proto::bus::{ClientId, Mailbox};
-use kubiq_proto::db::{DbConnState, DbFailure, DbFailureKind};
+use kubiq_proto::db::{DbConnState, DbFailure, DbFailureKind, DbListing, DbNode};
 use kubiq_proto::ids::{ConnectionId, DbConnId, DbJobId, DbQueryId, DbSessionId, ProjectId};
 use kubiq_proto::messages::Message;
 
 use super::docs::{self, DocLive};
 use super::jobs::{self, Job};
+use super::kept::{self, Walk};
 use super::secrets::Secrets;
 use super::store;
 use super::tunnel::{self, SshLookup, Tunnel};
@@ -68,6 +69,9 @@ pub struct Origin {
     /// port in place of the server's. A backup or restore tool connects with it
     /// ([`super::utility`]). `None` until the first dial.
     pub dialled: Option<ConnectionConfig>,
+    /// The definition this session dialled ([`kept::identity`]), which its listings are kept
+    /// under. `None` until the first dial.
+    pub identity: Option<String>,
     /// The backend pid of this session as its last Activity round read it (`0`: not read yet).
     /// A window's signal session refuses it ([`Job::Signal`]).
     pub activity_pid: Arc<AtomicI32>,
@@ -189,8 +193,17 @@ fn head_branch(_folder: &Path) -> Option<String> {
 }
 
 impl Origin {
-    fn closed(&self) -> bool {
+    pub(super) fn closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
+    }
+
+    /// Keep a listing for the tree to open with no connection. A closed session keeps nothing:
+    /// its connection was edited or removed.
+    pub(super) fn keep(&self, node: &DbNode, listing: &DbListing) {
+        if let Some(identity) = self.identity.as_ref().filter(|_| !self.closed()) {
+            let listings = [(node.clone(), listing.clone())];
+            kept::write(&self.files.structure, self.conn, identity, &listings);
+        }
     }
 
     pub fn say(&self, message: Message) {
@@ -456,6 +469,7 @@ impl Session {
             tunnel: None,
             server: String::new(),
             busy: busy.clone(),
+            walk: Walk::default(),
         };
         let started = std::thread::Builder::new()
             .name("kubiq-db-session".into())
@@ -528,12 +542,14 @@ struct Worker {
     server: String,
     /// [`Session::busy`].
     busy: Arc<AtomicUsize>,
+    /// What of the structure is still to be read while no job waits.
+    walk: Walk,
 }
 
 impl Worker {
     fn run(mut self, jobs: flume::Receiver<Job>) {
         let busy = self.busy.clone();
-        for job in jobs {
+        while let Some(job) = self.next(&jobs) {
             let _ended = Ended(&busy);
             let (mut conn, fresh) = match self.conn.take() {
                 Some(conn) => (conn, false),
@@ -560,13 +576,37 @@ impl Worker {
             }
             // A connection that reports itself lost is dropped; the next job dials again.
             let keep = match &mut conn {
-                Live::Sql(sql) => jobs::run(&self.origin, sql, job),
+                Live::Sql(sql) => jobs::run(&self.origin, sql, &mut self.walk, job),
                 Live::Doc(doc) => docs::run(&self.origin, doc, job),
             };
             if keep {
                 self.conn = Some(conn);
             }
         }
+    }
+
+    /// The next job. While none waits, the rest of the structure is read, one step at a time.
+    /// `None`: the session is closed.
+    fn next(&mut self, jobs: &flume::Receiver<Job>) -> Option<Job> {
+        let mut quiet = kept::QUIET;
+        while !self.walk.is_empty() {
+            match jobs.recv_timeout(quiet) {
+                Ok(job) => return Some(job),
+                Err(flume::RecvTimeoutError::Disconnected) => return None,
+                Err(flume::RecvTimeoutError::Timeout) => {}
+            }
+            quiet = Duration::from_millis(1);
+            match self.conn.as_mut() {
+                Some(Live::Sql(conn)) => {
+                    if !self.walk.step(&self.origin, conn) {
+                        self.conn = None;
+                    }
+                }
+                // A lost connection is not dialled for this.
+                _ => self.walk.clear(),
+            }
+        }
+        jobs.recv().ok()
     }
 
     /// Dial the connection, saying where it stands. A password the host does not hold is a prompt,
@@ -581,6 +621,7 @@ impl Worker {
         self.tunnel = None;
         // A redial may reach another server: its facts are read again.
         self.origin.ms_server = Mutex::new(None);
+        self.origin.identity = kept::identity_of(&self.origin);
         let o = &self.origin;
         let mut dialled = None;
         let result = dial_live(o).map(|(conn, tunnel, server, config)| {
@@ -644,7 +685,7 @@ fn dial_live(o: &Origin) -> Result<DialledLive, DbFailure> {
 }
 
 /// The stored connection the origin names.
-fn stored(o: &Origin) -> Result<store::StoredConnection, DbFailure> {
+pub(super) fn stored(o: &Origin) -> Result<store::StoredConnection, DbFailure> {
     let root = Some(o.project_path.as_path()).filter(|p| !p.as_os_str().is_empty());
     store::load(&o.files, root)
         .map_err(|e| DbFailure::new(DbFailureKind::Config, e.to_string()))?

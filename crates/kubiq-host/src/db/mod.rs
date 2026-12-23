@@ -23,6 +23,7 @@
 //! - `agent` — [`AgentDb`], the blocking handle the SQL MCP servers reach the family through
 //! - `reach` — [`DbReach`], the read-only handle an edition's extension handler dials a saved
 //!   connection through, its sealed password and its tunnel included
+//! - `kept` — the structure the tree last listed, for a connection that is not up
 //! - `editors` — the shared query editors, in memory
 //! - `queries` — the query store and its connection cache, in the project's data directory
 //!
@@ -33,6 +34,7 @@ pub mod copy;
 pub mod docs;
 pub mod editors;
 pub mod jobs;
+pub mod kept;
 pub mod maintenance;
 pub mod queries;
 pub mod reach;
@@ -50,11 +52,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
+use chrono::{DateTime, Utc};
 use kubiq_db::conn::ConnectionConfig;
 use kubiq_db::driver;
 use kubiq_proto::bus::{ClientId, Mailbox};
 use kubiq_proto::db::{
-    DbAgentSettings, DbConnState, DbConnection, DbFailure, DbFailureKind, SecretEdit,
+    DbAgentSettings, DbConnState, DbConnection, DbFailure, DbFailureKind, DbListing, DbNode,
+    SecretEdit,
 };
 use kubiq_proto::ids::{DbConnId, DbProbeId, DbSessionId, ProjectId, SshProfileId};
 use kubiq_proto::messages::Message;
@@ -259,6 +263,27 @@ impl Db {
                 project_id,
                 conn,
                 node,
+                kept: true,
+            } => self.on_admin(move |db| match db.kept(&ctx, project_id, conn, &node) {
+                Some((listing, at)) => {
+                    ctx.asker.send(Message::DbTreeListing {
+                        project_id,
+                        conn,
+                        node,
+                        result: Ok(listing),
+                        kept: Some(at),
+                    });
+                }
+                None => {
+                    let key = Key::Meta(ctx.client, conn);
+                    db.submit(&ctx, key, project_id, conn, None, Job::Tree { node });
+                }
+            }),
+            Message::DbTree {
+                project_id,
+                conn,
+                node,
+                kept: false,
             } => self.inner.submit(
                 &ctx,
                 Key::Meta(ctx.client, conn),
@@ -1187,6 +1212,7 @@ impl Inner {
             closed: Default::default(),
             announce,
             dialled: None,
+            identity: None,
             activity_pid: Default::default(),
             ms_server: Default::default(),
             workspace: workspace.clone(),
@@ -1268,6 +1294,28 @@ impl Inner {
                 .collect(),
             keystore: self.secrets.keystore(),
         }
+    }
+
+    /// The kept listing of a node, if the connection's definition is still the one it was read
+    /// through.
+    fn kept(
+        &self,
+        ctx: &Ctx,
+        project: ProjectId,
+        conn: DbConnId,
+        node: &DbNode,
+    ) -> Option<(DbListing, DateTime<Utc>)> {
+        let mut stored = self
+            .load(project, &ctx.project_path)
+            .into_iter()
+            .find(|c| c.id == conn)?;
+        session::bind_workspace(
+            &mut stored.config,
+            ctx.workspace.as_ref(),
+            &ctx.project_path,
+        );
+        let identity = kept::identity(&stored.config, stored.ssh);
+        kept::read(&self.files(project).structure, conn, &identity, node)
     }
 
     fn files(&self, project: ProjectId) -> store::Files {
@@ -1378,6 +1426,7 @@ impl Inner {
         }
         let mut list = self.load(project, project_path);
         list.retain(|c| c.id != id);
+        kept::forget(&self.files(project).structure, id);
         self.write(project, project_path, &list);
     }
 }

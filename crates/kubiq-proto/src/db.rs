@@ -41,7 +41,8 @@ pub use kubiq_db::pg::objects::{PgObjectProps, PgObjectRef};
 pub use kubiq_db::pg::{PgSetting, PgTablespace, PgTablespaces};
 pub use kubiq_db::value::{DataType, Value};
 pub use kubiq_db::{
-    ColumnMeta, DbObject, ExecOutcome, ObjectKind, Plan, PlanFormat, PlanNode, ResultSet, TableRef,
+    ColumnMeta, DbObject, ExecOutcome, ObjectKind, PartKind, Plan, PlanFormat, PlanNode, ResultSet,
+    TablePart, TableRef,
 };
 
 /// Whether the host holds a password for a connection, and where.
@@ -349,6 +350,10 @@ pub enum DbNode {
     Columns {
         table: TableRef,
     },
+    /// The columns of a table, a view or a synonym, and what else it has.
+    Table {
+        table: TableRef,
+    },
     /// A document store's collections (MongoDB) or containers (Cosmos DB) of one database. A
     /// document connection's tree is `Databases` → `Collections` → `Indexes`, with no schema
     /// level ([`DbKind::is_document`]).
@@ -370,6 +375,12 @@ pub enum DbListing {
     Objects(Vec<DbObject>),
     /// Answer to `Columns`.
     Columns(Vec<ColumnMeta>),
+    /// Answer to `Table`: the columns, then the constraints, indexes and triggers the engine
+    /// lists ([`PartKind`] order).
+    Table {
+        columns: Vec<ColumnMeta>,
+        parts: Vec<TablePart>,
+    },
     /// Answer to `Collections`.
     Collections(Vec<CollectionInfo>),
     /// Answer to `Indexes`.
@@ -607,6 +618,7 @@ mod tests {
                     database: "main".into(),
                     schema: None,
                 },
+                kept: true,
             },
             Message::DbTablePage {
                 project_id,
@@ -971,12 +983,14 @@ mod tests {
                     table: TableRef::new(None, None, "person"),
                 },
                 result: Ok(DbListing::Columns(rows().columns)),
+                kept: None,
             },
             Message::DbTreeListing {
                 project_id,
                 conn,
                 node: DbNode::Databases,
                 result: Ok(DbListing::Names(vec!["main".into()])),
+                kept: None,
             },
             Message::DbTreeListing {
                 project_id,
@@ -988,6 +1002,7 @@ mod tests {
                     DbFailureKind::NeedsPassword,
                     "password needed",
                 )),
+                kept: None,
             },
             Message::DbTablePageResult {
                 project_id,
@@ -1069,6 +1084,7 @@ mod tests {
                 node: DbNode::Indexes {
                     coll: CollRef::new("shop", "orders"),
                 },
+                kept: true,
             },
             Message::DbTreeListing {
                 project_id,
@@ -1082,6 +1098,7 @@ mod tests {
                     count: Some(12),
                     partition_key: Some("/tenantId".into()),
                 }])),
+                kept: None,
             },
             Message::DbTreeListing {
                 project_id,
@@ -1094,6 +1111,7 @@ mod tests {
                     keys: serde_json::json!({"status": 1, "at": -1}),
                     unique: true,
                 }])),
+                kept: None,
             },
             Message::DbDocQuery {
                 project_id,

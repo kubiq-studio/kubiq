@@ -69,9 +69,9 @@ impl DatabricksAuth {
     pub fn label(self) -> &'static str {
         match self {
             DatabricksAuth::Pat => "Personal access token",
-            DatabricksAuth::Entra => "Microsoft Entra (Kubiq connection)",
+            DatabricksAuth::Entra => "Kubiq connection (Microsoft Entra or named Azure CLI)",
             DatabricksAuth::M2m => "Service principal (OAuth M2M)",
-            DatabricksAuth::AzureCli => "Azure CLI",
+            DatabricksAuth::AzureCli => "Azure CLI (this machine's sign-in)",
         }
     }
 

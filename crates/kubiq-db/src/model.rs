@@ -61,11 +61,18 @@ pub enum ObjectKind {
     MaterializedView,
     /// SQL Server only. Its target is in [`DbObject::target`].
     Synonym,
-    /// Postgres only. Not a relation: it opens no table tab.
+    /// Postgres and SQL Server. Not a relation: it opens no table tab.
     Sequence,
-    /// A function or a procedure. Postgres only; its identity arguments are in
-    /// [`DbObject::args`]. Not a relation.
+    /// Every relational engine but SQLite. Not a relation. On Postgres its identity arguments
+    /// are in [`DbObject::args`].
     Function,
+    /// Postgres, MySQL and SQL Server. As [`Self::Function`].
+    Procedure,
+    /// A type the user made: Postgres (enum, composite, domain, range) and SQL Server (alias and
+    /// table types). Not a relation.
+    Type,
+    /// A scheduled event. MySQL only. Not a relation.
+    Event,
 }
 
 impl ObjectKind {
@@ -80,6 +87,9 @@ impl ObjectKind {
             ObjectKind::Synonym => "Synonym",
             ObjectKind::Sequence => "Sequence",
             ObjectKind::Function => "Function",
+            ObjectKind::Procedure => "Procedure",
+            ObjectKind::Type => "Type",
+            ObjectKind::Event => "Event",
         }
     }
 
@@ -94,15 +104,21 @@ impl ObjectKind {
             ObjectKind::Synonym => "Synonyms",
             ObjectKind::Sequence => "Sequences",
             ObjectKind::Function => "Functions",
+            ObjectKind::Procedure => "Procedures",
+            ObjectKind::Type => "Types",
+            ObjectKind::Event => "Events",
         }
     }
 
     /// Whether rows can be selected from it (opens a table-data tab). A synonym counts: the
     /// server resolves it.
     pub fn is_relation(self) -> bool {
-        !matches!(
+        matches!(
             self,
-            ObjectKind::Database | ObjectKind::Schema | ObjectKind::Sequence | ObjectKind::Function
+            ObjectKind::Table
+                | ObjectKind::View
+                | ObjectKind::MaterializedView
+                | ObjectKind::Synonym
         )
     }
 
@@ -138,11 +154,27 @@ impl DbKind {
                 ObjectKind::MaterializedView,
                 ObjectKind::Sequence,
                 ObjectKind::Function,
+                ObjectKind::Procedure,
+                ObjectKind::Type,
             ],
-            DbKind::MySql | DbKind::Sqlite | DbKind::Databricks => {
-                &[ObjectKind::Table, ObjectKind::View]
-            }
-            DbKind::MsSql => &[ObjectKind::Table, ObjectKind::View, ObjectKind::Synonym],
+            DbKind::MySql => &[
+                ObjectKind::Table,
+                ObjectKind::View,
+                ObjectKind::Function,
+                ObjectKind::Procedure,
+                ObjectKind::Event,
+            ],
+            DbKind::Sqlite => &[ObjectKind::Table, ObjectKind::View],
+            DbKind::Databricks => &[ObjectKind::Table, ObjectKind::View, ObjectKind::Function],
+            DbKind::MsSql => &[
+                ObjectKind::Table,
+                ObjectKind::View,
+                ObjectKind::Synonym,
+                ObjectKind::Sequence,
+                ObjectKind::Function,
+                ObjectKind::Procedure,
+                ObjectKind::Type,
+            ],
             // A document store has collections, not relations ([`crate::doc`]).
             DbKind::MongoDb | DbKind::Cosmos => &[],
         }
@@ -199,8 +231,8 @@ pub struct DbObject {
     /// materialized views; `None` for views, synonyms, and tables never analyzed. See the module
     /// docs, "Approximate row counts".
     pub approx_rows: Option<u64>,
-    /// A function's identity arguments (`integer, text`), which tell its overloads apart.
-    /// `None` for every other kind.
+    /// The identity arguments (`integer, text`) of a Postgres function or procedure, which tell
+    /// its overloads apart. `None` for everything else.
     #[serde(default)]
     pub args: Option<String>,
 }
@@ -261,6 +293,44 @@ impl ColumnMeta {
     pub fn max_len(&self) -> Option<u32> {
         self.data_type.max_len()
     }
+}
+
+/// What a [`TablePart`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PartKind {
+    PrimaryKey,
+    Unique,
+    ForeignKey,
+    /// A check constraint, or a Postgres exclusion constraint.
+    Check,
+    UniqueIndex,
+    Index,
+    Trigger,
+}
+
+impl PartKind {
+    /// Lowercase, for a tooltip: `"foreign key"`.
+    pub fn label(self) -> &'static str {
+        match self {
+            PartKind::PrimaryKey => "primary key",
+            PartKind::Unique => "unique constraint",
+            PartKind::ForeignKey => "foreign key",
+            PartKind::Check => "check constraint",
+            PartKind::UniqueIndex => "unique index",
+            PartKind::Index => "index",
+            PartKind::Trigger => "trigger",
+        }
+    }
+}
+
+/// Something a table has besides its columns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TablePart {
+    pub kind: PartKind,
+    pub name: String,
+    /// What it covers, in the engine's words: `(a, b)`, `(author_id) REFERENCES author(id)`,
+    /// `before insert, update`. Empty when the catalog does not say.
+    pub detail: String,
 }
 
 /// Rows of a query.

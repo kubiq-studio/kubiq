@@ -1177,6 +1177,79 @@ fn the_db_mode_is_off_until_a_project_opts_in(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
+/// A section of the Explorer lens is a switch of its own: it shows while its mode is off, it asks for
+/// what it lists, and it is kept with the project.
+#[gpui::test]
+fn an_explorer_section_shows_while_its_mode_is_off(cx: &mut TestAppContext) {
+    use kubiq::state::node::RootKind;
+    use kubiq::ui::explorer::roots;
+    let fixture = Fixture::open(cx);
+    let state = fixture.state.clone();
+    let said = |fixture: &Fixture| {
+        let mut said = Vec::new();
+        let wait = std::time::Duration::from_millis(50);
+        while let Ok(event) = fixture.host.recv_timeout(wait) {
+            if let bus::FromClient::Said { message, .. } = event {
+                said.push(message);
+            }
+        }
+        said
+    };
+    state.update(cx, |state, cx| {
+        state.set_rail_mode(RailMode::EXPLORER, cx);
+        assert_eq!(roots(state, cx), [RootKind::Files, RootKind::Kb]);
+        // The mode goes and the section stays.
+        state.toggle_mode(RailMode::KB, cx);
+        assert!(!state.mode_enabled(RailMode::KB, cx));
+        assert!(roots(state, cx).contains(&RootKind::Kb));
+    });
+    cx.run_until_parked();
+    said(&fixture);
+
+    state.update(cx, |state, cx| {
+        for root in [RootKind::Data, RootKind::Storage, RootKind::Apis] {
+            state.toggle_section(root, cx);
+        }
+        assert_eq!(
+            roots(state, cx),
+            [
+                RootKind::Files,
+                RootKind::Kb,
+                RootKind::Data,
+                RootKind::Storage,
+                RootKind::Apis
+            ]
+        );
+        for mode in [RailMode::DB, RailMode::STORAGE, RailMode::API] {
+            assert!(!state.mode_enabled(mode, cx), "the modes stay off");
+        }
+    });
+    cx.run_until_parked();
+    let asked = said(&fixture);
+    assert!(
+        asked
+            .iter()
+            .any(|one| matches!(one, Message::DbConnections { .. }))
+    );
+    assert!(
+        asked
+            .iter()
+            .any(|one| matches!(one, Message::StoreConnections { .. }))
+    );
+
+    state.update(cx, |state, cx| {
+        for root in RootKind::ALL {
+            if state.section_on(root, cx) {
+                state.toggle_section(root, cx);
+            }
+        }
+        assert_eq!(roots(state, cx), [RootKind::Apis], "the last one stays on");
+        // Another lens keeps its own sections.
+        state.set_rail_mode(RailMode::IDE, cx);
+        assert_eq!(roots(state, cx), [RootKind::Files]);
+    });
+}
+
 /// T-196: a document open in the IDE — which file is active and what layout its viewer is in — is
 /// exactly the kind of state a mode switch must not disturb.
 ///

@@ -369,6 +369,17 @@ fn seed(fx: &mut Fx) {
     });
     fx.send(Message::ProjectTreeListing {
         project_id: p,
+        rel_path: "vendor".to_string(),
+        listings: vec![listing(
+            "vendor",
+            vec![
+                entry("vendor", "gpui-terminal", Dir),
+                entry("vendor", "zed-docs", Dir),
+            ],
+        )],
+    });
+    fx.send(Message::ProjectTreeListing {
+        project_id: p,
         rel_path: "crates".to_string(),
         listings: vec![listing(
             "crates",
@@ -544,6 +555,33 @@ fn capture() {
         fx.mode(RailMode::GIT);
         let img = fx.shot(&format!("{tag}-git"));
         crop(&img, &format!("{tag}-git-refs"), 0, 0, 420, 700);
+        // The columns of the history after a drag: a narrow author, a wide id.
+        let state = fx.state.clone();
+        state.update(&mut fx.cx, |s, _| {
+            s.workbench.git_columns.author = 60.;
+            s.workbench.git_columns.sha = 140.;
+        });
+        fx.shot(&format!("{tag}-git-columns"));
+        state.update(&mut fx.cx, |s, _| {
+            s.workbench.git_columns = Default::default()
+        });
+
+        // The Explorer lens with the KB mode off and its section on.
+        fx.mode(RailMode::EXPLORER);
+        state.update(&mut fx.cx, |s, cx| {
+            s.toggle_mode(RailMode::KB, cx);
+            if tag == "dark" {
+                s.toggle_folder("vendor".to_string(), cx);
+            }
+            s.open_edit_project(cx);
+        });
+        fx.shot(&format!("{tag}-project-general"));
+        scroll(&mut fx, -2000.);
+        fx.shot(&format!("{tag}-project-general-modes"));
+        state.update(&mut fx.cx, |s, cx| {
+            s.close_project_settings(cx);
+            s.toggle_mode(RailMode::KB, cx);
+        });
 
         fx.mode(RailMode::AGENTS);
         let img = fx.shot(&format!("{tag}-agents"));
@@ -2150,6 +2188,140 @@ fn activity_round(n: i32, at: f64) -> Box<kubiq_db::pg::activity::PgActivity> {
             .collect(),
         ..PgActivity::default()
     })
+}
+
+/// The DB explorer: a table open on its folders, the object groups and a synonym.
+#[test]
+#[ignore = "a capture, not a check"]
+fn db_explorer_capture() {
+    use kubiq_proto::db::{
+        ColumnMeta, ConnectionConfig, DbConnection, DbKeystore, DbKind, DbListing, DbNode,
+        DbObject, ObjectKind, PartKind, PasswordState, TablePart, TableRef,
+    };
+    use kubiq_proto::ids::DbConnId;
+    let mut fx = open_sized(1100., 2400.);
+    let conn = DbConnId::generate();
+    let mut config = ConnectionConfig::new(DbKind::MsSql);
+    config.name = "helpdesk".to_string();
+    fx.send(Message::DbConnectionsListed {
+        project_id: fx.project,
+        connections: vec![DbConnection {
+            id: conn,
+            config,
+            password: PasswordState::default(),
+            agent: Default::default(),
+            ssh: None,
+            advanced: false,
+        }],
+        keystore: DbKeystore::Ready,
+    });
+    let state = fx.state.clone();
+    state.update(&mut fx.cx, |s, cx| s.toggle_mode(RailMode::DB, cx));
+    fx.mode(RailMode::DB);
+    let object = |kind: ObjectKind, name: &str, target: Option<TableRef>| DbObject {
+        kind,
+        name: name.into(),
+        schema: Some("dbo".into()),
+        database: Some("hd".into()),
+        target,
+        comment: None,
+        approx_rows: None,
+        args: None,
+    };
+    let to = |db: &str| Some(TableRef::new(Some(db), Some("dbo"), "HD_CONVERSATION"));
+    let objects = vec![
+        object(ObjectKind::Table, "ticket", None),
+        object(ObjectKind::Synonym, "H1001_CONVERSATION", to("hd")),
+        object(ObjectKind::Synonym, "H1001_REMOTE", to("hd_assistant")),
+        object(ObjectKind::Sequence, "ticket_number", None),
+        object(ObjectKind::Function, "open_tickets", None),
+        object(ObjectKind::Procedure, "close_ticket", None),
+        object(ObjectKind::Type, "email", None),
+        object(ObjectKind::Event, "nightly", None),
+    ];
+    let mut id = ColumnMeta::new(DbKind::MsSql, "id", "int");
+    id.is_pk = true;
+    let part = |kind: PartKind, name: &str, detail: &str| TablePart {
+        kind,
+        name: name.into(),
+        detail: detail.into(),
+    };
+    let table = DbListing::Table {
+        columns: vec![id, ColumnMeta::new(DbKind::MsSql, "author", "int")],
+        parts: vec![
+            part(PartKind::PrimaryKey, "ticket_pk", "(id)"),
+            part(
+                PartKind::ForeignKey,
+                "ticket_author",
+                "(author) REFERENCES dbo.author(id)",
+            ),
+            part(PartKind::Check, "ticket_state", "([state]>(0))"),
+            part(PartKind::UniqueIndex, "ticket_pk", "clustered (id)"),
+            part(PartKind::Index, "ticket_by_author", "nonclustered (author)"),
+            part(PartKind::Trigger, "ticket_touch", "after insert, update"),
+        ],
+    };
+    for (node, listing) in [
+        (DbNode::Databases, DbListing::Names(vec!["hd".into()])),
+        (
+            DbNode::Schemas {
+                database: "hd".into(),
+            },
+            DbListing::Names(vec!["dbo".into()]),
+        ),
+        (
+            DbNode::Objects {
+                database: "hd".into(),
+                schema: Some("dbo".into()),
+            },
+            DbListing::Objects(objects),
+        ),
+        (
+            DbNode::Table {
+                table: TableRef::new(Some("hd"), Some("dbo"), "ticket"),
+            },
+            table,
+        ),
+    ] {
+        // Open every row there is, so the next listing has a row that waits for it.
+        for _ in 0..3 {
+            state.update(&mut fx.cx, |s, cx| {
+                let tree = &mut s.db_mut(cx).expect("a project").tree;
+                let shut: Vec<String> = tree
+                    .rows()
+                    .iter()
+                    .filter(|row| !row.node.expanded && row.node.expandable())
+                    .filter(|row| !row.node.label.starts_with("H1001"))
+                    .map(|row| row.node.id.clone())
+                    .collect();
+                for id in shut {
+                    tree.toggle(conn, &id, DbKind::MsSql);
+                }
+            });
+        }
+        fx.send(Message::DbTreeListing {
+            project_id: fx.project,
+            conn,
+            node,
+            result: Ok(listing),
+            kept: Some(chrono::Utc::now()),
+        });
+    }
+    state.update(&mut fx.cx, |s, cx| {
+        let tree = &mut s.db_mut(cx).expect("a project").tree;
+        let shut: Vec<String> = tree
+            .rows()
+            .iter()
+            .filter(|row| matches!(row.node.kind, kubiq::state::db::tree::NodeKind::Folder(_)))
+            .filter(|row| !row.node.expanded)
+            .map(|row| row.node.id.clone())
+            .collect();
+        for id in shut {
+            tree.toggle(conn, &id, DbKind::MsSql);
+        }
+        cx.notify();
+    });
+    fx.shot("db-explorer-structure");
 }
 
 /// A table tab with a duplicated row, an edit and its row menu up. `KUBIQ_SHOTS` names the folder.

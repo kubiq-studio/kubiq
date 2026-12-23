@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The window's shell — the activity rail and the thirteen modes it selects between, the dock of movable panels the user arranges around the centre, the titlebar and its navigator, the projects a window holds and the empty state one with none shows, the picker that adds, clones and opens them, project and application settings, the Tools dialog, the file picker any screen raises, and the status bar that reports on all of it. Each mode's own screen has a document of its own.
 read_when: you are changing the window layout, the rail, the dock, where a panel may sit or when it is drawn, the titlebar, the navigator, the project picker, cloning a project, project or application settings, the Tools dialog, remote hosts, the file picker, vim mode, or the status bar
-updated: 2026-12-22
+updated: 2026-12-23
 verified: 2026-12-22
 code_anchors: [crates/kubiq/src/ext/panel.rs, crates/kubiq/src/state/explorer/sections.rs, crates/kubiq/src/app/extension.rs, crates/kubiq/src/state/workspace.rs, crates/kubiq/src/app/workspace.rs, crates/kubiq/src/ui/workspace.rs, crates/kubiq/tests/workspaces.rs, crates/kubiq/src/ui/trust.rs, crates/kubiq/src/app/browser.rs, crates/kubiq/src/state/browser.rs, crates/kubiq/src/ui/browser.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/ui/search.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/place.rs, crates/kubiq/src/app/present.rs, crates/kubiq/src/state/mod.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/windows.rs, crates/kubiq/src/state/when.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/tests/prefs.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/ui/overflow_menu.rs, crates/kubiq/src/ui/new_project_menu.rs, crates/kubiq/src/ui/run_tool_menu.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/tests/new_project.rs, crates/kubiq/tests/dock.rs, crates/kubiq/tests/mode_restore.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/rail.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/tests/rail_container.rs, crates/kubiq/src/ui/project_face.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/project_menu.rs, crates/kubiq/src/ui/all_projects.rs, crates/kubiq/src/ui/empty.rs, crates/kubiq/src/ui/status_bar.rs, crates/kubiq/src/state/updates.rs, crates/kubiq/src/app/updates.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/tests/settings.rs, crates/kubiq/tests/settings_container.rs, crates/kubiq/src/state/catalog.rs, crates/kubiq/src/app/catalog.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/tests/catalog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-host/src/cli_shortcut.rs, crates/kubiq-host/src/shell_integration.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/tests/file_picker.rs, crates/kubiq/src/state/vim/mod.rs, crates/kubiq/src/state/vim/step.rs, crates/kubiq/src/state/vim/motion.rs, crates/kubiq/src/state/vim/object.rs, crates/kubiq/src/state/vim/search.rs, crates/kubiq/src/app/vim.rs, crates/kubiq/tests/vim.rs, crates/kubiq/src/state/nav.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/src/state/navigator.rs, crates/kubiq/src/app/nav.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/tests/nav.rs, crates/kubiq/tests/nav_text.rs, crates/kubiq/tests/bookmarks.rs, crates/kubiq/tests/navigator.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/clone.rs, crates/kubiq/src/app/clone.rs, crates/kubiq/src/ui/clone.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/list.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/state/run_picker.rs, crates/kubiq/src/state/about.rs, crates/kubiq/src/app/about.rs, crates/kubiq/src/ui/about.rs, crates/kubiq/src/state/devtools.rs, crates/kubiq/src/app/devtools.rs, crates/kubiq/src/ui/devtools.rs, crates/kubiq/src/devtools/mod.rs, crates/kubiq/src/devtools/codec.rs, crates/kubiq/src/devtools/detect.rs, crates/kubiq/src/devtools/diff.rs, crates/kubiq/src/devtools/hash.rs, crates/kubiq/src/devtools/jwt.rs, crates/kubiq/src/devtools/lorem.rs, crates/kubiq/src/devtools/time.rs, crates/kubiq/src/devtools/uuids.rs, crates/kubiq/src/app/policy.rs, crates/kubiq/src/state/policy.rs, crates/kubiq/src/ui/policy.rs, crates/kubiq/src/state/quick_open.rs, crates/kubiq/src/app/quick_open.rs, crates/kubiq/tests/quick_open.rs, crates/kubiq/src/app/store.rs, crates/kubiq/src/state/store/mod.rs, crates/kubiq/src/ui/store/mod.rs, crates/kubiq/src/ui/store/preview.rs]
 depends_on: [tech-ui]
@@ -2606,7 +2606,17 @@ section per kind. A setting per section decides whether it shows (`UiSettings::e
 File explorer, each with `Auto`, `Show` and `Hide`. `Auto` is the default: the Databases and
 Queries sections show only while the project draws the DB mode, and the Storage section only while
 it draws the Storage mode. `Show` shows the section while its mode is off too. `Hide` never shows
-it. The setting does not add a section to a lens that does not name it. One section draws
+it. The setting does not add a section to a lens that does not name it.
+
+**A project has its own switch for each section of the Explorer lens** (`ViewPrefs::explorer_sections`,
+`AppState::toggle_section`). Project settings, General, draws them as a strip of pills under the modes,
+**Explorer sections**. The switch and the mode are independent: a project can hide the KB mode and keep
+the Knowledge base section, or show the Storage section with the Storage mode off. The project's choice
+comes before the app-wide setting. A section with no choice follows that setting. The last section on
+stays on. The other lenses do not read it. The strip is not drawn while a project is created. The
+lens asks for what each section on screen lists, whatever the modes are (`ask_sections_on_arrival`).
+
+One section draws
 alone, as its panel did before: `ui::explorer::render`, `ui::kb::render` or
 `ui::db::explorer::render`. Several draw one above the other, each under a heading that folds it
 (`ExplorerSections::is_folded`, `AppState::toggle_root_fold`). **The open sections share the panel's
@@ -2621,8 +2631,8 @@ flat record older builds wrote. Every project draws the same sections the same s
 restart keeps them. A fold is written at once. A drag is written when it
 drops on the explorer. The workspace sections of the Explorer lens fold but do not resize. The
 tab is titled for what it shows
-(`ui::explorer::title`). The Explorer lens asks for the knowledge base's sources and the databases'
-connections on arrival, as their own lenses do. The IDE asks for the connections too, because it
+(`ui::explorer::title`). The Explorer lens asks for what its sections list on arrival, as their own
+lenses do. The IDE asks for the connections too, because it
 admits the database tabs and a restored one waits for them. Entering a project runs its mode's
 `on_enter` as a mode switch does, so a project that opens in a lens asks for what that lens lists.
 Each ask is sent only while the host has not answered (`loaded`). `KbExplorer` and `DbExplorer`
@@ -2872,7 +2882,8 @@ status to carry. Its folder gets no branch chip, no badge of its own, and not ev
 mark the outer repository would otherwise give it, because the folder of every repository found is
 dropped from the outer repository's account either way. `ExplorerState::apply_git` takes only the
 managed ones into `git_repos`, which is the boundary it draws a branch on and the place inherited
-status stops.
+status stops. The row of such a folder draws the branch icon only, and the branch name is in the
+icon's tooltip, so the folder's name keeps the width.
 
 Project settings is `ui/sink/project.rs`: the sink draws it on the page, the
 shell paints the same dialog over the window when a project is being created or edited. Application

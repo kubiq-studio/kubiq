@@ -2808,11 +2808,14 @@ pub enum Message {
         remember: bool,
     },
     /// The children of one node of a connection's structure tree. Answered with
-    /// [`Message::DbTreeListing`].
+    /// [`Message::DbTreeListing`]. With `kept`, the structure the host keeps will do: it answers
+    /// from that without a connection, and dials only for a node it does not hold.
     DbTree {
         project_id: ProjectId,
         conn: DbConnId,
         node: DbNode,
+        #[serde(default)]
+        kept: bool,
     },
     /// One page of a table. `filter` and `order_by` are the WHERE and ORDER BY fragments, validated
     /// host-side. `count` also asks for the exact row count. Answered with
@@ -3190,11 +3193,15 @@ pub enum Message {
         state: DbConnState,
     },
     /// Answer to [`Message::DbTree`]; `node` is echoed so the interface files it where it asked.
+    /// `kept` is when the listing was read, for one that came from the kept structure and not
+    /// from the server.
     DbTreeListing {
         project_id: ProjectId,
         conn: DbConnId,
         node: DbNode,
         result: Result<DbListing, DbFailure>,
+        #[serde(default)]
+        kept: Option<DateTime<Utc>>,
     },
     /// Answer to [`Message::DbTablePage`].
     DbTablePageResult {

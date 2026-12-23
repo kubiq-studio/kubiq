@@ -30,8 +30,9 @@ use mysql::{Column, Conn, Opts, OptsBuilder, SslOpts, Value as My};
 
 use super::{
     CancelHandle, ColumnMeta, Connection, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind,
-    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableRef, Watchdog, canonical,
-    database_or_current, log_statement, loggable, plan, strip_terminator, structure,
+    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TablePart, TableRef, Watchdog,
+    canonical, database_or_current, log_statement, loggable, parts, plan, strip_terminator,
+    structure,
 };
 use crate::conn::{ConnectionConfig, DbKind, SslMode};
 use crate::edit::quote_ident;
@@ -170,6 +171,30 @@ impl Connection for MySql {
         if rows.is_empty() && !self.database_exists(database)? {
             return Err(DbError::NotFound(format!("database {database}")));
         }
+        let routines: Vec<(String, String, Option<String>)> = self
+            .conn
+            .exec(
+                "SELECT routine_name, routine_type, routine_comment \
+                 FROM information_schema.routines WHERE routine_schema = ? \
+                 UNION ALL SELECT event_name, 'EVENT', event_comment \
+                 FROM information_schema.events WHERE event_schema = ? ORDER BY 1",
+                (database, database),
+            )
+            .map_err(err)?;
+        let routines = routines.into_iter().map(|(name, ty, comment)| DbObject {
+            kind: match ty.as_str() {
+                "PROCEDURE" => ObjectKind::Procedure,
+                "EVENT" => ObjectKind::Event,
+                _ => ObjectKind::Function,
+            },
+            name,
+            schema: None,
+            database: Some(database.to_string()),
+            target: None,
+            comment: comment.filter(|c| !c.is_empty()),
+            approx_rows: None,
+            args: None,
+        });
         Ok(rows
             .into_iter()
             .filter(|(_, ty, _, _)| ty != "SYSTEM VIEW")
@@ -192,6 +217,7 @@ impl Connection for MySql {
                     args: None,
                 }
             })
+            .chain(routines)
             .collect())
     }
 
@@ -334,6 +360,22 @@ impl Connection for MySql {
             "explain"
         };
         log_statement(DbKind::MySql, what, sql, self.read_only, started, result)
+    }
+
+    fn parts(
+        &mut self,
+        database: &str,
+        _schema: Option<&str>,
+        table: Option<&str>,
+    ) -> Result<Vec<(String, TablePart)>> {
+        let db = database_or_current(self.current.clone(), database)?;
+        parts::read(DbKind::MySql, &db, None, table, |sql| {
+            let rows: Vec<mysql::Row> = self.conn.query(sql).map_err(err)?;
+            Ok(rows
+                .into_iter()
+                .map(|r| r.unwrap().iter().map(plain).collect())
+                .collect())
+        })
     }
 
     fn structure(&mut self, database: &str, scope: &StructureScope) -> Result<Structure> {

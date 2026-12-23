@@ -47,7 +47,9 @@ pub enum ProvidersMenu {
     Start,
     Pull,
     End,
-    Area,
+    Teams,
+    Repos,
+    Areas,
     /// The standard field that one custom field fills, by key.
     Fills(String),
     NewType,
@@ -98,7 +100,34 @@ impl Group {
 
     /// Whether the group says something about this provider. All but three are about work items.
     pub fn shown(self, setup: &Setup) -> bool {
-        setup.tracker || matches!(self, Group::Scope | Group::Work | Group::Agents)
+        match self {
+            Group::Scope | Group::Work | Group::Agents => true,
+            Group::NewItem => setup.tracker && !setup.view_only,
+            _ => setup.tracker,
+        }
+    }
+}
+
+/// One thing that a draft needs before it can be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    Container,
+    Use,
+    Name,
+    Pattern,
+    Test,
+}
+
+impl Need {
+    /// What the user does about it.
+    pub fn verb(self, traits: &Traits) -> String {
+        match self {
+            Need::Container => format!("choose the {}", container_word(traits)),
+            Need::Use => "tick what it is used for".into(),
+            Need::Name => "type a name".into(),
+            Need::Pattern => "correct the branch pattern".into(),
+            Need::Test => "test".into(),
+        }
     }
 }
 
@@ -245,7 +274,7 @@ impl ProviderPage {
         setup.start_state = None;
         setup.pull_state = None;
         setup.end_state = None;
-        setup.area = None;
+        setup.areas.clear();
         setup.query.clear();
         setup.fields.clear();
         setup.new_type = None;
@@ -263,24 +292,26 @@ impl ProviderPage {
 
     /// What a draft still needs before it can be used, in the order the page asks for it.
     pub fn missing(&self, traits: &Traits) -> Vec<String> {
+        let needs = self.needs().into_iter();
+        needs
+            .filter(|(_, done)| !done)
+            .map(|(need, _)| need.verb(traits))
+            .collect()
+    }
+
+    /// Everything that a draft needs, and whether it has it.
+    pub fn needs(&self) -> Vec<(Need, bool)> {
         let setup = &self.binding.setup;
-        let mut out = Vec::new();
-        if !self.located() {
-            out.push(format!("choose the {}", container_word(traits)));
-        }
-        if !setup.tracker && !setup.forge {
-            out.push("tick what it is used for".into());
-        }
-        if setup.name.trim().is_empty() {
-            out.push("type a name".into());
-        }
-        if Setup::pattern_error(&setup.branch_pattern).is_some() {
-            out.push("correct the branch pattern".into());
-        }
-        if !self.test.passed() {
-            out.push("test".into());
-        }
-        out
+        vec![
+            (Need::Container, self.located()),
+            (Need::Use, setup.tracker || setup.forge),
+            (Need::Name, !setup.name.trim().is_empty()),
+            (
+                Need::Pattern,
+                Setup::pattern_error(&setup.branch_pattern).is_none(),
+            ),
+            (Need::Test, self.test.passed()),
+        ]
     }
 
     /// Why Save is off for a provider in use, or `None`. It needs no new test, unless it now points
@@ -375,6 +406,9 @@ impl ProviderPage {
                 } else {
                     list(setup.whose.iter().map(Whose::label))
                 };
+                if setup.view_only {
+                    return whose;
+                }
                 let others = match setup.others {
                     Others::Ask => "Ask",
                     Others::Never => "Never",
@@ -390,7 +424,13 @@ impl ProviderPage {
                     }
                     CycleFilter::Any => format!("Any {}", traits.words.cycle.to_lowercase()),
                 }];
-                parts.extend(setup.area.as_ref().map(|area| format!("Area {area}")));
+                if !setup.areas.is_empty() {
+                    parts.push(format!(
+                        "area{} {}",
+                        if setup.areas.len() == 1 { "" } else { "s" },
+                        list(setup.areas.iter().map(String::as_str))
+                    ));
+                }
                 if let Some(language) = &traits.words.query
                     && !setup.query.trim().is_empty()
                 {
@@ -439,6 +479,9 @@ impl ProviderPage {
                     .unwrap_or_else(|| "The first task type".into()),
             },
             Group::Work => {
+                if setup.view_only {
+                    return format!("view only \u{b7} {}", setup.branch_pattern);
+                }
                 let mut writes = Vec::new();
                 if setup.tracker && setup.work_assign {
                     writes.push("assign");
@@ -460,9 +503,14 @@ impl ProviderPage {
                 } else {
                     "Read"
                 };
+                // No agent writes to an item of a provider that is only looked at.
+                let item = |right| match setup.view_only {
+                    true => AgentRight::Never,
+                    false => right,
+                };
                 let writes = [
-                    (agents.comment, "comment"),
-                    (agents.state, "change state"),
+                    (item(agents.comment), "comment"),
+                    (item(agents.state), "change state"),
                     (agents.pull, "open pull requests"),
                 ];
                 let asks = writes
@@ -558,8 +606,12 @@ impl ProviderPage {
                 counted(setup.state_labels.len(), "label")
             ));
         }
-        let start = self.state_name(setup.start_state.as_deref(), Category::Active);
-        let end = self.state_name(setup.end_state.as_deref(), Category::Done);
+        let start = self
+            .state_name(setup.start_state.as_deref(), Category::Active)
+            .filter(|_| setup.work_state && !setup.view_only);
+        let end = self
+            .state_name(setup.end_state.as_deref(), Category::Done)
+            .filter(|_| setup.finish_state && !setup.view_only);
         let ends: Vec<String> = [("start", start), ("end", end)]
             .into_iter()
             .filter_map(|(word, name)| name.map(|name| format!("{word} {name}")))

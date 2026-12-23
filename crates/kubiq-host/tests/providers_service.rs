@@ -1038,6 +1038,36 @@ fn a_write_without_its_right_never_reaches_the_provider() {
     ));
 }
 
+/// A provider that is only looked at takes no write, also not to the user's own item and not from
+/// a copy that is kept in step.
+#[test]
+fn a_view_only_provider_takes_no_write() {
+    let (desk, mut binding) = desk(vec![item("1", "One", vec![me()])]);
+    binding.direction = Direction::TwoWay;
+    binding.setup.view_only = true;
+    desk.save(&binding);
+    let mine = at(&binding, "1");
+    let rights = desk.item(&mine).rights;
+    for action in [Action::State, Action::Title, Action::Comment] {
+        assert!(!rights.of(action).usable(), "{action:?}");
+    }
+    for write in [
+        ItemWrite::Title("New".into()),
+        ItemWrite::Comment("hello".into()),
+    ] {
+        assert!(matches!(
+            desk.write(&mine, write, true),
+            Err(Refusal::Denied(_))
+        ));
+    }
+    let task = desk.copy(&mine);
+    desk.rename(task, "Renamed");
+    desk.sync();
+    desk.synced();
+    assert_eq!(desk.world.item("1").title, "One");
+    assert_eq!(desk.world.writes.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn a_write_expects_the_item_that_the_user_saw() {
     let (desk, binding) = desk(vec![item("1", "One", vec![me()])]);

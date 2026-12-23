@@ -38,6 +38,13 @@ impl AppState {
         offered(&self.providers.rows, Binding::tracks)
     }
 
+    /// The trackers that can take a new item. A view only one takes no write.
+    pub fn makers(&self) -> Vec<BindingId> {
+        let mut ids = self.trackers();
+        ids.retain(|id| self.binding(*id).is_some_and(|held| !held.setup.view_only));
+        ids
+    }
+
     pub fn forges(&self) -> Vec<BindingId> {
         offered(&self.providers.rows, Binding::forges)
     }

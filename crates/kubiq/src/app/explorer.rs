@@ -1,4 +1,5 @@
 use super::*;
+use crate::state::node::RootKind;
 
 impl AppState {
     /// Open or shut a folder, asking the host what is inside it the first time.
@@ -29,6 +30,73 @@ impl AppState {
         };
         self.remember_settings();
         cx.notify();
+    }
+
+    /// Whether a section shows where the project says nothing about it: by the app-wide setting,
+    /// and on `Auto` by the mode that owns it.
+    pub fn section_default(&self, root: RootKind, cx: &App) -> bool {
+        let mode_on = match root {
+            RootKind::Data | RootKind::Queries => self.mode_enabled(RailMode::DB, cx),
+            RootKind::Storage => self.mode_enabled(RailMode::STORAGE, cx),
+            RootKind::Apis => self.mode_enabled(RailMode::API, cx),
+            RootKind::Files | RootKind::Kb => true,
+        };
+        let show = self.workbench.settings.ui.explorer_sections.get(&root);
+        show.copied().unwrap_or_default().shows(mode_on)
+    }
+
+    /// Whether the Explorer lens shows a section: the project's own choice
+    /// (`ViewPrefs::explorer_sections`), else [`Self::section_default`].
+    pub fn section_on(&self, root: RootKind, cx: &App) -> bool {
+        let own = self
+            .project(cx)
+            .and_then(|id| self.projects.get(&id))
+            .and_then(|open| open.prefs.explorer_sections.get(&root).copied());
+        own.unwrap_or_else(|| self.section_default(root, cx))
+    }
+
+    /// Show or hide one section in the Explorer lens of the project on screen. The modes do not
+    /// change. The last section on stays on, so the explorer is never empty.
+    pub fn toggle_section(&mut self, root: RootKind, cx: &mut Context<Self>) {
+        let on = !self.section_on(root, cx);
+        let lit = RootKind::ALL
+            .into_iter()
+            .filter(|root| self.section_on(*root, cx))
+            .count();
+        if !on && lit <= 1 {
+            return;
+        }
+        let Some(id) = self.project(cx) else {
+            return;
+        };
+        let Some(open) = self.projects.get_mut(&id) else {
+            return;
+        };
+        open.prefs.explorer_sections.insert(root, on);
+        if self.workbench.rail_mode == RailMode::EXPLORER {
+            self.ask_sections_on_arrival(cx);
+        }
+        self.remember(id, cx);
+        cx.notify();
+    }
+
+    /// Ask for what the sections of the Explorer lens list, as their own lenses do on arrival. A
+    /// section can show while its mode is off, so the section decides and not the mode.
+    pub(crate) fn ask_sections_on_arrival(&mut self, cx: &mut Context<Self>) {
+        // The documents and the databases are also behind tabs that this lens admits.
+        self.ask_kb_sources_on_arrival(cx);
+        if self.mode_enabled(RailMode::DB, cx)
+            || self.section_on(RootKind::Data, cx)
+            || self.section_on(RootKind::Queries, cx)
+        {
+            self.ask_db_connections_on_arrival(cx);
+        }
+        if self.section_on(RootKind::Storage, cx) {
+            self.ask_store_on_arrival(cx);
+        }
+        if self.section_on(RootKind::Apis, cx) {
+            self.ask_api_on_arrival(cx);
+        }
     }
 
     pub fn toggle_folder(&mut self, path: String, cx: &mut Context<Self>) {

@@ -26,7 +26,7 @@ pub mod sql;
 pub mod value;
 
 pub use model::{
-    ColumnMeta, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind, Result, ResultSet,
-    TableRef,
+    ColumnMeta, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind, PartKind, Result,
+    ResultSet, TablePart, TableRef,
 };
 pub use plan::{ExplainOptions, Plan, PlanFormat, PlanNode};

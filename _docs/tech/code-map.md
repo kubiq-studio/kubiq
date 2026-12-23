@@ -318,7 +318,8 @@ crates/kubiq-host/src/
 │   ├── reach.rs
 │   ├── utility.rs
 │   ├── queries.rs
-│   └── docs.rs
+│   ├── docs.rs
+│   └── kept.rs
 ├── archify.rs
 ├── updates/
 │   ├── apply.rs
@@ -2002,6 +2003,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/data/session.rs` |
 | `crates/kubiq-host/src/data/store.rs` |
 | `crates/kubiq-host/src/data/tests.rs` |
+| `crates/kubiq-host/src/db/kept.rs` |
 | `crates/kubiq-host/src/db/tests.rs` |
 | `crates/kubiq-host/src/discovery/draft.rs` |
 | `crates/kubiq-host/src/discovery/mod.rs` |

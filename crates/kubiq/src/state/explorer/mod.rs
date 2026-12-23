@@ -644,8 +644,8 @@ pub struct Row {
     /// Set when the row is the topmost folder the host's watch does not keep fresh.
     pub unwatched: Option<Unwatched>,
     pub git: Option<GitStatus>,
-    /// Set when the row is a folder that is a repository of its own: the branch icon and the head
-    /// label drawn after the name. Not `trailing`, which is the list's parent-path suffix.
+    /// Set when the row is a folder that is a repository of its own: the branch icon, with the head
+    /// label in its tooltip. Not `trailing`, which is the list's parent-path suffix.
     pub repo: Option<NestedRepo>,
     pub readable: bool,
     /// Whether the keyboard is on this row. Selection is the open file; the cursor is only where

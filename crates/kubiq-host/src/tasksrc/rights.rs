@@ -77,8 +77,20 @@ pub fn others(item: &RemoteItem) -> Option<String> {
     Some(format!("{name}'s item"))
 }
 
+/// Why nothing is written to the items of a provider that is only looked at.
+const VIEW_ONLY: &str = "The settings of this project provider only let you view its items.";
+
+/// The answer for every write to an item, when the settings allow none.
+pub fn view_only(binding: &Binding) -> Option<Right> {
+    let on = binding.setup.view_only;
+    on.then(|| Right::Denied(VIEW_ONLY.into()))
+}
+
 /// What the owner of an item leaves to the user, by the settings of the provider.
 pub fn of_owner(binding: &Binding, item: &RemoteItem) -> Right {
+    if let Some(right) = view_only(binding) {
+        return right;
+    }
     match (others(item), binding.setup.others) {
         (None, _) => Right::Allowed,
         (Some(whose), Others::Ask) => Right::Ask(whose),
@@ -104,7 +116,9 @@ pub fn of_item(
         if !traits.actions.contains(&action) {
             continue;
         }
-        let right = if let Some(why) = denied.get(&action) {
+        let right = if let Some(right) = view_only(binding) {
+            right
+        } else if let Some(why) = denied.get(&action) {
             Right::Denied(why.clone())
         } else if action == Action::Comment && item.facts.locked {
             Right::Denied("The conversation is locked.".into())

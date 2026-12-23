@@ -240,12 +240,14 @@ impl AppState {
         cx.notify();
     }
 
-    /// The children of one node of a connection's tree. Answered with `DbTreeListing`.
-    pub fn ask_db_tree(&mut self, project: ProjectId, conn: DbConnId, node: DbNode) {
+    /// The children of one node of a connection's tree. Answered with `DbTreeListing`. With
+    /// `kept`, the structure the host keeps will do, and it dials only for what it does not hold.
+    pub fn ask_db_tree(&mut self, project: ProjectId, conn: DbConnId, node: DbNode, kept: bool) {
         self.bus.send(Message::DbTree {
             project_id: project,
             conn,
             node,
+            kept,
         });
     }
 
@@ -770,7 +772,8 @@ impl AppState {
                 conn,
                 node,
                 result,
-            } => self.on_db_tree_listing(project_id, conn, node, result, cx),
+                kept,
+            } => self.on_db_tree_listing(project_id, conn, node, result, kept, cx),
 
             Message::DbTablePageResult {
                 project_id,

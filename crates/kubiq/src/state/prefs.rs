@@ -265,6 +265,9 @@ pub struct InterfacePrefs {
     /// schema bump.
     #[serde(default)]
     pub explorer_sections: crate::state::explorer::sections::ExplorerSections,
+    /// The column widths of the Git history, for every project.
+    #[serde(default)]
+    pub git_columns: crate::state::git::GitColumns,
     /// Every key in the blob this build does not know, kept as it was found and written back out.
     ///
     /// Serde drops what a struct does not name, so without this a blob carrying more than this
@@ -294,6 +297,7 @@ impl Default for InterfacePrefs {
             last_start_by_project: Default::default(),
             onboarding_done: Default::default(),
             explorer_sections: Default::default(),
+            git_columns: Default::default(),
             rest: Default::default(),
         }
     }
@@ -437,6 +441,10 @@ pub struct ViewPrefs {
     /// `OptIn`. `#[serde(default)]` like every field added after the first release.
     #[serde(default)]
     pub opted_in_modes: Vec<RailMode>,
+    /// The sections this project shows or hides in the Explorer lens, whatever its modes are. A
+    /// section with no entry follows the app-wide setting (`UiSettings::explorer_sections`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub explorer_sections: std::collections::BTreeMap<crate::state::node::RootKind, bool>,
     /// Whether this project's internal-browser tabs keep their own cookies and storage rather than
     /// the Kubiq-wide profile's. `default` (off) like every field added after the first release.
     #[serde(default)]
@@ -555,6 +563,7 @@ impl Default for ViewPrefs {
             editor_wrap: None,
             hidden_modes: Vec::new(),
             opted_in_modes: Vec::new(),
+            explorer_sections: std::collections::BTreeMap::new(),
             browser_private: false,
             browser_persist: true,
             bookmarks: Vec::new(),

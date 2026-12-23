@@ -2,7 +2,8 @@
 //! the right-click menu's pure half.
 //!
 //! Levels follow the driver contract: connection → database → [schema] → object group → object →
-//! column. A document connection (MongoDB, Cosmos DB) has connection → database → collection →
+//! folder (Columns, Constraints, Indexes, Triggers) → column or part. One `Table` listing answers
+//! all the folders of a table. A document connection (MongoDB, Cosmos DB) has connection → database → collection →
 //! the Indexes folder → index, with no schema level. A node's children are fetched the first time it is expanded, by one `DbTree` request
 //! whose `DbNode` is derived from the node alone ([`Node::request`]); the groups under a schema (or
 //! a database without schemas) arrive together with their objects, because one `Objects` listing
@@ -11,9 +12,11 @@
 
 use std::collections::{HashMap, HashSet};
 
+use chrono::{DateTime, Utc};
 use kubiq_proto::db::{
-    AdminFeature, CollKind, CollRef, CollectionInfo, DbConnState, DbConnection, DbKind, DbListing,
-    DbNode, DbObject, ObjectKind, StructureScope, TableRef, engine_has_advanced,
+    AdminFeature, CollKind, CollRef, CollectionInfo, ColumnMeta, DbConnState, DbConnection, DbKind,
+    DbListing, DbNode, DbObject, ObjectKind, PartKind, StructureScope, TablePart, TableRef,
+    engine_has_advanced,
 };
 use kubiq_proto::ids::{DbConnId, DbProbeId, ProjectId};
 
@@ -32,9 +35,13 @@ pub enum NodeKind {
     },
     Group(ObjectKind),
     Object(DbObject),
+    /// A folder under a table, a view or a synonym.
+    Folder(TableFolder),
     Column {
         pk: bool,
     },
+    /// A constraint, an index or a trigger of a table: what it covers is the row's detail.
+    Part(PartKind),
     /// A line of text under a node: "(no objects)".
     Note,
     /// The Admin group under an advanced connection, after its databases.
@@ -52,6 +59,37 @@ pub enum NodeKind {
     Index {
         unique: bool,
     },
+}
+
+/// The folders under a table, in display order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TableFolder {
+    Columns,
+    /// The primary key, and the unique, foreign key and check constraints.
+    Constraints,
+    Indexes,
+    Triggers,
+}
+
+impl TableFolder {
+    pub fn label(self) -> &'static str {
+        match self {
+            TableFolder::Columns => "Columns",
+            TableFolder::Constraints => "Constraints",
+            TableFolder::Indexes => "Indexes",
+            TableFolder::Triggers => "Triggers",
+        }
+    }
+
+    fn of(part: PartKind) -> TableFolder {
+        match part {
+            PartKind::PrimaryKey | PartKind::Unique | PartKind::ForeignKey | PartKind::Check => {
+                TableFolder::Constraints
+            }
+            PartKind::UniqueIndex | PartKind::Index => TableFolder::Indexes,
+            PartKind::Trigger => TableFolder::Triggers,
+        }
+    }
 }
 
 /// The base's own Admin rows, for the panels that write a count on theirs. Each is a seeded entry
@@ -102,13 +140,19 @@ pub struct Node {
     pub expanded: bool,
     pub load: Load,
     pub children: Vec<Node>,
+    /// When the children were read, for children that may be out of date: they came from the
+    /// structure the host keeps, or the connection went down after they were read. They are read
+    /// again once the connection is up.
+    pub kept: Option<DateTime<Utc>>,
 }
 
 impl Node {
     fn new(parent: &str, tag: &str, conn: DbConnId, kind: NodeKind, label: &str) -> Node {
         let load = match kind {
             NodeKind::Group(_)
+            | NodeKind::Folder(_)
             | NodeKind::Column { .. }
+            | NodeKind::Part(_)
             | NodeKind::Note
             | NodeKind::Admin
             | NodeKind::AdminPanel(_)
@@ -126,6 +170,7 @@ impl Node {
             expanded: false,
             load,
             children: Vec::new(),
+            kept: None,
         }
     }
 
@@ -140,6 +185,7 @@ impl Node {
             expanded: false,
             load: Load::Idle,
             children: Vec::new(),
+            kept: None,
         }
     }
 
@@ -147,10 +193,11 @@ impl Node {
     pub fn expandable(&self) -> bool {
         match &self.kind {
             NodeKind::Column { .. }
+            | NodeKind::Part(_)
             | NodeKind::Note
             | NodeKind::AdminPanel(_)
             | NodeKind::Index { .. } => false,
-            // A sequence or a function has no columns.
+            // A sequence, a function or a type has no columns.
             NodeKind::Object(obj) => obj.kind.is_relation(),
             _ => true,
         }
@@ -231,12 +278,14 @@ impl Node {
                 database: database.clone(),
                 schema: Some(schema.clone()),
             }),
-            NodeKind::Object(obj) if obj.kind.is_relation() => Some(DbNode::Columns {
+            NodeKind::Object(obj) if obj.kind.is_relation() => Some(DbNode::Table {
                 table: obj.table_ref(),
             }),
             NodeKind::Object(_) => None,
             NodeKind::Group(_)
+            | NodeKind::Folder(_)
             | NodeKind::Column { .. }
+            | NodeKind::Part(_)
             | NodeKind::Note
             | NodeKind::Admin
             | NodeKind::AdminPanel(_)
@@ -276,6 +325,51 @@ impl Node {
         self.expanded = false;
         self.load = Load::Idle;
         self.children.clear();
+        self.kept = None;
+    }
+
+    /// The connection went down, or the node is being read again: what is loaded below stays on
+    /// screen, as of `at`. A node that was loading or failed with nothing to show is closed.
+    fn set_kept(&mut self, at: DateTime<Utc>) {
+        if !matches!(self.load, Load::Idle | Load::Done) {
+            if self.children.is_empty() {
+                self.reset();
+                return;
+            }
+            self.load = Load::Done;
+        }
+        if self.load == Load::Done && self.kept.is_none() {
+            self.kept = Some(at);
+        }
+        for child in &mut self.children {
+            child.set_kept(at);
+        }
+    }
+
+    /// Carry over what `old`, the same row before a new listing, had open and loaded.
+    fn graft(&mut self, old: Node) {
+        self.expanded = old.expanded;
+        if self.load == Load::Idle {
+            self.load = old.load;
+            self.children = old.children;
+            self.kept = old.kept;
+        } else {
+            graft(&mut self.children, old.children);
+        }
+    }
+
+    /// The open nodes under this one whose children may be out of date, marked loading. Only the
+    /// nearest: the ones below ask in their turn, when these have answered.
+    fn reload_open(&mut self, kind: DbKind, out: &mut Vec<DbNode>) {
+        for child in self.children.iter_mut().filter(|child| child.expanded) {
+            match child.request(kind) {
+                Some(request) if child.kept.is_some() => {
+                    child.load = Load::Loading;
+                    out.push(request);
+                }
+                _ => child.reload_open(kind, out),
+            }
+        }
     }
 
     /// The node's address (`state::node`): `data/<conn>/<database>/<schema>/<object>/<column>`.
@@ -295,6 +389,8 @@ impl Node {
             NodeKind::Collection { database, info } => vec![database.clone(), info.name.clone()],
             NodeKind::Indexes(_) | NodeKind::Index { .. } => return None,
             NodeKind::Column { .. }
+            | NodeKind::Part(_)
+            | NodeKind::Folder(_)
             | NodeKind::Group(_)
             | NodeKind::Note
             | NodeKind::Admin
@@ -309,10 +405,10 @@ impl Node {
             NodeKind::Connection => node::NodeKind::Connection,
             NodeKind::Database(_) => node::NodeKind::Database,
             NodeKind::Schema { .. } => node::NodeKind::Schema,
-            NodeKind::Group(_) | NodeKind::Admin => node::NodeKind::Group,
+            NodeKind::Group(_) | NodeKind::Folder(_) | NodeKind::Admin => node::NodeKind::Group,
             NodeKind::Object(obj) => match obj.kind {
                 ObjectKind::Table => node::NodeKind::Table,
-                ObjectKind::Function => node::NodeKind::Function,
+                ObjectKind::Function | ObjectKind::Procedure => node::NodeKind::Function,
                 kind if kind.is_relation() => node::NodeKind::View,
                 ObjectKind::Database => node::NodeKind::Database,
                 ObjectKind::Schema => node::NodeKind::Schema,
@@ -323,7 +419,7 @@ impl Node {
             NodeKind::AdminPanel(slot) => node::NodeKind::Contributed(*slot),
             NodeKind::Collection { .. } => node::NodeKind::Collection,
             NodeKind::Indexes(_) => node::NodeKind::Group,
-            NodeKind::Index { .. } => node::NodeKind::Object,
+            NodeKind::Index { .. } | NodeKind::Part(_) => node::NodeKind::Object,
         };
         let mut badges = Vec::new();
         if !self.detail.is_empty() {
@@ -362,7 +458,8 @@ impl TreeNode for Node {
     }
 
     fn matches(&self, needle: &str) -> bool {
-        !matches!(self.kind, NodeKind::Note) && self.label.to_lowercase().contains(needle)
+        !matches!(self.kind, NodeKind::Note | NodeKind::Folder(_))
+            && self.label.to_lowercase().contains(needle)
     }
 }
 
@@ -382,6 +479,16 @@ fn admin_group(pid: &str, conn: DbConnId, kind: DbKind) -> Node {
         })
         .collect();
     group
+}
+
+/// [`Node::graft`] over two lists of children, matched by id. A row that is gone stays gone.
+fn graft(new: &mut [Node], old: Vec<Node>) {
+    let mut old: HashMap<String, Node> = old.into_iter().map(|n| (n.id.clone(), n)).collect();
+    for node in new {
+        if let Some(before) = old.remove(&node.id) {
+            node.graft(before);
+        }
+    }
 }
 
 /// Shape a listing as the children of `parent`. An `advanced` connection's databases are followed
@@ -465,23 +572,67 @@ fn fill(parent: &Node, kind: DbKind, listing: DbListing, advanced: bool) -> Vec<
             nodes
         }
         (_, DbListing::Objects(objects)) => groups(pid, conn, kind, objects),
-        (_, DbListing::Columns(columns)) => columns
-            .iter()
-            .map(|col| {
-                let mut node = Node::new(
-                    pid,
-                    "c",
-                    conn,
-                    NodeKind::Column { pk: col.is_pk },
-                    &col.name,
-                );
-                node.detail = col.native_type.clone();
-                node
-            })
-            .collect(),
+        (_, DbListing::Table { columns, parts }) => folders(pid, conn, &columns, &parts),
         // A listing that does not fit its node: nothing to show rather than a wrong tree.
         _ => Vec::new(),
     }
+}
+
+/// The folders of a table, empty ones left out. The columns are what a table is opened for, so
+/// their folder starts open.
+fn folders(pid: &str, conn: DbConnId, columns: &[ColumnMeta], parts: &[TablePart]) -> Vec<Node> {
+    let folder = |which: TableFolder| {
+        let mut node = Node::new(pid, "f", conn, NodeKind::Folder(which), which.label());
+        node.expanded = which == TableFolder::Columns;
+        node
+    };
+    let mut out = vec![folder(TableFolder::Columns)];
+    for col in columns {
+        let kind = NodeKind::Column { pk: col.is_pk };
+        let mut node = Node::new(&out[0].id, "c", conn, kind, &col.name);
+        node.detail = col.native_type.clone();
+        out[0].children.push(node);
+    }
+    for which in [
+        TableFolder::Constraints,
+        TableFolder::Indexes,
+        TableFolder::Triggers,
+    ] {
+        let mut under = folder(which);
+        for part in parts.iter().filter(|p| TableFolder::of(p.kind) == which) {
+            let mut node = Node::new(&under.id, "p", conn, NodeKind::Part(part.kind), &part.name);
+            // Names repeat: SQLite's constraints have none, and a foreign key takes its target's.
+            node.id = format!("{}:{}:{}", node.id, part.kind.label(), part.detail);
+            node.detail = part.detail.clone();
+            under.children.push(node);
+        }
+        if !under.children.is_empty() {
+            out.push(under);
+        }
+    }
+    for node in &mut out {
+        node.detail = node.children.len().to_string();
+    }
+    out
+}
+
+/// A synonym's target as its row shows it: without the database and the schema it shares with the
+/// synonym. A target in another database keeps its schema.
+fn short_target(obj: &DbObject, target: &TableRef) -> String {
+    // SQL Server compares names by the collation, and in most of them case does not count.
+    let same = |a: &Option<String>, b: &Option<String>| match (a, b) {
+        (Some(a), Some(b)) => a.to_lowercase() == b.to_lowercase(),
+        (None, _) => true,
+        (Some(_), None) => false,
+    };
+    let mut short = target.clone();
+    if same(&target.database, &obj.database) {
+        short.database = None;
+        if same(&target.schema, &obj.schema) {
+            short.schema = None;
+        }
+    }
+    short.to_string()
 }
 
 /// One group node per object kind the engine has, empty ones left out.
@@ -511,7 +662,7 @@ fn groups(pid: &str, conn: DbConnId, kind: DbKind, objects: Vec<DbObject>) -> Ve
                 let mut node =
                     Node::new(&group.id, "o", conn, NodeKind::Object(obj.clone()), &label);
                 if let Some(target) = &obj.target {
-                    node.detail = format!("-> {target}");
+                    node.detail = format!("-> {}", short_target(obj, target));
                 }
                 node
             })
@@ -649,6 +800,8 @@ pub enum DbMenuRow {
     /// A table of an advanced connection whose engine serves table properties and none of the
     /// PostgreSQL rows' other features (SQL Server): [`Self::Relation`]'s entries plus Properties.
     PropsTable,
+    /// A row that only has a name to copy: a column, a constraint, an index, a trigger, a type,
+    /// and a function or a sequence without an object panel.
     Column,
 }
 
@@ -955,8 +1108,11 @@ impl DbMenu {
 pub enum Toggled {
     /// Nothing to ask: collapsed, already loaded, or not expandable.
     Done,
-    /// Send this `DbTree` for the node.
+    /// Send this `DbTree` for the node. While the connection is down, the structure the host
+    /// keeps will do.
     Ask(DbNode),
+    /// Send this `DbTree`, and have the server answer it: this is what dials.
+    Fetch(DbNode),
 }
 
 /// The tree's state, and the small amount of the explorer's and the settings list's UI that has no
@@ -973,6 +1129,8 @@ pub struct DbTreeState {
     pub advanced: HashMap<DbConnId, DbKind>,
     /// The document connections (MongoDB, Cosmos DB): their rows offer the document menus.
     pub documents: HashSet<DbConnId>,
+    /// The connections that are up ([`Self::set_up`]).
+    up: HashSet<DbConnId>,
     /// The Test each settings row last sent, looked up in `DbState::probes`.
     pub tests: HashMap<DbConnId, DbProbeId>,
     /// The password prompt's field, made when the prompt first needs one.
@@ -1052,6 +1210,7 @@ impl DbTreeState {
     /// Open a node, or close it. Opening one that has not been fetched (or failed last time)
     /// marks it loading and answers with the request to send.
     pub fn toggle(&mut self, conn: DbConnId, id: &str, kind: DbKind) -> Toggled {
+        let up = self.up.contains(&conn);
         let Some(node) = self.node_mut(conn, id) else {
             return Toggled::Done;
         };
@@ -1063,11 +1222,17 @@ impl DbTreeState {
             return Toggled::Done;
         }
         node.expanded = true;
-        Self::load_if_needed(node, kind)
+        Self::load_if_needed(node, kind, up)
     }
 
-    fn load_if_needed(node: &mut Node, kind: DbKind) -> Toggled {
-        if !matches!(node.load, Load::Idle | Load::Failed(_)) {
+    /// `up`: the server can answer, so children that may be out of date are read again.
+    fn load_if_needed(node: &mut Node, kind: DbKind, up: bool) -> Toggled {
+        let wanted = match node.load {
+            Load::Idle | Load::Failed(_) => true,
+            Load::Loading => false,
+            Load::Done => up && node.kept.is_some(),
+        };
+        if !wanted {
             return Toggled::Done;
         }
         match node.request(kind) {
@@ -1079,16 +1244,43 @@ impl DbTreeState {
         }
     }
 
-    /// Open a connection's root and fetch its databases, unless that is already done or under way.
-    pub fn connect(&mut self, conn: DbConnId, kind: DbKind) -> Toggled {
+    /// Open a connection's root and have the server list its databases, unless the connection is
+    /// up and has listed them.
+    pub fn connect(&mut self, conn: DbConnId, _kind: DbKind) -> Toggled {
+        let up = self.up.contains(&conn);
         let Some(root) = self.root_mut(conn) else {
             return Toggled::Done;
         };
         root.expanded = true;
-        Self::load_if_needed(root, kind)
+        if up && root.load == Load::Done && root.kept.is_none() {
+            return Toggled::Done;
+        }
+        root.load = Load::Loading;
+        Toggled::Fetch(DbNode::Databases)
     }
 
-    /// Forget what a node has loaded and fetch it again, keeping it open.
+    /// The connection came up, or went down. A tree whose connection went down stays: it is the
+    /// structure as last read.
+    pub fn set_up(&mut self, conn: DbConnId, up: bool) {
+        if up {
+            self.up.insert(conn);
+        } else if self.up.remove(&conn)
+            && let Some(root) = self.root_mut(conn)
+        {
+            root.set_kept(Utc::now());
+        }
+    }
+
+    /// When the tree of a connection was read, while it is the kept one and not the server's.
+    pub fn kept_at(&self, conn: DbConnId) -> Option<DateTime<Utc>> {
+        if self.up.contains(&conn) {
+            return None;
+        }
+        self.root(conn)?.kept
+    }
+
+    /// Fetch a node's children again, and then those of the open nodes under it. What is loaded
+    /// stays on screen until the answer replaces it.
     pub fn refresh(&mut self, conn: DbConnId, id: &str, kind: DbKind) -> Toggled {
         let Some(node) = self.node_mut(conn, id) else {
             return Toggled::Done;
@@ -1096,10 +1288,10 @@ impl DbTreeState {
         let Some(request) = node.request(kind) else {
             return Toggled::Done;
         };
-        node.children.clear();
+        node.set_kept(Utc::now());
         node.expanded = true;
         node.load = Load::Loading;
-        Toggled::Ask(request)
+        Toggled::Fetch(request)
     }
 
     /// [`Self::refresh`] the nearest node above the first node `hit` accepts that fetches its
@@ -1171,43 +1363,58 @@ impl DbTreeState {
         }
     }
 
-    /// The connection came up: a root that was open and had failed (a password had to be typed)
-    /// asks again. Answers the request to send.
-    pub fn retry_failed(&mut self, conn: DbConnId, kind: DbKind) -> Option<DbNode> {
+    /// The connection came up: a root that is open and had failed (a password had to be typed),
+    /// or shows the kept structure, asks again. Answers the request to send.
+    pub fn on_up(&mut self, conn: DbConnId, kind: DbKind) -> Option<DbNode> {
         let root = self.root_mut(conn)?;
-        if !root.expanded || !matches!(root.load, Load::Failed(_)) {
+        if !root.expanded {
             return None;
         }
-        match Self::load_if_needed(root, kind) {
-            Toggled::Ask(request) => Some(request),
+        match Self::load_if_needed(root, kind, true) {
+            Toggled::Ask(request) | Toggled::Fetch(request) => Some(request),
             Toggled::Done => None,
         }
     }
 
-    /// File a listing under the node that asked for it. A listing for a node the tree no longer
-    /// holds (refreshed or collapsed since) is dropped.
+    /// File a listing under the node that asked for it. What was open under it stays open, and
+    /// the answer is what to ask next: the open nodes whose children may be out of date. A listing
+    /// for a node the tree no longer holds is dropped, and so is a failure nobody waits for.
+    ///
+    /// `kept` is when the listing was read, for one from the structure the host keeps. Such a
+    /// listing never replaces one from the server.
     pub fn apply(
         &mut self,
         conn: DbConnId,
         kind: DbKind,
         asked: &DbNode,
         result: Result<DbListing, kubiq_proto::db::DbFailure>,
-    ) {
+        kept: Option<DateTime<Utc>>,
+    ) -> Vec<DbNode> {
+        let mut next = Vec::new();
         let advanced = self.advanced.contains_key(&conn);
-        let Some(root) = self.root_mut(conn) else {
-            return;
+        let Some(node) = self
+            .root_mut(conn)
+            .and_then(|root| root.answering(kind, asked))
+        else {
+            return next;
         };
-        let Some(node) = root.answering(kind, asked) else {
-            return;
-        };
+        let waiting = node.load == Load::Loading;
         match result {
+            Ok(_) if kept.is_some() && !waiting => {}
             Ok(listing) => {
-                let children = fill(node, kind, listing, advanced);
+                let mut children = fill(node, kind, listing, advanced);
+                graft(&mut children, std::mem::take(&mut node.children));
                 node.children = children;
                 node.load = Load::Done;
+                node.kept = kept;
+                if kept.is_none() {
+                    node.reload_open(kind, &mut next);
+                }
             }
-            Err(failure) => node.load = Load::Failed(failure.message),
+            Err(failure) if waiting => node.load = Load::Failed(failure.message),
+            Err(_) => {}
         }
+        next
     }
 
     // ── The keyboard ────────────────────────────────────────────────────
@@ -1294,12 +1501,17 @@ impl DbTreeState {
             NodeKind::Object(obj) if obj.kind.is_relation() => {
                 self.first_served(conn, &[DbMenuRow::AdvancedRelation, DbMenuRow::Relation])
             }
-            NodeKind::Object(_) if self.serves(conn, AdminFeature::ObjectProps) => {
+            NodeKind::Object(obj)
+                if matches!(
+                    obj.kind,
+                    ObjectKind::Sequence | ObjectKind::Function | ObjectKind::Procedure
+                ) && self.serves(conn, AdminFeature::ObjectProps) =>
+            {
                 DbMenuRow::AdvancedObject
             }
-            NodeKind::Column { .. } => DbMenuRow::Column,
-            NodeKind::Object(_)
-            | NodeKind::Group(_)
+            NodeKind::Object(_) | NodeKind::Column { .. } | NodeKind::Part(_) => DbMenuRow::Column,
+            NodeKind::Group(_)
+            | NodeKind::Folder(_)
             | NodeKind::Note
             | NodeKind::Admin
             | NodeKind::AdminPanel(_)
@@ -1313,7 +1525,7 @@ impl DbTreeState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kubiq_proto::db::{ColumnMeta, ConnectionConfig, DbFailure, DbFailureKind};
+    use kubiq_proto::db::{ConnectionConfig, DbFailure, DbFailureKind};
 
     fn object(kind: ObjectKind, name: &str, rows: Option<u64>) -> DbObject {
         DbObject {
@@ -1350,7 +1562,7 @@ mod tests {
         let kind = DbKind::Postgres;
         assert_eq!(
             tree.connect(id, kind),
-            Toggled::Ask(DbNode::Databases),
+            Toggled::Fetch(DbNode::Databases),
             "a first connect asks for the databases"
         );
         tree.apply(
@@ -1358,6 +1570,7 @@ mod tests {
             kind,
             &DbNode::Databases,
             Ok(DbListing::Names(vec!["shop".into()])),
+            None,
         );
         let db = tree.root(id).unwrap().children[0].id.clone();
         assert_eq!(
@@ -1373,6 +1586,7 @@ mod tests {
                 database: "shop".into(),
             },
             Ok(DbListing::Names(vec!["public".into()])),
+            None,
         );
         let schema = tree.node(id, &db).unwrap().children[0].id.clone();
         let want = DbNode::Objects {
@@ -1389,6 +1603,7 @@ mod tests {
                 object(ObjectKind::Table, "customers", None),
                 object(ObjectKind::View, "order_totals", None),
             ])),
+            None,
         );
         (tree, id)
     }
@@ -1414,6 +1629,7 @@ mod tests {
             kind,
             &DbNode::Databases,
             Ok(DbListing::Names(vec!["shop".into()])),
+            None,
         );
         let root = tree.root(id).unwrap();
         assert_eq!(root.children.len(), 2);
@@ -1494,14 +1710,118 @@ mod tests {
             .id
             .clone();
         let kind = DbKind::Postgres;
-        let want = DbNode::Columns {
+        let want = DbNode::Table {
             table: TableRef::new(Some("shop"), Some("public"), "orders"),
         };
         assert_eq!(tree.toggle(id, &orders, kind), Toggled::Ask(want.clone()));
         let mut col = ColumnMeta::new(kind, "total", "numeric");
         col.is_pk = false;
-        tree.apply(id, kind, &want, Ok(DbListing::Columns(vec![col])));
+        tree.apply(
+            id,
+            kind,
+            &want,
+            Ok(DbListing::Table {
+                columns: vec![col],
+                parts: Vec::new(),
+            }),
+            None,
+        );
         assert!(names(&tree).contains(&"total".to_string()));
+    }
+
+    fn part(kind: PartKind, name: &str, detail: &str) -> TablePart {
+        TablePart {
+            kind,
+            name: name.into(),
+            detail: detail.into(),
+        }
+    }
+
+    #[test]
+    fn a_table_sorts_its_parts_into_folders() {
+        let conn = DbConnId::generate();
+        let mut id = ColumnMeta::new(DbKind::Sqlite, "id", "INTEGER");
+        id.is_pk = true;
+        let nodes = folders(
+            "t",
+            conn,
+            &[id],
+            &[
+                part(PartKind::PrimaryKey, "primary key", "(id)"),
+                part(PartKind::ForeignKey, "author", "(a) REFERENCES author(id)"),
+                part(PartKind::ForeignKey, "author", "(b) REFERENCES author(id)"),
+                part(PartKind::Index, "by_a", "(a)"),
+            ],
+        );
+        let shown: Vec<(&str, &str, bool)> = nodes
+            .iter()
+            .map(|n| (n.label.as_str(), n.detail.as_str(), n.expanded))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Columns", "1", true),
+                ("Constraints", "3", false),
+                ("Indexes", "1", false)
+            ],
+            "a folder with nothing in it is left out"
+        );
+        let keys = &nodes[1].children;
+        assert_ne!(keys[1].id, keys[2].id, "two keys to one table are two rows");
+        assert!(!keys[0].expandable());
+        assert_eq!(nodes[0].children[0].detail, "INTEGER");
+    }
+
+    #[test]
+    fn a_synonym_shows_only_the_part_of_its_target_that_differs() {
+        let mut obj = object(ObjectKind::Synonym, "s", None);
+        for (database, schema, want) in [
+            ("shop", "public", "-> orders"),
+            ("SHOP", "Public", "-> orders"),
+            ("shop", "dbo", "-> dbo.orders"),
+            ("other", "public", "-> other.public.orders"),
+        ] {
+            obj.target = Some(TableRef::new(Some(database), Some(schema), "orders"));
+            let nodes = groups("p", DbConnId::generate(), DbKind::MsSql, vec![obj.clone()]);
+            assert_eq!(nodes[0].children[0].detail, want);
+        }
+    }
+
+    #[test]
+    fn a_tree_whose_connection_goes_down_stays_and_is_read_again_in_place() {
+        let (mut tree, id) = loaded();
+        let kind = DbKind::Postgres;
+        let before = names(&tree);
+        tree.set_up(id, true);
+        assert_eq!(tree.kept_at(id), None);
+        tree.set_up(id, false);
+        assert_eq!(names(&tree), before);
+        assert!(tree.kept_at(id).is_some());
+        // Down, a closed and opened row asks nothing: what is there will do.
+        let shop = tree.root(id).unwrap().children[0].id.clone();
+        tree.toggle(id, &shop, kind);
+        assert_eq!(tree.toggle(id, &shop, kind), Toggled::Done);
+
+        // Up again: the root asks, and each answer asks for the open rows under it.
+        tree.set_up(id, true);
+        assert_eq!(tree.on_up(id, kind), Some(DbNode::Databases));
+        let schemas = DbNode::Schemas {
+            database: "shop".into(),
+        };
+        let answer = Ok(DbListing::Names(vec!["shop".into()]));
+        assert_eq!(
+            tree.apply(id, kind, &DbNode::Databases, answer, None),
+            std::slice::from_ref(&schemas)
+        );
+        assert_eq!(names(&tree), before, "nothing closes while it is read");
+        let answer = Ok(DbListing::Names(vec!["private".into()]));
+        assert!(tree.apply(id, kind, &schemas, answer, None).is_empty());
+        assert_eq!(names(&tree), ["staging", "shop", "private"]);
+
+        // A kept listing that comes late replaces nothing.
+        let late = Ok(DbListing::Names(vec!["old".into()]));
+        tree.apply(id, kind, &schemas, late, Some(Utc::now()));
+        assert_eq!(names(&tree), ["staging", "shop", "private"]);
     }
 
     #[test]
@@ -1513,15 +1833,15 @@ mod tests {
         let kind = DbKind::Postgres;
         tree.connect(id, kind);
         let failure = DbFailure::new(DbFailureKind::NeedsPassword, "password needed");
-        tree.apply(id, kind, &DbNode::Databases, Err(failure));
+        tree.apply(id, kind, &DbNode::Databases, Err(failure), None);
         assert_eq!(
             tree.root(id).unwrap().load,
             Load::Failed("password needed".into())
         );
         // The password was typed and the host connected: the open root asks again by itself.
-        assert_eq!(tree.retry_failed(id, kind), Some(DbNode::Databases));
+        assert_eq!(tree.on_up(id, kind), Some(DbNode::Databases));
         assert_eq!(tree.root(id).unwrap().load, Load::Loading);
-        assert_eq!(tree.retry_failed(id, kind), None);
+        assert_eq!(tree.on_up(id, kind), None);
     }
 
     #[test]
@@ -1769,6 +2089,20 @@ mod tests {
                 OpenDbml
             ]
         );
+        // A type has no object panel: its name is all there is to copy.
+        let ty = Node::new(
+            &id.to_string(),
+            "o",
+            id,
+            NodeKind::Object(object(ObjectKind::Type, "mood", None)),
+            "mood",
+        );
+        let ty_id = ty.id.clone();
+        tree.root_mut(id).unwrap().children.push(ty);
+        assert_eq!(
+            tree.menu_row(id, &ty_id, &up, None),
+            Some(DbMenuRow::Column)
+        );
         assert_eq!(tree.databases(id), vec!["shop".to_string()]);
 
         // An advanced SQL Server connection: a table offers Properties only, and no PostgreSQL
@@ -1825,12 +2159,13 @@ mod tests {
         let mut tree = DbTreeState::default();
         tree.sync(&[saved]);
         assert!(tree.documents.contains(&id));
-        assert_eq!(tree.connect(id, kind), Toggled::Ask(DbNode::Databases));
+        assert_eq!(tree.connect(id, kind), Toggled::Fetch(DbNode::Databases));
         tree.apply(
             id,
             kind,
             &DbNode::Databases,
             Ok(DbListing::Names(vec!["shop".into()])),
+            None,
         );
         let db = tree.root(id).unwrap().children[0].id.clone();
         assert_eq!(
@@ -1852,6 +2187,7 @@ mod tests {
                 database: "shop".into(),
             },
             Ok(DbListing::Collections(vec![info.clone()])),
+            None,
         );
         let coll = tree.node(id, &db).unwrap().children[0].clone();
         let (coll_ref, held) = coll.collection().unwrap();
@@ -1878,6 +2214,7 @@ mod tests {
                 keys: serde_json::json!({"status": 1}),
                 unique: true,
             }])),
+            None,
         );
         let index = &tree.node(id, &folder).unwrap().children[0];
         assert_eq!(index.label, "status_1");

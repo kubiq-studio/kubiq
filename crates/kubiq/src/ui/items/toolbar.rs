@@ -55,12 +55,15 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 this.browse_items(BrowseFor::Open, window, cx)
             }),
         ))
-        .child(ghost_button(
-            "items-new",
-            Some(IconName::Plus),
-            "New item",
-            click(&view, |this, window, cx| this.open_new_item(window, cx)),
-        ))
+        // With every provider view only there is nowhere to make one.
+        .children((!app.makers().is_empty()).then(|| {
+            ghost_button(
+                "items-new",
+                Some(IconName::Plus),
+                "New item",
+                click(&view, |this, window, cx| this.open_new_item(window, cx)),
+            )
+        }))
         .child(icon_button(
             "items-refresh",
             IconName::RefreshCw,

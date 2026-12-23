@@ -1717,6 +1717,7 @@ impl AppState {
                     self.workbench.interface_rest = prefs.rest;
                     self.workbench.onboarding_done = prefs.onboarding_done;
                     self.workbench.explorer_sections = prefs.explorer_sections;
+                    self.workbench.git_columns = prefs.git_columns;
                     self.workbench.last_start = prefs.last_start;
                     self.workbench.last_start_by_project = prefs.last_start_by_project;
                     self.workbench.size_presets = prefs.size_presets;

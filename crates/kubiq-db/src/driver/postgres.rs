@@ -50,8 +50,9 @@ use tokio::runtime::Runtime;
 
 use super::{
     CancelHandle, ColumnMeta, Connection, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind,
-    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableProps, TableRef,
-    canonical, database_or_current, log_statement, loggable, plan, strip_terminator, structure,
+    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TablePart, TableProps,
+    TableRef, canonical, database_or_current, log_statement, loggable, parts, plan,
+    strip_terminator, structure,
 };
 use crate::conn::{ConnectionConfig, DbKind, SslMode};
 use crate::value::{DataType, Value};
@@ -565,7 +566,9 @@ impl Connection for Postgres {
                                    WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid \
                                      AND d.deptype = 'e') \
                  UNION ALL \
-                 SELECT p.proname::text, 'fn', n.nspname::text, \
+                 SELECT p.proname::text, \
+                        CASE WHEN to_jsonb(p) ->> 'prokind' = 'p' THEN 'pr' ELSE 'fn' END, \
+                        n.nspname::text, \
                         obj_description(p.oid, 'pg_proc'), NULL, \
                         pg_get_function_identity_arguments(p.oid) \
                  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
@@ -573,6 +576,16 @@ impl Connection for Postgres {
                    AND NOT EXISTS (SELECT 1 FROM pg_aggregate a WHERE a.aggfnoid = p.oid) \
                    AND NOT EXISTS (SELECT 1 FROM pg_depend d \
                                    WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid \
+                                     AND d.deptype = 'e') \
+                 UNION ALL \
+                 SELECT t.typname::text, 'ty', n.nspname::text, \
+                        obj_description(t.oid, 'pg_type'), NULL, NULL \
+                 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
+                 LEFT JOIN pg_class tc ON tc.oid = t.typrelid \
+                 WHERE {scope} AND (t.typtype IN ('e', 'd', 'r') \
+                                    OR (t.typtype = 'c' AND tc.relkind = 'c')) \
+                   AND NOT EXISTS (SELECT 1 FROM pg_depend d \
+                                   WHERE d.classid = 'pg_type'::regclass AND d.objid = t.oid \
                                      AND d.deptype = 'e') \
                  ORDER BY 3, 1, 6"
             ),
@@ -584,7 +597,10 @@ impl Connection for Postgres {
                     "v" => ObjectKind::View,
                     "m" => ObjectKind::MaterializedView,
                     "S" => ObjectKind::Sequence,
+                    // `prokind` came with version 11, and with it procedures.
                     "fn" => ObjectKind::Function,
+                    "pr" => ObjectKind::Procedure,
+                    "ty" => ObjectKind::Type,
                     _ => ObjectKind::Table, // tables, partitioned tables, foreign tables
                 };
                 Some(DbObject {
@@ -1001,6 +1017,22 @@ impl Connection for Postgres {
         )
     }
 
+    fn parts(
+        &mut self,
+        database: &str,
+        schema: Option<&str>,
+        table: Option<&str>,
+    ) -> Result<Vec<(String, TablePart)>> {
+        let db = database_or_current(self.current_database(), database)?;
+        parts::read(DbKind::Postgres, &db, schema, table, |sql| {
+            Ok(self
+                .rows(Some(&db), sql)?
+                .iter()
+                .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
+                .collect())
+        })
+    }
+
     fn structure(&mut self, database: &str, scope: &StructureScope) -> Result<Structure> {
         let db = database_or_current(self.current_database(), database)?;
         structure::introspect(DbKind::Postgres, &db, scope, |sql| {
@@ -1366,7 +1398,7 @@ mod tests {
             assert!(dbml.contains(want), "{want} in {dbml}");
         }
 
-        let cols = c.columns(&objs[1].table_ref()).unwrap();
+        let cols = c.columns(&person.table_ref()).unwrap();
         assert!(cols[0].is_pk && cols[0].auto_increment && !cols[0].nullable);
         assert_eq!(cols[1].native_type, "character varying(40)");
         assert_eq!(cols[2].native_type, "numeric(10,2)");
@@ -1549,8 +1581,9 @@ mod tests {
         // approximate counts (`None` before ANALYZE on 14+, `Some(0)` on older servers)
         c.execute("ANALYZE dbx_test.person").unwrap();
         let objs = c.objects(&home, Some("dbx_test")).unwrap();
-        assert_eq!(objs[1].approx_rows, Some(2));
-        assert_eq!(objs[2].approx_rows, None); // the view
+        let rows = |name: &str| objs.iter().find(|o| o.name == name).unwrap().approx_rows;
+        assert_eq!(rows("person"), Some(2));
+        assert_eq!(rows("v"), None);
 
         c.execute("DROP SCHEMA dbx_test CASCADE").unwrap();
     }

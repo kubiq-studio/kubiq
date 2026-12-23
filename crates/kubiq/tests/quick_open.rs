@@ -202,13 +202,13 @@ impl Fixture {
                     names.iter().map(|n| n.to_string()).collect(),
                 ))
             };
-            tree.apply(conn, kind, &DbNode::Databases, names(&["shop"]));
+            tree.apply(conn, kind, &DbNode::Databases, names(&["shop"]), None);
             let db = tree.root(conn).expect("a root").children[0].id.clone();
             tree.toggle(conn, &db, kind);
             let schemas = DbNode::Schemas {
                 database: "shop".into(),
             };
-            tree.apply(conn, kind, &schemas, names(&["public"]));
+            tree.apply(conn, kind, &schemas, names(&["public"]), None);
             let schema = tree.node(conn, &db).expect("the database").children[0]
                 .id
                 .clone();
@@ -227,7 +227,13 @@ impl Fixture {
                 approx_rows: None,
                 args: None,
             };
-            tree.apply(conn, kind, &objects, Ok(DbListing::Objects(vec![orders])));
+            tree.apply(
+                conn,
+                kind,
+                &objects,
+                Ok(DbListing::Objects(vec![orders])),
+                None,
+            );
         });
         conn
     }

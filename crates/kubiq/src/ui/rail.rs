@@ -182,14 +182,8 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             }),
             furniture: Some(|app| app.queue_furniture(PanelKind::Explorer)),
             side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
-            // All draws the knowledge base's and the databases' sections too, so it asks for what
-            // they list the way their own lenses do on arrival.
-            on_enter: Some(|app, cx| {
-                app.ask_kb_sources_on_arrival(cx);
-                if app.mode_enabled(RailMode::DB, cx) {
-                    app.ask_db_connections_on_arrival(cx);
-                }
-            }),
+            // Explorer draws the sections of the other lenses too, so it asks for what they list.
+            on_enter: Some(AppState::ask_sections_on_arrival),
             lens: Some(lens::explorer()),
         },
     );

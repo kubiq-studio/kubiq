@@ -103,6 +103,7 @@ mod doc;
 mod mongo;
 mod mssql;
 mod mysql;
+mod parts;
 mod plan;
 mod postgres;
 mod sqlite;
@@ -121,7 +122,7 @@ use crate::dbml::{Structure, StructureScope};
 // The model types the engines name through `super::`; they live in `crate::model` and `crate::plan`.
 use crate::model::{
     ColumnMeta, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind, Result, ResultSet,
-    TableRef,
+    TablePart, TableRef,
 };
 use crate::pg::{PgRole, TableProps};
 use crate::plan::{Plan, PlanFormat};
@@ -265,6 +266,17 @@ pub trait Connection: Send {
     /// and comments — for [`crate::dbml::to_dbml`]. Catalog queries only, unlogged; what each
     /// engine covers is the `structure` module's table. `database` empty is the current one.
     fn structure(&mut self, database: &str, scope: &StructureScope) -> Result<Structure>;
+
+    /// What the tables of `schema` (`None` where the engine has no schema level), or `table`
+    /// alone, have besides columns: constraints, indexes and triggers, each with its table's name.
+    /// Catalog queries only, unlogged; what each engine lists is the `parts` module's table.
+    /// `database` empty is the current one.
+    fn parts(
+        &mut self,
+        database: &str,
+        schema: Option<&str>,
+        table: Option<&str>,
+    ) -> Result<Vec<(String, TablePart)>>;
 
     /// The advanced-mode property read of one table ([`TableProps`]): general facts, columns,
     /// constraints, indexes, privileges, statistics and the reverse-engineered DDL. Catalog

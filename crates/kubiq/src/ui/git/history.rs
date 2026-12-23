@@ -15,9 +15,10 @@
 //! this module draws.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, Focusable, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, PathBuilder, Pixels, Point, Rgba,
-    StatefulInteractiveElement, Styled, Window, canvas, div, point, px, uniform_list,
+    AnyElement, App, AppContext as _, ClickEvent, Context, DragMoveEvent, Entity, Focusable,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, PathBuilder,
+    Pixels, Point, Render, Rgba, StatefulInteractiveElement, Styled, Window, canvas, div, point,
+    px, uniform_list,
 };
 use gpui_component::input::Input;
 use kubiq_proto::git::{GitDecoration, GitDecorationKind};
@@ -25,15 +26,15 @@ use kubiq_proto::git::{GitDecoration, GitDecorationKind};
 use crate::app::AppState;
 use crate::state::MenuId;
 use crate::state::git::{
-    AUTHOR_COL, COMMIT_ROW, CommitRow, GitMenuKind, GraphCell, LANE_GUTTER, LANE_PITCH, RefSection,
-    SHA_COL, WHEN_COL,
+    COL_END, COL_GAP, COL_MIN, COMMIT_ROW, CommitRow, GitColumn, GitColumns, GitMenuKind,
+    GraphCell, LANE_GUTTER, LANE_PITCH, MESSAGE_MIN, RefSection,
 };
 use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::eid;
 use crate::ui::kit::{
-    ContextItem, Picker, PickerStyle, context_menu, elided, filter_bar, ghost_button, mono, panel,
-    toggle_pill,
+    ContextItem, Picker, PickerStyle, context_menu, elided, elided_with, filter_bar, ghost_button,
+    mono, panel, toggle_pill,
 };
 use crate::ui::{handler, indexed};
 
@@ -54,6 +55,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
     // back out of the view when it builds the handful that are on screen.
     let rows: Vec<usize> = history.iter().map(|(index, _, _)| *index).collect();
     let lanes = git.lanes();
+    let columns = app.workbench.git_columns;
     let view = cx.entity();
 
     let mut list = div()
@@ -61,7 +63,12 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
         .flex_col()
         .flex_1()
         .min_h(px(0.))
-        .children((!git.commits.is_empty()).then(|| header_row(lanes)))
+        .children((!git.commits.is_empty()).then(|| header_row(lanes, columns, cx)))
+        // The pointer can leave the header while an edge is dragged, so the whole list takes the drop.
+        .on_drop(cx.listener(|this, _: &ColumnEdge, _, cx| {
+            this.remember_interface();
+            cx.notify();
+        }))
         .children(uncommitted_row(app, lanes, cx))
         .child(
             uniform_list("git-history", shown, move |range, window, cx| {
@@ -87,6 +94,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                             cell,
                             git.commit_selected(index),
                             lanes,
+                            columns,
                             &view,
                             window,
                         ))
@@ -261,23 +269,21 @@ fn uncommitted_row(app: &AppState, lanes: usize, cx: &mut Context<AppState>) -> 
         return None;
     }
 
+    let columns = app.workbench.git_columns;
     Some(
         row_base("git-commit-uncommitted", selected)
             .child(div().w(px(gutter_width(lanes))).flex_none())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(theme::font(Family::Chrome, Role::Body))
-                    .text_color(theme::text())
-                    .child(format!("Uncommitted changes ({changed})")),
-            )
-            .child(div().w(px(AUTHOR_COL)).flex_none())
-            .child(div().w(px(WHEN_COL)).flex_none().child(
+            .child(message_cell().child(elided(
+                "git-uncommitted-summary",
+                format!("Uncommitted changes ({changed})"),
+                theme::text(),
+                theme::font(Family::Chrome, Role::Body),
+            )))
+            .child(cell(columns.author))
+            .child(cell(columns.when).child(
                 mono("now", theme::text_faint()).text_size(theme::font(Family::Chrome, Role::Meta)),
             ))
-            .child(div().w(px(SHA_COL)).flex_none())
+            .child(cell(columns.sha))
             .on_click(cx.listener(|this, _, _, cx| this.show_git_changes(cx)))
             .into_any_element(),
     )
@@ -287,25 +293,21 @@ fn uncommitted_row(app: &AppState, lanes: usize, cx: &mut Context<AppState>) -> 
 /// abbreviated id. A plain click selects it; cmd/ctrl/shift-click makes it the other end of a two-commit
 /// comparison, drawn under the history once both ends are set. A right-click raises the row's
 /// context menu.
+#[allow(clippy::too_many_arguments)]
 fn commit_row(
     index: usize,
     commit: &CommitRow,
-    cell: &GraphCell,
+    graph: &GraphCell,
     selected: bool,
     lanes: usize,
+    columns: GitColumns,
     view: &Entity<AppState>,
     window: &Window,
 ) -> AnyElement {
     row_base(eid("git-commit", index), selected)
-        .child(graph_gutter(commit, cell, lanes))
+        .child(graph_gutter(commit, graph, lanes))
         .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .flex()
-                .items_center()
-                .gap_1()
-                .overflow_hidden()
+            message_cell()
                 .children(commit.refs.iter().map(decoration_chip))
                 .child(elided(
                     eid("git-commit-summary", index),
@@ -314,25 +316,34 @@ fn commit_row(
                     theme::font(theme::Family::Chrome, theme::Role::Body),
                 )),
         )
+        .child(cell(columns.author).child(elided(
+            eid("git-commit-author", index),
+            commit.author.clone(),
+            theme::text_muted(),
+            theme::font(Family::Chrome, Role::Label),
+        )))
         .child(
-            div()
-                .w(px(AUTHOR_COL))
-                .flex_none()
-                .text_size(theme::font(Family::Chrome, Role::Label))
-                .text_color(theme::text_muted())
-                .truncate()
-                .child(commit.author.clone()),
-        )
-        .child(
-            div().w(px(WHEN_COL)).flex_none().child(
-                mono(commit.when.clone(), theme::text_faint())
-                    .text_size(theme::font(Family::Chrome, Role::Meta)),
+            cell(columns.when).child(
+                elided(
+                    eid("git-commit-when", index),
+                    commit.when.clone(),
+                    theme::text_faint(),
+                    theme::font(Family::Chrome, Role::Meta),
+                )
+                .font_family(theme::MONO_FONT),
             ),
         )
         .child(
-            div().w(px(SHA_COL)).flex_none().child(
-                mono(commit.short_id.clone(), theme::text_muted())
-                    .text_size(theme::font(Family::Chrome, Role::Meta)),
+            // The hover says the whole id, not only its short form.
+            cell(columns.sha).child(
+                elided_with(
+                    eid("git-commit-sha", index),
+                    commit.short_id.clone(),
+                    commit.id.clone(),
+                    theme::text_muted(),
+                    theme::font(Family::Chrome, Role::Meta),
+                )
+                .font_family(theme::MONO_FONT),
             ),
         )
         .on_click(
@@ -396,11 +407,11 @@ fn row_base(id: impl Into<gpui::ElementId>, selected: bool) -> gpui::Stateful<gp
         .id(id)
         .w_full()
         .h(px(COMMIT_ROW))
-        .pr_3()
+        .pr(px(COL_END))
         .flex()
         .flex_none()
         .items_center()
-        .gap_2()
+        .gap(px(COL_GAP))
         .cursor_pointer()
         .border_l_2()
         .border_color(theme::transparent())
@@ -514,36 +525,110 @@ fn graph_gutter(commit: &CommitRow, cell: &GraphCell, lanes: usize) -> AnyElemen
 }
 
 /// The column labels over the history: the same gutter, message, author, when and id columns the
-/// rows draw with, each at its own fixed width, so the aligned table the rows form has a header
-/// that names what a column is. `Message` takes the flexible rule, exactly as a row's summary
-/// does.
-fn header_row(lanes: usize) -> AnyElement {
+/// rows draw with, each at the width of [`GitColumns`], so the aligned table the rows form has a
+/// header that names what a column is. `Message` takes the flexible rule, exactly as a row's
+/// summary does. Each trailing column has an edge at its left that a drag moves.
+fn header_row(lanes: usize, columns: GitColumns, cx: &mut Context<AppState>) -> AnyElement {
+    let gutter = gutter_width(lanes) + COL_GAP;
     div()
         .w_full()
         .h(px(COMMIT_ROW))
-        .pr_3()
+        .pr(px(COL_END))
         .flex()
         .flex_none()
         .items_center()
-        .gap_2()
+        .gap(px(COL_GAP))
         .border_l_2()
         .border_color(theme::transparent())
+        .on_drag_move(
+            cx.listener(move |this, event: &DragMoveEvent<ColumnEdge>, _, cx| {
+                let ColumnEdge(column) = *event.drag(cx);
+                this.workbench.git_columns.drag_edge(
+                    column,
+                    f32::from(event.bounds.right()),
+                    f32::from(event.bounds.size.width) - gutter,
+                    f32::from(event.event.position.x),
+                );
+                cx.notify();
+            }),
+        )
         .child(div().w(px(gutter_width(lanes))).flex_none())
-        .child(div().flex_1().min_w(px(0.)).child(header_label("Message")))
-        .child(
-            div()
-                .w(px(AUTHOR_COL))
-                .flex_none()
-                .child(header_label("Author")),
+        .child(message_cell().child(header_label("Message")))
+        .children(
+            [
+                (GitColumn::Author, columns.author, "Author"),
+                (GitColumn::When, columns.when, "When"),
+                (GitColumn::Sha, columns.sha, "SHA"),
+            ]
+            .map(|(column, width, label)| {
+                cell(width)
+                    .relative()
+                    .child(header_label(label).truncate())
+                    .child(column_edge(column, label))
+            }),
         )
-        .child(
-            div()
-                .w(px(WHEN_COL))
-                .flex_none()
-                .child(header_label("When")),
-        )
-        .child(div().w(px(SHA_COL)).flex_none().child(header_label("SHA")))
         .into_any_element()
+}
+
+/// The message's cell: what the trailing columns leave.
+fn message_cell() -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w(px(MESSAGE_MIN))
+        .flex()
+        .items_center()
+        .gap_1()
+        .overflow_hidden()
+}
+
+/// A trailing cell. In a panel too narrow for the widths the user chose, every row gives up the
+/// same room, so the columns stay in line.
+fn cell(width: f32) -> gpui::Div {
+    let mut cell = div().w(px(width)).min_w(px(COL_MIN)).flex().items_center();
+    cell.style().flex_shrink = Some(1.0);
+    cell
+}
+
+/// The left edge of a column, as a drag payload: its own type, so no other drop target answers it.
+#[derive(Clone, Copy)]
+struct ColumnEdge(GitColumn);
+
+/// What follows the pointer while an edge is dragged: nothing, the edge itself moves.
+struct NoGhost;
+
+impl Render for NoGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// The handle in the gap before a column of the header. A line always shows, and it turns to the
+/// accent under the pointer.
+fn column_edge(column: GitColumn, label: &str) -> impl IntoElement {
+    div()
+        .id(gpui::ElementId::Name(
+            format!("git-column-edge-{label}").into(),
+        ))
+        .group("git-column-edge")
+        .absolute()
+        .top(px(-4.))
+        .bottom(px(-4.))
+        .left(px(-COL_GAP))
+        .w(px(COL_GAP))
+        .flex()
+        .justify_center()
+        .occlude()
+        .cursor(gpui::CursorStyle::ResizeLeftRight)
+        .child(
+            div()
+                .w(px(1.))
+                .h_full()
+                .bg(theme::border())
+                .group_hover("git-column-edge", |this| this.bg(theme::accent())),
+        )
+        .on_drag(ColumnEdge(column), |_, _, _, cx: &mut App| {
+            cx.new(|_| NoGhost)
+        })
 }
 
 /// One header label: the smallest chrome type in the footer's faint, matching the column values

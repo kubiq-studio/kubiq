@@ -972,7 +972,7 @@ fn footer_actions(
         .children(
             (task.parent.is_none()
                 && !app.board_is_named(cx)
-                && !app.trackers().is_empty()
+                && !app.makers().is_empty()
                 && app.item_of_task(task.id).is_none())
             .then(|| {
                 let task_id = task.id;

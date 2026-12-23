@@ -391,3 +391,34 @@ categories:
     runner-kubiq:
       goal: the tool was defined by the user in Kubiq itself — a prompt with a spark of our own making
       keywords: [kubiq, custom, user, prompt, terminal, spark, own]
+
+  # The rows of the database explorer that are not a table: each kind of object, and each part of
+  # a table, has a mark of its own.
+  db:
+    db-function:
+      goal: a stored function — the italic f of f(x), between its brackets
+      keywords: [function, f(x), routine, udf, scalar]
+    db-procedure:
+      goal: a stored procedure — a gear, work the server does when it is called
+      keywords: [procedure, sproc, stored procedure, routine, call, exec]
+    db-trigger:
+      goal: code that fires when a row changes — a lightning bolt
+      keywords: [trigger, fire, event, bolt, lightning, zap]
+    db-index:
+      goal: an index over a table — lines of a page with a pointer into them
+      keywords: [index, lookup, btree, sorted, search]
+    db-constraint:
+      goal: a rule each row must pass — a shield with a check
+      keywords: [constraint, check, unique, rule, valid, shield]
+    db-primary-key:
+      goal: the primary key of a table — a key
+      keywords: [primary key, pk, key, identity]
+    db-foreign-key:
+      goal: a key that points at another table — a key over an arrow
+      keywords: [foreign key, fk, reference, relation, link]
+    db-type:
+      goal: a type the user made — a capital T on its base line
+      keywords: [type, enum, domain, composite, udt, user type]
+    db-event:
+      goal: a statement the server runs on a schedule — a clock
+      keywords: [event, schedule, job, cron, clock, timer]

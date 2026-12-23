@@ -115,7 +115,7 @@ pub fn spec() -> DriverSpec {
         auth: vec![
             AuthOption {
                 id: "entra".into(),
-                label: "Kubiq connection (Microsoft Entra)".into(),
+                label: "Kubiq connection (Microsoft Entra or named Azure CLI)".into(),
                 kind: AuthKind::Connection {
                     provider: "entra".into(),
                     resource: RESOURCE.into(),
@@ -143,7 +143,7 @@ pub fn spec() -> DriverSpec {
             ),
             AuthOption {
                 id: "azure_cli".into(),
-                label: "Azure CLI".into(),
+                label: "Azure CLI (this machine's sign-in)".into(),
                 kind: AuthKind::Ambient {
                     chain: "Azure CLI (az account get-access-token)".into(),
                 },

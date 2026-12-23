@@ -225,7 +225,7 @@ impl AppState {
     }
 
     pub fn open_publish_task(&mut self, task: TaskId, cx: &mut Context<Self>) {
-        if let Some(provider) = self.trackers().first().copied() {
+        if let Some(provider) = self.makers().first().copied() {
             self.show_items_dialog(ItemsDialog::Publish { task, provider }, cx);
         }
     }

@@ -15,6 +15,7 @@ use crate::state::db::tree::{
 };
 use crate::state::db::utility::UtilityKind;
 use crate::state::db::{DbmlSink, SqliteOpen, SqliteStage, SqliteStep};
+use chrono::{DateTime, Utc};
 use gpui::ClipboardItem;
 use kubiq_proto::db::{DbConnState, DbKeystore, DbKind, DbListing, SecretEdit};
 use kubiq_proto::ids::DbExportId;
@@ -27,6 +28,7 @@ impl AppState {
         conn: DbConnId,
         node: DbNode,
         result: Result<DbListing, DbFailure>,
+        kept: Option<DateTime<Utc>>,
         cx: &mut Context<Self>,
     ) {
         let Some(open) = self.projects.get_mut(&project) else {
@@ -35,13 +37,15 @@ impl AppState {
         let Some(kind) = open.db.connection(conn).map(|c| c.config.kind) else {
             return;
         };
-        open.db.tree.apply(conn, kind, &node, result);
+        for next in open.db.tree.apply(conn, kind, &node, result, kept) {
+            self.ask_db_tree(project, conn, next, false);
+        }
         cx.notify();
     }
 
     /// A `DbConnectionState`, after `receive_db` filed it: a connection that has just come up
-    /// answers the open root that was waiting on it — the password was typed, and the listing that
-    /// failed for want of it is asked again.
+    /// answers the open root that was waiting on it: a listing that failed for want of a password,
+    /// or one from the kept structure.
     pub(super) fn on_db_connection_state(
         &mut self,
         project: ProjectId,
@@ -57,8 +61,8 @@ impl AppState {
         let Some(kind) = open.db.connection(conn).map(|c| c.config.kind) else {
             return;
         };
-        if let Some(node) = open.db.tree.retry_failed(conn, kind) {
-            self.ask_db_tree(project, conn, node);
+        if let Some(node) = open.db.tree.on_up(conn, kind) {
+            self.ask_db_tree(project, conn, node, false);
         }
         cx.notify();
     }
@@ -81,8 +85,11 @@ impl AppState {
         let Some(kind) = db.connection(conn).map(|c| c.config.kind) else {
             return;
         };
-        if let Toggled::Ask(node) = act(&mut db.tree, kind) {
-            self.ask_db_tree(project, conn, node);
+        let up = matches!(db.state_of(conn), DbConnState::Connected { .. });
+        match act(&mut db.tree, kind) {
+            Toggled::Done => {}
+            Toggled::Ask(node) => self.ask_db_tree(project, conn, node, !up),
+            Toggled::Fetch(node) => self.ask_db_tree(project, conn, node, false),
         }
         cx.notify();
     }
@@ -305,12 +312,8 @@ impl AppState {
 
         match action {
             DbAction::Connect => self.connect_db(conn, cx),
-            DbAction::Disconnect => {
-                self.disconnect_db(project, conn);
-                if let Some(db) = self.db_mut(cx) {
-                    db.tree.reset(conn);
-                }
-            }
+            // The tree stays: it is the structure as last read.
+            DbAction::Disconnect => self.disconnect_db(project, conn),
             DbAction::NewSql => self.open_db_sql(conn, database, cx),
             // The editor opens with the table's first page as a `SELECT`, in the engine's own
             // dialect — the same builder the table tab pages with.

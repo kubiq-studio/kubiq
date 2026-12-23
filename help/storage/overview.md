@@ -37,7 +37,7 @@ Right-click a row in the tree for its menu: **Open**, **New folder**, **Refresh*
 
 - Add a connection: in the project's settings, **Storage**, **Add connection**. Pick the driver, fill
   in its fields and choose how it signs in: a secret (keys, a SAS, a password), an SSH profile, a
-  Kubiq connection from **Connectors**, the machine's own credentials, or none. **Test** tries it
+  Kubiq connection from **Connectors** (Microsoft Entra, or a named Azure CLI sign-in), the machine's own credentials, or none. **Test** tries it
   without saving it. A new connection is read-only until you clear **Read-only**.
 - Upload a project file: **Upload** opens the file picker; the files go into the folder on screen.
 - Download: select objects and press **Download**, then pick a project folder.
