@@ -6,7 +6,7 @@
 //! that the screen asks is answered with [`answer`].
 
 use kubiq::state::providers::Ask;
-use kubiq::state::providers_page::{ExploreTab, Group, SettingsAsk};
+use kubiq::state::providers_page::{ExploreTab, Group, ProvidersMenu, SettingsAsk};
 use kubiq_proto::connectors::{AuthKind, ConnectError, Connection, ProviderId};
 use kubiq_proto::ids::{ConnectionId, TaskSrcQueryId};
 use kubiq_proto::messages::{ConnectionInfo, LoginStatus};
@@ -190,6 +190,7 @@ pub fn seed(fx: &mut Fx) -> Seeded {
     shop.setup.colour = 0;
     shop.setup.teams = vec![facet("Web"), facet("Mobile")];
     shop.setup.repos = vec![facet("shop-web"), facet("shop-api")];
+    shop.setup.areas = vec!["Shop\\Web".into()];
     let mut web = make(1, "Website", "contoso/website", false);
     web.setup.colour = 3;
     let mut plans = make(2, "Plans", "Plans", false);
@@ -243,7 +244,12 @@ fn description() -> Description {
         me,
     };
     Description {
-        teams: vec![facet("Web"), facet("Mobile"), facet("Platform")],
+        // Enough of them to need the search.
+        teams: ["Web", "Mobile", "Platform"]
+            .into_iter()
+            .map(facet)
+            .chain((1..30).map(|at| facet(&format!("Shop regional storefront {at}"))))
+            .collect(),
         repos: vec![facet("shop-web"), facet("shop-api"), facet("infra")],
         types: vec![
             of("Epic", Role::Group, false, &[]),
@@ -467,6 +473,11 @@ pub fn provider_scenes(fx: &mut Fx, tag: &str, seeded: &Seeded) {
         )
     });
     fx.shot(&format!("{tag}-providers-active"));
+    update(fx, |s, _, cx| {
+        s.open_providers_menu(ProvidersMenu::Teams, cx)
+    });
+    fx.shot(&format!("{tag}-providers-teams"));
+    update(fx, |s, _, cx| s.close_providers_menu(cx));
     for _ in 0..6 {
         scroll(fx, -400.);
     }

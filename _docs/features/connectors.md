@@ -100,6 +100,15 @@ Kubiq stores no token for it. Every use asks the Entra connection again, so a ta
 repository listing and a clone work unchanged. The connection's status is the Entra connection's
 status. The legacy browser flow and the token flow stay on offer beside it.
 
+**The form calls this way in "Microsoft connection or Azure CLI"**, because a `Cli` connection is an
+Entra connection too. Each picker of an Entra connection adds "Azure CLI" to the name of such a one.
+
+**A form that needs an Entra connection offers the flows that make one.** The Azure DevOps form shows
+an edition's Entra flows in **Sign in with**. After that sign-in, `connect_with` opens the Azure DevOps
+form again, with the new connection picked and the address kept. The storage and database connection
+forms have a button for each such flow, which opens it in Settings › Connectors. They do not come
+back by themselves. The base has no such flow, so it draws no button.
+
 **An Azure DevOps connection needs the URL of the organization**, such as
 `https://dev.azure.com/contoso`, or of a server collection. Azure DevOps has no address that serves
 every organization, so each of its three flows fails with `BadInstance` when the instance is no URL.

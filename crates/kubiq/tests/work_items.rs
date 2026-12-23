@@ -275,6 +275,45 @@ fn a_key_in_the_browser_finds_one_item(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_view_only_provider_is_no_place_for_a_new_item(cx: &mut TestAppContext) {
+    let demo = Demo::new();
+    let fx = Fixture::at_work(cx, &demo);
+    let only = |cx: &mut TestAppContext, at: usize| {
+        let id = demo.rows[at].binding.id;
+        fx.with(cx, |state, _, _| {
+            let mut rows = state.providers.rows.iter_mut();
+            let row = rows.find(|row| row.binding.id == id).unwrap();
+            row.binding.setup.view_only = true;
+        });
+    };
+    let picked = |cx: &mut TestAppContext| {
+        fx.with(cx, |state, window, cx| {
+            state.close_items_dialog(cx);
+            state.open_new_item(window, cx);
+            match &state.items.dialog {
+                Some(ItemsDialog::New(held)) => Some(held.provider),
+                _ => None,
+            }
+        })
+    };
+    let first = picked(cx).expect("the dialog opens");
+    let at = (0..demo.rows.len())
+        .find(|at| demo.rows[*at].binding.id == first)
+        .unwrap();
+    only(cx, at);
+    let next = picked(cx).expect("another provider takes the item");
+    assert_ne!(next, first);
+    for at in 0..demo.rows.len() {
+        only(cx, at);
+    }
+    assert_eq!(picked(cx), None);
+    fx.read(cx, |state| {
+        assert!(!state.trackers().is_empty(), "the items still show");
+        assert!(state.makers().is_empty());
+    });
+}
+
+#[gpui::test]
 fn an_item_is_created_once(cx: &mut TestAppContext) {
     let demo = Demo::new();
     let fx = Fixture::at_work(cx, &demo);

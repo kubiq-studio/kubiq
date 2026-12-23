@@ -391,6 +391,26 @@ impl AppState {
         self.edit_provider(|page| toggle(&mut page.binding.setup.repos, repo), cx);
     }
 
+    pub fn toggle_provider_area(&mut self, area: String, cx: &mut Context<Self>) {
+        self.edit_provider(
+            |page| {
+                let areas = &mut page.binding.setup.areas;
+                match areas.iter().position(|held| *held == area) {
+                    Some(at) => {
+                        areas.remove(at);
+                    }
+                    None => areas.push(area),
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Whether Kubiq writes to the items, or only shows them.
+    pub fn set_provider_view_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.edit_provider(|page| page.binding.setup.view_only = on, cx);
+    }
+
     pub fn set_provider_colour(&mut self, colour: usize, cx: &mut Context<Self>) {
         self.edit_provider(|page| page.binding.setup.colour = colour, cx);
     }
@@ -494,9 +514,12 @@ impl AppState {
         );
     }
 
+    /// What Kubiq sets at one point of the work. `on` is off for *Do not change it*, and `state` is
+    /// `None` for the first state that fits. A pull request sets only a state that was picked.
     pub fn set_provider_end(
         &mut self,
         end: WorkEnd,
+        on: bool,
         state: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -504,9 +527,9 @@ impl AppState {
             |page| {
                 let setup = &mut page.binding.setup;
                 match end {
-                    WorkEnd::Start => setup.start_state = state,
+                    WorkEnd::Start => (setup.work_state, setup.start_state) = (on, state),
                     WorkEnd::Pull => setup.pull_state = state,
-                    WorkEnd::End => setup.end_state = state,
+                    WorkEnd::End => (setup.finish_state, setup.end_state) = (on, state),
                 }
             },
             cx,

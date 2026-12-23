@@ -22,15 +22,18 @@ use crate::app::AppState;
 use crate::app::{AgentAct, WorkEnd};
 use crate::state::providers::named;
 use crate::state::providers_page::{
-    Group, ProviderPage, ProvidersMenu, Test, container_name, container_word, count_line, text_key,
+    Group, Need, ProviderPage, ProvidersMenu, Test, container_name, container_word, count_line,
+    text_key,
 };
 use crate::state::settings::Status;
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{
-    RowAction, Width, check_box, choice_group, delete_control, detail_banners, detail_page,
-    discard_confirm, form_group, ghost_button, ghost_button_if, loading, mono, primary_button_if,
-    row_action, row_verb, setting_row, status_line, text_field, toggle_pill, type_tag,
+    MultiPicker, PickerStyle, RowAction, Width, check_box, choice_group, delete_control,
+    detail_banners, detail_page, discard_confirm, form_group, ghost_button, ghost_button_if,
+    loading, mono, primary_button_if, removable_tag, row_action, row_verb, setting_row,
+    status_line, text_field, toggle_pill, type_tag,
 };
+use crate::ui::{handler, indexed};
 
 const ID: &str = "provider";
 
@@ -65,6 +68,7 @@ pub(super) fn provider_page(
         )
     });
     let mut body = vec![draw.header(info)];
+    body.extend(draw.checklist());
     body.extend(draw.test_panel());
     body.push(form_group("Project provider", draw.top(info, window, cx)));
     body.push(form_group(
@@ -140,6 +144,43 @@ impl Draw<'_> {
                 click(&self.view, |this, _, cx| this.open_explore(cx)),
             ))
             .into_any_element()
+    }
+
+    /// What a draft has and what it still needs, so that Activate being off explains itself.
+    fn checklist(&self) -> Option<AnyElement> {
+        if !self.setup().draft {
+            return None;
+        }
+        let needs = self.page.needs();
+        if needs.iter().all(|(_, done)| *done) {
+            return Some(status_line(Status::Ok, "Ready. Press Activate to use it."));
+        }
+        let rows = needs
+            .into_iter()
+            // The pattern has a good default, so it is a step only while it is wrong.
+            .filter(|(need, done)| *need != Need::Pattern || !done)
+            .map(|(need, done)| self.need(need, done));
+        Some(form_group("To activate", rows.collect()))
+    }
+
+    fn need(&self, need: Need, done: bool) -> AnyElement {
+        let mut text = capitalised(&need.verb(self.traits));
+        let mut status = if done { Status::Ok } else { Status::Pending };
+        if need == Need::Test {
+            text = match &self.page.test {
+                Test::Done(report) if report.passed() => "The test passed".into(),
+                Test::Done(_) | Test::Refused(_) => {
+                    status = Status::Error;
+                    "The test failed. The reason is below. Correct it and test again".into()
+                }
+                Test::Running => "The test runs\u{2026}".into(),
+                Test::None if self.page.located() => "Press Test".into(),
+                Test::None => {
+                    format!("Press Test, after the {}", container_word(self.traits))
+                }
+            };
+        }
+        status_line(status, &text)
     }
 
     fn test_panel(&self) -> Option<AnyElement> {
@@ -267,13 +308,17 @@ impl Draw<'_> {
             .description
             .as_ref()
             .map_or(&[][..], |described| &described.teams);
-        if self.traits.teams && setup.tracker && !teams.is_empty() {
+        if self.traits.teams && setup.tracker && !(teams.is_empty() && setup.teams.is_empty()) {
             rows.push(setting_row(
                 "Teams",
                 "None picked is every team.",
-                self.facets("team", teams, &setup.teams, |this, team, cx| {
-                    this.toggle_provider_team(team, cx)
-                }),
+                self.facets(
+                    ("team", "Every team"),
+                    ProvidersMenu::Teams,
+                    teams,
+                    &setup.teams,
+                    |this, team, cx| this.toggle_provider_team(team, cx),
+                ),
             ));
         }
 
@@ -305,6 +350,23 @@ impl Draw<'_> {
                     .child(tick(true, words.items.clone(), setup.tracker))
                     .child(tick(false, format!("Pull requests{repos}"), setup.forge))
                     .into_any_element(),
+            ));
+        }
+
+        if setup.tracker {
+            rows.push(setting_row(
+                &format!("Changes to {}", words.items.to_lowercase()),
+                if setup.view_only {
+                    "Kubiq only shows them. It changes no state and writes nothing to them."
+                } else {
+                    "Kubiq can change them. View only shows them and writes nothing."
+                },
+                self.choice(
+                    "changes",
+                    &["Allowed", "View only"],
+                    usize::from(setup.view_only),
+                    |this, at, cx| this.set_provider_view_only(at == 1, cx),
+                ),
             ));
         }
 
@@ -474,9 +536,13 @@ impl Draw<'_> {
             rows.push(setting_row(
                 "Repositories",
                 "Where pull requests are read. None picked is every repository.",
-                self.facets("repo", repos, &setup.repos, |this, repo, cx| {
-                    this.toggle_provider_repo(repo, cx)
-                }),
+                self.facets(
+                    ("repo", "Every repository"),
+                    ProvidersMenu::Repos,
+                    repos,
+                    &setup.repos,
+                    |this, repo, cx| this.toggle_provider_repo(repo, cx),
+                ),
             ));
         }
         if rows.is_empty() {
@@ -555,6 +621,9 @@ impl Draw<'_> {
                     }
                 }),
             ));
+        }
+        if setup.view_only {
+            return rows;
         }
         rows.push(setting_row(
             "Changing someone else's item",
@@ -702,6 +771,14 @@ impl Draw<'_> {
         }
 
         // ── The states that Kubiq sets ──────────────────────────────
+        if setup.view_only {
+            rows.push(
+                faint("This project provider is view only, so Kubiq sets no state.")
+                    .pt_3()
+                    .into_any_element(),
+            );
+            return rows;
+        }
         rows.push(
             faint("What Kubiq sets, after you confirm:")
                 .pt_3()
@@ -713,7 +790,7 @@ impl Draw<'_> {
             WorkEnd::Start,
             ProvidersMenu::Start,
             setup.start_state.as_deref(),
-            Some(Category::Active),
+            Some((Category::Active, setup.work_state)),
         ));
         if setup.forge {
             rows.push(self.end_row(
@@ -731,13 +808,13 @@ impl Draw<'_> {
             WorkEnd::End,
             ProvidersMenu::End,
             setup.end_state.as_deref(),
-            Some(Category::Done),
+            Some((Category::Done, setup.finish_state)),
         ));
         rows
     }
 
-    /// The state that Kubiq offers at one point of the work. Not chosen is the first state of
-    /// `category`, or nothing.
+    /// The state that Kubiq offers at one point of the work, or *Do not change it*. `first` is the
+    /// category whose first state stands for *not chosen*, and whether a state is set at all.
     fn end_row(
         &self,
         label: &str,
@@ -745,22 +822,25 @@ impl Draw<'_> {
         end: WorkEnd,
         menu: ProvidersMenu,
         chosen: Option<&str>,
-        category: Option<Category>,
+        first: Option<(Category, bool)>,
     ) -> AnyElement {
         let states = self.page.states();
-        let ids: Vec<String> = states.iter().map(|state| state.id.clone()).collect();
-        let first = category
-            .and_then(|category| self.page.state_name(None, category))
-            .map_or_else(
-                || "Do not change it".to_string(),
-                |name| format!("{name} (the first one)"),
-            );
-        let items = std::iter::once(first)
-            .chain(states.iter().map(|state| state.name.clone()))
-            .collect();
-        let selected = chosen
-            .and_then(|id| ids.iter().position(|held| held == id))
-            .map_or(0, |at| at + 1);
+        // What each row sets: whether it changes the state, and to which one.
+        let mut offered: Vec<(bool, Option<String>)> = vec![(false, None)];
+        let mut items = vec!["Do not change it".to_string()];
+        if let Some(name) = first.and_then(|(category, _)| self.page.state_name(None, category)) {
+            offered.push((true, None));
+            items.push(format!("{name} (the first one)"));
+        }
+        for state in states {
+            offered.push((true, Some(state.id.clone())));
+            items.push(state.name.clone());
+        }
+        let on = first.map_or(chosen.is_some(), |(_, on)| on);
+        let selected = offered
+            .iter()
+            .position(|(sets, id)| *sets == on && (!on || id.as_deref() == chosen))
+            .unwrap_or(0);
         setting_row(
             label,
             note,
@@ -773,8 +853,9 @@ impl Draw<'_> {
                 search: false,
             }
             .draw(self.app, &self.view, move |this, at, _, cx| {
-                let state = at.checked_sub(1).and_then(|at| ids.get(at).cloned());
-                this.set_provider_end(end, state, cx)
+                if let Some((on, state)) = offered.get(at).cloned() {
+                    this.set_provider_end(end, on, state, cx)
+                }
             }),
         )
     }
@@ -800,35 +881,27 @@ impl Draw<'_> {
                 },
             ),
         )];
+        let facets = |areas: &[String]| -> Vec<FacetValue> {
+            let one = |area: &String| FacetValue::new(area.clone(), area.clone());
+            areas.iter().map(one).collect()
+        };
         let areas = self
             .page
             .description
             .as_ref()
-            .map(|described| described.areas.clone())
+            .map(|described| facets(&described.areas))
             .unwrap_or_default();
-        if !areas.is_empty() {
-            let selected = setup
-                .area
-                .as_ref()
-                .and_then(|area| areas.iter().position(|held| held == area))
-                .map_or(0, |at| at + 1);
+        if !(areas.is_empty() && setup.areas.is_empty()) {
             rows.push(setting_row(
-                "Area",
-                "",
-                Choice {
-                    id: format!("{ID}-area"),
-                    menu: ProvidersMenu::Area,
-                    unset: "",
-                    items: std::iter::once("Any".to_string())
-                        .chain(areas.iter().cloned())
-                        .collect(),
-                    selected: Some(selected),
-                    search: true,
-                }
-                .draw(self.app, &self.view, move |this, at, _, cx| {
-                    let area = at.checked_sub(1).and_then(|at| areas.get(at).cloned());
-                    this.edit_provider(|page| page.binding.setup.area = area, cx)
-                }),
+                "Areas",
+                "Each one with the areas below it. None picked is every area.",
+                self.facets(
+                    ("area", "Every area"),
+                    ProvidersMenu::Areas,
+                    &areas,
+                    &facets(&setup.areas),
+                    |this, area, cx| this.toggle_provider_area(area.id, cx),
+                ),
             ));
         }
         if let Some(language) = &words.query {
@@ -1000,7 +1073,7 @@ impl Draw<'_> {
     fn work(&self, window: &Window, cx: &mut Context<AppState>) -> Vec<AnyElement> {
         let setup = self.setup();
         let mut rows = Vec::new();
-        if setup.tracker {
+        if setup.tracker && !setup.view_only {
             rows.push(setting_row(
                 "Assign it to me",
                 "Ticked when the dialog opens. You can untick it there.",
@@ -1069,7 +1142,7 @@ impl Draw<'_> {
             AgentAct::Read,
             agents.read,
         )];
-        if self.setup().tracker {
+        if self.setup().tracker && !self.setup().view_only {
             rows.push(row("Comment", "", AgentAct::Comment, agents.comment));
             rows.push(row("Change the state", "", AgentAct::State, agents.state));
         }
@@ -1227,30 +1300,77 @@ impl Draw<'_> {
         .into_any_element()
     }
 
-    /// A pill for each value the container has. What is ticked is kept.
+    /// Some of the values that the container has: a list to search and tick, and a tag for each
+    /// ticked value. The `×` of a tag unticks it, also when the container has the value no more.
+    /// `every` is what no tick means.
     fn facets(
         &self,
-        id: &str,
+        (id, every): (&str, &str),
+        menu: ProvidersMenu,
         offered: &[FacetValue],
         chosen: &[FacetValue],
         on_toggle: impl Fn(&mut AppState, FacetValue, &mut Context<AppState>) + Clone + 'static,
     ) -> AnyElement {
-        if offered.is_empty() {
-            return faint("None").into_any_element();
-        }
-        self.wrap(offered.iter().map(|value| {
-            let on = chosen.iter().any(|held| held.id == value.id);
-            let (value, on_toggle) = (value.clone(), on_toggle.clone());
-            toggle_pill(
+        let ticked = offered
+            .iter()
+            .enumerate()
+            .filter(|(_, value)| chosen.iter().any(|held| held.id == value.id))
+            .map(|(at, _)| at);
+        let summary = match chosen.len() {
+            0 => every.to_string(),
+            n => format!("{n} picked"),
+        };
+        let open = self.app.providers_menu_open(&menu);
+        let picker = MultiPicker::new(self.id(format!("{id}-list")), every.to_string())
+            .items(offered.iter().map(|value| value.label.as_str()))
+            .selected(ticked)
+            .summary(summary)
+            .style(PickerStyle::Field)
+            .searchable()
+            .above_modal()
+            .open(open)
+            .on_toggle(handler(&self.view, move |this, _, cx| {
+                this.open_providers_menu(menu.clone(), cx)
+            }))
+            .on_dismiss(handler(&self.view, |this, _, cx| {
+                this.close_providers_menu(cx)
+            }))
+            .on_pick(indexed(&self.view, {
+                let (offered, on_toggle) = (offered.to_vec(), on_toggle.clone());
+                move |this, at, _, cx| {
+                    if let Some(value) = offered.get(at) {
+                        on_toggle(this, value.clone(), cx);
+                    }
+                }
+            }));
+        let tags = chosen.iter().map(|value| {
+            let (held, on_toggle) = (value.clone(), on_toggle.clone());
+            removable_tag(
                 self.id(format!("{id}-{}", value.id)),
+                self.id(format!("{id}-{}-remove", value.id)),
                 value.label.clone(),
+                value.label.clone(),
+                theme::surface(),
                 theme::accent(),
-                on,
+                theme::text(),
+                false,
+                |_, _, _| {},
                 click(&self.view, move |this, _, cx| {
-                    on_toggle(this, value.clone(), cx)
+                    on_toggle(this, held.clone(), cx)
                 }),
             )
-        }))
+        });
+        div()
+            .w(px(theme::SETTINGS_CONTROL_WIDTH))
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap_1p5()
+            .child(picker)
+            .when(!chosen.is_empty(), |this| {
+                this.child(div().flex().flex_wrap().gap_1p5().children(tags))
+            })
+            .into_any_element()
     }
 
     /// A text field over the buffer of its key. The buffer arrives with the next frame.
@@ -1267,4 +1387,12 @@ impl Draw<'_> {
             None => mono("\u{2026}", theme::text_faint()).into_any_element(),
         }
     }
+}
+
+fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }

@@ -748,7 +748,7 @@ fn providers(
     view: &Entity<AppState>,
     on_pick: impl Fn(&mut ItemsDialog, BindingId) + 'static,
 ) -> AnyElement {
-    let ids = app.trackers();
+    let ids = app.makers();
     let name = |id: &BindingId| {
         app.binding(*id)
             .map_or_else(String::new, |held| match app.providers.info(held) {

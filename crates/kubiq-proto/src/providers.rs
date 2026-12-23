@@ -33,6 +33,20 @@ fn yes() -> bool {
     true
 }
 
+/// A list, or the one value that an earlier version wrote.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Held {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match Held::deserialize(from)? {
+        Held::One(one) => vec![one],
+        Held::Many(many) => many,
+    })
+}
+
 // ── closed sets ──────────────────────────────────────────────────────
 
 /// Where a work item has got to. Only a category drives behaviour. A person reads the provider's
@@ -721,6 +735,9 @@ pub struct Setup {
     pub whose: Vec<Whose>,
     #[serde(default)]
     pub others: Others,
+    /// Kubiq shows the items and writes nothing to them. The host refuses every write.
+    #[serde(default)]
+    pub view_only: bool,
     /// By [`TypeInfo::name`]. A type that is not here has the role the provider suggests.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub types: BTreeMap<String, Role>,
@@ -740,8 +757,15 @@ pub struct Setup {
     pub end_state: Option<String>,
     #[serde(default)]
     pub cycle: CycleFilter,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub area: Option<String>,
+    /// The areas whose items show, each with what is below it. Empty is every area. An earlier
+    /// record holds one, under `area`.
+    #[serde(
+        default,
+        alias = "area",
+        deserialize_with = "one_or_many",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub areas: Vec<String>,
     /// In the provider's own language ([`Words::query`]). Never parsed here.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub query: String,
@@ -759,6 +783,9 @@ pub struct Setup {
     pub work_assign: bool,
     #[serde(default = "yes")]
     pub work_state: bool,
+    /// Whether the state starts ticked in the dialog of **Finish**.
+    #[serde(default = "yes")]
+    pub finish_state: bool,
     #[serde(default = "Setup::pattern")]
     pub branch_pattern: String,
     #[serde(default)]
@@ -781,6 +808,7 @@ impl Default for Setup {
             repos: Vec::new(),
             whose: Whose::start(),
             others: Others::Ask,
+            view_only: false,
             types: BTreeMap::new(),
             states: BTreeMap::new(),
             state_labels: Vec::new(),
@@ -788,13 +816,14 @@ impl Default for Setup {
             pull_state: None,
             end_state: None,
             cycle: CycleFilter::Current,
-            area: None,
+            areas: Vec::new(),
             query: String::new(),
             fields: BTreeMap::new(),
             new_type: None,
             new_values: BTreeMap::new(),
             work_assign: true,
             work_state: true,
+            finish_state: true,
             branch_pattern: Setup::pattern(),
             agents: AgentRights::default(),
             keep_in_step: true,
@@ -2105,6 +2134,21 @@ mod tests {
         assert_eq!(setup.key_in("feature/4711_x"), None);
         assert_eq!(setup.key_in("main"), None);
         assert_eq!(setup.branch("#4", "???"), "feature/4");
+    }
+
+    #[test]
+    fn an_earlier_record_with_one_area_reads_as_a_list() {
+        let old: Setup = serde_json::from_str(r#"{ "area": "Shop\\Web" }"#).unwrap();
+        assert_eq!(old.areas, ["Shop\\Web"]);
+        assert!(!old.view_only && old.finish_state);
+        let again: Setup = serde_json::from_str(&serde_json::to_string(&old).unwrap()).unwrap();
+        assert_eq!(again, old);
+        assert!(
+            serde_json::from_str::<Setup>("{}")
+                .unwrap()
+                .areas
+                .is_empty()
+        );
     }
 
     #[test]

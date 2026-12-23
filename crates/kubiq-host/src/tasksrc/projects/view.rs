@@ -442,6 +442,9 @@ impl Side<'_> {
         if !self.provider.traits().actions.contains(&action) {
             return Err(Refusal::Absent);
         }
+        if let Some(right) = rights::view_only(&self.binding) {
+            rights::enforce(&right, false)?;
+        }
         if let Some(why) = self.denied().get(&action) {
             return Err(Refusal::Denied(why.clone()));
         }

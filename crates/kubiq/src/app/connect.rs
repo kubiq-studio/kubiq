@@ -11,6 +11,7 @@ use kubiq_proto::connectors::ConnectError;
 use kubiq_proto::providers::Reach;
 
 use crate::state::connect::{ConnectFaults, ConnectField, ConnectForm};
+use crate::state::settings::ConnectReturn;
 
 impl AppState {
     /// Open the connect page on its first step, the provider cards.
@@ -153,6 +154,7 @@ impl AppState {
             connect.provider = provider;
             connect.own_server = false;
             connect.ext = None;
+            connect.returns = None;
             connect.faults.clear();
             // The first Microsoft connection is the likely one, so it is picked for the user.
             connect.via = first_entra;
@@ -237,6 +239,66 @@ impl AppState {
         cx.notify();
     }
 
+    /// Leave the form of a provider for an edition's flow that makes its sign-in. The edition goes
+    /// back to the form with [`Self::connect_with`].
+    pub fn connect_through(&mut self, flow: crate::ext::SlotId, cx: &mut Context<Self>) {
+        let (Some(form), Some(spec)) = (self.connect_form(cx), crate::ext::connector::flow(flow))
+        else {
+            return;
+        };
+        self.pick_connect_provider(spec.provider, cx);
+        self.pick_connect_ext(flow, cx);
+        if let Some(connect) = &mut self.workbench.settings.connect {
+            connect.returns = Some(ConnectReturn {
+                provider: form.provider,
+                address: form.address,
+            });
+        }
+    }
+
+    /// The form that waits for the sign-in of the page, while the page is up.
+    pub fn connect_returns(&self) -> Option<ConnectReturn> {
+        self.workbench.settings.connect.as_ref()?.returns.clone()
+    }
+
+    /// Open the form that waited, with `via` as the connection that signs in.
+    pub fn connect_with(
+        &mut self,
+        returns: ConnectReturn,
+        via: ConnectionId,
+        cx: &mut Context<Self>,
+    ) {
+        let mut connect = ConnectState::new();
+        connect.provider = returns.provider;
+        connect.via = Some(via);
+        connect.start_at = Some(returns.address);
+        connect.step = ConnectStep::Choosing {
+            provider: Some(returns.provider),
+            auth: Some(AuthKind::Entra),
+        };
+        self.workbench.settings.connect = Some(connect);
+        cx.notify();
+    }
+
+    /// Leave a page of another section for an edition's flow. The page asks before it drops what
+    /// was typed.
+    pub fn open_connect_flow(
+        &mut self,
+        flow: crate::ext::SlotId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(spec) = crate::ext::connector::flow(flow) else {
+            return;
+        };
+        self.settings_detail_may_go(window, cx, move |this, window, cx| {
+            this.open_connectors_settings(cx);
+            this.open_connect(window, cx);
+            this.pick_connect_provider(spec.provider, cx);
+            this.pick_connect_ext(flow, cx);
+        });
+    }
+
     /// The edition's flow picked on the page, while the page is up.
     pub fn connect_ext(&self) -> Option<crate::ext::SlotId> {
         self.workbench.settings.connect.as_ref()?.ext
@@ -312,6 +374,14 @@ impl AppState {
     /// Keep the suggested name in the name field until the user types one. Run once a frame from
     /// `Render`, where there is a window. No `cx.notify()`: the value is drawn by this same frame.
     pub(super) fn settle_connect_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let start = self.workbench.settings.connect.as_mut();
+        if let Some(address) = start.and_then(|connect| connect.start_at.take()) {
+            self.clear_connect_inputs(window, cx);
+            self.connect_instance_input
+                .update(cx, |state, cx| state.set_value(&address, window, cx));
+            let snapshot = self.connect_values(cx).unwrap_or_default();
+            self.detail_begin(snapshot);
+        }
         let mut gone = Vec::new();
         if let Some(connect) = &mut self.workbench.settings.connect {
             if std::mem::take(&mut connect.forget_token) {

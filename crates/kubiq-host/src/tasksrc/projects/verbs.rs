@@ -800,8 +800,9 @@ impl Call {
                 new.repo = remote.repo.clone();
                 new.source = branch;
                 // Only the provider that has the item can link it. At another one the address in
-                // the text is the link.
-                let own = forge.binding.connection == side.binding.connection
+                // the text is the link. A provider that is only looked at gets no link either.
+                let own = !side.binding.setup.view_only
+                    && forge.binding.connection == side.binding.connection
                     && forge.binding.provider == side.binding.provider;
                 new.item = own.then(|| item.id.clone());
                 if !own && !item.url.is_empty() && !new.body.contains(&item.url) {

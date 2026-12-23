@@ -51,6 +51,45 @@ fn way_label(kind: AuthKind, provider: ProviderId) -> &'static str {
     }
 }
 
+/// How a way in reads on the form. A Microsoft connection can itself be a sign-in of the Azure
+/// CLI, and a person who has one looks for that word.
+fn way_offer(kind: AuthKind, provider: ProviderId) -> &'static str {
+    match kind {
+        AuthKind::Entra => "Microsoft connection or Azure CLI",
+        _ => way_label(kind, provider),
+    }
+}
+
+/// A connection in a picker: its name, and that the Azure CLI signs it in.
+pub(crate) fn connection_offer(held: &Connection) -> String {
+    match held.auth {
+        AuthKind::Cli => format!("{} \u{b7} Azure CLI", held.label),
+        _ => held.label.clone(),
+    }
+}
+
+/// A button for each flow of an edition that makes a connection at `provider`, for a form that
+/// picks one.
+pub(crate) fn new_sign_in_buttons(
+    provider: ProviderId,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
+    crate::ext::connector::flows()
+        .iter()
+        .filter(|flow| flow.provider == provider)
+        .map(|flow| {
+            let id = flow.id;
+            ghost_button(
+                ElementId::Name(format!("connection-new-{}", id.0).into()),
+                None,
+                format!("{}\u{2026}", flow.label),
+                cx.listener(move |this, _, window, cx| this.open_connect_flow(id, window, cx)),
+            )
+            .into_any_element()
+        })
+        .collect()
+}
+
 // ── The row ─────────────────────────────────────────────────────────
 
 /// One connection: who is signed in, what the last check could reach, and one verb: **Check
@@ -516,7 +555,7 @@ fn form(
         let view = view.clone();
         choice_group(
             ElementId::Name(format!("{PREFIX}-way-{kind:?}").into()),
-            &[(way_label(kind, provider), blocked)],
+            &[(way_offer(kind, provider), blocked)],
             usize::from(way != Some(kind)),
             blocked.is_none(),
             move |_, _, cx| view.update(cx, |this, cx| this.pick_connect_auth(kind, cx)),
@@ -530,18 +569,30 @@ fn form(
         .connect
         .as_ref()
         .is_some_and(|connect| connect.replaces.is_some());
+    // A provider that a Microsoft connection signs in offers the flows that make one too.
+    let through = ways
+        .iter()
+        .any(|(kind, blocked)| *kind == AuthKind::Entra && blocked.is_none());
     let flows = crate::ext::connector::flows()
         .iter()
-        .filter(|flow| flow.provider == provider && !again)
+        .filter(|flow| {
+            !again && (flow.provider == provider || through && flow.provider == ProviderId::Entra)
+        })
         .map(|flow| {
             let view = view.clone();
             let id = flow.id;
+            let own = flow.provider == provider;
             choice_group(
                 ElementId::Name(format!("{PREFIX}-ext-{}", id.0).into()),
                 &[(flow.label, None)],
                 usize::from(picked.is_none_or(|picked| picked.id != id)),
                 true,
-                move |_, _, cx| view.update(cx, |this, cx| this.pick_connect_ext(id, cx)),
+                move |_, _, cx| {
+                    view.update(cx, |this, cx| match own {
+                        true => this.pick_connect_ext(id, cx),
+                        false => this.connect_through(id, cx),
+                    })
+                },
             )
             .into_any_element()
         });
@@ -551,8 +602,14 @@ fn form(
         .gap_1()
         .child(pill_row(pills.chain(flows)))
         .children(picked.map(|flow| faint(flow.note)))
+        .children(app.connect_returns().map(|back| {
+            faint(&format!(
+                "After the sign-in, Kubiq goes back to the {} form with this connection.",
+                back.provider.label()
+            ))
+        }))
         .children(ways.iter().filter_map(|(kind, blocked)| {
-            let label = way_label(*kind, provider);
+            let label = way_offer(*kind, provider);
             blocked.map(|why| faint(&format!("\u{201c}{label}\u{201d} cannot be used. {why}")))
         }));
     rows.push(row(
@@ -621,7 +678,8 @@ fn form(
             marks,
             ConnectField::Via,
             "Microsoft connection",
-            "It signs in. Kubiq asks it for a token at each use and stores none here.",
+            "It signs in. An Azure CLI sign-in is one too. Kubiq asks it for a token at each use and \
+             stores none here.",
             entra_picker(app, form.via, cx),
         ));
     }
@@ -914,7 +972,14 @@ fn entra_picker(
         .connections
         .iter()
         .filter(|held| held.provider == ProviderId::Entra)
-        .map(|held| (held.id, format!("{} \u{b7} {}", held.label, held.account)))
+        .map(|held| {
+            let label = connection_offer(held);
+            let name = match held.account.as_str() {
+                "" => label,
+                account => format!("{label} \u{b7} {account}"),
+            };
+            (held.id, name)
+        })
         .unzip();
     let selected = ids.iter().position(|id| Some(*id) == picked);
     let label = selected

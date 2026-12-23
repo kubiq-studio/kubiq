@@ -86,8 +86,8 @@ impl CosmosAuth {
     pub fn label(self) -> &'static str {
         match self {
             CosmosAuth::Key => "Account key",
-            CosmosAuth::Entra => "Microsoft Entra (Kubiq connection)",
-            CosmosAuth::AzureCli => "Azure CLI",
+            CosmosAuth::Entra => "Kubiq connection (Microsoft Entra or named Azure CLI)",
+            CosmosAuth::AzureCli => "Azure CLI (this machine's sign-in)",
             CosmosAuth::ServicePrincipal => "Service principal",
             CosmosAuth::ConnectionString => "Connection string",
         }

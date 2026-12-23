@@ -4244,8 +4244,10 @@ rather than moved to a column nobody chose (`R9`) — which is the badge the car
 
 **A `Binding` is also the record of a project provider.** `Binding::setup` is a `Setup`, and it
 holds what the project provider family adds: the name, the two halves (`tracker` and `forge`), the
-repositories, the roles of the types, the categories of the states, the branch pattern, the agents'
-rights and `keep_in_step`. A file with no `setup` reads as a tracker that is kept in step.
+repositories, the areas, the roles of the types, the categories of the states, the branch pattern, the
+agents' rights and `keep_in_step`. `areas` is a list, and an older file with one `area` reads as a list of
+one. `view_only` refuses every write to an item. `finish_state` says whether the state starts
+ticked in the **Finish** dialog. A file with no `setup` reads as a tracker that is kept in step.
 `TaskLink` has two more fields. `way` says how the item is worked on, and an older row reads as
 `Copy`. `changed` says that the item of a mission changed after the plan was made.
 `ProviderInfo::traits` says what the provider has: its words, its steps, its states, its actions and

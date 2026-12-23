@@ -42,6 +42,7 @@ use crate::state::db::form::{
 use crate::state::workbench::MenuId;
 use crate::theme::{self, Family, Role};
 use crate::ui::choice_dropdown;
+use crate::ui::connect::{connection_offer, new_sign_in_buttons};
 use crate::ui::kit::{
     Status, Width, check_box, check_box_if, check_label, choice_group, delete_control,
     detail_footer, detail_page, elided, form_group, ghost_button, hint_row, inline_confirm,
@@ -854,9 +855,11 @@ fn entra_row(
         .iter()
         .filter(|held| held.provider == ProviderId::Entra)
         .collect();
-    let options: Vec<(&str, Option<&str>)> = entra
+    let labels: Vec<String> = entra.iter().map(|held| connection_offer(held)).collect();
+    let options: Vec<(&str, Option<&str>)> = labels
         .iter()
-        .map(|held| (held.label.as_str(), Some(held.account.as_str())))
+        .zip(&entra)
+        .map(|(label, held)| (label.as_str(), Some(held.account.as_str())))
         .collect();
     let ids: Vec<kubiq_proto::ids::ConnectionId> = entra.iter().map(|held| held.id).collect();
     let chosen = form.entra_connection();
@@ -896,6 +899,10 @@ fn entra_row(
             Status::Warning,
             "The Kubiq connection this connection used is gone. Pick another.",
         ));
+    }
+    let buttons = new_sign_in_buttons(ProviderId::Entra, cx);
+    if !buttons.is_empty() {
+        column = column.child(div().flex().flex_wrap().gap_1().children(buttons));
     }
     hint_row(
         "db-form-dbx-connection-hint",

@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's Tasks mode — a column per status, a card per task, what a drag means, the labels and the filter that narrow it, missions — a parent task worked by a deterministic runner — and the children they spawn, the task panel that reports one task whole and edits it a field at a time, the plan a mission opens as a tab, and the project providers — their settings pages, the Work items and Pull requests tabs, the preview, the dialogs and the review draft.
 read_when: you are changing the tasks board — its columns, its cards, what a drag means, the task panel, a task's attachments or labels, a mission, the plan surface and its annotations, or what Kubiq does with a work item or a pull request of a project provider
-updated: 2026-12-22
+updated: 2026-12-23
 verified: 2026-12-15
 code_anchors: [crates/kubiq/src/state/board.rs, crates/kubiq/src/app/board.rs, crates/kubiq/src/ui/board/mod.rs, crates/kubiq/src/state/tasksrc.rs, crates/kubiq/src/app/tasksrc.rs, crates/kubiq/src/ui/tasksrc.rs, crates/kubiq/tests/tasksrc.rs, crates/kubiq/src/ui/board/detail.rs, crates/kubiq/src/ui/board/form.rs, crates/kubiq/tests/board.rs, crates/kubiq/src/state/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-host/src/store/file.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/plan/service.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq-host/src/plan/blocks.rs, crates/kubiq-proto/src/blocks.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq/src/app/plan.rs, crates/kubiq/src/app/editor.rs, crates/kubiq/src/state/plan.rs, crates/kubiq/src/state/document.rs, crates/kubiq/src/ui/document.rs, crates/kubiq/src/ui/mdview/annotation.rs, crates/kubiq/tests/plan.rs, crates/kubiq/src/state/new_mission.rs, crates/kubiq/src/app/new_mission.rs, crates/kubiq/src/ui/new_mission.rs, crates/kubiq/tests/new_mission.rs, crates/kubiq/src/state/mission.rs, crates/kubiq/src/app/mission.rs, crates/kubiq/src/ui/mission/mod.rs, crates/kubiq/src/ui/mission/panel.rs, crates/kubiq/src/ui/mission/full.rs, crates/kubiq/src/ui/mission/wbs.rs, crates/kubiq/src/ui/mission/settings.rs, crates/kubiq/src/ui/mission/menu.rs, crates/kubiq/src/ui/mission/note.rs, crates/kubiq/src/state/wbs.rs, crates/kubiq/src/app/wire.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mission/prompts.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/providers.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-host/src/tasksrc/mod.rs, crates/kubiq-host/src/tasksrc/forge.rs, crates/kubiq-host/src/tasksrc/rights.rs, crates/kubiq-host/src/tasksrc/line.rs, crates/kubiq-host/src/tasksrc/wire.rs, crates/kubiq-host/src/tasksrc/store.rs, crates/kubiq-host/src/tasksrc/sync.rs, crates/kubiq-host/src/tasksrc/outbound.rs, crates/kubiq-host/src/tasksrc/service.rs, crates/kubiq-host/src/tasksrc/trello.rs, crates/kubiq-host/src/tasksrc/github/mod.rs, crates/kubiq-host/src/tasksrc/github/api.rs, crates/kubiq-host/src/tasksrc/projects/mod.rs, crates/kubiq-host/src/tasksrc/projects/memory.rs, crates/kubiq-host/src/tasksrc/projects/local.rs, crates/kubiq-host/src/tasksrc/projects/view.rs, crates/kubiq-host/src/tasksrc/projects/verbs.rs, crates/kubiq-host/src/tasksrc/projects/steps.rs, crates/kubiq-host/src/tasksrc/projects/copies.rs, crates/kubiq-host/src/tasksrc/projects/asks.rs, crates/kubiq-host/src/tasksrc/projects/agents.rs, crates/kubiq/src/state/providers.rs, crates/kubiq/src/app/providers.rs, crates/kubiq/src/state/providers_page.rs, crates/kubiq/src/app/providers_page.rs, crates/kubiq/src/ui/providers/page.rs, crates/kubiq/src/ui/providers/ways.rs, crates/kubiq/src/state/items.rs, crates/kubiq/src/app/items.rs, crates/kubiq/src/app/items_verbs.rs, crates/kubiq/src/state/items_dialogs.rs, crates/kubiq/src/ui/items/mod.rs, crates/kubiq/src/ui/items/preview.rs, crates/kubiq/src/ui/items/dialogs.rs, crates/kubiq/src/state/pulls.rs, crates/kubiq/src/app/pulls.rs, crates/kubiq/src/ui/pulls/mod.rs, crates/kubiq/src/ui/pulls/draft.rs, crates/kubiq/src/ui/board/linked.rs, crates/kubiq/tests/providers.rs, crates/kubiq/tests/work_items.rs, crates/kubiq/tests/pull_requests.rs]
 depends_on: [feat-workbench, tech-ui]
@@ -1018,7 +1018,21 @@ has nothing for is not drawn.
 
 - **Test** reads with the settings on screen. It passes, passes with limits or fails, line by line.
 - **Explore** shows what those settings give. It only reads.
-- A draft has **Save draft** and **Activate**. Activate is off while something is missing, and says what.
+- A draft has **Save draft** and **Activate**. Activate is off while something is missing.
+- **To activate** is a list at the top of a draft. It names each step and marks the ones that are
+  done. The steps are the container, one half in use, the name and a test that passes. The branch
+  pattern is a step only while it is not valid.
+- **The teams, the repositories and the areas are searchable dropdowns.** Each one takes several
+  values. A value that is picked shows as a tag under the dropdown, and its × removes it. With several
+  areas, an item of any of them matches. A new item gets the first one.
+- **Changes to work items** is **Allowed** or **View only**. With **View only**, Kubiq reads the items
+  and changes nothing at the provider: no state, assignee, comment, field, link or new item. The host
+  refuses each such write (`rights::view_only`), and a sync of the copies does not send. The groups
+  that set a change are not drawn. A pull request can still be opened, and the item's URL goes in
+  its text. **New item** and **Publish** do not offer the provider.
+- **At the start**, **On a pull request** and **At the end** each have **Do not change it** as the
+  first choice. That moment then leaves the state of the item alone.
+  At the end, the **Finish** dialog still has the state, not ticked.
 - A provider in use has **Save**. It needs a new test only when the connection or the container changed.
 - **Remove** asks in place. Leaving a changed page asks before it discards the changes.
 

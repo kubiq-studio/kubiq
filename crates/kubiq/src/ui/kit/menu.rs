@@ -639,7 +639,14 @@ fn menu_panel(
                     .font_weight(FontWeight::NORMAL)
                     .occlude()
                     .children(search_field)
-                    .children(rows)
+                    // The search field stays in place while the rows scroll.
+                    .child(
+                        div()
+                            .id("menu-rows")
+                            .max_h(px(MENU_MAX_H))
+                            .overflow_y_scroll()
+                            .children(rows),
+                    )
                     // The list is painted above whatever it hangs from — a modal's own body
                     // included, per `ui/kit/overlay.rs` — so a click on a row sits at the same
                     // screen point as a control underneath. Stopping it here is what keeps it
@@ -655,6 +662,10 @@ fn menu_panel(
     )
     .priority(layer)
 }
+
+/// The tallest a dropdown's list of rows gets, about twelve of them. A longer list scrolls, so it
+/// never runs off the window.
+const MENU_MAX_H: f32 = 340.0;
 
 /// How wide a closed [`MultiPicker`] lets its summary grow before eliding it, at `ui_scale = 1.0`.
 ///
@@ -700,6 +711,8 @@ pub struct MultiPicker {
     on_select: Option<(SharedString, IndexedAction)>,
     on_dismiss: Option<Action>,
     search: Option<(Entity<InputState>, bool)>,
+    searchable: bool,
+    summary: Option<SharedString>,
     layer: usize,
 }
 
@@ -721,12 +734,27 @@ impl MultiPicker {
             on_select: None,
             on_dismiss: None,
             search: None,
+            searchable: false,
+            summary: None,
             layer: MENU_LAYER,
         }
     }
 
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Always draw a search field, as with [`Picker::searchable`]. The picker filters the list.
+    pub fn searchable(mut self) -> Self {
+        self.searchable = true;
+        self
+    }
+
+    /// What the closed trigger says in place of the ticked values. For a caller that draws them
+    /// itself, as removable tags under the control.
+    pub fn summary(mut self, text: impl Into<SharedString>) -> Self {
+        self.summary = Some(text.into());
         self
     }
 
@@ -910,13 +938,15 @@ impl RenderOnce for MultiPicker {
             on_select,
             on_dismiss,
             search,
+            searchable,
+            summary,
             layer,
         } = self;
 
         let panel_id = ElementId::Name(format!("{id:?}-menu").into());
         let label_id = ElementId::Name(format!("{id:?}-label").into());
         let own_search = if open && search.is_none() {
-            auto_search(&id, items.len(), false, window, cx)
+            auto_search(&id, items.len(), searchable, window, cx)
         } else {
             None
         };
@@ -925,7 +955,7 @@ impl RenderOnce for MultiPicker {
             .map(|(state, _)| state.read(cx).value().trim().to_lowercase())
             .unwrap_or_default();
         let search = search.or(own_search);
-        let label = multi_label(&items, &selected, &placeholder);
+        let label = summary.unwrap_or_else(|| multi_label(&items, &selected, &placeholder));
 
         // The summary elides rather than wraps, and carries itself on the hover — which is the
         // whole list of what is ticked, said in full, exactly where a truncated one stops saying

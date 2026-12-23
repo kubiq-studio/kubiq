@@ -148,7 +148,11 @@ impl AppState {
 
     pub fn open_new_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let choice = self.items_choice(cx);
-        let Some(provider) = choice.shown(&self.trackers()).first().copied() else {
+        let makers = self.makers();
+        let shown = choice.shown(&self.trackers());
+        // The provider on screen first. One that is view only leaves the choice to the others.
+        let picked = shown.iter().find(|id| makers.contains(id));
+        let Some(provider) = picked.or(makers.first()).copied() else {
             return;
         };
         self.fill_dialog_text("", "", window, cx);

@@ -240,7 +240,12 @@ impl FinishDialog {
             item: view.re(),
             owners: Owners::of(&view.item),
             revision: view.item.revision.clone(),
-            state: StateTick::new(view, Category::Done, setup.end_state.as_deref(), !done),
+            state: StateTick::new(
+                view,
+                Category::Done,
+                setup.end_state.as_deref(),
+                !done && setup.finish_state,
+            ),
             // The tick is on when there is a summary of a mission to post.
             comment: view
                 .rights
