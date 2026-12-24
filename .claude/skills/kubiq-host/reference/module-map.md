@@ -149,7 +149,7 @@ so a nullable column would silently stop the accumulating upsert from accumulati
 | `open` / `forget` / `list` / `tasks` / `labels` / `create_label` | The work family's entry points, plus the list and tag helpers the MCP server uses |
 | `create`, `update`, `move_task`, `assign`, `delete` | Task edits (`D40` — one infallible `UpdateTask`, with move and assign as their own messages) |
 | `add_step`, `rename_step`, `remove_step`, `move_step`, `toggle_step`, `update_step` | Steps |
-| `add_comment` | Comments; the caller stamps `CommentAuthor` (`D121`) |
+| `add_comment`, `add_window_comment` | Comments; the caller stamps `CommentAuthor` (`D121`). The second is for a window, and takes the name of a plugin (`D310`) |
 | `assign_agent`, `send_to_agent` | Into the mock thread — nothing answers (`G52`) |
 | `add_live_agent`, `remove_live_agent`, `live_agent_names` | The real agents, which sit in the same lists as the mocks (`G94`) |
 | `sealed`, `warned` | A project whose file this build may not write; and telling the user once |
