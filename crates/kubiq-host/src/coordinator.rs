@@ -4450,14 +4450,10 @@ impl Coordinator {
                 project_id,
                 task_id,
                 text,
+                plugin,
             } => {
                 self.work_job(client, project_id, |work| {
-                    work.add_comment(
-                        project_id,
-                        task_id,
-                        kubiq_proto::work::CommentAuthor::User,
-                        text,
-                    )
+                    work.add_window_comment(project_id, task_id, plugin, text)
                 });
             }
             Message::AssignAgent {
@@ -8818,14 +8814,12 @@ impl Coordinator {
             Message::ToggleStep {
                 task_id, step_id, ..
             } => Box::new(move |work| work.toggle_step(project_id, task_id, step_id)),
-            Message::AddComment { task_id, text, .. } => Box::new(move |work| {
-                work.add_comment(
-                    project_id,
-                    task_id,
-                    kubiq_proto::work::CommentAuthor::User,
-                    text,
-                )
-            }),
+            Message::AddComment {
+                task_id,
+                text,
+                plugin,
+                ..
+            } => Box::new(move |work| work.add_window_comment(project_id, task_id, plugin, text)),
             other => {
                 tracing::warn!("refused on board {board}: {other:?}");
                 self.host.send(

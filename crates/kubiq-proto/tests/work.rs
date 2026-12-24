@@ -206,6 +206,34 @@ fn what_a_task_does_not_have_is_absent_from_the_encoding_rather_than_null() {
     assert!(!json.contains("\"comments\""), "and not `comments`: {json}");
 }
 
+/// The name of a plugin travels, and a comment and a message without one read as they always did.
+#[test]
+fn a_comment_of_a_plugin_travels_and_an_older_one_still_reads() {
+    let comment = Comment::by_plugin("Agent Teams", "hello".to_string(), moment());
+    let json = serde_json::to_value(&comment).unwrap();
+    assert_eq!(
+        (&json["author"], &json["plugin"]),
+        (&"plugin".into(), &"Agent Teams".into())
+    );
+    assert_eq!(serde_json::from_value::<Comment>(json).unwrap(), comment);
+
+    let older = Comment::new(CommentAuthor::User, "hello".to_string(), moment());
+    let json = serde_json::to_value(&older).unwrap();
+    assert!(json.get("plugin").is_none(), "{json}");
+    assert_eq!(serde_json::from_value::<Comment>(json).unwrap(), older);
+
+    let message = serde_json::to_value(Message::AddComment {
+        project_id: ProjectId::generate(),
+        task_id: TaskId::generate(),
+        text: "hello".to_string(),
+        plugin: None,
+    })
+    .unwrap();
+    assert!(!message.to_string().contains("plugin"), "{message}");
+    let back: Message = serde_json::from_value(message).unwrap();
+    assert!(matches!(back, Message::AddComment { plugin: None, .. }));
+}
+
 #[test]
 fn a_work_message_travels_as_its_variant_name_and_a_payload() {
     let project_id = ProjectId::generate();

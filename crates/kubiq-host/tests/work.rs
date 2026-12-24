@@ -933,6 +933,39 @@ fn a_comment_stamps_its_author_and_refuses_empty_text() {
     assert_eq!(after.comments[1].author, CommentAuthor::User);
 }
 
+/// A window can say that a comment is a plugin's, and then it is not the user's any more (`D310`).
+#[test]
+fn a_comment_of_a_plugin_has_the_plugin_as_its_author() {
+    let (_store, mut work, project) = unseeded();
+    let task = created(&work.create(project, "one".to_string(), None));
+    let mut say = |plugin: Option<&str>, text: &str| {
+        let plugin = plugin.map(str::to_string);
+        let after = changed(&work.add_window_comment(project, task.id, plugin, text.to_string()));
+        after.comments.last().unwrap().clone()
+    };
+
+    let own = say(None, "mine");
+    assert_eq!((own.author, own.plugin), (CommentAuthor::User, None));
+
+    let theirs = say(Some(" Agent\n\u{7}Teams "), " do this ");
+    assert_eq!(theirs.author, CommentAuthor::Plugin);
+    assert_eq!(theirs.plugin.as_deref(), Some("Agent Teams"));
+    assert_eq!(theirs.text, "do this");
+    assert_eq!(theirs.signature(), "plugin \u{b7} Agent Teams");
+
+    // No name makes it the user's, and a long one is cut.
+    let nameless = say(Some(" "), "x");
+    assert_eq!(
+        (nameless.author, nameless.signature()),
+        (CommentAuthor::Plugin, "plugin".into())
+    );
+    let long = say(Some(&"n".repeat(500)), "x");
+    assert_eq!(
+        long.plugin.unwrap().len(),
+        kubiq_proto::work::PLUGIN_NAME_CHARS
+    );
+}
+
 #[test]
 fn a_label_named_this_session_is_listed_even_before_a_card_uses_it() {
     let (_store, mut work, project) = unseeded();

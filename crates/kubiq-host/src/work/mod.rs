@@ -1003,12 +1003,36 @@ impl Work {
         author: CommentAuthor,
         text: String,
     ) -> Vec<Reply> {
+        self.push_comment(project, task, Comment::new(author, text, Utc::now()))
+    }
+
+    /// Append what a window sent: the user's words, or those of the plugin it names (`D310`).
+    pub fn add_window_comment(
+        &mut self,
+        project: ProjectId,
+        task: TaskId,
+        plugin: Option<String>,
+        text: String,
+    ) -> Vec<Reply> {
+        let comment = match plugin {
+            Some(name) => Comment::by_plugin(&name, text, Utc::now()),
+            None => Comment::new(CommentAuthor::User, text, Utc::now()),
+        };
+        self.push_comment(project, task, comment)
+    }
+
+    fn push_comment(
+        &mut self,
+        project: ProjectId,
+        task: TaskId,
+        mut comment: Comment,
+    ) -> Vec<Reply> {
         self.with_task(project, task, |record| {
-            let text = text.trim().to_string();
-            if text.is_empty() {
+            comment.text = comment.text.trim().to_string();
+            if comment.text.is_empty() {
                 return Err("a comment needs some text".to_string());
             }
-            record.comments.push(Comment::new(author, text, Utc::now()));
+            record.comments.push(comment);
             Ok(true)
         })
     }

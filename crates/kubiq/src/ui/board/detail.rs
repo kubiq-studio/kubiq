@@ -411,10 +411,12 @@ fn body(
                 .child("No comments yet.")
         }))
         .children(task.comments.iter().map(|comment| {
-            let author = match comment.author {
-                CommentAuthor::User => "user",
-                CommentAuthor::Agent => "agent",
-                CommentAuthor::Kubiq => "kubiq",
+            // The words of a plugin stand out: the user did not write them, and an agent reads them.
+            let ink = match comment.author {
+                CommentAuthor::Plugin => theme::warning(),
+                CommentAuthor::User | CommentAuthor::Agent | CommentAuthor::Kubiq => {
+                    theme::text_muted()
+                }
             };
             let when = comment.created_at.format("%Y-%m-%d %H:%M").to_string();
             div()
@@ -427,7 +429,7 @@ fn body(
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .child(mono(author, theme::text_muted()))
+                        .child(mono(comment.signature(), ink))
                         .child(mono("\u{b7}", theme::text_faint()))
                         .child(
                             mono(when, theme::text_faint())

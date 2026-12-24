@@ -820,6 +820,7 @@ fn comment_row(
         CommentAuthor::User => ("you", theme::text_muted()),
         CommentAuthor::Agent => ("agent", theme::agent_controlled()),
         CommentAuthor::Kubiq => ("kubiq", theme::text_muted()),
+        CommentAuthor::Plugin => ("plugin", theme::warning()),
     };
     let when = comment.created_at.format("%Y-%m-%d %H:%M").to_string();
     let mut root = div().flex().flex_col().gap_0p5();
@@ -857,16 +858,18 @@ fn comment_row(
                     .child("edited")
             }))
             .child(div().flex_1().min_w(px(0.)))
-            .children((!agent && !editing).then(|| {
-                ghost_button(
-                    eid2("plan-comment-edit", comment_id, "btn"),
-                    None,
-                    "Edit",
-                    window.listener_for(view, move |this, _, window, cx| {
-                        this.compose_edit(annotation_id, comment_id, window, cx)
-                    }),
-                )
-            })),
+            .children(
+                (comment.author == CommentAuthor::User && !editing).then(|| {
+                    ghost_button(
+                        eid2("plan-comment-edit", comment_id, "btn"),
+                        None,
+                        "Edit",
+                        window.listener_for(view, move |this, _, window, cx| {
+                            this.compose_edit(annotation_id, comment_id, window, cx)
+                        }),
+                    )
+                }),
+            ),
     )
     .child(if editing {
         composer_field(app, doc, "Save", view)

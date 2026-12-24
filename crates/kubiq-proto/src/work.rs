@@ -369,6 +369,9 @@ pub enum CommentAuthor {
     Agent,
     /// Written by the mission runner itself — see [`Comment::event`].
     Kubiq,
+    /// Written by a plugin of the interface, which [`Comment::plugin`] names. Its words are not the
+    /// user's, and an agent that reads them is told so.
+    Plugin,
 }
 
 impl CommentAuthor {
@@ -377,6 +380,7 @@ impl CommentAuthor {
             CommentAuthor::User => "user",
             CommentAuthor::Agent => "agent",
             CommentAuthor::Kubiq => "kubiq",
+            CommentAuthor::Plugin => "plugin",
         }
     }
 }
@@ -401,7 +405,14 @@ pub struct Comment {
     /// words. The text is the prose that goes with it (feedback, findings, a reason).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<RunEvent>,
+    /// The name of the plugin that wrote it. Present exactly when the author is
+    /// [`CommentAuthor::Plugin`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
 }
+
+/// The most characters of the name of a plugin on a comment.
+pub const PLUGIN_NAME_CHARS: usize = 80;
 
 /// Who a comment is addressed to. The comment is still on the thread for everyone; this is what
 /// the host acts on, delivering it as a prompt to an agent.
@@ -431,6 +442,31 @@ impl Comment {
             to,
             edited_at: None,
             event: None,
+            plugin: None,
+        }
+    }
+
+    /// A comment of a plugin. The name is one line of [`PLUGIN_NAME_CHARS`] at most, and a name with
+    /// nothing in it still leaves the author a plugin.
+    pub fn by_plugin(name: &str, text: String, now: DateTime<Utc>) -> Self {
+        let name: String = name
+            .split(|c: char| c.is_whitespace() || c.is_control())
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(PLUGIN_NAME_CHARS)
+            .collect();
+        let mut comment = Self::new(CommentAuthor::Plugin, text, now);
+        comment.plugin = Some(name);
+        comment
+    }
+
+    /// Who wrote it, in words: the author, and the name when it is a plugin.
+    pub fn signature(&self) -> String {
+        match self.plugin.as_deref().filter(|name| !name.is_empty()) {
+            Some(name) => format!("{} \u{b7} {name}", self.author.label()),
+            None => self.author.label().to_string(),
         }
     }
 
@@ -695,9 +731,7 @@ impl TaskRecord {
     pub fn waiting_on(&self, tasks: &[TaskRecord]) -> Vec<TaskId> {
         self.prerequisites
             .iter()
-            .filter(|id| {
-                !tasks.iter().any(|t| t.id == **id && satisfies(t, self))
-            })
+            .filter(|id| !tasks.iter().any(|t| t.id == **id && satisfies(t, self)))
             .copied()
             .collect()
     }
