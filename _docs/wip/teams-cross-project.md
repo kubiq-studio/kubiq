@@ -5,13 +5,16 @@ kind: wip
 status: current
 summary: How the Teams screen draws every open project's agents at once — a second rail entry in the APP group that the span is read off, one merged projection built from each project's `live_work`, an owner map that answers "whose agent is this" for every write the screen makes, and what the rail, the titlebar and a `kubiq://` link keep meaning when the canvas is about more than one project.
 read_when: you are changing what the Teams screen is scoped to, or adding a reader that must work when the canvas spans several projects
-updated: 2026-09-25
+updated: 2026-12-24
 verified: 2026-12-15
 code_anchors: [crates/kubiq/src/state/teams.rs, crates/kubiq/src/app/teams.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/ui/teams/mod.rs, crates/kubiq/src/ui/teams/graph.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/tests/teams.rs]
 depends_on: [feat-workbench, tech-ui, wip-teams-layout-spike]
 ---
 
 # Teams across projects
+
+> **Status, 2026-12-24.** The work is in the tree. Open: `G325` and `G326`.
+> [`../features/workbench.md`](../features/workbench.md) and `D154` own the facts.
 
 A window holds every open project's state at once — `AppState.projects` is a whole `OpenProject` per
 project, not a cache of the active one. What is single-project is not the data but the *reach*:
@@ -280,7 +283,7 @@ are a decision rather than a missing sibling.
 |---|---|---|
 | W1 | `TeamsSpan`, `window_work`, the `AppState` fields, the four accessors switching on the span | `state/teams.rs`, `app/mod.rs`, `app/shell.rs`, `app/boot.rs` |
 | W2 | The writes: `settle_teams`, `end_teams_carry`, `select_in_teams`, `teams_conversation`, the composer's send, and the conversation component's readers | `app/teams.rs`, `app/agents.rs`, `app/nav.rs`, `ui/conversation/` |
-| W3 | The toolbar toggle, the project chip on cards and session pills | `app/teams_span.rs`, `ui/project_face.rs`, `ui/teams/mod.rs`, `ui/teams/graph.rs`, `ui/teams/status.rs` |
+| W3 | The second rail entry, the project chip on cards and session pills | `app/teams_span.rs`, `ui/project_face.rs`, `ui/teams/mod.rs`, `ui/teams/graph.rs`, `ui/teams/status.rs` |
 | W4 | Tests and the documents this owes | `crates/kubiq/tests/teams.rs`, `_docs/features/workbench.md`, `_docs/tech/decisions.md`, `_docs/backlog.md` |
 
 All four are in the tree. What is open is `G325` — following a teams link that names a

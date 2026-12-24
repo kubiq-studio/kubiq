@@ -11,6 +11,10 @@ verified: 2026-09-10
 
 # Grok ACP — captured from the live binary
 
+> **Status, 2026-12-24.** The bridge fixes from this capture are in `io/acp_client.rs`. A set goes through
+> `session/set_model`, `session/set_mode` or `session/set_config_option`, by the source of the option, so the
+> sentence in §2 that names one method is the record of the capture day. `G227` and `G228` are open.
+
 `crates/agent-manager/_docs/harness/grok.md` describes the **npm `@vibe-kit/grok-cli`**. The
 installed harness is a different program: xAI's official **`grok` 1.0.13** (Rust). Everything below
 was captured from `grok agent stdio` on 2026-09-10 with a real account, not inferred.

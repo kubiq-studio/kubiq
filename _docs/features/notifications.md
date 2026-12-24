@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: One bell in the titlebar over a host-owned history — a level, an origin and an optional link per notification, a badge that counts the unread, a flash that carries a click straight to where it points, and mute rules by scope, level and duration that also decide what the desktop hears.
 read_when: you are raising a notification from a subsystem, changing the bell, the notification list or a mute rule, or wiring an event that should reach the user without a screen open
-updated: 2026-09-20
+updated: 2026-12-24
 verified: 2026-12-12
 code_anchors: [crates/kubiq-proto/src/notifications.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/notifications/os.rs, crates/kubiq/src/state/notifications.rs, crates/kubiq/src/app/notifications.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/ui/notifications.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/app/ask.rs]
 depends_on: [tech-architecture, tech-transport, feat-workbench]
@@ -174,7 +174,9 @@ that failed.
 
 **Raising one from anywhere** is `AppState::raise_notification(NotificationRequest)` in the
 interface and a `Centre::raise` call in the host. Nothing raises a notification by drawing one. The
-`ConversationUpdate` arm in `crates/kubiq/src/app/wire.rs` is the first real caller: it raises a
+editor, the browser, publishing, the database screens and the diagram viewer raise their own, and so
+does the host for the entries it drops from an agent definition. The `ConversationUpdate` arm in
+`crates/kubiq/src/app/wire.rs` raises the agent ones: a
 warning, `Family::Agents`, when a conversation wants permission — any conversation, a delegate's
 own included, since the ask still blocks a turn somebody has to answer — and an info when the main
 agent's own turn ends, narrowed away from a delegate's by the work record's `parent`, since a

@@ -5,10 +5,14 @@ kind: wip
 status: draft
 summary: The state of the agent figures work, the contract that its parts share, and the default choices made on the way.
 read_when: you continue the agent figures or the companion canvas
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 # Agent figures — working notes
+
+> **Status, 2026-12-24.** The figures and the canvas are in the tree. The canvas is off by default (`D295`). The open
+> items are backlog rows `G606` to `G625`. [`../features/chat.md`](../features/chat.md) and
+> [`../tech/transport-contract.md`](../tech/transport-contract.md) own the facts.
 
 The design is [the proposal](../inbox/completed/agent-figures-proposal.md). These notes hold what it leaves open.
 

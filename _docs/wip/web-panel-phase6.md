@@ -5,13 +5,16 @@ kind: wip
 status: current
 summary: Phase 6 of the web-panel proposal as built — the container moves from an external browser into the window through `gpui-wry` on macOS and Windows, `Edit` becomes a fourth `ViewLayout` (reversing phase 5's call), a mark-and-sweep module keeps the child webview clipped to its own dock tab, sessions are settled every render rather than on a click, saving reaches the file through the existing `⌘S` path with a new `Save` bridge frame, and the explorer gains a `New Excalidraw` row. Every platform without `gpui-wry`'s finished Unix path keeps phase 5's external browser. A later addition, draw.io, is the second tenant on this same axis — it offers the same `[Edit, Preview]` layouts, the explorer gains a matching `New draw.io` row, and a new `Preview { svg }` bridge frame gives its Preview position a picture for a format the interface has no native renderer for.
 read_when: you are touching the embedded webview, the mark-and-sweep in `ui/web_view.rs`, the `Editor` `ViewLayout`, the web panel's save path, or the explorer's `New Excalidraw` row
-updated: 2026-11-28
+updated: 2026-12-24
 verified: 2026-12-15
 code_anchors: [crates/kubiq/Cargo.toml, crates/kubiq-app/Cargo.toml, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/app/editor.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/web_export/bridge.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq-host/src/files/mod.rs, crates/kubiq-host/tests/files.rs]
 depends_on: [wip-web-panel-phase2, wip-web-panel-phase3, wip-web-panel-phase45, feat-workbench, tech-decisions]
 ---
 
 # Web panels — the embedded browser
+
+> **Status, 2026-12-24.** Built. The dependency revisions below are the ones of this phase.
+> `crates/kubiq/Cargo.toml` holds the current ones. [`../features/workbench-ide.md`](../features/workbench-ide.md) owns the facts.
 
 Phase 6 of [`../inbox/completed/web-panel-proposal.md`](../inbox/completed/web-panel-proposal.md), and the unit that
 moves the container itself. Phase 5 shipped Excalidraw editable in a browser window beside Kubiq's
@@ -265,7 +268,7 @@ native — `ui/viewer/web.rs`'s spinner — rather than drawn inside the page.
 - **Nothing shrinks the diff a round trip produces.** Phase 4/5's two mitigations — writing the
   buffer only on a real change, and preserving the file's own `source`/`type` fields — are
   unchanged and still do not make a save after a session of edits a small diff.
-- **`ToWeb::Reload` is still declared and never sent.**
+- **`ToWeb::Reload` is sent to a read-only session only.** An editable session does not get it.
 
 ## Related docs
 

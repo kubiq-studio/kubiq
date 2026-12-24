@@ -5,11 +5,17 @@ kind: wip
 status: current
 summary: A counted snapshot of kubiq-host, kubiq-proto, kubiq-app and kubiq-drone (module tree, message set, concurrency, stores, security surface, placeholders, errors, tests, the drone) and a severity-ranked list of pain points with a one-line remedy each. Read-only analysis; nothing changes.
 read_when: you are deciding what to refactor or harden in the host, the protocol or the drone
-updated: 2026-10-05
+updated: 2026-12-24
 depends_on: [tech-architecture, tech-transport, feat-drone, wip-drone]
 ---
 
 # Headless side: snapshot (A) and pain points (B)
+
+> **Status, 2026-12-24.** The audit is finished. It describes the tree of 2026-10-05, so its counts and findings are
+> not current. Some findings are fixed: the bus tape redacts a `Secret`, the MCP server checks a bearer token and the
+> `Host` and `Origin` headers, the `ag` query follows `-e`, and the decoder skips an unknown message. Some are open:
+> `work/mod.rs` still serves mock sessions, the drone `BINARIES` manifest is empty, and nothing locks the config root.
+> [The code organisation proposal](../inbox/partial/code-organization-proposal.md) tracks the progress.
 
 Counts are `wc`/`grep` over the tree at `0bb6e16` (plus uncommitted UI edits). "Production" counts stop
 at the first `#[cfg(test)]` of each file, so inline test code does not inflate them. Paths are under

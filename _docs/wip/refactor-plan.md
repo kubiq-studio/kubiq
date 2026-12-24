@@ -5,11 +5,16 @@ kind: wip
 status: current
 summary: Phases 0-3 are done and so are phase 4's composition root and preference round-trip; three phase-4 items remain, each blocked or deferred for a recorded reason, and every `just verify` check passes but docs-lint — whose open question is what that lint should apply to, since most of its failures are inbox documents.
 read_when: you are picking up refactoring work ahead of the editions split
-updated: 2026-09-04
+updated: 2026-12-24
 depends_on: [inbox-editions]
 ---
 
 # Pre-editions refactoring plan
+
+> **Status, 2026-12-24.** The plan is finished. The three items left in phase 4 landed in another shape: `Message::Ext`
+> carries extension messages, `kubiq-app` takes `Contributions` through `Boot`, `RailMode` is a `SlotId` and `PanelKind`
+> has an `Extension` arm. The line counts and the `docs-lint` question below are the record of 2026-09-04.
+> [`../tech/code-map.md`](../tech/code-map.md) and [`../tech/architecture.md`](../tech/architecture.md) own the facts.
 
 Source: a four-way audit (read-only subagents) of the largest files in `kubiq`, `kubiq-host`,
 `kubiq-proto` and `agent-manager`, cross-checked against `inbox/partial/editions-proposal.md`. Deleted when

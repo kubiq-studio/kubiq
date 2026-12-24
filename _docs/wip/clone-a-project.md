@@ -5,13 +5,18 @@ kind: wip
 status: current
 summary: How a repository becomes a project — a connection's listing or a pasted URL, a branch, a destination, and the throwaway clone that is deleted when it closes. The clone half is built and covered by tests; the named OAuth registrations the connect flow picks from are built and never exercised against a live provider, which is the gap this document exists to record.
 read_when: you are changing how a repository is cloned, what an ephemeral project is, or how a connection chooses the application it authenticates as
-updated: 2026-09-10
+updated: 2026-12-24
 verified: 2026-09-29
 code_anchors: [crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/list.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq-host/src/projects.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq/src/state/clone.rs, crates/kubiq/src/app/clone.rs, crates/kubiq/src/ui/clone.rs, crates/kubiq/src/ui/kit/menu.rs]
 depends_on: [feat-workbench, feat-connectors, tech-transport, tech-version-control]
 ---
 
 # Cloning a project
+
+> **Status, 2026-12-24.** The clone surface, the ephemeral clones, the named registrations and the two folder settings
+> are in the tree. Open: a run against a live provider, and backlog rows `G150` to `G152`, `G157` to `G159` and `G32`.
+> [`../features/workbench.md`](../features/workbench.md) and [`../features/connectors.md`](../features/connectors.md)
+> own the facts.
 
 Before this, the only way a project entered the catalogue was to point the folder dialog at a folder
 that existed. Connectors shipped an authenticated identity at GitHub, GitLab, Gitea, Azure DevOps,

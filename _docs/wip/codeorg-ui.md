@@ -5,11 +5,15 @@ kind: wip
 status: current
 summary: A counted snapshot of the interface crate (module tree, sizes, state, rendering, tests) and a ranked list of pain points. Read-only analysis.
 read_when: you are deciding what to refactor in the interface crate
-updated: 2026-10-05
+updated: 2026-12-24
 depends_on: [tech-architecture, tech-ui]
 ---
 
 # Code organisation audit — `crates/kubiq` (GPUI interface)
+
+> **Status, 2026-12-24.** The audit is finished. It describes the tree of 2026-10-05, so its counts are not current.
+> For example, `ui/settings.rs` is about 6,600 lines and `src/app/` holds more than 80 files. The large files are not
+> split. [The code organisation proposal](../inbox/partial/code-organization-proposal.md) tracks the progress.
 
 Read-only survey, 2026-10-05. Paths are relative to `crates/kubiq/` unless noted. Counts are from
 grep/wc and approximate where marked `~`. Inline-test counts include `#[cfg(test)]` modules.

@@ -3,15 +3,19 @@ id: wip-indexing
 title: Indexing a project
 kind: wip
 status: current
-summary: What Kubiq keeps about a project so a search need not re-read it — a per-project level defaulting from an application setting, a full-text index that selects candidate files for the existing content search rather than answering it, and at `full` an in-memory symbol table the nav worker answers go-to-definition from. Both halves are built on the host; no interface surface reads the symbol half yet.
+summary: What Kubiq keeps about a project so a search need not re-read it — a per-project level defaulting from an application setting, a full-text index that selects candidate files for the existing content search rather than answering it, and at `full` an in-memory symbol table the nav worker answers go-to-definition from. Both halves are built, and the interface reads them.
 read_when: you are changing what Kubiq indexes, how a content search is answered, or what the indexing level means
-updated: 2026-12-07
+updated: 2026-12-24
 verified: 2026-12-07
 code_anchors: [crates/kubiq-host/src/index/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-host/src/index/admit.rs, crates/kubiq-host/src/nav/references.rs, crates/kubiq-code/src/project.rs, crates/kubiq-host/src/index/text.rs, crates/kubiq-host/src/index/symbols.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/nav/lookup.rs, crates/kubiq-host/src/index/ceiling.rs, crates/kubiq-host/src/search/worker.rs, crates/kubiq-host/src/search/hits.rs, crates/kubiq-host/src/search/walk.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/sink/project.rs]
 depends_on: [tech-architecture, tech-transport, tech-structure, feat-workbench]
 ---
 
 # Indexing a project
+
+> **Status, 2026-12-24.** The level, the full-text index, the symbol table and the interface that reads it are in the
+> tree. Open: definition anchors in the web export, `G154` and `G155`. No feature or tech document holds the design of
+> the index, so this document stays the reference for it.
 
 This replaces the proposal that stood in `inbox/`. That document argued for one index — a table of
 definitions extracted with each grammar's `tags.scm` — and against a full-text index. The full-text
@@ -26,9 +30,9 @@ project reads only the files that could match, refreshed as the watcher reports 
 **Built:** the symbol table behind `full`, and the nav family that reads it (`FindDefinition`,
 `FindReferences`, `ProjectSymbols`). See "The symbol table" below.
 
-**Not built:** an interface surface that sends a nav message. Cross-file Ctrl+click, the References
-panel and the symbol picker are the interface half of phase 3. Until they land, picking `full`
-costs a parse of every file and nothing on screen reads the result.
+**Built:** the interface half. Modifier click and the popover (`ui/code_nav.rs`), the References
+panel (`ui/references.rs`) and a `#` query in the navigator send the nav messages
+(`app/code_nav.rs`).
 
 The buffer's own outline is a separate thing and does exist: `crates/kubiq/src/ui/outline.rs` parses
 the file in front of the user with tree-sitter in the interface crate, needs no host, no index and
@@ -274,8 +278,8 @@ same sink and the same accumulator.
 2. **The messages** — done, as their own nav family rather than the file family, with no
    `indexed` flag: a project below `full` gives the same answer, so the interface has nothing to
    draw differently (`_docs/tech/transport-contract.md`).
-3. **Goto-definition, the References panel and a symbol picker** in the interface, routed through
-   the `navigate` path that opens a file at a line. Phase 3 of the code navigation proposal.
+3. **Goto-definition, the References panel and a symbol picker** in the interface — done. Phase 3 of
+   the code navigation proposal.
 4. **Definition anchors in the web export.** The export's page is highlighted by highlight.js,
    which replaces `innerHTML` and destroys any anchor injected into the `<code>` block, so the
    anchors go in the existing `{{TOC}}` slot and the line ids are added after highlighting runs.

@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: The two halves — coordinator and UI — the single bus between them, the rules neither may break, and why the split is drawn before it is needed.
 read_when: you are about to add a capability that crosses the UI/coordinator line, or you want to know why the code is shaped this way
-updated: 2026-12-22
+updated: 2026-12-24
 verified: 2026-12-15
 code_anchors: [crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq/src/lib.rs, crates/kubiq/src/ext/mod.rs, crates/kubiq/src/ext/facet.rs, crates/kubiq/src/ext/id.rs, crates/kubiq/src/ext/registry.rs, crates/kubiq/src/ext/ids.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/version.rs, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/main.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/boot.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/state/windows.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/log.rs, crates/kubiq-host/src/lib.rs, crates/kubiq-proto/src/lib.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-host/src/files/mod.rs, crates/kubiq-host/src/files/diff.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/git/mod.rs, crates/kubiq-host/src/git/observe.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/projects.rs, crates/kubiq-host/src/settings.rs, crates/kubiq-host/src/store/mod.rs, crates/kubiq-host/src/store/file.rs, crates/kubiq-host/src/store/memory.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq-host/src/links.rs, crates/kubiq/src/web_export/mod.rs, crates/kubiq-host/src/mcp/mod.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-drone/src/lib.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq/src/ext/runner.rs, crates/kubiq/src/ext/viewer.rs]
 review_cycle: quarterly
@@ -30,7 +30,7 @@ the other end of the bus. The interface cannot reach around the bus because the 
 not in its dependency graph, and `just host` and `just ui` check that mechanically — the first that
 no drawing crate reaches the host's tree, the second that the host never reaches the interface's.
 
-`crates/kubiq-host` is also linkable lean: `git`, `index`, `harness`, `listener`, `desktop`, `db`, `share` and `data` each
+`crates/kubiq-host` is also linkable lean: `git`, `index`, `harness`, `listener`, `desktop`, `db`, `data`, `api` and `share` each
 gate a slice of its module tree behind a Cargo feature, `full` is all of them together, and `default`
 turns `full` on, so an ordinary build is unaffected. This is what lets a second, windowless binary
 embed the host's own `pty`, `files` and `host_meta` — a machine's terminal, files and facts — without
@@ -310,10 +310,11 @@ first window (`D177`) — and `Boot::default()` is the base itself, not a reduce
 nothing in the sequence is conditional on the binary composing it, and `Contributions::default()`
 carries the base's own registrations and nothing else, which is exactly the path the base binary
 takes. Each registry on it **arrives seeded with the base's own items** — the settings container's
-15 overlay sections and 8 project-dialog ones (`D180`), the rail container's 11 modes (`D184`), the
-bar-menu container's 4 blocks, one per top-bar menu (`T-267`), the runner-kind container's three
-kinds, make, just and mise (`D197`), the task-source container's one provider, Trello (`D189`), the
-facet container's one facet, Content (`ext::facet`), and the runner-source registry's same three —
+overlay and project-dialog sections (`D180`), the rail container's modes (`D184`), the
+bar-menu container's blocks, one per top-bar menu (`T-267`), the runner-kind container's three
+kinds, make, just and mise (`D197`), the task-source registry's two providers, Trello and GitHub
+(`D189`), the facet container's two facets, Content and Query (`ext::facet`), and the runner-source
+registry's same three —
 because a contribution may relabel,
 reorder and remove them and not only append to them; what it does not carry is anything the base
 then depends on having been contributed. The viewer container (`D204`) arrives
@@ -351,9 +352,9 @@ than redeclaring its modules, so the tree is compiled once. All real logic sits 
 **A window is one `AppState`.** Several may be open, each holding its own projects and pointed at
 one of them. They share the palette, the window registry and the bus's hub, all of which are
 process-wide, and nothing else — so any state that ought to be global needs a home outside
-`AppState` before it can be shared. Which project a window points at is what nine of the ten rail
-modes are about; the tenth, Teams, is scoped by a span of its own and may read across every project
-the window holds (`D154`).
+`AppState` before it can be shared. Which project a window points at is what most rail modes are
+about. Teams is scoped by a span of its own and may read across every project the window holds
+(`D154`).
 
 **There is one host per process**, started by the binary before the first window and outliving every
 one of them. A window attaches to it and gets a `Client`; the host reads every client through one
@@ -456,13 +457,13 @@ main → app → ui → state → messages
         ↘                 ↑
           bus ────────────┤
         ↗                 │
-      orchestrator → pty ─┘
+      coordinator → pty ──┘
 ```
 
 Arrows point at what a module may name. `messages` sits at the bottom and depends on nothing, which
 is what lets both halves share it without either becoming the other's dependency; `bus` sits just
 above it, naming the contract and nothing else, which is why both halves may name `bus`. Nothing
-under `ui/` may name `orchestrator` or `pty`; nothing under `orchestrator` or `pty` may name `ui`.
+under `ui/` may name `coordinator` or `pty`; nothing under `coordinator` or `pty` may name `ui`.
 
 Three dependencies come from outside the crate. `portable-pty` gives the coordinator cross-platform
 pseudo-terminals. GPUI, with the `gpui-component` widget set, gives the UI its rendering, and

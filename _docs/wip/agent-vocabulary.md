@@ -5,7 +5,7 @@ kind: wip
 status: draft
 summary: What landed in the round that made a login reach its harness's runtime, gave a conversation its model, thinking level and mode, turned the IDE chat into editor-like tabs, and gave every conversation a lifecycle — and what of it is verified against a running binary rather than only against tests.
 read_when: you are picking up this work, or you need to know which parts of it have been seen working and which have only been reasoned about
-updated: 2026-10-02
+updated: 2026-12-24
 verified: 2026-12-15
 code_anchors: [crates/agent-manager/src/isolate.rs, crates/agent-manager/src/harness/mod.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/store/harness.rs, crates/kubiq-host/src/shells.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/chat/sidebar.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/ui/agents/column.rs]
 depends_on: [wip-agent-setup, tech-agent-manager, feat-chat, feat-workbench]
@@ -21,7 +21,12 @@ review_cycle: monthly
 > capture-shaped `$HOME` replacement it existed for are gone with the capture. The finding that
 > produced it stands — a confined login must be granted its interpreter, not only its script — and
 > lives on in `grant_config_home` and the toolchain grants. Read `D193` and `D194` in
-> [`../tech/decisions.md`](../tech/decisions.md); §2 to §4 are unaffected.
+> [`../tech/decisions.md`](../tech/decisions.md).
+
+> **Status, 2026-12-24.** The work of §2 to §4 is in the tree, with these changes. `BeginHarnessLogin` has no `probe`
+> flag. The ACP and Codex bridges accept `SetConfigOption`, so not every option is launch-time. A resume passes the
+> harness session id (`PendingConversation::resume`), so `G120` is closed. `G121` and `G122` are open.
+> [`../features/chat.md`](../features/chat.md) and [`../tech/agent-manager.md`](../tech/agent-manager.md) own the facts.
 
 This continues [`agent-setup.md`](./agent-setup.md), which owns the protocol design and the package
 order behind a real conversation. **That document stays the design; this one is the state.** Where

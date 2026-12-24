@@ -5,13 +5,16 @@ kind: wip
 status: current
 summary: Phases 4 and 5 of the web-panel proposal as built — a chrome page that fetches the host's generated import map, injects it under a per-response CSP nonce and mounts Excalidraw off the local mirror; an Edit action on the viewer header that is an axis of its own rather than a fourth ViewLayout; and a debounced `Changed` frame written into the existing `EditorState` buffer, so the dirty dot, `⌘S`, save-as and `D37`'s version check keep working with no new save path and no new message.
 read_when: you are touching the Excalidraw chrome, the Edit action, the bridge drain loop, or how a web panel's edits reach a file buffer
-updated: 2026-09-12
+updated: 2026-12-24
 verified: 2026-09-12
 code_anchors: [crates/kubiq/assets/web/excalidraw/index.html, crates/kubiq/assets/web/excalidraw/app.js, crates/kubiq/assets/web/drawio/index.html, crates/kubiq/assets/web/drawio/app.js, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/web_export/routes.rs, crates/kubiq/src/web_export/assets.rs, crates/kubiq/src/web_export/archive.rs, crates/kubiq/src/ui/viewer/mod.rs]
 depends_on: [wip-web-panel-phase2, wip-web-panel-phase3, feat-workbench, tech-decisions]
 ---
 
 # Web panels — the Excalidraw chrome, and editing
+
+> **Status, 2026-12-24.** Built. Phase 6 replaced the separate `Edit` action with `ViewLayout::Edit` and embedded
+> the browser on macOS and Windows. [`../features/workbench-ide.md`](../features/workbench-ide.md) owns the facts.
 
 Phases 4 and 5 of [`../inbox/completed/web-panel-proposal.md`](../inbox/completed/web-panel-proposal.md), and the last
 unit of it. Phase 2 built the origin, the token and the typed bridge; phase 3 built the fetch that
@@ -190,9 +193,8 @@ who wants a tidy diff should not round-trip a file they did not change.
 - **The nonce forced `index.html` to be a template.** It is `include_str!`-ed in both profiles and
   substituted per response, like `web-export/template.html`; only `app.js` is gzipped. A ~1 KB page
   over loopback loses nothing by it.
-- **`ToWeb::Reload` is declared and never sent.** A file changed on disk while a session is open
-  does not push the new text into the component. The buffer reload path exists
-  (`OpenFile::reload`); wiring it to the bridge was not done.
+- **`ToWeb::Reload` was not sent by this phase.** The window now sends it to a read-only session
+  (`app/web_panel.rs`).
 - **`ToWeb::SaveRequested` is handled in the chrome and never sent by the window.** `⌘S` writes
   what the buffer holds, which is at most 600 ms behind the drawing. Sending it before a save would
   make `⌘S` asynchronous, which is a larger change than this unit.

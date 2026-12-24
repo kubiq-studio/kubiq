@@ -5,13 +5,16 @@ kind: wip
 status: current
 summary: Why the teams graph grows into a tower nobody can read in a rectangular viewport, what the two halves of the spike measured — a Python tool that renders an arrangement and scores it, and a teamsim section of the kitchen sink that drives the production arrangements from the same scenario file — what the measurements say to change, and what five further shapes (organic, multiradial, spider, hex, islands) came out at.
 read_when: you are changing how the teams graph arranges its blocks, adding an arrangement, or picking up what this spike left open
-updated: 2026-09-23
+updated: 2026-12-24
 verified: 2026-09-26
 code_anchors: [crates/kubiq/src/state/layout.rs, crates/kubiq/src/state/shapes.rs, crates/kubiq/src/state/teamsim.rs, crates/kubiq/src/ui/sink/teamsim.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/teams/graph.rs, _tools/teamsim/algos.py, _tools/teamsim/shapes.py, _tools/teamsim/FORMAT.md]
 depends_on: [feat-workbench, tech-ui]
 ---
 
 # Teams block positioning
+
+> **Status, 2026-12-24.** The spike is finished and its arrangements are in the tree. Open: `G305` to `G308` and `G335`.
+> [`../features/workbench.md`](../features/workbench.md) owns the Teams screen.
 
 The teams graph had four arrangements and all four grew downward. A canvas that runs five viewport
 heights is not read, it is scrolled past, and the whitespace beside it is the room the arrangement
@@ -153,8 +156,8 @@ the picture the canvas draws, box for box.
 **The plain card's own size has since become a second parameter, and the Rust and the port disagree
 about it.** `state::layout::ring_box`/`card_box`/`card_lead`, the `stack` family and every
 `inside_*` in the Rust now take an explicit `card: (f32, f32)` alongside the ring, because `Teams`
-draws its own card shorter than `[Teams]`'s (`TEAMS_CARD_HEIGHT`, `CARD_HEIGHT - 16.0`) and one
-packer now lays both out. `_tools/teamsim/algos.py` still reads a bare module-level `CARD_HEIGHT =
+draws its card shorter (`TEAMS_CARD_HEIGHT`, `CARD_HEIGHT - 16.0`) than the `CARD_HEIGHT` that the
+engine's tests and the sink's teamsim bench pack against. `_tools/teamsim/algos.py` still reads a bare module-level `CARD_HEIGHT =
 140.0` and `SUB_HEIGHT = 96.0` — this spike's own numbers, before either constant moved — so **the
 port is no longer constant for constant** on this one point; see `G335` in the backlog.
 

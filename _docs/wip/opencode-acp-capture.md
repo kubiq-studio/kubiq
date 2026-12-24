@@ -11,6 +11,9 @@ verified: 2026-09-13
 
 # opencode ACP — captured from a live session
 
+> **Status, 2026-12-24.** The five changes of §4 are in `crates/agent-manager/src/io/acp_client.rs`. The rest of this
+> document is the record of the capture.
+
 Everything below was captured from a real `opencode acp` session on 2026-09-12 — opencode
 **1.18.28**, the kubiq-agent session `ses_f63e56491ffePLNaX3yhGLaZ61`, agent id
 `01M2E1J73WAHT2GBBHJBVYB5XN` — over most of a two-turn task. The frames are the kubiq bus stream

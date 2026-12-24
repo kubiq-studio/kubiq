@@ -15,8 +15,11 @@ the multiplexing, the configuration and the window around it.
 | Claude Code | `claude` |
 | Codex | `codex` |
 | opencode | `opencode` |
-| Gemini CLI | `gemini` |
 | GitHub Copilot CLI | `copilot` |
+| Grok | `grok` |
+
+Kubiq also offers the agents of the [ACP registry](https://agentclientprotocol.com) that your machine
+can run, such as Gemini CLI. They get their MCP servers from Kubiq, and keep your own configuration.
 
 ## Tech stack
 
@@ -33,7 +36,11 @@ kubiq/
 ├── Cargo.toml            workspace manifest
 ├── Justfile              every command anyone runs
 ├── crates/
-│   ├── kubiq/             the desktop application
+│   ├── kubiq-app/        the binary, and the only crate that names both halves
+│   ├── kubiq/            the interface half, on GPUI
+│   ├── kubiq-host/       the host half: processes, pseudo-terminals, the project catalogue
+│   ├── kubiq-proto/      the messages between the two halves
+│   ├── kubiq-*/          the drone, the tunnels and twelve engine crates
 │   └── agent-manager/    harness-management library, plus its `am` CLI
 ├── vendor/               third-party crates carried in-tree, kept close to upstream
 ├── _docs/                documentation — start at _docs/INDEX.md

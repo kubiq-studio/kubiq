@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: What a pane shows, how exactly one of them holds focus, how a resize reaches the harness, and how a pane is moved around the window's dock.
 read_when: you are changing where a pane sits, pane focus, resize, pane chrome, or how terminal bytes reach the screen
-updated: 2026-12-15
+updated: 2026-12-24
 verified: 2026-12-15
 code_anchors: [crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/editor.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/new_pane_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/tools.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/tests/coordinator.rs, crates/kubiq-host/src/pty/mod.rs, crates/kubiq-host/src/shells.rs, vendor/gpui-terminal/src/view.rs, vendor/gpui-terminal/src/render.rs, vendor/gpui-terminal/src/input.rs, vendor/gpui-terminal/src/mouse.rs, vendor/gpui-terminal/src/clipboard.rs, vendor/gpui-terminal/src/event.rs, vendor/gpui-terminal/src/terminal.rs, crates/kubiq-host/src/runners/mod.rs, crates/kubiq-host/src/pty/stop.rs]
 depends_on: [tech-transport]
@@ -259,7 +259,7 @@ font metrics are known. Everything downstream speaks columns and rows.
 size is `theme::content_base()` — the same base the file editor and the explorer tree are drawn at
 — and an emulator already open is dressed to match when it changes rather than waiting for a
 restart. A zoom that only reached the next pane to open would not be a zoom, so
-`AppState::set_content_font_size()` reconfigures every emulator in every project the window holds,
+`AppState::redress_terminals()` reconfigures every emulator in every project the window holds,
 debounced behind `AppState::settle_metrics`. See `tech/ui-and-design.md` and `D151`.
 
 **A pane starts at 80×24 and is told the truth a frame later.** The harness has to be started before
@@ -379,7 +379,7 @@ terminal may sit in, and the tab, its dot, its Hide and its Close, belong to the
 pane ID and draws that pane's `TerminalView`, or the line a panel whose emulator has gone shows, and
 `config()` is the `TerminalConfig` every emulator is built with — taking the font size alongside the
 geometry, so a pane's text follows the content family's global base, `theme::content_base()`
-(`AppState::set_content_font_size()` rebuilds it from a fresh `config()` when the size changes). The
+(`AppState::redress_terminals()` rebuilds it from a fresh `config()` when the size changes). The
 pane is named rather than found
 through focus, because every pane has a panel of its own and which of them the user is typing into
 is the dock's answer. The view comes from the

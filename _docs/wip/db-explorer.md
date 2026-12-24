@@ -5,13 +5,18 @@ kind: wip
 status: draft
 summary: The design for bringing the database-explorer proof into the base as an opt-in rail mode after IDE — a fifth crate `kubiq-db` (the engine, drivers behind a feature), a database message family scoped by project, host-side sessions on worker threads with three read-only layers, connections in a tracked `db.toml` with passwords AES-256-GCM encrypted under a per-install key kept in the OS keychain, three new panel kinds (explorer left, table tabs centre, SQL tabs bottom), a Databases section in project settings, and the ordered work packages that build it.
 read_when: you are building any part of the DB rail mode — the `kubiq-db` crate, the database message family, the host's sessions or secrets, the explorer, table or SQL panels, or the Databases settings section
-updated: 2026-12-15
+updated: 2026-12-24
 verified: 2026-12-15
 code_anchors: [crates/kubiq/src/ui/rail.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/kb/mod.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-host/src/store/project_dir.rs, crates/kubiq-host/src/connectors/store.rs]
 depends_on: [tech-architecture, tech-transport, feat-workbench, tech-decisions, wip-kb]
 ---
 
 # The database explorer — a DB rail mode, from the proof to the base
+
+> **Status, 2026-12-24.** The work is finished. The DB mode and the `kubiq-db` crate are in the tree, and they differ
+> from this plan: more engines, more panel kinds and more database screens. Next steps 1 and 3 landed (the
+> `kubiq-sql-read` and `kubiq-sql-write` MCP servers, and `db/tunnel.rs`). This record does not check steps 2 and 4.
+> [`../features/workbench-db.md`](../features/workbench-db.md) owns the facts.
 
 ## What this is
 

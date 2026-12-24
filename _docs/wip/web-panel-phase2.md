@@ -3,15 +3,18 @@ id: wip-web-panel-phase2
 title: Web panels — the origin and the bridge
 kind: wip
 status: current
-summary: Phase 2 of the web-panel proposal as built — the `_web/<app>/<token>/` routes on the interface's existing loopback server, a per-panel token from the platform's CSPRNG, two frame queues per session with a long-poll that answers on its own thread, the two-transport `bridge.js` shim, and a demo tenant that proves the loop. The container is the external browser; the embedded `wry` webview was not built and the shim carries its half anyway.
+summary: Phase 2 of the web-panel proposal as built — the `_web/<app>/<token>/` routes on the interface's existing loopback server, a per-panel token from the platform's CSPRNG, two frame queues per session with a long-poll that answers on its own thread, the two-transport `bridge.js` shim, and a demo tenant that proves the loop. This phase used the external browser as the container; phase 6 embeds it on macOS and Windows.
 read_when: you are opening a web panel, adding a tenant to the bridge, or changing the `_web` routes or the session token
-updated: 2026-12-16
+updated: 2026-12-24
 verified: 2026-10-06
 code_anchors: [crates/kubiq/src/web_export/server.rs, crates/kubiq/src/web_export/routes.rs, crates/kubiq/src/web_export/bridge.rs, crates/kubiq/src/web_export/assets.rs, crates/kubiq/src/web_export/archive.rs, crates/kubiq/assets/web/bridge.js, crates/kubiq/build.rs]
 depends_on: [tech-architecture, tech-structure, tech-decisions, feat-workbench]
 ---
 
 # Web panels — the origin and the bridge
+
+> **Status, 2026-12-24.** Built. Phase 6 later embedded the browser on macOS and Windows.
+> [`../features/workbench-ide.md`](../features/workbench-ide.md) and `D104` to `D108` own the facts.
 
 Phase 2 of [`../inbox/completed/web-panel-proposal.md`](../inbox/completed/web-panel-proposal.md): the origin, the
 token, the bridge and a demo tenant to drive them. It adds no crate dependency, no transport
@@ -135,6 +138,9 @@ phase's own boundary was.
   bundle directory the host answered with.
 - **No embedded container**, per the decision above. Still true, and now settled: the container is
   the external browser.
+
+The last point no longer holds. [`./web-panel-phase6.md`](./web-panel-phase6.md) embeds the browser on macOS
+and Windows.
 
 Two things here changed under a real tenant, and the phase-4 note carries the reasoning:
 `chrome_html` became `serve_chrome`, because a tenant answers its own policy rather than sharing

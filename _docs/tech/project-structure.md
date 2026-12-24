@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every folder in the workspace, what belongs in it, what must never go in it, and the two crates' division of labour.
 read_when: you are adding a file and are not certain where it goes, or you are new to the repository
-updated: 2026-12-22
+updated: 2026-12-24
 verified: 2026-11-01
 code_anchors: [crates/kubiq-host/src/trust.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq/src/app/browser.rs, Cargo.toml, crates/kubiq-host/src/store/usage.rs, crates/kubiq-host/src/store/project_dir.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/lib.rs, crates/kubiq/Cargo.toml, crates/kubiq-proto/Cargo.toml, crates/kubiq-host/Cargo.toml, crates/kubiq-app/Cargo.toml, crates/kubiq-drone/Cargo.toml, crates/kubiq-tunnel/Cargo.toml, vendor/gpui-terminal/Cargo.toml, _tools/icns.py]
 depends_on: [tech-architecture]
@@ -16,8 +16,8 @@ review_cycle: quarterly
 
 ## The workspace
 
-One Cargo workspace, seven crates of Kubiq's own, the harness-management library they embed, one
-vendored third-party crate, and everything else is documentation or tooling.
+One Cargo workspace, eighteen crates of Kubiq's own, the harness-management library they embed, the
+vendored third-party crates, and everything else is documentation or tooling.
 
 | Path | Holds |
 |---|---|
@@ -36,6 +36,11 @@ vendored third-party crate, and everything else is documentation or tooling.
 | `crates/kubiq-test/` | the test engine: the test model, one adapter for each tool, the report parsers, a leaf |
 | `crates/kubiq-draw/` | the drawing engine: one diagram model, Excalidraw and draw.io onto it, a leaf |
 | `crates/kubiq-tunnel/` | forwarded ports over the tunnel channel: the mux, the window's listeners, the drone's dialer |
+| `crates/kubiq-cells/` | what the notebook and the runbook share: who made a change, how a run ended, staleness, a leaf |
+| `crates/kubiq-notebook/` | the notebook engine: the `.ipynb` file, the live notebook, the Jupyter wire, a leaf |
+| `crates/kubiq-runbook/` | the runbook engine: markdown cells, their graph and their run evidence, a leaf |
+| `crates/kubiq-archify/` | the Archify engine: format, validation, layout, scene, SVG, a leaf |
+| `crates/kubiq-figure/` | agent figures: the model, the checks and the layout of a picture an agent draws |
 | `crates/kubiq/` | the desktop interface (GPUI) |
 | `crates/kubiq-app/` | the binary, the only thing that names both halves |
 | `crates/kubiq-drone/` | the windowless binary that serves one machine over a byte stream |
@@ -74,6 +79,7 @@ project's own folder — `D30` — with one exception the person creating a proj
 ├── harness-history/<project>.json   Kubiq's track of the harness conversations it ran in that
 │                            project, with their launch options — kept after they end, deleted
 │                            when the project is forgotten
+├── exec.toml                this machine's execution model instances and channel defaults
 ├── cache/
 │   └── harness-models.toml  each harness's model + reasoning-level answers, keyed on its own
 │                            version string — a cache, not a catalogue: safe to delete
@@ -109,6 +115,9 @@ One project's data directory holds the shared half:
         ├── plans/                 one markdown plan per task that carries a level, and its sidecar
         ├── missions/<task ulid>/  one mission's documents: docs/, guidance included
         ├── wiki/                  knowledge-base pages the user wrote here
+        ├── apis.toml              that project's API sources — no secret and no machine value
+        ├── apis/                  the internal API collections, one folder for each source
+        ├── tests.toml             that project's test configuration
         ├── agent-definitions/     that project's own agent definitions (D174)
 ```
 
@@ -128,6 +137,14 @@ And the derived half, under `local/`:
             ├── queries/           the query store: this person's private query files, never committed
             ├── query-connections.toml   the connection each query file last ran on, a cache
             ├── kb/<root ulid>/    a cloned knowledge-base repository, re-fetchable
+            ├── trust.toml         the fingerprints of the project layer this machine trusts
+            ├── definition-logins/ the captured login of a project's agent definitions
+            ├── api-values.toml    this machine's API variable values
+            ├── api-secrets.toml   the sealed API secrets
+            ├── api/history/       the API request history
+            ├── runbooks/          what runbook runs left on this machine
+            ├── tests/             what test runs left on this machine
+            ├── discovery.json     the draft of a project discovery
             └── remote/<label>/    a drone-served project's agent scratch folder, one per remote (D226)
 ```
 
@@ -270,8 +287,8 @@ refused that row waits for an answer rather than drawing the new mode — see
 The order is the design:
 
 1. **Copy** every entry of `project_dir::FOLLOWS` to the destination — the whole shared half:
-   `project.toml`, `tasks/`, `tasksrc.toml`, `studio.toml`, `db.toml`, `kb.toml`, `plans/`,
-   `missions/`, `wiki/`, `wikis/`, `agent-definitions/` and `catalog/`. Each of their stores
+   `project.toml`, `tasks/`, `tasksrc.toml`, `studio.toml`, `db.toml`, `kb.toml`, `apis.toml`,
+   `apis/`, `tests.toml`, `plans/`, `missions/`, `wiki/`, `wikis/`, `agent-definitions/` and `catalog/`. Each of their stores
    resolves its directory through the pointer (`ProjectDirs`, or `ProjectData::resolved` for a
    store that holds only the config root), so a moved entry lands where its reader looks. An
    allow-list is the side that fails safely: an entry nobody named stays where it is.
@@ -347,8 +364,10 @@ the reason `agent-manager` builds with `--no-default-features` — the applicati
 the CLI or the TUI. The boundary in detail is in [`agent-manager.md`](./agent-manager.md).
 
 `kubiq-host` itself carries a matching split, in `crates/kubiq-host/Cargo.toml`'s `[features]` table:
-five features, each gating a slice of its module tree and the dependencies only that slice needs,
-plus `full` — what `default` turns on — which is all five together and what `coordinator` needs. An
+features that gate a slice of its module tree and the dependencies only that slice needs, plus
+`full` — what `default` turns on — which is `git`, `index`, `harness`, `listener`, `desktop`, `db`,
+`share`, `data` and `api`, and what `coordinator` needs. `elk` and `assist-apple` are outside `full`,
+and `kubiq-app` turns them on. An
 ordinary `cargo build` is unaffected; the split exists for a lean embedder that wants the pseudo-terminal, file and machine-facts core without the rest. `crates/kubiq-drone` is that embedder — a
 windowless binary Kubiq puts on another machine, serving its terminal, files, search and facts over
 one duplex byte stream. It depends on `kubiq-host` with `--no-default-features` and on `kubiq-proto`,
@@ -361,18 +380,23 @@ never on `crates/kubiq`, and [`../features/drone.md`](../features/drone.md) is w
 | `harness` | `agent`, `conversation`, `conversation_record`, `gc`, `quota`, `mcp`, `assist`, `cli_shortcut`, `work`, `store/usage.rs`, `plan::service` (`Plans`, `Handle`, `Target`, `Saver` — checks a task's level through `work`) | `agent-manager`, `rusqlite` |
 | `listener` | `remote`, `connectors`, `web_assets` | `rustls` and its certificate crates, `tiny_http`, `ureq`, `rand` |
 | `desktop` | `notifications`, `shell_integration` (beside `cli_shortcut`: *Open in Kubiq* on Explorer's right-click menu, through per-user registry keys), and deleting to the platform's trash | `notify-rust`, `trash`, `winreg` (Windows only) |
+| `db` | `db/` (turns on `harness` and `listener`) | `kubiq-db`, `ring`, `base64`, `rustls` |
+| `data` | the object-store drivers of `data/` (turns on `db`) | `kubiq-store/drivers` |
+| `api` | `api/` (turns on `db`) | `kubiq-http` |
+| `share` | `share/` (turns on `harness` and `listener`) | `tungstenite`, `zip`, `ring`, `base64` |
 
 **`harness` and `listener` are not independently buildable, whatever the table above suggests**
 (T-235). Each gate is *written* as if its feature stood alone, but the lib does not compile with
 only one of the pair on: `connectors/store.rs` names `agent_manager`, and so needs `harness` even
 though `connectors` sits behind `listener`; `assist/` names `crate::connectors`, and so needs
 `listener` even though `assist` sits behind `harness`. The configurations this crate really builds
-in are nothing, `git`, `index`, `desktop`, the `harness` + `listener` pair, and `full` — and a
+in are nothing, `git`, `index`, `desktop`, the `harness` + `listener` pair and the features that turn
+that pair on, and `full` — and a
 `[[test]]` naming a module behind either half of that pair has to require **both**, which is why
 `tasksrc_sync` and `tasksrc_outbound` do. The `[features]` table in `crates/kubiq-host/Cargo.toml`
 carries the same warning; untangling it is not filed as work.
 
-`coordinator` itself is gated on `full`, because it needs all five. `links` is deliberately **not**
+`coordinator` itself is gated on `full`, because it needs all of them. `links` is deliberately **not**
 gated — a byte scanner with no dependency of its own, gating it would fork `pty`'s read loop for a
 crate it never pulls in. What stays in every build: `pty/`, `files/` minus `diff.rs`, `browse`,
 `path`, `host_path`, `shells`, `host_meta`, `watch/`, `search/`, `projects`, `health`, `config`,
@@ -381,10 +405,11 @@ crate it never pulls in. What stays in every build: `pty/`, `files/` minus `diff
 dependency on `work`, so its format stays readable without the `harness` feature. A `Diff` request without `git`
 and a `Trash` path operation without `desktop` each answer `FileError::Failed` naming what the build
 lacks, rather than going unanswered. `just relay` builds this lean configuration and checks that
-none of the five features' crates reached its tree — [`operations.md`](./operations.md) owns the
+no gated crate that it names reached its tree — [`operations.md`](./operations.md) owns the
 recipe.
 
-`crates/kubiq` carries one feature of its own, `quickjs`, which pulls in `rquickjs` — the embedded
+`crates/kubiq` carries two features of its own. `html-figures`, in its `default`, pulls in the
+`takumi` HTML renderer for agent figures. `quickjs` pulls in `rquickjs` — the embedded
 interpreter behind the kitchen sink's script page — and a `[[test]]` target that requires it, so a
 build without the feature compiles no test that needs an interpreter. It is **not** in that
 crate's `default`: `crates/kubiq-app` turns it on, so the one manifest that names both halves is
@@ -398,7 +423,7 @@ headless build `operations.md` describes, with no script page and no interpreter
 interpreter still syntax-checks a buffer and still compiles TypeScript to JavaScript. `D127` is the
 interpreter and its cost, `D128` the front end in front of it.
 
-## Inside Kubiq's seven crates
+## Inside Kubiq's crates
 
 Module by module, and what must never appear in each. The generated tree, with every file, is in
 [`code-map.md`](./code-map.md). Which crate a module sits in is itself the first rule: the
@@ -419,7 +444,7 @@ interface does not depend on the host, so a module in the wrong crate does not c
 | `kubiq-proto/src/drone/` | The generated manifest of cross-built drone binaries, the `uname -sm` → triple map, the local cache path and the hash verifier — here rather than in `kubiq-host` because `crates/kubiq` shells to `ssh` itself and cannot name that crate | A signature, a fetch, or a path on a remote machine |
 | `kubiq-host/src/coordinator.rs` | Spawn, supervise and reap harness processes; answer the bus | Rendering, layout, colour |
 | `kubiq-host/src/remote.rs` | The listener that lets a UI on another machine attach: an accept thread, a thread per connection, a token handshake over HTTP, then raw `wire` frames onto an ordinary `Hub::connect()` client | A special case for any message family, TLS, or a second kind of client |
-| `kubiq-host/src/git/` | A project's repository, observed off the coordinator's thread | A write into the repository, including the index stat cache |
+| `kubiq-host/src/git/` | A project's repository, observed and written off the coordinator's thread | A write that nobody asked for: a status walk leaves the index stat cache alone |
 | `kubiq-host/src/repos/` | Listing a remote's repositories, and cloning one into a folder, on a thread of its own per clone | A read of an existing repository — that is `git/` — or a write into one |
 | `kubiq-host/src/repos/lend.rs` | The token of a connection as a git credential, for the connection's own host only (`D305`) | A second rule for where a token goes |
 | `kubiq-host/src/tasksrc/` | The project providers: `mod.rs` (the `TaskProvider` trait, the `Registry`), `forge.rs` (the `Forge` trait), `rights.rs`, `wire.rs` (the HTTP path), `line.rs`, `store.rs` (`tasksrc.toml`), `sync.rs`, `outbound.rs` and `service.rs` (the copies), `github/`, `trello.rs`, and `projects/` (the service: lists, verbs, pull requests, drafts, agent tools) | A provider's name outside its own module, a provider call on the coordinator's thread, or a git call outside `projects/` |
@@ -435,6 +460,12 @@ interface does not depend on the host, so a module in the wrong crate does not c
 | `kubiq-host/src/discovery/` | Project discovery (`D274`): `mod.rs` (`Discoveries`, Start, Try, Save), `draft.rs` (propose, decide, accepted items), `section.rs` (the section seam and the tests section) | A write before Save, or a decision that the agent makes |
 | `kubiq-host/src/exec/` | The execution model (`D275`): `mod.rs` (`ExecKind`, `Registry`, the `install` service and `plan_for`), `user.rs` (the `user` kind), `store.rs` (`exec.toml`), `env.rs` (the environment layers) | A launch that skips `plan_for` for a channel it governs |
 | `kubiq-host/src/mcp/testing.rs`, `mcp/discovery.rs` | The `kubiq-tests` server (run, results, cancel) and the `kubiq-discovery` server (propose, withdraw, note, done) | A tool that saves a discovery |
+| `kubiq-http/src/` | The HTTP request engine: OpenCollection files, variables, masking, curl, and behind `client` the blocking client | A GPUI type or a Kubiq crate |
+| `kubiq-cells/src/` | The shared layer of the cell documents: `Origin`, `RunStatus`, `RunMarks`, `CellDocument`, and behind `process` the process control | A common document type |
+| `kubiq-notebook/src/` | The notebook engine: the `.ipynb` file, the live notebook, outputs, the Jupyter wire | A GPUI type, another Kubiq crate than `kubiq-cells`, or I/O |
+| `kubiq-runbook/src/` | The runbook engine: format, model, lint, graph, evidence, and behind `service` the worker | A GPUI type or a stored derived state |
+| `kubiq-archify/src/` | The Archify engine: format, validation, layout, scene, SVG | A GPUI type, a process, a socket or a window |
+| `kubiq-figure/src/` | Agent figures: the model the wire holds, the page and A2UI checks, the time limit, and behind `draw` the layout | A GPUI type |
 | `kubiq-draw/src/` | The drawing engine (`D222`): `model.rs` (the group tree a painter walks), `excalidraw.rs` (the scene parser and its stacking order), `drawio.rs` (mxGraph, compressed and multi-page), `bounded.rs` (both of them with limits, for a source an agent wrote), `svg.rs` (a drawing as SVG markup), `xml.rs` (how deep an XML text nests, asked before a parser that recurses), `colour.rs`, `codec.rs` | A GPUI type, a Kubiq crate, or a theme colour |
 | `kubiq-tunnel/src/` | Forwarded ports (`D227`) over any `Read`/`Write` duplex, std threads: `mux.rs` (the multiplexer, its credit and in-flight cap), `rate.rs` (the link's token bucket), `local.rs` (`TunnelManager`, the window's loopback listeners and their status), `remote.rs` (`serve` and its `AllowList`, the drone's dialer), `http.rs` (the HTTP kind's rewrites, both directions: `Host`, the host-bearing headers, response bodies), `tls.rs` (`upstream_tls`), `pipe.rs` (a socket spliced to a stream). Depends on `kubiq-proto` only | A GPUI type, a host or drone type, a carrier's channel setup, or a `Message` |
 | `kubiq-store/src/` | The object-store engine: `spec.rs` (`DriverSpec`, `AuthKind`, `FieldSpec`), `model.rs` (`ObjectStore`, `Listing`, `StoreError`), `cred.rs` (`Credential`, `TokenSource`, `Transport`), and, behind the `drivers` feature, `driver/` — S3 and Azure Blob over blocking `ureq` REST, and SFTP v3 over a piped `ssh` | A GPUI type, a Kubiq crate, or an async runtime |
@@ -451,11 +482,11 @@ interface does not depend on the host, so a module in the wrong crate does not c
 | `kubiq-host/src/store/usage.rs` | The usage meter: `usage.db`, its two tables, its `PRAGMA user_version` migrations and the accumulating upsert into them | A trait, a second implementation, or an opinion about how a bucket is drawn |
 | `kubiq-host/src/projects.rs` | The catalogue as the host runs it, the reservation of each project's `ui/` workarea, and the palette index a project gets when its creator names none | What a palette index looks like, an opinion about layout, or a read of anything inside a workarea |
 | `kubiq-host/src/settings.rs` | Application settings as the host runs them: Ui opaque, Host parsed | An opinion about what a Ui-layer blob means |
-| `kubiq-host/src/work/` | A project's tasks as the host keeps them, and the sessions and agents it mocks over them | Where anything is drawn, or an invented reply from an agent |
+| `kubiq-host/src/work/` | A project's tasks as the host keeps them, the live agents over them, and the sessions it mocks | Where anything is drawn, or an invented reply from an agent |
 | `kubiq-host/src/watch/` | One `notify` watch per open project, debounced and coalesced, and the project-relative paths it reports | An absolute path on the wire, an opinion about what a reader should redraw |
 | `kubiq-host/src/agent.rs` | Agent-type definitions and the registry over them | Hard-coded harness knowledge that belongs in the library |
 | `kubiq-host/src/browser.rs` | The internal browser's host half: the history worker over `store/browser_history.rs` (`local/browser-history.json`), and the table an `kubiq-browser` command waits in until its window replies | A web view, or a choice of window — the coordinator addresses a command |
-| `kubiq-host/src/mcp/` | The MCP surface Kubiq exposes to the agents it hosts: one loopback listener, the built-in `test`, `project-info`, `manage-kubiq-tasks`, `use-task`, `kubiq-kb` and `kubiq-browser` servers, and the registry that says which agent is calling | Anything the hosted agent should not reach |
+| `kubiq-host/src/mcp/` | The MCP surface Kubiq exposes to the agents it hosts: one loopback listener, the built-in servers that `mcp/catalogue.rs` names, and the registry that says which agent is calling | Anything the hosted agent should not reach |
 | `kubiq/src/app/` | `AppState`: the panes, the focused pane, the dock and its panels, the workbench state, and window creation. `mod.rs` holds the struct, the free window functions and the key bindings; `boot.rs` the constructor; `shell.rs` chrome and the `Render` impl; `wire.rs` `receive()` and the pane calls; `panels.rs` the dock; and one file per screen — `explorer`, `editor`, `git`, `agents`, `graph`, `board`, `chat`, `sink`, `picker`, `projects`, `settings` | Process handles, PTY handles, disk |
 | `kubiq/src/app/hosts.rs` | `Bus`, the window's multiplexer over every host it is attached to; `HostRef`, the UI-local `HostId`, and the routing that resolves a message to one host | A `HostId` in a `Message`, or any knowledge that a host has of another host |
 | `kubiq/src/state/remote.rs` | The "Connect to a remote host" modal's state and steps, the `AttemptId` a stale dial result is checked against, and the pure `parse_connection_string` / `with_default_port` a test pins down with no socket | A socket, a thread, or any blocking call |
@@ -519,14 +550,26 @@ Anything that fits none of these is worth a question before it is worth a file.
 
 ## `_tools/`
 
-Dev-only Python, each script self-contained with inline dependency metadata so `uv run` needs no
-environment set up.
+Dev-only scripts, most of them Python. `_tools/README.md` has the conventions.
 
 | Script | Does |
 |---|---|
 | `_tools/docs.py` | Lints, indexes and drift-checks this library. Fronted by the `docs-*` recipes |
 | `_tools/dump.py` | Prints many source files in one call — globs, directories and line ranges — for reading a corner of the tree without one command per file. Fronted by `just dump`, `dump-list` and `dump-outline` |
 | `_tools/icns.py` | Builds the macOS application icon from `assets/`. Fronted by `just icns`, consumed by `just bundle` |
+| `_tools/icons.py` | Checks the icon set, generates its code and draws the review sheets. Fronted by the `icons-*` recipes |
+| `_tools/webassets.py` | Mirrors a web panel's vendor tree and emits its manifest. Fronted by the `web-assets*` recipes |
+| `_tools/drone.py` | Hashes the cross-built `kubiq-drone` binaries into the manifest. Fronted by the `drone-manifest*` recipes |
+| `_tools/helpbundle.py` | Validates `help/` and packs the help bundle. Fronted by the `help-*` recipes |
+| `_tools/licenses.py` | Writes `assets/third-party.json` for the About modal. Fronted by the `licenses*` recipes |
+| `_tools/codex_schema.py` | Compares the installed Codex app-server's method set with the bridge's snapshot |
+| `_tools/headless-shots.sh`, `_tools/ux-shots.py`, `_tools/ux/` | Screenshot the real window, on a machine with or without a display |
+| `_tools/settings-lint.sh` | Guards the settings UI. `just verify` includes it |
+| `_tools/tape-subagents.py` | Reads a tape of a conversation and reports each subagent's time and cost |
+| `_tools/teamsim/` | Simulates the Teams graph layout |
+| `_tools/toolchain-smoke.sh` | Shows what a sandbox policy takes away from a build |
+| `_tools/canvas-walls.mjs` | Probes the isolation of the companion canvas (`D295`) |
+| `_tools/Info.plist` | The property list `just bundle` copies into the macOS application |
 
 Nothing in `_tools/` is imported by the crates, and nothing in the crates is imported by it.
 

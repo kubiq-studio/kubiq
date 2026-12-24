@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: DB mode's plan analyzer — the centre tab a PostgreSQL plan or a SQL Server showplan opens in (graph, table, stats and raw views, findings, Re-explain, Ask agent), the capture and pev2-style enrichment, the readers for JSON, XML, YAML and text plans and for showplan XML, a pasted plan, and the `*.pgplan.md` document and its viewer.
 read_when: you are changing the plan analyzer — its tab, the plan capture, the enrichment or the finding rules, a plan format reader, the showplan reader or its rules, the plan tools and "Ask agent", or a `*.pgplan.md` document
-updated: 2026-12-15
+updated: 2026-12-24
 verified: 2026-11-10
 code_anchors: [crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq-db/src/pg/plan/compare.rs, crates/kubiq-db/src/pg/plan/hypo.rs, crates/kubiq-db/src/pg/plan/redact.rs, crates/kubiq-db/src/pg/plan/answer.rs, crates/kubiq-db/src/mssql/plan/mod.rs, crates/kubiq-db/src/mssql/plan/findings.rs, crates/kubiq-db/src/mssql/plan/redact.rs, crates/kubiq-host/src/mcp/sql/plan_tools.rs, crates/kubiq-host/src/mcp/sql/plans.rs, crates/kubiq/src/ui/db/analyzer.rs, crates/kubiq/src/ui/db/analyzer/showplan.rs, crates/kubiq/src/ui/db/analyzer/raw_text.rs]
 depends_on: [feat-workbench-db, tech-decisions]
@@ -81,7 +81,7 @@ the reason, the finding ids, **Try** (an index, with HypoPG), **Apply** (with a 
 **Dismiss**. **Apply** opens the SQL in a SQL tab on the plan's connection, where the user runs it
 under the tab's own lock and write confirm. Either button drops the card, and the host prompts
 the agent that proposed it once: an applied proposal is "opened in a SQL tab", a dismissed one is
-not to be proposed again. Then the loop (§12.3) waits for that SQL tab's next run. When it
+not to be proposed again. Then the loop waits for that SQL tab's next run. When it
 succeeds, the plan tab explains again and opens Compare, sends the new plan to the host under the
 same plan id, and reports to the proposer: what ran and the delta of the totals and the findings
 (`compare::summary`). A failed run or Re-explain is reported instead. An agent's plan that has no
@@ -118,8 +118,7 @@ with a connection and an unredacted statement, and one `CREATE INDEX`. It runs t
 read-only: as the server stands and with the hypothetical index. A statement with a `$n`
 parameter gets `GENERIC_PLAN` (PostgreSQL 16 and later). It keeps the second under a new
 plan id and answers the comparison, `index_used` (the plan names a HypoPG index) and its id.
-The Activity snapshot an agent reads is `list_activity`, on the read server: §12.4's
-`read_activity` is that tool.
+The Activity snapshot an agent reads is `list_activity`, on the read server.
 
 ## Implementation
 

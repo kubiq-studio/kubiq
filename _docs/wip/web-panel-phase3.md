@@ -5,13 +5,16 @@ kind: wip
 status: current
 summary: Phase 3 of the web-panel proposal as built, Rust side only — a `shared_workarea` on `HostInfo` reserved at `<config root>/ui/`, a four-variant web asset message family, and `crates/kubiq-host/src/web_assets/` fetching a manifest's 554 files six at a time, verifying each against its SHA-256, and writing them into one compressed `.bundle` file whose rename over a `.part` sibling is the only proof of done. No interface wiring, which is a later unit.
 read_when: you are fetching or serving a vendor bundle, changing the shared workarea, or wiring the interface to `EnsureWebBundle`
-updated: 2026-09-12
+updated: 2026-12-24
 verified: 2026-09-24
 code_anchors: [crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-host/src/web_assets/archive.rs, crates/kubiq-host/src/web_assets/manifest.rs, crates/kubiq-host/src/projects.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/messages.rs]
 depends_on: [tech-architecture, tech-transport, wip-web-panel-phase2]
 ---
 
 # Web panels — the shared workarea and the bundle fetch
+
+> **Status, 2026-12-24.** Built, and the interface sends `EnsureWebBundle`. Open: `G66`.
+> [`../tech/transport-contract.md`](../tech/transport-contract.md) owns the messages.
 
 Phase 3 of [`../inbox/completed/web-panel-proposal.md`](../inbox/completed/web-panel-proposal.md), and the half of it
 that is Rust: where a downloaded vendor bundle lives, and who downloads it. §5 left which side
@@ -124,7 +127,7 @@ a fresh fetch that finds a finished `.bundle` rather than joining a thread that 
 
 `Fetch = fn(&str) -> Result<Vec<u8>, String>` is the one seam, and `WebAssets::with` takes it along
 with the bundles to offer. Everything else — the hashing, the rename, the join, the throttle — is
-the real code in the tests as in a real run, and no test reaches a network. The six in
+the real code in the tests as in a real run, and no test reaches a network. The tests in
 `web_assets::tests` cover a complete `.bundle` answered without touching the network, a hash
 mismatch discarding the file and failing, progress carrying the count up front and then the file, a
 leftover `.part` file from a killed fetch that is not complete and is overwritten rather than
@@ -134,8 +137,6 @@ resumed, two asks that become one fetch, and an app with no manifest.
 
 ## Next steps
 
-- Wire the interface: `EnsureWebBundle` on opening an Edit panel, and the `vendor/` route serving
-  the answered `path` with the MIME rules §6 makes a hard failure.
+- Wire the interface — done (`crates/kubiq/src/app/web_panel.rs`).
 - Decide whether the shared workarea is ever swept — `G66` asks the same of the per-project one.
-- `_tools/webassets.py` should emit `#[rustfmt::skip]` over `FILES`: now that `manifest.rs` is in
-  the module tree, `cargo fmt` rewrites the generated one-line entries into 3,300 lines.
+- `#[rustfmt::skip]` over `FILES` — done (`manifest.rs`).

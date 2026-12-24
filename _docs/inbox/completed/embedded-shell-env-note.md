@@ -3,11 +3,14 @@ id: inbox-shell-env-note
 title: Note — non-login shell PATH and Shift+Enter in a pane
 kind: proposal
 status: proposal
-summary: Two confirmed root causes observed in Kubiq's own terminal pane — a spawned shell built with `CommandBuilder::new` never took the login-shell branch, so `.zprofile`/`.zlogin` PATH setup never ran; and `keystroke_to_bytes` sends Shift+Enter as plain Enter because it ignores the shift modifier. The login-shell half is fixed and documented in `panes-and-terminals.md` (`D49`, `G87`); the Shift+Enter half is still open, folded into `terminal-interaction-proposal.md`.
+summary: Two confirmed root causes observed in Kubiq's own terminal pane — a spawned shell built with `CommandBuilder::new` never took the login-shell branch, so `.zprofile`/`.zlogin` PATH setup never ran; and `keystroke_to_bytes` sends Shift+Enter as plain Enter because it ignores the shift modifier. The login-shell half is fixed and documented in `panes-and-terminals.md` (`D49`, `G87`); the Shift+Enter half is fixed in the same function.
 read_when: a pane's shell is missing PATH entries a normal terminal has, or a harness cannot tell Shift+Enter from Enter
-updated: 2026-09-03
+updated: 2026-12-24
 depends_on: [inbox-terminal-interaction, feat-panes]
 ---
+
+**Status, 2026-12-24: both halves are fixed.** `keystroke_to_bytes` in `vendor/gpui-terminal/src/input.rs` sends `\x1b\r` for
+Shift+Enter, and `test_shift_enter` covers it. The text below is the record of 2026-09-02.
 
 Observed running inside Kubiq's own terminal pane (2026-09-02): `.zshrc` sourcing throws
 `command not found: pyenv` / `jump` / `starship`, and `uv` (present at `/opt/homebrew/bin/uv`) is

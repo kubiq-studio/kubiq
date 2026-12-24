@@ -5,8 +5,8 @@ kind: tech
 status: current
 summary: The compact YAML authoring format for the wireframes under `_docs/design/`, and the converter that validates and renders it.
 read_when: you are editing or rendering a wireframe, or adding a diagram to the documentation
-updated: 2026-08-31
-verified: 2026-08-31
+updated: 2026-12-24
+verified: 2026-12-24
 code_anchors: [.claude/excalidraw.py]
 depends_on: [tech-ui]
 review_cycle: quarterly
@@ -16,8 +16,9 @@ review_cycle: quarterly
 
 A compact, YAML-based authoring format for [Excalidraw](https://excalidraw.com) diagrams,
 designed to be easy for humans and AI agents to write by hand. The companion CLI
-(`.claude/excalidraw.py`, fronted by `just diagram`) converts it to and from the native `.excalidraw` JSON, validates it,
-and renders SVG/PNG previews.
+(`.claude/excalidraw.py`) converts it to and from the native `.excalidraw` JSON, validates it,
+and renders SVG/PNG previews. Run the script with `uv run`: the `just diagram`
+recipe names a wrong path (`G651`).
 
 ## Why
 
@@ -43,7 +44,7 @@ uv run .claude/excalidraw.py schema            # machine-readable JSON Schema
 ```
 
 The tool uses [PEP 723](https://peps.python.org/pep-0723/) inline dependencies, so `uv`
-auto-installs PyYAML and (for PNG) cairosvg on first run.
+auto-installs PyYAML and Pillow (for PNG) on first run.
 
 ## Document structure
 
@@ -118,7 +119,7 @@ inside that frame (`rect: box, frame: screen1`).
 | `strokeWidth` | strokeWidth | `thin`/`bold`/`extra` → 1/2/4, or a number (default `bold`) |
 | `strokeStyle` | strokeStyle | `solid` (default) · `dashed` · `dotted` |
 | `roughness` | roughness | `0` (clean) · `1` (default) · `2` (sketchy) |
-| `roundness` | roundness | `true` → rounded corners; `false` (default) → sharp |
+| `roundness` | roundness | `true` → rounded corners; `false` → sharp. Default `false`, and `true` for a connector |
 | `opacity` | opacity | `0`–`100` (default `100`) |
 | `angle` | angle | **degrees** (converted to radians) |
 | `fontSize` | fontSize | number (default `20`) |
@@ -217,4 +218,4 @@ how to regenerate the combined board.
 ## Related docs
 
 - [`ui-and-design.md`](./ui-and-design.md) — the design assets and how they relate to the code
-- [`operations.md`](./operations.md) — `just diagram`, and the rest of the command surface
+- [`operations.md`](./operations.md) — the command surface

@@ -5,7 +5,7 @@ kind: wip
 status: draft
 summary: The protocol, the library work and the order of packages behind a real conversation with a composed harness — what has landed, and the honest inventory of what today's library cannot yet deliver.
 read_when: you are picking up the next agent-integration package, or judging whether a proposed conversation message belongs on the wire
-updated: 2026-10-02
+updated: 2026-12-24
 verified: 2026-10-02
 code_anchors: [crates/kubiq-host/src/agent.rs, crates/kubiq-host/src/coordinator.rs, crates/agent-manager/src/session.rs, crates/agent-manager/src/harness/mod.rs, crates/agent-manager/src/harness/claude.rs, crates/agent-manager/src/resolve.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/model.rs, crates/agent-manager/src/io/jsonl.rs, crates/kubiq-proto/src/work.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/state/conversation.rs, crates/agent-manager/src/profile.rs]
 depends_on: [tech-agent-manager, feat-workbench, feat-chat]
@@ -13,6 +13,13 @@ review_cycle: monthly
 ---
 
 # Wiring a real agent into the agent pane
+
+> **Status, 2026-12-24.** Packages P1 to P7 are in the tree. P2 is the `Messages` page of the kitchen sink. P7 is in
+> place for Claude, the ACP harnesses and native Codex (`D209`). The rest of this document is the record of the plan.
+> Some of it is out of date: the Codex bridge accepts `SetConfigOption` and the composer draws its pickers after a
+> launch, the host unloads an idle harness (`unload_idle_due`), and a resume passes the harness session id, so `G120`
+> is closed. `G89`, `G92`, `G99` and `G164` are open. [`../features/chat.md`](../features/chat.md) and
+> `tech/agent-manager.md` own the facts.
 
 ## Where this starts
 
@@ -25,8 +32,8 @@ the chat panel and the agents column draw one conversation through one component
 since been pushed one step earlier: `ListHarnessCatalogue` answers what a harness offers without
 starting one, so the New agent form asks every question a start answers before the first
 `StartConversation` goes out (`D92`). A conversation is confined by
-`isolate_agents` like a pane, and a defined agent keeps a persistent home behind that (P6). What
-remains is the thinking level and permissions (P7).
+`isolate_agents` like a pane, and a defined agent keeps a persistent home behind that (P6). The
+thinking level and permissions (P7) landed too.
 
 **Two corrections to earlier notes in this tree, both load-bearing.**
 

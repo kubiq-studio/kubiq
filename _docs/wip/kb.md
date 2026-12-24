@@ -5,13 +5,16 @@ kind: wip
 status: current
 summary: A project's knowledge base as it stands — a per-project list of sources persisted as one TOML file, a folder read where it lies, a git repository cloned and refreshed, an internal wiki, a host-side write half (`kb/ops.rs`) behind six new messages, the `kubiq-kb` MCP server that reaches it, the explorer's right-click menu that reaches it from the interface, and a document as a dock tab — the same `OpenFile` the IDE's editor uses, with its own Save gated on the source's write access.
 read_when: you are touching the knowledge base's sources, its git sync worker, its write half, its `kubiq-kb` MCP server, or its explorer panel or document tabs
-updated: 2026-12-16
+updated: 2026-12-24
 verified: 2026-12-15
 code_anchors: [crates/kubiq-proto/src/kb.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/kb/ops.rs, crates/kubiq-host/src/kb/vault.rs, crates/kubiq-host/src/kb/store.rs, crates/kubiq-host/src/kb/sync.rs, crates/kubiq-host/src/mcp/kb.rs, crates/kubiq/src/state/kb.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/app/kb.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/ui/kb/mod.rs, crates/kubiq/src/ui/kb/source_form.rs, crates/kubiq/src/ui/kb/password.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq/tests/kb.rs]
 depends_on: [tech-architecture, tech-transport, feat-workbench, tech-decisions]
 ---
 
 # The knowledge base — sources, the write half, and what is next
+
+> **Status, 2026-12-24.** What the first section describes is in the tree. Of the next steps, step 6 is done. No
+> feature document covers the knowledge base, so this document stays its reference. `G269` and `G311` are open.
 
 ## What is built
 
@@ -339,10 +342,8 @@ not ask permission to commit; the gap is `G269`.
    assistant reads before answering. It cannot live inside the document's own folder for a read-only
    source, since nothing may write there; where it lives instead — a sidecar under the source's own
    record, most likely — is undecided.
-6. **`Cmd/Ctrl-S` over an open document.** Saving one today is the tab menu's `Save` row only — the
-   IDE editor's own `SaveFile` keybinding is bound at `"Workbench"` and dispatches to its own
-   active-file lookup, and reaching a KB tab from it means the same binding asking which of the two
-   families of tab has focus first.
+6. **`Cmd/Ctrl-S` over an open document** — done. `SaveFile` writes every dirty document in KB mode,
+   or in any lens with a document's tab in front (`app/editor.rs`).
 
 ## Related docs
 

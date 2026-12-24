@@ -3,15 +3,21 @@ id: wip-drone
 title: The drone as a tool an agent can reach
 kind: wip
 status: current
-summary: The working note for the drone's tenth phase — the drone as a fifth MCP server, with `drone_*` tools over the bus, capability-gated, a new `shell` message pair and a per-root read-only mode. Designed, and none of it written. Carries the gaps the nine built phases left open too, chief among them that nothing has been run against a real `ssh`, `scp` or `sshd`.
-read_when: you are picking up the drone work — building phase 10, or closing one of the gaps the built phases left
-updated: 2026-11-02
+summary: The working note for the drone's tenth phase — a drone's files and shell as agent tools. It landed in the shape of D226 (`RemoteToolCall` and the `kubiq-remote` server), without the per-root read-only mode. Carries the gaps the nine built phases left open too, chief among them that nothing has been run against a real `ssh`, `scp` or `sshd`.
+read_when: you are picking up the drone work — closing one of the gaps the built phases left
+updated: 2026-12-24
 verified: 2026-11-01
 code_anchors: [crates/kubiq-host/src/mcp/server.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/tools.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-proto/src/carrier.rs, crates/kubiq-drone/src/lib.rs, crates/kubiq-proto/src/messages.rs]
 depends_on: [feat-drone, tech-transport, tech-architecture, inbox-drone-runtime]
 ---
 
 # The drone as a tool an agent can reach
+
+> **Status, 2026-12-24.** Phase 10 landed in the shape of `D226`: the drone answers `RemoteToolCall`, the host serves
+> `kubiq-remote`, and `remote_write` takes an `overwrite` flag. Open: a read-only root (`G267`, `G461`), a run against
+> a real `ssh` (`G261`, `G262`), and `G256` to `G258`, `G263` and `G264`. The `drone_*` design below is the record.
+> [`../features/drone.md`](../features/drone.md) and [`../tech/transport-contract.md`](../tech/transport-contract.md)
+> own the facts.
 
 Phases 1 to 9 are built, and what they built is [`../features/drone.md`](../features/drone.md): the
 lean host and the crate, the handshake and heartbeat, SSH profiles and their secrets, attaching over
@@ -38,7 +44,7 @@ wholly, with no local folder, takes agents the same way: the window routes the s
 owner and binds it to the serving drone, and the host runs the harness in the project's
 `local/remote/<label>/` (`features/drone.md`'s *What a drone refuses*). Where the paragraphs below disagree with `D226`, `D226` holds.
 
-**Designed, not built.** Every built phase serves the *interface* — a tree, a file, a search hit
+**The design as first written, superseded by `D226`.** Every built phase serves the *interface* — a tree, a file, a search hit
 land in a window because a person clicked something. Phase 10 gives the *agent inside a pane* the
 same reach, so the harness working on a local project chooses where a file lands rather than being
 confined to the folder it was launched in. Stage one is local-project-plus-drone: the harness keeps
@@ -125,18 +131,17 @@ at the drone itself, never only in the MCP layer sitting in front of it, because
 client like any other on the bus and a client-side check is a courtesy, not a permission. That needs
 a per-root mode on the drone, surfaced in the drone's state record and echoed back by `info`.
 
-**One loose end is a gap, not solved here.** `WriteProjectFile` carries `expected` for optimistic
+**One loose end, which `D226` settled.** `WriteProjectFile` carries `expected` for optimistic
 concurrency and refuses an absent one on a file that exists rather than forcing an overwrite.
 Threading a content hash through a model's tool call is awkward — a hash is not a value a model
-tracks between turns — and the likely shape is a plain create call plus an explicit overwrite flag
-on write, but which is undecided (`G268`).
+tracks between turns — so `remote_write` takes an explicit `overwrite` flag.
 
 ## Working on this
 
 The recipes are [`../tech/operations.md`](../tech/operations.md)'s — `just relay` for the lean host,
 `just drone-build` and the two manifest recipes for the cross build and its pins, `just host` and
 `just ui` for the crate-boundary guards, and `just verify` for the gate a change has to pass.
-`cargo test -p kubiq-drone` runs 33 tests: 14 unit, and integration tests over managed drones,
+`cargo test -p kubiq-drone` runs the unit tests and the integration tests over managed drones,
 detach, search, the handshake, a session and root ids.
 
 The order that keeps a note like this true: code, then the decision register and the backlog, then
@@ -175,18 +180,15 @@ before chasing any of them:
   starts a *new* drone, so a user whose laptop slept past the linger finds empty panes with no
   account of why. `G263`.
 - **Nothing verifies a `MESSAGE_SCHEMA` bump mechanically** (`G256`), and **the heartbeat breaks a
-  peer built before it** (`G257`). Both untouched. The number stands at 1 and is right to: `runs_on`
-  is additive and `#[serde(default)]`, so an old drone omitting it decodes as the local project
-  every such record meant, and `crates/kubiq-proto/src/wire.rs`'s own paragraph exempts exactly that
-  case. Bumping would refuse every deployed drone for a change neither end can misread.
+  peer built before it** (`G257`). Both untouched. `MESSAGE_SCHEMA` is 2
+  (`crates/kubiq-proto/src/wire.rs`). An additive `#[serde(default)]` field, such as `runs_on`, does
+  not need a bump.
 - **`DiffProjectFile` is refused**, and the `git` capability it would sit behind is advertised by
   nothing: cross-compiling `git2` per triple is unstarted. `G264`.
 - The refusal set has seven messages with no error variant to answer with; they log and drop.
 - The runtime build — `agent-manager` on the far side, for WSL and containers — is designed nowhere.
-- **Phase 10 is designed and none of it is written.** `RunCommand`/`CommandFinished` does not exist
-  (`G266`), a drone's root carries no read-only mode for `WriteProjectFile` and `EditProjectPath` to
-  refuse against (`G267`), and whether `drone_write` creates only or also takes an explicit
-  overwrite is undecided (`G268`).
+- **A drone's root has no read-only mode** (`G267`). `RunCommand`/`CommandFinished` does not exist,
+  because `D226` replaces it with `RemoteOp::Run`.
 
 ## Three decisions that hold without a register row
 
@@ -207,4 +209,4 @@ their costs in [`../tech/decisions.md`](../tech/decisions.md).
 - [`../features/drone.md`](../features/drone.md) — everything the nine built phases produced
 - [`../tech/transport-contract.md`](../tech/transport-contract.md) — the carrier family, the file
   family's echo keys, and the search family a drone answers
-- [`../backlog.md`](../backlog.md) — `G108`, `G149`, `G256`–`G258` and `G261`–`G268`
+- [`../backlog.md`](../backlog.md) — `G108`, `G149`, `G256`–`G258` and `G261`–`G265` and `G267`
