@@ -15,7 +15,7 @@ review_cycle: monthly
 # Settings dialogs — the UX restructure plan
 
 > **Status, 2026-12-24.** Every phase is built (§10). Open: `G520`, `G528` and `G530`. The audit in §2 and §3
-> describes the tree before the change. [`../features/workbench.md`](../features/workbench.md) owns the rules.
+> describes the tree before the change. [`../features/workbench.md`](../../features/workbench.md) owns the rules.
 
 Paths are under `crates/kubiq/src/` unless stated. Rows marked **Studio** name code in
 `kubiq-studio/crates/kubiq-studio/src/`, which the Studio edition fixes against the kit this plan

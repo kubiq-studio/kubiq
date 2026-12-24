@@ -462,7 +462,7 @@ Permissions are the one thing this bridge
 answers back on rather than resolving itself: `session/request_permission` blocks the agent, so it is
 parked by request id and released by an `AgentInput::AnswerPermission` from the caller. One of the
 five ACP endpoints is pinned against the live binary: `grok agent stdio` is captured frame by frame
-in [`../wip/grok-acp-capture.md`](../wip/grok-acp-capture.md), down to the mandatory `authenticate`,
+in [`../inbox/completed/grok-acp-capture.md`](../inbox/completed/grok-acp-capture.md), down to the mandatory `authenticate`,
 the vendor picker shapes and the child sessions a spawn streams on. The other four are read from the
 protocol reference rather than from a capture, which `../backlog.md`'s `G101` carries.
 

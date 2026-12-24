@@ -17,7 +17,7 @@ The folder states the status:
 
 | Folder | Status | Documents |
 |---|---|---|
-| `inbox/completed/` | Implemented. The shape can differ from the text | 18 |
+| `inbox/completed/` | Implemented. The shape can differ from the text | 18, and 21 finished working notes |
 | `inbox/partial/` | Partially implemented. A block at the top lists what is done and what is missing | 45 |
 | `inbox/backlog/` | Proposed only. No part is in the tree | 16 |
 
@@ -120,6 +120,35 @@ commit. Then update its row here. When the status changes, move the file and its
 | [The transport contract's file family](./inbox/completed/transport-contract-audit.md) | Audit of the drift between the transport contract and the file family messages, and the anchor mistake behind it. | The six edits landed, and the open item of section 5 is filed as `G41`. |
 | [Tunneling application traffic over RDP (full Rust)](./inbox/completed/connection-over-rdp.md) | Carrying Kubiq's protocol over a Dynamic Virtual Channel in an RDP session, with a headless IronRDP client and a Windows session worker. | An edition implements it with a sealed channel. The owner uses it and confirms that it works. |
 | [Web panels, and Excalidraw editing as the first one](./inbox/completed/web-panel-proposal.md) | Web panels over a loopback origin, with Excalidraw editing as the first one. | All phases are built (D104 to D109). |
+
+## Finished working notes
+
+These are not proposals. Each one is the working note of a task that is closed. They are in
+`inbox/completed/`, because other documents and the code cite them.
+
+| Document | Where it stands |
+|---|---|
+| [Agent figures, working notes](./inbox/completed/agent-figures.md) | Built. Open work is `G606` to `G625`. |
+| [Agent login note](./inbox/completed/agent-login-note.md) | Closed by `D193` and `D194`. |
+| [Wiring a real agent into the agent pane](./inbox/completed/agent-setup.md) | Built. `G89`, `G92`, `G99` and `G164` are open. |
+| [The conversation vocabulary, the chat surface and the login sandbox](./inbox/completed/agent-vocabulary.md) | Built. `G121` and `G122` are open. |
+| [Claude credentials vanish from a run directory](./inbox/completed/claude-auth-problem.md) | Closed by `D193` and `D194`. |
+| [Cloning a project](./inbox/completed/clone-a-project.md) | Built. No run against a live provider is recorded. |
+| [Code organisation of the headless side](./inbox/completed/codeorg-host.md) | A dated snapshot behind the code organisation proposal. |
+| [Code organisation of the interface crate](./inbox/completed/codeorg-ui.md) | A dated snapshot behind the same proposal. |
+| [Code organisation of the workspace](./inbox/completed/codeorg-workspace.md) | A dated snapshot behind the same proposal. |
+| [The database explorer, from the proof to the base](./inbox/completed/db-explorer.md) | Built. `features/workbench-db.md` owns the facts. |
+| [The drone as a tool an agent can reach](./inbox/completed/drone.md) | Built in the shape of `D226`. A read-only root is open (`G267`). |
+| [Grok ACP, captured from the live binary](./inbox/completed/grok-acp-capture.md) | Evidence for the bridge. `G227` and `G228` are open. |
+| [opencode ACP, captured from a live session](./inbox/completed/opencode-acp-capture.md) | Evidence for the bridge. Its five gaps are closed. |
+| [Pre-editions refactoring plan](./inbox/completed/refactor-plan.md) | Phases 0 to 3 are done, and phase 4 in part. |
+| [Settings dialogs, the UX restructure plan](./inbox/completed/settings-ux.md) | Built. `G520`, `G528` and `G530` are open. |
+| [Teams across projects](./inbox/completed/teams-cross-project.md) | Built. `G325` and `G326` are open. |
+| [Teams block positioning](./inbox/completed/teams-layout-spike.md) | Built. `G305` to `G308` and `G335` are open. |
+| [Web panels, the origin and the bridge](./inbox/completed/web-panel-phase2.md) | Built. |
+| [Web panels, the shared workarea and the bundle fetch](./inbox/completed/web-panel-phase3.md) | Built. `G66` is open. |
+| [Web panels, the Excalidraw chrome and editing](./inbox/completed/web-panel-phase45.md) | Built. |
+| [Web panels, the embedded browser](./inbox/completed/web-panel-phase6.md) | Built on macOS and Windows. |
 
 ## Notes that propose nothing
 

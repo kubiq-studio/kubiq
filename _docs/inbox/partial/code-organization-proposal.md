@@ -36,8 +36,8 @@ depends_on: [tech-architecture, tech-transport, tech-ui, tech-operations, inbox-
 
 The numbers behind every verdict here are in the snapshot,
 [`code-organization-snapshot.md`](../code-organization-snapshot.md), and in the three audits it was
-built from ([UI](../../wip/codeorg-ui.md), [headless side](../../wip/codeorg-host.md),
-[workspace](../../wip/codeorg-workspace.md)). This document cites only the evidence a decision needs.
+built from ([UI](../completed/codeorg-ui.md), [headless side](../completed/codeorg-host.md),
+[workspace](../completed/codeorg-workspace.md)). This document cites only the evidence a decision needs.
 
 **The short version.** The architecture is sound and mostly enforced: one contract crate, a UI that
 cannot name the host, argv-only spawning, contained paths, atomic writes, colour tokens with zero
@@ -77,7 +77,7 @@ security.
 | 15 | Drone (WIP, never run against a real sshd) | **improve** | G | G | F | G | F | F | Clean layering (proto + lean host only), `--` on every search argv, socket `0600` in a `0700` dir, handshake carries the schema | Empty `BINARIES` manifest; seven refused messages with no error variant; silent linger expiry; `relay.rs` 1,208 lines with no inline test; no Windows build (G291); no read-only root (G267) | 5 |
 | 16 | Spikes and editions | **fix** (spikes) / keep (editions) | — | F | F | G | P | — | The editions split through `[patch]` and `Contributions` works; the Studio doc graph is directed | Graduated spikes stay workspace members as forks of `kubiq-db`/`kubiq-md` and drift (4 and 15 lines); no spike uses the seams the `kubiq-spike` skill describes; Studio pins base `509b469` while the checkout is newer | 6 |
 
-**Where this differs from [`refactor-plan.md`](../../wip/refactor-plan.md).** That plan judged the
+**Where this differs from [`refactor-plan.md`](../completed/refactor-plan.md).** That plan judged the
 dispatch match and the flat enum healthy at 88 variants and declined a deferred-action queue "until
 a ninth flag appears". The enum is ~350 variants and `render` calls ~20 settlers, so both triggers
 have fired. The one-enum decision stands (sub-enums buy no compile granularity in one crate); what
@@ -392,7 +392,7 @@ records them as its baseline.
 ## Related docs
 
 - [Snapshot](../code-organization-snapshot.md) — the counts this proposal cites
-- [Refactor plan](../../wip/refactor-plan.md) — the earlier split and its "leave alone" list, revisited in §1
+- [Refactor plan](../completed/refactor-plan.md) — the earlier split and its "leave alone" list, revisited in §1
 - [Component reuse](./component-reuse-proposal.md) — the palette bridge and library widgets behind phase 4
 - [Plugin system](../backlog/plugin-system-proposal.md) — `Message::capability`, shared with steps 1.2 and 2.2
 - [Transport contract audit](../completed/transport-contract-audit.md) — why new modules need anchors (phase 3 splits)

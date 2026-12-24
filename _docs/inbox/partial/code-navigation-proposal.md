@@ -53,7 +53,7 @@ with no language server installed. **LSP is out of scope** (§9).
 | LSP client | None | — |
 
 The proposal is mostly wiring: the gesture, the underline and the jump already exist in the
-component, and the symbol table is already planned in `wip/indexing.md`.
+component, and the symbol table is already planned in `tech/indexing.md`.
 
 ## 2. Resolution — two tiers, one answer shape
 
@@ -94,10 +94,10 @@ Rust, where types are often written, and least for Python, JavaScript, PHP and B
 
 **T2 at every index level.** At `full` the table answers directly. Below `full`, the host runs a
 whole-word search for the name (narrowed by the trigram index at `light`), then parses only the
-candidate files with `TAGS_QUERY`. Slower, same answer. This keeps the `wip/indexing.md` rule that
+candidate files with `TAGS_QUERY`. Slower, same answer. This keeps the `tech/indexing.md` rule that
 the walk is always the answer when the index cannot be one.
 
-**Find references** is a whole-word, case-sensitive content search (as `wip/indexing.md` already
+**Find references** is a whole-word, case-sensitive content search (as `tech/indexing.md` already
 says), then a classification pass: each hit is parsed and kept as `Definition`, `Reference` or
 `Text` (inside a comment or string, or not an identifier node). For a T1 symbol the search is the
 buffer only and needs no host.
@@ -154,7 +154,7 @@ pub fn classify(text: &str, lang: Lang, hits: &[Range<Point>]) -> Vec<Role> // r
 
 - `crates/kubiq/src/ui/outline.rs::extract` moves here and grows `range` and `parent`. The panel
   keeps its rendering.
-- The host's `index/symbols` module (step 1 of `wip/indexing.md`) calls `outline` per file.
+- The host's `index/symbols` module (step 1 of `tech/indexing.md`) calls `outline` per file.
 - Grammar versions stay pinned to the ones in `Cargo.lock`. A skew compiles every grammar twice and
   fails at runtime with `LanguageError`. The check is that `Cargo.lock`'s tree-sitter entries do not
   grow.
@@ -176,7 +176,7 @@ routes to the window that asked.
 | host → UI | `ReferencesBatch` | `pane_id`, `nav_id`, `batch: Vec<FileOccurrences>` |
 | host → UI | `ReferencesFinished` | `pane_id`, `nav_id`, `searched`, `truncated` |
 | UI → host | `CancelNav` | `pane_id`, `nav_id` |
-| UI → host | `ProjectSymbols` | `pane_id`, `project_id`, `nav_id`, `query`, `limit` (the symbol picker, `wip/indexing.md` step 2) |
+| UI → host | `ProjectSymbols` | `pane_id`, `project_id`, `nav_id`, `query`, `limit` (the symbol picker, `tech/indexing.md` step 2) |
 | host → UI | `SymbolsListed` | `pane_id`, `nav_id`, `symbols`, `indexed` |
 
 `SymbolLoc` is a project-relative path, a range, a kind, a container name and a one-line preview.
@@ -304,7 +304,7 @@ for it.
 
 ## Related docs
 
-- [`../wip/indexing.md`](../../wip/indexing.md) — the symbol-table plan this proposal builds phase 3 on
+- [`../tech/indexing.md`](../../tech/indexing.md) — the symbol-table plan this proposal builds phase 3 on
 - [`../features/workbench-ide.md`](../../features/workbench-ide.md) — the editor, the Outline, the
   navigation keys
 - [`../features/workbench.md`](../../features/workbench.md) — the dock, its regions and panel kinds

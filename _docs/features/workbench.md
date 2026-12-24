@@ -1506,8 +1506,8 @@ and one draft form from list to discard prompt.
 
 **Every settings page follows one set of rules.** They apply to application settings, project
 settings and every section an edition registers. The Remote section is the reference
-implementation, and its furniture is in `ui/kit/settings.rs`. The rollout plan is
-[`wip/settings-ux.md`](../wip/settings-ux.md).
+implementation, and its furniture is in `ui/kit/settings.rs`. The record of its design is
+[`inbox/completed/settings-ux.md`](../inbox/completed/settings-ux.md).
 
 - **One shell.** Both dialogs share the header, the size rule, the nav and the close. The header
   names the dialog. The project dialog also names the project and its elided path. The close is an

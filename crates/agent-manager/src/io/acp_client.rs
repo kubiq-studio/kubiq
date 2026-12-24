@@ -17,7 +17,7 @@
 //! [`crate::harness`]'s business, at provisioning time.
 //!
 //! **Only Grok has been pinned against a live agent.** `grok agent stdio` was
-//! captured frame by frame (`_docs/wip/grok-acp-capture.md`), and what it
+//! captured frame by frame (`_docs/inbox/completed/grok-acp-capture.md`), and what it
 //! showed is that a real agent states its models, its modes and its subagents
 //! in vendor shapes the spec does not name — see [`session_config`] and
 //! [`attribute`]. Everything else below is still written to the spec
@@ -330,7 +330,7 @@ struct ReaderState {
     /// included. A `tool_call_update` carries neither the `_meta` marker nor
     /// the spawn's title — Grok's update for a `spawn_subagent` states
     /// `kind: "other"` and the human description ("List files, quote A"), see
-    /// §5 of `_docs/wip/grok-acp-capture.md` — so without this memo the patch
+    /// §5 of `_docs/inbox/completed/grok-acp-capture.md` — so without this memo the patch
     /// would downgrade the block's kind back to `Other` one update after the
     /// spawn and the delegate would stop rendering as one. Kept apart from
     /// `delegates`, which is pruned when a call closes: the kind must not
@@ -365,7 +365,7 @@ struct ReaderState {
     occupancy: (u64, u64),
     /// Each model's context window, learned from the `availableModels[]`
     /// entries' `_meta.totalContextTokens` (500000 for `grok-4.6`, §2 of
-    /// `_docs/wip/grok-acp-capture.md`). The same stance as
+    /// `_docs/inbox/completed/grok-acp-capture.md`). The same stance as
     /// [`super::jsonl`]'s own `windows` map: a model with no window here
     /// reports `(0, 0)` rather than a ratio against an invented denominator.
     windows: HashMap<String, u64>,
@@ -1315,7 +1315,7 @@ struct SessionSetup {
 
 /// Each model's context window, from `availableModels[]`'s
 /// `_meta.totalContextTokens` — 500000 for `grok-4.6`, §2 of
-/// `_docs/wip/grok-acp-capture.md`.
+/// `_docs/inbox/completed/grok-acp-capture.md`.
 ///
 /// This is the only place any ACP agent states a window: ACP puts one on
 /// `usage_update`, and Grok sends no `usage_update` at all, so without this
@@ -1459,7 +1459,7 @@ fn vendor_select(
 ///
 /// Note what Grok calls things: its `category: "mode"` is the *reasoning
 /// effort*, not a permission mode — Grok exposes no permission mode over ACP
-/// at all (§2 and §4 of `_docs/wip/grok-acp-capture.md`). So the effort is
+/// at all (§2 and §4 of `_docs/inbox/completed/grok-acp-capture.md`). So the effort is
 /// published as the **thinking** option, in the exact shape the non-ACP path
 /// uses (`kubiq-host`'s `thinking_config_option`: id `thinking`, name
 /// `Thinking`, [`ConfigCategory::ThoughtLevel`]), because the interface
@@ -1675,7 +1675,7 @@ fn write_input(shared: &Shared, input: AgentInput) -> crate::Result<()> {
             // `user_message_chunk` only while *replaying* a loaded or forked
             // session, and a resumed conversation's replay is that history,
             // not the turn that just went out (§"a turn with no user on the
-            // wire" of `_docs/wip/opencode-acp-capture.md`). So the interface's
+            // wire" of `_docs/inbox/completed/opencode-acp-capture.md`). So the interface's
             // user block is synthesised here, the moment the prompt line
             // actually reaches the agent — the same call `super::jsonl` makes
             // for Claude Code, which verified the same silence live. Without
@@ -3109,7 +3109,7 @@ fn collapse_whitespace(text: &str) -> String {
 /// server and nothing emits it — and its whole todo list travels instead as a
 /// `todowrite` tool call whose completion result carries the list
 /// (`rawOutput.metadata.todos`, §"a todo list with no plan update" of
-/// `_docs/wip/opencode-acp-capture.md`). Translating that into a `Plan` makes
+/// `_docs/inbox/completed/opencode-acp-capture.md`). Translating that into a `Plan` makes
 /// the todo list visible where the wire otherwise hides it. The tool block
 /// still goes out unchanged: the plan is the same data as a reading.
 fn todo_update(shared: &Shared, ev: AgentEvent) -> Option<AgentEvent> {
@@ -3377,7 +3377,7 @@ fn attribute(shared: &Shared, params: &Value, update: &Value, mut ev: AgentEvent
             // subagent chunk would. Grok's `spawn_subagent` is excluded on purpose: its child
             // streams as a separate session and is registered from the completion, and tagging
             // the call as well would put two tags on one delegate (§"three spawns" of
-            // `_docs/wip/opencode-acp-capture.md`).
+            // `_docs/inbox/completed/opencode-acp-capture.md`).
             if call.title.eq_ignore_ascii_case("task") {
                 call.origin.parent_tool_use_id = Some(call.id.clone());
                 call.origin.subagent_type = subagent;
@@ -3463,7 +3463,7 @@ fn is_delegate(update: &Value, title: &str) -> bool {
         // on a permission prompt; its own call frame is titled `task` (caught
         // above) and the follow-up patch carries the human description as its
         // title and the discriminator in `rawInput.subagent_type` (§"three
-        // spawns" of `_docs/wip/opencode-acp-capture.md`). A value there
+        // spawns" of `_docs/inbox/completed/opencode-acp-capture.md`). A value there
         // always means a delegate — whichever frame or re-embedded
         // permission ask it arrives on.
         || update

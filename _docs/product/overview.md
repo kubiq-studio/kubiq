@@ -94,7 +94,7 @@ In scope, in the order the product cares about it:
   config untouched.
 - **Being a secrets manager.** Accounts carry references to credentials, never the credential
   material.
-- **Multi-user or hosted operation.** One person, one machine, one window.
+- **Multi-user or hosted operation.** Kubiq serves one person, not a team.
 
 ## The one constraint that outlives every feature
 

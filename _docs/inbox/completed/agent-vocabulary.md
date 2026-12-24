@@ -21,12 +21,12 @@ review_cycle: monthly
 > capture-shaped `$HOME` replacement it existed for are gone with the capture. The finding that
 > produced it stands — a confined login must be granted its interpreter, not only its script — and
 > lives on in `grant_config_home` and the toolchain grants. Read `D193` and `D194` in
-> [`../tech/decisions.md`](../tech/decisions.md).
+> [`../tech/decisions.md`](../../tech/decisions.md).
 
 > **Status, 2026-12-24.** The work of §2 to §4 is in the tree, with these changes. `BeginHarnessLogin` has no `probe`
 > flag. The ACP and Codex bridges accept `SetConfigOption`, so not every option is launch-time. A resume passes the
 > harness session id (`PendingConversation::resume`), so `G120` is closed. `G121` and `G122` are open.
-> [`../features/chat.md`](../features/chat.md) and [`../tech/agent-manager.md`](../tech/agent-manager.md) own the facts.
+> [`../features/chat.md`](../../features/chat.md) and [`../tech/agent-manager.md`](../../tech/agent-manager.md) own the facts.
 
 This continues [`agent-setup.md`](./agent-setup.md), which owns the protocol design and the package
 order behind a real conversation. **That document stays the design; this one is the state.** Where
@@ -125,7 +125,7 @@ lifecycle glyph that used to sit beside the menu is gone from both surfaces — 
 hexagon every tab now wears (T-99) — and `ui::conversation::lifecycle_header` became the one first
 line both the chat tab and the agents column draw, menu at the left, a current-action chip flush
 against the right edge, and an optional `switch` slot for the chat tab's own change-agent chevron
-that the agents column has no equivalent control for. See [`tech/ui-and-design.md`](../tech/ui-and-design.md)
+that the agents column has no equivalent control for. See [`tech/ui-and-design.md`](../../tech/ui-and-design.md)
 for the shape rule.
 
 ## 4. A conversation outlives its harness
@@ -186,9 +186,9 @@ its own tests, because verification had been scoped to the crates that owned the
 ## Related docs
 
 - [`agent-setup.md`](./agent-setup.md) — the design and package order this continues
-- [`../tech/decisions.md`](../tech/decisions.md) — D58 to D63, the decisions named above
-- [`../tech/transport-contract.md`](../tech/transport-contract.md) — the conversation and account families
-- [`../features/chat.md`](../features/chat.md) — the chat surface and its composer
-- [`../features/workbench-agents.md`](../features/workbench-agents.md) — the agents screen
-- [`../features/workbench.md`](../features/workbench.md) — the settings overlay
-- [`../backlog.md`](../backlog.md) — G118, G120 to G122, the gaps named above
+- [`../tech/decisions.md`](../../tech/decisions.md) — D58 to D63, the decisions named above
+- [`../tech/transport-contract.md`](../../tech/transport-contract.md) — the conversation and account families
+- [`../features/chat.md`](../../features/chat.md) — the chat surface and its composer
+- [`../features/workbench-agents.md`](../../features/workbench-agents.md) — the agents screen
+- [`../features/workbench.md`](../../features/workbench.md) — the settings overlay
+- [`../backlog.md`](../../backlog.md) — G118, G120 to G122, the gaps named above

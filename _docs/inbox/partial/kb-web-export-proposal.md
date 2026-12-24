@@ -68,7 +68,7 @@ rather than introducing an async web framework for a read-only file server.
 
 **Knowledge base mode (native).** A per-project curation — folders and files marked "doc" — browsable
 and searchable inside Kubiq, three regions: left an explorer scoped to what is marked, titled from the
-symbol index's heading extraction ([`wip-indexing`](../../wip/indexing.md) §4.3) where
+symbol index's heading extraction ([`wip-indexing`](../../tech/indexing.md) §4.3) where
 available; centre the same native markdown viewer `inbox-markdown` already establishes, not a second
 renderer; right an assistant — a `ConversationView`
 (`crates/kubiq/src/ui/conversation/mod.rs`) scoped to the knowledge base's content rather than the
@@ -230,7 +230,7 @@ symbol-index ceiling.
 
 ## Related docs
 
-- [`../wip/indexing.md`](../../wip/indexing.md) — the watcher and indexes this
+- [`../tech/indexing.md`](../../tech/indexing.md) — the watcher and indexes this
   serves from
 - [`omni-search-proposal.md`](./omni-search-proposal.md) — `Source::Kb`, which this is what finally
   gives content to search

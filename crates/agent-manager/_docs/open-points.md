@@ -86,7 +86,7 @@ in automated runs: it needs a human-authenticated harness (claude "/login", code
 auth, opencode provider login). Run a manual pass once logged in to clear T-11.
 grok is the one harness whose structured path *has* been run against the live
 binary with a real account — `grok agent stdio` over the generic `AcpBridge`,
-captured frame by frame in `_docs/wip/grok-acp-capture.md` — so §11's grok rows
+captured frame by frame in `_docs/inbox/completed/grok-acp-capture.md` — so §11's grok rows
 (and the test plan's "grok passthrough-only" claims) need rewriting to match
 rather than clearing.
 

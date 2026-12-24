@@ -13,7 +13,7 @@ depends_on: [tech-architecture, tech-ui]
 
 > **Status, 2026-12-24.** The audit is finished. It describes the tree of 2026-10-05, so its counts are not current.
 > For example, `ui/settings.rs` is about 6,600 lines and `src/app/` holds more than 80 files. The large files are not
-> split. [The code organisation proposal](../inbox/partial/code-organization-proposal.md) tracks the progress.
+> split. [The code organisation proposal](../partial/code-organization-proposal.md) tracks the progress.
 
 Read-only survey, 2026-10-05. Paths are relative to `crates/kubiq/` unless noted. Counts are from
 grep/wc and approximate where marked `~`. Inline-test counts include `#[cfg(test)]` modules.
@@ -148,7 +148,7 @@ conversation, notifications, session, account, search, assist in `wire.rs` (3,66
 `app/boot.rs:1714-1770` (log nudges, 120 ms / 150 ms / 4 s timers). 95 `cx.subscribe/observe` calls.
 
 **Deferred work in `Render`.** `AppState::render` (`app/shell.rs:1671`) starts with ~20 `settle_*`/
-`attach_*`/`fill_*`/`build_*` calls whose order is "load-bearing, commented" (`_docs/wip/refactor-plan.md`
+`attach_*`/`fill_*`/`build_*` calls whose order is "load-bearing, commented" (`_docs/inbox/completed/refactor-plan.md`
 says a pending-action queue was deliberately not built). State changes are therefore made inside the
 render pass.
 

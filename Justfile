@@ -234,7 +234,7 @@ ux-shots *ARGS:
 
 # Render a diagram: `just diagram _docs/design/wireframe-opus/02-session.excalidraw.yaml`
 diagram SOURCE:
-    uv run _tools/excalidraw.py to-image -i {{SOURCE}} -o {{without_extension(SOURCE)}}.png --scale 2
+    uv run .claude/excalidraw.py to-image -i {{SOURCE}} -o {{without_extension(SOURCE)}}.png --scale 2
 
 # Draw the Mermaid corpus (`crates/kubiq/tests/assets/mermaid/`) in light and dark, for a person to
 # review: PNG and SVG files and `index.html` in target/mermaid-sheet/ (or $KUBIQ_MERMAID_SHEET)

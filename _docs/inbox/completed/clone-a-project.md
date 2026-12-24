@@ -15,15 +15,15 @@ depends_on: [feat-workbench, feat-connectors, tech-transport, tech-version-contr
 
 > **Status, 2026-12-24.** The clone surface, the ephemeral clones, the named registrations and the two folder settings
 > are in the tree. Open: a run against a live provider, and backlog rows `G150` to `G152`, `G157` to `G159` and `G32`.
-> [`../features/workbench.md`](../features/workbench.md) and [`../features/connectors.md`](../features/connectors.md)
+> [`../features/workbench.md`](../../features/workbench.md) and [`../features/connectors.md`](../../features/connectors.md)
 > own the facts.
 
 Before this, the only way a project entered the catalogue was to point the folder dialog at a folder
 that existed. Connectors shipped an authenticated identity at GitHub, GitLab, Gitea, Azure DevOps,
 Atlassian and Google, and nothing consumed one. This is what consumes one.
 
-The settled parts live in [`features/workbench.md`](../features/workbench.md) and
-[`tech/transport-contract.md`](../tech/transport-contract.md); this document is the working
+The settled parts live in [`features/workbench.md`](../../features/workbench.md) and
+[`tech/transport-contract.md`](../../tech/transport-contract.md); this document is the working
 record — what is built, what was decided along the way, and what has not been run against a real
 provider.
 
@@ -161,8 +161,8 @@ rather than by watching it work.
 
 ## Related docs
 
-- [`features/connectors.md`](../features/connectors.md) — the identity a clone borrows, and the
+- [`features/connectors.md`](../../features/connectors.md) — the identity a clone borrows, and the
   registration it authenticates as
-- [`tech/version-control.md`](../tech/version-control.md) — why creating a repository leaves the
+- [`tech/version-control.md`](../../tech/version-control.md) — why creating a repository leaves the
   read-only rule intact
-- [`backlog.md`](../backlog.md) — the rows above, in the register that owns them
+- [`backlog.md`](../../backlog.md) — the rows above, in the register that owns them

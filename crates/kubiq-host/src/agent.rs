@@ -781,7 +781,7 @@ impl Agents {
     /// `discover_models` takes no account and no directory: it spawns its own probe rather than
     /// asking a running harness, which is what makes P3's ordering possible — the picker is
     /// filled *instead of* starting the agent, not after. What the probe returns is per harness
-    /// rather than per identity for the same reason (see `_docs/wip/agent-setup.md`, open
+    /// rather than per identity for the same reason (see `_docs/inbox/completed/agent-setup.md`, open
     /// question 6).
     pub fn discover_models(&self, agent_type: &str) -> Result<Vec<ModelInfo>> {
         let harness = harness::resolve(agent_type)

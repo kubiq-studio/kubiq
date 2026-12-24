@@ -17,8 +17,7 @@ review_cycle: quarterly
 A compact, YAML-based authoring format for [Excalidraw](https://excalidraw.com) diagrams,
 designed to be easy for humans and AI agents to write by hand. The companion CLI
 (`.claude/excalidraw.py`) converts it to and from the native `.excalidraw` JSON, validates it,
-and renders SVG/PNG previews. Run the script with `uv run`: the `just diagram`
-recipe names a wrong path (`G651`).
+and renders SVG/PNG previews. `just diagram` renders one file to PNG.
 
 ## Why
 

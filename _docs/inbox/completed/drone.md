@@ -16,17 +16,17 @@ depends_on: [feat-drone, tech-transport, tech-architecture, inbox-drone-runtime]
 > **Status, 2026-12-24.** Phase 10 landed in the shape of `D226`: the drone answers `RemoteToolCall`, the host serves
 > `kubiq-remote`, and `remote_write` takes an `overwrite` flag. Open: a read-only root (`G267`, `G461`), a run against
 > a real `ssh` (`G261`, `G262`), and `G256` to `G258`, `G263` and `G264`. The `drone_*` design below is the record.
-> [`../features/drone.md`](../features/drone.md) and [`../tech/transport-contract.md`](../tech/transport-contract.md)
+> [`../features/drone.md`](../../features/drone.md) and [`../tech/transport-contract.md`](../../tech/transport-contract.md)
 > own the facts.
 
-Phases 1 to 9 are built, and what they built is [`../features/drone.md`](../features/drone.md): the
+Phases 1 to 9 are built, and what they built is [`../features/drone.md`](../../features/drone.md): the
 lean host and the crate, the handshake and heartbeat, SSH profiles and their secrets, attaching over
 `ssh`, detach-and-linger, managed drones, per-project origins, provenance and search. This note is
 what is left — the tenth phase, designed and unwritten, and the gaps the nine left behind.
 
-The design this work follows is [`../inbox/partial/drone-proposal-v2.md`](../inbox/partial/drone-proposal-v2.md),
+The design this work follows is [`../inbox/partial/drone-proposal-v2.md`](../partial/drone-proposal-v2.md),
 whose §1 is unfinished, and the shelved
-[`../inbox/partial/remote-drone-proposal.md`](../inbox/partial/remote-drone-proposal.md) it keeps
+[`../inbox/partial/remote-drone-proposal.md`](../partial/remote-drone-proposal.md) it keeps
 most of.
 
 ## Phase 10 — the drone as a tool the agent can reach
@@ -36,7 +36,7 @@ replaces the façade over the file family and the `RunCommand`/`CommandFinished`
 remote-tool family the window relays — `RemoteToolCall`/`RemoteToolResult` over a `RemoteOp`,
 capability `tools` — and `StartConversation.remote` binds an agent to a drone; a tunnel channel for
 forwarded ports runs beside the bus, not on it (`D227`). Both are in
-[`../tech/transport-contract.md`](../tech/transport-contract.md). The host's half is built too: the
+[`../tech/transport-contract.md`](../../tech/transport-contract.md). The host's half is built too: the
 `kubiq-remote` server (`crates/kubiq-host/src/mcp/remote.rs`, whose `remote_read_files` fans one
 `Read` per path out at once and answers them together — no op of its own) and the coordinator's binding of
 `StartConversation.remote`; the window's relay is too (`G461`, `G462`). A project a drone serves
@@ -138,7 +138,7 @@ tracks between turns — so `remote_write` takes an explicit `overwrite` flag.
 
 ## Working on this
 
-The recipes are [`../tech/operations.md`](../tech/operations.md)'s — `just relay` for the lean host,
+The recipes are [`../tech/operations.md`](../../tech/operations.md)'s — `just relay` for the lean host,
 `just drone-build` and the two manifest recipes for the cross build and its pins, `just host` and
 `just ui` for the crate-boundary guards, and `just verify` for the gate a change has to pass.
 `cargo test -p kubiq-drone` runs the unit tests and the integration tests over managed drones,
@@ -202,11 +202,11 @@ Nothing about them is a trade anyone would reverse:
   (`G108`); saying "signed" would imply provenance the tree does not have.
 
 The fourteen that do have rows are `D116`–`D118`, `D124`, `D125` and `D131`–`D139`, argued with
-their costs in [`../tech/decisions.md`](../tech/decisions.md).
+their costs in [`../tech/decisions.md`](../../tech/decisions.md).
 
 ## Related docs
 
-- [`../features/drone.md`](../features/drone.md) — everything the nine built phases produced
-- [`../tech/transport-contract.md`](../tech/transport-contract.md) — the carrier family, the file
+- [`../features/drone.md`](../../features/drone.md) — everything the nine built phases produced
+- [`../tech/transport-contract.md`](../../tech/transport-contract.md) — the carrier family, the file
   family's echo keys, and the search family a drone answers
-- [`../backlog.md`](../backlog.md) — `G108`, `G149`, `G256`–`G258` and `G261`–`G265` and `G267`
+- [`../backlog.md`](../../backlog.md) — `G108`, `G149`, `G256`–`G258` and `G261`–`G265` and `G267`

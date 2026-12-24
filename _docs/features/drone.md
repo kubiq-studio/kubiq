@@ -25,8 +25,7 @@ beyond the binary itself and a socket, and no credential material crosses to it.
 The crate is built twice from one source. The **relay** build — the one the tree has — carries no
 harness knowledge at all: it links the lean core of `crates/kubiq-host` and serves pseudo-terminals,
 files, browse, search and host facts. A **runtime** build, which would link `agent-manager` to
-compose and confine harness runs inside WSL or a container, has no design; it stays with the working
-note in [`../wip/drone.md`](../wip/drone.md).
+compose and confine harness runs inside WSL or a container, has no design.
 
 ## Behaviour
 
@@ -505,7 +504,7 @@ panel). `_tools/drone.py` generates and verifies the manifest.
 - [`../tech/decisions.md`](../tech/decisions.md) — `D116`–`D118`, `D124`, `D125`, `D131`–`D139` and
   `D232`
 - [`workbench.md`](./workbench.md) — the settings dialog and the connect modal these sections sit in
-- [`../wip/drone.md`](../wip/drone.md) — the drone as a tool an agent can reach: designed, unbuilt
+- [`../inbox/completed/drone.md`](../inbox/completed/drone.md) — the record of how the drone became a tool an agent can reach (`D226`)
 - [`../backlog.md`](../backlog.md) — `G108`, `G149`, `G256`–`G258` and `G261`–`G265` and `G267`
 
 ## Next steps

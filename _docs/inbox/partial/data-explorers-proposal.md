@@ -95,7 +95,7 @@ settings:
    consent URL.
 
 The section is a list of records with this form as the detail, the pattern from
-[`wip/settings-ux`](../../wip/settings-ux.md).
+[`wip/settings-ux`](../completed/settings-ux.md).
 
 ## 3. Storage mode (new rail mode)
 
@@ -243,4 +243,4 @@ Each phase follows the connector phase it needs.
 - [`inbox-data-connectors`](./data-connectors-proposal.md) — the connector half.
 - [`feat-workbench-db`](../../features/workbench-db.md) — DB mode as built.
 - [`feat-workbench-ide`](../../features/workbench-ide.md) — the viewers a preview reuses.
-- [`wip/settings-ux`](../../wip/settings-ux.md) — the settings record pattern.
+- [`wip/settings-ux`](../completed/settings-ux.md) — the settings record pattern.

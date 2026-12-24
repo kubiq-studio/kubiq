@@ -28,7 +28,7 @@ watch/    what moved on disk                   FileHit, LineHit  state/search.rs
 | Adding or changing a file / search message | `_docs/tech/transport-contract.md` — the file family, the host browse family, the search family |
 | Changing the explorer, the file dialogs or the editor's tabs | `_docs/features/workbench-ide.md` |
 | Changing the file picker itself | `_docs/features/workbench.md` |
-| Changing what is indexed, or how a content search is answered | `_docs/wip/indexing.md` (`status: current`, and it says what is *not* built) |
+| Changing what is indexed, or how a content search is answered | `_docs/tech/indexing.md` |
 | Adding a worker, or moving work off the coordinator | `_docs/tech/architecture.md` |
 | Restyling any of these panels | `_docs/tech/ui-and-design.md`, plus the `kubiq-ui` skill |
 

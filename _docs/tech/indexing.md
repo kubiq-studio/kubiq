@@ -1,9 +1,9 @@
 ---
 id: wip-indexing
 title: Indexing a project
-kind: wip
+kind: tech
 status: current
-summary: What Kubiq keeps about a project so a search need not re-read it — a per-project level defaulting from an application setting, a full-text index that selects candidate files for the existing content search rather than answering it, and at `full` an in-memory symbol table the nav worker answers go-to-definition from. Both halves are built, and the interface reads them.
+summary: What Kubiq keeps about a project so a search need not re-read it — a per-project level defaulting from an application setting, a full-text index that selects candidate files for the existing content search rather than answering it, and at `full` an in-memory symbol table the nav worker answers go-to-definition from.
 read_when: you are changing what Kubiq indexes, how a content search is answered, or what the indexing level means
 updated: 2026-12-24
 verified: 2026-12-07
@@ -13,30 +13,14 @@ depends_on: [tech-architecture, tech-transport, tech-structure, feat-workbench]
 
 # Indexing a project
 
-> **Status, 2026-12-24.** The level, the full-text index, the symbol table and the interface that reads it are in the
-> tree. Open: definition anchors in the web export, `G154` and `G155`. No feature or tech document holds the design of
-> the index, so this document stays the reference for it.
+Kubiq keeps two things about a project so that a question about it does not re-read every file: a
+full-text index, which narrows a content search, and a symbol table, which answers a question about a
+name. Both are on the host, both are derived from the project's files, and both can be deleted at any
+time. The interface sends the same messages whether an index exists or not.
 
-This replaces the proposal that stood in `inbox/`. That document argued for one index — a table of
-definitions extracted with each grammar's `tags.scm` — and against a full-text index. The full-text
-index was built first. The symbol table followed, as phase 3 of the
-[code navigation proposal](../inbox/partial/code-navigation-proposal.md).
-
-## What is built, and what is not
-
-**Built:** the level, and the full-text index behind `light`. A content search on an indexed
-project reads only the files that could match, refreshed as the watcher reports changes.
-
-**Built:** the symbol table behind `full`, and the nav family that reads it (`FindDefinition`,
-`FindReferences`, `ProjectSymbols`). See "The symbol table" below.
-
-**Built:** the interface half. Modifier click and the popover (`ui/code_nav.rs`), the References
-panel (`ui/references.rs`) and a `#` query in the navigator send the nav messages
-(`app/code_nav.rs`).
-
-The buffer's own outline is a separate thing and does exist: `crates/kubiq/src/ui/outline.rs` parses
-the file in front of the user with tree-sitter in the interface crate, needs no host, no index and
-no project, and works at every level including `none`.
+The Outline of the file in front of the user is a separate thing. `crates/kubiq/src/ui/outline.rs`
+parses the buffer in the interface crate, needs no host, no index and no project, and works at every
+level.
 
 ## The level
 
@@ -45,7 +29,7 @@ Indexing is a per-project choice, defaulting from an application-wide setting. T
 
 | Level | Content search | Symbols |
 |---|---|---|
-| `none` | the live walk, as before any index existed | — |
+| `none` | the live walk | — |
 | `light` (the default) | the full-text index | — |
 | `full` | the full-text index | the symbol table, in memory |
 
@@ -71,16 +55,12 @@ moved the default under every open project.
 serde reads an absent field and an explicit `null` into the same `Option::None`, and "clear the
 override" has to be distinguishable from "say nothing about it".
 
-This is a widening of `ProjectRecord::no_local_index`, a boolean that had been carried, stored and
-never read. A record written before the widening parses and falls back to the default; the field
-was never consulted, so nothing is lost by ignoring its old value.
-
 ### What the user sees
 
 Application settings' Search section offers Off / Full text / Full text + symbols
 (`ui/settings.rs::index_level_choice`). A project's own settings dialog offers the same three plus
 a Default row naming whichever the application says (`ui/sink/project.rs::index_row`), and is drawn
-only for a project that already has a record — the Sink form and Create mode are about a project
+only for a project that has a record — the Sink form and Create mode are about a project
 with no record to override.
 
 A change is sent on the click rather than held until the dialog closes, and the host acts on it at
@@ -97,7 +77,7 @@ table and the Outline agree about what a definition is. The project tier parses 
 limits, not the Outline's: a file up to `kubiq_code::PROJECT_MAX_BYTES` (1 MiB, the index's own
 `MAX_FILE_BYTES`) and up to `PROJECT_MAX_DEFS` (50 000) definitions, counted in reading order after
 a method that the grammar also names a function is counted once. The Outline keeps its 512 KiB and
-2 000. Supertypes are read for the phase-2 languages only. Swift's and C++'s base lists are not.
+2 000. Swift's and C++'s base lists are not read.
 
 **It lives on the index thread.** `Job::Build` carries `symbols: bool`, which the coordinator
 sets from `IndexLevel::keeps_symbols`. A fresh build at `full` fills the text index and then the
@@ -112,7 +92,7 @@ the text half. A truncated burst rebuilds both.
 excludes only. `index/admit.rs` applies the rest of what the walk applies — hidden entries, every
 nested `.gitignore` and `.ignore`, a nested repository's own rules — one directory at a time, so a
 change to a file the build skips never enters either half. A path that is a directory is walked
-again: what is under it is written, and what the table held under it and the walk no longer finds
+again: what is under it is written, and what the table held under it and the walk does not find
 is removed. A path that is gone removes the file, and every table entry under it when it was a
 directory. Each other path is read once and written to both halves.
 
@@ -130,7 +110,7 @@ because the files are chosen by the query's text.
 The whole-word check runs before any ceiling: the nav worker asks the index for every candidate,
 not content search's first `CANDIDATES`, matches each file again, and only then keeps the first
 `MAX_PARSED` (2 000) in path order. A lookup that had to stop there answers `partial` rather than
-quietly differing from `full`. A table answer is not re-read, but a file that no longer exists is
+quietly differing from `full`. A table answer is not re-read, but a file that is gone is
 never offered.
 
 **Agents read the same answers.** The `kubiq-nav` MCP server (`crates/kubiq-host/src/mcp/code_nav.rs`)
@@ -154,7 +134,7 @@ no variant.
 
 Three things fall out of it:
 
-- **A stale entry costs a read, never a wrong hit.** A candidate that no longer matches contributes
+- **A stale entry costs a read, never a wrong hit.** A candidate that does not match contributes
   nothing, so staleness degrades speed and not correctness.
 - **`case_sensitive` and `whole_word` need no index support**, because the read re-checks them.
 - **A regex query never consults the index**, because a term index cannot bound an arbitrary
@@ -187,7 +167,7 @@ indexed, and only then.
 ## Where the work runs
 
 `crates/kubiq-host/src/index/` — one thread named `kubiq-index`, one unbounded queue, one open index
-per project, on the shape `search/` and `watch/` already proved. The thread owns every index, so a
+per project, on the same shape as `search/` and `watch/`. The thread owns every index, so a
 writer is never shared and never locked; what leaves it is a read handle carrying no writer, so a
 search can never block indexing. A `readers` map beside the queue is what lets the coordinator take
 a handle on its own thread rather than queueing a request behind a build in flight.
@@ -204,7 +184,7 @@ an index for a project nobody has open is work nobody asked for.
 
 **A build empties the index first**, even when a stamped one is on disk. The walk overwrites every
 file it finds, but nothing visits a file *deleted* while the project was closed, and its document
-would survive as a candidate that cannot exist. Nothing is lost by this today, because there is no
+would survive as a candidate that cannot exist. Nothing is lost by this, because there is no
 per-file reuse and a build re-reads the whole tree either way (`G154`).
 
 ### The watcher feeds it directly
@@ -243,7 +223,7 @@ same sink and the same accumulator.
 
 | When | What happens |
 |---|---|
-| The level is `none` | No index directory; the walk answers; the behaviour before any index existed |
+| The level is `none` | No index directory. The walk answers |
 | The index is cold, building, or rebuilding after a truncated burst | The walk answers, and nothing says which ran |
 | The query is a regex, or shorter than three characters | The walk answers |
 | The index errors, or its thread has gone | Logged once, and the walk answers |
@@ -251,7 +231,7 @@ same sink and the same accumulator.
 | `CANDIDATES` is hit | The reply carries `truncated`, drawn the way the walk's own truncation is |
 | The stamp mismatches, or tantivy refuses the directory | Deleted, and the project builds cold |
 | A commit fails | The batch is dropped and logged; a stale index cannot invent a hit |
-| The index is stale | A candidate that no longer matches contributes nothing; a file that *became* a match is missed until it is touched or the project reopens |
+| The index is stale | A candidate that does not match contributes nothing; a file that *became* a match is missed until it is touched or the project reopens |
 | A project is closed or forgotten | The handle is dropped; the directory goes with the project's own |
 | Two windows hold one project | Two watches, so every change is reported twice. Delete-then-add is idempotent, so the cost is a wasted read (`G155`) |
 | The level is `full` | The full-text index, plus the symbol table once its build finishes. Until then the nav worker searches and parses |
@@ -259,7 +239,7 @@ same sink and the same accumulator.
 | `FILES` is hit at `full`, or a lookup below it names more than `MAX_PARSED` files | `DefinitionsFound` and `SymbolsListed` carry `partial` |
 | A nav thread panics on a request | The request answers empty, and the thread goes on to the next one |
 
-## Rules this adds
+## Rules
 
 - **The index selects files; it never produces hits.** Anything that would have the index answer a
   query rather than narrow it is a second search implementation.
@@ -271,26 +251,14 @@ same sink and the same accumulator.
 - **The index is disposable by construction** — stamped, deleted rather than repaired, and never
   consulted to decide what a project's files are.
 
-## What remains
-
-1. **The table** — done: `index/symbols.rs`, through `crates/kubiq-code`, whose grammars are the
-   versions the interface already compiles. Headings are left out of the table.
-2. **The messages** — done, as their own nav family rather than the file family, with no
-   `indexed` flag: a project below `full` gives the same answer, so the interface has nothing to
-   draw differently (`_docs/tech/transport-contract.md`).
-3. **Goto-definition, the References panel and a symbol picker** in the interface — done. Phase 3 of
-   the code navigation proposal.
-4. **Definition anchors in the web export.** The export's page is highlighted by highlight.js,
-   which replaces `innerHTML` and destroys any anchor injected into the `<code>` block, so the
-   anchors go in the existing `{{TOC}}` slot and the line ids are added after highlighting runs.
-
 ## Related docs
 
-- [`../tech/decisions.md`](../tech/decisions.md) — `D75`, `D76` and `D77`, the three choices here
+- [`./decisions.md`](./decisions.md) — `D75`, `D76` and `D77`, the three choices here
   that a reasonable person might reverse
-- [`../tech/architecture.md`](../tech/architecture.md) — where the index thread sits among the
+- [`./architecture.md`](./architecture.md) — where the index thread sits among the
   host's workers, and how the watch feeds it
-- [`../tech/transport-contract.md`](../tech/transport-contract.md) — `IndexLevel`, `IndexChange`
+- [`./transport-contract.md`](./transport-contract.md) — `IndexLevel`, `IndexChange`
   and the settings schema
 - [`../features/workbench.md`](../features/workbench.md) — what the setting looks like and what a
   change does
+- [`../backlog.md`](../backlog.md) — `G154`, `G155` and `G653`, what the index lacks

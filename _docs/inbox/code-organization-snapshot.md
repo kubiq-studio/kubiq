@@ -14,8 +14,8 @@ depends_on: [tech-architecture, tech-transport, tech-ui, feat-drone]
 What the tree does, with counts. The critique and the migration plan are in
 [code-organization-proposal](./partial/code-organization-proposal.md). Counts come from `wc`/`grep` and are
 approximate where marked `~`; "prod" counts stop at the first `#[cfg(test)]` of a file. Paths are
-under `crates/` unless a root is named. Sources: the three audit notes `wip/codeorg-ui.md`,
-`wip/codeorg-host.md`, `wip/codeorg-workspace.md`.
+under `crates/` unless a root is named. Sources: the three audit notes `inbox/completed/codeorg-ui.md`,
+`inbox/completed/codeorg-host.md`, `inbox/completed/codeorg-workspace.md`.
 
 ---
 
@@ -263,7 +263,7 @@ agui, passthrough}`, `isolate.rs` 2,035, `resolve.rs` 1,756, `profile.rs` 1,148,
 | `cx.notify()` / `cx.listener` / `ui::handler(` bridges (`ui/mod.rs:83`) | 1,228 / 868 / 183 |
 | `cx.subscribe/observe` | 95 |
 
-- `AppState::render` (`app/shell.rs:1671`) opens with ~20 `settle_*`/`attach_*`/`fill_*`/`build_*` calls whose order is commented as load-bearing; state changes happen inside the render pass. A pending-action queue was deliberately not built (`wip/refactor-plan.md`).
+- `AppState::render` (`app/shell.rs:1671`) opens with ~20 `settle_*`/`attach_*`/`fill_*`/`build_*` calls whose order is commented as load-bearing; state changes happen inside the render pass. A pending-action queue was deliberately not built (`inbox/completed/refactor-plan.md`).
 - Background wakeups: `cx.spawn` loops in `app/boot.rs:1714-1770` (120 ms, 150 ms, 4 s timers).
 - Actions: `gpui::actions!` in 10 places; 108 `KeyBinding::new` in 11 files, each beside its context. No central keymap, no user rebinding (`state/prefs.rs` holds view prefs only).
 - Globals: `impl Global` for `BusHub`, `OpenWindows`, `WindowRegistry`; ~16 `thread_local!`/`OnceLock` statics (`theme.rs` x5, caches in `ui/viewer/*`, `ui/mdview/search.rs`, `ui/ident.rs`, TLS roots in `app/remote_connect.rs`, `web_export/server.rs` `SERVER`).

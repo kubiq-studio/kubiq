@@ -103,7 +103,7 @@ worktree for it is a bigger grant and defaults off even when spawning itself is 
 
 ### Resumability — two operations, not one
 
-**Resume**, already shipped ([`agent-vocabulary.md`](../../wip/agent-vocabulary.md) §4): restart the harness under the same
+**Resume**, already shipped ([`agent-vocabulary.md`](../completed/agent-vocabulary.md) §4): restart the harness under the same
 `agent_id`, continuing the same conversation. Nothing about the goal changes; only the process
 does. **Retask** — hand a finished or idle agent a *new* goal while keeping its accumulated
 transcript and context — is a different operation and nothing in the tree does it today. The
@@ -118,7 +118,7 @@ Two axes, easy to conflate because both use the word "persistent":
 
 - **Profile-level identity persistence.** A defined agent — one spawned from a named profile — gets
   a persistent `$HOME` keyed to that profile, so its caches and its login survive to the next run
-  ([`agent-setup.md`](../../wip/agent-setup.md) P4, landed). An ad-hoc, profile-less run gets an ephemeral `$HOME`, discarded
+  ([`agent-setup.md`](../completed/agent-setup.md) P4, landed). An ad-hoc, profile-less run gets an ephemeral `$HOME`, discarded
   with the run. This is a property of the **profile**.
 - **Instance-level record persistence.** Whether a *specific* agent's conversation record survives
   an application restart. The record is already written — the harness's transcript is copied out of
@@ -180,7 +180,7 @@ so the standard surface never renders a field for any of them:
 model; they see a harness picker and a prompt box, which is the entire standard surface. The moment
 they save what they typed as a named, reusable thing, they have opted into the advanced surface for
 that one definition — and only that one. This mirrors how `ProfileInfo` and the settings overlay
-already work ([`agent-setup.md`](../../wip/agent-setup.md) P4): a bare harness row starts with no profile at all, and a
+already work ([`agent-setup.md`](../completed/agent-setup.md) P4): a bare harness row starts with no profile at all, and a
 saved profile is additive, never a mode switch for the whole application. The advanced surface is
 not a settings toggle a user turns on globally; it is where a definition someone chose to save
 lives, discoverable the moment there is one, invisible until then.
@@ -228,8 +228,8 @@ proposed `AgentInfo`). What this document adds on top:
 
 ## Related docs
 
-- [`../wip/agent-setup.md`](../../wip/agent-setup.md) — P4, the landed `Profile` this extends
-- [`../wip/agent-vocabulary.md`](../../wip/agent-vocabulary.md) — §4, the Stop/Unload/Resume/Delete
+- [`../inbox/completed/agent-setup.md`](../completed/agent-setup.md) — P4, the landed `Profile` this extends
+- [`../inbox/completed/agent-vocabulary.md`](../completed/agent-vocabulary.md) — §4, the Stop/Unload/Resume/Delete
   lifecycle Resumability builds on
 - [`./agent-graph-final.md`](./agent-graph-final.md) — §§3, 6, 8, 10, the Hosted/
   Reported split, the role policy table and the MCP surface this document assumes

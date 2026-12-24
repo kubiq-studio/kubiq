@@ -16,7 +16,7 @@ depends_on: [tech-architecture, tech-transport, feat-workbench, tech-decisions, 
 > **Status, 2026-12-24.** The work is finished. The DB mode and the `kubiq-db` crate are in the tree, and they differ
 > from this plan: more engines, more panel kinds and more database screens. Next steps 1 and 3 landed (the
 > `kubiq-sql-read` and `kubiq-sql-write` MCP servers, and `db/tunnel.rs`). This record does not check steps 2 and 4.
-> [`../features/workbench-db.md`](../features/workbench-db.md) owns the facts.
+> [`../features/workbench-db.md`](../../features/workbench-db.md) owns the facts.
 
 ## What this is
 
@@ -432,13 +432,13 @@ together once WP5 lands — they share no file, because WP5 wrote every shared o
 
 ## Related docs
 
-- [`../tech/architecture.md`](../tech/architecture.md) — the bus every database message crosses, and
+- [`../tech/architecture.md`](../../tech/architecture.md) — the bus every database message crosses, and
   the rule nothing writes inside a project folder except `.kubiq/`
-- [`../tech/transport-contract.md`](../tech/transport-contract.md) — where the database family's
+- [`../tech/transport-contract.md`](../../tech/transport-contract.md) — where the database family's
   section goes
-- [`../tech/decisions.md`](../tech/decisions.md) — `D173`, which `db.toml` follows, and the three rows
+- [`../tech/decisions.md`](../../tech/decisions.md) — `D173`, which `db.toml` follows, and the three rows
   this work appends
-- [`../features/workbench.md`](../features/workbench.md) — the rail groups, opt-in modes and dock
+- [`../features/workbench.md`](../../features/workbench.md) — the rail groups, opt-in modes and dock
   conventions the DB mode reuses
-- [`kb.md`](kb.md) — the knowledge base, whose explorer, settings section and message scoping this
+- [`kb.md`](../../wip/kb.md) — the knowledge base, whose explorer, settings section and message scoping this
   design copies

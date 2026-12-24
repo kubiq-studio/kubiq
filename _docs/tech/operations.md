@@ -325,7 +325,7 @@ k.pem -out c.pem`, then `openssl pkcs12 -export -legacy -inkey k.pem -in c.pem -
 | `just docs-check` | Fail if a generated block is stale, without writing |
 | `just docs-drift` | Documents whose anchored files moved after they were last verified |
 | `just docs-graph` | The `depends_on` graph: roots, isolated documents, over-connected hubs |
-| `just diagram <source>` | Render one diagram source to PNG. The recipe names a wrong path (`G651`). The script is `.claude/excalidraw.py` |
+| `just diagram <source>` | Render one diagram source to PNG. with `.claude/excalidraw.py` |
 
 What the check ids mean, and what to do about each, is in `_docs/_meta/librarian.md`.
 

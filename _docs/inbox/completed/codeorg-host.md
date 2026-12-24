@@ -15,7 +15,7 @@ depends_on: [tech-architecture, tech-transport, feat-drone, wip-drone]
 > not current. Some findings are fixed: the bus tape redacts a `Secret`, the MCP server checks a bearer token and the
 > `Host` and `Origin` headers, the `ag` query follows `-e`, and the decoder skips an unknown message. Some are open:
 > `work/mod.rs` still serves mock sessions, the drone `BINARIES` manifest is empty, and nothing locks the config root.
-> [The code organisation proposal](../inbox/partial/code-organization-proposal.md) tracks the progress.
+> [The code organisation proposal](../partial/code-organization-proposal.md) tracks the progress.
 
 Counts are `wc`/`grep` over the tree at `0bb6e16` (plus uncommitted UI edits). "Production" counts stop
 at the first `#[cfg(test)]` of each file, so inline test code does not inflate them. Paths are under
@@ -303,7 +303,7 @@ Config root resolved flag > `KUBIQ_CONFIG_DIR` > nearest `kubiq.toml` > `~/.conf
 |---|---|---|
 | kubiq-host `tests/` | 24 files, 17,250 lines, ~480 tests | coordinator 53, git 73, files 60, work 59, mission 41, projects 29, search 24, settings 19, diff 17, conversation 16, trello 15, remote **6**, watch 5... Drive real types against temp dirs, not mocked bus |
 | kubiq-host inline | ~590 | biggest: coordinator 46, agent 41, plan/service 39, mcp/server 22, shells 20, db/tests 18. Uncovered (no inline and none obviously in tests/): `tasksrc/service.rs`, `search/worker.rs`, `git/observe.rs`, `connectors/flow.rs`, `web_assets/manifest.rs`, `mcp/plan.rs`, `mcp/kb.rs`, `db/agent.rs`, `mission/scheduler.rs` |
-| kubiq-proto | 152 | `tests/` bus, catalog, files, ids, log_sink, plan, repos, secret, settings, work. **`tests/work.rs` now compiles** (checked with `cargo test -p kubiq-proto --no-run`; `wip/drone.md` still says it does not) |
+| kubiq-proto | 152 | `tests/` bus, catalog, files, ids, log_sink, plan, repos, secret, settings, work. **`tests/work.rs` now compiles** (checked with `cargo test -p kubiq-proto --no-run`; `inbox/completed/drone.md` still says it does not) |
 | kubiq-app | 21 | all `handoff.rs` |
 | kubiq-drone | 33 (14 unit, 19 integration) | ran green here: detach 4, handshake 3, managed 4, root_id 1, search 5, session 2 |
 
@@ -343,7 +343,7 @@ kubiq-drone` = 33 pass. Prod `unwrap` 2, no `TODO`s, clean layering (depends onl
 Phase 10 (drone as an MCP tool for agents: `drone_*`, `RunCommand/CommandFinished`, per-root
 read-only mode) is **designed, none written** (G266-G268). No code in `mcp/` mentions drones.
 
-**Gaps vs `features/drone.md` / `wip/drone.md`**
+**Gaps vs `features/drone.md` / `inbox/completed/drone.md`**
 1. Nothing has ever run against a real `ssh`/`scp`/`sshd` (argv, askpass handshake, deployer's four
    steps, adoption over the wire are unit-tested over inputs only): G258, G261, G262.
 2. `BINARIES` manifest is **empty** (`kubiq-proto/src/drone/manifest.rs`): the deployer refuses every
@@ -390,7 +390,7 @@ maintenance tax; **L** = hygiene.
 | 17 | L | No schema migration machinery: every on-disk envelope is `version: 1` with only "refuse if newer"; first real bump will have to invent it | `store/file.rs:25,284,532,616`, `store/mission.rs:40` | Add a `migrate(from, to)` hook per envelope with a fixture test now, while only v1 exists |
 | 18 | L | Visibility is all-`pub` (1,113 vs 31 `pub(crate)`; 47 pub modules, 0 private): every internal is public API, so refactors cannot tell what is safe to change | `kubiq-host/src/lib.rs`; counts in A1 | Default new items to `pub(crate)`, make the 20 leaf modules private and re-export the few that app/drone/tests use |
 | 19 | L | Atomic write creates temp with default umask (not 0600) for config files that hold credential *references*; stale-socket removal in drone deletes any non-socket file at the path; `set_permissions` result ignored | `atomic.rs:66`; `socket.rs:307, ~316` | Create temp files `0600` where the store is sensitive; `symlink_metadata` check before `remove_file` |
-| 20 | L | `listener` feature mixes inbound TCP server and outbound HTTP; docs drift (wip/drone says `kubiq-proto/tests/work.rs` does not compile, it does); `transport-contract.md` (3,312 lines) re-states the enum by hand | `Cargo.toml:156`; `wip/drone.md` "pre-existing failures"; audit `inbox-transport-audit` | Split features `serve` vs `net-client`; generate the contract table from `messages.rs` (a `_tools` script) and lint on drift |
+| 20 | L | `listener` feature mixes inbound TCP server and outbound HTTP; docs drift (wip/drone says `kubiq-proto/tests/work.rs` does not compile, it does); `transport-contract.md` (3,312 lines) re-states the enum by hand | `Cargo.toml:156`; `inbox/completed/drone.md` "pre-existing failures"; audit `inbox-transport-audit` | Split features `serve` vs `net-client`; generate the contract table from `messages.rs` (a `_tools` script) and lint on drift |
 | 21 | L | Magic numbers are well named but scattered (169 consts, 52 inline), not configurable or grouped; coordinator wakes every 2 s forever (`TASK_SYNC_EVERY`) even when idle | A6; `coordinator.rs:79, 1215-1219` | Collect timings in one `timing.rs` and wake on deadline only when a sync is actually due |
 | 22 | L | Tests need a real PTY and unix (`/bin/cat`, `/bin/sh`); no PTY test double; only 6 tests for the remote server and none for TLS | `tests/coordinator.rs:210,356`; `tests/remote.rs` | Add a `FakePty` behind the `pty` module boundary and a TLS round-trip test with a self-signed cert |
 

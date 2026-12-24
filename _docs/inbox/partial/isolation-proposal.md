@@ -201,5 +201,5 @@ The Linux story, the scratch-home sweep, and the structured-run confinement are 
 - [`../features/sessions-and-workspaces.md`](../../features/sessions-and-workspaces.md) — the surface that owns the isolation toggle.
 - [`../tech/ui-and-design.md`](../../tech/ui-and-design.md) — the token rule, the page-overlay shape, and the one-menu-at-a-time rule every surface here obeys.
 - [`../features/workbench.md`](../../features/workbench.md) — the settings page and the accounts manager this copies.
-- [`../wip/agent-setup.md`](../../wip/agent-setup.md) — what the library cannot yet do behind a composed harness.
+- [`../inbox/completed/agent-setup.md`](../completed/agent-setup.md) — what the library cannot yet do behind a composed harness.
 - [`./config-persistence-proposal.md`](./config-persistence-proposal.md) — where a home record would be written and read.

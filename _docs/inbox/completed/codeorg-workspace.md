@@ -13,8 +13,8 @@ depends_on: [tech-architecture, tech-structure]
 
 > **Status, 2026-12-24.** The review is finished. It describes the tree of 2026-10-05, so its counts are not current.
 > The base workspace has 20 members. The tree has no verify workflow, no `rust-toolchain.toml` and no
-> `[workspace.lints]`. [The code organisation proposal](../inbox/partial/code-organization-proposal.md) tracks the
-> progress. [`../tech/project-structure.md`](../tech/project-structure.md) owns the crate layout.
+> `[workspace.lints]`. [The code organisation proposal](../partial/code-organization-proposal.md) tracks the
+> progress. [`../tech/project-structure.md`](../../tech/project-structure.md) owns the crate layout.
 
 Scope: base `kubiq/` (Cargo workspace, 9 members) and Studio wrapper at the parent (3 crates + 4 spike members).
 Read-only analysis, 2026-10-05. Counts are from grep/wc; "prod" counts use a heuristic (lines before the first

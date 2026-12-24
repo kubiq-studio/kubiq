@@ -43,7 +43,7 @@ Folders encode **kind of knowledge**. Frontmatter encodes **stability**. Never m
 | `tech/` | Cross-cutting models, rules, conventions and procedures | Any implementation task |
 | `references/` | Specifications of protocols Kubiq speaks but does not own | Wiring one of them |
 | `design/` | Wireframes, prototypes and captured artifacts. **Assets, not documents** | Anyone building a screen |
-| `wip/` | The current task's working notes. Deleted when the task closes | The task in flight |
+| `wip/` | The current task's working notes. When the task closes, the note goes to `inbox/completed/`, or is deleted when nothing cites it | The task in flight |
 | `inbox/` | Raw unprocessed input: transcripts, dumps, pasted drafts. A proposal goes to `completed/`, `partial/` or `backlog/` by how much of it the tree holds, and `proposals.md` lists it | Nobody yet — to be filed |
 | `_meta/` | How this library works. The underscore means *not project knowledge* | The bookkeeper |
 
@@ -225,7 +225,7 @@ in `tech/agent-manager.md`.
 
 **May act directly:** fix frontmatter; regenerate `INDEX.md` and the code map; move, split or merge
 documents per §2 and §4; repair broken path and symbol references; rewrite transient phrasing into
-the present tense; relocate open questions into `backlog.md`; delete `wip/` documents whose task has
+the present tense; relocate open questions into `backlog.md`; move or delete `wip/` documents whose task has
 closed; file `inbox/` items.
 
 **Must not act, must propose instead:** changing a normative rule, a product decision or an

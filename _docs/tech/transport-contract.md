@@ -2493,7 +2493,7 @@ itself just sent, so a pick that recomputes to the same picker is answered with 
 a message that redraws what is already on screen. Only the window's first `PromptAgent` launches the harness,
 carrying whatever `SetAgentConfig` last chose for each of the three — they reach a harness only as
 launch flags, so changing a pick before that first prompt costs nothing. See
-`_docs/wip/agent-setup.md`'s P3 and P6.
+`_docs/inbox/completed/agent-setup.md`'s P3 and P6.
 
 **`model`'s `current` on that first send is the harness's own last launch, not its default (D63).**
 `FileHarnessCache` remembers, per harness, the model and thinking level `Coordinator::launch` last

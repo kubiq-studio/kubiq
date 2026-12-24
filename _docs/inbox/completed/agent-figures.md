@@ -11,10 +11,10 @@ updated: 2026-12-24
 # Agent figures — working notes
 
 > **Status, 2026-12-24.** The figures and the canvas are in the tree. The canvas is off by default (`D295`). The open
-> items are backlog rows `G606` to `G625`. [`../features/chat.md`](../features/chat.md) and
-> [`../tech/transport-contract.md`](../tech/transport-contract.md) own the facts.
+> items are backlog rows `G606` to `G625`. [`../features/chat.md`](../../features/chat.md) and
+> [`../tech/transport-contract.md`](../../tech/transport-contract.md) own the facts.
 
-The design is [the proposal](../inbox/completed/agent-figures-proposal.md). These notes hold what it leaves open.
+The design is [the proposal](./agent-figures-proposal.md). These notes hold what it leaves open.
 
 ## The contract
 
@@ -144,8 +144,8 @@ Before the canvas is on by default, open the address that the tool prints in a w
 
 ## The canvas (phases C2 and C3)
 
-The canvas is built and off by default (`D295`). [Transport contract](../tech/transport-contract.md) has its messages,
-its life and its limits, and [The chat panel](../features/chat.md) has its card and its tab.
+The canvas is built and off by default (`D295`). [Transport contract](../../tech/transport-contract.md) has its messages,
+its life and its limits, and [The chat panel](../../features/chat.md) has its card and its tab.
 
 | Part | Where |
 |---|---|

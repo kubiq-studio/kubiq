@@ -320,7 +320,7 @@ the harness is launched.
 | Tool | Returns |
 |---|---|
 | `list_help_pages` | `id`, `title`, `summary` per page, in nav order |
-| `read_help_page` | one page's file by id, frontmatter included |
+| `read_help_page` | one page's body by id, without its frontmatter |
 | `search_help` | matches over `keywords`, `title`, `summary`, body — with the matching lines |
 | `help_for_context` | the page bound to a context key |
 

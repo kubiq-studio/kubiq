@@ -14,7 +14,7 @@ depends_on: [feat-workbench, tech-ui]
 # Teams block positioning
 
 > **Status, 2026-12-24.** The spike is finished and its arrangements are in the tree. Open: `G305` to `G308` and `G335`.
-> [`../features/workbench.md`](../features/workbench.md) owns the Teams screen.
+> [`../features/workbench.md`](../../features/workbench.md) owns the Teams screen.
 
 The teams graph had four arrangements and all four grew downward. A canvas that runs five viewport
 heights is not read, it is scrolled past, and the whitespace beside it is the room the arrangement
@@ -23,7 +23,7 @@ and a way to measure one.
 
 ## The two halves
 
-**`_tools/teamsim/`** is a Python port of [`state/layout.rs`](../../crates/kubiq/src/state/layout.rs)
+**`_tools/teamsim/`** is a Python port of [`state/layout.rs`](../../../crates/kubiq/src/state/layout.rs)
 that renders an arrangement to a PNG and scores it. The port is faithful constant for constant, and
 the Rust unit tests are ported with it, so the picture can be trusted to be the picture the
 application draws. An arrangement is three small functions in a registry — what a container's cards
@@ -35,12 +35,12 @@ is the one call that places anything. A card can be given a delegate, two cards 
 anything can be dragged; the drag writes back through `Layout::place_task` / `place_agent` /
 `place_sub`, exactly as the teams canvas does.
 
-Both read the same file, [`_tools/teamsim/FORMAT.md`](../../_tools/teamsim/FORMAT.md): the scenarios
+Both read the same file, [`_tools/teamsim/FORMAT.md`](../../../_tools/teamsim/FORMAT.md): the scenarios
 are the sink's presets and the tool's fixtures, and a scenario copied out of the sink is one the tool
 can render.
 
 **Neither draws its own canvas.** The block, fence and connector drawing lifted out of
-`ui/teams/graph.rs` into [`ui/kit/blocks.rs`](../../crates/kubiq/src/ui/kit/blocks.rs), which takes
+`ui/teams/graph.rs` into [`ui/kit/blocks.rs`](../../../crates/kubiq/src/ui/kit/blocks.rs), which takes
 rects and labels and knows nothing about an agent; the teams graph draws through it, which is the
 only thing that keeps the two from drifting.
 
@@ -97,7 +97,7 @@ push runs further waves until none do rather than moving each container once.
 ## Five more shapes, and the one that won
 
 The round after the grid ring asked a different question: what if the arrangement is not a stack at
-all? [`_tools/teamsim/shapes.py`](../../_tools/teamsim/shapes.py) holds five answers, kept out of
+all? [`_tools/teamsim/shapes.py`](../../../_tools/teamsim/shapes.py) holds five answers, kept out of
 `algos.py` so that file stays readable as the port. They all grow **downwards**, because a connector
 leaves the bottom of a card and arrives at the top of the next one, so a shape that seats a child
 above its parent draws a line backwards whatever else it wins — the radial ones are half shapes, the

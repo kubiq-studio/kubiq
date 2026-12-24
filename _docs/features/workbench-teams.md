@@ -226,7 +226,7 @@ ran, whichever arrangement was on; it now takes the arrangement's own
 `target` through `stack_aspect`, exactly as `Algo::inside` already folds a container's. Left
 unfolded, a session with several top-level agents drew that row running off the right of the
 canvas while the containers under it wrapped correctly — the top-level counterpart of the ring fold
-[`wip-teams-layout-spike`](../wip/teams-layout-spike.md) describes.
+[`wip-teams-layout-spike`](../inbox/completed/teams-layout-spike.md) describes.
 
 **The canvas is infinite: pan and zoom, not scroll.** `TeamsView::pan` (screen px, unbounded) and
 `zoom` (`ZOOM_MIN` 0.25 to `ZOOM_MAX` 4.0) are the whole transform; `ui::kit::blocks::pannable` is
@@ -450,7 +450,7 @@ span is up, because the view is the window's rather than the screen's: a span sw
 work arrived finds its cards already placed.
 `app/teams_span.rs` holds `teams_span()`, read off the rail rather than stored — `RailMode::TeamsAll`
 is `Window`, everything else is `Project`, so the span is a second rail entry rather than a toolbar
-toggle (`D154`, [`wip/teams-cross-project.md`](../wip/teams-cross-project.md)) — and
+toggle (`D154`, [`inbox/completed/teams-cross-project.md`](../inbox/completed/teams-cross-project.md)) — and
 `teams_project_choice()` beside it, which says whether a start raised from the canvas has to ask
 which project it is for: the window span *and* more than one project open, the window span's own
 arithmetic rather than `teams_projects()`, which answers for the span that is up and so would make

@@ -26,7 +26,7 @@ conversation. Append to the watch log at the end, do not rewrite the sections ab
 > is captured out of one, so there is no write-back to lose (`D193`), and `D126`'s denial of the
 > login keychain goes with it — a confined run and a confined sign-in are both granted the home
 > read-write and that one Keychain item. Read `D193` and `D194` in
-> [`../tech/decisions.md`](../tech/decisions.md). §1-§21 are kept for the falsified hypotheses,
+> [`../tech/decisions.md`](../../tech/decisions.md). §1-§21 are kept for the falsified hypotheses,
 > which are what stop the next reader repeating them.
 
 > **Resolved 2026-09-14 — read §16, §19, §20, §21 first.** Claude Code has two credential

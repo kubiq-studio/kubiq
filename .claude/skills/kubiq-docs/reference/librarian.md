@@ -20,7 +20,7 @@ last week's work.
 | Repair broken path and symbol references | Decide that a documented behaviour is wrong |
 | Rewrite transient phrasing into the present tense | |
 | Relocate open questions into `backlog.md` | |
-| Delete `wip/` documents whose task has closed; file `inbox/` items | |
+| Move or delete `wip/` documents whose task has closed; file `inbox/` items | |
 
 When in doubt, the material is substance. Without that line a documentation agent quietly becomes
 an architect and the library stops being a trustworthy record of what was decided.
@@ -111,7 +111,7 @@ update:
 ```markdown
 ## Gaps — the tree lacks something the documentation describes
 | # | Item | Affects |
-| G156 | <what the tree lacks, in the present tense, naming the code> | [`wip/indexing.md`](./wip/indexing.md) |
+| G156 | <what the tree lacks, in the present tense, naming the code> | [`tech/indexing.md`](./tech/indexing.md) |
 
 ## Open questions — a decision nobody has made
 | # | Question | Affects |

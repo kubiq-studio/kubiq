@@ -14,7 +14,7 @@ depends_on: [inbox-editions]
 > **Status, 2026-12-24.** The plan is finished. The three items left in phase 4 landed in another shape: `Message::Ext`
 > carries extension messages, `kubiq-app` takes `Contributions` through `Boot`, `RailMode` is a `SlotId` and `PanelKind`
 > has an `Extension` arm. The line counts and the `docs-lint` question below are the record of 2026-09-04.
-> [`../tech/code-map.md`](../tech/code-map.md) and [`../tech/architecture.md`](../tech/architecture.md) own the facts.
+> [`../tech/code-map.md`](../../tech/code-map.md) and [`../tech/architecture.md`](../../tech/architecture.md) own the facts.
 
 Source: a four-way audit (read-only subagents) of the largest files in `kubiq`, `kubiq-host`,
 `kubiq-proto` and `agent-manager`, cross-checked against `inbox/partial/editions-proposal.md`. Deleted when
@@ -175,7 +175,7 @@ item 2 worth landing.
 
 ## Related docs
 
-- [`../inbox/partial/editions-proposal.md`](../inbox/partial/editions-proposal.md) — the target architecture phase 4 builds toward
-- [`../tech/code-map.md`](../tech/code-map.md) — the map of `app/` and `state/explorer/`
-- [`../tech/architecture.md`](../tech/architecture.md) — the rules this refactor did not cross
-- [`../backlog.md`](../backlog.md) — where the `ExplorerAction` finding overlaps `G70`/`G105`
+- [`../inbox/partial/editions-proposal.md`](../partial/editions-proposal.md) — the target architecture phase 4 builds toward
+- [`../tech/code-map.md`](../../tech/code-map.md) — the map of `app/` and `state/explorer/`
+- [`../tech/architecture.md`](../../tech/architecture.md) — the rules this refactor did not cross
+- [`../backlog.md`](../../backlog.md) — where the `ExplorerAction` finding overlaps `G70`/`G105`

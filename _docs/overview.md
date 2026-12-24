@@ -37,11 +37,11 @@ A decision or a rule wins over the code, and the difference is a row in the back
 |---|---|---|
 | `product/` | 3 | Good. One non-goal is in conflict with the tree (below) |
 | `features/` | 22 | Good, but six areas are too long to read in one pass |
-| `tech/` | 11 | Good. `decisions.md` and `transport-contract.md` are reference registers, not texts to read through |
+| `tech/` | 12 | Good. `decisions.md` and `transport-contract.md` are reference registers, not texts to read through |
 | `references/` | 4 | External specifications, kept verbatim. They change only when the protocol does |
 | `help/` | 4 | Good. `coverage.md` marks each place of the interface as documented |
-| `wip/` | 27 | Mostly finished work. 22 of the 27 are ready to leave the folder |
-| `inbox/` | 84 | 18 implemented, 45 partially implemented, 16 proposed only, 5 notes |
+| `wip/` | 5 | The help system, in-place help, the knowledge base, the planning system and the Windows build |
+| `inbox/` | 105 | 84 proposals and captures: 18 implemented, 45 partially implemented, 16 proposed only, 5 captures. Also 21 finished working notes |
 | `_meta/` | 4 | The rules of this library |
 | `backlog.md` | 1 | About 500 open gaps, with 8 open questions and 10 deferred items |
 
@@ -63,17 +63,12 @@ check.
 
 ## What needs attention
 
-1. **Capabilities with no feature document.** The knowledge base, the project index, the Storage mode
-   (`G601`), project discovery and the execution model. For the first two, a working note in `wip/`
-   is the only description.
-2. **Finished working notes.** 22 documents in `wip/` describe work that is in the tree. Each one says
-   so at the top. `P34` in [`_meta/feedback.md`](./_meta/feedback.md) lists them.
-3. **Long documents.** `features/workbench.md` has more than 3100 lines, and the ceiling is 500.
+1. **Capabilities with no feature document.** The knowledge base, the Storage mode (`G601`), project
+   discovery and the execution model. A working note, `wip/kb.md`, describes the knowledge base.
+2. **Long documents.** `features/workbench.md` has more than 3100 lines, and the ceiling is 500.
    `features/workbench-tasks.md`, `features/workbench-ide.md` and `tech/ui-and-design.md` each have
    more than 1200. `P33` has the list.
-4. **One conflict.** `product/overview.md` has the non-goal "One person, one machine, one window". The
-   tree has several windows, remote hosts and drones.
-5. **Duplicate backlog ids.** `G103`, `G244`, `G245`, `G247`, `G249`, `G250` and `G251` each name two
+3. **Duplicate backlog ids.** `G103`, `G244`, `G245`, `G247`, `G249`, `G250` and `G251` each name two
    rows. `P8` has the reason that they are not renumbered.
 
 ## Keep this page true

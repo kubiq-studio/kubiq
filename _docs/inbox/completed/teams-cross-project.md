@@ -14,7 +14,7 @@ depends_on: [feat-workbench, tech-ui, wip-teams-layout-spike]
 # Teams across projects
 
 > **Status, 2026-12-24.** The work is in the tree. Open: `G325` and `G326`.
-> [`../features/workbench.md`](../features/workbench.md) and `D154` own the facts.
+> [`../features/workbench.md`](../../features/workbench.md) and `D154` own the facts.
 
 A window holds every open project's state at once — `AppState.projects` is a whole `OpenProject` per
 project, not a cache of the active one. What is single-project is not the data but the *reach*:

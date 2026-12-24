@@ -8,7 +8,7 @@
 //! **One answer at every index level.** At `full` the project's [`Table`] answers a lookup
 //! directly. Below it, a whole-word search names the files that mention the name — narrowed by the
 //! full-text index at `light`, a walk at `none` — and only those files are parsed into a table of
-//! the same shape. Slower, same answer (`_docs/wip/indexing.md`).
+//! the same shape. Slower, same answer (`_docs/tech/indexing.md`).
 //!
 //! A request is interruptible through its [`Arc<AtomicBool>`], checked between files. The worker
 //! sets the flag when it finishes, so the coordinator reaps a finished request by reading it.

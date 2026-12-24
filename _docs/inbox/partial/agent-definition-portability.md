@@ -260,7 +260,7 @@ All harness knowledge that remains — launching, the opening prompt, adding one
 
 - [`agents-definitions.md`](./agents-definitions.md) — the seven dimensions; this proposal fills the
   definition dimension, and its two sharing paths are the hosted and internal cells
-- [`../wip/agent-setup.md`](../../wip/agent-setup.md) — the landed profile and what the library cannot
+- [`../inbox/completed/agent-setup.md`](../completed/agent-setup.md) — the landed profile and what the library cannot
   deliver yet
 - [`../tech/agent-manager.md`](../../tech/agent-manager.md) — harness launch, skills and MCP injection
 - [`./agent-graph-final.md`](./agent-graph-final.md) — §8, the `agents.spawn` contract

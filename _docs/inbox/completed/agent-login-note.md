@@ -17,8 +17,8 @@ review_cycle: monthly
 > logs in once into a fixed config home keyed by the account (`D194`), the harness owns it from
 > then on, and `am account login` signs that home in rather than copying anything out of it;
 > `am profile login`, `seed_login`, `harvest_login` and `Claude::ambient_login` are all gone.
-> Read `D193` and `D194` in [`../tech/decisions.md`](../tech/decisions.md), and
-> [`../tech/agent-manager.md`](../tech/agent-manager.md) for the boundary. Everything below is the
+> Read `D193` and `D194` in [`../tech/decisions.md`](../../tech/decisions.md), and
+> [`../tech/agent-manager.md`](../../tech/agent-manager.md) for the boundary. Everything below is the
 > record of how it stood on 2026-09-12 and is kept only for that.
 
 One command tells you for sure:

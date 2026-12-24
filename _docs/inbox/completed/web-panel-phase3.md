@@ -14,9 +14,9 @@ depends_on: [tech-architecture, tech-transport, wip-web-panel-phase2]
 # Web panels — the shared workarea and the bundle fetch
 
 > **Status, 2026-12-24.** Built, and the interface sends `EnsureWebBundle`. Open: `G66`.
-> [`../tech/transport-contract.md`](../tech/transport-contract.md) owns the messages.
+> [`../tech/transport-contract.md`](../../tech/transport-contract.md) owns the messages.
 
-Phase 3 of [`../inbox/completed/web-panel-proposal.md`](../inbox/completed/web-panel-proposal.md), and the half of it
+Phase 3 of [`../inbox/completed/web-panel-proposal.md`](./web-panel-proposal.md), and the half of it
 that is Rust: where a downloaded vendor bundle lives, and who downloads it. §5 left which side
 fetches as its one open question and then answered it — *"the interface asks; the host fetches,
 verifies, unpacks into the shared workarea and answers when it is there"* — and that is what is
@@ -45,7 +45,7 @@ interface asked it to fill. It still reads nothing in either workarea.
 ## The message family
 
 Four variants, in `crates/kubiq-proto/src/messages.rs` after the notification family;
-[`../tech/transport-contract.md`](../tech/transport-contract.md) owns them.
+[`../tech/transport-contract.md`](../../tech/transport-contract.md) owns them.
 
 | Message | Direction | Payload |
 |---|---|---|

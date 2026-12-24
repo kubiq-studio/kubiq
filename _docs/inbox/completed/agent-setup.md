@@ -18,7 +18,7 @@ review_cycle: monthly
 > place for Claude, the ACP harnesses and native Codex (`D209`). The rest of this document is the record of the plan.
 > Some of it is out of date: the Codex bridge accepts `SetConfigOption` and the composer draws its pickers after a
 > launch, the host unloads an idle harness (`unload_idle_due`), and a resume passes the harness session id, so `G120`
-> is closed. `G89`, `G92`, `G99` and `G164` are open. [`../features/chat.md`](../features/chat.md) and
+> is closed. `G89`, `G92`, `G99` and `G164` are open. [`../features/chat.md`](../../features/chat.md) and
 > `tech/agent-manager.md` own the facts.
 
 ## Where this starts
@@ -37,7 +37,7 @@ thinking level and permissions (P7) landed too.
 
 **Two corrections to earlier notes in this tree, both load-bearing.**
 
-`_docs/wip/agent-login-note.md` concluded that a Kubiq run receives no login, and that a captured
+`_docs/inbox/completed/agent-login-note.md` concluded that a Kubiq run receives no login, and that a captured
 one has to be wired through to reach it. `D193` and `D194` answer both by removing the capture:
 a run that names an account runs *from* that account's fixed config home, where the harness itself
 keeps and refreshes the login, and a run that names none runs against the user's own config in
@@ -45,7 +45,7 @@ place. Nothing is seeded, copied or reconciled, so there is no wiring left to do
 which a run can hold a login a refresh has moved on from. The "Not logged in" transcript that
 prompted the note was a **stale token**, which a home the harness owns does not produce. Account
 selection is still worth building — but for owning several identities, and now it is also what
-keys the home. See `D193` and `D194` in [`../tech/decisions.md`](../tech/decisions.md).
+keys the home. See `D193` and `D194` in [`../tech/decisions.md`](../../tech/decisions.md).
 
 And a model **cannot be changed mid-conversation on a native bridge**. `spec.model` is applied at
 launch (`crates/agent-manager/src/harness/claude.rs:195`), and both native bridges refuse
@@ -122,7 +122,7 @@ model makes an inbound bridge a reader of its own vocabulary rather than a third
 `io/acp.rs` becomes a real adapter rather than a lossy projection; and the UI's render model is
 already ACP-shaped by coincidence. **The mapping is settled and recorded elsewhere** — `D53` in
 `tech/decisions.md`, the family in `tech/transport-contract.md`, and the wire in
-[`../references/acp-protocol.md`](../references/acp-protocol.md). (`refs/multica` holds no ACP code, so an
+[`../references/acp-protocol.md`](../../references/acp-protocol.md). (`refs/multica` holds no ACP code, so an
 earlier claim that these were confirmed against its clients was unsupported.)
 
 Two corrections a reader would not get from the harness documents.
@@ -317,7 +317,7 @@ deletes on close, so the record has to be copied out before that deletion. It is
 mechanism — `Harness::transcripts` as the harness's own answer to which files are the record,
 `session::save` for the metadata at composition, `Agents::archive` for the files at teardown, and
 the three ownership answers that are Kubiq's rather than the library's — is stated once in
-[`../tech/agent-manager.md`](../tech/agent-manager.md).
+[`../tech/agent-manager.md`](../../tech/agent-manager.md).
 
 Nothing on the wire changed — no message, no `kubiq-proto` type, no coordinator or conversation
 code. The record is a host-side file, and the surfaces that would read it are what comes next.
@@ -333,7 +333,7 @@ Two changes that together are what made an identity reachable at all.
 
 **`compose_run` calls `resolve`.** `crates/kubiq-host/src/agent.rs` no longer hand-sets five fields
 of a `RunSpec`; it calls `agent_manager::resolve::resolve` and overrides only the four answers that
-are Kubiq's — see [`../tech/agent-manager.md`](../tech/agent-manager.md), which owns that division and
+are Kubiq's — see [`../tech/agent-manager.md`](../../tech/agent-manager.md), which owns that division and
 the stores behind it. Everything else comes from the agent definition, so an account reaches a pane without
 `agent.rs` learning what an account is. An unknown id fails the spawn with the fuzzy suggestions
 `resolve` already produces, because a misconfigured account must say so rather than starting
@@ -384,8 +384,8 @@ since the host does not echo a `SetAgentConfig` sent before launch. While `launc
 in `conversation.config` — or a "Discovering models…" note before any has arrived — instead of the
 footer's read-only pills, and a pick sends `AppState::pick_agent_config`. P3 generalised this from a
 single hard-coded `model` picker to any of the (up to) three ids the host may mint — see
-[`../tech/decisions.md`](../tech/decisions.md) and
-[`../features/workbench.md`](../features/workbench.md).
+[`../tech/decisions.md`](../../tech/decisions.md) and
+[`../features/workbench.md`](../../features/workbench.md).
 
 **Where the vocabulary comes from differs per harness, and none of it is a protocol answer.** Claude
 scrapes `/model`'s free text from a one-shot session; Codex answers `codex debug models --bundled`;
@@ -434,7 +434,7 @@ one lever it does have, `--always-approve`.
 
 `AgentDefinition { id, agent_type, account, model, mode }` crosses the bus, `AgentTypeInfo` gained the
 `modes` a picker draws from, and the agent definition family is `ListAgentDefinitions` / `AgentDefinitions` / `SaveAgentDefinition`
-— documented in [`../tech/transport-contract.md`](../tech/transport-contract.md). `account` stays
+— documented in [`../tech/transport-contract.md`](../../tech/transport-contract.md). `account` stays
 beside `agent definition` on `StartConversation` rather than being folded into it: a bare harness row starts
 with no agent definition at all, and `resolve` puts `flags.account` above the agent definition's, which is the "the
 user picked this one" rule. Host-side, `crates/kubiq-host/src/agent.rs` grows `definitions()` and
@@ -459,7 +459,7 @@ field, `choice_pill`s for harness, account and mode, and a free-text model field
 harness clears both mode and account, because both are scoped to a harness and neither survives the
 switch meaning anything.
 
-**Cut deliberately, and each is a row in [`../backlog.md`](../backlog.md) rather than an oversight.**
+**Cut deliberately, and each is a row in [`../backlog.md`](../../backlog.md) rather than an oversight.**
 No delete or rename, because `FsProfileStore` has neither and saving over an id is the correction
 (`G165`) — a `remove_dir_all` in `agent.rs` would be rule 1 of the boundary crossed. No `extends` in
 the form: the library supports chains, and a first offering of one is a tree editor nobody asked
@@ -481,9 +481,9 @@ real list before the first turn. No `thinking`, because `resolve` has no agent d
 > account }`), confined under the policy an ordinary run from that home gets and granted the home
 > read-write, so the harness's own keychain item is reachable rather than denied; a clean exit is
 > `HarnessHomeSignedIn`, writes the account record if the name is new, and is followed by
-> `Accounts`. Read `D194` in [`../tech/decisions.md`](../tech/decisions.md), the account family in
-> [`../tech/transport-contract.md`](../tech/transport-contract.md), and the Harnesses section in
-> [`../features/workbench.md`](../features/workbench.md).
+> `Accounts`. Read `D194` in [`../tech/decisions.md`](../../tech/decisions.md), the account family in
+> [`../tech/transport-contract.md`](../../tech/transport-contract.md), and the Harnesses section in
+> [`../features/workbench.md`](../../features/workbench.md).
 
 The insight that made it cheap: **a login is an interactive subprocess that needs a real terminal,
 and Kubiq already owns terminals.** `Harness::login` answers a `LoginPlan` — a launch plus the
@@ -678,9 +678,9 @@ wrote it — and a resumed harness redraws its transcript from its own record (`
 
 ## Related docs
 
-- [`../tech/agent-manager.md`](../tech/agent-manager.md) — the boundary every package here crosses
-- [`../features/chat.md`](../features/chat.md) — the render model a conversation fills
-- [`../features/workbench-agents.md`](../features/workbench-agents.md) — the agents screen and its columns
-- [`../features/workbench.md`](../features/workbench.md) — the settings overlay
-- [`../tech/transport-contract.md`](../tech/transport-contract.md) — where the conversation family is documented once it exists
+- [`../tech/agent-manager.md`](../../tech/agent-manager.md) — the boundary every package here crosses
+- [`../features/chat.md`](../../features/chat.md) — the render model a conversation fills
+- [`../features/workbench-agents.md`](../../features/workbench-agents.md) — the agents screen and its columns
+- [`../features/workbench.md`](../../features/workbench.md) — the settings overlay
+- [`../tech/transport-contract.md`](../../tech/transport-contract.md) — where the conversation family is documented once it exists
 - the isol8 pty seam update — the isol8 seam, and what a confined structured run still needs; no document under `_docs/` carries it
