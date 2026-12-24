@@ -13,7 +13,7 @@ depends_on: [inbox-help, feat-workbench, tech-ui, tech-transport, tech-operation
 
 # How in-app help works
 
-The design this describes is settled in [`inbox/help-proposal.md`](../inbox/help-proposal.md), which
+The design this describes is settled in [`inbox/partial/help-proposal.md`](../inbox/partial/help-proposal.md), which
 argues *why*. This document is the *how*, for someone who has to write a page or change the
 machinery. Where the two disagree, the proposal is the older document and this one is the record of
 what was actually built.
@@ -342,7 +342,7 @@ the earlier manifest. Page ids are namespaced when they collide (`studio/git-cha
 
 ## Related docs
 
-- [`inbox/help-proposal.md`](../inbox/help-proposal.md) — the argument, the phases, and what is deferred
+- [`inbox/partial/help-proposal.md`](../inbox/partial/help-proposal.md) — the argument, the phases, and what is deferred
 - [`kb.md`](./kb.md) — the knowledge base, whose renderer help shares and whose search it inherits
 - [`features/workbench.md`](../features/workbench.md) — panels, regions and rail modes
 - [`tech/ui-and-design.md`](../tech/ui-and-design.md) — the render model and the kit

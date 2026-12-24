@@ -1,6 +1,6 @@
 //! Execution models — how a channel's process is launched: as the user, confined, in a container.
 //!
-//! The vocabulary is `_docs/inbox/execution-model-proposal.md`'s. A **kind** is code on the host
+//! The vocabulary is `_docs/inbox/partial/execution-model-proposal.md`'s. A **kind** is code on the host
 //! that wraps a launch (`user` in the base today). An **instance** is a kind plus its environment
 //! configuration, saved by name on the host's machine. A **channel** is a feature that starts
 //! processes from commands somebody wrote, and each channel has a default instance.

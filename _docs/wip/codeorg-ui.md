@@ -213,7 +213,7 @@ Style constants as module-local `const X: f32/Pixels` exist (e.g. `ui/mark.rs` 1
 
 **Widget helpers.** `ui/kit` is the shared skin (`icon_button` 60 sites, `ghost_button` 97, `panel` 49,
 `slab`, `field`, `pill`, `card`, `modal*`, `confirm_modal`, `prompt_modal`, `popover`, `tab_strip`...).
-Per `_docs/inbox/component-reuse-proposal.md` only 7 gpui-component parts are used (editor, input, dock,
+Per `_docs/inbox/partial/component-reuse-proposal.md` only 7 gpui-component parts are used (editor, input, dock,
 text view, tooltip, scrollbar, keycap). Local clone helpers: `fn row` defined 14x and `fn header` 13x
 in different modules, `fn label` 4x, `fn tab` 4x, `fn chip` 3x, `fn button` 3x (names only; bodies
 differ in height/padding).

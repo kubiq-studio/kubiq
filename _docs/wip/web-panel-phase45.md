@@ -13,7 +13,7 @@ depends_on: [wip-web-panel-phase2, wip-web-panel-phase3, feat-workbench, tech-de
 
 # Web panels — the Excalidraw chrome, and editing
 
-Phases 4 and 5 of [`../inbox/web-panel-proposal.md`](../inbox/web-panel-proposal.md), and the last
+Phases 4 and 5 of [`../inbox/completed/web-panel-proposal.md`](../inbox/completed/web-panel-proposal.md), and the last
 unit of it. Phase 2 built the origin, the token and the typed bridge; phase 3 built the fetch that
 puts 554 verified files in the shared workarea. This mounts a real component on those bytes and
 lets it write back. Everything here is in `crates/kubiq` and `crates/kubiq/assets/` — no transport
@@ -217,5 +217,5 @@ who wants a tidy diff should not round-trip a file they did not change.
 
 - [`./web-panel-phase2.md`](./web-panel-phase2.md) — the origin, the token and the bridge this mounts on
 - [`./web-panel-phase3.md`](./web-panel-phase3.md) — the shared workarea and the fetch that puts the mirror there
-- [`../inbox/web-panel-proposal.md`](../inbox/web-panel-proposal.md) — §6, §7 and §8, which this builds
+- [`../inbox/completed/web-panel-proposal.md`](../inbox/completed/web-panel-proposal.md) — §6, §7 and §8, which this builds
 - [`../features/workbench-ide.md`](../features/workbench-ide.md) — the viewer, its toggle and the file buffer

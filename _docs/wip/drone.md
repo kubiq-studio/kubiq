@@ -18,9 +18,9 @@ lean host and the crate, the handshake and heartbeat, SSH profiles and their sec
 `ssh`, detach-and-linger, managed drones, per-project origins, provenance and search. This note is
 what is left — the tenth phase, designed and unwritten, and the gaps the nine left behind.
 
-The design this work follows is [`../inbox/drone-proposal-v2.md`](../inbox/drone-proposal-v2.md),
+The design this work follows is [`../inbox/partial/drone-proposal-v2.md`](../inbox/partial/drone-proposal-v2.md),
 whose §1 is unfinished, and the shelved
-[`../inbox/backlog/remote-drone-proposal.md`](../inbox/backlog/remote-drone-proposal.md) it keeps
+[`../inbox/partial/remote-drone-proposal.md`](../inbox/partial/remote-drone-proposal.md) it keeps
 most of.
 
 ## Phase 10 — the drone as a tool the agent can reach

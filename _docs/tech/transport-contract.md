@@ -3109,7 +3109,7 @@ error. A machine with none of the three tools answers `SearchError::Walk` naming
 ## The nav family
 
 Code navigation across a project: go to definition, find references, list symbols (tier 2 of
-[code navigation](../inbox/code-navigation-proposal.md)). **Every variant names a pane and a
+[code navigation](../inbox/partial/code-navigation-proposal.md)). **Every variant names a pane and a
 request.** `pane_id` is the file panel that asked. `nav_id` is a `NavId` the interface mints, so a
 reply for a request the window no longer holds is discarded. Each request also names its project,
 which is how the window routes it to the host that serves the folder. Replies go to the asking

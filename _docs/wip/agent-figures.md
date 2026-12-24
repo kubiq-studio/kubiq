@@ -10,7 +10,7 @@ updated: 2026-12-22
 
 # Agent figures — working notes
 
-The design is [the proposal](../inbox/agent-figures-proposal.md). These notes hold what it leaves open.
+The design is [the proposal](../inbox/completed/agent-figures-proposal.md). These notes hold what it leaves open.
 
 ## The contract
 

@@ -454,7 +454,7 @@ pub fn task_panel_width() -> f32 {
 
 // ── Markdown preview typography ─────────────────────────────────────
 //
-// `_docs/inbox/markdown-improvement-proposal.md` §3–§7 (T-116). Every value here is a ratio over
+// `_docs/inbox/partial/markdown-improvement-proposal.md` §3–§7 (T-116). Every value here is a ratio over
 // the body font size (`font(Family::Content, Role::Body)`), so a font-size or zoom change scales
 // the whole preview rather than leaving one part of it behind — the proposal's principle 6.
 //

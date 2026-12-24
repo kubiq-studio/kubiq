@@ -1,5 +1,5 @@
 //! The markdown viewer header's customisation popover — proposal §12
-//! (`_docs/inbox/markdown-improvement-proposal.md`), T-118, plus T-188's reading options.
+//! (`_docs/inbox/partial/markdown-improvement-proposal.md`), T-118, plus T-188's reading options.
 //!
 //! One control, `kit::popover`, holding the things the proposal's control panel asks for: the
 //! width preset and density T-116 drew as loose pills in the header (folded in here, and removed

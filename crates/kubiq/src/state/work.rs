@@ -364,7 +364,7 @@ impl WorkProjection {
 }
 
 /// What a task is *actually* doing, as one value — the mission surfaces' own reading of a task
-/// (`_docs/inbox/mission-proposal.md`, M26).
+/// (`_docs/inbox/partial/mission-proposal.md`, M26).
 ///
 /// Derived rather than stored, and derived here rather than on each surface: the side panel's
 /// progress bar, the full view's WBS and Tasks tab and the Teams fence all colour a task by this,

@@ -44,7 +44,7 @@ Folders encode **kind of knowledge**. Frontmatter encodes **stability**. Never m
 | `references/` | Specifications of protocols Kubiq speaks but does not own | Wiring one of them |
 | `design/` | Wireframes, prototypes and captured artifacts. **Assets, not documents** | Anyone building a screen |
 | `wip/` | The current task's working notes. Deleted when the task closes | The task in flight |
-| `inbox/` | Raw unprocessed input: transcripts, dumps, pasted drafts | Nobody yet — to be filed |
+| `inbox/` | Raw unprocessed input: transcripts, dumps, pasted drafts. A proposal goes to `completed/`, `partial/` or `backlog/` by how much of it the tree holds, and `proposals.md` lists it | Nobody yet — to be filed |
 | `_meta/` | How this library works. The underscore means *not project knowledge* | The bookkeeper |
 
 `wip/` and `inbox/` are the only folders whose documents may talk about time — before/after states,

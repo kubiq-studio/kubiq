@@ -9,7 +9,7 @@ updated: 2026-09-03
 depends_on: [inbox-agent-graph-final]
 ---
 
-Expanded and settled in [`agent-graph-final.md`](../backlog/agent-graph-final.md).
+Expanded and settled in [`agent-graph-final.md`](../partial/agent-graph-final.md).
 The working area the notes call a "session" is a **workspace** there, so "session" can stay
 the harness conversation. A workspace is for a task, or just to code. The PM starts as an
 analyst that refines the brief.

@@ -896,7 +896,7 @@ an ordinary `ProjectRecord` with a `temporary` flag and keeps it in memory only,
 `projects.toml` — rather than opening project settings prefilled and waiting on `AddProject`. A file
 dropped that lands outside every open project opens as a guest tab that the interface reads itself
 with `std::fs`, rather than through the host as a loose project. Both reverse rows (a) and (c) of
-`_docs/inbox/completed/shell-integration-proposal.md` §12, settled here 2026-09-03.
+`_docs/inbox/partial/shell-integration-proposal.md` §12, settled here 2026-09-03.
 
 **Why a temporary project instead of prefilled settings:** naming and colouring a folder before it
 has proven worth keeping is friction the drop was supposed to remove. Opening it at once and putting
@@ -1336,7 +1336,7 @@ step's index as its version. SQLite keeps that integer in the file header itself
 crate would add a dependency, a build step and a schema table to hold one number the file carries
 for free.
 
-**One database for the instance, not one per project.** `_docs/inbox/config-persistence-proposal.md`
+**One database for the instance, not one per project.** `_docs/inbox/partial/config-persistence-proposal.md`
 shapes per-project state as a directory under `projects/<ulid>/`, and usage does not fit it: every
 question the screen asks — what did this hour cost, which harness spends the most, what has this run
 used — crosses projects, and answering it from a database per project means opening all of them and
@@ -1783,7 +1783,7 @@ copying a directory would preserve or isolate anything, and both controls are re
 reason rather than silently doing nothing.
 
 The alternative — a host-owned, replayable `ConvUpdate` record, proposed in
-`inbox/conversation-record.md` — is not rejected. It is what cross-harness fork, reattachment from a
+`inbox/partial/conversation-record.md` — is not rejected. It is what cross-harness fork, reattachment from a
 second window and teleport need, and none of those are reachable this way. This is the narrower
 mechanism for the narrower question, and the two coexist.
 
@@ -2718,7 +2718,7 @@ and the page is drawn whether or not anything is behind it. `D129` is the capabi
 gives the interpreter to work with — a fact snapshot, an intent log, a panel declared and replayed —
 which sits on top of this decision rather than inside it.
 
-The alternatives were the ones `inbox/plugin-system-proposal.md` weighs under its proposed `D98`:
+The alternatives were the ones `inbox/backlog/plugin-system-proposal.md` weighs under its proposed `D98`:
 Wasm components, an out-of-process Node, and Lua. Wasm buys isolation and costs a component model
 and a toolchain for anyone writing three lines; Node buys a real ecosystem and costs a process, a
 runtime to find on the machine and a wire to talk over it; Lua is small and is not the language the
@@ -4167,7 +4167,7 @@ is written there.
 
 ### D181 — A provider's configuration is a declared `ConfigField` schema, and the schema travels outward only
 
-`inbox/task-sources-proposal.md`'s R6 named `ConfigField` and left its shape open — it was the one
+`inbox/partial/task-sources-proposal.md`'s R6 named `ConfigField` and left its shape open — it was the one
 piece of the task-source layer with no definition anywhere. It is settled here, in
 `crates/kubiq-proto/src/tasksrc.rs`: `key`, `label`, `kind`, `required`, `testable`, every field a
 `&'static str` or a `bool`, and so `Copy`. `ConfigFieldKind` is `Text`, `Secret`, `Bool`,
@@ -4192,7 +4192,7 @@ reads one today, so that cost is deferred rather than paid twice.
 
 ### D182 — The task-source layer is a `tasksrc` module in each half, a blocking provider trait, and a per-project sidecar
 
-The first three slices of `inbox/task-sources-proposal.md` land as two modules. `kubiq-proto`'s
+The first three slices of `inbox/partial/task-sources-proposal.md` land as two modules. `kubiq-proto`'s
 `tasksrc` holds the neutral vocabulary — `RemoteItem`, `RemoteLane`, `RemoteContainer`,
 `RemoteCheckItem`, `RemoteComment`, `RemoteDraft`, `RemotePatch`, `Revision`, the four
 `String`-backed provider-scoped ids, `ProviderCaps` and `Facets`. The ids are strings rather than

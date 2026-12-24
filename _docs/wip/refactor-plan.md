@@ -12,7 +12,7 @@ depends_on: [inbox-editions]
 # Pre-editions refactoring plan
 
 Source: a four-way audit (read-only subagents) of the largest files in `kubiq`, `kubiq-host`,
-`kubiq-proto` and `agent-manager`, cross-checked against `inbox/editions-proposal.md`. Deleted when
+`kubiq-proto` and `agent-manager`, cross-checked against `inbox/partial/editions-proposal.md`. Deleted when
 phase 4 closes — promote anything durable to `tech/` or `backlog.md` before that.
 
 **Phases 0-3 landed on 2026-09-04, and so did phase 4's first item.** What is left of phase 4 is
@@ -170,7 +170,7 @@ item 2 worth landing.
 
 ## Related docs
 
-- [`../inbox/editions-proposal.md`](../inbox/editions-proposal.md) — the target architecture phase 4 builds toward
+- [`../inbox/partial/editions-proposal.md`](../inbox/partial/editions-proposal.md) — the target architecture phase 4 builds toward
 - [`../tech/code-map.md`](../tech/code-map.md) — the map of `app/` and `state/explorer/`
 - [`../tech/architecture.md`](../tech/architecture.md) — the rules this refactor did not cross
 - [`../backlog.md`](../backlog.md) — where the `ExplorerAction` finding overlaps `G70`/`G105`

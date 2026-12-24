@@ -13,7 +13,7 @@ depends_on: [wip-web-panel-phase2, wip-web-panel-phase3, wip-web-panel-phase45, 
 
 # Web panels — the embedded browser
 
-Phase 6 of [`../inbox/web-panel-proposal.md`](../inbox/web-panel-proposal.md), and the unit that
+Phase 6 of [`../inbox/completed/web-panel-proposal.md`](../inbox/completed/web-panel-proposal.md), and the unit that
 moves the container itself. Phase 5 shipped Excalidraw editable in a browser window beside Kubiq's
 own; this puts that browser inside the panel, on the two platforms where the binding for it is
 ready.
@@ -272,6 +272,6 @@ native — `ui/viewer/web.rs`'s spinner — rather than drawn inside the page.
 - [`./web-panel-phase2.md`](./web-panel-phase2.md) — the origin, the token and the bridge this builds on
 - [`./web-panel-phase3.md`](./web-panel-phase3.md) — the shared workarea and the bundle fetch
 - [`./web-panel-phase45.md`](./web-panel-phase45.md) — the chrome, the external-browser container and the edit cycle this phase moves
-- [`../inbox/web-panel-proposal.md`](../inbox/web-panel-proposal.md) — the proposal this and its predecessors build
+- [`../inbox/completed/web-panel-proposal.md`](../inbox/completed/web-panel-proposal.md) — the proposal this and its predecessors build
 - [`../tech/decisions.md`](../tech/decisions.md) — `D108`'s answer, and the entry this phase adds beside it
 - [`../features/workbench-ide.md`](../features/workbench-ide.md) — the viewer, its layout toggle and the file buffer

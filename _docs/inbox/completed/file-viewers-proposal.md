@@ -109,7 +109,7 @@ message; a diagram that is rendered elsewhere does.
 **The cache is content-addressed and disposable.** Its key is the source's hash, the bundle's version
 and the palette; its value is SVG bytes. It belongs in a shared cache root rather than under a
 project, because the same diagram in two projects is the same bytes, and it may be deleted at any
-time — [`config-persistence-proposal.md`](../config-persistence-proposal.md)'s cache class is exactly
+time — [`config-persistence-proposal.md`](../partial/config-persistence-proposal.md)'s cache class is exactly
 this. The palette is in the key because Mermaid bakes its colours in at render time: two entries per
 diagram, and the theme toggle chooses between them.
 
@@ -236,7 +236,7 @@ hachure fills, which render clean and solid as they do in `.claude/excalidraw.py
 
 - [`movable-panels-proposal.md`](./movable-panels-proposal.md) — the dock these panels live in, and the layout they persist into
 - [`project-handling-proposal.md`](./project-handling-proposal.md) — where a viewer's bytes come from
-- [`config-persistence-proposal.md`](../config-persistence-proposal.md) — the cache class the render cache belongs to
+- [`config-persistence-proposal.md`](../partial/config-persistence-proposal.md) — the cache class the render cache belongs to
 - [`../tech/architecture.md`](../../tech/architecture.md) — rule 2, which §2 extends to the filesystem
 - [`../tech/diagram-format.md`](../../tech/diagram-format.md) — the Excalidraw subset already rendered here
 - [`../features/workbench.md`](../../features/workbench.md) — the editor and its tabs as they stand

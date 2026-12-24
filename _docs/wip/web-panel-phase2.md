@@ -13,7 +13,7 @@ depends_on: [tech-architecture, tech-structure, tech-decisions, feat-workbench]
 
 # Web panels — the origin and the bridge
 
-Phase 2 of [`../inbox/web-panel-proposal.md`](../inbox/web-panel-proposal.md): the origin, the
+Phase 2 of [`../inbox/completed/web-panel-proposal.md`](../inbox/completed/web-panel-proposal.md): the origin, the
 token, the bridge and a demo tenant to drive them. It adds no crate dependency, no transport
 message and no host involvement — everything here is inside `crates/kubiq/src/web_export/`, the
 loopback server `D55` already put in the interface.
@@ -151,6 +151,6 @@ import map has no external form, and `'self'` alone blocks an inline one) and `i
 
 ## Related docs
 
-- [`../inbox/web-panel-proposal.md`](../inbox/web-panel-proposal.md) — the proposal this builds §4.1, §4.3 and §4.4 of
+- [`../inbox/completed/web-panel-proposal.md`](../inbox/completed/web-panel-proposal.md) — the proposal this builds §4.1, §4.3 and §4.4 of
 - [`../tech/decisions.md`](../tech/decisions.md) — `D55`, the loopback server this extends
 - [`../tech/architecture.md`](../tech/architecture.md) — rule 2, restated for a second runtime

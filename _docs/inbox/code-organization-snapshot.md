@@ -12,7 +12,7 @@ depends_on: [tech-architecture, tech-transport, tech-ui, feat-drone]
 # Snapshot — how the Kubiq code is organised today
 
 What the tree does, with counts. The critique and the migration plan are in
-[code-organization-proposal](code-organization-proposal.md). Counts come from `wc`/`grep` and are
+[code-organization-proposal](./partial/code-organization-proposal.md). Counts come from `wc`/`grep` and are
 approximate where marked `~`; "prod" counts stop at the first `#[cfg(test)]` of a file. Paths are
 under `crates/` unless a root is named. Sources: the three audit notes `wip/codeorg-ui.md`,
 `wip/codeorg-host.md`, `wip/codeorg-workspace.md`.

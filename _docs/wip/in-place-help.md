@@ -169,7 +169,7 @@ either option. Nothing in the tree consumes it yet, and `_tools/helpbundle.py` d
 | **The existing `context:` field**, under a `ui.*` namespace | Reuses the whole pipeline §5 of the help document describes — the packer's validation, `catalog.json`'s `context{}` map, `crates/kubiq/src/app/help.rs` — and needs no new machinery and no `crates/kubiq-proto` change | `context` is one rung of a five-rung ladder that must resolve to exactly one page, which is why the packer's exactly-once rule exists; and every bound key needs a page reachable from `nav.order`. Binding hundreds of controls that way floods the nav tree with stub pages whose only reader is a balloon |
 | **A blurb in the target catalogue, plus a many-to-many `targets:` field on help pages** | The sentence lives beside the name, written by whoever named the element, present for every name; the page field is the optional "read more", with no exclusivity and no nav obligation. `context:` keeps its job unchanged | The catalogue stops being a `const` list in Rust and becomes a data file with a packer and a lint behind it — `G315`. Two bindings to understand instead of one |
 
-The second is what [`inbox/ui-id-proposal.md`](../inbox/ui-id-proposal.md) §5 argues for, on the
+The second is what [`inbox/partial/ui-id-proposal.md`](../inbox/partial/ui-id-proposal.md) §5 argues for, on the
 grounds that what an inspector shows over a button is one sentence and a manual page is the wrong
 unit for it — and it is what phase 2 built, for the balloon's half. The page's half is phase 3b's.
 
@@ -309,8 +309,8 @@ phase 3a.
 
 ## 6. A second design exists and disagrees
 
-[`inbox/ui-id-proposal.md`](../inbox/ui-id-proposal.md) and
-[`inbox/ui-id-tooling-proposal.md`](../inbox/ui-id-tooling-proposal.md) were written against this one
+[`inbox/partial/ui-id-proposal.md`](../inbox/partial/ui-id-proposal.md) and
+[`inbox/backlog/ui-id-tooling-proposal.md`](../inbox/backlog/ui-id-tooling-proposal.md) were written against this one
 and argue four changes: the catalogue should be a TOML data file carrying a label, a sentence and a
 `moved_from` alias rather than a Rust `const` list; help should bind through a new `targets:` page
 field rather than through the `context:` ladder; repetition should be a typed instance selector; and
@@ -380,4 +380,4 @@ faint enough to see through — and the mode announces itself with the balloon a
 - [`help.md`](./help.md) — the help pipeline this binds into: pages, the packer, `catalog.json`, the context ladder
 - [`../features/workbench.md`](../features/workbench.md) — the areas the scheme names, and where the mode belongs when it ships
 - [`../tech/ui-and-design.md`](../tech/ui-and-design.md) — the render model, the overlay shapes, and where the grammar belongs durably
-- [`../inbox/ui-id-proposal.md`](../inbox/ui-id-proposal.md) — the competing design, §6
+- [`../inbox/partial/ui-id-proposal.md`](../inbox/partial/ui-id-proposal.md) — the competing design, §6

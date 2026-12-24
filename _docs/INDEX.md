@@ -5,7 +5,7 @@ kind: meta
 status: current
 summary: The map of `_docs/` — how it is organized, the catalogue, which document owns which fact, and which to read for a given task.
 read_when: you are starting any task and need to know which two or three documents it needs
-updated: 2026-10-06
+updated: 2026-12-24
 verified: 2026-09-24
 ---
 
@@ -32,6 +32,7 @@ sits beside a `current` one rather than in a separate folder.
 |---|---|
 | `INDEX.md` | This map |
 | `backlog.md` | Every open question, known gap and deferred item, project-wide |
+| `proposals.md` | The index of every proposal in `inbox/`, by status |
 | `product/` | Why Kubiq exists, in user terms. No code references |
 | `features/` | One document per user-visible capability: contract on top, implementation below |
 | `tech/` | Cross-cutting models, rules, conventions and procedures |
@@ -39,7 +40,7 @@ sits beside a `current` one rather than in a separate folder.
 | `design/` | Wireframes, prototypes and captured artifacts. Assets, not documents |
 | `help/` | How the user manual is written: structure, voice, images |
 | `wip/` | The current task's working notes. Deleted when the task closes |
-| `inbox/` | Raw unprocessed input, waiting to be filed |
+| `inbox/` | Raw unprocessed input, waiting to be filed. A proposal goes to `completed/`, `partial/` or `backlog/` by how much of it the tree holds |
 | `_meta/` | How this library works. The underscore means *not project knowledge* |
 
 The rule that decides where something goes: **if deleting the capability from Kubiq would delete the
@@ -93,7 +94,7 @@ states the boundary once.
 | [Cell documents — notebooks and runbooks](./features/workbench-cells.md) | The shared cell layer behind Jupyter notebooks (`.ipynb` on a native kernel) and runbooks (`*.runbook.md`, which have their own document) — the `kubiq-cells` vocabulary, the host workers that own each open document, the message families, the always-served MCP servers and their run gates, binding an agent to a document and the doc queue that tells it, the cell viewers with their zoom dialog and Jupyter's keymap, and the notebook. | 2026-12-08 |
 | [DB advanced mode — PostgreSQL administration](./features/workbench-db-advanced.md) | DB mode's advanced mode, PostgreSQL in full and SQL Server's table properties, principals, apply and Activity page — the engine-neutral wire and the `AdminFeature` gate, the object tab with its Data, Structure and DDL subtabs and the pending batch of its property views, the Admin group and the admin tab with its Activity, Roles, Tablespaces and Settings pages, the object panels, maintenance and the Jobs panel, backup and restore, import and export, and the host's property read, `PgChange` rendering and job runners behind them. | 2026-12-15 |
 | [Plan analyzer — PostgreSQL and SQL Server plans](./features/workbench-db-plan.md) | DB mode's plan analyzer — the centre tab a PostgreSQL plan or a SQL Server showplan opens in (graph, table, stats and raw views, findings, Re-explain, Ask agent), the capture and pev2-style enrichment, the readers for JSON, XML, YAML and text plans and for showplan XML, a pasted plan, and the `*.pgplan.md` document and its viewer. | 2026-11-10 |
-| [DB mode — connections, tables and SQL](./features/workbench-db.md) | The rail's opt-in DB mode — the project's saved database connections (PostgreSQL, MySQL/MariaDB, SQLite, SQL Server, Databricks, MongoDB, Azure Cosmos DB) and the Databases section that edits them, the explorer tree, table tabs that page, filter and edit rows, SQL tabs with a timer, Stop, Explain and a read-only guard enforced in three layers by the host, the DBML export, where `db.toml` and the sealed passwords live, and the `kubiq-db` engine and host sessions behind it. | 2026-12-22 |
+| [DB mode — connections, tables and SQL](./features/workbench-db.md) | The rail's opt-in DB mode — the project's saved database connections (PostgreSQL, MySQL/MariaDB, SQLite, SQL Server, Databricks, MongoDB, Azure Cosmos DB) and the Databases section that edits them, the explorer tree, table tabs that page, filter and edit rows, SQL tabs with a timer, Stop, Explain and a read-only guard enforced in three layers by the host, the DBML export, where `db.toml` and the sealed passwords live, and the `kubiq-db` engine and host sessions behind it. | 2026-12-23 |
 | [Git mode — refs, history and changes](./features/workbench-git.md) | The rail's Git mode — the refs explorer of branches, remotes, tags, stashes and submodules with the repositories a project holds above them, the paged commit history with its painted lanes, the conflicted, staged and unstaged change lists with the commit box, the diff under them, and the strip of icon actions and the HEAD pill — and what Kubiq does with a pull request of a project provider. | 2026-12-22 |
 | [IDE mode — the explorer and the editor](./features/workbench-ide.md) | The rail's IDE mode — the project's file explorer and its right-click menu, the editor tabs each open file is a panel of, the viewer that draws one by kind, Markdown reading width and its minimap, diagrams and Excalidraw scenes, the image editor over any picture, and how a file is saved. | 2026-12-17 |
 | [Runbooks — cells run as processes](./features/workbench-runbooks.md) | The runbook kind of cell document — a `*.runbook.md` whose fenced cells run as fresh processes with an evidence log — its format and graph, the gate that holds an agent's run, the evidence, the raw output excerpt, the in-place editing in Preview, the viewer's navigator, find and minimap, the agent's tools and the news the bound agent receives. | 2026-12-08 |
@@ -115,7 +116,7 @@ states the boundary once.
 | [Diagram format](./tech/diagram-format.md) | The compact YAML authoring format for the wireframes under `_docs/design/`, and the converter that validates and renders it. | 2026-08-31 |
 | [Operations](./tech/operations.md) | Prerequisites, the complete command reference, what a first build costs, the checks a change has to pass before it lands, and the runbook for a tool an agent cannot run. | 2026-12-22 |
 | [Project structure](./tech/project-structure.md) | Every folder in the workspace, what belongs in it, what must never go in it, and the two crates' division of labour. | 2026-11-01 |
-| [Transport contract](./tech/transport-contract.md) | The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, API, store, browser, figure, canvas, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, project provider, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant. | 2026-12-22 |
+| [Transport contract](./tech/transport-contract.md) | The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, API, store, browser, figure, canvas, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, project provider, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant. | 2026-12-23 |
 | [UI and design](./tech/ui-and-design.md) | The GPUI rendering model, the complete theme token set and the rule that no colour escapes it, how a palette is switched, the shape every surface, modal and dialog is drawn in, the page every primitive is looked at on, and the design assets screens are built against. | 2026-12-17 |
 | [Version control](./tech/version-control.md) | How the host reads a project's repositories and how the Git screen writes them — cloning, upward discovery and scope, the bounded downward walk that finds the repositories inside a project and merges them into one map, the git worker's two queues and its per-project caches, the three shapes it answers with, the commit-graph lane engine, the refresh discipline that narrows the staleness window, and the ceilings and assumptions the model rests on. | 2026-09-29 |
 
@@ -136,6 +137,7 @@ states the boundary once.
 | [Proposal ledger](./_meta/feedback.md) | Append-only ledger of documentation changes the bookkeeper may not make unilaterally, and the resolutions they received. | 2026-09-17 |
 | [Librarian rulebook](./_meta/librarian.md) | How `_docs/` is organized, why it is organized that way, and how a bookkeeper agent keeps it that way. | 2026-08-31 |
 | [Review log](./_meta/review-log.md) | Append-only record of what each documentation maintenance pass checked, fixed and left alone. | 2026-09-16 |
+| [Proposals](./proposals.md) | The index of every proposal under `inbox/`, grouped by what the tree holds — implemented, partially implemented, or proposed only — with one line on where each one stands. | 2026-12-24 |
 
 ### Help authoring
 

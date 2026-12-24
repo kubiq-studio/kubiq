@@ -16,7 +16,7 @@ depends_on: [tech-architecture, tech-transport, tech-structure, feat-workbench]
 This replaces the proposal that stood in `inbox/`. That document argued for one index — a table of
 definitions extracted with each grammar's `tags.scm` — and against a full-text index. The full-text
 index was built first. The symbol table followed, as phase 3 of the
-[code navigation proposal](../inbox/code-navigation-proposal.md).
+[code navigation proposal](../inbox/partial/code-navigation-proposal.md).
 
 ## What is built, and what is not
 

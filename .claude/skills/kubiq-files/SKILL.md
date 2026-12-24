@@ -200,7 +200,7 @@ about disk.
   thread keeps `index::symbols::Table`, and `crates/kubiq-host/src/nav/` answers the nav family
   from it (or, below `full`, from a whole-word search and a parse of the files it names). No
   window sends a nav message yet: Ctrl+click, the References panel and the symbol picker are the
-  interface half of phase 3 of `_docs/inbox/code-navigation-proposal.md`.
+  interface half of phase 3 of `_docs/inbox/partial/code-navigation-proposal.md`.
   The buffer's own outline (`crates/kubiq/src/ui/outline.rs`) is a separate thing that does exist
   and needs no host, no index and no project.
 - **A project's index is rebuilt whole on every open** — `G154`.

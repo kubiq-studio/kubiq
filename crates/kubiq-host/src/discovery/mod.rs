@@ -1,5 +1,5 @@
 //! Project discovery: an agent proposes a project's Kubiq configuration into a host-owned draft,
-//! and a person saves it (`_docs/inbox/project-setup-proposal.md`).
+//! and a person saves it (`_docs/inbox/partial/project-setup-proposal.md`).
 //!
 //! - **The draft** is per project and per machine: `local/discovery.json` in the project's data
 //!   directory under the config root ([`crate::store::project_dir::ProjectData::discovery`]). Each

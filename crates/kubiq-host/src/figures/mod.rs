@@ -1,4 +1,4 @@
-//! Agent figures (`_docs/inbox/agent-figures-proposal.md`): the store of what each agent drew, and
+//! Agent figures (`_docs/inbox/completed/agent-figures-proposal.md`): the store of what each agent drew, and
 //! where each figure goes in its transcript.
 //!
 //! - **The store** ([`store`]) is one JSON file per figure, beside the conversation's own record:
