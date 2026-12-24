@@ -29,6 +29,8 @@ use super::tone::tone;
 
 struct Prepared {
     nodes: Value,
+    /// The open nodes as the surface has them, and the ids that this reads as.
+    held: Value,
     expanded: Vec<String>,
     lines: Vec<Line>,
 }
@@ -36,7 +38,8 @@ struct Prepared {
 impl Prepared {
     fn read(ext: &ExtCtx) -> Self {
         let nodes = ext.value("nodes").into_owned();
-        let expanded: Vec<String> = match ext.held("expanded").as_ref() {
+        let held = ext.held("expanded").into_owned();
+        let expanded: Vec<String> = match &held {
             Value::Array(ids) => ids.iter().map(data::text).collect(),
             _ => data::flatten(&nodes, &HashSet::new())
                 .into_iter()
@@ -47,9 +50,15 @@ impl Prepared {
         let lines = data::flatten(&nodes, &expanded.iter().cloned().collect());
         Self {
             nodes,
+            held,
             expanded,
             lines,
         }
+    }
+
+    /// Whether this still shows what the surface has.
+    fn shows(&self, ext: &ExtCtx) -> bool {
+        self.held == *ext.held("expanded") && self.nodes == *ext.value("nodes")
     }
 
     fn fire(&self, line: &Line, fire: &Option<Emit>, window: &mut Window, cx: &mut App) {
@@ -84,7 +93,11 @@ impl Handlers {
 
 pub(super) fn draw(ext: &ExtCtx) -> AnyElement {
     let memo = ext.remembered::<Memo<Prepared>>();
-    let tree = memo.get(ext.ctx.revision, || Prepared::read(ext));
+    let tree = memo.get_from(
+        ext.ctx.revision,
+        |held| held.shows(ext),
+        || Prepared::read(ext),
+    );
     let selected = data::text(&ext.held("selected"));
     let pressed = Handlers {
         memo,
@@ -211,4 +224,18 @@ fn row(
         tree.fire(&held, &pressed.selected, window, cx);
     })
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tree_is_laid_flat_once_for_each_value() {
+        super::super::registry::tests::prepares_once::<Prepared>(
+            json!({"component": "Tree", "nodes": {"path": "/nodes"}, "expanded": {"path": "/open"}}),
+            json!({"nodes": [{"id": "a", "children": [{"id": "b"}]}], "open": []}),
+            &[("/open", json!(["a"])), ("/nodes/0/label", json!("A"))],
+        );
+    }
 }

@@ -167,6 +167,27 @@ of a size that arithmetic survives. `live::Range` puts the ends of a slider in o
 empty range wider. `crates/kubiq/tests/a2ui.rs` gives every number property reversed, equal, negative,
 huge and not-a-number values, and draws the result.
 
+**No payload stops the interface with its size.**
+
+- **A list grows by at most 1000 empty places for each write** (`value::MAX_GAP`), and a pointer that
+  writes has at most 128 segments. `Live::apply` refuses such a message and names the pointer. A
+  write of a component that is refused goes to the log.
+- **The walk of a surface stops at 32 levels** (`MAX_DEPTH`). Each level is a level of recursion on the
+  stack of the main thread. So `node` and `draw` in `ui/a2ui.rs` hold no builder: another function
+  makes the box after the children are drawn. The tree of a `Tree` has its own bound of 64 levels.
+- **A formatted text has at most 256 KiB** (`eval::MAX_FORMATTED`). A longer one is cut and ends in an
+  ellipsis.
+
+**A container whose parent stretches it says so with a full width.** If it does not, the layout
+measures its content twice, and the time doubles at each level. The parameter `across` of `node`
+carries this from the parent. It is true in a column that stretches, a `Card` and a tab, and in the
+share of a weighted child. It is false in a `Row`, because there the width comes from the content. An
+extension draws a child that it stretches with `ExtCtx::child_across`.
+
+**What is dear to prepare is kept by its value.** A `Table`, a `Tree`, a `Log` and a `Code` compare
+what they show at a new revision (`Memo::get_from`), and prepare again only when it is another one. A
+`Chart` prepares at each revision. The marks of a chart are painted in one layer.
+
 **A `Text` with nothing to draw draws nothing, and the host can say why.** `Live::problems` lists each
 `Text` that has no `text`, or that is bound to a pointer with nothing there. The A2UI page writes the
 list over the surface.

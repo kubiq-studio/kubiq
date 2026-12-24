@@ -46,10 +46,12 @@ impl Transient {
     }
 }
 
-/// A value derived from the surface, kept until the surface's revision moves.
+/// A value derived from the surface, kept until the surface's revision moves, or for longer.
 ///
-/// A table sorts its rows and a chart parses its series once for each change, not once for each
-/// frame.
+/// A chart parses its series once for each change, not once for each frame ([`Memo::get`]). A revision
+/// moves with every change of the surface, and most of them are about another component. So what is
+/// dear to make also knows what it was made from ([`Memo::get_from`]): a clock beside a table does not
+/// sort the table.
 pub struct Memo<T>(RefCell<Option<(u64, Rc<T>)>>);
 
 impl<T> Default for Memo<T> {
@@ -68,6 +70,24 @@ impl<T> Memo<T> {
         let value = Rc::new(make());
         *self.0.borrow_mut() = Some((revision, value.clone()));
         value
+    }
+
+    /// The same, but at a new revision the held value stays when `same` says that it shows what the
+    /// surface has now.
+    pub fn get_from(
+        &self,
+        revision: u64,
+        same: impl FnOnce(&T) -> bool,
+        make: impl FnOnce() -> T,
+    ) -> Rc<T> {
+        if let Some((at, value)) = self.0.borrow_mut().as_mut()
+            && (*at == revision || same(value))
+        {
+            *at = revision;
+            return value.clone();
+        }
+        self.forget();
+        self.get(revision, make)
     }
 
     /// Make the next [`Memo::get`] compute again.

@@ -1,8 +1,8 @@
 //! `Table`: rows of records under a header that stays.
 //!
 //! **The rows are prepared once for each change and drawn as they scroll into view.** The columns
-//! are read, the rows are copied out of the model and put in order when the surface's revision
-//! moves. A frame then builds the elements of the rows on screen and no others, so ten thousand
+//! are read, the rows are copied out of the model and put in order when one of them, the key or the
+//! sort is another one. A change of the surface around the table prepares nothing. A frame then builds the elements of the rows on screen and no others, so ten thousand
 //! rows scroll like ten.
 
 use std::ops::Range;
@@ -47,6 +47,8 @@ enum Look {
 struct Column {
     key: String,
     title: SharedString,
+    /// In pixels of the payload. The scale of the interface can change while a table is kept, so it
+    /// is not in here.
     width: Option<f32>,
     /// The least width of a column with no `width`.
     least: f32,
@@ -77,7 +79,7 @@ impl Column {
         let size = |field: &str| {
             raw.get(field)
                 .and_then(data::number)
-                .map(|width| theme::scaled((width as f32).clamp(24.0, 2000.0)))
+                .map(|width| (width as f32).clamp(24.0, 2000.0))
         };
         Self {
             sort: match word("sortKey") {
@@ -86,7 +88,7 @@ impl Column {
             },
             middle: word("cut") == "middle",
             width: size("width"),
-            least: size("minWidth").unwrap_or(theme::scaled(FLEXIBLE)),
+            least: size("minWidth").unwrap_or(FLEXIBLE),
             title: match word("title") {
                 title if title.is_empty() => key.clone(),
                 title => title,
@@ -117,8 +119,8 @@ impl Column {
             .when(self.end, |this| this.justify_end())
             .when(self.centre, |this| this.justify_center())
             .map(|this| match self.width {
-                Some(width) => this.flex_none().w(px(width)),
-                None => this.flex_1().min_w(px(self.least)),
+                Some(width) => this.flex_none().w(px(theme::scaled(width))),
+                None => this.flex_1().min_w(px(theme::scaled(self.least))),
             })
     }
 
@@ -145,6 +147,9 @@ struct RowAction {
 /// Everything a frame needs, ready to draw.
 struct Prepared {
     columns: Vec<Column>,
+    /// The columns as the payload has them.
+    given: Vec<Value>,
+    row_key: String,
     rows: Vec<Value>,
     keys: Vec<String>,
     order: Vec<usize>,
@@ -153,9 +158,11 @@ struct Prepared {
 
 impl Prepared {
     fn read(ext: &ExtCtx) -> Self {
-        let columns = ext.value("columns");
-        let columns = columns.as_array().into_iter().flatten().map(Column::read);
-        let columns: Vec<Column> = columns.collect();
+        let given = match ext.value("columns").into_owned() {
+            Value::Array(columns) => columns,
+            _ => Vec::new(),
+        };
+        let columns: Vec<Column> = given.iter().map(Column::read).collect();
         let rows = match ext.value("rows").into_owned() {
             Value::Array(rows) => rows,
             _ => Vec::new(),
@@ -172,15 +179,25 @@ impl Prepared {
         );
         Self {
             columns,
+            given,
             keys: rows
                 .iter()
                 .enumerate()
                 .map(|(index, row)| data::row_key(row, &named, index))
                 .collect(),
+            row_key: named,
             rows,
             order,
             sort,
         }
+    }
+
+    /// Whether this still shows what the surface has. The rows are last, because they are the most.
+    fn shows(&self, ext: &ExtCtx) -> bool {
+        self.sort == data::read_sort(&ext.held("sort"))
+            && self.row_key == ext.text("rowKey")
+            && data::same_list(&self.given, &ext.value("columns"))
+            && data::same_list(&self.rows, &ext.value("rows"))
     }
 
     /// The context of an event on a row. `index` is the row's place in `rows`, and not on screen:
@@ -205,7 +222,11 @@ struct Handlers {
 
 pub(super) fn draw(ext: &ExtCtx) -> AnyElement {
     let memo = ext.remembered::<Memo<Prepared>>();
-    let table = memo.get(ext.ctx.revision, || Prepared::read(ext));
+    let table = memo.get_from(
+        ext.ctx.revision,
+        |held| held.shows(ext),
+        || Prepared::read(ext),
+    );
     let count = table.order.len();
     let selected = match ext.held("selected").as_ref() {
         Value::Null => None,
@@ -250,7 +271,7 @@ pub(super) fn draw(ext: &ExtCtx) -> AnyElement {
     let least: f32 = table
         .columns
         .iter()
-        .map(|column| column.width.unwrap_or(column.least))
+        .map(|column| theme::scaled(column.width.unwrap_or(column.least)))
         .sum::<f32>()
         + theme::accent_edge();
 
@@ -551,5 +572,25 @@ fn cell(column: &Column, value: &Value, id: gpui::ElementId) -> AnyElement {
                 .child(spark_fill(values, theme::db_chart(1), false))
                 .into_any_element()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_is_put_in_order_once_for_each_value() {
+        super::super::registry::tests::prepares_once::<Prepared>(
+            json!({"component": "Table", "columns": {"path": "/columns"}, "rowKey": {"path": "/key"},
+                   "rows": {"path": "/rows"}, "sort": {"path": "/sort"}}),
+            json!({"columns": [{"key": "n"}], "rows": [{"n": 2}, {"n": 1}], "key": "n", "sort": null}),
+            &[
+                ("/rows/0/n", json!(3)),
+                ("/columns/0/title", json!("N")),
+                ("/key", json!("id")),
+                ("/sort", json!({"key": "n"})),
+            ],
+        );
     }
 }

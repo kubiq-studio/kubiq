@@ -10,9 +10,9 @@ use std::cell::Cell as Slot;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Bounds, Div, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, canvas,
-    div, px, relative, rems,
+    AnyElement, Bounds, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, SharedString, StatefulInteractiveElement,
+    Styled, canvas, div, px, relative, rems,
 };
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 use serde_json::Value;
@@ -75,10 +75,16 @@ pub(super) fn sized(ext: &ExtCtx, root: Div) -> Div {
 
 pub(super) fn toolbar(ext: &ExtCtx) -> AnyElement {
     let children = ext.children("children");
+    let children = children.iter().map(|child| ext.place(child, Flow::Row));
+    toolbar_of(children.collect(), ext.across)
+}
+
+fn toolbar_of(children: Vec<AnyElement>, across: bool) -> AnyElement {
     div()
         .flex()
         .flex_none()
         .flex_wrap()
+        .when(across, |this| this.w_full())
         .items_center()
         .gap_2()
         .min_h(px(theme::scaled(40.)))
@@ -86,7 +92,7 @@ pub(super) fn toolbar(ext: &ExtCtx) -> AnyElement {
         .py_1()
         .border_b(px(theme::hairline()))
         .border_color(theme::border())
-        .children(children.iter().map(|child| ext.place(child, Flow::Row)))
+        .children(children)
         .into_any_element()
 }
 
@@ -95,10 +101,15 @@ pub(super) fn spacer(_: &ExtCtx) -> AnyElement {
 }
 
 pub(super) fn panel(ext: &ExtCtx) -> AnyElement {
+    let actions = ext.children("actions");
+    let actions = actions.iter().map(|one| ext.place(one, Flow::Row));
+    panel_of(ext, actions.collect(), ext.only_child())
+}
+
+fn panel_of(ext: &ExtCtx, actions: Vec<AnyElement>, inside: Option<AnyElement>) -> AnyElement {
     let title = ext.text("title");
     let subtitle = ext.text("subtitle");
     let icon = icons::icon(&ext.text("icon"));
-    let actions = ext.children("actions");
     let tone = ext.tone("tone");
     let bounded = ext.height().is_some();
     let child = ext.props.get("child").and_then(Value::as_str);
@@ -150,7 +161,7 @@ pub(super) fn panel(ext: &ExtCtx) -> AnyElement {
                     .flex_none()
                     .items_center()
                     .gap_1()
-                    .children(actions.iter().map(|one| ext.place(one, Flow::Row))),
+                    .children(actions),
             )
     });
 
@@ -158,6 +169,7 @@ pub(super) fn panel(ext: &ExtCtx) -> AnyElement {
         .id(ext.eid("body"))
         .flex()
         .flex_col()
+        .w_full()
         .min_w(px(0.))
         .when(!ext.flag("flush"), |this| this.p_3())
         .when(ext.fills() || bounded, |this| this.flex_1().min_h(px(0.)));
@@ -165,9 +177,10 @@ pub(super) fn panel(ext: &ExtCtx) -> AnyElement {
         body = body.overflow_y_scroll();
     }
     sized(ext, slab(tone.edge))
+        .when(ext.across, |this| this.w_full())
         .min_w(px(0.))
         .children(header)
-        .children(child.map(|child| body.child(ext.child(child))))
+        .children(inside.map(|inside| body.child(inside)))
         .into_any_element()
 }
 
@@ -178,13 +191,24 @@ pub(super) fn grid(ext: &ExtCtx) -> AnyElement {
     let children = ext.children("children");
     let cells = children.iter().map(|child| {
         let span = span_of(ext, child).unwrap_or(columns);
-        div()
-            .col_span(span_at(width, span, columns))
-            .flex()
-            .flex_col()
-            .min_w(px(0.))
-            .child(ext.place(child, Flow::Column { definite: false }))
+        let inside = ext.place(child, Flow::Column { definite: false });
+        grid_cell(inside, span_at(width, span, columns))
     });
+    let cells = cells.collect();
+    grid_of(ext, cells, columns, gap)
+}
+
+fn grid_cell(inside: AnyElement, span: u16) -> AnyElement {
+    div()
+        .col_span(span)
+        .flex()
+        .flex_col()
+        .min_w(px(0.))
+        .child(inside)
+        .into_any_element()
+}
+
+fn grid_of(ext: &ExtCtx, cells: Vec<AnyElement>, columns: u16, gap: f32) -> AnyElement {
     div()
         .relative()
         .flex_none()
@@ -207,13 +231,21 @@ fn span_of(ext: &ExtCtx, child: &Child) -> Option<u16> {
 }
 
 pub(super) fn cell(ext: &ExtCtx) -> AnyElement {
-    let child = ext.props.get("child").and_then(Value::as_str);
-    let root = div().flex().flex_col().flex_1().min_w(px(0.));
+    cell_of(ext, ext.only_child())
+}
+
+fn cell_of(ext: &ExtCtx, inside: Option<AnyElement>) -> AnyElement {
+    let root = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .when(ext.across, |this| this.w_full())
+        .min_w(px(0.));
     match ext.height() {
         Some(height) => root.flex_none().h(px(height)),
         None => root,
     }
-    .children(child.map(|child| ext.child(child)))
+    .children(inside)
     .into_any_element()
 }
 
@@ -231,6 +263,21 @@ pub(super) fn split(ext: &ExtCtx) -> AnyElement {
     let [first, second, ..] = children.as_slice() else {
         return note("Split needs two children");
     };
+    let half = |child: &Child| {
+        let definite = ext.ctx.fills_at(&child.id);
+        let inside = ext.place(child, Flow::Column { definite });
+        // Content with a height of its own scrolls in its pane.
+        let scrolls = (!definite).then(|| ext.eid(format!("pane-{}", child.id)));
+        (inside, scrolls)
+    };
+    let halves = [half(first), half(second)];
+    split_of(ext, halves)
+}
+
+/// What one pane of a `Split` holds, and the id of its scroller when it has one.
+type Half = (AnyElement, Option<ElementId>);
+
+fn split_of(ext: &ExtCtx, [first, second]: [Half; 2]) -> AnyElement {
     let measured = ext.remembered::<Measured>();
     let state = ext.remembered::<SplitState>();
     let width = measured.width() / theme::ui_scale();
@@ -239,7 +286,7 @@ pub(super) fn split(ext: &ExtCtx) -> AnyElement {
     let given = ext.number("ratio").unwrap_or(0.5) as f32;
     let ratio = state.ratio.get().unwrap_or(given).clamp(0.1, 0.9);
 
-    let pane = |child: &Child, share: f32| {
+    let pane = |(inside, scrolls): Half, share: f32| {
         div()
             .flex()
             .flex_col()
@@ -249,15 +296,15 @@ pub(super) fn split(ext: &ExtCtx) -> AnyElement {
             .flex_basis(px(0.))
             .flex_grow(share)
             .flex_shrink(1.)
-            .child(match ext.ctx.fills_at(&child.id) {
-                true => ext.place(child, Flow::Column { definite: true }),
-                // Content with a height of its own scrolls in its pane.
-                false => div()
-                    .id(ext.eid(format!("pane-{}", child.id)))
+            .child(match scrolls {
+                None => inside,
+                Some(id) => div()
+                    .id(id)
                     .flex_1()
+                    .w_full()
                     .min_h(px(0.))
                     .overflow_y_scroll()
-                    .child(ext.place(child, Flow::Column { definite: false }))
+                    .child(inside)
                     .into_any_element(),
             })
     };
@@ -321,6 +368,7 @@ pub(super) fn split(ext: &ExtCtx) -> AnyElement {
         .relative()
         .flex()
         .flex_1()
+        .when(ext.across, |this| this.w_full())
         .min_w(px(0.))
         // In a place with no height of its own two panes still need some.
         .min_h(px(theme::scaled(160.)))
@@ -334,26 +382,35 @@ pub(super) fn split(ext: &ExtCtx) -> AnyElement {
 }
 
 pub(super) fn scroll(ext: &ExtCtx) -> AnyElement {
-    let child = ext.props.get("child").and_then(Value::as_str);
+    scroll_of(ext, ext.only_child())
+}
+
+fn scroll_of(ext: &ExtCtx, inside: Option<AnyElement>) -> AnyElement {
     sized(ext, div())
         .id(ext.eid("scroll"))
+        .when(ext.across, |this| this.w_full())
         .min_w(px(0.))
         .when(!ext.flag("flush"), |this| this.p_3())
         .overflow_y_scroll()
-        .children(child.map(|child| ext.child(child)))
+        .children(inside)
         .into_any_element()
 }
 
 pub(super) fn empty(ext: &ExtCtx) -> AnyElement {
     let child = ext.props.get("child").and_then(Value::as_str);
+    empty_of(ext, child.map(|child| ext.child(child)))
+}
+
+fn empty_of(ext: &ExtCtx, inside: Option<AnyElement>) -> AnyElement {
     let icon = ext.text("icon");
     vacant(
         icons::icon(&icon),
         ext.text("title"),
         ext.text("text"),
-        child.map(|child| ext.child(child)),
+        inside,
     )
     .when(ext.fills(), |this| this.flex_1())
+    .when(ext.across, |this| this.w_full())
     .into_any_element()
 }
 
@@ -398,22 +455,31 @@ pub(super) fn surface(ext: &ExtCtx) -> AnyElement {
     let id = ext.text("surface");
     let inner = match ext.ctx.embed {
         Some(embed) if !id.is_empty() => embed(&id, ext.key),
-        // The host has no surfaces but this one. The place it would take is still kept.
-        _ => slab(theme::border())
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .gap_1()
-            .p_3()
-            .child(
-                Icon::new(IconName::Frame)
-                    .with_size(Size::Small)
-                    .text_color(theme::text_faint()),
-            )
-            .child(mono(format!("surface: {id}"), theme::text_faint()))
-            .into_any_element(),
+        _ => no_surface(&id),
     };
+    surface_of(ext, inner)
+}
+
+/// The host has no surfaces but this one. The place it would take is still kept.
+fn no_surface(id: &str) -> AnyElement {
+    slab(theme::border())
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .p_3()
+        .child(
+            Icon::new(IconName::Frame)
+                .with_size(Size::Small)
+                .text_color(theme::text_faint()),
+        )
+        .child(mono(format!("surface: {id}"), theme::text_faint()))
+        .into_any_element()
+}
+
+fn surface_of(ext: &ExtCtx, inner: AnyElement) -> AnyElement {
     sized(ext, div().flex().flex_col())
+        .when(ext.across, |this| this.w_full())
         .min_w(px(0.))
         .overflow_hidden()
         .child(inner)

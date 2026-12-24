@@ -22,7 +22,7 @@
 //! one module below that names gpui is [`live`], because a text field's buffer *is* the value at the
 //! pointer it binds to, with no second copy.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -45,7 +45,11 @@ pub use eval::{Call, Dynamic, Scope};
 /// A flat adjacency list can hold a cycle, and a renderer that recurses into one never returns.
 /// This bounds the work at a depth no honest layout reaches, which costs one counter rather than
 /// the visited set a general cycle check would need.
-pub const MAX_DEPTH: u32 = 64;
+///
+/// Each level is also a level of recursion in the draw, the layout and the paint of a frame. A debug
+/// build uses 12 to 36 KiB of the stack for one, and a main thread has 8 MiB on Linux and macOS and
+/// 1 MiB on Windows.
+pub const MAX_DEPTH: u32 = 32;
 
 /// The most components a walk or a render of one surface visits.
 ///
@@ -622,6 +626,8 @@ pub fn walk_in(surface: &Surface, model: &Value, visit: &mut dyn FnMut(&Componen
 /// pointer that finds nothing. A component in a template is named once.
 pub fn problems(surface: &Surface, model: &Value) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
+    // The text of a component is one for all of its rows, so what is wrong with it is too.
+    let mut named: HashSet<String> = HashSet::new();
     walk_in(surface, model, &mut |component, scope| {
         let Kind::Text { text, .. } = &component.kind else {
             return;
@@ -634,7 +640,7 @@ pub fn problems(surface: &Surface, model: &Value) -> Vec<String> {
             }
             Some(_) => return,
         };
-        if !found.contains(&problem) {
+        if named.insert(id.clone()) {
             found.push(problem);
         }
     });

@@ -43,6 +43,9 @@ pub struct ExtCtx<'a> {
     pub ctx: &'a Ctx<'a>,
     pub depth: u32,
     pub scope: Scope<'a>,
+    /// Whether its place is a column that stretches it. A container then takes `w_full`, because a
+    /// column inside a column with no width of its own doubles the time of the layout at each level.
+    pub across: bool,
 }
 
 /// Hands one gesture to the host view, with what the component adds to the context.
@@ -66,8 +69,22 @@ pub struct Child {
 
 impl<'a> ExtCtx<'a> {
     /// Draw a child by id — an extension may be a container like any other component.
+    ///
+    /// Draw the children before the box around them, and build the box in another function. Each
+    /// level of a surface is a level of recursion, and a box takes much of the stack.
     pub fn child(&self, id: &str) -> AnyElement {
-        super::node(self.ctx, id, self.depth + 1, self.scope)
+        super::node(self.ctx, id, self.depth + 1, self.scope, false)
+    }
+
+    /// Draw a child by id into a column that stretches its children ([`ExtCtx::across`]).
+    pub fn child_across(&self, id: &str) -> AnyElement {
+        super::node(self.ctx, id, self.depth + 1, self.scope, true)
+    }
+
+    /// The component that the property `child` names, drawn into a column that stretches.
+    pub(super) fn only_child(&self) -> Option<AnyElement> {
+        let child = self.props.get("child").and_then(Value::as_str)?;
+        Some(self.child_across(child))
     }
 
     /// The children of a property: a list of ids, or a template over a list of the model.
@@ -108,9 +125,18 @@ impl<'a> ExtCtx<'a> {
         }
     }
 
-    /// Draw one of [`ExtCtx::children`], with the share its `weight` asks for.
+    /// Draw one of [`ExtCtx::children`], with the share its `weight` asks for. A column here
+    /// stretches its children.
     pub(crate) fn place(&self, child: &Child, flow: Flow) -> AnyElement {
-        super::placed(self.ctx, &child.id, self.depth + 1, child.scope(), flow)
+        let across = matches!(flow, Flow::Column { .. });
+        super::placed(
+            self.ctx,
+            &child.id,
+            self.depth + 1,
+            child.scope(),
+            flow,
+            across,
+        )
     }
 
     /// Whether this component takes all the height its place has: its root is then a `flex_1` with
@@ -297,4 +323,60 @@ pub fn lookup(name: &str) -> Option<Draw> {
 /// names an edition added are not in that document, and not here.
 pub fn names() -> impl Iterator<Item = &'static str> {
     REGISTRY.iter().map(|(name, _)| *name)
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::super::Hooks;
+    use super::*;
+    use crate::state::a2ui::live::Live;
+    use crate::state::a2ui::transient::Memo;
+    use crate::state::a2ui::{Kind, Scope};
+    use serde_json::json;
+
+    /// Draw a component before and after a change of the model that it does not show, and after one
+    /// of each value that it does. What it prepared, a `T`, stays over the first and is made again
+    /// for the others.
+    pub(in crate::ui::a2ui) fn prepares_once<T: 'static>(
+        component: Value,
+        model: Value,
+        changes: &[(&str, Value)],
+    ) {
+        let mut component = component;
+        component["id"] = json!("root");
+        let mut live = Live::default();
+        live.apply(
+            &json!({"createSurface": {"surfaceId": "s1", "components": [component],
+            "dataModel": model}}),
+        )
+        .expect("made");
+        let drawn = |live: &Live| -> Rc<T> {
+            let ctx = Ctx::new(live, Hooks::none()).expect("a surface");
+            let Kind::Extension { component, props } = &ctx.surface.by_id["root"].kind else {
+                panic!("not an extension");
+            };
+            let ext = ExtCtx {
+                id: "root",
+                key: "root@",
+                props,
+                ctx: &ctx,
+                depth: 0,
+                scope: Scope::default(),
+                across: false,
+            };
+            lookup(component).expect("registered")(&ext);
+            let memo = ext.remembered::<Memo<T>>();
+            memo.get(ctx.revision, || panic!("the draw prepared nothing"))
+        };
+        let mut change = |path: &str, value: &Value| {
+            let before = drawn(&live);
+            live.apply(&json!({"updateDataModel": {"path": path, "value": value}}))
+                .expect("applied");
+            Rc::ptr_eq(&before, &drawn(&live))
+        };
+        assert!(change("/clock", &json!(1)), "a value that it does not show");
+        for (path, value) in changes {
+            assert!(!change(path, value), "{path}");
+        }
+    }
 }

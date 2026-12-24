@@ -6,7 +6,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
-use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
@@ -343,6 +342,7 @@ fn lines_box(ext: &ExtCtx, count: usize, rows: usize) -> Div {
 
 /// A source text, highlighted once, and where each of its lines is.
 struct Source {
+    named: String,
     text: SharedString,
     lines: Vec<Range<usize>>,
     highlighter: RefCell<SyntaxHighlighter>,
@@ -375,6 +375,7 @@ impl Source {
             lines.push(0..0);
         }
         Self {
+            named: named.to_string(),
             text: text.into(),
             lines,
             highlighter: RefCell::new(highlighter),
@@ -383,9 +384,12 @@ impl Source {
 }
 
 pub(super) fn code(ext: &ExtCtx) -> AnyElement {
-    let source = ext.remembered::<Memo<Source>>().get(ext.ctx.revision, || {
-        Source::read(ext.text("text"), &ext.text("language"))
-    });
+    let (text, named) = (ext.text("text"), ext.text("language"));
+    let source = ext.remembered::<Memo<Source>>().get_from(
+        ext.ctx.revision,
+        |held| held.text == text && held.named == named,
+        || Source::read(text.clone(), &named),
+    );
     let count = source.lines.len();
     let gutter = theme::scaled(12. + 8. * count.to_string().len() as f32);
     let rows = {
@@ -444,12 +448,30 @@ pub(super) fn code(ext: &ExtCtx) -> AnyElement {
         .into_any_element()
 }
 
-/// One line of a log, as it is drawn.
-struct Entry {
-    time: SharedString,
-    level: SharedString,
-    source: SharedString,
-    text: SharedString,
+/// The lines of a log as the payload has them, and the most characters of the three parts that
+/// stand in columns: the time, the level and the source.
+struct Lines {
+    given: Vec<Value>,
+    widest: [usize; 3],
+}
+
+/// The parts of a line that stand in columns, and the most characters each one gets.
+const PARTS: [(&str, usize); 3] = [("time", 24), ("level", 8), ("source", 22)];
+
+impl Lines {
+    fn read(given: &Value) -> Self {
+        let given = given.as_array().cloned().unwrap_or_default();
+        let widest = PARTS.map(|(key, most)| {
+            let widths = given.iter().map(|line| part(line, key).chars().count());
+            widths.max().unwrap_or(0).min(most)
+        });
+        Self { given, widest }
+    }
+}
+
+/// One part of a line of a log. A line that is only a text has no parts.
+fn part(line: &Value, key: &str) -> String {
+    line.get(key).map(data::text).unwrap_or_default()
 }
 
 /// Where a log is scrolled to, and what it was then: how many lines it had, how high it was, and
@@ -474,32 +496,13 @@ fn level_tone(level: &str) -> Tone {
 }
 
 pub(super) fn log(ext: &ExtCtx) -> AnyElement {
-    let entries: Rc<Vec<Entry>> =
-        ext.remembered::<Memo<Vec<Entry>>>()
-            .get(ext.ctx.revision, || {
-                let lines = ext.value("lines");
-                lines
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|line| {
-                        let word = |key: &str| line.get(key).map(data::text).unwrap_or_default();
-                        Entry {
-                            time: word("time").into(),
-                            level: word("level").into(),
-                            source: word("source").into(),
-                            text: match line {
-                                Value::String(text) => text.clone(),
-                                _ => word("text"),
-                            }
-                            // One line of the list is one line of the screen.
-                            .replace(['\n', '\r', '\t'], " ")
-                            .into(),
-                        }
-                    })
-                    .collect()
-            });
-    let count = entries.len();
+    let given = ext.value("lines");
+    let lines = ext.remembered::<Memo<Lines>>().get_from(
+        ext.ctx.revision,
+        |held| data::same_list(&held.given, &given),
+        || Lines::read(&given),
+    );
+    let count = lines.given.len();
 
     // The tail is followed until a reader scrolls up, and again once they come back to the end.
     let tail = ext.remembered::<Tail>();
@@ -532,36 +535,33 @@ pub(super) fn log(ext: &ExtCtx) -> AnyElement {
             .child(mono("no lines", theme::text_faint()))
             .into_any_element();
     }
-    let widest = |of: fn(&Entry) -> &SharedString, most: usize| {
-        let widest = entries.iter().map(|entry| of(entry).chars().count()).max();
-        widest.unwrap_or(0).min(most) as f32 * theme::scaled(7.4)
-    };
-    let widths = [
-        widest(|entry| &entry.time, 24),
-        widest(|entry| &entry.level, 8),
-        widest(|entry| &entry.source, 22),
-    ];
+    let widths = lines.widest.map(|most| most as f32 * theme::scaled(7.4));
     let key = SharedString::from(ext.key.to_string());
     let rows = {
-        let entries = entries.clone();
         move |range: Range<usize>, _: &mut gpui::Window, _: &mut gpui::App| {
             range
-                .filter_map(|index| Some((index, entries.get(index)?)))
-                .map(|(index, entry)| {
-                    let tone = level_tone(&entry.level);
+                .filter_map(|index| Some((index, lines.given.get(index)?)))
+                .map(|(index, line)| {
+                    let [time, level, source] = PARTS.map(|(key, _)| part(line, key));
+                    let tone = level_tone(&level);
                     let loud =
                         tone == super::tone::tone("danger") || tone == super::tone::tone("warning");
-                    let part = |width: f32, text: &SharedString, ink| {
+                    let column = |width: f32, text: String, ink| {
                         (width > 0.0).then(|| {
                             div()
                                 .flex_none()
                                 .w(px(width))
                                 .truncate()
                                 .text_color(ink)
-                                .child(text.clone())
+                                .child(SharedString::from(text))
                         })
                     };
-                    let whole = entry.text.clone();
+                    let whole = match line {
+                        Value::String(text) => text.clone(),
+                        _ => part(line, "text"),
+                    };
+                    // One line of the list is one line of the screen.
+                    let whole = SharedString::from(whole.replace(['\n', '\r', '\t'], " "));
                     div()
                         .id(crate::ui::eid2("a2ui-log", &key, index))
                         .w_full()
@@ -577,16 +577,16 @@ pub(super) fn log(ext: &ExtCtx) -> AnyElement {
                         })
                         .when(loud, |this| this.bg(theme::fade(tone.soft, 0.6)))
                         .hover(|this| this.bg(theme::hover()))
-                        .children(part(widths[0], &entry.time, theme::text_faint()))
-                        .children(part(widths[1], &entry.level, tone.ink))
-                        .children(part(widths[2], &entry.source, theme::text_muted()))
+                        .children(column(widths[0], time, theme::text_faint()))
+                        .children(column(widths[1], level, tone.ink))
+                        .children(column(widths[2], source, theme::text_muted()))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w(px(0.))
                                 .truncate()
                                 .text_color(theme::text())
-                                .child(entry.text.clone()),
+                                .child(whole.clone()),
                         )
                         // Long enough to be cut in a narrow panel.
                         .when(whole.len() > 60, |this| {
@@ -630,5 +630,27 @@ mod tests {
         assert_eq!(read(json!(8), "of 11"), "8|of 11");
         assert_eq!(read(json!(12), "%"), "12|%");
         assert_eq!(read(json!("8"), "of 11"), "8|of 11");
+    }
+
+    #[test]
+    fn a_text_and_a_log_are_read_once_for_each_value() {
+        use super::super::registry::tests::prepares_once;
+        prepares_once::<Source>(
+            json!({"component": "Code", "text": {"path": "/text"}, "language": {"path": "/as"}}),
+            json!({"text": "let x = 1;", "as": "rust"}),
+            &[("/text", json!("let y = 2;")), ("/as", json!("json"))],
+        );
+        prepares_once::<Lines>(
+            json!({"component": "Log", "lines": {"path": "/lines"}}),
+            json!({"lines": ["one", {"time": "12:00", "text": "two"}]}),
+            &[("/lines/-", json!("three")), ("/lines", json!(null))],
+        );
+    }
+
+    #[test]
+    fn the_columns_of_a_log_are_as_wide_as_their_widest() {
+        let lines = json!(["plain", {"time": "12:00", "level": "information", "text": "t"}]);
+        assert_eq!(Lines::read(&lines).widest, [5, 8, 0]);
+        assert_eq!(Lines::read(&json!("no list")).given.len(), 0);
     }
 }

@@ -318,7 +318,8 @@ fn a_failing_check_blocks_the_action() {
         &mut parsed.model,
         "/formData/email",
         Value::String("ada@example.com".into()),
-    );
+    )
+    .unwrap();
     let after: BTreeSet<String> = action::blocking_checks(&parsed)
         .into_iter()
         .map(|(key, _)| key)
@@ -337,7 +338,8 @@ fn a_write_reaches_every_reader_of_its_pointer() {
         &mut model,
         "/form/email",
         Value::String("ada@lovelace".into()),
-    );
+    )
+    .unwrap();
     assert_eq!(
         value::get(&model, "/form/email").and_then(Value::as_str),
         Some("ada@lovelace")
@@ -549,6 +551,20 @@ fn a_refused_message_changes_nothing() {
 }
 
 /// A row that was clicked sends the author's context and what the table adds, the author first.
+/// A pointer that asks for too much is refused, the author hears why, and the model stays.
+#[test]
+fn a_pointer_that_would_fill_the_memory_is_refused() {
+    let mut live = small();
+    let (model, revision) = (live.model.clone(), live.revision());
+    let refused = live
+        .apply(&json!({"updateDataModel": {"path": "/rows/4000000000/name", "value": 1}}))
+        .unwrap_err();
+    assert!(refused.contains("/rows/4000000000/name"), "{refused}");
+    live.set("/rows/4000000000", json!(1));
+    assert_eq!((&live.model, live.revision()), (&model, revision));
+    assert!(live.log[0].contains("empty places"), "{:?}", live.log);
+}
+
 #[test]
 fn an_extension_event_adds_to_the_authors_context() {
     let mut live = small();
@@ -623,6 +639,16 @@ fn interface_state_is_kept_by_key_and_type() {
     assert_eq!(made.get(), 1);
     memo.get(2, make);
     assert_eq!(made.get(), 2);
+
+    // What knows what it was made from stays when that is still there.
+    memo.get_from(3, |_| true, make);
+    assert_eq!(made.get(), 2);
+    memo.get_from(3, |_| panic!("the revision did not move"), make);
+    memo.get_from(4, |_| false, make);
+    assert_eq!(made.get(), 3);
+    memo.forget();
+    memo.get_from(4, |_| true, make);
+    assert_eq!(made.get(), 4);
 }
 
 // ── tables, trees and grids ─────────────────────────────────────────
@@ -1150,6 +1176,14 @@ fn a_text_with_nothing_to_draw_is_a_problem() {
             "Text `row` is bound to `name`, and the data model has nothing there",
         ]
     );
+
+    // One sentence for each component, however many there are.
+    let ids: Vec<String> = (0..5_000).map(|at| format!("t{at}")).collect();
+    let mut components = vec![json!({"id": "root", "component": "Column", "children": ids})];
+    components.extend(ids.iter().map(|id| json!({"id": id, "component": "Text"})));
+    live.apply(&json!({"createSurface": {"surfaceId": "s1", "components": components}}))
+        .expect("made");
+    assert_eq!(live.problems().len(), ids.len());
 }
 
 /// Every range is one that a thumb can move along, whatever a payload says.
@@ -1444,4 +1478,297 @@ fn a_long_text_keeps_its_lines(cx: &mut TestAppContext) {
         assert!(stage.live.areas.is_empty());
         assert_eq!(stage.live.fields.len(), 1);
     });
+}
+
+// ── the cost of a surface ───────────────────────────────────────────
+
+/// What the `TestProbe` component saw of one frame of a surface around it.
+#[derive(Clone, Copy, Debug)]
+struct Probed {
+    /// How many times the layout asked for its size.
+    measured: usize,
+    /// How wide it came out, in whole pixels.
+    width: usize,
+    /// The least address of the stack that its parts ran at.
+    stack: usize,
+}
+
+const NOTHING: Probed = Probed {
+    measured: 0,
+    width: 0,
+    stack: usize::MAX,
+};
+
+thread_local! {
+    static PROBED: std::cell::Cell<Probed> =
+        const { std::cell::Cell::new(NOTHING) };
+}
+
+fn probe(measured: usize) {
+    let here = 0u8;
+    let here = std::hint::black_box(&raw const here) as usize;
+    let mut seen = PROBED.get();
+    seen.measured += measured;
+    seen.stack = seen.stack.min(here);
+    PROBED.set(seen);
+}
+
+/// A leaf that counts how many times it is measured, and marks how deep the stack is in each phase
+/// of a frame.
+struct Probe;
+
+impl gpui::IntoElement for Probe {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl gpui::Element for Probe {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        _: &mut gpui::App,
+    ) -> (gpui::LayoutId, ()) {
+        probe(0);
+        let layout = window.request_measured_layout(gpui::Style::default(), |known, _, _, _| {
+            probe(1);
+            gpui::size(
+                known.width.unwrap_or(gpui::px(40.)),
+                known.height.unwrap_or(gpui::px(10.)),
+            )
+        });
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut gpui::App,
+    ) {
+        probe(0);
+        let mut seen = PROBED.get();
+        seen.width = f32::from(bounds.size.width).round() as usize;
+        PROBED.set(seen);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        _: &mut (),
+        _: &mut Window,
+        _: &mut gpui::App,
+    ) {
+        probe(0);
+    }
+}
+
+/// A surface with the kinds of `kinds` inside each other in turn, `depth` of them, and a probe in
+/// the last one.
+fn nest(kinds: &[&str], depth: usize) -> Value {
+    let id = |at: usize| match at {
+        0 => "root".to_string(),
+        _ => format!("c{at}"),
+    };
+    let mut components: Vec<Value> = (0..depth)
+        .map(|at| {
+            let (id, inner) = (id(at), id(at + 1));
+            let kind = kinds[at % kinds.len()];
+            let (kind, weight) = match kind.strip_suffix('*') {
+                Some(kind) => (kind, json!(1)),
+                None => (kind, json!(null)),
+            };
+            json!({"id": id, "component": kind, "weight": weight, "title": "T", "child": inner,
+                   "trigger": inner, "children": [inner, "other"], "tabs": [{"title": "a", "child": inner}]})
+        })
+        .collect();
+    components.push(json!({"id": id(depth), "component": "TestProbe"}));
+    components.push(json!({"id": "other", "component": "Text", "text": "other"}));
+    json!({"createSurface": {"surfaceId": "s1", "components": components}})
+}
+
+/// Draw a surface with a probe in it on a thread with room for any depth, and say what one frame of
+/// it cost.
+fn probed(surface: Value) -> Probed {
+    registry::register(&[("TestProbe", |_| {
+        probe(0);
+        gpui::IntoElement::into_any_element(Probe)
+    })]);
+    let run = std::thread::Builder::new().stack_size(256 << 20);
+    let run = run.spawn(move || {
+        let mut cx = TestAppContext::single();
+        let drawn = Drawn::open(&mut cx);
+        drawn.show(&mut cx, &surface);
+        PROBED.set(NOTHING);
+        drawn
+            .window
+            .update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .expect("the window is open");
+        cx.quit();
+        PROBED.get()
+    });
+    run.expect("a thread").join().expect("no panic")
+}
+
+/// The containers inside each other that a surface is made of. A `*` gives the component a weight.
+const NESTS: [&[&str]; 14] = [
+    &["Column"],
+    &["Column*"],
+    &["List"],
+    &["Card"],
+    &["Tabs"],
+    &["Row"],
+    &["Row", "Column"],
+    &["Row", "Column*"],
+    &["Row", "Column", "Column", "Column", "Card"],
+    &["Panel"],
+    &["Cell"],
+    &["Split"],
+    &["Panel", "Column", "Row"],
+    &["Grid", "Cell", "Panel", "Column", "Tabs", "Card"],
+];
+
+/// A container in a container costs one step more, and does not double what is in it.
+#[test]
+fn nested_containers_cost_a_step_each() {
+    for kinds in NESTS {
+        let depth = a2ui::MAX_DEPTH as usize - 2;
+        let seen = probed(nest(kinds, depth));
+        assert!(
+            (1..depth * 12).contains(&seen.measured),
+            "{kinds:?}: {} measures at {depth} levels",
+            seen.measured
+        );
+    }
+}
+
+/// The deepest surface that draws fits the stack of a main thread, in a debug build too.
+#[test]
+fn the_deepest_surface_fits_the_stack() {
+    for kinds in NESTS {
+        let (few, many) = (kinds.len() * 2, kinds.len() * 4);
+        let used = probed(nest(kinds, few)).stack - probed(nest(kinds, many)).stack;
+        let level = used / (many - few);
+        assert!(level < 48 << 10, "{kinds:?}: {level} bytes for a level");
+    }
+}
+
+/// A container says its width only where a stretch gives it the same one.
+#[test]
+fn a_container_is_as_wide_as_its_place_or_its_content() {
+    let width = |parent: Value| {
+        let mut parent = parent;
+        parent["id"] = json!("p");
+        let surface = json!({"createSurface": {"surfaceId": "s1", "components": [
+            {"id": "root", "component": "Column", "children": ["p"]},
+            parent,
+            {"id": "c", "component": "Column", "children": ["leaf"]},
+            {"id": "w", "component": "Column", "weight": 1, "children": ["leaf"]},
+            {"id": "leaf", "component": "TestProbe"}]}});
+        probed(surface).width
+    };
+    let content = 40;
+    let whole = width(json!({"component": "Column", "children": ["c"]}));
+    assert!(whole > content * 4, "{whole}");
+    for align in ["start", "center", "end"] {
+        let parent = json!({"component": "Column", "align": align, "children": ["c"]});
+        assert_eq!(width(parent), content, "{align}");
+        let parent = json!({"component": "List", "align": align, "children": ["c"]});
+        assert_eq!(width(parent), content, "{align}");
+    }
+    for parent in [
+        json!({"component": "Row", "children": ["c"]}),
+        json!({"component": "Row", "wrap": true, "children": ["c"]}),
+        json!({"component": "List", "direction": "horizontal", "children": ["c"]}),
+        json!({"component": "Toolbar", "children": ["c"]}),
+    ] {
+        assert_eq!(width(parent.clone()), content, "{parent}");
+    }
+    for parent in [
+        json!({"component": "List", "children": ["c"]}),
+        json!({"component": "Row", "children": ["w"]}),
+        json!({"component": "Tabs", "tabs": [{"title": "a", "child": "c"}]}),
+        json!({"component": "Grid", "children": ["c"]}),
+    ] {
+        assert_eq!(width(parent.clone()), whole, "{parent}");
+    }
+}
+
+/// The marks of a chart cost what so many boxes in one layer cost. With no layer each mark is looked
+/// for among all the others, and the same chart takes about twenty times as long.
+#[gpui::test]
+fn the_marks_of_a_chart_are_one_layer(cx: &mut TestAppContext) {
+    use gpui::{IntoElement as _, Styled as _};
+    const MARKS: usize = 12_000;
+    registry::register(&[("TestBoxes", |_| {
+        let ink =
+            |bounds: gpui::Bounds<gpui::Pixels>, _, window: &mut Window, _: &mut gpui::App| {
+                window.paint_layer(bounds, |window| {
+                    // A dot is two boxes.
+                    for at in 0..MARKS * 2 {
+                        let place = gpui::point(gpui::px((at * 7 % 300) as f32), gpui::px(9.));
+                        let size = gpui::size(gpui::px(8.), gpui::px(8.));
+                        let over = gpui::Bounds::new(bounds.origin + place, size);
+                        window.paint_quad(gpui::fill(over, kubiq::theme::accent()));
+                    }
+                })
+            };
+        gpui::canvas(|_, _, _| (), ink)
+            .h(gpui::px(100.))
+            .into_any_element()
+    })]);
+    let drawn = Drawn::open(cx);
+    let mut time = |component: Value| {
+        let mut component = component;
+        component["id"] = json!("root");
+        drawn.show(
+            cx,
+            &json!({"createSurface": {"surfaceId": "s1", "components": [component]}}),
+        );
+        let frame = |_| {
+            let begun = std::time::Instant::now();
+            drawn
+                .window
+                .update(cx, |_, window, cx| window.draw(cx).clear(cx))
+                .expect("the window is open");
+            begun.elapsed()
+        };
+        (0..3).map(frame).min().unwrap()
+    };
+    let boxes = time(json!({"component": "TestBoxes"}));
+    let values: Vec<usize> = (0..MARKS).map(|at| at * 7 % 101).collect();
+    for kind in ["scatter", "bar", "stacked", "heatmap"] {
+        // A heatmap has a row for each series.
+        let rows = if kind == "heatmap" { 20 } else { 1 };
+        let series: Vec<Value> = values
+            .chunks(MARKS / rows)
+            .map(|values| json!({"name": "s", "values": values}))
+            .collect();
+        let chart =
+            time(json!({"component": "Chart", "kind": kind, "height": 400, "series": series}));
+        assert!(
+            chart < boxes * 6,
+            "{kind}: {chart:?}, and the boxes {boxes:?}"
+        );
+    }
 }

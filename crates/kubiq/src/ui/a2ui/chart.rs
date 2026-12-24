@@ -863,10 +863,16 @@ fn axes(
             }
         }
     }
+    // The marks of one chart are one layer. A scene looks for the place of each mark among all the
+    // others when they are in none. In a layer they are drawn in the order they come, so a dot is
+    // still over the one before it.
+    let marks = plot.reach();
     match chart.form {
-        Form::Bar => bars(chart, &plot, window),
-        Form::Stacked => stack(chart, &plot, window),
-        Form::Scatter => points(chart, &plot, across, hit, window),
+        Form::Bar => window.paint_layer(marks, |window| bars(chart, &plot, window)),
+        Form::Stacked => window.paint_layer(marks, |window| stack(chart, &plot, window)),
+        Form::Scatter => {
+            window.paint_layer(marks, |window| points(chart, &plot, across, hit, window))
+        }
         _ => lines(chart, &plot, hit, window),
     }
 
@@ -932,6 +938,17 @@ impl Plot<'_> {
 
     fn at(&self, along: f32, value: f64) -> (f32, f32) {
         (self.left + self.width * along, self.y(value))
+    }
+
+    /// Everything a mark can touch: a dot on the edge of the plot is partly outside of it.
+    fn reach(&self) -> Bounds<Pixels> {
+        let out = 8.0;
+        box_at(
+            self.left - out,
+            self.top - out,
+            self.width + out * 2.0,
+            self.height + out * 2.0,
+        )
     }
 
     /// The line the marks stand on: zero, or the end of the axis nearest to it.
@@ -1173,25 +1190,28 @@ fn heatmap(
         let y = top + row as f32 * h;
         let at = point(px(left - 8.0), px(y + h / 2.0));
         label(&names[row], at, 1.0, 0.5, window, cx);
-        for (index, value) in one.values.iter().enumerate() {
-            let over = box_at(left + index as f32 * w, y, w - gap, h - gap);
-            let ink = match value {
-                Some(value) => {
-                    let part = if hi > lo {
-                        (value - lo) / (hi - lo)
-                    } else {
-                        1.0
-                    };
-                    heat(chart, part as f32)
+        // No cell is over another one, so a row of them is one layer.
+        window.paint_layer(box_at(left, y, width, h), |window| {
+            for (index, value) in one.values.iter().enumerate() {
+                let over = box_at(left + index as f32 * w, y, w - gap, h - gap);
+                let ink = match value {
+                    Some(value) => {
+                        let part = if hi > lo {
+                            (value - lo) / (hi - lo)
+                        } else {
+                            1.0
+                        };
+                        heat(chart, part as f32)
+                    }
+                    // A gap is the surface, and a low value is a faint cell.
+                    None => continue,
+                };
+                window.paint_quad(fill(over, ink));
+                if hit == Some(Hit { index, series: row }) {
+                    window.paint_quad(gpui::outline(over, theme::text(), gpui::BorderStyle::Solid));
                 }
-                // A gap is the surface, and a low value is a faint cell.
-                None => continue,
-            };
-            window.paint_quad(fill(over, ink));
-            if hit == Some(Hit { index, series: row }) {
-                window.paint_quad(gpui::outline(over, theme::text(), gpui::BorderStyle::Solid));
             }
-        }
+        });
     }
     let row = Row {
         left: left - gap / 2.0,

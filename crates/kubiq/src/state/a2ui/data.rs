@@ -57,6 +57,12 @@ fn bound(raw: &Value) -> bool {
     }
 }
 
+/// Whether a list that a component kept is still the one of a property. A property with no list is
+/// an empty one.
+pub fn same_list(held: &[Value], now: &Value) -> bool {
+    held == now.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
 /// How any value reads as text. Null is blank. An object with a `text` reads as that text.
 pub fn text(value: &Value) -> String {
     match value {
@@ -208,11 +214,13 @@ pub struct Line {
     pub at: Vec<usize>,
 }
 
+/// The most levels of a tree. Its data can hold no cycle, but each level is a step of recursion.
+const TREE_DEPTH: usize = 64;
+
 /// The visible lines of a tree, top down. A node with no `id` is known by its position.
 pub fn flatten(nodes: &Value, expanded: &HashSet<String>) -> Vec<Line> {
     fn walk(nodes: &Value, expanded: &HashSet<String>, at: &mut Vec<usize>, lines: &mut Vec<Line>) {
-        // The bound of a surface's walk holds for its data too.
-        if at.len() > super::MAX_DEPTH as usize {
+        if at.len() > TREE_DEPTH {
             return;
         }
         for (index, node) in nodes.as_array().into_iter().flatten().enumerate() {

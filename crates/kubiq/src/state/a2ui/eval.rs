@@ -425,15 +425,19 @@ fn email(args: &BTreeMap<String, Dynamic>, model: &Value, scope: Scope<'_>) -> V
     result(shaped, (!shaped).then_some("Enter a valid email address"))
 }
 
+/// The most bytes [`format_string`] makes. A short template can name a long text many times.
+pub const MAX_FORMATTED: usize = 256 << 10;
+
 /// Fill `${…}` placeholders in the value, each one a pointer read through the scope.
 ///
 /// `$${` is a literal `${`, an unresolved placeholder is the empty string, and an unterminated
-/// `${` is left exactly as it was written rather than swallowing the rest of the string.
+/// `${` is left exactly as it was written rather than swallowing the rest of the string. A result
+/// over [`MAX_FORMATTED`] is cut there, and ends in an ellipsis that says so.
 fn format_string(args: &BTreeMap<String, Dynamic>, model: &Value, scope: Scope<'_>) -> String {
     let template: Vec<char> = string_of(args, "value", model, scope).chars().collect();
     let mut out = String::new();
     let mut at = 0;
-    while at < template.len() {
+    while at < template.len() && out.len() <= MAX_FORMATTED {
         if template[at] == '$'
             && template.get(at + 1) == Some(&'$')
             && template.get(at + 2) == Some(&'{')
@@ -460,6 +464,10 @@ fn format_string(args: &BTreeMap<String, Dynamic>, model: &Value, scope: Scope<'
         }
         out.push(template[at]);
         at += 1;
+    }
+    if out.len() > MAX_FORMATTED {
+        out.truncate(out.floor_char_boundary(MAX_FORMATTED));
+        out.push('\u{2026}');
     }
     out
 }
@@ -980,5 +988,19 @@ mod tests {
             Value::Null
         );
         assert_eq!(eval(json!({"call": "notAFunction"}), &model), Value::Null);
+    }
+    /// A template of a few letters cannot name a long text until the memory is full.
+    #[test]
+    fn a_formatted_text_has_a_most() {
+        let long = "\u{e8}".repeat(MAX_FORMATTED / 4);
+        let model = json!({"long": long, "short": "x"});
+        let of = |template: String| {
+            let call = json!({"call": "formatString", "args": {"value": template}});
+            eval(call, &model).as_str().unwrap().to_string()
+        };
+        assert_eq!(of("${/long}${/short}".into()), format!("{long}x"));
+        let cut = of("-${/long}".repeat(10_000));
+        assert!(cut.len() <= MAX_FORMATTED + 3 && cut.ends_with('\u{2026}'));
+        assert!(cut.starts_with(&format!("-{long}-")));
     }
 }

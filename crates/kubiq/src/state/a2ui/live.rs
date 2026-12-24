@@ -335,7 +335,7 @@ impl Live {
             self.addressed(body)?;
             let path = body.get("path").and_then(Value::as_str).unwrap_or("/");
             let value = body.get("value").cloned().unwrap_or(Value::Null);
-            value::set(&mut self.model, path, value);
+            value::set(&mut self.model, path, value)?;
             if self.model.is_null() {
                 self.model = Value::Object(Map::new());
             }
@@ -468,9 +468,14 @@ impl Live {
     }
 
     /// Write one value into the data model. Every keystroke and every click ends here.
+    ///
+    /// A pointer that the model cannot take ([`value::set`]) writes nothing. That is a mistake of the
+    /// payload, so the log has it.
     pub fn set(&mut self, pointer: &str, value: Value) {
-        super::value::set(&mut self.model, pointer, value);
-        self.revision += 1;
+        match value::set(&mut self.model, pointer, value) {
+            Ok(()) => self.revision += 1,
+            Err(problem) => self.record(problem),
+        }
     }
 
     /// What is at a pointer now — what a control reads to draw itself.
