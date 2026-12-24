@@ -1,0 +1,541 @@
+{
+ "version": "v1.0",
+ "createSurface": {
+  "surfaceId": "controls",
+  "catalogId": "https://kubiq.app/a2ui/v1_0/catalog.json",
+  "components": [
+   {
+    "id": "root",
+    "component": "Column",
+    "children": [
+     "head",
+     "grid"
+    ]
+   },
+   {
+    "id": "head",
+    "component": "Column",
+    "children": [
+     "h",
+     "sub"
+    ]
+   },
+   {
+    "id": "h",
+    "component": "Text",
+    "text": "New service",
+    "variant": "h2"
+   },
+   {
+    "id": "sub",
+    "component": "Text",
+    "text": "Every control a form can have, and every state it can show.",
+    "tone": "muted"
+   },
+   {
+    "id": "grid",
+    "component": "Grid",
+    "children": [
+     "a",
+     "b",
+     "c",
+     "d",
+     "e"
+    ]
+   },
+   {
+    "id": "a",
+    "component": "Cell",
+    "child": "identity",
+    "span": 6
+   },
+   {
+    "id": "identity",
+    "component": "Panel",
+    "title": "Identity",
+    "icon": "tag",
+    "child": "idform"
+   },
+   {
+    "id": "idform",
+    "component": "Column",
+    "children": [
+     "name",
+     "token",
+     "kind",
+     "tags"
+    ]
+   },
+   {
+    "id": "name",
+    "component": "TextField",
+    "label": "Name",
+    "value": {
+     "path": "/name"
+    },
+    "placeholder": "checkout-worker",
+    "checks": [
+     {
+      "condition": {
+       "call": "required",
+       "args": {
+        "value": {
+         "path": "/name"
+        }
+       }
+      },
+      "message": "A service needs a name."
+     }
+    ]
+   },
+   {
+    "id": "token",
+    "component": "TextField",
+    "label": "Access token",
+    "value": {
+     "path": "/token"
+    },
+    "variant": "obscured",
+    "placeholder": "Only sent when you save"
+   },
+   {
+    "id": "kind",
+    "component": "Select",
+    "label": "Kind",
+    "options": [
+     {
+      "label": "Web service",
+      "value": "web"
+     },
+     {
+      "label": "Worker",
+      "value": "worker"
+     },
+     {
+      "label": "Scheduled job",
+      "value": "job"
+     }
+    ],
+    "value": {
+     "path": "/kind"
+    },
+    "placeholder": "Choose a kind",
+    "width": 240,
+    "onChange": {
+     "event": {
+      "name": "kindChanged"
+     }
+    }
+   },
+   {
+    "id": "tags",
+    "component": "ChoicePicker",
+    "label": "Tags",
+    "options": [
+     {
+      "label": "Public",
+      "value": "public"
+     },
+     {
+      "label": "Critical",
+      "value": "critical"
+     },
+     {
+      "label": "Beta",
+      "value": "beta"
+     }
+    ],
+    "value": {
+     "path": "/tags"
+    },
+    "variant": "multipleSelection"
+   },
+   {
+    "id": "b",
+    "component": "Cell",
+    "child": "scale",
+    "span": 6
+   },
+   {
+    "id": "scale",
+    "component": "Panel",
+    "title": "Capacity",
+    "icon": "sliders-horizontal",
+    "subtitle": "applies at the next start",
+    "child": "scform"
+   },
+   {
+    "id": "scform",
+    "component": "Column",
+    "children": [
+     "replicas",
+     "memory",
+     "strategy",
+     "auto",
+     "use"
+    ]
+   },
+   {
+    "id": "replicas",
+    "component": "Slider",
+    "label": "Replicas",
+    "value": {
+     "path": "/replicas"
+    },
+    "min": 1,
+    "max": 12,
+    "steps": 11
+   },
+   {
+    "id": "memory",
+    "component": "Slider",
+    "label": "Memory limit (GiB)",
+    "value": {
+     "path": "/memory"
+    },
+    "min": 0.5,
+    "max": 8,
+    "steps": 15
+   },
+   {
+    "id": "strategy",
+    "component": "Segmented",
+    "label": "Update strategy",
+    "options": [
+     {
+      "label": "Rolling",
+      "value": "rolling"
+     },
+     {
+      "label": "Recreate",
+      "value": "recreate"
+     },
+     {
+      "label": "Canary",
+      "value": "canary"
+     }
+    ],
+    "value": {
+     "path": "/strategy"
+    }
+   },
+   {
+    "id": "auto",
+    "component": "CheckBox",
+    "label": "Add replicas under load",
+    "value": {
+     "path": "/auto"
+    }
+   },
+   {
+    "id": "use",
+    "component": "Progress",
+    "label": "Cluster memory in use",
+    "value": 0.68,
+    "tone": "warning"
+   },
+   {
+    "id": "c",
+    "component": "Cell",
+    "child": "states",
+    "span": 6
+   },
+   {
+    "id": "states",
+    "component": "Panel",
+    "title": "States",
+    "icon": "info",
+    "child": "stcol"
+   },
+   {
+    "id": "stcol",
+    "component": "Column",
+    "children": [
+     "st1",
+     "st2",
+     "st3"
+    ]
+   },
+   {
+    "id": "st1",
+    "component": "Row",
+    "align": "center",
+    "children": [
+     "r1",
+     "r2",
+     "r3",
+     "r4"
+    ]
+   },
+   {
+    "id": "r1",
+    "component": "Status",
+    "text": "Ready",
+    "tone": "success"
+   },
+   {
+    "id": "r2",
+    "component": "Status",
+    "text": "Deploying",
+    "tone": "info",
+    "busy": true
+   },
+   {
+    "id": "r3",
+    "component": "Status",
+    "text": "Degraded",
+    "tone": "warning"
+   },
+   {
+    "id": "r4",
+    "component": "Status",
+    "text": "Failed",
+    "tone": "danger"
+   },
+   {
+    "id": "st2",
+    "component": "Row",
+    "align": "center",
+    "children": [
+     "b1",
+     "b2",
+     "b3",
+     "b4",
+     "b5"
+    ]
+   },
+   {
+    "id": "b1",
+    "component": "Badge",
+    "text": "stable",
+    "tone": "success"
+   },
+   {
+    "id": "b2",
+    "component": "Badge",
+    "text": "v1.8.2"
+   },
+   {
+    "id": "b3",
+    "component": "Badge",
+    "text": "beta",
+    "tone": "accent"
+   },
+   {
+    "id": "b4",
+    "component": "Badge",
+    "text": "deprecated",
+    "tone": "warning",
+    "icon": "triangle-alert"
+   },
+   {
+    "id": "b5",
+    "component": "Badge",
+    "text": "blocked",
+    "tone": "danger"
+   },
+   {
+    "id": "st3",
+    "component": "Row",
+    "align": "center",
+    "children": [
+     "p1",
+     "p2",
+     "i1",
+     "i2",
+     "i3"
+    ]
+   },
+   {
+    "id": "p1",
+    "component": "Progress",
+    "variant": "ring",
+    "value": 0.42,
+    "label": "Uploaded"
+   },
+   {
+    "id": "p2",
+    "component": "Progress",
+    "variant": "ring",
+    "value": 0.91,
+    "label": "Quota",
+    "tone": "danger"
+   },
+   {
+    "id": "i1",
+    "component": "IconButton",
+    "icon": "bell",
+    "label": "Notify me",
+    "active": true,
+    "onClick": {
+     "event": {
+      "name": "notify"
+     }
+    }
+   },
+   {
+    "id": "i2",
+    "component": "IconButton",
+    "icon": "copy",
+    "label": "Copy the address",
+    "onClick": {
+     "event": {
+      "name": "copy"
+     }
+    }
+   },
+   {
+    "id": "i3",
+    "component": "IconButton",
+    "icon": "trash-2",
+    "label": "Delete",
+    "tone": "danger",
+    "onClick": {
+     "event": {
+      "name": "delete"
+     }
+    }
+   },
+   {
+    "id": "d",
+    "component": "Cell",
+    "child": "linked",
+    "span": 6
+   },
+   {
+    "id": "linked",
+    "component": "Panel",
+    "title": "Linked surface",
+    "icon": "frame",
+    "flush": true,
+    "child": "embedded",
+    "actions": [
+     "unlink"
+    ]
+   },
+   {
+    "id": "unlink",
+    "component": "IconButton",
+    "icon": "unlink",
+    "label": "Remove the link",
+    "onClick": {
+     "event": {
+      "name": "unlink"
+     }
+    }
+   },
+   {
+    "id": "embedded",
+    "component": "SurfaceView",
+    "surface": "notes",
+    "height": 130
+   },
+   {
+    "id": "e",
+    "component": "Cell",
+    "child": "nothing",
+    "span": 12
+   },
+   {
+    "id": "nothing",
+    "component": "Panel",
+    "child": "ecol"
+   },
+   {
+    "id": "ecol",
+    "component": "Column",
+    "children": [
+     "none",
+     "buttons"
+    ]
+   },
+   {
+    "id": "none",
+    "component": "Empty",
+    "icon": "package-open",
+    "title": "No secrets yet",
+    "text": "A secret is given to the service when it starts. It is never shown again.",
+    "child": "addsecret"
+   },
+   {
+    "id": "addsecret",
+    "component": "Button",
+    "label": "Add a secret",
+    "icon": "plus",
+    "onClick": {
+     "event": {
+      "name": "addSecret"
+     }
+    }
+   },
+   {
+    "id": "buttons",
+    "component": "Row",
+    "justify": "end",
+    "align": "center",
+    "children": [
+     "remove",
+     "cancel",
+     "save"
+    ]
+   },
+   {
+    "id": "remove",
+    "component": "Button",
+    "label": "Delete the draft",
+    "icon": "trash-2",
+    "variant": "danger",
+    "onClick": {
+     "event": {
+      "name": "deleteDraft"
+     }
+    }
+   },
+   {
+    "id": "cancel",
+    "component": "Button",
+    "label": "Cancel",
+    "variant": "borderless",
+    "onClick": {
+     "event": {
+      "name": "cancel"
+     }
+    }
+   },
+   {
+    "id": "save",
+    "component": "Button",
+    "label": "Create the service",
+    "variant": "primary",
+    "onClick": {
+     "event": {
+      "name": "save",
+      "context": {
+       "name": {
+        "path": "/name"
+       },
+       "kind": {
+        "path": "/kind"
+       },
+       "replicas": {
+        "path": "/replicas"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "dataModel": {
+   "name": "checkout-worker",
+   "token": "",
+   "kind": "worker",
+   "tags": [
+    "critical"
+   ],
+   "replicas": 3,
+   "memory": 2,
+   "strategy": "rolling",
+   "auto": true
+  }
+ }
+}

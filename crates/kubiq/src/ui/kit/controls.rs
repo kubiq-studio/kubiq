@@ -338,28 +338,34 @@ pub fn icon_button(
     active: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let tip: SharedString = tip.into();
-    let fg = if active {
-        theme::accent()
-    } else {
-        theme::text_muted()
+    let fg = match active {
+        true => theme::accent(),
+        false => theme::text_muted(),
     };
+    icon_button_toned(id, icon, tip, fg, on_click)
+        .when(active, |this| this.bg(theme::accent_soft()))
+}
 
-    let mut root = div()
+/// An [`icon_button`] whose icon says something by its colour, such as a delete in the danger
+/// token. The tooltip still says it in words.
+pub fn icon_button_toned(
+    id: impl Into<ElementId>,
+    icon: impl Into<Icon>,
+    tip: impl Into<SharedString>,
+    ink: Rgba,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let tip: SharedString = tip.into();
+    div()
         .id(id)
         .size(px(30.))
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .cursor_pointer();
-
-    if active {
-        root = root.bg(theme::accent_soft());
-    }
-
-    root.hover(|this| this.bg(theme::hover()))
-        .child(Icon::new(icon).with_size(Size::Small).text_color(fg))
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::hover()))
+        .child(Icon::new(icon).with_size(Size::Small).text_color(ink))
         .on_click(on_click)
         .tooltip(move |window, cx| {
             gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
@@ -582,6 +588,67 @@ pub fn row_verb(
         .into_any_element()
 }
 
+/// How a [`text_button`] is drawn: what its press is worth on the screen it is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonStyle {
+    /// Filled. The one obvious action of a screen.
+    Primary,
+    /// Bordered. An action beside the obvious one.
+    Secondary,
+    /// No fill and no border, for a header or a row.
+    Ghost,
+    /// Bordered in the danger colour. An action that takes something away.
+    Danger,
+}
+
+/// A button with words on it. [`primary_button`], [`secondary_button`] and [`ghost_button`] are
+/// this with a fixed style and one of the library's icons. This one takes any icon.
+pub fn text_button(
+    id: impl Into<ElementId>,
+    style: ButtonStyle,
+    icon: Option<Icon>,
+    label: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let root = div()
+        .id(id)
+        .h(px(26.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .text_size(theme::font(Family::Chrome, Role::Body))
+        .cursor_pointer();
+    let root = match style {
+        ButtonStyle::Primary => root
+            .px_2p5()
+            .bg(theme::accent())
+            .text_color(theme::on_accent())
+            .hover(|this| this.bg(theme::accent_muted())),
+        ButtonStyle::Secondary => root
+            .px_2p5()
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::surface())
+            .text_color(theme::text())
+            .hover(|this| this.bg(theme::hover())),
+        ButtonStyle::Ghost => root
+            .px_2()
+            .text_color(theme::text_muted())
+            .hover(|this| this.bg(theme::hover()).text_color(theme::text())),
+        ButtonStyle::Danger => root
+            .px_2p5()
+            .border_1()
+            .border_color(theme::danger())
+            .bg(theme::surface())
+            .text_color(theme::danger())
+            .hover(|this| this.bg(theme::danger_soft())),
+    };
+    root.children(icon.map(|icon| icon.with_size(Size::XSmall)))
+        .child(label.into())
+        .on_click(on_click)
+}
+
 /// A text button with no fill, used for `+ New chat` and the panel header actions.
 pub fn ghost_button(
     id: impl Into<ElementId>,
@@ -589,24 +656,7 @@ pub fn ghost_button(
     label: impl Into<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let mut root = div()
-        .id(id)
-        .h(px(26.))
-        .px_2()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        .text_size(theme::font(Family::Chrome, Role::Body))
-        .text_color(theme::text_muted())
-        .cursor_pointer()
-        .hover(|this| this.bg(theme::hover()).text_color(theme::text()));
-
-    if let Some(icon) = icon {
-        root = root.child(Icon::new(icon).with_size(Size::XSmall));
-    }
-
-    root.child(label.into()).on_click(on_click)
+    text_button(id, ButtonStyle::Ghost, icon.map(Icon::new), label, on_click)
 }
 
 /// A [`ghost_button`] that can be switched off. With `enabled` false it takes no listener and no
@@ -760,11 +810,21 @@ pub fn progress_rings(bands: Vec<Band>, diameter: f32) -> impl IntoElement {
 /// `width` × `height` at `ui_scale = 1.0`. Fewer than two values draw nothing. The caller says
 /// what the line is (a stat tile's caption), so the line carries no axis and no label.
 pub fn spark(values: Vec<f64>, colour: Rgba, width: f32, height: f32) -> impl IntoElement {
-    let (w, h) = (theme::scaled(width), theme::scaled(height));
-    div().w(px(w)).h(px(h)).flex_none().child(canvas(
+    div()
+        .w(px(theme::scaled(width)))
+        .h(px(theme::scaled(height)))
+        .flex_none()
+        .child(spark_fill(values, colour, false))
+}
+
+/// The line of a [`spark`], as wide and as high as the box it is in. With `wash` the area under it
+/// has a faint fill, for a line that has a tile to itself.
+pub fn spark_fill(values: Vec<f64>, colour: Rgba, wash: bool) -> impl IntoElement {
+    canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            if values.len() < 2 {
+            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            if values.len() < 2 || w <= 0.0 || h <= 0.0 {
                 return;
             }
             let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
@@ -772,22 +832,36 @@ pub fn spark(values: Vec<f64>, colour: Rgba, width: f32, height: f32) -> impl In
             let span = if hi > lo { hi - lo } else { 1.0 };
             let stroke = 1.5_f32;
             let last = (values.len() - 1) as f32;
-            let mut path = PathBuilder::stroke(px(stroke));
-            for (i, v) in values.iter().enumerate() {
+            let at = |i: usize, v: f64| {
                 let x = w * i as f32 / last;
                 let y = stroke + (h - 2.0 * stroke) * (1.0 - ((v - lo) / span) as f32);
-                let p = bounds.origin + point(px(x), px(y));
-                if i == 0 {
-                    path.move_to(p);
-                } else {
-                    path.line_to(p);
+                bounds.origin + point(px(x), px(y))
+            };
+            if wash {
+                let mut area = PathBuilder::fill();
+                area.move_to(bounds.origin + point(px(0.), px(h)));
+                for (i, v) in values.iter().enumerate() {
+                    area.line_to(at(i, *v));
+                }
+                area.line_to(bounds.origin + point(px(w), px(h)));
+                area.close();
+                if let Ok(area) = area.build() {
+                    window.paint_path(area, theme::fade(colour, 0.12));
+                }
+            }
+            let mut path = PathBuilder::stroke(px(stroke));
+            for (i, v) in values.iter().enumerate() {
+                match i {
+                    0 => path.move_to(at(i, *v)),
+                    _ => path.line_to(at(i, *v)),
                 }
             }
             if let Ok(path) = path.build() {
                 window.paint_path(path, colour);
             }
         },
-    ))
+    )
+    .size_full()
 }
 
 /// The status mark that carries two readings at once: a hexagon whose **border** is one colour
@@ -1108,25 +1182,13 @@ pub fn primary_button(
     label: impl Into<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let mut root = div()
-        .id(id)
-        .h(px(26.))
-        .px_2p5()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        .bg(theme::accent())
-        .text_size(theme::font(Family::Chrome, Role::Body))
-        .text_color(theme::on_accent())
-        .cursor_pointer()
-        .hover(|this| this.bg(theme::accent_muted()));
-
-    if let Some(icon) = icon {
-        root = root.child(Icon::new(icon).with_size(Size::XSmall));
-    }
-
-    root.child(label.into()).on_click(on_click)
+    text_button(
+        id,
+        ButtonStyle::Primary,
+        icon.map(Icon::new),
+        label,
+        on_click,
+    )
 }
 
 /// The bordered button beside a [`primary_button`]: an action that is offered, but is not the
@@ -1137,27 +1199,13 @@ pub fn secondary_button(
     label: impl Into<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let mut root = div()
-        .id(id)
-        .h(px(26.))
-        .px_2p5()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        .border_1()
-        .border_color(theme::border())
-        .bg(theme::surface())
-        .text_size(theme::font(Family::Chrome, Role::Body))
-        .text_color(theme::text())
-        .cursor_pointer()
-        .hover(|this| this.bg(theme::hover()));
-
-    if let Some(icon) = icon {
-        root = root.child(Icon::new(icon).with_size(Size::XSmall));
-    }
-
-    root.child(label.into()).on_click(on_click)
+    text_button(
+        id,
+        ButtonStyle::Secondary,
+        icon.map(Icon::new),
+        label,
+        on_click,
+    )
 }
 
 /// A key badge for a binding such as `cmd-shift-n`: the component library's keycap, or the

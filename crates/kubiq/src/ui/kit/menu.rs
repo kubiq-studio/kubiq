@@ -74,6 +74,8 @@ pub struct Picker {
     open: bool,
     anchor: Anchor,
     style: PickerStyle,
+    /// The fill of the trigger, where the style's own is the surface it sits on.
+    ground: Option<Rgba>,
     on_toggle: Option<Action>,
     on_pick: Option<IndexedAction>,
     on_dismiss: Option<Action>,
@@ -105,6 +107,7 @@ impl Picker {
             open: false,
             anchor: Anchor::TopLeft,
             style: PickerStyle::Plain,
+            ground: None,
             on_toggle: None,
             on_pick: None,
             on_dismiss: None,
@@ -190,6 +193,12 @@ impl Picker {
         self
     }
 
+    /// Fill the trigger with another token, for a picker on a surface of its own colour.
+    pub fn ground(mut self, ground: Rgba) -> Self {
+        self.ground = Some(ground);
+        self
+    }
+
     pub fn on_toggle(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_toggle = Some(Rc::new(handler));
         self
@@ -272,6 +281,7 @@ impl RenderOnce for Picker {
             open,
             anchor,
             style,
+            ground,
             on_toggle,
             on_pick,
             on_dismiss,
@@ -308,6 +318,9 @@ impl RenderOnce for Picker {
         let mut trigger = trigger_shell(id, style, icon, on_toggle)
             .child(value)
             .child(chevron());
+        if let Some(ground) = ground {
+            trigger = trigger.bg(ground);
+        }
 
         if let Some(text) = tooltip {
             trigger = trigger.tooltip(move |window, cx| {

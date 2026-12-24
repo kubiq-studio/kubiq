@@ -1,0 +1,1262 @@
+{
+ "version": "v1.0",
+ "createSurface": {
+  "surfaceId": "workload_explorer",
+  "catalogId": "https://kubiq.app/a2ui/v1_0/catalog.json",
+  "components": [
+   {
+    "id": "root",
+    "component": "Column",
+    "children": [
+     "bar",
+     "split"
+    ]
+   },
+   {
+    "id": "bar",
+    "component": "Toolbar",
+    "children": [
+     "namespace",
+     "view",
+     "filter",
+     "gap",
+     "count",
+     "refresh",
+     "more"
+    ]
+   },
+   {
+    "id": "namespace",
+    "component": "Select",
+    "options": {
+     "path": "/namespaces"
+    },
+    "value": {
+     "path": "/namespace"
+    },
+    "width": 150,
+    "onChange": {
+     "event": {
+      "name": "namespaceChanged"
+     }
+    }
+   },
+   {
+    "id": "view",
+    "component": "Segmented",
+    "options": [
+     {
+      "label": "All",
+      "value": "all"
+     },
+     {
+      "label": "Failing",
+      "value": "failing"
+     }
+    ],
+    "value": {
+     "path": "/view"
+    },
+    "onChange": {
+     "event": {
+      "name": "viewChanged"
+     }
+    }
+   },
+   {
+    "id": "filter",
+    "component": "TextField",
+    "value": {
+     "path": "/filter"
+    },
+    "placeholder": "Filter by name"
+   },
+   {
+    "id": "gap",
+    "component": "Spacer"
+   },
+   {
+    "id": "count",
+    "component": "Badge",
+    "text": "1 failing",
+    "tone": "danger",
+    "icon": "triangle-alert"
+   },
+   {
+    "id": "refresh",
+    "component": "IconButton",
+    "icon": "refresh-cw",
+    "label": "Refresh",
+    "onClick": {
+     "event": {
+      "name": "refresh"
+     }
+    }
+   },
+   {
+    "id": "more",
+    "component": "Button",
+    "label": "New workload",
+    "icon": "plus",
+    "variant": "primary",
+    "onClick": {
+     "event": {
+      "name": "create"
+     }
+    }
+   },
+   {
+    "id": "split",
+    "component": "Split",
+    "children": [
+     "side",
+     "main"
+    ],
+    "ratio": 0.23
+   },
+   {
+    "id": "side",
+    "component": "Tree",
+    "nodes": {
+     "path": "/tree"
+    },
+    "selected": {
+     "path": "/place"
+    },
+    "fill": true,
+    "onSelect": {
+     "event": {
+      "name": "placeChanged"
+     }
+    }
+   },
+   {
+    "id": "main",
+    "component": "Split",
+    "children": [
+     "pods",
+     "detail"
+    ],
+    "axis": "vertical",
+    "ratio": 0.55
+   },
+   {
+    "id": "pods",
+    "component": "Table",
+    "columns": [
+     {
+      "key": "name",
+      "title": "Name",
+      "kind": "mono"
+     },
+     {
+      "key": "status",
+      "title": "Status",
+      "kind": "status",
+      "width": 160
+     },
+     {
+      "key": "ready",
+      "title": "Ready",
+      "width": 64,
+      "align": "center"
+     },
+     {
+      "key": "restarts",
+      "title": "Restarts",
+      "kind": "number",
+      "width": 84
+     },
+     {
+      "key": "cpu",
+      "title": "CPU",
+      "kind": "spark",
+      "width": 96
+     },
+     {
+      "key": "memory",
+      "title": "Memory",
+      "kind": "progress",
+      "width": 120
+     },
+     {
+      "key": "node",
+      "title": "Node",
+      "width": 80
+     },
+     {
+      "key": "age",
+      "title": "Age",
+      "kind": "number",
+      "width": 60
+     }
+    ],
+    "rows": {
+     "path": "/pods"
+    },
+    "rowKey": "name",
+    "selected": {
+     "path": "/pod"
+    },
+    "sort": {
+     "path": "/sort"
+    },
+    "fill": true,
+    "actions": [
+     {
+      "icon": "scroll-text",
+      "label": "Show the log",
+      "name": "log"
+     },
+     {
+      "icon": "square-terminal",
+      "label": "Open a shell",
+      "name": "shell"
+     },
+     {
+      "icon": "trash-2",
+      "label": "Delete the pod",
+      "name": "delete",
+      "tone": "danger"
+     }
+    ],
+    "onRow": {
+     "event": {
+      "name": "podSelected"
+     }
+    },
+    "onOpen": {
+     "event": {
+      "name": "podOpened"
+     }
+    },
+    "onAction": {
+     "event": {
+      "name": "podAction"
+     }
+    }
+   },
+   {
+    "id": "detail",
+    "component": "Tabs",
+    "tabs": [
+     {
+      "title": "Log",
+      "child": "log"
+     },
+     {
+      "title": "Overview",
+      "child": "facts"
+     },
+     {
+      "title": "Manifest",
+      "child": "manifest"
+     }
+    ]
+   },
+   {
+    "id": "log",
+    "component": "Log",
+    "lines": {
+     "path": "/log"
+    },
+    "fill": true
+   },
+   {
+    "id": "facts",
+    "component": "Scroll",
+    "child": "overview"
+   },
+   {
+    "id": "overview",
+    "component": "KeyValue",
+    "columns": 2,
+    "items": [
+     {
+      "key": "Name",
+      "value": {
+       "path": "/pod"
+      },
+      "mono": true
+     },
+     {
+      "key": "Namespace",
+      "value": {
+       "path": "/namespace"
+      }
+     },
+     {
+      "key": "Status",
+      "value": "CrashLoopBackOff",
+      "tone": "danger"
+     },
+     {
+      "key": "Restarts",
+      "value": "17"
+     },
+     {
+      "key": "Image",
+      "value": "registry.example/checkout-worker:1.8.2",
+      "mono": true
+     },
+     {
+      "key": "Node",
+      "value": "node-b"
+     },
+     {
+      "key": "Address",
+      "value": "10.42.1.18",
+      "mono": true
+     },
+     {
+      "key": "Started",
+      "value": "11 hours ago"
+     }
+    ]
+   },
+   {
+    "id": "manifest",
+    "component": "Code",
+    "language": "yaml",
+    "text": {
+     "path": "/manifest"
+    },
+    "fill": true
+   }
+  ],
+  "dataModel": {
+   "namespaces": [
+    "shop",
+    "platform",
+    "monitoring"
+   ],
+   "namespace": "shop",
+   "view": "all",
+   "filter": "",
+   "place": "pods",
+   "pod": "checkout-worker-7f39f-gqx7z",
+   "sort": null,
+   "tree": [
+    {
+     "id": "demo",
+     "label": "demo-cluster",
+     "icon": "box",
+     "tone": "accent",
+     "detail": "3 nodes",
+     "children": [
+      {
+       "id": "workloads",
+       "label": "Workloads",
+       "icon": "layers",
+       "children": [
+        {
+         "id": "pods",
+         "label": "Pods",
+         "icon": "container",
+         "badge": "21"
+        },
+        {
+         "id": "deployments",
+         "label": "Deployments",
+         "icon": "rocket",
+         "badge": "9"
+        },
+        {
+         "id": "statefulsets",
+         "label": "Stateful sets",
+         "icon": "database",
+         "badge": "2"
+        },
+        {
+         "id": "jobs",
+         "label": "Jobs",
+         "icon": "timer",
+         "badge": "1",
+         "tone": "warning"
+        }
+       ]
+      },
+      {
+       "id": "network",
+       "label": "Network",
+       "icon": "network",
+       "children": [
+        {
+         "id": "services",
+         "label": "Services",
+         "icon": "waypoints",
+         "badge": "11"
+        },
+        {
+         "id": "ingresses",
+         "label": "Ingresses",
+         "icon": "globe",
+         "badge": "3"
+        }
+       ]
+      },
+      {
+       "id": "config",
+       "label": "Configuration",
+       "icon": "settings",
+       "children": [
+        {
+         "id": "maps",
+         "label": "Config maps",
+         "icon": "file-text",
+         "badge": "14"
+        },
+        {
+         "id": "secrets",
+         "label": "Secrets",
+         "icon": "key-round",
+         "badge": "8"
+        }
+       ]
+      },
+      {
+       "id": "storage",
+       "label": "Storage",
+       "icon": "hard-drive",
+       "children": []
+      },
+      {
+       "id": "nodes",
+       "label": "Nodes",
+       "icon": "server",
+       "badge": "3"
+      }
+     ]
+    },
+    {
+     "id": "staging",
+     "label": "staging-cluster",
+     "icon": "box",
+     "detail": "offline",
+     "tone": "muted"
+    }
+   ],
+   "pods": [
+    {
+     "name": "api-gateway-6c90f-t6sm7",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 0,
+     "cpu": [
+      36.4,
+      52.9,
+      46.9,
+      47.6,
+      37.9,
+      44.2,
+      57.3,
+      41.7,
+      45.4,
+      31.8,
+      34.0,
+      34.1,
+      13.3,
+      54.6
+     ],
+     "memory": 0.56,
+     "node": "node-a",
+     "age": "2h"
+    },
+    {
+     "name": "api-gateway-8f84f-6mjgz",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 0,
+     "cpu": [
+      34.8,
+      60.5,
+      34.7,
+      39.4,
+      39.0,
+      29.8,
+      22.8,
+      24.4,
+      46.6,
+      44.2,
+      18.8,
+      34.9,
+      30.6,
+      51.6
+     ],
+     "memory": 0.57,
+     "node": "node-c",
+     "age": "17m"
+    },
+    {
+     "name": "api-gateway-8d98f-lqzcd",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 0,
+     "cpu": [
+      66.9,
+      31.2,
+      32.4,
+      73.9,
+      41.7,
+      38.1,
+      28.9,
+      23.5,
+      32.7,
+      42.9,
+      36.2,
+      30.5,
+      26.3,
+      36.9
+     ],
+     "memory": 0.5,
+     "node": "node-c",
+     "age": "4d"
+    },
+    {
+     "name": "checkout-7c60f-m4dpr",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 0,
+     "cpu": [
+      60.2,
+      53.9,
+      23.5,
+      16.7,
+      55.9,
+      36.9,
+      26.0,
+      49.5,
+      46.3,
+      30.5,
+      31.9,
+      37.6,
+      59.0,
+      51.2
+     ],
+     "memory": 0.74,
+     "node": "node-c",
+     "age": "2h"
+    },
+    {
+     "name": "checkout-8c98f-46vxp",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 1,
+     "cpu": [
+      39.0,
+      12.4,
+      45.3,
+      34.7,
+      42.4,
+      41.6,
+      42.8,
+      45.0,
+      54.8,
+      33.5,
+      41.3,
+      53.0,
+      58.4,
+      65.0
+     ],
+     "memory": 0.45,
+     "node": "node-b",
+     "age": "4d"
+    },
+    {
+     "name": "checkout-9c91f-jlmf4",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 1,
+     "cpu": [
+      36.8,
+      48.8,
+      56.4,
+      73.5,
+      24.6,
+      30.7,
+      23.2,
+      27.7,
+      20.8,
+      35.5,
+      66.2,
+      45.2,
+      60.5,
+      53.7
+     ],
+     "memory": 0.51,
+     "node": "node-b",
+     "age": "4d"
+    },
+    {
+     "name": "checkout-6d76f-mgzrz",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 0,
+     "cpu": [
+      56.1,
+      54.1,
+      30.0,
+      12.3,
+      22.5,
+      15.8,
+      46.2,
+      75.7,
+      34.0,
+      67.6,
+      72.1,
+      37.5,
+      39.0,
+      58.3
+     ],
+     "memory": 0.61,
+     "node": "node-c",
+     "age": "11h"
+    },
+    {
+     "name": "checkout-worker-7f39f-gqx7z",
+     "status": {
+      "text": "CrashLoopBackOff",
+      "tone": "danger",
+      "busy": false
+     },
+     "ready": "0/1",
+     "restarts": 24,
+     "cpu": null,
+     "memory": null,
+     "node": "node-b",
+     "age": "11h"
+    },
+    {
+     "name": "checkout-worker-9d92f-dv5zx",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 1,
+     "cpu": [
+      37.7,
+      19.2,
+      19.8,
+      57.9,
+      76.5,
+      33.2,
+      24.4,
+      35.7,
+      29.8,
+      40.7,
+      42.2,
+      61.4,
+      69.6,
+      35.5
+     ],
+     "memory": 0.78,
+     "node": "node-b",
+     "age": "2h"
+    },
+    {
+     "name": "catalog-9d29f-rfb7v",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 0,
+     "cpu": [
+      68.9,
+      63.3,
+      47.3,
+      36.6,
+      50.7,
+      41.3,
+      65.6,
+      72.9,
+      49.4,
+      31.5,
+      8.5,
+      35.9,
+      22.2,
+      30.4
+     ],
+     "memory": 0.47,
+     "node": "node-a",
+     "age": "11h"
+    },
+    {
+     "name": "catalog-7c77f-q4ztz",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 0,
+     "cpu": [
+      59.6,
+      53.7,
+      27.1,
+      47.0,
+      33.6,
+      51.4,
+      33.4,
+      24.0,
+      26.6,
+      2,
+      23.2,
+      20.7,
+      21.8,
+      48.5
+     ],
+     "memory": 0.3,
+     "node": "node-b",
+     "age": "23d"
+    },
+    {
+     "name": "catalog-6f51f-tqqwp",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 1,
+     "cpu": [
+      48.1,
+      29.5,
+      33.9,
+      50.8,
+      7.9,
+      19.9,
+      42.6,
+      42.6,
+      36.8,
+      53.9,
+      50.2,
+      34.8,
+      30.0,
+      40.6
+     ],
+     "memory": 0.53,
+     "node": "node-a",
+     "age": "23d"
+    },
+    {
+     "name": "cart-7d28f-jfpxd",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 1,
+     "cpu": [
+      63.9,
+      22.3,
+      49.0,
+      69.9,
+      76.0,
+      37.8,
+      46.3,
+      41.2,
+      25.8,
+      30.2,
+      28.8,
+      37.0,
+      24.8,
+      21.1
+     ],
+     "memory": 0.29,
+     "node": "node-c",
+     "age": "11h"
+    },
+    {
+     "name": "cart-6b39f-7djbz",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 0,
+     "cpu": [
+      58.0,
+      64.6,
+      38.2,
+      45.9,
+      45.8,
+      47.3,
+      30.4,
+      25.5,
+      14.3,
+      26.5,
+      49.1,
+      44.0,
+      35.9,
+      39.5
+     ],
+     "memory": 0.69,
+     "node": "node-b",
+     "age": "2h"
+    },
+    {
+     "name": "payments-9c78f-5swdc",
+     "status": {
+      "text": "Pending",
+      "tone": "warning",
+      "busy": true
+     },
+     "ready": "0/1",
+     "restarts": 0,
+     "cpu": null,
+     "memory": null,
+     "node": "node-b",
+     "age": "4d"
+    },
+    {
+     "name": "payments-7b30f-jg6tr",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 0,
+     "cpu": [
+      49.8,
+      54.5,
+      60.1,
+      52.9,
+      34.0,
+      29.5,
+      30.3,
+      35.4,
+      73.4,
+      34.8,
+      9.6,
+      58.0,
+      44.9,
+      48.4
+     ],
+     "memory": 0.38,
+     "node": "node-c",
+     "age": "11h"
+    },
+    {
+     "name": "search-indexer-9d98f-hhg5x",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 0,
+     "cpu": [
+      36.8,
+      70.8,
+      53.9,
+      51.8,
+      67.4,
+      49.1,
+      58.4,
+      33.5,
+      31.3,
+      43.5,
+      17.4,
+      14.5,
+      26.9,
+      27.9
+     ],
+     "memory": 0.46,
+     "node": "node-b",
+     "age": "4d"
+    },
+    {
+     "name": "web-8f10f-j77rj",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 0,
+     "cpu": [
+      41.2,
+      43.7,
+      29.8,
+      31.5,
+      46.6,
+      49.2,
+      34.7,
+      24.0,
+      2,
+      26.9,
+      11.0,
+      19.0,
+      45.3,
+      45.1
+     ],
+     "memory": 0.33,
+     "node": "node-a",
+     "age": "4d"
+    },
+    {
+     "name": "web-7f51f-xqktf",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 1,
+     "cpu": [
+      47.1,
+      57.0,
+      47.2,
+      67.3,
+      42.0,
+      60.0,
+      52.6,
+      42.2,
+      40.0,
+      46.2,
+      27.4,
+      49.9,
+      43.8,
+      47.0
+     ],
+     "memory": 0.68,
+     "node": "node-c",
+     "age": "11h"
+    },
+    {
+     "name": "web-9f81f-cbrjj",
+     "status": {
+      "text": "Running",
+      "tone": "success",
+      "busy": false
+     },
+     "ready": "1/1",
+     "restarts": 1,
+     "cpu": [
+      70.7,
+      34.6,
+      18.4,
+      25.1,
+      52.1,
+      30.4,
+      35.0,
+      10.5,
+      56.0,
+      37.1,
+      51.4,
+      53.3,
+      28.8,
+      22.7
+     ],
+     "memory": 0.72,
+     "node": "node-c",
+     "age": "23d"
+    },
+    {
+     "name": "mailer-6b70f-jcjxh",
+     "status": {
+      "text": "Completed",
+      "tone": "muted",
+      "busy": false
+     },
+     "ready": "0/1",
+     "restarts": 1,
+     "cpu": null,
+     "memory": null,
+     "node": "node-b",
+     "age": "17m"
+    }
+   ],
+   "log": [
+    {
+     "time": "10:12:00",
+     "level": "info",
+     "source": "queue",
+     "text": "connected to the job queue"
+    },
+    {
+     "time": "10:12:05",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48213"
+    },
+    {
+     "time": "10:12:10",
+     "level": "debug",
+     "source": "worker",
+     "text": "reserved 3 lines in 12 ms"
+    },
+    {
+     "time": "10:12:15",
+     "level": "warn",
+     "source": "payments",
+     "text": "the provider answered in 2.4 s, more than the limit of 2 s"
+    },
+    {
+     "time": "10:12:20",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48214"
+    },
+    {
+     "time": "10:12:25",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48213"
+    },
+    {
+     "time": "10:12:30",
+     "level": "info",
+     "source": "worker",
+     "text": "waiting 5 s before the next order"
+    },
+    {
+     "time": "10:12:35",
+     "level": "info",
+     "source": "queue",
+     "text": "connected to the job queue"
+    },
+    {
+     "time": "10:12:40",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48213"
+    },
+    {
+     "time": "10:12:45",
+     "level": "debug",
+     "source": "worker",
+     "text": "reserved 3 lines in 12 ms"
+    },
+    {
+     "time": "10:12:50",
+     "level": "warn",
+     "source": "payments",
+     "text": "the provider answered in 2.4 s, more than the limit of 2 s"
+    },
+    {
+     "time": "10:12:55",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48214"
+    },
+    {
+     "time": "10:13:00",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48213"
+    },
+    {
+     "time": "10:13:05",
+     "level": "info",
+     "source": "worker",
+     "text": "waiting 5 s before the next order"
+    },
+    {
+     "time": "10:13:10",
+     "level": "info",
+     "source": "queue",
+     "text": "connected to the job queue"
+    },
+    {
+     "time": "10:13:15",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48213"
+    },
+    {
+     "time": "10:13:20",
+     "level": "debug",
+     "source": "worker",
+     "text": "reserved 3 lines in 12 ms"
+    },
+    {
+     "time": "10:13:25",
+     "level": "warn",
+     "source": "payments",
+     "text": "the provider answered in 2.4 s, more than the limit of 2 s"
+    },
+    {
+     "time": "10:13:30",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48214"
+    },
+    {
+     "time": "10:13:35",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48213"
+    },
+    {
+     "time": "10:13:40",
+     "level": "info",
+     "source": "worker",
+     "text": "waiting 5 s before the next order"
+    },
+    {
+     "time": "10:13:45",
+     "level": "info",
+     "source": "queue",
+     "text": "connected to the job queue"
+    },
+    {
+     "time": "10:13:50",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48213"
+    },
+    {
+     "time": "10:13:55",
+     "level": "debug",
+     "source": "worker",
+     "text": "reserved 3 lines in 12 ms"
+    },
+    {
+     "time": "10:14:00",
+     "level": "warn",
+     "source": "payments",
+     "text": "the provider answered in 2.4 s, more than the limit of 2 s"
+    },
+    {
+     "time": "10:14:05",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48214"
+    },
+    {
+     "time": "10:14:10",
+     "level": "error",
+     "source": "payments",
+     "text": "the provider refused the connection: 503 after 3 tries, the order goes back to the queue"
+    },
+    {
+     "time": "10:14:15",
+     "level": "info",
+     "source": "worker",
+     "text": "waiting 5 s before the next order"
+    },
+    {
+     "time": "10:14:20",
+     "level": "info",
+     "source": "queue",
+     "text": "connected to the job queue"
+    },
+    {
+     "time": "10:14:25",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48213"
+    },
+    {
+     "time": "10:14:30",
+     "level": "debug",
+     "source": "worker",
+     "text": "reserved 3 lines in 12 ms"
+    },
+    {
+     "time": "10:14:35",
+     "level": "warn",
+     "source": "payments",
+     "text": "the provider answered in 2.4 s, more than the limit of 2 s"
+    },
+    {
+     "time": "10:14:40",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48214"
+    },
+    {
+     "time": "10:14:45",
+     "level": "error",
+     "source": "payments",
+     "text": "the provider refused the connection: 503 after 3 tries, the order goes back to the queue"
+    },
+    {
+     "time": "10:14:50",
+     "level": "info",
+     "source": "worker",
+     "text": "waiting 5 s before the next order"
+    },
+    {
+     "time": "10:14:55",
+     "level": "info",
+     "source": "queue",
+     "text": "connected to the job queue"
+    },
+    {
+     "time": "10:15:00",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48213"
+    },
+    {
+     "time": "10:15:05",
+     "level": "debug",
+     "source": "worker",
+     "text": "reserved 3 lines in 12 ms"
+    },
+    {
+     "time": "10:15:10",
+     "level": "warn",
+     "source": "payments",
+     "text": "the provider answered in 2.4 s, more than the limit of 2 s"
+    },
+    {
+     "time": "10:15:15",
+     "level": "info",
+     "source": "worker",
+     "text": "picked up order 48214"
+    },
+    {
+     "time": "10:15:20",
+     "level": "error",
+     "source": "payments",
+     "text": "the provider refused the connection: 503 after 3 tries, the order goes back to the queue"
+    },
+    {
+     "time": "10:15:25",
+     "level": "info",
+     "source": "worker",
+     "text": "waiting 5 s before the next order"
+    }
+   ],
+   "manifest": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: checkout-worker\n  namespace: shop\n  labels:\n    app: checkout-worker\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: checkout-worker\n  template:\n    spec:\n      containers:\n        - name: worker\n          image: registry.example/checkout-worker:1.8.2\n          resources:\n            limits: { cpu: 500m, memory: 512Mi }\n"
+  }
+ }
+}

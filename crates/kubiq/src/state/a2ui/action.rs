@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde::de::{Deserializer, Error as _};
 use serde_json::{Map, Value};
 
-use super::{CheckRule, Dynamic, Parsed, Scope, eval, scoped};
+use super::{CheckRule, Dynamic, Kind, Parsed, Scope, Surface, eval, scoped};
 
 /// A component's `action`: a message for the agent, or a function for the renderer.
 ///
@@ -123,10 +123,23 @@ pub fn envelope(
 /// is the validation result's own, then the rule's fallback, then a last resort — an agent that
 /// wrote neither still gets a line rather than a mystery.
 pub fn blocking_checks(parsed: &Parsed) -> Vec<(String, String)> {
+    blocking_checks_in(&parsed.surface, &parsed.model)
+}
+
+/// The same over a live surface, with no copy of its model.
+pub fn blocking_checks_in(surface: &Surface, model: &Value) -> Vec<(String, String)> {
     let mut failures = Vec::new();
-    super::walk(parsed, &mut |component, scope| {
+    // A host asks this on every frame, and most surfaces have no rule at all.
+    if surface
+        .by_id
+        .values()
+        .all(|one| one.kind.checks().is_empty())
+    {
+        return failures;
+    }
+    super::walk_in(surface, model, &mut |component, scope| {
         for rule in component.kind.checks() {
-            let (valid, message) = eval::validation(&rule.condition.eval(&parsed.model, scope));
+            let (valid, message) = eval::validation(&rule.condition.eval(model, scope));
             if !valid {
                 failures.push((
                     scoped(&component.id, scope),
@@ -144,4 +157,135 @@ pub fn blocking_checks(parsed: &Parsed) -> Vec<(String, String)> {
 /// to show the rule beside the input rather than only after a click.
 pub fn rule_message(rule: &CheckRule) -> Option<&str> {
     rule.message.as_deref()
+}
+
+/// What came of a reader's gesture on a surface.
+#[derive(Debug, Clone)]
+pub enum Fired {
+    /// A check refused the action. How many failed. What each says is in [`super::live::Live::invalid`].
+    Blocked(usize),
+    /// A message for the agent, or for the script that declared the surface.
+    Event(Sent),
+    /// A function the catalog names. It is **reported, never performed** (`D115`).
+    Call(eval::Call),
+    /// An action in a shape this build does not know.
+    Unknown(Value),
+}
+
+/// One event on its way out: the whole envelope, and the parts a host reads most.
+#[derive(Debug, Clone)]
+pub struct Sent {
+    pub name: String,
+    pub surface_id: String,
+    pub component_id: String,
+    /// The property the action was in: `action` for a `Button`, `onRow` for a row of a `Table`.
+    pub prop: String,
+    /// The template item the component was drawn for, as an absolute pointer.
+    pub item: Option<String>,
+    /// The resolved context, with what the component added to it.
+    pub context: Map<String, Value>,
+    pub envelope: Value,
+}
+
+impl Fired {
+    /// The line a log keeps of this.
+    pub fn entry(&self) -> String {
+        match self {
+            Fired::Blocked(count) => format!(
+                "blocked: {count} check{} failed, nothing was sent",
+                if *count == 1 { "" } else { "s" }
+            ),
+            Fired::Event(sent) => serde_json::to_string_pretty(&sent.envelope).unwrap_or_default(),
+            Fired::Call(call) => format!(
+                "local call: {}({}) — reported, not performed",
+                call.call,
+                call.args.keys().cloned().collect::<Vec<_>>().join(", ")
+            ),
+            Fired::Unknown(value) => format!(
+                "action in a shape this build does not know: {}",
+                serde_json::to_string(value).unwrap_or_default()
+            ),
+        }
+    }
+}
+
+/// The action a component holds in one property.
+///
+/// A `Button` has one, under `action` or its alias `onClick`. An extension component names its own.
+pub fn of(kind: &Kind, prop: &str) -> Option<Action> {
+    match kind {
+        Kind::Button { action, .. } => match prop {
+            "action" | "onClick" => action.clone(),
+            _ => None,
+        },
+        Kind::Extension { props, .. } => serde_json::from_value(props.get(prop)?.clone()).ok(),
+        _ => None,
+    }
+}
+
+/// Resolve one gesture: the component's scoped key, the property that holds the action, and what
+/// the component adds to its context, such as the row that was clicked.
+///
+/// **This is the one place an action becomes a message**, so every view that hosts a surface sends
+/// the same envelope. The failing checks come back beside the answer, for the inputs to show. Only
+/// a `Button` is blocked by a check: a click on a row or on a chart submits nothing.
+/// `None` is a component that is gone, or one with no action there.
+#[allow(clippy::too_many_arguments)]
+pub fn fire(
+    surface: &Surface,
+    model: &Value,
+    surface_id: &str,
+    send_data_model: bool,
+    key: &str,
+    prop: &str,
+    extra: Map<String, Value>,
+    timestamp: &str,
+) -> Option<(Fired, Vec<(String, String)>)> {
+    let (component_id, item, index) = super::live::Live::scope_of(key);
+    let scope = super::live::scope(item.as_ref(), index);
+    let component = surface.get(&component_id)?;
+    let action = of(&component.kind, prop)?;
+
+    if matches!(component.kind, Kind::Button { .. }) {
+        let failures = blocking_checks_in(surface, model);
+        if !failures.is_empty() {
+            return Some((Fired::Blocked(failures.len()), failures));
+        }
+    }
+    let fired = match action {
+        Action::Event(event) => {
+            let mut envelope = envelope(
+                surface_id,
+                &component_id,
+                &event,
+                model,
+                scope,
+                timestamp,
+                send_data_model,
+            );
+            let own = match envelope["action"]["context"].take() {
+                Value::Object(own) => own,
+                _ => Map::new(),
+            };
+            let context = super::data::merge(own, extra);
+            envelope["action"]["context"] = Value::Object(context.clone());
+            Fired::Event(Sent {
+                name: event.name,
+                surface_id: surface_id.to_string(),
+                component_id,
+                prop: prop.to_string(),
+                item,
+                context,
+                envelope,
+            })
+        }
+        Action::Call(call) => Fired::Call(call),
+        Action::Unknown(value) => Fired::Unknown(value),
+    };
+    Some((fired, Vec::new()))
+}
+
+/// The moment an envelope carries.
+pub fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }

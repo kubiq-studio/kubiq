@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-23
+updated: 2026-12-24
 verified: 2026-12-22
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -7276,6 +7276,29 @@ every edition that has a command to run, and it keeps the pane's bytes in the pa
 on Windows. Kubiq makes the folder readable by the user only. The first use waits for the user's
 shell to start, ten seconds at most. A shell file that sets `AZURE_CONFIG_DIR` itself wins inside an
 interactive shell, because it runs after Kubiq sets the variable.
+
+### D309 — An A2UI surface changes in place, and its component registry is open
+
+A surface takes the four messages of the protocol, and a view of any type can own one. This amends
+`D114`: the catalog and the built-in table still name the same components, and an edition can add
+more with `registry::register`.
+
+- **A message is applied whole or not at all.** A surface that is on the screen stays there after an
+  error.
+- **An input that stays keeps its entity.** Its id and its pointer identify it. So a program can update
+  a surface while a person types in it.
+- **The state of a control is in `Live`, not in the data model.** An agent does not get a message for
+  a hover.
+- **A registered component cannot replace a built-in one.** A payload means the same in each edition.
+- **An event goes out through one function**, `action::fire`. The host says what happens to it.
+- **`D115` does not change.** A component fetches nothing and opens nothing.
+
+**Why:** a dashboard and an explorer change many times each minute. A surface that is parsed again
+from whole loses the cursor, the scroll offset and the open list each time.
+
+**Cost:** the two entity maps need a reconcile step after each message. A registered component has no
+schema in Kubiq's catalog, so its edition must describe it to the agent. The lookup of any Lucide icon
+embeds the whole set, which adds about 750 KB to the binary.
 
 ## Related docs
 

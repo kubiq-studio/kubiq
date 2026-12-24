@@ -12,12 +12,12 @@
 //! lands; the action log is the message an agent would have received. Between them they are the
 //! whole of what A2UI's two directions are, on one page, with nothing behind them.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px, relative,
 };
 use gpui_component::input::{Editor, EditorState};
-use std::rc::Rc;
 
 use crate::app::AppState;
 use crate::state::a2ui;
@@ -47,7 +47,11 @@ pub fn render(app: &AppState, _window: &mut Window, cx: &mut Context<AppState>) 
 /// The drawn surface, under whatever the current payload has to say about itself.
 fn preview(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let live = &app.sink.a2ui.live;
-    let Some(surface) = live.surface.as_ref() else {
+    let hooks = crate::ui::a2ui::Hooks {
+        on_link: std::sync::Arc::new(crate::ui::on_link(cx.entity(), None)),
+        ..crate::ui::a2ui::hooks(&crate::app::a2ui_host(), &cx.entity())
+    };
+    let Some(mut ctx) = crate::ui::a2ui::Ctx::new(live, hooks) else {
         return note(
             live.error.as_deref().unwrap_or("\u{2026}"),
             match live.error.is_some() {
@@ -56,71 +60,9 @@ fn preview(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             },
         );
     };
-
-    let view = cx.entity();
-    let on_tab = {
-        let view = view.clone();
-        Rc::new(
-            move |id: SharedString, index: usize, _window: &mut Window, cx: &mut gpui::App| {
-                view.update(cx, |this, cx| {
-                    this.select_a2ui_tab(id.to_string(), index, cx)
-                });
-            },
-        )
-    };
-    let on_modal = {
-        let view = view.clone();
-        Rc::new(
-            move |id: SharedString, _window: &mut Window, cx: &mut gpui::App| {
-                view.update(cx, |this, cx| this.toggle_a2ui_modal(id.to_string(), cx));
-            },
-        )
-    };
-    let on_action = {
-        let view = view.clone();
-        Rc::new(
-            move |key: SharedString, _window: &mut Window, cx: &mut gpui::App| {
-                view.update(cx, |this, cx| this.fire_a2ui_action(key.to_string(), cx));
-            },
-        )
-    };
-    let on_value = {
-        let view = view.clone();
-        Rc::new(
-            move |path: SharedString,
-                  value: serde_json::Value,
-                  _window: &mut Window,
-                  cx: &mut gpui::App| {
-                view.update(cx, |this, cx| {
-                    this.set_a2ui_value(path.to_string(), value, cx)
-                });
-            },
-        )
-    };
-
-    // Which checks fail is computed every frame rather than stored, so a button that cannot fire
-    // says so before it is pressed. What a failing check *says* is stored instead, and only after
-    // a submit — a form does not accuse a reader of a mistake they have not had a chance to make.
-    let blocked = live
-        .parsed()
-        .map(|parsed| !a2ui::action::blocking_checks(&parsed).is_empty())
-        .unwrap_or(false);
-
-    let ctx = crate::ui::a2ui::Ctx {
-        surface,
-        model: &live.model,
-        fields: &live.fields,
-        invalid: &live.invalid,
-        blocked,
-        tabs: &live.tabs,
-        open_modal: live.modal.as_deref(),
-        on_tab,
-        on_modal,
-        on_action,
-        on_value,
-        on_link: std::sync::Arc::new(crate::ui::on_link(cx.entity(), None)),
-        still: false,
-    };
+    // The page is about bindings, so it says where each input writes.
+    ctx.show_bindings = true;
+    let fills = ctx.fills();
 
     div()
         .id("a2ui-preview")
@@ -128,9 +70,8 @@ fn preview(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .flex_col()
         .flex_1()
         .min_h(px(0.))
-        .p_4()
-        .gap_2()
-        .overflow_y_scroll()
+        // A surface that fills has its own lists to scroll, and goes to the edges like a tool.
+        .when(!fills, |this| this.p_4().gap_2().overflow_y_scroll())
         // The payload in the editor does not parse, and what is below is the last one that did.
         .children(live.error.as_ref().map(|reason| {
             slab(theme::danger())

@@ -174,6 +174,9 @@ a harness is a small secondary tag, never where one is being *chosen*.
 | `text_field(id, input, Width, window, cx)`, `text_field_with(.., build)` | One text entry in the kit's frame, focus read from the input. `build` adds `.readonly(true)` or `.mask_toggle()` |
 | `row_action(id, RowAction, on_click)` → `RowActionButton` (`.tip(..)`, `.enabled(..)`) | A list row's verb, icon-only, 24px: `Connect`, `Disconnect`, `Show`, `Hide`, `Start`, `Stop`, `Refresh`, `Check`, `Test`, `StopTest`, `Terminal`, `Copy`, `Forget`, `Edit`, `Rename`, `Clone`, `Delete` — fixed icon and tooltip each, in that order on a row |
 | `spark(values, colour, width, height)` | A sparkline: one 1.5px stroke over the values, scaled to their range. Colour from a token such as `theme::db_chart(n)` |
+| `spark_fill(values, colour, wash)` | The same line as wide and as high as its box, with a wash under it when `wash` is true |
+| `text_button(id, style, icon, label, on_click)` | The one button with words. `ButtonStyle` is `Primary`, `Secondary`, `Ghost` or `Danger`, and it takes any `Icon` |
+| `icon_button_toned(id, icon, tip, ink, on_click)` | An `icon_button` in a colour token, for an action that takes something away |
 | `elided(...)`, `elided_with(...)` | Truncate with the system ellipsis, whole string as tooltip — takes an element id |
 | `meter(fraction, colour)` | The flat meter |
 | `progress_ring(pct, diameter)`, `progress_ring_in(pct, diameter, fill)` | A canvas ring; `_in` takes its own fill token |

@@ -14,7 +14,8 @@ use gpui::{AppContext as _, Context, Entity, TestAppContext, Window, WindowHandl
 use gpui_component::Root;
 use kubiq::app::{AppState, BusHub};
 use kubiq::state::WindowRegistry;
-use kubiq::state::a2ui::{self, BASIC, Kind, Scope, action, eval, live, value};
+use kubiq::state::a2ui::transient::{Memo, Transient};
+use kubiq::state::a2ui::{self, BASIC, Kind, Scope, action, chart, data, eval, live, value};
 use kubiq::ui::a2ui::registry;
 use kubiq_proto::bus;
 use serde_json::{Value, json};
@@ -462,6 +463,373 @@ fn every_shipped_svg_path_parses() {
     assert!(found >= 2, "the fixtures stopped exercising svgPath");
 }
 
+// ── the four messages ───────────────────────────────────────────────
+
+/// A surface with one of each thing an update has to be careful about.
+fn small() -> live::Live {
+    let mut live = live::Live::default();
+    live.apply(&json!({"version": "v1.0", "createSurface": {
+        "surfaceId": "s1",
+        "components": [
+            {"id": "root", "component": "Column", "children": ["name", "table", "go"]},
+            {"id": "name", "component": "TextField", "value": {"path": "/name"}},
+            {"id": "table", "component": "Table", "rowKey": "id", "rows": {"path": "/rows"},
+             "onRow": {"event": {"name": "open", "context": {"from": {"path": "/name"}, "key": "mine"}}}},
+            {"id": "go", "component": "Button", "label": "Go",
+             "onClick": {"event": {"name": "go"}}},
+        ],
+        "dataModel": {"name": "Ada", "rows": [{"id": "a"}, {"id": "b"}]},
+    }}))
+    .expect("the surface is made");
+    live
+}
+
+/// Each message does its own part, and leaves the rest of the surface where it was.
+#[test]
+fn the_messages_change_a_surface_in_place() {
+    let mut live = small();
+    let first = live.revision();
+
+    let done = live
+        .apply(&json!({"updateDataModel": {"surfaceId": "s1", "path": "/name", "value": "Bo"}}));
+    assert_eq!(done, Ok(live::Change::Model));
+    assert_eq!(live.get("/name"), Some(&json!("Bo")));
+    assert_eq!(live.get("/rows/1/id"), Some(&json!("b")));
+    assert!(live.revision() > first, "what is derived is computed again");
+
+    let done = live.apply(&json!({"updateComponents": {"surfaceId": "s1",
+        "components": [{"id": "root", "component": "Row", "children": ["name"]}],
+        "removed": ["go"]}}));
+    assert_eq!(done, Ok(live::Change::Components));
+    let surface = live.surface.as_ref().unwrap();
+    assert!(matches!(
+        surface.get("root").unwrap().kind,
+        Kind::Row { .. }
+    ));
+    assert!(surface.get("go").is_none(), "a removed component is gone");
+    assert!(
+        surface.get("table").is_some(),
+        "a component not named stays"
+    );
+    assert_eq!(live.get("/name"), Some(&json!("Bo")), "the model stays");
+
+    let done = live.apply(&json!({"deleteSurface": {"surfaceId": "s1"}}));
+    assert_eq!(done, Ok(live::Change::Deleted));
+    assert!(live.surface.is_none());
+}
+
+/// A message that cannot be applied changes nothing, and says why.
+#[test]
+fn a_refused_message_changes_nothing() {
+    let mut live = small();
+    let revision = live.revision();
+    for message in [
+        json!({"updateDataModel": {"surfaceId": "other", "path": "/name", "value": "Bo"}}),
+        // The first component is good. It must not land without the second one.
+        json!({"updateComponents": {"surfaceId": "s1", "removed": ["go"], "components": [
+            {"id": "name", "component": "Text", "text": "gone"},
+            {"id": "bad"}]}}),
+        json!({"updateComponents": {"surfaceId": "s1", "components": "root"}}),
+        json!({"somethingElse": {}}),
+    ] {
+        let refused = live.apply(&message).expect_err("refused");
+        assert!(!refused.is_empty());
+        assert_eq!(live.revision(), revision, "{message}");
+        assert_eq!(live.get("/name"), Some(&json!("Ada")));
+        let surface = live.surface.as_ref().unwrap();
+        assert!(surface.get("go").is_some());
+        assert!(matches!(
+            surface.get("name").unwrap().kind,
+            Kind::TextField { .. }
+        ));
+    }
+}
+
+/// A row that was clicked sends the author's context and what the table adds, the author first.
+#[test]
+fn an_extension_event_adds_to_the_authors_context() {
+    let mut live = small();
+    let extra = json!({"key": "a", "index": 0, "row": {"id": "a"}});
+    let extra = extra.as_object().unwrap().clone();
+    let fired = live.fire("table@", "onRow", extra, "2026-01-01T00:00:00Z");
+    let Some(action::Fired::Event(sent)) = fired else {
+        panic!("the row sent an event");
+    };
+    assert_eq!((sent.name.as_str(), sent.prop.as_str()), ("open", "onRow"));
+    assert_eq!(sent.component_id, "table");
+    assert_eq!(sent.context["from"], "Ada", "a binding is resolved");
+    assert_eq!(sent.context["key"], "mine", "the author's key wins");
+    assert_eq!(sent.context["row"]["id"], "a");
+    assert_eq!(sent.envelope["action"]["context"]["index"], 0);
+
+    assert!(
+        live.fire("table@", "onSort", Default::default(), "t")
+            .is_none(),
+        "a property with no action sends nothing"
+    );
+    // `onClick` is the alias of `action` on a button.
+    let fired = live.fire("go@", "action", Default::default(), "t");
+    assert!(matches!(fired, Some(action::Fired::Event(sent)) if sent.name == "go"));
+}
+
+/// A `Button` takes its event under either name, and a program that declares every component by a
+/// dotted id and leaves the context empty is understood.
+#[test]
+fn a_button_takes_its_event_under_either_name() {
+    let mut live = live::Live::default();
+    let event = |name: &str| json!({"event": {"name": name, "context": {}}});
+    live.apply(
+        &json!({"version": "v1.0", "createSurface": {"surfaceId": "s1", "components": [
+            {"id": "root", "component": "Row", "children": ["root.0", "root.1", "root.2"]},
+            {"id": "root.0", "component": "Button", "label": "A", "onClick": event("mine")},
+            {"id": "root.1", "component": "Button", "label": "B", "action": event("basic")},
+            {"id": "root.2", "component": "IconButton", "icon": "plus", "label": "C",
+             "onClick": event("icon")},
+        ]}}),
+    )
+    .expect("the surface is made");
+    for (key, prop, name) in [
+        ("root.0@", "action", "mine"),
+        ("root.0@", "onClick", "mine"),
+        ("root.1@", "action", "basic"),
+        ("root.2@", "onClick", "icon"),
+    ] {
+        let fired = live.fire(key, prop, Default::default(), "t");
+        assert!(
+            matches!(&fired, Some(action::Fired::Event(sent)) if sent.name == name),
+            "{key} {prop}: {fired:?}"
+        );
+    }
+}
+
+/// The state of a control lives as long as its surface, and a derived value as long as a revision.
+#[test]
+fn interface_state_is_kept_by_key_and_type() {
+    let store = Transient::default();
+    store.of::<std::cell::Cell<u8>>("a@").set(3);
+    assert_eq!(store.of::<std::cell::Cell<u8>>("a@").get(), 3);
+    assert_eq!(store.of::<std::cell::Cell<u8>>("b@").get(), 0);
+    store.retain(|key| key == "b@");
+    assert_eq!(store.of::<std::cell::Cell<u8>>("a@").get(), 0);
+
+    let memo = Memo::default();
+    let made = std::cell::Cell::new(0);
+    let make = || made.replace(made.get() + 1);
+    memo.get(1, make);
+    memo.get(1, make);
+    assert_eq!(made.get(), 1);
+    memo.get(2, make);
+    assert_eq!(made.get(), 2);
+}
+
+// ── tables, trees and grids ─────────────────────────────────────────
+
+#[test]
+fn rows_sort_as_a_reader_expects() {
+    let rows = [
+        json!({"n": "web-10", "v": 2}),
+        json!({"n": "web-2", "v": 10}),
+        json!({"n": "", "v": null}),
+        json!({"n": "Api", "v": 2}),
+    ];
+    assert_eq!(data::sort_rows(&rows, None), [0, 1, 2, 3]);
+    assert_eq!(data::sort_rows(&rows, Some(("n", false))), [3, 1, 0, 2]);
+    // Blank is last in both directions, and equal rows keep their order.
+    assert_eq!(data::sort_rows(&rows, Some(("n", true))), [0, 1, 3, 2]);
+    assert_eq!(data::sort_rows(&rows, Some(("v", false))), [0, 3, 1, 2]);
+    assert_eq!(data::sort_rows(&rows, Some(("gone", true))), [0, 1, 2, 3]);
+
+    let mut now = Value::Null;
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        let held = data::read_sort(&now);
+        now = data::next_sort(held.as_ref().map(|(key, desc)| (key.as_str(), *desc)), "n");
+        seen.push(now.clone());
+    }
+    assert_eq!(
+        seen,
+        [
+            json!({"key": "n", "desc": false}),
+            json!({"key": "n", "desc": true}),
+            Value::Null
+        ]
+    );
+}
+
+#[test]
+fn a_tree_shows_what_is_expanded() {
+    let nodes = json!([
+        {"id": "a", "children": [{"id": "b", "children": [{"id": "c"}]}, {"label": "no id"}]},
+        {"id": "d"},
+    ]);
+    let ids = |open: &[&str]| {
+        let open = open.iter().map(|id| id.to_string()).collect();
+        let lines = data::flatten(&nodes, &open);
+        lines
+            .into_iter()
+            .map(|line| (line.id, line.depth))
+            .collect::<Vec<_>>()
+    };
+    let line = |id: &str, depth: usize| (id.to_string(), depth);
+    assert_eq!(ids(&[]), [line("a", 0), line("d", 0)]);
+    // `b` is open inside a closed parent, so it does not show.
+    assert_eq!(ids(&["b"]), [line("a", 0), line("d", 0)]);
+    assert_eq!(
+        ids(&["a", "b"]),
+        [
+            line("a", 0),
+            line("b", 1),
+            line("c", 2),
+            line("0.1", 1),
+            line("d", 0)
+        ]
+    );
+    assert_eq!(data::node_at(&nodes, &[0, 1]).unwrap()["label"], "no id");
+
+    let held = data::toggled(&["a".into(), "b".into()], "a");
+    assert_eq!(held, ["b"]);
+    assert_eq!(data::toggled(&held, "a"), ["b", "a"]);
+}
+
+#[test]
+fn a_grid_keeps_its_cells_readable() {
+    assert_eq!(data::span_at(1200., 3, 12), 3);
+    assert_eq!(data::span_at(600., 3, 12), 6);
+    assert_eq!(data::span_at(600., 8, 12), 8);
+    // The width of a side panel: tiles in pairs, everything else on its own row.
+    assert_eq!(data::span_at(396., 3, 12), 6);
+    assert_eq!(data::span_at(396., 4, 12), 12);
+    assert_eq!(data::span_at(200., 3, 12), 12);
+    // Before the first layout the width is not known.
+    assert_eq!(data::span_at(0., 3, 12), 3);
+    assert_eq!(data::span_at(1200., 40, 12), 12);
+}
+
+// ── charts ──────────────────────────────────────────────────────────
+
+#[test]
+fn an_axis_steps_in_ones_twos_and_fives() {
+    for (span, step) in [
+        (1.0, 0.2),
+        (7.0, 2.0),
+        (23.0, 5.0),
+        (0.3, 0.1),
+        (900.0, 200.0),
+    ] {
+        let nice = chart::nice_step(span, 5);
+        assert!((nice - step).abs() < 1e-9, "{span}: {nice}");
+    }
+    let scale = chart::scale(3.0, 97.0, 5, "", (false, false));
+    assert_eq!(scale.ticks, [0.0, 20.0, 40.0, 60.0, 80.0, 100.0]);
+    assert_eq!(
+        (scale.at(0.0), scale.at(50.0), scale.at(100.0)),
+        (0.0, 0.5, 1.0)
+    );
+
+    // A fixed end stays, and the ticks stay inside it.
+    let fixed = chart::scale(0.0, 90.0, 5, "", (true, true));
+    assert_eq!(fixed.hi, 90.0);
+    assert!(fixed.ticks.iter().all(|tick| *tick <= 90.0));
+
+    // One value still makes an axis.
+    let flat = chart::scale(5.0, 5.0, 5, "", (false, false));
+    assert!(flat.lo < 5.0 && flat.hi > 5.0 && flat.ticks.len() > 1);
+}
+
+#[test]
+fn byte_ticks_are_round_in_binary_units() {
+    const MIB: f64 = 1024.0 * 1024.0;
+    let scale = chart::scale(0.0, 90.0 * MIB, 5, "bytes", (false, false));
+    let read: Vec<String> = scale
+        .ticks
+        .iter()
+        .map(|tick| chart::format(*tick, "bytes", scale.step()))
+        .collect();
+    assert_eq!(
+        read,
+        ["0 B", "20 MiB", "40 MiB", "60 MiB", "80 MiB", "100 MiB"]
+    );
+}
+
+#[test]
+fn values_read_in_their_unit() {
+    for (value, unit, text) in [
+        (18_432.0, "", "18.4K"),
+        (1_200.0, "", "1200"),
+        (2.31, "%", "2.31%"),
+        (0.42, "ratio", "42%"),
+        (1536.0, "bytes", "1.5 KiB"),
+        (1536.0, "bytes/s", "1.5 KiB/s"),
+        (2400.0, "ms", "2.4 s"),
+        (0.25, "s", "250 ms"),
+        (120.0, "req/s", "120 req/s"),
+        (f64::NAN, "ms", "\u{2013}"),
+    ] {
+        assert_eq!(chart::format(value, unit, 0.0), text, "{value} {unit}");
+    }
+    assert_eq!(chart::format(0.5, "", 0.25), "0.5");
+}
+
+#[test]
+fn a_gap_in_a_series_is_a_gap() {
+    let series = chart::read_series(&json!([{"name": "a", "values": [1, null, 3, 4]}]));
+    assert_eq!(chart::runs(&series[0].values), [0..1, 2..4]);
+    // A line near zero starts at zero, and one far from it shows its own movement.
+    assert_eq!(chart::extent(chart::Form::Line, &series), Some((0.0, 4.0)));
+    let far = chart::read_series(&json!([90, 100]));
+    assert_eq!(chart::extent(chart::Form::Line, &far), Some((90.0, 100.0)));
+    assert_eq!(chart::extent(chart::Form::Bar, &far), Some((0.0, 100.0)));
+    // A bare list is one series.
+    assert_eq!(chart::read_series(&json!([1, 2]))[0].values.len(), 2);
+    let pairs = chart::read_series(&json!([{"values": [[10, 1], [20, 2]]}]));
+    assert_eq!(pairs[0].xs.as_deref(), Some(&[10.0, 20.0][..]));
+
+    assert_eq!(chart::index_at(0.5, 5, false), Some(2));
+    assert_eq!(chart::index_at(0.99, 4, true), Some(3));
+    assert_eq!(chart::index_at(0.5, 0, true), None);
+
+    // A smooth line does not pass the points it joins: flat at a peak.
+    let slopes = chart::tangents(&[(0.0, 0.0), (1.0, 5.0), (2.0, 0.0)]);
+    assert_eq!(slopes[1], 0.0);
+}
+
+// ── the open registry ───────────────────────────────────────────────
+
+#[test]
+fn an_edition_adds_components_and_never_replaces_one() {
+    fn mine(ext: &registry::ExtCtx) -> gpui::AnyElement {
+        ext.child("x")
+    }
+    let built_in = registry::lookup("Table").expect("Table is built in");
+    registry::register(&[("TestGantt", mine), ("Table", mine)]);
+    assert!(registry::lookup("TestGantt").is_some());
+    assert_eq!(
+        registry::lookup("Table").unwrap() as usize,
+        built_in as usize
+    );
+    assert!(
+        registry::names().all(|name| name != "TestGantt"),
+        "the catalog names what this build ships"
+    );
+}
+
+#[test]
+fn an_icon_is_found_by_either_name() {
+    use kubiq::ui::a2ui::icon;
+    for name in [
+        "box",
+        "server",
+        "database",
+        "trash-2",
+        "alert-triangle",
+        "refresh-cw",
+    ] {
+        assert!(icon(name).is_some(), "{name}");
+    }
+    assert!(icon("no-such-icon").is_none());
+    assert!(icon("../../etc/passwd").is_none());
+}
+
 // ── with a window ───────────────────────────────────────────────────
 //
 // Everything above is pure. These two are not, because what they assert cannot be: a field's
@@ -515,8 +883,8 @@ fn a_surface_writes_fires_and_survives_a_broken_payload(cx: &mut TestAppContext)
     });
 
     // A field inside the templated list writes to that row's pointer, not the template's.
-    page.act(cx, |app, _, cx| {
-        app.set_a2ui_value("/items/1/qty".into(), json!(9), cx)
+    page.act(cx, |app, window, cx| {
+        app.set_a2ui_value("/items/1/qty".into(), json!(9), window, cx)
     });
     page.state.read_with(cx, |app, _| {
         let model = &app.sink.a2ui.live.model;
@@ -526,8 +894,8 @@ fn a_surface_writes_fires_and_survives_a_broken_payload(cx: &mut TestAppContext)
     });
 
     // A button fires, and what it sent quotes the model.
-    page.act(cx, |app, _, cx| {
-        app.fire_a2ui_action("submitBtn@".into(), cx)
+    page.act(cx, |app, window, cx| {
+        app.fire_a2ui_action("submitBtn@".into(), window, cx)
     });
     page.state.read_with(cx, |app, _| {
         let sent = app.sink.a2ui.live.log.first().expect("something was sent");
@@ -537,7 +905,9 @@ fn a_surface_writes_fires_and_survives_a_broken_payload(cx: &mut TestAppContext)
     });
 
     // `openUrl` is reported and not performed. Nothing in a payload may move this window.
-    page.act(cx, |app, _, cx| app.fire_a2ui_action("linkBtn@".into(), cx));
+    page.act(cx, |app, window, cx| {
+        app.fire_a2ui_action("linkBtn@".into(), window, cx)
+    });
     page.state.read_with(cx, |app, _| {
         let sent = app.sink.a2ui.live.log.first().unwrap();
         assert!(sent.contains("openUrl"), "{sent}");
@@ -567,6 +937,99 @@ fn a_surface_writes_fires_and_survives_a_broken_payload(cx: &mut TestAppContext)
             "the log is a record, not surface state"
         );
     });
+}
+
+/// A message in the middle of typing keeps the field that is typed in, and its text is replaced
+/// only when the model says something else.
+#[gpui::test]
+fn a_field_survives_an_update(cx: &mut TestAppContext) {
+    let page = Page::open(cx);
+    let host = kubiq::app::a2ui_host();
+    let send = |cx: &mut TestAppContext, message: Value| {
+        let host = host.clone();
+        page.act(cx, move |app, window, cx| {
+            host.apply(app, &message, window, cx).expect("applied");
+        });
+    };
+    let row = |id: &str| json!({"id": id});
+    send(
+        cx,
+        json!({"createSurface": {"surfaceId": "s1",
+        "components": [
+            {"id": "root", "component": "Column", "children": ["name", "size", "rows"]},
+            {"id": "name", "component": "TextField", "value": {"path": "/name"}},
+            {"id": "size", "component": "Slider", "min": 0, "max": 10, "value": {"path": "/size"}},
+            {"id": "rows", "component": "Column", "children": {"path": "/rows", "componentId": "cell"}},
+            {"id": "cell", "component": "TextField", "value": {"path": "id"}},
+        ],
+        "dataModel": {"name": "Ada", "size": 4, "rows": [row("a")]}}}),
+    );
+
+    let look = |cx: &mut TestAppContext| {
+        page.state.read_with(cx, |app, cx| {
+            let live = &app.sink.a2ui.live;
+            let field = &live.fields["name@"].input;
+            (
+                field.entity_id(),
+                field.read(cx).value().to_string(),
+                live.sliders["size@"].state.entity_id(),
+                live.sliders["size@"].state.read(cx).value().start(),
+                live.fields.len(),
+            )
+        })
+    };
+    let (field, text, slider, at, count) = look(cx);
+    assert_eq!((text.as_str(), at, count), ("Ada", 4.0, 2));
+
+    // The reader puts the cursor inside the word.
+    page.act(cx, |app, window, cx| {
+        let input = app.sink.a2ui.live.fields["name@"].input.clone();
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.set_cursor_position(gpui_component::input::Position::new(0, 1), window, cx);
+        });
+    });
+
+    // Another part of the model, a component beside it, and a row more.
+    send(
+        cx,
+        json!({"updateDataModel": {"surfaceId": "s1", "path": "/rows", "value": [row("a"), row("b")]}}),
+    );
+    send(
+        cx,
+        json!({"updateComponents": {"surfaceId": "s1", "components": [
+        {"id": "name", "component": "TextField", "label": "Name", "value": {"path": "/name"}}]}}),
+    );
+    let after = look(cx);
+    assert_eq!((after.0, after.1.as_str(), after.2), (field, "Ada", slider));
+    assert_eq!(after.4, 3, "the new row has its field");
+    page.act(cx, |app, window, cx| {
+        let input = app.sink.a2ui.live.fields["name@"].input.read(cx);
+        assert_eq!(input.cursor_position().character, 1, "the cursor stays");
+        assert!(gpui::Focusable::focus_handle(input, cx).is_focused(window));
+    });
+
+    // The model says something else, so the text and the thumb follow it in the same entities.
+    send(
+        cx,
+        json!({"updateDataModel": {"surfaceId": "s1", "path": "/name", "value": "Bo"}}),
+    );
+    send(
+        cx,
+        json!({"updateDataModel": {"surfaceId": "s1", "path": "/size", "value": 7}}),
+    );
+    let after = look(cx);
+    assert_eq!(
+        (after.0, after.1.as_str(), after.2, after.3),
+        (field, "Bo", slider, 7.0)
+    );
+
+    // A row that goes takes its field with it.
+    send(
+        cx,
+        json!({"updateDataModel": {"surfaceId": "s1", "path": "/rows", "value": []}}),
+    );
+    assert_eq!(look(cx).4, 1);
 }
 
 /// A window over no project, which is where the kitchen sink lives.

@@ -31,13 +31,13 @@
 //! it and the chrome says so plainly, because a page that vanishes with a feature flag is a page
 //! nobody notices is missing.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px, relative,
 };
 use gpui_component::input::{Editor, EditorState};
 use gpui_component::text::TextView;
-use std::rc::Rc;
 
 use crate::app::AppState;
 use crate::state::script::{self, ConsoleLevel, Dialect, EsTarget, OxcOptions};
@@ -629,7 +629,11 @@ fn reference(cx: &mut Context<AppState>) -> AnyElement {
 fn panel(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let live = &app.sink.script.a2ui;
 
-    let Some(surface) = live.surface.as_ref() else {
+    let hooks = crate::ui::a2ui::Hooks {
+        on_link: std::sync::Arc::new(crate::ui::on_link(cx.entity(), None)),
+        ..crate::ui::a2ui::hooks(&crate::app::script_panel_host(), &cx.entity())
+    };
+    let Some(mut ctx) = crate::ui::a2ui::Ctx::new(live, hooks) else {
         return div()
             .flex()
             .flex_col()
@@ -658,71 +662,8 @@ fn panel(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             .into_any_element();
     };
 
-    let view = cx.entity();
-    let on_tab = {
-        let view = view.clone();
-        Rc::new(
-            move |id: SharedString, index: usize, _window: &mut Window, cx: &mut gpui::App| {
-                view.update(cx, |this, cx| {
-                    this.select_script_a2ui_tab(id.to_string(), index, cx)
-                });
-            },
-        )
-    };
-    let on_modal = {
-        let view = view.clone();
-        Rc::new(
-            move |id: SharedString, _window: &mut Window, cx: &mut gpui::App| {
-                view.update(cx, |this, cx| {
-                    this.toggle_script_a2ui_modal(id.to_string(), cx)
-                });
-            },
-        )
-    };
-    let on_action = {
-        let view = view.clone();
-        Rc::new(
-            move |key: SharedString, _window: &mut Window, cx: &mut gpui::App| {
-                view.update(cx, |this, cx| {
-                    this.fire_script_a2ui_action(key.to_string(), cx)
-                });
-            },
-        )
-    };
-    let on_value = {
-        let view = view.clone();
-        Rc::new(
-            move |path: SharedString,
-                  value: serde_json::Value,
-                  _window: &mut Window,
-                  cx: &mut gpui::App| {
-                view.update(cx, |this, cx| {
-                    this.set_script_a2ui_value(path.to_string(), value, cx)
-                });
-            },
-        )
-    };
-
-    let blocked = live
-        .parsed()
-        .map(|parsed| !crate::state::a2ui::action::blocking_checks(&parsed).is_empty())
-        .unwrap_or(false);
-
-    let ctx = crate::ui::a2ui::Ctx {
-        surface,
-        model: &live.model,
-        fields: &live.fields,
-        invalid: &live.invalid,
-        blocked,
-        tabs: &live.tabs,
-        open_modal: live.modal.as_deref(),
-        on_tab,
-        on_modal,
-        on_action,
-        on_value,
-        on_link: std::sync::Arc::new(crate::ui::on_link(cx.entity(), None)),
-        still: false,
-    };
+    ctx.show_bindings = true;
+    let fills = ctx.fills();
 
     div()
         .id("script-panel")
@@ -730,9 +671,7 @@ fn panel(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .flex_col()
         .flex_1()
         .min_h(px(0.))
-        .p_4()
-        .gap_2()
-        .overflow_y_scroll()
+        .when(!fills, |this| this.p_4().gap_2().overflow_y_scroll())
         .children(live.error.as_ref().map(|reason| {
             slab(theme::danger())
                 .p_2()

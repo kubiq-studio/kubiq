@@ -4,9 +4,8 @@
 //! **This is a renderer's half of a protocol Kubiq does not own.** A2UI is documented in
 //! `_docs/references/a2ui-protocol.md` and its component set in `_docs/references/a2ui-catalog.md`.
 //! What lives here is the `createSurface` envelope — the components, the data model they bind
-//! against, and the actions a click sends back — and nothing that changes a surface after it is
-//! created: `updateComponents`, `updateDataModel` and `deleteSurface` are the agent's side of a
-//! conversation no producer is having yet.
+//! against, and the actions a click sends back — and the three messages that change a surface after
+//! it is created. [`parse`] reads the first and [`live::Live::apply`] takes all four.
 //!
 //! **A surface is a flat adjacency list, not a tree.** Containers name their children by id and the
 //! tree is implicit, which is what lets an agent stream one component at a time. So the parse
@@ -20,8 +19,8 @@
 //! nobody implements draws a placeholder, which is what the protocol asks for.
 //!
 //! **Nothing here draws.** The map is data; `crate::ui::a2ui` is what turns it into elements. The
-//! one module below that names gpui is [`live`], because a text field's buffer *is* the value at
-//! the pointer it binds to, with no second copy.
+//! one module below that names gpui is [`live`], because a text field's buffer *is* the value at the
+//! pointer it binds to, with no second copy.
 
 use std::collections::HashMap;
 
@@ -29,10 +28,13 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 pub mod action;
+pub mod chart;
+pub mod data;
 pub mod eval;
 pub mod live;
 pub mod path;
 pub mod svg;
+pub mod transient;
 pub mod value;
 
 pub use action::{Action, Event};
@@ -44,6 +46,12 @@ pub use eval::{Call, Dynamic, Scope};
 /// This bounds the work at a depth no honest layout reaches, which costs one counter rather than
 /// the visited set a general cycle check would need.
 pub const MAX_DEPTH: u32 = 64;
+
+/// The most components a walk or a render of one surface visits.
+///
+/// The depth alone does not bound a cycle: a component that names itself twice doubles the work at
+/// every level. This does, at a count no readable surface reaches.
+pub const MAX_NODES: u32 = 50_000;
 
 /// The id every surface starts its walk from, named by the protocol rather than chosen here.
 const ROOT: &str = "root";
@@ -184,6 +192,9 @@ pub enum Kind {
         text: Option<Dynamic>,
         #[serde(default)]
         variant: Option<String>,
+        /// Kubiq's: a tone by name, never a colour.
+        #[serde(default)]
+        tone: Option<Dynamic>,
     },
     Image {
         #[serde(default)]
@@ -260,7 +271,13 @@ pub enum Kind {
         child: Option<String>,
         #[serde(default)]
         variant: Option<String>,
+        /// Kubiq's: the words of the button, for a payload that writes no `Text` child.
         #[serde(default)]
+        label: Option<Dynamic>,
+        /// Kubiq's: an icon before the words.
+        #[serde(default)]
+        icon: Option<Dynamic>,
+        #[serde(default, alias = "onClick")]
         action: Option<Action>,
         #[serde(default)]
         checks: Vec<CheckRule>,
@@ -436,7 +453,15 @@ struct CreateSurface {
 /// this parses what an agent sent, and every way it fails ends in the same place — a line above
 /// the preview saying why nothing is drawn.
 pub fn parse(source: &str) -> Result<Parsed, String> {
-    let envelope: Envelope = serde_json::from_str(source).map_err(|error| error.to_string())?;
+    read(serde_json::from_str(source).map_err(|error| error.to_string())?)
+}
+
+/// The same for a payload that is JSON already.
+pub fn parse_value(source: Value) -> Result<Parsed, String> {
+    read(serde_json::from_value(source).map_err(|error| error.to_string())?)
+}
+
+fn read(envelope: Envelope) -> Result<Parsed, String> {
     let create = envelope.create_surface;
     if create.components.is_empty() {
         return Err("`createSurface` carries no components".to_string());
@@ -494,6 +519,16 @@ fn component(raw: Value) -> Result<Component, String> {
         .remove("accessibility")
         .and_then(|value| serde_json::from_value(value).ok());
 
+    // Two spellings of one property are an error to serde, and the catalog's own is `action`.
+    if name == "Button" && props.contains_key("action") {
+        props.remove("onClick");
+    }
+    // The protocol keeps the name `Surface` for the root it makes itself, so the catalog publishes
+    // `SurfaceView`. A component written with the short name has no other meaning, and is that one.
+    let name = match name.as_str() {
+        "Surface" => "SurfaceView".to_string(),
+        _ => name,
+    };
     let kind = if BASIC.contains(&name.as_str()) {
         serde_json::from_value(Value::Object(props))
             .map_err(|error| format!("component `{id}` ({name}): {error}"))?
@@ -534,78 +569,108 @@ pub fn scoped(id: &str, scope: Scope<'_>) -> String {
 /// against `model` exactly as the renderer does, and it is bounded by [`MAX_DEPTH`] for the same
 /// reason: a payload may point two components at each other.
 pub fn walk(parsed: &Parsed, visit: &mut dyn FnMut(&Component, Scope<'_>)) {
-    descend(parsed, &parsed.surface.root, 0, Scope::default(), visit);
+    walk_in(&parsed.surface, &parsed.model, visit);
 }
 
+/// [`walk`] over a surface and a model that are held apart, as a live surface holds them.
+pub fn walk_in(surface: &Surface, model: &Value, visit: &mut dyn FnMut(&Component, Scope<'_>)) {
+    let mut left = MAX_NODES;
+    let mut visit = |component: &Component, scope: Scope<'_>| {
+        left = left.saturating_sub(1);
+        visit(component, scope);
+        left > 0
+    };
+    descend(
+        surface,
+        model,
+        &surface.root,
+        0,
+        Scope::default(),
+        &mut visit,
+    );
+}
+
+/// The ids an extension component draws, by the names every container of the catalog uses:
+/// `child`, `children` (a list or a template) and `actions`, when it is a list of ids.
+///
+/// A component that an edition registers takes its children under these names, or its inputs get no
+/// buffer.
+pub fn extension_children(props: &Map<String, Value>) -> Vec<Children> {
+    let one = props.get("child").and_then(Value::as_str);
+    let one = one.map(|id| Children::Explicit(vec![id.to_string()]));
+    let many = props
+        .get("children")
+        .and_then(|value| serde_json::from_value(value.clone()).ok());
+    let actions = props
+        .get("actions")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .map(Children::Explicit);
+    [one, many, actions].into_iter().flatten().collect()
+}
+
+/// One step of the walk. It answers whether the walk goes on.
 fn descend(
-    parsed: &Parsed,
+    surface: &Surface,
+    model: &Value,
     id: &str,
     depth: u32,
     scope: Scope<'_>,
-    visit: &mut dyn FnMut(&Component, Scope<'_>),
-) {
+    visit: &mut dyn FnMut(&Component, Scope<'_>) -> bool,
+) -> bool {
     if depth > MAX_DEPTH {
-        return;
+        return true;
     }
-    let Some(component) = parsed.surface.get(id) else {
-        return;
+    let Some(component) = surface.get(id) else {
+        return true;
     };
     if component
         .accessibility
         .as_ref()
         .is_some_and(|access| access.hidden)
     {
-        return;
+        return true;
     }
-    visit(component, scope);
+    if !visit(component, scope) {
+        return false;
+    }
 
     let mut children = |children: &Children| match children.template() {
         Some((path, template)) => {
             let base = scope.resolve(path);
-            let count = value::get(&parsed.model, &base)
+            let count = value::get(model, &base)
                 .and_then(Value::as_array)
                 .map_or(0, Vec::len);
-            for index in 0..count {
+            (0..count).all(|index| {
                 let item = format!("{base}/{index}");
-                descend(
-                    parsed,
-                    template,
-                    depth + 1,
-                    Scope {
-                        item: Some(&item),
-                        index: Some(index),
-                    },
-                    visit,
-                );
-            }
+                let scope = Scope {
+                    item: Some(&item),
+                    index: Some(index),
+                };
+                descend(surface, model, template, depth + 1, scope, visit)
+            })
         }
-        None => {
-            for child in children.ids() {
-                descend(parsed, child, depth + 1, scope, visit);
-            }
-        }
+        None => children
+            .ids()
+            .iter()
+            .all(|child| descend(surface, model, child, depth + 1, scope, visit)),
     };
 
     match &component.kind {
         Kind::Row { children: kids, .. }
         | Kind::Column { children: kids, .. }
         | Kind::List { children: kids, .. } => children(kids),
-        Kind::Card { child } | Kind::Button { child, .. } => {
-            if let Some(child) = child {
-                descend(parsed, child, depth + 1, scope, visit);
-            }
-        }
-        Kind::Tabs { tabs } => {
-            for tab in tabs {
-                descend(parsed, &tab.child, depth + 1, scope, visit);
-            }
-        }
-        Kind::Modal { trigger, content } => {
-            for child in [trigger, content].into_iter().flatten() {
-                descend(parsed, child, depth + 1, scope, visit);
-            }
-        }
-        _ => {}
+        Kind::Card { child } | Kind::Button { child, .. } => child
+            .iter()
+            .all(|child| descend(surface, model, child, depth + 1, scope, visit)),
+        Kind::Tabs { tabs } => tabs
+            .iter()
+            .all(|tab| descend(surface, model, &tab.child, depth + 1, scope, visit)),
+        Kind::Modal { trigger, content } => [trigger, content]
+            .into_iter()
+            .flatten()
+            .all(|child| descend(surface, model, child, depth + 1, scope, visit)),
+        Kind::Extension { props, .. } => extension_children(props).iter().all(children),
+        _ => true,
     }
 }
 
@@ -663,6 +728,21 @@ pub const EXAMPLES: &[Example] = &[
         origin: "written for this page — upstream has no payload using all eighteen",
         source: KITCHEN_SINK,
     },
+    Example {
+        name: "Workload explorer",
+        origin: "written for this page — a tree, a table, a log and a manifest over sample data",
+        source: EXPLORER,
+    },
+    Example {
+        name: "Dashboard",
+        origin: "written for this page — a grid with a chart of each kind over sample data",
+        source: DASHBOARD,
+    },
+    Example {
+        name: "Form and controls",
+        origin: "written for this page — every control and every state",
+        source: CONTROLS,
+    },
 ];
 
 const CONTACT_FORM: &str = include_str!("a2ui/contact-form.json");
@@ -672,6 +752,9 @@ const ICONS_AND_TEXT: &str = include_str!("a2ui/icons-and-text.json");
 const BINDINGS: &str = include_str!("a2ui/bindings.json");
 const KUBIQ_CATALOG_DEMO: &str = include_str!("a2ui/kubiq-catalog-demo.json");
 const KITCHEN_SINK: &str = include_str!("a2ui/kitchen-sink.json");
+const EXPLORER: &str = include_str!("a2ui/explorer.json");
+const DASHBOARD: &str = include_str!("a2ui/dashboard.json");
+const CONTROLS: &str = include_str!("a2ui/controls.json");
 
 /// Kubiq's own A2UI catalog: the eighteen by reference, plus what this renderer adds.
 ///

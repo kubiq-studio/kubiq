@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: The rail's Sink mode — the application's own test bench, twelve pages of fixtures with nothing behind them — a buffer, one page per special viewer, the style reference, the file picker in each shape a screen can ask for, the two settings layouts, a live conversation beside its bus traffic, the A2UI surface, the script scratchpad and the teamsim testbed.
 read_when: you are changing the kitchen sink's pages or fixtures, the A2UI renderer, the script scratchpad, the teamsim testbed, or looking for a surface to try a primitive on
-updated: 2026-12-22
-verified: 2026-12-15
-code_anchors: [crates/kubiq/src/state/sink.rs, crates/kubiq/src/app/sink.rs, crates/kubiq/src/ui/sink/mod.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/sink/docs.rs, crates/kubiq/src/ui/sink/style.rs, crates/kubiq/src/ui/sink/files.rs, crates/kubiq/src/ui/sink/settings.rs, crates/kubiq/src/ui/sink/script.rs, crates/kubiq/src/ui/sink/teamsim.rs, crates/kubiq/src/ui/sink/a2ui.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq/src/state/script.rs, crates/kubiq/src/state/teamsim.rs, crates/kubiq/src/state/a2ui.rs, crates/kubiq/src/state/a2ui/value.rs, crates/kubiq/src/state/a2ui/eval.rs, crates/kubiq/src/state/a2ui/action.rs, crates/kubiq/src/state/a2ui/live.rs, crates/kubiq/src/state/a2ui/svg.rs, crates/kubiq/src/state/a2ui/path.rs, crates/kubiq/src/state/a2ui/kubiq-catalog.json, crates/kubiq/src/ui/a2ui.rs, crates/kubiq/src/ui/a2ui/registry.rs, crates/kubiq/src/ui/a2ui/svg.rs, crates/kubiq/src/ui/a2ui/path.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/kit/menu.rs, _tools/teamsim/FORMAT.md, crates/kubiq/tests/a2ui.rs, crates/kubiq/tests/script.rs, crates/kubiq/tests/sink.rs]
+updated: 2026-12-24
+verified: 2026-12-24
+code_anchors: [crates/kubiq/src/state/sink.rs, crates/kubiq/src/app/sink.rs, crates/kubiq/src/ui/sink/mod.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/sink/docs.rs, crates/kubiq/src/ui/sink/style.rs, crates/kubiq/src/ui/sink/files.rs, crates/kubiq/src/ui/sink/settings.rs, crates/kubiq/src/ui/sink/script.rs, crates/kubiq/src/ui/sink/teamsim.rs, crates/kubiq/src/ui/sink/a2ui.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq/src/state/script.rs, crates/kubiq/src/state/teamsim.rs, crates/kubiq/src/state/a2ui.rs, crates/kubiq/src/state/a2ui/value.rs, crates/kubiq/src/state/a2ui/eval.rs, crates/kubiq/src/state/a2ui/action.rs, crates/kubiq/src/state/a2ui/live.rs, crates/kubiq/src/state/a2ui/svg.rs, crates/kubiq/src/state/a2ui/path.rs, crates/kubiq/src/state/a2ui/kubiq-catalog.json, crates/kubiq/src/state/a2ui/data.rs, crates/kubiq/src/state/a2ui/chart.rs, crates/kubiq/src/state/a2ui/transient.rs, crates/kubiq/src/ui/a2ui.rs, crates/kubiq/src/ui/a2ui/registry.rs, crates/kubiq/src/ui/a2ui/svg.rs, crates/kubiq/src/ui/a2ui/path.rs, crates/kubiq/src/ui/a2ui/tone.rs, crates/kubiq/src/ui/a2ui/icons.rs, crates/kubiq/src/ui/a2ui/text.rs, crates/kubiq/src/ui/a2ui/controls.rs, crates/kubiq/src/ui/a2ui/layout.rs, crates/kubiq/src/ui/a2ui/display.rs, crates/kubiq/src/ui/a2ui/table.rs, crates/kubiq/src/ui/a2ui/tree.rs, crates/kubiq/src/ui/a2ui/chart.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/kit/menu.rs, _tools/teamsim/FORMAT.md, crates/kubiq/tests/a2ui.rs, crates/kubiq/tests/capture/a2ui.rs, crates/kubiq/tests/script.rs, crates/kubiq/tests/sink.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly
 ---
@@ -64,10 +64,10 @@ real onboarding wizard (`AppState::open_onboarding`), the only caller of `kit::m
 **The A2UI page draws a surface an agent could send, from the JSON beside it.** A2UI is a protocol
 Kubiq does not own — `_docs/references/a2ui-protocol.md` is its wire and
 `_docs/references/a2ui-catalog.md` its component set — and this page is where the renderer for it is
-looked at before any agent drives one. A picker of seven example payloads sits over an editor on the
+looked at before any agent drives one. A picker of ten example payloads sits over an editor on the
 right; the left is what `state::a2ui::parse` made of whatever that editor holds, re-read when the
-buffer changes rather than on every frame. Four of the seven are upstream conformance fixtures and
-three are written here, and the page says which is which, because whether the renderer handles real
+buffer changes rather than on every frame. Four of the ten are upstream conformance fixtures and
+six are written here, and the page says which is which, because whether the renderer handles real
 agent output turns on it.
 
 **A payload that stops parsing puts the reason above the last surface that did, rather than in place
@@ -75,6 +75,16 @@ of it.** The banner is the whole of the report, and the drawing under it stays: 
 would drop every field buffer with it and throw away what the reader typed into the drawing, which
 is exactly what a half-finished keystroke in the editor must not cost. A payload that *does* parse
 resets the data model instead of merging into it, because the payload carries one.
+
+**A surface changes in place (`D309`).** `Live::apply` takes the four messages of the protocol:
+`createSurface`, `updateComponents`, `updateDataModel` and `deleteSurface`. It applies a message whole
+or not at all, and the error is a sentence. `updateComponents` replaces components by id, and its
+`removed` list takes components away. The page's own editor sends only whole payloads.
+
+**`Host<V>` gives a surface to a view of any type.** The view says where its `Live` is and what to do
+with an event. `Host` applies messages, writes values and keeps the entities in step.
+`ui::a2ui::hooks` makes the callbacks of the renderer from it. The A2UI page and the script page both
+use one.
 
 **The surface's inputs are live, and every write lands in the data model.** A2UI carries values in a
 data model addressed by JSON Pointer, and `state/a2ui/value.rs` is that pointer: it reads, it
@@ -84,11 +94,16 @@ removes. `state/a2ui/eval.rs` is what a bound property resolves through — a li
 reserved `@index`. Every keystroke, tick, choice and nudge funnels through the single mutator in
 `state/a2ui/live.rs`, so every other component bound to that pointer redraws with it.
 
-**A text input costs an entity; nothing else does.** One `Entity<InputState>` per text field, in a
-map keyed by component id, allocated when the payload is re-parsed and never during a render, with
-its subscription parked in the same map — so clearing the map is the whole teardown. A checkbox, a
-choice and a slider are clicks and hold no entity. Tabs and modals are keyed by component id the
-same way, because where a reader has navigated to is not a value the agent is owed.
+**A text input and a slider cost an entity. Nothing else does.** The maps of `Live` hold them by
+component id and template item. `Host::sync` allocates them after a message or a write, and never
+during a render. An input whose id and pointer stay the same keeps its entity, its cursor and its
+focus. Its text changes only when the model says something else. Tabs and modals are keyed by
+component id the same way, because where a reader has navigated to is not a value the agent is owed.
+
+**The state of a control is not in the data model.** An open list, a hover, a scroll offset and a
+drag are in the `Transient` store of the surface (`state/a2ui/transient.rs`). Some properties, such
+as the sort of a `Table`, can bind to the model. A property that is not bound keeps its value in the
+component until the payload changes it.
 
 **A templated list expands once per item the pointer finds, and a relative path resolves against
 that item.** A `TextField` bound to `qty` inside a row over `/items` writes `/items/2/qty` in the
@@ -106,10 +121,40 @@ nothing, which is `D115`.
 **The component set is a registry rather than a closed enum, and Kubiq ships a catalog of its own.**
 `ui/a2ui/registry.rs` is a table of name against drawing function; a component in neither the basic
 catalog nor that table keeps its props and draws a placeholder. What the table is held to is
-`crates/kubiq/src/state/a2ui/kubiq-catalog.json`, embedded in the binary, which extends the basic
-catalog with exactly one component — `Svg` — and which `crates/kubiq/tests/a2ui.rs` checks the
-registry against name for name. `D114` is why there are two sources of truth and one test between
-them.
+`crates/kubiq/src/state/a2ui/kubiq-catalog.json`, embedded in the binary, and
+`crates/kubiq/tests/a2ui.rs` checks the registry against it name for name. `D114` is why there are
+two sources of truth and one test between them. An edition adds components with
+`registry::register`, and a built-in name always wins (`D309`).
+
+**Kubiq's catalog holds what a tool needs.** The JSON file has the properties of each component.
+
+| Group | Components |
+|---|---|
+| Controls | `IconButton`, `Select`, `Segmented` |
+| Layout | `Toolbar`, `Spacer`, `Panel`, `Grid`, `Cell`, `Split`, `Scroll` |
+| Display | `Badge`, `Status`, `Progress`, `Stat`, `KeyValue`, `Empty`, `Code`, `Log`, `Svg` |
+| Data | `Table`, `Tree`, `Chart` |
+| Embedding | `SurfaceView` |
+
+- **`tone` is a name, never a colour.** `ui/a2ui/tone.rs` is the one place that maps it to a token.
+- **An `Icon` takes a Kubiq name or a Lucide name.** `ui/a2ui/icons.rs` also knows the names that the
+  Lucide set changed.
+- **A `Table`, a `Tree`, a `Log` and a `Code` draw only the rows on the screen.**
+- **A `Grid` makes its cells wider when it is narrow**, below 720 pixels.
+- **A component that fills takes the height of its place.** `live::filling` finds these components
+  from the payload. A surface that fills has no page padding and no page scroller.
+- **`SurfaceView` draws what the host gives it.** The host supplies the hook `Ctx::embed`. A host with
+  no hook gets a line of text. The protocol reserves the name `Surface`, and a payload that uses it
+  gets `SurfaceView`.
+
+**A `Chart` has eight forms**: line, area, bar, stacked, scatter, donut, heatmap and gauge.
+`state/a2ui/chart.rs` computes the ticks, the formats and the smooth line, and it draws nothing. A null
+is a gap. The colours come from `theme::db_chart`, or from a tone. A crosshair and a tooltip read the
+values under the pointer. A drag across a time axis sends `onRange`.
+
+**An event of a component carries what was clicked.** `action::fire` makes the envelope for both
+pages. It merges the row, the node or the range into the context that the author wrote. The author's
+own keys win. Only a `Button` is blocked by a failing check.
 
 **Two routes draw vector art, and which one a payload takes is a security question.** `Svg` carries
 markup, so `state/a2ui/svg.rs` checks it against an allow-list before anything is drawn. It checks the
@@ -162,7 +207,7 @@ what was asked for and refused.
 top.** The payload is exactly what the A2UI page's own editor takes, and the page draws it in its
 right half when the switch there is set to *Panel* rather than *Docs* — a Panel pill carries a dot
 whenever the last run declared one. Because nothing survives a run, there is no closure left to call
-on a click: `fire_script_a2ui_action` does the A2UI page's own envelope-and-blocking-check work and
+on a click: `script_panel_fired` takes the event that `Host::fire` resolved and
 then re-runs the whole script with a `ScriptEvent` in hand, and the handler the second declaration
 registers is called once the script has finished evaluating. `kubiq.sink.event()` answers that event,
 or `null` on a plain Run, which is what lets a script branch on whether it is being replayed and stay
@@ -347,8 +392,7 @@ reaches it through `script_facts` (builds the `HostFacts` from the project snaps
 the window's `search`), `run_sink_script` and `replay_sink_script` (both funnel into
 `start_sink_script`, which spawns the evaluation off the window and lands the answer through
 `ScriptDemo::seq`), `land_sink_script_panel` (parses a declared payload into `ScriptDemo::a2ui`),
-`validate_sink_script`, `fire_script_a2ui_action` (the panel's own envelope-and-blocking-check work,
-then a replay), and the option setters in `app/sink.rs` — and nothing else reaches it.
+`validate_sink_script`, `script_panel_fired` (takes a resolved event, then replays), and the option setters in `app/sink.rs` — and nothing else reaches it.
 `crates/kubiq/tests/script.rs` drives that facade directly and is a target of the `quickjs` feature,
 so a build without the interpreter compiles no test that needs one.
 The modal is raised from `mod.rs` rather than from `style.rs`, because exactly one may be up and
