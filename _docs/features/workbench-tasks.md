@@ -797,7 +797,7 @@ sends `AssignAgent` for the task and renames the agent to the task's key, both b
 prompt.
 
 **A copy on the board can be kept in step with its item, and a card says what that made of it.**
-[`../inbox/task-sources-proposal.md`](../inbox/task-sources-proposal.md), `D187` and `D188` hold the
+[`../inbox/partial/task-sources-proposal.md`](../inbox/partial/task-sources-proposal.md), `D187` and `D188` hold the
 design of the synchronisation. The board shows these things, and none of them names a provider:
 
 - **A badge on the card**, beside the link chip, when the sync layer did something worth saying.

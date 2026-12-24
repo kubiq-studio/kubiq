@@ -6,7 +6,7 @@
 //!
 //! The installed binary is xAI's official `grok` CLI (Rust), version 1.0.13 as of the
 //! 2026-09-10 capture — **not** the npm `@vibe-kit/grok-cli` this module originally assumed.
-//! See `_docs/wip/grok-acp-capture.md` for what was verified live and `_docs/harness/grok.md`
+//! See `_docs/inbox/completed/grok-acp-capture.md` for what was verified live and `_docs/harness/grok.md`
 //! for the corrected reference. The identity swap does not change the isolation story below:
 //! both programs anchor on `~/.grok/` and `~/.agents/skills/`.
 //!
@@ -60,7 +60,7 @@
 //! instead.
 //!
 //! Verified 2026-09-10 against the installed `grok` 1.0.13 binary (see
-//! `_docs/wip/grok-acp-capture.md`): `grok agent stdio` is a real ACP endpoint,
+//! `_docs/inbox/completed/grok-acp-capture.md`): `grok agent stdio` is a real ACP endpoint,
 //! and the agent-mode flags (`-m/--model`, `--reasoning-effort`,
 //! `--always-approve`) go *between* `agent` and `stdio`, not after it — see
 //! `provision`'s `IoModes::Structured` arm.
@@ -111,7 +111,7 @@ impl Grok {
                 // `session/load` (from `Provisioned::resume`), so neither
                 // `--prompt` nor `--session` belongs on this argv.
                 //
-                // Per the 2026-09-10 capture (`_docs/wip/grok-acp-capture.md`
+                // Per the 2026-09-10 capture (`_docs/inbox/completed/grok-acp-capture.md`
                 // §3), `grok agent stdio` DOES take agent-mode flags, but only
                 // *between* `agent` and `stdio` — `grok agent --model
                 // grok-4.6 --reasoning-effort high --always-approve stdio`.
@@ -164,7 +164,7 @@ impl Grok {
                 }
                 // Reasoning effort: `--reasoning-effort <level>` (top-level
                 // flag, same spelling as the agent-mode one — see
-                // `_docs/wip/grok-acp-capture.md` §3-4). Only added when set.
+                // `_docs/inbox/completed/grok-acp-capture.md` §3-4). Only added when set.
                 if let Some(effort) = &spec.thinking {
                     args.push("--reasoning-effort".to_string());
                     args.push(effort.clone());
@@ -262,7 +262,7 @@ impl Harness for Grok {
         }
     }
 
-    /// Corrected per the 2026-09-10 capture (`_docs/wip/grok-acp-capture.md`): the installed
+    /// Corrected per the 2026-09-10 capture (`_docs/inbox/completed/grok-acp-capture.md`): the installed
     /// binary is xAI's official `grok` 1.0.13, not the npm `@vibe-kit/grok-cli` this module
     /// previously assumed, and it has an explicit `grok models` command (there is no
     /// `~/.grok/models_cache.json` to read instead). Shell out to it and parse the ids off
@@ -303,7 +303,7 @@ impl Harness for Grok {
     }
 
     /// Grok's own four reasoning-effort levels, verified live against `grok agent stdio`'s ACP
-    /// `initialize` response (`_docs/wip/grok-acp-capture.md` §2, §7): every model's
+    /// `initialize` response (`_docs/inbox/completed/grok-acp-capture.md` §2, §7): every model's
     /// `_meta.reasoningEfforts` lists `xhigh`/`high`/`medium`/`low` in that wire order, each with
     /// `supportsReasoningEffort: true` and `high` marked `default: true`. `--reasoning-effort
     /// low` is confirmed honoured by `grok agent stdio` (§7). Fixed CLI/API enum, not probed —
@@ -337,7 +337,7 @@ impl Harness for Grok {
 
     /// The six values Grok's own top-level `--permission-mode <mode>` accepts (verified against
     /// the bundled user guide and `grok --help`, 1.0.13 — see
-    /// `_docs/wip/grok-acp-capture.md` §4). Fixed CLI enum, not probed — see
+    /// `_docs/inbox/completed/grok-acp-capture.md` §4). Fixed CLI enum, not probed — see
     /// [`super::Harness::modes`]. Only meaningful on the passthrough path: `grok agent stdio`
     /// (the structured/ACP seam) has no permission-mode selector at all, just
     /// `--always-approve`/`_meta.yoloMode` (see `provision`'s `IoModes::Structured` arm).

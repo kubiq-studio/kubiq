@@ -346,7 +346,7 @@ pub fn settings_height() -> f32 {
 
 /// The nav's width when the window is narrower than [`SETTINGS_NARROW_BELOW`].
 pub const SETTINGS_NAV_WIDTH_NARROW: f32 = 180.0;
-/// The window width under which the settings nav narrows (`_docs/wip/settings-ux.md`, D12).
+/// The window width under which the settings nav narrows (`_docs/inbox/completed/settings-ux.md`, D12).
 pub const SETTINGS_NARROW_BELOW: f32 = 1280.0;
 /// The pinned bar at the top of a settings section (`ui::kit::section_bar`).
 pub const SETTINGS_SECTION_BAR: f32 = 40.0;
@@ -376,7 +376,7 @@ thread_local! {
 }
 
 /// The space a settings dialog keeps free between its edge and the window's edge, on each axis
-/// (`_docs/wip/settings-ux.md`, D12).
+/// (`_docs/inbox/completed/settings-ux.md`, D12).
 pub const SETTINGS_DIALOG_MARGIN: f32 = 24.0;
 
 /// A settings dialog's size in a window `viewport` wide and high: the design size, or the window
@@ -454,7 +454,7 @@ pub fn task_panel_width() -> f32 {
 
 // ── Markdown preview typography ─────────────────────────────────────
 //
-// `_docs/inbox/markdown-improvement-proposal.md` §3–§7 (T-116). Every value here is a ratio over
+// `_docs/inbox/partial/markdown-improvement-proposal.md` §3–§7 (T-116). Every value here is a ratio over
 // the body font size (`font(Family::Content, Role::Body)`), so a font-size or zoom change scales
 // the whole preview rather than leaving one part of it behind — the proposal's principle 6.
 //

@@ -4,8 +4,8 @@ title: The planning system — what remains open
 kind: wip
 status: draft
 summary: What is still undecided about the planning flow — missions, plans and their annotations — after all seven staged slices (T-56 through T-62) and the follow-on provenance work (T-94) shipped. The built design lives in `features/workbench-tasks.md`, `tech/transport-contract.md` and `tech/decisions.md` (`D157` through `D161`); this file is only the remainder.
-read_when: you are picking up T-85, or deciding whether a mission should inherit anything from its parent, or whether `require plan` should gate anything
-updated: 2026-11-01
+read_when: you are picking up T-85, or deciding whether a mission should inherit anything from its parent
+updated: 2026-12-24
 verified: 2026-11-01
 code_anchors: [crates/kubiq/src/state/document.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/plan/service.rs, crates/kubiq-proto/src/plan.rs]
 depends_on: [feat-workbench, tech-transport, tech-decisions, wip-kb]
@@ -25,7 +25,7 @@ provenance), `D158` (an agent definition's project scope), `D159` (the annotatio
 id), `D160` (the plan editor is native, not a web-panel tenant) and `D161` (the family is keyed by
 a `DocumentHandle`, and a project file's sidecar lives beside the file).
 
-What remains is one blocked card and two open questions.
+What remains is one blocked card and one open question.
 
 ## Open items
 
@@ -40,9 +40,8 @@ What remains is one blocked card and two open questions.
   for one format, kept rather than migrated.
 
   **The interface half is built** (T-124): `ViewLayout::Annotation` is markdown's fourth position,
-  `crate::state::plan::file_document` is called from `AppState::open_file_document`, and the
-  surface a tab draws there is the plan editor's own — `ui/document.rs`, with `ui/plan.rs` reduced
-  to the dialog frame around it. Agent integration for a file document's annotations is still an
+  `OpenFile::document` answers `crate::state::plan::file_document` for a file tab, and the
+  surface a tab draws there is the plan editor's own, `ui/document.rs`. Agent integration for a file document's annotations is still an
   explicitly later card: in plan mode they feed the agents through `kubiq-doc` by `task_id`; a file's
   reach them through `kubiq-doc` by `path`.
 - **T-85 — what a knowledge-base attachment becomes in a chat prompt.** Three candidates: a
@@ -52,10 +51,8 @@ What remains is one blocked card and two open questions.
   folded into `PromptAgent { text }` at send — and picking from the knowledge base is not wired
   into the composer's file picker at all yet, which is a KB-aware picker for whichever answer this
   becomes. Undecided.
-- **Does `require plan` do anything mechanical**, or is it only a reminder? The new-mission dialog
-  built it as a reminder — one more sentence in the assistant's opening turn
-  (`state/new_mission.rs::mission_briefing()`) — deliberately, on the reading that a gate is a
-  separate decision. It could instead hold a mission out of `Done` until a plan exists.
+- **`require plan` is not a question any more.** The new-mission dialog has no such option. It takes an
+  initial plan from a file or a paste, or none (`state/new_mission.rs::PlanSource`).
 - **Does a child inherit anything from its parent** — labels, colour, session, assignee? Nothing
   does today; `parent: Option<TaskId>` carries no propagation.
 

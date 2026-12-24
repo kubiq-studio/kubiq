@@ -181,7 +181,7 @@ fn scan_and_publish(app: &AppState, key: &str, source: &str) -> (Option<String>,
 }
 
 /// The typography this preview draws with, from the window's width preset and density —
-/// `_docs/inbox/markdown-improvement-proposal.md` §3–§7 (T-116). Returns the [`TextViewStyle`]
+/// `_docs/inbox/partial/markdown-improvement-proposal.md` §3–§7 (T-116). Returns the [`TextViewStyle`]
 /// and the body line height it was built with, since the caller needs the line height again for
 /// the top/bottom insets.
 ///

@@ -100,7 +100,7 @@ Furniture in `ui/kit/settings.rs` and `ui/kit/controls.rs`. The owning descripti
 `_docs/features/workbench.md` ("Every settings page follows one set of rules"). The reference
 implementations are the Remote section (`ui::settings::remote_section`, `ext::remote`) and the
 Agent definitions section (`ui/agent_definitions.rs`, one renderer for both dialogs). The history of
-the restructure is `_docs/wip/settings-ux.md`. `just settings-lint` checks the rules that a grep can
+the restructure is `_docs/inbox/completed/settings-ux.md`. `just settings-lint` checks the rules that a grep can
 check.
 
 | Use | Signature | When |
@@ -172,7 +172,7 @@ goes in `SettingsState::errors` under the section's `SettingsSection` key and dr
 ### Review checklist
 
 Run `just ux-shots --only <section> --size 1440x900 --size 1024x640` and check each shot. The codes
-are the design decisions of `_docs/wip/settings-ux.md` §8.
+are the design decisions of `_docs/inbox/completed/settings-ux.md` §8.
 
 | D | Check |
 |---|---|

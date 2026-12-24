@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: A session is a named piece of work that owns a folder and outlives the agents inside it; a workspace is one running agent within it, and the two have separate lifecycles.
 read_when: you are changing how sessions are created, attached to, persisted, or how an agent is spawned into one
-updated: 2026-12-22
+updated: 2026-12-24
 verified: 2026-11-07
 code_anchors: [crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/agent.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/history.rs, crates/agent-manager/src/session.rs]
 depends_on: [tech-transport]
@@ -241,7 +241,7 @@ unconfined.
 
 The spawn path, in order: look the project's record up and probe its folder, refusing before
 anything is opened if it cannot be worked in; resolve the working directory from that record and the
-optional path below it; resolve the agent type, falling back to what the session starts by default;
+optional path below it; resolve the agent type, falling back to the user's default shell;
 compose the run when the library knows that type, which resolves what it is composed of — the picks
 the spawn carried, and the account, model and MCP servers an agent definition names, included — provisions its
 configuration directory, and resolves the policy it runs under; register the pane with the MCP

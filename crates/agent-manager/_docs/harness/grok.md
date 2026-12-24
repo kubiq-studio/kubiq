@@ -9,7 +9,7 @@ Vendor: **xAI** — the official `grok` CLI (Rust binary), talking to xAI's own 
 > `@vibe-kit/grok-cli`, which happens to install a same-named `grok` binary. The harness actually
 > installed and driven by `crates/agent-manager/src/harness/grok.rs` is xAI's own official CLI,
 > version **1.0.13**, captured live on 2026-09-10 — see
-> [`_docs/wip/grok-acp-capture.md`](../../../../_docs/wip/grok-acp-capture.md) for the raw frames.
+> [`_docs/inbox/completed/grok-acp-capture.md`](../../../../_docs/inbox/completed/grok-acp-capture.md) for the raw frames.
 > Sections below are corrected where the capture contradicts the old npm-CLI assumptions (binary
 > identity, on-disk layout, CLI surface, ACP behaviour, model/reasoning, permissions). Sections not
 > yet re-verified against 1.0.13 (Sub-agents, MCP servers, Skills, Slash commands, most of
@@ -133,7 +133,7 @@ override user settings per key.
 | Slash commands | partial | Built-in TUI commands only; no documented custom-command file format  |
 | Auth           | full    | `GROK_API_KEY` / `-k` / `apiKey`; `GROK_BASE_URL` for endpoint         |
 | Permissions    | partial | `--permission-mode <mode>` (6 values, passthrough only, verified 2026-09-10); on the ACP path only `--always-approve`, which the two ask-nothing modes map onto; `_meta.yoloMode` unused; no allow/deny rule file |
-| Structured I/O | full    | ACP over `grok agent stdio`; generic `AcpBridge`, captured live 2026-09-10 — the mandatory `authenticate`, the vendor `models`/`x.ai/sessionConfig` pickers, the per-model context window and the child sessions a spawn streams on are all read. See "ACP mode" below and `_docs/wip/grok-acp-capture.md` |
+| Structured I/O | full    | ACP over `grok agent stdio`; generic `AcpBridge`, captured live 2026-09-10 — the mandatory `authenticate`, the vendor `models`/`x.ai/sessionConfig` pickers, the per-model context window and the child sessions a spawn streams on are all read. See "ACP mode" below and `_docs/inbox/completed/grok-acp-capture.md` |
 | Policies       | full    | `AGENTS.md` (always-on instruction content)                           |
 
 "Support" is the `agent-manager` view of how completely the feature is
@@ -329,7 +329,7 @@ own config home, signed in there by `am account login` or the first run, and ref
 
 Corrected 2026-09-10 against the installed 1.0.13 binary and its bundled user guide
 (`~/.grok/docs/user-guide/15-agent-mode.md`, `22-permissions-and-safety.md`; see
-`_docs/wip/grok-acp-capture.md` §4). The npm CLI's workspace-trust/sandbox-flag model described
+`_docs/inbox/completed/grok-acp-capture.md` §4). The npm CLI's workspace-trust/sandbox-flag model described
 below has **not** been re-verified and may not apply to the official binary at all.
 
 The official binary's permission surface has three layers, none of which is an allow/deny rule
@@ -435,7 +435,7 @@ If a coordinator needs the exact per-field JSON shape, capture a live
 speaking newline-delimited JSON-RPC 2.0 — captured live 2026-09-10 (`grok` 1.0.13). This is the
 launch `am` drives for every structured run of this harness, through the harness-neutral
 `AcpBridge` (`src/io/acp_client.rs`) rather than any Grok-specific wire — see
-[`../io-modes.md`](../io-modes.md) and, for the full captured frames, `_docs/wip/grok-acp-capture.md`
+[`../io-modes.md`](../io-modes.md) and, for the full captured frames, `_docs/inbox/completed/grok-acp-capture.md`
 (authoritative over the summary below; this section will go stale before that capture does).
 
 Structured argv, verified 2026-09-10:
@@ -679,7 +679,7 @@ structured run sidesteps both by going through ACP instead.
 
 ## Sources
 
-- [`_docs/wip/grok-acp-capture.md`](../../../../_docs/wip/grok-acp-capture.md) — live capture
+- [`_docs/inbox/completed/grok-acp-capture.md`](../../../../_docs/inbox/completed/grok-acp-capture.md) — live capture
   against the installed `grok` 1.0.13 (xAI, Rust), 2026-09-10: binary identity, `~/.grok/` layout,
   `grok agent [options] stdio` argv, ACP `authenticate`/model/mode/subagent behaviour,
   `--permission-mode` values, `--always-approve`/`_meta.yoloMode`. **Authoritative over the rest of

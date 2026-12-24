@@ -279,7 +279,7 @@ categories:
       goal: how many comments a task has, as a speech balloon
       keywords: [balloon, comment, comments, speech, note]
 
-  # The settings navs' own marks (`_docs/wip/settings-ux.md` §5), adopted where the borrowed glyph
+  # The settings navs' own marks (`_docs/inbox/completed/settings-ux.md` §5), adopted where the borrowed glyph
   # was already worn by another row of the same nav.
   settings:
     settings-policies:

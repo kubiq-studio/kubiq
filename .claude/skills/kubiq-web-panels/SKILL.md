@@ -52,10 +52,10 @@ conversation, not an editor of a file:
 |---|---|
 | Adding a tenant, or changing what a panel may do | `_docs/tech/decisions.md` — `D104`–`D109` |
 | Touching the bundle fetch or the messages around it | `_docs/tech/transport-contract.md`, the web asset family |
-| Touching the server, the routes or the CSP | `_docs/wip/web-panel-phase2.md`, `_docs/wip/web-panel-phase45.md` |
-| Touching the canvas, its stage or its packs | `D295`, the canvas family of `_docs/tech/transport-contract.md`, `_docs/wip/agent-figures.md` |
-| Touching the bundle mirror or the manifest | `_docs/wip/web-panel-phase3.md` |
-| Touching the loader, the header or the `Edit` layout | `_docs/wip/web-panel-phase6.md`, `_docs/features/workbench-ide.md` |
+| Touching the server, the routes or the CSP | `_docs/inbox/completed/web-panel-phase2.md`, `_docs/inbox/completed/web-panel-phase45.md` |
+| Touching the canvas, its stage or its packs | `D295`, the canvas family of `_docs/tech/transport-contract.md`, `_docs/inbox/completed/agent-figures.md` |
+| Touching the bundle mirror or the manifest | `_docs/inbox/completed/web-panel-phase3.md` |
+| Touching the loader, the header or the `Edit` layout | `_docs/inbox/completed/web-panel-phase6.md`, `_docs/features/workbench-ide.md` |
 | Restyling anything on screen | `_docs/tech/ui-and-design.md`, plus the `kubiq-ui` skill |
 
 Your change updates the documents it touched, in the same commit. `just docs-touched` names them.

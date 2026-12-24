@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Settings guardrails (_docs/wip/settings-ux.md §8): fail on a hit under crates/kubiq/src/ui/.
+# Settings guardrails (_docs/inbox/completed/settings-ux.md §8): fail on a hit under crates/kubiq/src/ui/.
 # Run by `just settings-lint`, which `just verify` includes.
 # A line that must keep a flagged shape carries `// settings-lint: allow`.
 set -u

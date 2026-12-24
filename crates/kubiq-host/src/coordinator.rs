@@ -1006,7 +1006,7 @@ fn default_model_id(models: &[CachedModel]) -> String {
 
 /// The one `model` [`ConfigOption`] a pending agent's picker gets: a select filled from what the
 /// harness discovered, or — when it could not answer — a single "Default" choice. Per
-/// `_docs/wip/agent-setup.md`'s P3: "one that cannot answer must offer 'whatever it defaults to'
+/// `_docs/inbox/completed/agent-setup.md`'s P3: "one that cannot answer must offer 'whatever it defaults to'
 /// rather than an empty picker." An empty `current`/`value` is what tells `launch_pending` to pass
 /// no `--model` flag at all.
 ///
@@ -5076,7 +5076,7 @@ impl Coordinator {
             } => {
                 // Nothing is running yet: the pick is only remembered, for `launch_pending` to
                 // pass as `RunFlags.model` — a model cannot change after launch (see
-                // `_docs/wip/agent-setup.md`'s Traps), so a live conversation still goes through
+                // `_docs/inbox/completed/agent-setup.md`'s Traps), so a live conversation still goes through
                 // `drive`/`Conversation::set_config` exactly as before.
                 if self.pending_conversations.contains_key(&agent_id) {
                     if !self.drives(client, agent_id) {
@@ -6199,7 +6199,7 @@ impl Coordinator {
     /// Register a conversation the window asked for, without starting its harness.
     ///
     /// P3's ordering: a model reaches a harness only as a launch flag (see
-    /// `_docs/wip/agent-setup.md`), so it must be chosen before the harness exists. What used to
+    /// `_docs/inbox/completed/agent-setup.md`), so it must be chosen before the harness exists. What used to
     /// be one eager step is now two — this settles the folder, mints the `WorkAgent` and answers
     /// `ConversationStarted` at once, so the window can draw a loader; [`Self::launch_pending`]
     /// is what actually spawns the harness, on the first prompt.

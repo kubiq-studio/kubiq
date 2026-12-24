@@ -269,7 +269,7 @@ def load_ui_catalogue(errors: list[str]) -> set[str] | None:
     unknown even though the interface itself considers it real. `rail_mode()` today maps every
     `RailMode` onto one of the literal `RAIL_MODE_*` consts already in `CATALOGUE`, so this
     limitation has no false negative today — but a regex over Rust cannot know that stays true
-    tomorrow, only that it is true now. This is the same gap `inbox/ui-id-proposal.md` §3 argues for
+    tomorrow, only that it is true now. This is the same gap `inbox/partial/ui-id-proposal.md` §3 argues for
     solving with a data catalogue (`ui-targets.toml`) rather than a Rust `const` list: a data file a
     script can parse exactly is not a text pattern a script can only approximate. Treat this
     function as a best-effort cross-check with a known false-negative mode, not as a proof that a

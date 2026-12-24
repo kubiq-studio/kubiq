@@ -224,7 +224,7 @@ and one opaque payload per panel written by the panel itself — and rebuilds it
 registry keyed by panel name. A name whose builder is missing becomes a placeholder carrying its
 payload forward, so an unknown panel is preserved rather than silently deleted on the next save.
 
-That fits the seam [`config-persistence-proposal.md`](../config-persistence-proposal.md) already
+That fits the seam [`config-persistence-proposal.md`](../partial/config-persistence-proposal.md) already
 proposes, without extending it: the layout is **view state, and the host stores it as an opaque value
 it never parses**, keyed by project. Kubiq writes nothing inside the project's folder. This resolves
 `G13` and more than it asked for — sizes, visibility, arrangement and which files were open, in one
@@ -299,6 +299,6 @@ restored layout should offer to respawn the harnesses it dropped, which waits on
 - [`../tech/ui-and-design.md`](../../tech/ui-and-design.md) — the tokens and conventions the skin keeps
 - [`file-viewers-proposal.md`](./file-viewers-proposal.md) — what the centre's panels draw
 - [`../tech/architecture.md`](../../tech/architecture.md) — the rules a moved pane may not break
-- [`config-persistence-proposal.md`](../config-persistence-proposal.md) — the view store §7's layout blob goes into
+- [`config-persistence-proposal.md`](../partial/config-persistence-proposal.md) — the view store §7's layout blob goes into
 - [`../tech/decisions.md`](../../tech/decisions.md) — `D17`, `D18` and `D25`, which §4 and §10 touch
 - [`../backlog.md`](../../backlog.md) — `G6`, `G13` and `Q1`

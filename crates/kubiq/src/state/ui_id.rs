@@ -373,7 +373,7 @@ pub struct TargetInfo {
 /// The sentence bound to each name.
 ///
 /// **A `const` table today and not necessarily tomorrow.** §2.5 of the design leaves the binding
-/// open and `inbox/ui-id-proposal.md` argues for a `ui-targets.toml` with a packer behind it, so
+/// open and `inbox/partial/ui-id-proposal.md` argues for a `ui-targets.toml` with a packer behind it, so
 /// this is deliberately the *only* place the text lives and [`describe`] is the only way to it.
 /// Nothing outside this module reads `DESCRIPTIONS`; replacing it with a generated table, or with
 /// a file read at startup, is then a change to this module and to nothing else. That boundary is

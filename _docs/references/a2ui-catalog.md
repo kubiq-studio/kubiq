@@ -200,4 +200,4 @@ canvas-backed `Chart` component as its example.
 ## Related docs
 
 - [A2UI protocol — the wire](./a2ui-protocol.md) — envelopes, binding and catalog negotiation.
-- [Proposal — A2UI surfaces in Kubiq](../inbox/a2ui-proposal.md) — the cost of drawing these in GPUI.
+- [Proposal — A2UI surfaces in Kubiq](../inbox/partial/a2ui-proposal.md) — the cost of drawing these in GPUI.

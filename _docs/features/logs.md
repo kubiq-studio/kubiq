@@ -5,7 +5,7 @@ kind: feature
 status: current
 summary: One sink every subsystem writes its diagnostics to, and the console panel that reads it back with a subsystem selector and a level floor.
 read_when: you are adding a log event, adding or renaming a subsystem, changing what the console shows or where it sits, or chasing why something the application did left no trace
-updated: 2026-11-05
+updated: 2026-12-24
 verified: 2026-12-15
 code_anchors: [crates/kubiq-proto/src/log.rs, crates/kubiq/src/state/logs.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/state/dock.rs, crates/kubiq-app/src/lib.rs]
 depends_on: [tech-architecture, feat-panes]
@@ -16,7 +16,7 @@ review_cycle: monthly
 
 ## Purpose
 
-Kubiq runs several things at once that can fail independently: a window, a coordinator per window,
+Kubiq runs several things at once that can fail independently: each window, the coordinator,
 a pseudo-terminal and a reader thread per pane, and the harness library composing a run underneath
 all of it. When one of them misbehaves, the question is always the same — what did the others say
 while it happened. The log system answers it in one place: every subsystem's diagnostics land in one
@@ -56,8 +56,8 @@ arrives, and the count of what went is kept and reported beside the record count
 that silently loses its beginning is a console that lies.
 
 **One ring for the whole process.** Every window's console shows every window's subsystems, which is
-the point: two windows mean two coordinators, and a question about one of them is usually asked from
-the other. Clearing empties it for all of them at once.
+the point: one host serves every window, and a question about one window is often asked from
+another. Clearing empties it for all of them at once.
 
 **What reaches the ring is `RUST_LOG`'s decision.** With nothing set, Kubiq's own modules and the
 harness library are collected down to debug and everything else only when it complains —
@@ -191,7 +191,8 @@ the file layer it did not add. The ring layer turns an event into a `LogRecord` 
 timestamp, level, subsystem, target, and the message with its fields — and pushes it into a
 `VecDeque` of shared records under a mutex. `Subsystem::of` is the module-to-subsystem map, and it
 tests the specific prefixes first, because `kubiq_host::pty` is also `kubiq_host`, and the bare
-`kubiq` arm is last because every one of Kubiq's crates starts with it. A target is the emitting
+`kubiq` arm is last because every one of Kubiq's crates starts with it, so a host module that no
+earlier arm names files under UI. A target is the emitting
 module's path, so it carries the crate name: the map is `kubiq_host::pty`, `kubiq_host::coordinator`,
 `kubiq_host::conversation`, `kubiq_proto::bus`, `kubiq_host::mcp`, `kubiq_host::search`,
 `kubiq_host::watch`, and — tested before the bare `kubiq` arm — `kubiq_host::web_assets`,

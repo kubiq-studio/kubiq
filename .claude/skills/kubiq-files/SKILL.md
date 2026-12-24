@@ -28,7 +28,7 @@ watch/    what moved on disk                   FileHit, LineHit  state/search.rs
 | Adding or changing a file / search message | `_docs/tech/transport-contract.md` — the file family, the host browse family, the search family |
 | Changing the explorer, the file dialogs or the editor's tabs | `_docs/features/workbench-ide.md` |
 | Changing the file picker itself | `_docs/features/workbench.md` |
-| Changing what is indexed, or how a content search is answered | `_docs/wip/indexing.md` (`status: current`, and it says what is *not* built) |
+| Changing what is indexed, or how a content search is answered | `_docs/tech/indexing.md` |
 | Adding a worker, or moving work off the coordinator | `_docs/tech/architecture.md` |
 | Restyling any of these panels | `_docs/tech/ui-and-design.md`, plus the `kubiq-ui` skill |
 
@@ -200,7 +200,7 @@ about disk.
   thread keeps `index::symbols::Table`, and `crates/kubiq-host/src/nav/` answers the nav family
   from it (or, below `full`, from a whole-word search and a parse of the files it names). No
   window sends a nav message yet: Ctrl+click, the References panel and the symbol picker are the
-  interface half of phase 3 of `_docs/inbox/code-navigation-proposal.md`.
+  interface half of phase 3 of `_docs/inbox/partial/code-navigation-proposal.md`.
   The buffer's own outline (`crates/kubiq/src/ui/outline.rs`) is a separate thing that does exist
   and needs no host, no index and no project.
 - **A project's index is rebuilt whole on every open** — `G154`.

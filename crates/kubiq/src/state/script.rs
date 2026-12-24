@@ -17,7 +17,7 @@
 //!   should draw. Because nothing survives a run, a click on that panel **re-runs the script**
 //!   with the event in hand and the handler is called then. The script is the state.
 //!
-//! `_docs/inbox/plugin-system-proposal.md` is where a plugin system would build on this — a stored
+//! `_docs/inbox/backlog/plugin-system-proposal.md` is where a plugin system would build on this — a stored
 //! script, a trigger, a surface to bind to. None of that exists, and none of it is implied by what
 //! is here.
 //!

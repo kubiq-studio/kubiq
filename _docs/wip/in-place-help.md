@@ -3,15 +3,20 @@ id: wip-in-place-help
 title: In-place help, and the identity layer under it
 kind: wip
 status: draft
-summary: An inspector-style help mode — point at any part of the window and read what it is — and the element identity scheme underneath it, which exists to serve personalisation and extensions as much as help. Phases 1 and 2 are built — the `UiId` grammar, a static catalogue of names with a label and a sentence each, a `.ui_id()` element extension feeding a per-frame bounds registry, the deepest-hit lookup, and the targeting mode itself — ⇧F1, a full-window layer, a highlight and a balloon, closed by Escape or its own Done. Phase 3a — marking the rail and the titlebar, every name the catalogue holds — is built too, proven by headless render tests against the real elements. The help pages behind the sentences (phase 3b) are still designed here and not written.
+summary: An inspector-style help mode — point at any part of the window and read what it is — and the element identity scheme underneath it, which exists to serve personalisation and extensions as much as help. Phases 1 and 2 are built — the `UiId` grammar, a static catalogue of names with a label and a sentence each, a `.ui_id()` element extension feeding a per-frame bounds registry, the deepest-hit lookup, and the targeting mode itself — ⇧F1, a full-window layer, a highlight and a balloon, closed by Escape or its own Done. Phase 3a — marking the rail and the titlebar, every name the catalogue holds — is built too, proven by headless render tests against the real elements. Of phase 3b, help pages declare `targets:`, and the interface does not read them.
 read_when: you are marking up a screen area with a `UiId`, working on the in-place help overlay, or keying anything durable to a place on the screen
-updated: 2026-11-05
+updated: 2026-12-24
 verified: 2026-12-15
 code_anchors: [crates/kubiq/src/state/ui_id.rs, crates/kubiq/src/ui/ident.rs, crates/kubiq/src/ui/help_target.rs, crates/kubiq/src/ui/rail.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/tests/ui_id.rs]
 depends_on: [wip-help, feat-workbench, tech-ui, inbox-ui-id]
 ---
 
 # In-place help, and the identity layer under it
+
+> **Status, 2026-12-24.** Phases 1, 2 and 3a are in the tree. Of phase 3b, help pages under `help/` declare `targets:`,
+> and `_tools/helpbundle.py` checks them against `CATALOGUE`. The status bar and the workspace are marked too, and the
+> catalogue holds 45 names. The interface does not read `targets`, so a click on a target opens no page (`G319`).
+> `G312`, `G313`, `G315` and `G320` are open. `tech/ui-and-design.md` does not hold the `UiId` grammar.
 
 **This is scratch.** `wip/` is the current task's working notes and is deleted when the task closes.
 Nothing here is the durable home of anything: the identity grammar and its stability contract belong
@@ -152,24 +157,22 @@ one, and a `const` table beside the catalogue holds one for every name phase 1 w
 overlay calls `describe` and never touches that table, which is what makes replacing it with a
 `ui-targets.toml` and a packer a change to `state/ui_id.rs` and to nothing else.
 
-The rest of the row below is still open and is `G314`: a help *page* bound to a name — the "read
-more" the second option puts on a `targets:` field — does not exist, and `_tools/helpbundle.py`
-still does not know the `ui.` namespace. The first option is ruled out for the balloon on the
+The rest of the row below is half built: a page declares the names it explains in a `targets:` field,
+`_tools/helpbundle.py` checks them, and the interface does not read them. The first option is ruled out for the balloon on the
 grounds the table gives: one sentence per control through a ladder that must resolve to exactly one
 nav-reachable page is hundreds of stub pages.
 
 What was settled from the start is the spelling: a name
 is written down outside the crate as `ui.` plus the path — `ui.rail.mode.tasks` — which is what
 `UiId::qualified()` and `UiId::from_qualified()` produce and read, and it is the same string under
-either option. Nothing in the tree consumes it yet, and `_tools/helpbundle.py` does not know the
-`ui.` namespace.
+either option. `_tools/helpbundle.py` reads it from a page's `targets:` list.
 
 | Option | Shape | Costs |
 |---|---|---|
 | **The existing `context:` field**, under a `ui.*` namespace | Reuses the whole pipeline §5 of the help document describes — the packer's validation, `catalog.json`'s `context{}` map, `crates/kubiq/src/app/help.rs` — and needs no new machinery and no `crates/kubiq-proto` change | `context` is one rung of a five-rung ladder that must resolve to exactly one page, which is why the packer's exactly-once rule exists; and every bound key needs a page reachable from `nav.order`. Binding hundreds of controls that way floods the nav tree with stub pages whose only reader is a balloon |
 | **A blurb in the target catalogue, plus a many-to-many `targets:` field on help pages** | The sentence lives beside the name, written by whoever named the element, present for every name; the page field is the optional "read more", with no exclusivity and no nav obligation. `context:` keeps its job unchanged | The catalogue stops being a `const` list in Rust and becomes a data file with a packer and a lint behind it — `G315`. Two bindings to understand instead of one |
 
-The second is what [`inbox/ui-id-proposal.md`](../inbox/ui-id-proposal.md) §5 argues for, on the
+The second is what [`inbox/partial/ui-id-proposal.md`](../inbox/partial/ui-id-proposal.md) §5 argues for, on the
 grounds that what an inspector shows over a button is one sentence and a manual page is the wrong
 unit for it — and it is what phase 2 built, for the balloon's half. The page's half is phase 3b's.
 
@@ -209,7 +212,7 @@ design of its own.
 
 §7 is what it decided. It touches no element outside the overlay itself, as designed.
 
-**Phase 3a — the rail and the titlebar. Built.** Every one of the thirty-eight catalogue names
+**Phase 3a — the rail and the titlebar. Built.** Every one of the catalogue names
 carries `.ui_id(...)` on a real element: `crates/kubiq/src/ui/rail.rs` (the rail itself, the mark,
 the modes column, each rail mode, the project badges group) and `crates/kubiq/src/ui/titlebar.rs`
 (the row, the project cluster, back/forward, the command field, the actions cluster and each
@@ -235,8 +238,8 @@ a mechanical check — and asserts every claimed name is recorded with a non-zer
 `rail.modes` and `rail.projects` sit inside `rail`, and that a point inside a rail mode resolves to
 that mode rather than to `rail`. `G317` is closed: the mode has real, proven targets.
 
-**Phase 3b — the rest of the tree, and the first help pages.** Not built. Every other screen area
-is still unmarked, and no name yet resolves to a help page rather than a sentence. It owns the
+**Phase 3b — the rest of the tree, and the first help pages.** Partly built. Most other screen areas
+are unmarked, and no click resolves a name to a help page. It owns the
 judgement calls phases 1 and 2 deliberately do not make: which further elements deserve a name, and
 which of them are worth a page as well as a sentence.
 
@@ -291,26 +294,25 @@ zero-area rectangles, an empty registry, a cursor over nothing — with no windo
 
 ## 5. What phases 1, 2 and 3a deliberately leave out
 
-- **Every mark call outside the rail and the titlebar.** Phase 3b. The rest of the tree calls no
-  `.ui_id()` yet, so pointing anywhere but those two areas still finds nothing marked.
+- **Most mark calls outside the rail and the titlebar.** Phase 3b. Outside them, only the status bar
+  and the workspace call `.ui_id()`.
 - **Any instance form.** `explorer.tree.row` would name a kind of place and there is no way to say
   *which* row. Static areas and controls are what the catalogue holds.
 - **Aliases and deprecation.** The catalogue is a list of names with a label and a sentence beside
   each and no alias column, so §2.3's rename contract is a rule with no mechanism behind it.
-- **Any help *page* bound to a name.** §2.5's second half. A balloon has its sentence; nothing reads
-  a `ui.*` string, `_tools/helpbundle.py` does not know the namespace, and a click on a target is
-  inert because there is nothing for it to open — `G314` and `G319`.
+- **A click that opens a page.** §2.5's second half. A balloon has its sentence, the interface does
+  not read a page's `targets`, and a click on a target is inert — `G319`.
 - **Any lint.** `is_known()` is the check and nothing outside the crate calls it, so a `.ui_id()` on
   a name the catalogue does not hold compiles — the name is a `const` a call site can invent.
 
-Each of those is a row in [`backlog.md`](../backlog.md): `G312` through `G315`, plus `G319` and
+The open rows in [`backlog.md`](../backlog.md) are `G312`, `G313` and `G315`, plus `G319` and
 `G320` for what phase 2 left behind it. `G317` — the mode having nothing to point at — is closed by
 phase 3a.
 
 ## 6. A second design exists and disagrees
 
-[`inbox/ui-id-proposal.md`](../inbox/ui-id-proposal.md) and
-[`inbox/ui-id-tooling-proposal.md`](../inbox/ui-id-tooling-proposal.md) were written against this one
+[`inbox/partial/ui-id-proposal.md`](../inbox/partial/ui-id-proposal.md) and
+[`inbox/backlog/ui-id-tooling-proposal.md`](../inbox/backlog/ui-id-tooling-proposal.md) were written against this one
 and argue four changes: the catalogue should be a TOML data file carrying a label, a sentence and a
 `moved_from` alias rather than a Rust `const` list; help should bind through a new `targets:` page
 field rather than through the `context:` ladder; repetition should be a typed instance selector; and
@@ -380,4 +382,4 @@ faint enough to see through — and the mode announces itself with the balloon a
 - [`help.md`](./help.md) — the help pipeline this binds into: pages, the packer, `catalog.json`, the context ladder
 - [`../features/workbench.md`](../features/workbench.md) — the areas the scheme names, and where the mode belongs when it ships
 - [`../tech/ui-and-design.md`](../tech/ui-and-design.md) — the render model, the overlay shapes, and where the grammar belongs durably
-- [`../inbox/ui-id-proposal.md`](../inbox/ui-id-proposal.md) — the competing design, §6
+- [`../inbox/partial/ui-id-proposal.md`](../inbox/partial/ui-id-proposal.md) — the competing design, §6

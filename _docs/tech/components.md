@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: The reusable components Kubiq builds out of its own primitives — the floating popover, the multi-select dropdown a filter or a form narrows with, the activity bar a conversation heads with, the file picker any screen raises to choose a path, the viewer that draws one open file whole, the diff renderer two screens reach a change through, and the capabilities and tools panels each asked for by two surfaces — the state that drives them, and the discipline that keeps a compound a component rather than a one-off screen's decoration.
 read_when: you are building a control that floats above another, letting a screen choose several values at once, adding a second activity reading to a conversation's bar, wiring a screen to choose a path on the interface's or a host's filesystem, adding a file kind the viewer draws, reaching a diff or a harness's capabilities from a second screen, or reshaping something the kit's primitives are insufficient for and a one-off would have duplicated
-updated: 2026-12-23
+updated: 2026-12-24
 verified: 2026-12-22
 code_anchors: [crates/kubiq/src/ui/kit/popover.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/ui/kit/mod.rs, crates/kubiq/src/ui/kit/tree.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/teams/graph.rs, crates/kubiq/src/app/teams.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/ui/kb/mod.rs, crates/kubiq/src/ui/git/diff.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/ui/tools.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/editor.rs]
 depends_on: [tech-ui]
@@ -58,10 +58,11 @@ default, and one panel at a time**, because both lists answer the same question 
 hang from is one line. Toggling a side while the other is open is a switch, never a second panel;
 picking a subagent row closes the list again.
 
-**Two surfaces host `conversation::render` today**, and what differs between them is the
-`ConversationView` they hand it and nothing else: the agents column
-(`crates/kubiq/src/ui/agents/column.rs`) and the chat tab (`crates/kubiq/src/ui/chat/mod.rs`). The
-Teams canvas is not a third: it has no conversation surface of its own — selecting a card points a
+**The chat panel hosts `conversation::render`** (`crates/kubiq/src/ui/chat/mod.rs`), for its tab and
+for its focus dialog, and what differs between two uses is the `ConversationView` handed to it. The
+agents column (`crates/kubiq/src/ui/agents/column.rs`) draws that panel through `ui::chat::render`,
+and the sink's transcript page hosts the conversation view over fixtures. The
+Teams canvas is not another host: it has no conversation surface of its own — selecting a card points a
 `Chat` panel in the right dock at the agent (`AppState::open_teams_agent_panel`) rather than
 embedding the component itself, so what draws the transcript is still the chat tab, at that tab's
 own composer slot. A surface that wants a conversation of its own widens the composer pool by one
@@ -123,8 +124,8 @@ wears — for a list whose values are read by colour before they are read by nam
 
 **Its first use is the Teams toolbar's states filter** (`crates/kubiq/src/ui/teams/mod.rs`,
 `MenuId::TeamsBuckets`), which replaced a row of four `toggle_pill`s: the buckets are the one
-filter on that row where several values are on at once. The row's other two are left as they were,
-because neither is a set — the session row is a choice of one, and `Hide done` is a toggle. The
+filter on that row where several values are on at once. The Sessions filter beside it is a
+`MultiPicker` too (`MenuId::TeamsSessions`), and `Hide done` is a toggle. The
 style reference draws a specimen (`crates/kubiq/src/ui/sink/style.rs`), preselected, as every kit
 primitive must.
 
@@ -141,11 +142,12 @@ raised through `AppState::open_file_picker(request, forest, view, window, cx)` i
 `crates/kubiq/src/app/picker.rs`.
 
 **It takes the forest it draws rather than fetching one.** The dialog reads no disk itself; a caller
-builds the tree and hands it in, and grows it further as more arrives. Four owners exist today: the
-kitchen sink's own fixture tree, the composer's `@`-mention (built from the open project's explorer,
-fully listed by that point), and the two host-backed ones — `PickerOwner::HostProject`, for opening a
+builds the tree and hands it in, and grows it further as more arrives. `PickerOwner` names who is
+owed the answer: the kitchen sink's fixture tree, the composer and its `@`-mention, a task or mission
+attachment, a mission plan, a tool, skill or API folder, a store upload or download, and two
+host-backed ones — `PickerOwner::HostProject`, for opening a
 project on a detached host, and `PickerOwner::KbFolder`, for the folder a knowledge base source reads
-from. Both run on `crates/kubiq/src/app/host_browse.rs`, which asks `Message::BrowseHostDir` as the
+from. Those two run on `crates/kubiq/src/app/host_browse.rs`, which asks `Message::BrowseHostDir` as the
 user walks into a folder and folds each answer into the forest on screen, since nothing about a
 host's filesystem can be known up front. `HostBrowseState::host` is a `HostRef` rather than a
 `HostId` for exactly that pair: one browses a named remote, the other browses whichever host serves
@@ -162,10 +164,6 @@ reach for it rather than for the platform dialog.
 confirm modals around a file operation — new file, rename, delete, the untitled buffer's save-as,
 and the `Failed` notice a gesture that could not go ahead raises (a file opened as SQLite that is
 not one) — answered from the window's one `file_name` field. Neither draws the other.
-
-**The standing gap.** The picker is raised by one screen only — the kitchen sink's picker page, over
-its fixture tree — so no screen has yet wired a real project's `ProjectTree` listings into
-`PickerNode`s to choose a path through it for real work (`G68`).
 
 ## The viewer
 
@@ -197,8 +195,9 @@ viewer's. A web panel's `Edit` position is a layout on this same axis, not a sev
 old and new lines under them — in either the unified or the split arrangement. `render` in
 `crates/kubiq/src/ui/viewer/diff.rs`, with `header` and `draw` under it.
 
-**Two screens draw a change and neither owns the drawing.** The Git screen's diff panel
-(`crates/kubiq/src/ui/git/diff.rs`) and the viewer's own `FileBody::Diff` arm both call it, so a
+**Three screens draw a change and none owns the drawing.** The Git screen's diff panel
+(`crates/kubiq/src/ui/git/diff.rs`), the viewer's own `FileBody::Diff` arm and the developer tools
+(`crates/kubiq/src/ui/devtools.rs`) call it, so a
 change reads identically whether it was opened as a tab or picked out of the changed-paths list.
 That is the whole reason it is a component: the two paths to a diff are unrelated, and a reader
 comparing what one shows against what the other shows must not find a difference that is only the
@@ -243,8 +242,8 @@ name. What follows the name, the press and the right-click are the caller's. The
 tree's scroll and, when the tree takes keys, its focus, and it draws "Nothing matches" when a filter
 is on and no row matches.
 
-**Who uses it.** The KB explorer (`ui/kb/mod.rs`) and the DB explorer (`ui/db/explorer.rs`). The
-state behind both is the generic tree (`state/tree.rs`, `TreeState`), which
+**Who uses it.** The KB, DB, Storage and API explorers, the saved queries, the API response tree and
+the Quick Open rows. The state behind the KB and DB explorers is the generic tree (`state/tree.rs`, `TreeState`), which
 [`feat-workbench-ide`](../features/workbench-ide.md) describes. The project's own explorer keeps its
 own line, because it has drag, drop, git colours and a list arrangement.
 
@@ -270,7 +269,7 @@ A compound lives either in the kit or in the screen that uses it, never in both:
 The gap between the two is the rule: a component earns the kit when the second screen wants the
 *shape*; it stays in the screen when the second screen wants the *meaning*.
 
-**Four of the eight compounds above sit on the meaning side, and none of them is in the kit.** The
+**Four compounds above answer one question on two screens, and none of them is in the kit.** The
 viewer knows what a Markdown file is, the diff renderer knows what a hunk is, the capabilities panel
 knows what ACP advertises and the tools panel knows what a runnable tool is — so each lives in
 `crates/kubiq/src/ui/` under its own name and is called by the two screens that want it, rather than

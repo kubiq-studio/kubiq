@@ -2,15 +2,18 @@
 
 **Kubiq** — agentic workspace. A desktop application that hosts several interactive AI coding
 agents (Claude Code, Codex, Gemini CLI, opencode, Copilot CLI) side by side, each in a real terminal
-pane, under one window. Think tmux, with the panes specialised for agent harnesses. Rust throughout:
-nine crates — `crates/kubiq-proto` (the contract, the bus, the log sink), `crates/kubiq-host` (the
-headless host: processes, pseudo-terminals, the project catalogue), `crates/kubiq` (the GPUI
-interface), `crates/kubiq-app` (the binary, the only thing that names both halves),
-`crates/kubiq-db` (the database engine, a leaf), `crates/kubiq-md` (the markdown engine, a leaf),
-`crates/kubiq-code` (the code engine: symbols from text, a leaf), `crates/kubiq-store` (the
-object-store engine: S3, Azure Blob and SFTP, a leaf) and `crates/kubiq-http` (the HTTP request
-engine: OpenCollection files, variables and the client, a leaf) — plus the harness-management
-library they embed in `crates/agent-manager`.
+pane, under one window. Think tmux, with the panes specialised for agent harnesses. Rust throughout.
+Four crates make the application: `crates/kubiq-proto` (the contract, the bus, the log sink),
+`crates/kubiq-host` (the headless host: processes, pseudo-terminals, the project catalogue),
+`crates/kubiq` (the GPUI interface) and `crates/kubiq-app` (the binary, the only thing that names both
+halves). `crates/kubiq-drone` serves one machine's terminal, files and facts over a byte stream, and
+`crates/kubiq-tunnel` forwards ports to it. Twelve engine crates name no GPUI and neither half:
+`kubiq-db` (databases), `kubiq-store` (object stores: S3, Azure Blob and SFTP), `kubiq-http` (HTTP
+requests and OpenCollection files), `kubiq-md` (markdown), `kubiq-code` (symbols from text),
+`kubiq-cells` (what the notebook and the runbook share), `kubiq-notebook`, `kubiq-runbook`,
+`kubiq-test` (test adapters and report parsers), `kubiq-draw` (the 2-D diagram model),
+`kubiq-archify` (the Archify diagrams) and `kubiq-figure` (agent figures). The harness-management
+library they embed is in `crates/agent-manager`.
 
 ## Finding things
 

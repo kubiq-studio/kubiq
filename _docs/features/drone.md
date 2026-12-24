@@ -5,7 +5,7 @@ kind: feature
 status: current
 summary: One small executable Kubiq places on a machine it is not running on, serving that machine's terminal, files, search and machine facts over a single duplex byte stream — attached as an ordinary host over an SSH exec channel, with three lifetimes, a per-project origin, and a hash-pinned binary the interface uploads when the remote `PATH` has none.
 read_when: you are changing how Kubiq reaches a machine it is not running on — the drone binary, its handshake, its lifetime, its deployment, or the SSH profiles and surfaces behind it
-updated: 2026-12-16
+updated: 2026-12-24
 verified: 2026-12-15
 code_anchors: [crates/kubiq-drone/src/main.rs, crates/kubiq-drone/src/lib.rs, crates/kubiq-drone/src/relay.rs, crates/kubiq-drone/src/socket.rs, crates/kubiq-drone/src/held.rs, crates/kubiq-drone/src/linger.rs, crates/kubiq-drone/src/state.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-drone/src/scrollback.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq/src/ui/tunnels.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-proto/src/drone/mod.rs, crates/kubiq-proto/src/drone/manifest.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/ssh.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/ext/origin.rs, crates/kubiq-host/src/store/file.rs, crates/kubiq-app/src/lib.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/remote.rs, _tools/drone.py]
 depends_on: [tech-architecture, tech-transport, tech-structure, wip-drone]
@@ -25,8 +25,7 @@ beyond the binary itself and a socket, and no credential material crosses to it.
 The crate is built twice from one source. The **relay** build — the one the tree has — carries no
 harness knowledge at all: it links the lean core of `crates/kubiq-host` and serves pseudo-terminals,
 files, browse, search and host facts. A **runtime** build, which would link `agent-manager` to
-compose and confine harness runs inside WSL or a container, has no design; it stays with the working
-note in [`../wip/drone.md`](../wip/drone.md).
+compose and confine harness runs inside WSL or a container, has no design.
 
 ## Behaviour
 
@@ -505,8 +504,8 @@ panel). `_tools/drone.py` generates and verifies the manifest.
 - [`../tech/decisions.md`](../tech/decisions.md) — `D116`–`D118`, `D124`, `D125`, `D131`–`D139` and
   `D232`
 - [`workbench.md`](./workbench.md) — the settings dialog and the connect modal these sections sit in
-- [`../wip/drone.md`](../wip/drone.md) — the drone as a tool an agent can reach: designed, unbuilt
-- [`../backlog.md`](../backlog.md) — `G108`, `G149`, `G256`–`G258` and `G261`–`G268`
+- [`../inbox/completed/drone.md`](../inbox/completed/drone.md) — the record of how the drone became a tool an agent can reach (`D226`)
+- [`../backlog.md`](../backlog.md) — `G108`, `G149`, `G256`–`G258` and `G261`–`G265` and `G267`
 
 ## Next steps
 

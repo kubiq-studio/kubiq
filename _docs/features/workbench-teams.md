@@ -3,9 +3,9 @@ id: feat-workbench-teams
 title: The Teams graph modes
 kind: feature
 status: draft
-summary: The rail's graph mode — `Teams`, over a project or the whole window, drawing its cards' conversations in the dock — the twelve arrangements the canvas computes for itself, the hexagonal status mark, the filters, the drag model and the tasks drawer.
+summary: The rail's graph mode — `Teams`, over a project or the whole window, drawing its cards' conversations in the dock — the five arrangements the canvas computes for itself, the hexagonal status mark, the filters, the drag model and the tasks drawer.
 read_when: you are changing the Teams screen — its graph, how it arranges itself, a card or a delegate row, the span, the filters or the tasks drawer
-updated: 2026-10-25
+updated: 2026-12-24
 verified: 2026-12-12
 code_anchors: [crates/kubiq/src/app/teams.rs, crates/kubiq/src/app/teams_span.rs, crates/kubiq/src/state/teams.rs, crates/kubiq/src/ui/teams/mod.rs, crates/kubiq/src/ui/teams/graph.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/teams/tasks.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/tests/teams.rs, crates/kubiq/tests/teams_view.rs, crates/kubiq/src/state/layout.rs, crates/kubiq/src/state/shapes.rs, crates/kubiq/src/ui/sink/teamsim.rs, crates/kubiq/src/state/teamsim.rs]
 depends_on: [feat-workbench, tech-ui]
@@ -182,13 +182,12 @@ whose parent is in another container stays on its own container's top row, and t
 drawn across the boundary — which is what lets one agent parent every session's master without
 sinking any of them a level.
 
-**The arrangement is computed bottom-up, and it is one of twelve (`Algo::ALL`).** The cards inside a
+**The arrangement is computed bottom-up, and it is one of five (`Algo::ALL`).** The cards inside a
 container are packed first, which is what fixes the container's size; those fixed boxes are then
 packed against each other. A fence is therefore always tight round its own cards, and no arrangement
-reserves canvas it does not fill. **Five arrangements remain** (`Algo::ALL`), each pairing its own
-`ring` (delegate placement inside a fence) with the fold rule below. A name a settings file holds
-for an arrangement since removed (Flow, Packed, Tree, Columns, Adaptive, Multiline, Organic) loads
-as **Radial**, the default (`#[serde(other)]` on `Algo`).
+reserves canvas it does not fill. Each arrangement pairs its own `ring` (delegate placement inside a
+fence) with the fold rule below. A name in a settings file that this build does not have, such as
+Flow, Packed or Tree, loads as **Radial**, the default (`#[serde(other)]` on `Algo`).
 
 | Arrangement | What it does |
 |---|---|
@@ -227,7 +226,7 @@ ran, whichever arrangement was on; it now takes the arrangement's own
 `target` through `stack_aspect`, exactly as `Algo::inside` already folds a container's. Left
 unfolded, a session with several top-level agents drew that row running off the right of the
 canvas while the containers under it wrapped correctly — the top-level counterpart of the ring fold
-[`wip-teams-layout-spike`](../wip/teams-layout-spike.md) describes.
+[`wip-teams-layout-spike`](../inbox/completed/teams-layout-spike.md) describes.
 
 **The canvas is infinite: pan and zoom, not scroll.** `TeamsView::pan` (screen px, unbounded) and
 `zoom` (`ZOOM_MIN` 0.25 to `ZOOM_MAX` 4.0) are the whole transform; `ui::kit::blocks::pannable` is
@@ -451,7 +450,7 @@ span is up, because the view is the window's rather than the screen's: a span sw
 work arrived finds its cards already placed.
 `app/teams_span.rs` holds `teams_span()`, read off the rail rather than stored — `RailMode::TeamsAll`
 is `Window`, everything else is `Project`, so the span is a second rail entry rather than a toolbar
-toggle (`D154`, [`wip/teams-cross-project.md`](../wip/teams-cross-project.md)) — and
+toggle (`D154`, [`inbox/completed/teams-cross-project.md`](../inbox/completed/teams-cross-project.md)) — and
 `teams_project_choice()` beside it, which says whether a start raised from the canvas has to ask
 which project it is for: the window span *and* more than one project open, the window span's own
 arithmetic rather than `teams_projects()`, which answers for the span that is up and so would make

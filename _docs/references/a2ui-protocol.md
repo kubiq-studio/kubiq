@@ -274,4 +274,4 @@ no A2UI layer.
 - [A2UI catalogs and components](./a2ui-catalog.md) — the widget vocabulary and the basic catalog.
 - [Agent Client Protocol (ACP) — wire reference](./acp-protocol.md) — the other agent protocol this
   library tracks.
-- [Proposal — A2UI surfaces in Kubiq](../inbox/a2ui-proposal.md) — what adopting this would cost.
+- [Proposal — A2UI surfaces in Kubiq](../inbox/partial/a2ui-proposal.md) — what adopting this would cost.

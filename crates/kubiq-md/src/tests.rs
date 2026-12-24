@@ -720,7 +720,7 @@ fn a_real_document_parses_sanely() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let candidates = [
         "/_docs/tech/decisions.md",
-        "/_docs/inbox/markdown-improvement-proposal.md",
+        "/_docs/inbox/partial/markdown-improvement-proposal.md",
     ];
     let Some(source) = candidates
         .iter()

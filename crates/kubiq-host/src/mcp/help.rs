@@ -48,8 +48,26 @@ fn list_pages(reach: &HelpReach) -> Value {
     json!({"pages": nav_order(&catalog).map(page_summary).collect::<Vec<_>>()})
 }
 
-/// One page's own body: its markdown with the frontmatter the packer already stripped — the
-/// bundle carries body text only, on [`crate::help`]'s own contract with the packer.
+/// A page's markdown without its frontmatter. The bundle carries each page as its author wrote it,
+/// and the catalogue already holds what the frontmatter says.
+fn page_body(text: &str) -> &str {
+    let Some(rest) = text
+        .strip_prefix("---\n")
+        .or_else(|| text.strip_prefix("---\r\n"))
+    else {
+        return text;
+    };
+    let mut end = 0;
+    for line in rest.split_inclusive('\n') {
+        end += line.len();
+        if line.trim_end() == "---" {
+            return rest[end..].trim_start_matches(['\r', '\n']);
+        }
+    }
+    text
+}
+
+/// One page's own body, by id.
 fn read_page(arguments: &Value, reach: &HelpReach) -> Result<Value, String> {
     let id = required_str(arguments, "id")?;
     let Some((root, catalog)) = reach.help.ready() else {
@@ -62,12 +80,12 @@ fn read_page(arguments: &Value, reach: &HelpReach) -> Result<Value, String> {
         }));
     };
     let path = std::path::Path::new(&root).join(&page.path);
-    let body = std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", page.path))?;
+    let text = std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", page.path))?;
     Ok(json!({
         "found": true,
         "id": page.id,
         "title": page.title,
-        "body": body,
+        "body": page_body(&text),
     }))
 }
 
@@ -105,8 +123,8 @@ fn search(arguments: &Value, reach: &HelpReach) -> Result<Value, String> {
         }
 
         let path = std::path::Path::new(&root).join(&page.path);
-        if let Ok(body) = std::fs::read_to_string(&path) {
-            for line in body.lines() {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            for line in page_body(&text).lines() {
                 if line.to_lowercase().contains(&needle) {
                     score += 1;
                     lines.push(line.trim().to_string());
@@ -182,5 +200,25 @@ fn required_str<'a>(arguments: &'a Value, key: &str) -> Result<&'a str, String> 
         Some(Value::String(value)) => Ok(value.as_str()),
         None | Some(Value::Null) => Err(format!("{key} is required")),
         Some(_) => Err(format!("{key} must be a string")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page_body;
+
+    #[test]
+    fn a_page_body_carries_no_frontmatter() {
+        assert_eq!(
+            page_body("---\nid: a\ntitle: A\n---\n\n# A\n\n---\n"),
+            "# A\n\n---\n"
+        );
+        assert_eq!(page_body("---\r\nid: a\r\n---\r\n# A\r\n"), "# A\r\n");
+    }
+
+    #[test]
+    fn text_without_a_closed_frontmatter_block_is_whole() {
+        assert_eq!(page_body("# A\n"), "# A\n");
+        assert_eq!(page_body("---\nid: a\n"), "---\nid: a\n");
     }
 }

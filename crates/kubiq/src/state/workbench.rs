@@ -938,7 +938,7 @@ pub struct WorkbenchState {
     /// `crate::state::document`.
     pub plan: Option<crate::state::document::DocumentEditor>,
     /// The mission full view, while it is up **as a modal** — the anchor task it is open on
-    /// (`_docs/inbox/mission-proposal.md` §6.2). One at a time, like `plan`: `⤢` on a second
+    /// (`_docs/inbox/partial/mission-proposal.md` §6.2). One at a time, like `plan`: `⤢` on a second
     /// mission's side panel replaces it.
     ///
     /// Only the modal shape is here. The other shape is a document tab

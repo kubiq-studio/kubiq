@@ -5,15 +5,15 @@ kind: wip
 status: draft
 summary: The mechanics of Kubiq's help system end to end — the content tree and its page frontmatter, the packer and the bundle it writes, how the app finds and unpacks it, how the panel renders and navigates a page, how a context key becomes a page, what the MCP server exposes, and what happens at every point where something is missing.
 read_when: you are writing a help page, changing the packer or the bundle, wiring a screen to contextual help, or debugging why the help panel shows the wrong thing
-updated: 2026-10-27
-verified: 2026-12-15
+updated: 2026-12-24
+verified: 2026-12-24
 code_anchors: [crates/kubiq/src/app/help.rs, crates/kubiq/src/app/help_images.rs, crates/kubiq/src/state/help.rs, crates/kubiq/src/ui/help/mod.rs, crates/kubiq-host/src/mcp/help.rs, _tools/helpbundle.py]
 depends_on: [inbox-help, feat-workbench, tech-ui, tech-transport, tech-operations, wip-kb]
 ---
 
 # How in-app help works
 
-The design this describes is settled in [`inbox/help-proposal.md`](../inbox/help-proposal.md), which
+The design this describes is settled in [`inbox/partial/help-proposal.md`](../inbox/partial/help-proposal.md), which
 argues *why*. This document is the *how*, for someone who has to write a page or change the
 machinery. Where the two disagree, the proposal is the older document and this one is the record of
 what was actually built.
@@ -39,15 +39,15 @@ A page moves through six steps, and a human is present for exactly the first one
 1. **Authored** — `help/git/changes.md`, markdown under frontmatter.
 2. **Packed** — `just help-bundle` runs `_tools/helpbundle.py`, which validates the tree, resolves
    ids, inverts the context map and deflates everything into `target/help/help.bundle`, one
-   `KUBQBND1` file. `dev`, `verbose`, `build`, `bundle` and `bundle-win` all depend on `help-bundle`,
+   `KUBQBND1` file. `dev`, `verbose`, `build`, `bundle`, `bundle-win` and `bundle-linux` all depend on `help-bundle`,
    so packing is not a step anyone has to remember — it runs before any of them.
-3. **Shipped** — `just bundle` and `just bundle-win` copy that file beside the binary. Development
+3. **Shipped** — `just bundle`, `just bundle-win` and `just bundle-linux` copy that file into the release. Development
    runs out of `target/` too, since `dev` and `build` pack it there before `cargo run`/`cargo build`.
 4. **Resolved** — the host looks in `KUBIQ_HELP_BUNDLE`, then beside the binary, then `target/`, then
    gives up (§4).
 5. **Unpacked** — once, into `<config root>/ui/help/<version>/`. Plain files from here on.
 6. **Drawn** — `HelpReady` reaches the UI, and the panel renders through
-   `viewer::markdown::render` with links handled by `ui::on_link`.
+   `viewer::markdown::render_linked`, with links handled by `follow` in `ui/help/mod.rs`.
 
 Nothing in `cargo build` touches any step of this — packing is a Justfile dependency, not a Cargo
 one. A tree with no `help/` folder and no bundle still compiles, runs, and opens a help panel that
@@ -66,11 +66,12 @@ Required on every page. It is read once, by the packer; no YAML is parsed at run
 | `summary` | yes | One sentence. The tree tooltip, the search result line, and the only thing an agent sees before choosing to read the page |
 | `keywords` | no | Search terms weighted above body text — the words a user types that the prose never uses |
 | `context` | no | Context keys this page explains (§5). Inverted by the packer into the map |
+| `targets` | no | `ui.` identifiers this page explains. The packer checks each against the `UiId` catalogue and writes them to `catalog.json` |
 | `order` | no | Position among siblings. Absent sorts last, alphabetically |
 | `status` | no | `current` (default), `draft` (renders with a work-in-progress note), `planned` (listed greyed, opens the stub body) |
-| `related` | no | Ids drawn as a "see also" strip at the foot of the page |
+| `related` | no | Ids for a "see also" list. The packer checks them and ships them, but the panel does not draw them |
 | `redirects` | no | Paths or ids this page used to answer to, so old links keep working |
-| `since` | no | The Kubiq version the page describes, surfaced when it is newer than the running build |
+| `since` | no | The Kubiq version the page describes. The packer accepts it and does not ship it |
 | `hidden` | no | `true` for a page the help never shows: validated like any page, but out of the nav, the catalogue and the bundle, and nothing may route to it — no `context`, `targets`, `redirects`, `related` or `order`, no image, and no listed page may link to it. The onboarding wizard's pages (`help/onboarding/`) are the case: authored here, compiled into the interface (`features/onboarding.md`) |
 
 ```yaml
@@ -96,21 +97,20 @@ like anywhere else.
 Two conventions the renderer does not enforce:
 
 - **No `# h1`.** The `title` is the heading; the panel draws it. Start the body at `##`.
-- **Headings are link targets.** They slug into `Locus::Anchor`, so any `## Staging a hunk` is
-  reachable as `#staging-a-hunk` from anywhere, forever. Renaming one breaks inbound links the same
-  way renaming a file would, which is what `redirects` is for at page level and nothing is at
-  heading level — so rename headings sparingly.
+- **A heading is not a link target.** The panel drops the `#…` part of a link, because the renderer
+  has no scroll-to-anchor. A bare `#heading` link does nothing.
 
 ### 2.3 Links
 
-Three forms, all handled by `ui::on_link(root, Some(base))` with `base` set to the page's folder.
+`follow` in `ui/help/mod.rs` resolves an id, a path or a redirect against the catalogue, with the
+page's folder as the base. Every other target goes to `ui::on_link`.
 
 | Written | Goes to |
 |---|---|
 | `[the Changes panel]( git-changes)` | another help page, by id — **the form to use** |
 | `[the Changes panel]( ../git/changes.md)` | the same page, by path; works, but breaks if the file moves |
 | `[git mode]( kubiq://./git)` | somewhere in the running interface |
-| `[staging]( git-changes#staging-a-hunk)` | a heading in another page |
+| `[staging]( git-changes#staging-a-hunk)` | another page, at its top |
 | `[the ACP spec](https://…)` | the system browser, through `cx.open_url` |
 
 `kubiq://./<view>` is the project-less form: *this view, in the current project*. Help content ships
@@ -148,9 +148,9 @@ newlines.
 
 ## 3. The packer
 
-`_tools/helpbundle.py`, run through `uv` like every other tool in `_tools/`. Three recipes, all
-depended on by `dev`, `verbose`, `build`, `bundle` and `bundle-win` (except `help-check`, which only
-`verify` pulls in):
+`_tools/helpbundle.py`, run through `uv` like every other tool in `_tools/`. Three recipes.
+`dev`, `verbose`, `build`, `bundle`, `bundle-win` and `bundle-linux` depend on `help-bundle`, and
+`verify` depends on `help-check`:
 
 | Recipe | Does |
 |---|---|
@@ -168,23 +168,25 @@ Validation is the whole value of the step, and it fails the build rather than wa
 - every page has `id`, `title`, `summary`; ids are unique
 - every link and every `related` id resolves; every `redirects` entry collides with nothing live
 - every image path exists
-- every `context` key is claimed exactly once, and names a real `PanelKind::name()`, `View` or
-  `RailMode` — the packer reads those out of the Rust source, so a renamed variant fails here
-  rather than silently unbinding a page
+- every `context` key has the shape `panel.`, `view.`, `rail.` or `modal.` plus a name, and two
+  pages claim it only when `manifest.toml` settles it. The packer does not check that the name is
+  real, so a renamed variant unbinds its page without an error
+- every `targets` entry names an identifier in the `UiId` catalogue
 - every page is reachable from `nav.order`, except a `hidden` one, which never is
 
 What it writes is the existing `KUBQBND1` format — deflated entries, a JSON index, a `u64` LE index
-offset, the magic — so the reader in `crates/kubiq/src/web_export/archive.rs` opens it with no
-change. Alongside the pages it writes one derived entry, `catalog.json`:
+offset, the magic. The host reads it with `crates/kubiq-host/src/help/archive.rs`, a port of the
+reader in `crates/kubiq/src/web_export/archive.rs`. Alongside the pages it writes one derived entry, `catalog.json`:
 
 ```json
 {
   "version": "2026.09.1",
   "namespace": "kubiq",
   "pages": [{"id": "git-changes", "path": "git/changes.md", "title": "…", "summary": "…",
-             "order": 20, "status": "current", "related": ["git-overview"]}],
+             "keywords": ["stage"], "status": "current", "related": ["git-overview"], "depth": 1}],
   "nav": ["index", "getting-started", "…"],
   "context": {"panel.kubiq.git-changes": "git-changes", "rail.git": "git-overview"},
+  "targets": {},
   "redirects": {"git/staging.md": "git-changes"}
 }
 ```
@@ -215,7 +217,7 @@ The UI computes a context key and asks for the page bound to it. Resolution stop
 | Rung | Key | Source |
 |---|---|---|
 | 1 | an explicit page | a screen's own `help_page() -> Option<&'static str>` |
-| 2 | `panel.<name>` | `PanelKind::name()` of the focused panel — `"kubiq.git-changes"` |
+| 2 | `panel.<name>` | `PanelKind::name()` of the focused panel — `"kubiq.git-changes"`. An item tab adds `.doc` or `.file` |
 | 3 | `view.<name>` | `state::nav::View` of the current destination |
 | 4 | `rail.<name>` | `state::workbench::RailMode` |
 | 5 | `index` | the landing page |
@@ -253,7 +255,7 @@ persists under the stable name `"kubiq.help"`.
 Three ways in, all the same panel: the `?` in the titlebar's right cluster, **F1** (which opens the
 page for the current context, §5), and a **Help** row in the overflow menu.
 
-The body is a header (title, back, forward, contents toggle, search field), the nav tree from
+The body is a header (back, forward, contents toggle, title, follow-mode checkbox), the nav tree from
 `catalog.json`, and `viewer::markdown::render_linked` for the page — its body only: the
 frontmatter is the packer's (§2.1), so the panel splits it off and draws no frontmatter strip, and
 the title shows in the header. Back and forward walk a `Vec<HelpPage>`
@@ -318,7 +320,7 @@ the harness is launched.
 | Tool | Returns |
 |---|---|
 | `list_help_pages` | `id`, `title`, `summary` per page, in nav order |
-| `read_help_page` | one page's markdown by id, frontmatter stripped |
+| `read_help_page` | one page's body by id, without its frontmatter |
 | `search_help` | matches over `keywords`, `title`, `summary`, body — with the matching lines |
 | `help_for_context` | the page bound to a context key |
 
@@ -327,22 +329,22 @@ be pasted back to the user as `kubiq://./help/<id>` and will open.
 
 ## 9. Adding to help
 
-**A new page.** Write it under the right folder with full frontmatter, add its id to
-`nav.order`'s folder if the folder is not already listed, link it from at least one existing page,
-run `just help-check`.
+**A new page.** Write it under the right folder with full frontmatter. If `nav.order` does not list
+the folder, add it. Link the page from at least one existing page. Run `just help-check`.
 
 **A new contextual binding.** Add the key to the page's `context:` list. If the place has no key
 because it is a modal or a dialog, give it `fn help_page() -> Option<&'static str>` returning the id
 instead — that is rung 1 and needs no manifest change.
 
-**A new namespace (Studio).** The resolver takes a list of bundle roots. A second bundle declares
-its own `namespace`, ships its own `catalog.json`, and its nav tree concatenates after the first.
-A later root may add context keys and may deliberately override one it declares; it never patches
-the earlier manifest. Page ids are namespaced when they collide (`studio/git-changes`).
+**A new namespace (Studio).** This part is design only. The host resolves one bundle. In the design,
+a second bundle declares its own `namespace`, ships its own `catalog.json`, and its nav tree
+concatenates after the first. A later root may add context keys and may deliberately override one it
+declares. It never patches the earlier manifest. Page ids are namespaced when they collide
+(`studio/git-changes`).
 
 ## Related docs
 
-- [`inbox/help-proposal.md`](../inbox/help-proposal.md) — the argument, the phases, and what is deferred
+- [`inbox/partial/help-proposal.md`](../inbox/partial/help-proposal.md) — the argument, the phases, and what is deferred
 - [`kb.md`](./kb.md) — the knowledge base, whose renderer help shares and whose search it inherits
 - [`features/workbench.md`](../features/workbench.md) — panels, regions and rail modes
 - [`tech/ui-and-design.md`](../tech/ui-and-design.md) — the render model and the kit

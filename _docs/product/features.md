@@ -5,7 +5,7 @@ kind: product
 status: current
 summary: What a person can do with Kubiq, grouped by area — agents and chat, panes and layout, projects, the IDE, Git, knowledge base, database, tasks and missions, teams, remote hosts, connectors, notifications and settings — each pointing at the document that owns it.
 read_when: you want the list of what Kubiq does, or you are checking whether a capability exists before proposing it
-updated: 2026-11-14
+updated: 2026-12-24
 verified: 2026-10-09
 review_cycle: quarterly
 depends_on: [prod-overview, feat-workbench, feat-chat, feat-panes, feat-sessions, feat-workbench-agents, feat-workbench-ide, feat-workbench-git, feat-workbench-db, feat-workbench-api, feat-workbench-tasks, feat-workbench-teams, feat-drone, feat-connectors, feat-notifications, feat-logs, feat-stats]
@@ -22,7 +22,7 @@ document that owns the detail; the reasons behind the product are in [`overview.
 
 Owned by [Agents mode](../features/workbench-agents.md) and [Sessions and workspaces](../features/sessions-and-workspaces.md).
 
-- **Several harnesses at once.** Run Claude Code, Codex, Gemini CLI, opencode and Copilot CLI side by side, each unchanged.
+- **Several harnesses at once.** Run Claude Code, Codex, opencode, Copilot CLI, Grok and agents from the ACP registry, such as Gemini CLI, side by side, each unchanged.
 - **New agent form.** Pick a harness and the identity it signs in as, or a saved setup, plus model, effort level and permission mode, then start it.
 - **Terminal or conversation.** Start the same run as a full-screen terminal or as a transcript with a composer.
 - **Agent definitions.** Save a harness, model, skills and tool servers as a named setup and start it again in one pick.
@@ -76,6 +76,7 @@ Owned by [The workbench](../features/workbench.md) and [Sessions and workspaces]
 
 - **Project picker.** Add a folder, clone a repository, or open a remote project; search, locate a moved folder and forget a project.
 - **Clone from a URL.** Paste a repository URL anywhere the navigator takes input to clone it, optionally as an ephemeral project.
+- **Git workspaces.** Create, adopt and remove a linked git worktree of a project, with its own files, agents and terminals.
 - **Project colours and window letters.** Each project wears a colour; several windows are told apart by letter, and a project is open in one window at a time.
 - **Sessions.** A named piece of work with a folder that outlives the agents in it; detach without ending anything and reattach later.
 - **Persistent conversations.** Mark a conversation to survive a restart and resume it.
@@ -100,6 +101,14 @@ Owned by [IDE mode](../features/workbench-ide.md).
 - **Untitled buffers.** Open a new buffer and save it where you choose.
 - **Diff against HEAD.** Open a file's change as a tab.
 - **Search panel.** Search file contents across the project.
+- **Notebooks and runbooks.** Run the cells of a Jupyter notebook or of a runbook ([Cell documents](../features/workbench-cells.md), [Runbooks](../features/workbench-runbooks.md)).
+- **Tests.** Discover and run a project's tests, and read each result.
+
+## Object storage
+
+Owned by The workbench (the Storage mode).
+
+- **Object stores.** Browse S3, Azure Blob and SFTP connections beside the project's files, and move files between them.
 
 ## Git
 
@@ -125,7 +134,8 @@ Owned by The workbench (KB mode and its settings).
 
 Owned by [DB mode](../features/workbench-db.md).
 
-- **Connections.** Save PostgreSQL, MySQL/MariaDB, SQLite and SQL Server connections per project; passwords are stored sealed, never shown again.
+- **Connections.** Save PostgreSQL, MySQL/MariaDB, SQLite, SQL Server, Databricks, MongoDB and Azure Cosmos DB connections per project; passwords are stored sealed, never shown again.
+- **Administration and plans.** Administer PostgreSQL in advanced mode, and analyze PostgreSQL and SQL Server query plans.
 - **Explorer.** Walk connection, database, schema and objects lazily.
 - **Table tabs.** Page, filter, sort and edit rows.
 - **SQL tabs.** Run the statement under the cursor or all statements, with a timer, Stop and Explain.
@@ -158,13 +168,14 @@ Owned by [Tasks mode](../features/workbench-tasks.md).
 - **Mission settings and views.** Tune a mission and view its work breakdown.
 - **Annotate any Markdown file.** Collaborate with an agent on any document in the project.
 - **Task sync.** Bind a project's tasks to an outside board.
+- **Work items and pull requests.** Read a project provider's items and pull requests, and draft a review.
 
 ## Teams
 
 Owned by [The Teams graph modes](../features/workbench-teams.md).
 
 - **Team canvas.** See a project's, or every project's, running agents as cards with delegates and a status mark.
-- **Arrangements.** Choose among twelve automatic layouts, fit the view, and pan and zoom.
+- **Arrangements.** Choose among five automatic layouts, fit the view, and pan and zoom.
 - **Task fences.** Drop a card into a task's outline to assign it; a mission draws as one fence.
 - **Filters.** Narrow by session, mission and finished delegates.
 - **Tasks drawer.** List tasks grouped by mission beside the canvas.
@@ -185,7 +196,7 @@ Owned by [Drones](../features/drone.md) and The workbench (hosts and SSH setting
 
 Owned by [Connectors](../features/connectors.md).
 
-- **Named identities.** Connect GitHub, GitLab, Gitea, Azure DevOps, Atlassian and Google Workspace, several per provider, cloud or self-hosted.
+- **Named identities.** Connect GitHub, GitLab, Gitea, Azure DevOps, Atlassian, Google Workspace, Microsoft Entra ID and Trello, several per provider, cloud or self-hosted.
 - **Sign-in flows.** Complete a browser flow or paste a token; tokens are kept in the OS keychain.
 - **Application registrations.** Register an OAuth application for a self-hosted install.
 - **Certificate pinning.** Accept an untrusted certificate by pinning one confirmed fingerprint.

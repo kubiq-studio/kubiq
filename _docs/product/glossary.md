@@ -5,7 +5,7 @@ kind: product
 status: current
 summary: Plain definitions of the recurring terms — harness, agent type, session, workspace, panel, pane, dock, coordinator, bus, catalog — for anyone reading the rest of this documentation.
 read_when: you met a term in another document and are not certain what it names here
-updated: 2026-12-06
+updated: 2026-12-24
 verified: 2026-09-01
 review_cycle: quarterly
 ---
@@ -36,8 +36,9 @@ than opening and closing it.
 ### Agent
 
 One running instance of one agent type inside a session: which agent type, which working directory,
-how big its terminal is, and whether the process is alive. A session holds many. Each owns exactly
-one pseudo-terminal and one child process. The wire still calls it a workspace (`SpawnWorkspace`,
+how big its terminal is, and whether the process is alive. A session holds many. An agent in a pane
+owns exactly one pseudo-terminal and one child process. A conversation agent has no
+pseudo-terminal, because a structured bridge drives its harness. The wire still calls it a workspace (`SpawnWorkspace`,
 `WorkspaceId`) until a separate rename.
 
 ### Workspace
@@ -164,9 +165,10 @@ instead of a literal colour anywhere in the UI. Owned by
 
 ### Kitchen sink
 
-The rail destination where Kubiq is tested against itself: eight pages holding a plain buffer, one
-document per special viewer, the style reference every theme token and interface primitive is
-drawn on, the file picker, and the two settings layouts composed from the kit. It belongs to the
+The rail destination where Kubiq is tested against itself: twelve pages that hold the editor, one
+page for each special viewer, the style reference for the theme tokens and the interface
+primitives, the file picker, the settings layouts, a transcript, the A2UI and script pages and the
+graph layout simulator. It belongs to the
 application rather than to a project — it opens with an empty catalogue and asks the host for
 nothing — and everything on it is a fixture. Owned by
 [`../features/workbench.md`](../features/workbench.md).

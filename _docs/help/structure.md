@@ -33,7 +33,7 @@ stops anywhere has learnt the most useful thing first.
 
 | # | Section | Folder | Page type | What belongs here | Facts come from |
 |---|---|---|---|---|---|
-| 1 | Start | `index`, `getting-started` | — | The landing page (§7) and the first run: open a project, start one agent, see it work | `inbox/onboarding-proposal.md`, everything below |
+| 1 | Start | `index`, `getting-started` | — | The landing page (§7) and the first run: open a project, start one agent, see it work | `inbox/partial/onboarding-proposal.md`, everything below |
 | 2 | Philosophy | `philosophy/` | concept | What Kubiq believes and refuses, written for a user: many agents in one window; a real terminal per agent, and why the chat panel exists anyway; any harness, no model chosen for you; your machine, credentials referenced and never held; what Kubiq is not | `product/overview.md`, the root `AGENTS` domain rules |
 | 3 | Concepts | `concepts/` | concept | The nouns: projects, panes and panels, workspace sessions, conversations, accounts and agent definitions, harnesses, and the glossary | `product/glossary.md`, `features/panes-and-terminals.md`, `features/sessions-and-workspaces.md`, `features/workbench.md` |
 | 4 | Guides | `guides/` | guide | One real task end to end, done in a running build before it is written: first project and agent; two agents on one task; reviewing and committing an agent's work; the knowledge base; accounts and agent definitions for several clients; the Tasks board; a remote machine; querying a database | the reference pages of every area the guide crosses |

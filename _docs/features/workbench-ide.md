@@ -526,7 +526,7 @@ default, or Compact — trims it and the paragraph spacing further for a reader 
 document. Both the width preset and the density are a window-wide choice, not written down per file
 or per project — see `theme.rs`'s `MdWidth`/`MdDensity`. `AppState::push_md_config` pushes every
 change into each open markdown view, which re-measures its rows only when what it draws with moved.
-`_docs/inbox/markdown-improvement-proposal.md` is the proposal this behaviour implements (§3–§7,
+`_docs/inbox/partial/markdown-improvement-proposal.md` is the proposal this behaviour implements (§3–§7,
 §12); its §8.2's structure-and-label minimap rendering, §6.2 file-reference links and §6.3 italic-
 face selection are not built by it.
 

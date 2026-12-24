@@ -2682,7 +2682,7 @@ mod tests {
     }
 
     /// The exact shape captured live against Claude Code 2.1.x
-    /// (`_docs/wip/agent-setup.md` §"What Claude actually puts on the wire").
+    /// (`_docs/inbox/completed/agent-setup.md` §"What Claude actually puts on the wire").
     #[test]
     fn a_rate_limit_event_carries_both_windows_and_the_status() {
         let events = map(r#"{"type":"rate_limit_event","rate_limit_info":{

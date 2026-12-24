@@ -19,7 +19,7 @@ review_cycle: monthly
 Kubiq runs many agents across many projects, and the user needs one place that answers three
 questions. What runs now, and does anything need me? How do I start work? What does it cost? The
 Dashboard is that place. It is the window's dashboard across every project the window holds
-open. The design is [`../inbox/new-dashboard.md`](../inbox/new-dashboard.md).
+open. The design is [`../inbox/partial/new-dashboard.md`](../inbox/partial/new-dashboard.md).
 
 ## Behaviour
 

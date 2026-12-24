@@ -3,9 +3,9 @@ id: feat-onboarding
 title: Onboarding
 kind: feature
 status: draft
-summary: The first-run wizard — a welcome with a palette choice and a highlighted tour of the main screen as one sub-flow step, a per-mode walk through the IDE — as locked dialogs and outlined callouts, its pages authored as hidden help pages, with completion remembered per flow in the interface preferences and a menu entry that restarts it.
+summary: The first-run wizard — a welcome with a palette choice and a highlighted tour of the main screen as one sub-flow step, a walk through each project mode — as locked dialogs and outlined callouts, its pages authored as hidden help pages, with completion remembered per flow in the interface preferences and a menu entry that restarts it.
 read_when: you are adding or changing an onboarding flow or step, changing when a flow starts by itself, touching the locked dialog or the highlight callout, or deciding where a first-run message belongs
-updated: 2026-11-05
+updated: 2026-12-24
 verified: 2026-12-15
 code_anchors: [crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/ui/onboarding/mod.rs, crates/kubiq/src/ui/onboarding/flows.rs, crates/kubiq/tests/onboarding.rs, crates/kubiq/src/state/agent_setup.rs, crates/kubiq/src/app/agent_setup.rs, crates/kubiq/src/ui/onboarding/agent_setup.rs, crates/kubiq/tests/agent_setup.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/ui/kit/overlay.rs, help/onboarding/welcome.md, help/onboarding/tour.md, help/onboarding/done.md, help/onboarding/ide.md, help/onboarding/ide-done.md]
 depends_on: [tech-ui, feat-workbench]
@@ -16,7 +16,7 @@ review_cycle: monthly
 
 ## Purpose
 
-Kubiq's window has many places — ten rail modes, a dock, a command field, a bell — and a person
+Kubiq's window has many places — the rail's modes, a dock, a command field, a bell — and a person
 opening it for the first time sees all of them at once. Onboarding is a short, skippable walk that
 says what each place is and lets the user pick a palette on the way.
 
@@ -87,11 +87,12 @@ nothing. During a highlight step Escape is the window's as usual.
 marks every flow of the run done, so none returns by itself — except inside a sub-flow, where it
 skips only that sub-flow. Back never un-marks a flow.
 
-**A mode flow starts when its mode is entered.** After every launch flow is done, the **IDE flow**
-starts when the window is in IDE mode with a project loaded and its saved layout restored — at
-launch if the window starts there, or on the first switch to IDE. It opens with a markdown
-step, highlights the rail's modes, then walks every project mode the rail draws: each step switches
-the window into that mode, and the closing step switches it back to IDE. Back replays the switch.
+**A mode flow starts when its mode is entered.** After every launch flow is done, the **IDE flow**,
+titled **Project modes**, starts when the window is in Explorer mode with a project loaded and its
+saved layout restored — at launch if the window starts there, or on the first switch to Explorer. It
+opens with a markdown step, highlights the rail's modes, then walks every project mode the rail
+draws: each step switches the window into that mode, and the closing step switches it back to
+Explorer. Back replays the switch.
 
 **By hand.** The titlebar's overflow menu has **Show onboarding**, which always restarts the
 welcome, with its tour step, done or not.

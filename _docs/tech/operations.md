@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Prerequisites, the complete command reference, what a first build costs, the checks a change has to pass before it lands, and the runbook for a tool an agent cannot run.
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
-updated: 2026-12-22
+updated: 2026-12-24
 verified: 2026-12-22
 code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/canvas-walls.mjs, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, _devops/scripts/bundle-version.ps1, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
@@ -122,7 +122,7 @@ everything else only when it complains. What the console does with the records i
 |---|---|
 | `just am <args>` | Run the `am` CLI — `just am claude --print-config` provisions a run and prints what it would launch, without launching it |
 | `just host` | Build the host and prove no drawing crate reaches its dependency tree |
-| `just ui` | Build the interface and prove it never names the host, and never names a size of its own — a literal `text_size(px(N))` or a literal icon size (`with_size(px(N))`, `Size::Size(px(N))`) outside `theme.rs` fails it, and so does a database driver crate (`rusqlite`, `mysql`, `tiberius`, `sqlx-core`) anywhere in `-p kubiq`'s dependency tree (`D199`) |
+| `just ui` | Build the interface and prove it never names the host, and never names a size of its own — a literal `text_size(px(N))` or a literal icon size (`with_size(px(N))`, `Size::Size(px(N))`) outside `theme.rs` fails it, and so does a database driver crate (`rusqlite`, `mysql`, `tiberius`, `sqlx-core`) or an HTTP client (`ureq`) anywhere in `-p kubiq`'s dependency tree (`D199`) |
 | `just core` | Build the library the way Kubiq consumes it, with default features off. **This is the check that matters** — it fails the moment a CLI or terminal type leaks into the core |
 | `just relay` | Build `kubiq-host` with `--no-default-features` — the lean core a headless drone links: `pty`, `files`, `browse`, `watch`, `search`, `projects`, `health`, `config`, `store` minus the usage meter, `host_meta`, `links`, `environment` — and prove none of `git`, `index`, `harness`, `listener` or `desktop` reached its tree by grepping `cargo tree` for the crates each one gates: `git2`, `tantivy`, `rusqlite`, `agent-manager`, `isol8`, `notify-rust`, `trash`, `ureq`, `rustls`, `tiny_http`, `gpui` |
 
@@ -138,9 +138,10 @@ the capability; these three recipes are how its provenance is produced and check
 | `just drone-manifest-verify` | Re-read that generated file and re-hash each binary it names, reporting drift. The generated file is the only source of truth; the script keeps no state of its own |
 
 Nothing here fetches anything: a drone binary is built locally, so `_tools/drone.py` is `hashlib`
-and the filesystem. **Hash-pinned, not signed** — there is no signing key and no release pipeline
-(`G108`). An empty manifest makes `ssh_connect::ensure_drone` refuse every triple with a sentence
-naming `just drone-build`.
+and the filesystem. **Hash-pinned, not signed** — the drone binaries have no signing key.
+`release-drone.yml` publishes them beside the application, and the committed manifest names none of
+them (`G261`). An empty manifest makes `ssh_connect::ensure_drone` refuse every triple with a
+sentence naming `just drone-build`.
 
 ### Checks
 
@@ -148,6 +149,8 @@ naming `just drone-build`.
 |---|---|
 | `just apple` | Prove the on-device model backend is macOS-only: `foundation-models` is in `kubiq-app`'s tree for a Darwin triple and in neither a Linux nor a Windows one. Resolution answers it, so it runs anywhere without either toolchain installed |
 | `just check` | Type-check the workspace, tests and examples included |
+| `just headless` | Check `kubiq-app` with no default features and prove no `gpui` crate reaches its tree. Not part of `verify` |
+| `just smoke` | `_tools/toolchain-smoke.sh`: can a confined agent build? Run it unconfined and then under `am run <harness> --isolate`, and compare |
 | `just assist` | Type-check `kubiq-app` with `assist-apple` on — the on-device backend `check` skips |
 | `just clippy` | Lint, warnings as errors |
 | `just fmt` | Format |
@@ -253,8 +256,8 @@ version comes from `_devops/scripts/bundle-version.ps1`, the PowerShell port of
 `bundle-version.sh`.
 
 `.github/workflows/create-release.yml` is the one release entry point; the three platform workflows
-are `workflow_call` only. A run computes a channel, builds each selected platform, uploads workflow
-artifacts, and one `publish` job creates a single GitHub release carrying every platform built and
+and the drone workflow are `workflow_call` only. A run computes a channel, builds each selected
+platform and the drones, uploads workflow artifacts, and one `publish` job creates a single GitHub release carrying every platform built and
 the signed update manifest. The release is created if at least one requested platform succeeded, with a warning naming each
 that did not; it is skipped only when every requested one failed. An unrequested platform is
 skipped. Nothing is ever
@@ -266,8 +269,8 @@ deleted, moved or force-pushed: every nightly is a new prerelease under a new ta
 | beta | tag `vX.Y.Z-<pre>` | same | without the `v` | prerelease |
 | nightly | a manual run only | `nightly-YYYYMMDD-HHMM` | `<kubiq-app version>-nightly.YYYYMMDDHHMM` | prerelease "Nightly …" |
 
-A manual `workflow_dispatch` takes one checkbox per platform — `macos`, `windows`, `linux`, all on by
-default, at least one required — and `channel` (default `nightly`); a tag push builds all three.
+A manual `workflow_dispatch` takes one checkbox each for `macos`, `windows`, `linux` and `drone`, all
+on by default, at least one required — and `channel` (default `nightly`); a tag push builds all four.
 `stable` and `beta` must run on a matching tag ref or the `meta` job fails. The version reaches the build as
 `KUBIQ_VERSION`, with `KUBIQ_CHANNEL` and `KUBIQ_UPDATE_PUBKEY` (the `UPDATE_PUBLIC_KEY` variable) read by
 the app through `option_env!`; `just bundle` stamps `CFBundleShortVersionString` (the `X.Y.Z` core) and
@@ -281,6 +284,7 @@ the compiled code targets what the bundle declares — wry's `mac-proxy` needs m
 | macOS | `Kubiq-macos-arm64.zip` (what the updater downloads), `Kubiq-macos-arm64.dmg` (signed and notarized like the app) | `release-macos.yml` |
 | Windows | `Kubiq-windows-x86_64.zip`, `Kubiq-Setup-x86_64.exe` — per-user Inno Setup installer, silent with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER` | `release-windows.yml`, `_devops/windows/kubiq.iss` |
 | Linux | `Kubiq-linux-x86_64.tar.gz` — the `bundle-linux` folder, built on `ubuntu-22.04` for the oldest glibc a runner offers | `release-linux.yml` |
+| Drones | `Kubiq-drone-<triple>.tar.gz`, or `.zip` for Windows, for five triples: `x86_64` and `aarch64` Linux (GNU), `aarch64` and `x86_64` macOS, `x86_64` Windows (MSVC) | `release-drone.yml` |
 | Release | `SHA256SUMS` over all of the above | `create-release.yml` |
 
 `publish` then writes `<channel>.json` with `_devops/scripts/channel-manifest.py` (a platform key,
@@ -321,7 +325,7 @@ k.pem -out c.pem`, then `openssl pkcs12 -export -legacy -inkey k.pem -in c.pem -
 | `just docs-check` | Fail if a generated block is stale, without writing |
 | `just docs-drift` | Documents whose anchored files moved after they were last verified |
 | `just docs-graph` | The `depends_on` graph: roots, isolated documents, over-connected hubs |
-| `just diagram <source>` | Render one diagram source to PNG |
+| `just diagram <source>` | Render one diagram source to PNG. with `.claude/excalidraw.py` |
 
 What the check ids mean, and what to do about each, is in `_docs/_meta/librarian.md`.
 
@@ -330,6 +334,26 @@ What the check ids mean, and what to do about each, is in `_docs/_meta/librarian
 | Command | Does |
 |---|---|
 | `just codex-schema-diff [--write]` | Regenerate the installed `codex app-server`'s schema and diff its method set against `crates/agent-manager/tests/fixtures/codex-app-server/methods.txt`; `--write` replaces the snapshot once `io/codex.rs` has been checked against it |
+
+### Icons
+
+| Command | Does |
+|---|---|
+| `just icons-check` | The mechanical rules of the icon set: registry, spec and ink |
+| `just icons-gen` | Write `crates/kubiq/src/ui/kit/icons.rs` from the registry |
+| `just icons-sheet [args]` | A review sheet for named icons or a category |
+| `just icons-adopt [args]` | Copy a shipped icon into the tree as one of ours |
+| `just icons-variants [args]` | Compare the competing takes in `assets/icons/variants/` |
+| `just icons-audit [args]` | The whole set, one contact sheet per category |
+| `just icons-dupes` | Icons that look like each other |
+
+### Developer analysis
+
+| Command | Does |
+|---|---|
+| `just teamsim [args]` | `_tools/teamsim/teamsim.py`: render the arrangements of the Teams graph as PNG files |
+| `just tape-subagents [args]` | When each subagent in a tape spawned and stopped, and what it cost |
+| `just tape-subagents-json [args]` | The same analysis, as JSON |
 
 ### Web assets
 

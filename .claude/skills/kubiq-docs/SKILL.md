@@ -98,8 +98,8 @@ Folders encode **kind of knowledge**; frontmatter encodes **stability**. Never m
 | `references/` | Specifications of protocols Kubiq speaks but does not own. Exempt from the length and fence caps |
 | `design/` | Wireframes, prototypes, captured artifacts. **Assets, not documents** — excluded from every lint check, because editing evidence to satisfy a linter destroys what makes it evidence |
 | `help/` | How the user manual is written: structure, voice, images, coverage. Created on the owner's instruction; `kind: help`, id prefix `help-` |
-| `wip/` | The current task's working notes. Deleted when the task closes |
-| `inbox/` | Raw unprocessed input, waiting to be filed |
+| `wip/` | The current task's working notes. When the task closes, the note goes to `inbox/completed/`, or is deleted when nothing cites it |
+| `inbox/` | Raw unprocessed input, waiting to be filed. A proposal goes to `completed/`, `partial/` or `backlog/` by how much of it the tree holds, and `proposals.md` lists it |
 | `_meta/` | How this library works. The underscore means *not project knowledge* |
 
 > **The placement rule: if deleting the capability from Kubiq would delete the document, it belongs

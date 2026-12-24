@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: How the host reads a project's repositories and how the Git screen writes them — cloning, upward discovery and scope, the bounded downward walk that finds the repositories inside a project and merges them into one map, the git worker's two queues and its per-project caches, the three shapes it answers with, the commit-graph lane engine, the refresh discipline that narrows the staleness window, and the ceilings and assumptions the model rests on.
 read_when: you are extending version control, adding a write, touching how a clone runs, working on a project that holds more than one repository, or wondering why the commit graph's lane engine is hand-rolled rather than a dependency
-updated: 2026-12-16
+updated: 2026-12-24
 verified: 2026-09-29
 code_anchors: [crates/kubiq-proto/src/git.rs, crates/kubiq-host/src/git/mod.rs, crates/kubiq-host/src/git/observe.rs, crates/kubiq-host/src/git/write.rs, crates/kubiq-host/src/git/auth.rs, crates/kubiq-host/src/git/worktree.rs, crates/kubiq-host/src/git/nested.rs, crates/kubiq-host/src/files/ignored.rs, crates/kubiq-host/src/git/history.rs, crates/kubiq-host/src/git/graph.rs, crates/kubiq-host/src/files/diff.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq/src/state/git.rs, crates/kubiq/src/app/git.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq-host/src/repos/list.rs]
 depends_on: [tech-architecture, tech-transport, tech-decisions, feat-workbench]
@@ -182,9 +182,9 @@ agent or a tool, arms the wait again. The next request reopens a closed reposito
 relocating or deleting a workspace forgets the handles at once and clears the wait. The search
 index is not part of this and stays open.
 
-**Two queues on the one thread.** The cheap queue holds everything that is refs and a handful of
-files in the git directory — the overview, the refs list, a log page, a forget. The full queue holds
-working-tree walks. Cheap work is drained ahead of a walk, so the branch name in the status bar is
+**Two queues on the one thread.** The cheap queue holds every job but a full refresh: the overview,
+the refs list, a log page, a forget, a release, a write, a changed-paths list and a worktree
+operation. The full queue holds working-tree walks. Cheap work is drained ahead of a walk, so the branch name in the status bar is
 never stuck behind the explorer's badges. A second full refresh for a project that is still walking
 **replaces** the queued one rather than lining up behind it.
 
@@ -276,8 +276,9 @@ set and `truncated` says whether anything was cut, and `repos` on `GitWorkingTre
 repositories whose entries are in there. A noisy nested clone can therefore crowd the outer
 repository's own paths out of the map, which is the price of one map (`D99`).
 
-**The log** is a bounded, cursor-paged walk. A page starts at `HEAD` or at the cursor it was given,
-and the next cursor is the commit after the last one the page carried — absent at the end. An offset
+**The log** is a bounded, cursor-paged walk. A page starts at `HEAD`, at the `rev` it names, or at
+the cursor it was given. A walk from `HEAD` also covers every remote-tracking branch, and its cursor
+carries the commits the walk has queued and not emitted. The cursor is absent at the end. An offset
 would re-walk from `HEAD` for every page and be wrong the moment the tree moved underneath. A page
 carries commit ids, the summary line, author and committer with their own clocks, the real parent
 ids, ref decorations built once per page by `decorations_of()` — `HEAD` included, each with its
@@ -315,7 +316,7 @@ Lane assignment is **host-side**, on the same reasoning as the rollups: two wind
  each row, and which end at it. It is deterministic over the same data — a lane the host numbered
  is drawn as the same line in every window — so host-side layout is not diluted; the pattern is
  still the rollup's. `lanes_for()` keeps page continuity: a request whose cursor, `rel_path` and
- `first_parent` all match the cached entry resumes its lanes, and anything else starts empty, so a
+ `first_parent` and `rev` all match the cached entry resumes its lanes, and anything else starts empty, so a
  branch does not visually collapse and reopen at a page boundary.
 
 **Why it is hand-rolled rather than a dependency.** The survey found nothing embeddable. Everything
@@ -332,13 +333,14 @@ needs; the lane cache is page continuity instead.
 
 ## 6. The refresh discipline
 
-Five triggers ask for a refresh, all from the interface, all through the same message:
+Six triggers ask for a refresh, all from the interface, all through the same message:
 
 | Trigger | Where |
 |---|---|
 | A project is opened | `crates/kubiq/src/app/shell.rs` |
 | The user asks | `crates/kubiq/src/app/git.rs`, `refresh_git()` |
 | An editor save lands | `crates/kubiq/src/app/wire.rs` |
+| A file operation or an import lands | `crates/kubiq/src/app/wire.rs` |
 | A pane exits | `crates/kubiq/src/app/wire.rs` |
 | The git directory changes | `crates/kubiq/src/app/wire.rs`, from the watcher |
 
@@ -402,9 +404,9 @@ Ordered. The first two are cheap and pay off inside this subsystem; the rest are
 they change a shape rather than fill a hole.
 
 1. **A generation on refs (`G127`).** Two fields and one guard, matching what the overview and the
-   working tree do. Cheap, and it stops being cosmetic the moment writes land (item 5).
+   working tree do. Cheap, and a write makes it more than cosmetic.
 2. **Cache the diff builder's repository handle (`G130`).** One cache, against a discovery walk paid
-   on every file the user opens. Cheap, and it removes one of the two handles item 5 has to reason
+   on every file the user opens. Cheap, and it removes one of the two handles a write has to reason
    about.
 3. **Measure the four ceilings (`G133`).** Not code — one run against a large repository. Every
    number in §7 is a guess until then, and each later item is easier to size once they are real.
@@ -412,10 +414,10 @@ they change a shape rather than fill a hole.
    wrong answer and should become an absent one. The second is a wire variant with no producer:
    either a cancellable walk gives it one, or it leaves the contract. Both are small; neither
    blocks anything.
-5. **What is left of the write family (`G84`).** Stage, unstage, commit, fetch, pull, push,
-   branch, stash and undo-commit write. Pull is a fast-forward or a refusal — a diverged
-   branch is a terminal, not a merge. There is no confirmation surface, no stash apply or pop, and
-   no undo of a write.
+5. **What is left of the write family (`G84`).** §1 lists the writes. Pull is a fast-forward or a
+   refusal — a diverged branch is a terminal, not a merge. A confirm dialog guards a forced
+   checkout, a discard, a reset, a ref delete and a file restore. There is no stash apply or pop,
+   and no undo of a write.
    Fetch, pull and push over https use git's credential helper, not a connector (`G145`); over ssh
    they use the ssh agent and the default identity files (`D123`). Each credential source is
    offered once, and the callback stops after eight calls. libgit2 calls it again after every

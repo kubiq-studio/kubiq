@@ -94,4 +94,4 @@ collection opens with no import (`D297`).
 
 - [The workbench](./workbench.md) — the rail, the lenses and the dock
 - [Decisions](../tech/decisions.md) — `D297` to `D299`
-- [The proposal](../inbox/api-client-proposal.md) — captures, agents, imports and OpenAPI
+- [The proposal](../inbox/partial/api-client-proposal.md) — captures, agents, imports and OpenAPI

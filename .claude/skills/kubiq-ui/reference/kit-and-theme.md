@@ -134,7 +134,7 @@ reads the accessor** — `theme::titlebar_height()`, `theme::explorer_width()`,
 size, not `ui_scale`-scaled pixels, so they take no `scaled()` accessor. `MD_AVG_CHAR_WIDTH_EM`,
 `MD_CODE_LINE_HEIGHT`, `MD_INLINE_CODE_SIZE_EM` and `md_measure_width`, `md_body_line_height`,
 `md_paragraph_gap`, `md_heading_ratio`, `md_min_margin`, `md_top_inset`, `md_bottom_inset` are read
-by `ui/viewer/markdown.rs`; see `_docs/inbox/markdown-improvement-proposal.md` §3–§7.
+by `ui/viewer/markdown.rs`; see `_docs/inbox/partial/markdown-improvement-proposal.md` §3–§7.
 `MD_ACTION_SIZE` / `MD_ACTION_MARGIN` size an `MdView`'s annotation action stack and the far margin
 it floors while annotating (`ui/mdview/annotation.rs`).
 

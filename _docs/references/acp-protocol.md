@@ -256,7 +256,7 @@ interface instead. **The one extension it speaks is `_session/steering`** (`{ses
 advertise in `initialize` as `_meta.steering.supported`: where advertised, the prompt goes out on it
 instead of being refused. It is read off that advertisement and never probed — codex-acp answers an
 unknown method with a bare `{}` (`D234`).
-[`../inbox/message-queue-and-steering.md`](../inbox/message-queue-and-steering.md) is the history.
+[`../inbox/partial/message-queue-and-steering.md`](../inbox/partial/message-queue-and-steering.md) is the history.
 
 ### What v2 relaxes
 

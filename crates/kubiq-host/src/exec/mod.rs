@@ -1,4 +1,4 @@
-//! Execution models: how a channel's process is launched (`_docs/inbox/execution-model-proposal.md`).
+//! Execution models: how a channel's process is launched (`_docs/inbox/partial/execution-model-proposal.md`).
 //!
 //! - [`ExecKind`]: code that wraps a launch — its capabilities, whether it can run here, and the
 //!   [`Plan`] for one [`LaunchSpec`]. The base ships [`User`], the identity wrapper.

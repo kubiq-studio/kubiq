@@ -5,7 +5,7 @@ kind: product
 status: current
 summary: What Kubiq is, who runs it, why an agent harness needs a real terminal rather than a chat box, and what the product deliberately refuses to be.
 read_when: you are deciding whether something is in scope, or you have never seen this project before
-updated: 2026-10-25
+updated: 2026-12-24
 verified: 2026-10-25
 review_cycle: quarterly
 ---
@@ -14,8 +14,8 @@ review_cycle: quarterly
 
 ## What Kubiq is
 
-Kubiq is a **agentic workspace**: a desktop application that hosts several interactive AI agents for any purpose
-agents side by side, each in a real terminal pane, under one window and one set of controls.
+Kubiq is an **agentic workspace**: a desktop application that hosts several interactive AI agents,
+for any purpose, side by side, each in a real terminal pane, under one window and one set of controls.
 
 Think tmux, with the panes specialised for agent harnesses rather than shells. A developer opens a
 session for a piece of work, spawns Claude Code in one pane and Codex in another, watches both, types
@@ -94,7 +94,7 @@ In scope, in the order the product cares about it:
   config untouched.
 - **Being a secrets manager.** Accounts carry references to credentials, never the credential
   material.
-- **Multi-user or hosted operation.** One person, one machine, one window.
+- **Multi-user or hosted operation.** Kubiq serves one person, not a team.
 
 ## The one constraint that outlives every feature
 

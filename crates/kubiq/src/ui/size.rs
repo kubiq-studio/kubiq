@@ -3,7 +3,7 @@
 //! The status bar's popover and the Size settings section offer the *same* two sliders and the
 //! *same* row of preset pills — and the popover carries the Appearance section's text-brightness
 //! pills too, built here for the same reason. They are built here rather than written out in both places — the
-//! discipline `_docs/inbox/component-reuse-proposal.md` argues for, and the reason a change to
+//! discipline `_docs/inbox/partial/component-reuse-proposal.md` argues for, and the reason a change to
 //! either control is one edit.
 //!
 //! **No number, no unit and no `px` appears in any of it.** The old status-bar dropdown said
