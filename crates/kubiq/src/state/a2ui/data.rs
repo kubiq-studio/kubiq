@@ -67,7 +67,12 @@ pub fn text(value: &Value) -> String {
     }
 }
 
-/// How any value reads as a number, a numeric string included.
+/// The largest number a component gets. Two of them still have a finite distance and a finite sum,
+/// so no arithmetic on a payload ends in an infinity.
+const LARGEST: f64 = 1e200;
+
+/// How any value reads as a number, a numeric string included. It is always finite, and one that
+/// is too large for a picture is cut to the largest that is not.
 pub fn number(value: &Value) -> Option<f64> {
     match value {
         Value::Number(number) => number.as_f64(),
@@ -75,32 +80,56 @@ pub fn number(value: &Value) -> Option<f64> {
         _ => None,
     }
     .filter(|number| number.is_finite())
+    .map(|number| number.clamp(-LARGEST, LARGEST))
 }
 
-/// The key of a row: the field `row_key` names, or else its position.
+/// The key of a row: the field `row_key` names, or else its position. With no name given, the field
+/// is `key`, and then `id`.
 pub fn row_key(row: &Value, row_key: &str, index: usize) -> String {
-    match row.get(row_key) {
-        Some(key) if !key.is_null() => text(key),
-        _ => index.to_string(),
+    let given = [row_key];
+    let fields: &[&str] = match row_key.is_empty() {
+        true => &["key", "id"],
+        false => &given,
+    };
+    fields
+        .iter()
+        .find_map(|field| row.get(field).filter(|key| !key.is_null()))
+        .map_or_else(|| index.to_string(), text)
+}
+
+/// What a cell sorts by: its own `sort`, or what it shows. A cell that is `{value, tone}` with no
+/// text shows its value.
+fn sort_value(cell: Option<&Value>) -> &Value {
+    let Some(cell) = cell else {
+        return &Value::Null;
+    };
+    match cell {
+        Value::Object(object) => object
+            .get("sort")
+            .or_else(|| object.get("text"))
+            .or_else(|| object.get("value"))
+            .unwrap_or(cell),
+        _ => cell,
     }
 }
 
 /// The order of the rows under one sort, as indices into `rows`. The sort is stable, a blank cell
-/// is last in both directions, and a column that no row has keeps the given order.
+/// is last in both directions, and a column that no row has keeps the given order. A cell with a
+/// `sort` of its own is put in order by that and not by its text.
 pub fn sort_rows(rows: &[Value], sort: Option<(&str, bool)>) -> Vec<usize> {
     let mut order: Vec<usize> = (0..rows.len()).collect();
     let Some((key, desc)) = sort else {
         return order;
     };
-    let blank = |value: Option<&Value>| value.is_none_or(|value| text(value).is_empty());
+    let blank = |value: &Value| text(value).is_empty();
     order.sort_by(|a, b| {
-        let (a, b) = (rows[*a].get(key), rows[*b].get(key));
+        let (a, b) = (sort_value(rows[*a].get(key)), sort_value(rows[*b].get(key)));
         match (blank(a), blank(b)) {
             (true, true) => Ordering::Equal,
             (true, false) => Ordering::Greater,
             (false, true) => Ordering::Less,
             (false, false) => {
-                let order = compare(a.unwrap_or(&Value::Null), b.unwrap_or(&Value::Null));
+                let order = compare(a, b);
                 if desc { order.reverse() } else { order }
             }
         }

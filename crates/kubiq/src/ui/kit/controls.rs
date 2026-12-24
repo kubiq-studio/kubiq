@@ -649,6 +649,48 @@ pub fn text_button(
         .on_click(on_click)
 }
 
+/// A [`text_button`] that can be switched off. With `enabled` false it takes no listener and no
+/// hover, is drawn in the disabled tokens, and its tooltip is `reason`. An empty reason has none.
+pub fn text_button_if(
+    id: impl Into<ElementId>,
+    style: ButtonStyle,
+    icon: Option<Icon>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    reason: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    if enabled {
+        return text_button(id, style, icon, label, on_click);
+    }
+    let reason: SharedString = reason.into();
+    div()
+        .id(id)
+        .h(px(26.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .text_size(theme::font(Family::Chrome, Role::Body))
+        .text_color(theme::disabled_text())
+        .map(|root| match style {
+            ButtonStyle::Primary => root.px_2p5().bg(theme::disabled_fill()),
+            ButtonStyle::Secondary | ButtonStyle::Danger => root
+                .px_2p5()
+                .border_1()
+                .border_color(theme::border())
+                .bg(theme::disabled_fill()),
+            ButtonStyle::Ghost => root.px_2(),
+        })
+        .children(icon.map(|icon| icon.with_size(Size::XSmall)))
+        .child(label.into())
+        .when(!reason.is_empty(), |root| {
+            root.tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(reason.clone()).build(window, cx)
+            })
+        })
+}
+
 /// A text button with no fill, used for `+ New chat` and the panel header actions.
 pub fn ghost_button(
     id: impl Into<ElementId>,
@@ -669,26 +711,16 @@ pub fn ghost_button_if(
     reason: impl Into<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    if enabled {
-        return ghost_button(id, icon, label, on_click);
-    }
-    let reason: SharedString = reason.into();
-    let mut root = div()
-        .id(id)
-        .h(px(26.))
-        .px_2()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        .text_size(theme::font(Family::Chrome, Role::Body))
-        .text_color(theme::disabled_text());
-    if let Some(icon) = icon {
-        root = root.child(Icon::new(icon).with_size(Size::XSmall));
-    }
-    root.child(label.into()).tooltip(move |window, cx| {
-        gpui_component::tooltip::Tooltip::new(reason.clone()).build(window, cx)
-    })
+    let icon = icon.map(Icon::new);
+    text_button_if(
+        id,
+        ButtonStyle::Ghost,
+        icon,
+        label,
+        enabled,
+        reason,
+        on_click,
+    )
 }
 
 /// The context-window donut in the chat's status strip.
@@ -1227,27 +1259,16 @@ pub fn primary_button_if(
     reason: impl Into<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    if enabled {
-        return primary_button(id, icon, label, on_click);
-    }
-    let reason: SharedString = reason.into();
-    let mut root = div()
-        .id(id)
-        .h(px(26.))
-        .px_2p5()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        .bg(theme::disabled_fill())
-        .text_size(theme::font(Family::Chrome, Role::Body))
-        .text_color(theme::disabled_text());
-    if let Some(icon) = icon {
-        root = root.child(Icon::new(icon).with_size(Size::XSmall));
-    }
-    root.child(label.into()).tooltip(move |window, cx| {
-        gpui_component::tooltip::Tooltip::new(reason.clone()).build(window, cx)
-    })
+    let icon = icon.map(Icon::new);
+    text_button_if(
+        id,
+        ButtonStyle::Primary,
+        icon,
+        label,
+        enabled,
+        reason,
+        on_click,
+    )
 }
 
 /// A chip that is also a switch: the filter pills over the graph, and anything else that is a set
@@ -1431,6 +1452,16 @@ pub fn elided(
     let text: SharedString = text.into();
     let full = text.clone();
     elided_with(id, text, full, colour, size)
+}
+
+/// An [`elided`] that loses its middle and not its end, for names that differ in their last part.
+pub fn elided_middle(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    colour: Rgba,
+    size: Pixels,
+) -> Stateful<Div> {
+    elided(id, text, colour, size).text_ellipsis_middle()
 }
 
 /// The same, where what is worth reading in full is not the run itself: a file's name is elided but

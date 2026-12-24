@@ -38,6 +38,20 @@ pub(super) fn icon_button(ext: &ExtCtx) -> AnyElement {
         }
     };
     let toned = ext.props.contains_key("tone");
+    if ext.flag("disabled") {
+        let reason = ext.text("disabledReason");
+        return match icons::icon(&name) {
+            Some(icon) => {
+                let tip = if reason.is_empty() { tip } else { reason };
+                kit::icon_button_if(ext.eid("icon"), icon, tip, false, on_click)
+            }
+            None => {
+                let (id, ghost) = (ext.eid("icon"), ButtonStyle::Ghost);
+                kit::text_button_if(id, ghost, None, tip, false, reason, on_click)
+            }
+        }
+        .into_any_element();
+    }
     match icons::icon(&name) {
         Some(icon) => {
             let active = ext.flag("active");

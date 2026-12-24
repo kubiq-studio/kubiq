@@ -147,7 +147,9 @@
      {
       "key": "name",
       "title": "Name",
-      "kind": "mono"
+      "kind": "mono",
+      "minWidth": 200,
+      "cut": "middle"
      },
      {
       "key": "status",
@@ -464,7 +466,10 @@
      ],
      "memory": 0.56,
      "node": "node-a",
-     "age": "2h"
+     "age": {
+      "text": "2h",
+      "sort": 7200
+     }
     },
     {
      "name": "api-gateway-8f84f-6mjgz",
@@ -493,7 +498,10 @@
      ],
      "memory": 0.57,
      "node": "node-c",
-     "age": "17m"
+     "age": {
+      "text": "17m",
+      "sort": 1020
+     }
     },
     {
      "name": "api-gateway-8d98f-lqzcd",
@@ -522,7 +530,10 @@
      ],
      "memory": 0.5,
      "node": "node-c",
-     "age": "4d"
+     "age": {
+      "text": "4d",
+      "sort": 345600
+     }
     },
     {
      "name": "checkout-7c60f-m4dpr",
@@ -551,7 +562,10 @@
      ],
      "memory": 0.74,
      "node": "node-c",
-     "age": "2h"
+     "age": {
+      "text": "2h",
+      "sort": 7200
+     }
     },
     {
      "name": "checkout-8c98f-46vxp",
@@ -580,7 +594,10 @@
      ],
      "memory": 0.45,
      "node": "node-b",
-     "age": "4d"
+     "age": {
+      "text": "4d",
+      "sort": 345600
+     }
     },
     {
      "name": "checkout-9c91f-jlmf4",
@@ -609,7 +626,10 @@
      ],
      "memory": 0.51,
      "node": "node-b",
-     "age": "4d"
+     "age": {
+      "text": "4d",
+      "sort": 345600
+     }
     },
     {
      "name": "checkout-6d76f-mgzrz",
@@ -638,7 +658,10 @@
      ],
      "memory": 0.61,
      "node": "node-c",
-     "age": "11h"
+     "age": {
+      "text": "11h",
+      "sort": 39600
+     }
     },
     {
      "name": "checkout-worker-7f39f-gqx7z",
@@ -652,7 +675,10 @@
      "cpu": null,
      "memory": null,
      "node": "node-b",
-     "age": "11h"
+     "age": {
+      "text": "11h",
+      "sort": 39600
+     }
     },
     {
      "name": "checkout-worker-9d92f-dv5zx",
@@ -681,7 +707,10 @@
      ],
      "memory": 0.78,
      "node": "node-b",
-     "age": "2h"
+     "age": {
+      "text": "2h",
+      "sort": 7200
+     }
     },
     {
      "name": "catalog-9d29f-rfb7v",
@@ -710,7 +739,10 @@
      ],
      "memory": 0.47,
      "node": "node-a",
-     "age": "11h"
+     "age": {
+      "text": "11h",
+      "sort": 39600
+     }
     },
     {
      "name": "catalog-7c77f-q4ztz",
@@ -739,7 +771,10 @@
      ],
      "memory": 0.3,
      "node": "node-b",
-     "age": "23d"
+     "age": {
+      "text": "23d",
+      "sort": 1987200
+     }
     },
     {
      "name": "catalog-6f51f-tqqwp",
@@ -768,7 +803,10 @@
      ],
      "memory": 0.53,
      "node": "node-a",
-     "age": "23d"
+     "age": {
+      "text": "23d",
+      "sort": 1987200
+     }
     },
     {
      "name": "cart-7d28f-jfpxd",
@@ -797,7 +835,10 @@
      ],
      "memory": 0.29,
      "node": "node-c",
-     "age": "11h"
+     "age": {
+      "text": "11h",
+      "sort": 39600
+     }
     },
     {
      "name": "cart-6b39f-7djbz",
@@ -826,7 +867,10 @@
      ],
      "memory": 0.69,
      "node": "node-b",
-     "age": "2h"
+     "age": {
+      "text": "2h",
+      "sort": 7200
+     }
     },
     {
      "name": "payments-9c78f-5swdc",
@@ -840,7 +884,10 @@
      "cpu": null,
      "memory": null,
      "node": "node-b",
-     "age": "4d"
+     "age": {
+      "text": "4d",
+      "sort": 345600
+     }
     },
     {
      "name": "payments-7b30f-jg6tr",
@@ -869,7 +916,10 @@
      ],
      "memory": 0.38,
      "node": "node-c",
-     "age": "11h"
+     "age": {
+      "text": "11h",
+      "sort": 39600
+     }
     },
     {
      "name": "search-indexer-9d98f-hhg5x",
@@ -898,7 +948,10 @@
      ],
      "memory": 0.46,
      "node": "node-b",
-     "age": "4d"
+     "age": {
+      "text": "4d",
+      "sort": 345600
+     }
     },
     {
      "name": "web-8f10f-j77rj",
@@ -927,7 +980,10 @@
      ],
      "memory": 0.33,
      "node": "node-a",
-     "age": "4d"
+     "age": {
+      "text": "4d",
+      "sort": 345600
+     }
     },
     {
      "name": "web-7f51f-xqktf",
@@ -956,7 +1012,10 @@
      ],
      "memory": 0.68,
      "node": "node-c",
-     "age": "11h"
+     "age": {
+      "text": "11h",
+      "sort": 39600
+     }
     },
     {
      "name": "web-9f81f-cbrjj",
@@ -985,7 +1044,10 @@
      ],
      "memory": 0.72,
      "node": "node-c",
-     "age": "23d"
+     "age": {
+      "text": "23d",
+      "sort": 1987200
+     }
     },
     {
      "name": "mailer-6b70f-jcjxh",
@@ -999,7 +1061,10 @@
      "cpu": null,
      "memory": null,
      "node": "node-b",
-     "age": "17m"
+     "age": {
+      "text": "17m",
+      "sort": 1020
+     }
     }
    ],
    "log": [

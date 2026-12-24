@@ -6,6 +6,7 @@
 
 use std::rc::Rc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, AnyElement, App, Div, ElementId, Entity, Focusable, FontWeight, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Pixels, Point, RenderOnce, Rgba, SharedString,
@@ -634,46 +635,61 @@ fn menu_panel(
             )
     });
 
-    deferred(
-        anchored()
-            .anchor(anchor)
-            .snap_to_window_with_margin(px(8.))
-            .child(
-                div()
-                    .id(id)
-                    .min_w(px(180.))
-                    .p_1()
-                    .flex()
-                    .flex_col()
-                    .bg(theme::surface_raised())
-                    .border_l(px(theme::accent_edge()))
-                    .border_color(theme::accent())
-                    .shadow_lg()
-                    .font_weight(FontWeight::NORMAL)
-                    .occlude()
-                    .children(search_field)
-                    // The search field stays in place while the rows scroll.
-                    .child(
-                        div()
-                            .id("menu-rows")
-                            .max_h(px(MENU_MAX_H))
-                            .overflow_y_scroll()
-                            .children(rows),
-                    )
-                    // The list is painted above whatever it hangs from — a modal's own body
-                    // included, per `ui/kit/overlay.rs` — so a click on a row sits at the same
-                    // screen point as a control underneath. Stopping it here is what keeps it
-                    // from also landing on that control, the way a dock resize strip already
-                    // consumes its own mouse-down.
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down_out(move |_, window, cx| {
-                        if let Some(dismiss) = on_dismiss.clone() {
-                            dismiss(window, cx);
-                        }
-                    }),
-            ),
+    // The list hangs from an edge of its trigger. An absolute child with no place of its own is
+    // centred by the trigger's own alignment, so the list would cover the trigger. This box has no
+    // size and stands on the corner that the list grows from.
+    let up = matches!(anchor, Anchor::BottomLeft | Anchor::BottomRight);
+    let from_end = matches!(anchor, Anchor::TopRight | Anchor::BottomRight);
+    let corner = div()
+        .absolute()
+        .size_0()
+        .map(|this| if up { this.top_0() } else { this.bottom_0() })
+        .map(|this| match from_end {
+            true => this.right_0(),
+            false => this.left_0(),
+        });
+    corner.child(
+        deferred(
+            anchored()
+                .anchor(anchor)
+                .snap_to_window_with_margin(px(8.))
+                .child(
+                    div()
+                        .id(id)
+                        .min_w(px(180.))
+                        .p_1()
+                        .flex()
+                        .flex_col()
+                        .bg(theme::surface_raised())
+                        .border_l(px(theme::accent_edge()))
+                        .border_color(theme::accent())
+                        .shadow_lg()
+                        .font_weight(FontWeight::NORMAL)
+                        .occlude()
+                        .children(search_field)
+                        // The search field stays in place while the rows scroll.
+                        .child(
+                            div()
+                                .id("menu-rows")
+                                .max_h(px(MENU_MAX_H))
+                                .overflow_y_scroll()
+                                .children(rows),
+                        )
+                        // The list is painted above whatever it hangs from — a modal's own body
+                        // included, per `ui/kit/overlay.rs` — so a click on a row sits at the same
+                        // screen point as a control underneath. Stopping it here is what keeps it
+                        // from also landing on that control, the way a dock resize strip already
+                        // consumes its own mouse-down.
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down_out(move |_, window, cx| {
+                            if let Some(dismiss) = on_dismiss.clone() {
+                                dismiss(window, cx);
+                            }
+                        }),
+                ),
+        )
+        .priority(layer),
     )
-    .priority(layer)
 }
 
 /// The tallest a dropdown's list of rows gets, about twelve of them. A longer list scrolls, so it

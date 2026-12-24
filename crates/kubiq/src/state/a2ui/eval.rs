@@ -231,6 +231,8 @@ fn number(value: &Value) -> Option<f64> {
         Value::Bool(flag) => Some(if *flag { 1.0 } else { 0.0 }),
         _ => None,
     }
+    // `"NaN"` and `"inf"` parse, and neither is a number a component can draw.
+    .filter(|number: &f64| number.is_finite())
 }
 
 /// Read a condition's result the way a renderer must: a `ValidationResult` object is itself, and a

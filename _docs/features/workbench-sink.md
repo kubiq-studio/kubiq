@@ -143,14 +143,40 @@ two sources of truth and one test between them. An edition adds components with
 - **A `Grid` makes its cells wider when it is narrow**, below 720 pixels.
 - **A component that fills takes the height of its place.** `live::filling` finds these components
   from the payload. A surface that fills has no page padding and no page scroller.
+- **A disabled control stays visible.** `Button` and `IconButton` take `disabled`, and
+  `disabledReason` is the tooltip. A disabled button takes no press. A button that a check blocks
+  does, because the press shows which input is wrong.
+- **A `Table` finds the identity of a row** in the field that `rowKey` names, or else in `key`, then
+  `id`, then the place of the row. A cell `{text, sort}` or the `sortKey` of a column gives a sort
+  value apart from the text. A column takes a `minWidth`, and `cut: "middle"` keeps the end of a name.
+- **A `KeyValue` makes its keys as wide as the longest one**, and at most half of the line.
+- **A `Log` that follows shows whole lines.** What is left of its height is over the first one.
 - **`SurfaceView` draws what the host gives it.** The host supplies the hook `Ctx::embed`. A host with
   no hook gets a line of text. The protocol reserves the name `Surface`, and a payload that uses it
   gets `SurfaceView`.
 
+**Three components of the basic catalog have an addition too.** A `Row` with `wrap` puts what does not
+fit on the next line, and there a child with a `weight` keeps a least width. `gap` on a `Row` or a
+`Column` is the number of pixels between its children. A `TextField` with the
+variant `longText` is a field of several lines. It starts at `rows` lines and grows with its text. Its
+buffer is in `Live::areas`, and the buffers of the other fields are in `Live::fields`.
+
+**No number in a payload stops the interface.** `data::number` gives each component a finite number
+of a size that arithmetic survives. `live::Range` puts the ends of a slider in order and makes an
+empty range wider. `crates/kubiq/tests/a2ui.rs` gives every number property reversed, equal, negative,
+huge and not-a-number values, and draws the result.
+
+**A `Text` with nothing to draw draws nothing, and the host can say why.** `Live::problems` lists each
+`Text` that has no `text`, or that is bound to a pointer with nothing there. The A2UI page writes the
+list over the surface.
+
 **A `Chart` has eight forms**: line, area, bar, stacked, scatter, donut, heatmap and gauge.
 `state/a2ui/chart.rs` computes the ticks, the formats and the smooth line, and it draws nothing. A null
 is a gap. The colours come from `theme::db_chart`, or from a tone. A crosshair and a tooltip read the
-values under the pointer. A drag across a time axis sends `onRange`.
+values under the pointer. A drag across a time axis sends `onRange`. Labels that are times, dates or
+numbers are thinned when they do not fit, because a reader can fill in the rest. Any other label is a
+category: each one stays and is cut to the room of its mark, in the middle when the starts are alike. When a cut label does not fit either,
+each mark has a tick, and a tick with no label says that there is one.
 
 **An event of a component carries what was clicked.** `action::fire` makes the envelope for both
 pages. It merges the row, the node or the range into the context that the author wrote. The author's

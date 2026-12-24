@@ -13,7 +13,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnimationExt as _, AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledText,
-    UniformListScrollHandle, div, pulsating_between, px, uniform_list,
+    UniformListScrollHandle, div, pulsating_between, px, relative, uniform_list,
 };
 use gpui_component::highlighter::{Language, SyntaxHighlighter};
 use gpui_component::{ActiveTheme as _, Icon, Rope, Sizable as _, Size};
@@ -247,46 +247,72 @@ pub(super) fn key_value(ext: &ExtCtx) -> AnyElement {
         false => columns,
     };
     let items = ext.value("items");
-    let pairs = items.as_array().into_iter().flatten().enumerate();
+    let items: Vec<&Value> = items.as_array().into_iter().flatten().collect();
+    // Each column has its keys in one box and its values in another, so the box of the keys is as
+    // wide as its longest one. A key takes half of its column at most.
+    let pairs = |column: usize| {
+        let of_column = items.iter().enumerate();
+        of_column.filter(move |(index, _)| index % usize::from(columns) == column)
+    };
+    let line = || {
+        div()
+            .flex()
+            .items_center()
+            .min_w(px(0.))
+            .h(px(theme::scaled(26.)))
+            .border_b(px(theme::hairline()))
+            .border_color(theme::border())
+    };
+    let word = |item: &Value, key: &str| item.get(key).map(data::text).unwrap_or_default();
     div()
         .relative()
         .w_full()
-        .grid()
-        .grid_cols(columns)
-        .gap_x_6()
+        .flex()
+        .gap_6()
         .child(measure(ext))
-        .children(pairs.map(|(index, item)| {
-            let word = |key: &str| item.get(key).map(data::text).unwrap_or_default();
-            let ink = tone(&word("tone")).ink;
-            let fixed = item.get("mono").and_then(Value::as_bool) == Some(true);
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .min_w(px(0.))
-                .min_h(px(theme::scaled(26.)))
-                .border_b(px(theme::hairline()))
-                .border_color(theme::border())
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(theme::scaled(104.)))
-                        .truncate()
-                        .text_size(theme::font(Family::Chrome, Role::Meta))
-                        .text_color(theme::text_muted())
-                        .child(SharedString::from(word("key"))),
-                )
-                .child(
+        .children((0..usize::from(columns)).map(|column| {
+            let keys = pairs(column).map(|(index, item)| {
+                line().pr_3().child(elided(
+                    ext.eid(format!("key-{index}")),
+                    word(item, "key"),
+                    theme::text_muted(),
+                    theme::font(Family::Chrome, Role::Meta),
+                ))
+            });
+            let values = pairs(column).map(|(index, item)| {
+                let fixed = item.get("mono").and_then(Value::as_bool) == Some(true);
+                line().child(
                     elided(
                         ext.eid(index),
-                        word("value"),
-                        ink,
+                        word(item, "value"),
+                        tone(&word(item, "tone")).ink,
                         theme::font(Family::Chrome, Role::Body),
                     )
                     .when(fixed, |this| {
                         this.font_family(theme::MONO_FONT)
                             .text_size(theme::font(Family::Chrome, Role::Label))
                     }),
+                )
+            });
+            div()
+                .flex()
+                .flex_1()
+                .min_w(px(0.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .max_w(relative(0.5))
+                        .children(keys),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .children(values),
                 )
         }))
         .into_any_element()
@@ -422,11 +448,14 @@ struct Entry {
     text: SharedString,
 }
 
-/// Where a log is scrolled to, and how many lines it had then.
+/// Where a log is scrolled to, and what it was then: how many lines it had, how high it was, and
+/// whether its last line was on screen.
 #[derive(Default)]
 struct Tail {
     handle: UniformListScrollHandle,
     seen: Cell<usize>,
+    height: Cell<f32>,
+    ended: Cell<bool>,
 }
 
 /// The tone of a log level. A level nobody here knows is quiet.
@@ -472,10 +501,25 @@ pub(super) fn log(ext: &ExtCtx) -> AnyElement {
     let tail = ext.remembered::<Tail>();
     let follow = ext.value("follow").as_bool().unwrap_or(true);
     let before = tail.seen.replace(count);
-    if follow && count != before && (before == 0 || tail.handle.is_scrolled_to_end() != Some(false))
-    {
+    let height = ext.remembered::<Measured>().height();
+    let resized = tail.height.replace(height) != height;
+    // Another height moves the end away from a reader who did not scroll.
+    let ended = match resized {
+        true => tail.ended.get(),
+        false => tail.handle.is_scrolled_to_end() != Some(false),
+    };
+    let ended = before == 0 || ended;
+    tail.ended.set(ended);
+    if follow && ended && (count != before || resized) {
         tail.handle.scroll_to_bottom();
     }
+    // At the end the list shows the space under its last line and whole lines over it. What is left
+    // of the height is over the list, or else the first line on screen is cut.
+    let space = theme::REM_BASE * theme::ui_scale() / 2.0;
+    let left = match count as f32 * line_height() + 2.0 * space > height {
+        true => (height - space).max(0.0) % line_height(),
+        false => 0.0,
+    };
 
     if count == 0 {
         return lines_box(ext, 1, 1)
@@ -553,8 +597,11 @@ pub(super) fn log(ext: &ExtCtx) -> AnyElement {
         }
     };
     lines_box(ext, count, 14)
+        .relative()
         .font_family(theme::MONO_FONT)
         .text_size(theme::font(Family::Chrome, Role::Label))
+        .child(measure(ext))
+        .child(div().flex_none().h(px(left)))
         .child(
             uniform_list(ext.eid("log"), count, rows)
                 .track_scroll(&tail.handle)

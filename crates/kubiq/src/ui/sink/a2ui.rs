@@ -86,6 +86,12 @@ fn preview(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                 )
                 .into_any_element()
         }))
+        // What the surface asks for and does not get. The surface shows a hole there.
+        .children(live.problems().into_iter().map(|problem| {
+            mono(problem, theme::warning())
+                .text_size(theme::font(Family::Chrome, Role::Meta))
+                .into_any_element()
+        }))
         .child(crate::ui::a2ui::render(&ctx))
         .into_any_element()
 }

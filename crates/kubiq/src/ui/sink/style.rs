@@ -432,6 +432,42 @@ fn controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             .into_any_element(),
         ),
         labelled(
+            "text_button_if \u{b7} each style, off",
+            row([
+                crate::ui::kit::ButtonStyle::Primary,
+                crate::ui::kit::ButtonStyle::Secondary,
+                crate::ui::kit::ButtonStyle::Danger,
+                crate::ui::kit::ButtonStyle::Ghost,
+            ]
+            .into_iter()
+            .map(|style| {
+                crate::ui::kit::text_button_if(
+                    ElementId::Name(format!("sink-off-{style:?}").into()),
+                    style,
+                    None,
+                    format!("{style:?}"),
+                    false,
+                    "Nothing is picked.",
+                    |_, _, _| {},
+                )
+                .into_any_element()
+            })
+            .collect()),
+        ),
+        labelled(
+            "elided_middle",
+            div()
+                .flex()
+                .w(px(160.))
+                .child(crate::ui::kit::elided_middle(
+                    "sink-elided-middle",
+                    "payments-api-7f9c6d5b48-x2x9k",
+                    theme::text(),
+                    theme::font(theme::Family::Chrome, theme::Role::Body),
+                ))
+                .into_any_element(),
+        ),
+        labelled(
             "icon_button_toned",
             crate::ui::kit::icon_button_toned(
                 "sink-icon-toned",

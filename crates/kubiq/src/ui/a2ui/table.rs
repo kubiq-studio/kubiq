@@ -20,7 +20,7 @@ use crate::state::a2ui::transient::Memo;
 use crate::state::a2ui::{chart, data};
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{
-    ButtonStyle, elided, icon_button_toned, meter, slab, spark_fill, text_button,
+    ButtonStyle, elided, elided_middle, icon_button_toned, meter, slab, spark_fill, text_button,
 };
 
 use super::controls::{context, place};
@@ -48,6 +48,12 @@ struct Column {
     key: String,
     title: SharedString,
     width: Option<f32>,
+    /// The least width of a column with no `width`.
+    least: f32,
+    /// The field of a row that this column sorts by.
+    sort: String,
+    /// A text that does not fit loses its middle and keeps its end.
+    middle: bool,
     end: bool,
     centre: bool,
     look: Look,
@@ -68,17 +74,25 @@ impl Column {
             _ => Look::Text,
         };
         let align = word("align");
+        let size = |field: &str| {
+            raw.get(field)
+                .and_then(data::number)
+                .map(|width| theme::scaled((width as f32).clamp(24.0, 2000.0)))
+        };
         Self {
+            sort: match word("sortKey") {
+                field if field.is_empty() => key.clone(),
+                field => field,
+            },
+            middle: word("cut") == "middle",
+            width: size("width"),
+            least: size("minWidth").unwrap_or(theme::scaled(FLEXIBLE)),
             title: match word("title") {
                 title if title.is_empty() => key.clone(),
                 title => title,
             }
             .into(),
             key,
-            width: raw
-                .get("width")
-                .and_then(data::number)
-                .map(|width| theme::scaled((width as f32).clamp(24.0, 2000.0))),
             // Digits line up on their last place, so numbers go to the end of their column.
             end: matches!(align.as_str(), "end" | "right")
                 || (align.is_empty() && look == Look::Number),
@@ -104,7 +118,7 @@ impl Column {
             .when(self.centre, |this| this.justify_center())
             .map(|this| match self.width {
                 Some(width) => this.flex_none().w(px(width)),
-                None => this.flex_1().min_w(px(theme::scaled(FLEXIBLE))),
+                None => this.flex_1().min_w(px(self.least)),
             })
     }
 
@@ -141,6 +155,7 @@ impl Prepared {
     fn read(ext: &ExtCtx) -> Self {
         let columns = ext.value("columns");
         let columns = columns.as_array().into_iter().flatten().map(Column::read);
+        let columns: Vec<Column> = columns.collect();
         let rows = match ext.value("rows").into_owned() {
             Value::Array(rows) => rows,
             _ => Vec::new(),
@@ -149,10 +164,14 @@ impl Prepared {
         let sort = data::read_sort(&ext.held("sort"));
         let order = data::sort_rows(
             &rows,
-            sort.as_ref().map(|(key, desc)| (key.as_str(), *desc)),
+            sort.as_ref().map(|(key, desc)| {
+                // The model names a column, and the column names the field.
+                let column = columns.iter().find(|column| column.key == *key);
+                (column.map_or(key.as_str(), |column| &column.sort), *desc)
+            }),
         );
         Self {
-            columns: columns.collect(),
+            columns,
             keys: rows
                 .iter()
                 .enumerate()
@@ -231,7 +250,7 @@ pub(super) fn draw(ext: &ExtCtx) -> AnyElement {
     let least: f32 = table
         .columns
         .iter()
-        .map(|column| column.width.unwrap_or(theme::scaled(FLEXIBLE)))
+        .map(|column| column.width.unwrap_or(column.least))
         .sum::<f32>()
         + theme::accent_edge();
 
@@ -470,10 +489,18 @@ fn cell(column: &Column, value: &Value, id: gpui::ElementId) -> AnyElement {
     match column.look {
         Look::Text | Look::Mono | Look::Number => {
             let (text, tone, _) = column.reading(value);
-            let run = match column.look {
-                Look::Text => elided(id, text, tone.ink, body),
-                _ => elided(id, text, tone.ink, small).font_family(theme::MONO_FONT),
+            let size = if column.look == Look::Text {
+                body
+            } else {
+                small
             };
+            let run = match column.middle {
+                true => elided_middle(id, text, tone.ink, size),
+                false => elided(id, text, tone.ink, size),
+            }
+            .when(column.look != Look::Text, |this| {
+                this.font_family(theme::MONO_FONT)
+            });
             run.when(column.end, |this| this.text_right())
                 .when(column.centre, |this| this.text_center())
                 .into_any_element()

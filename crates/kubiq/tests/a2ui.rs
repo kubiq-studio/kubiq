@@ -498,13 +498,13 @@ fn the_messages_change_a_surface_in_place() {
     assert!(live.revision() > first, "what is derived is computed again");
 
     let done = live.apply(&json!({"updateComponents": {"surfaceId": "s1",
-        "components": [{"id": "root", "component": "Row", "children": ["name"]}],
+        "components": [{"id": "root", "component": "Row", "gap": 4, "children": ["name"]}],
         "removed": ["go"]}}));
     assert_eq!(done, Ok(live::Change::Components));
     let surface = live.surface.as_ref().unwrap();
     assert!(matches!(
         surface.get("root").unwrap().kind,
-        Kind::Row { .. }
+        Kind::Row { gap: Some(4.0), .. }
     ));
     assert!(surface.get("go").is_none(), "a removed component is gone");
     assert!(
@@ -1076,4 +1076,369 @@ impl Page {
             .expect("the window is open");
         cx.run_until_parked();
     }
+}
+
+/// A cell can sort by something other than what it shows, and a row finds its own identity.
+#[test]
+fn a_row_has_a_key_and_a_cell_a_sort_value() {
+    let ages = [
+        json!({"age": {"text": "2h", "sort": 7200}}),
+        json!({"age": {"text": "17m", "sort": 1020}}),
+        json!({"age": {"text": "4d", "sort": 345_600}}),
+        json!({"age": {"text": "", "sort": null}}),
+    ];
+    assert_eq!(data::sort_rows(&ages, Some(("age", false))), [1, 0, 2, 3]);
+    assert_eq!(data::sort_rows(&ages, Some(("age", true))), [2, 0, 1, 3]);
+    // A cell that is a value with a tone sorts by the value.
+    let parts = [
+        json!({"p": {"value": 0.5, "tone": "danger"}}),
+        json!({"p": 0.2}),
+    ];
+    assert_eq!(data::sort_rows(&parts, Some(("p", false))), [1, 0]);
+
+    let row = json!({"key": "k", "id": "i", "name": "n"});
+    assert_eq!(data::row_key(&row, "name", 4), "n");
+    assert_eq!(data::row_key(&row, "", 4), "k");
+    assert_eq!(data::row_key(&json!({"key": null, "id": 7}), "", 4), "7");
+    assert_eq!(data::row_key(&json!({"name": "n"}), "", 4), "4");
+    // A name that is given and not there does not fall back to another field.
+    assert_eq!(data::row_key(&row, "gone", 4), "4");
+}
+
+/// Only an axis that a reader can complete leaves labels out.
+#[test]
+fn a_sequence_is_told_from_a_category() {
+    let is = |labels: &[&str]| {
+        let labels: Vec<String> = labels.iter().map(|label| label.to_string()).collect();
+        chart::in_sequence(&labels)
+    };
+    assert!(is(&["09:00", "09:05"]));
+    assert!(is(&["2026-01-02T10:00:00Z", "2026-01-03T10:00:00Z"]));
+    assert!(is(&["12 Jan", "13 Feb"]));
+    assert!(is(&["Mon", "Tuesday"]));
+    assert!(is(&["Q1", "Q2"]));
+    assert!(is(&["-5m", "now"]));
+    assert!(is(&["1", "2", "3"]));
+    assert!(!is(&["Europe", "Asia"]));
+    assert!(!is(&["node-1", "node-2"]));
+    assert!(!is(&["Monitoring", "Market"]));
+    assert!(!is(&["A", "B"]));
+}
+
+/// A `Text` with nothing to draw is silent on screen, and its host can say why.
+#[test]
+fn a_text_with_nothing_to_draw_is_a_problem() {
+    let mut live = live::Live::default();
+    live.apply(&json!({"createSurface": {"surfaceId": "s1", "components": [
+        {"id": "root", "component": "Column", "children": ["none", "lost", "blank", "ok", "rows"]},
+        {"id": "none", "component": "Text"},
+        {"id": "lost", "component": "Text", "text": {"path": "/titel"}},
+        {"id": "blank", "component": "Text", "text": {"path": "/empty"}},
+        {"id": "ok", "component": "Text", "text": "Here"},
+        {"id": "rows", "component": "Column", "children": {"path": "/rows", "componentId": "row"}},
+        {"id": "row", "component": "Text", "text": {"path": "name"}},
+    ], "dataModel": {"empty": "", "rows": [{"name": "a"}, {}, {}]}}}))
+        .expect("made");
+    assert_eq!(
+        live.problems(),
+        [
+            "Text `none` has no `text`",
+            "Text `lost` is bound to `/titel`, and the data model has nothing there",
+            "Text `row` is bound to `name`, and the data model has nothing there",
+        ]
+    );
+}
+
+/// Every range is one that a thumb can move along, whatever a payload says.
+#[test]
+fn a_range_has_two_finite_ends_in_order() {
+    let ends = [
+        None,
+        Some(0.0),
+        Some(-0.0),
+        Some(1.0),
+        Some(101.0),
+        Some(500.0),
+        Some(-500.0),
+        Some(1e-40),
+        Some(1e30),
+        Some(f32::MAX),
+        Some(f32::MIN),
+        Some(f32::INFINITY),
+        Some(f32::NEG_INFINITY),
+        Some(f32::NAN),
+    ];
+    for min in ends {
+        for max in ends {
+            for steps in [None, Some(0), Some(1), Some(u32::MAX)] {
+                let range = live::Range::of(min, max, steps);
+                let said = format!("{min:?} {max:?} {steps:?}");
+                assert!(range.min.is_finite() && range.max.is_finite(), "{said}");
+                assert!(range.min < range.max, "{said}");
+                assert!((range.max - range.min).is_finite(), "{said}");
+                assert!(range.step > 0.0 && range.step.is_finite(), "{said}");
+            }
+        }
+    }
+    let range = live::Range::of(Some(200.0), Some(150.0), None);
+    assert_eq!((range.min, range.max), (150.0, 200.0));
+}
+
+/// The smallest view that hosts a surface.
+#[derive(Default)]
+struct Stage {
+    live: live::Live,
+}
+
+fn stage_host() -> live::Host<Stage> {
+    live::Host::new(|stage: &mut Stage| Some(&mut stage.live), |_, _, _, _| {})
+}
+
+impl gpui::Render for Stage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        use gpui::{ParentElement as _, Styled as _};
+        let hooks = kubiq::ui::a2ui::hooks(&stage_host(), &cx.entity());
+        let ctx = kubiq::ui::a2ui::Ctx::new(&self.live, hooks);
+        gpui::div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(ctx.map(|ctx| kubiq::ui::a2ui::render(&ctx)))
+    }
+}
+
+/// A window with a [`Stage`] in it.
+struct Drawn {
+    stage: Entity<Stage>,
+    window: gpui::AnyWindowHandle,
+}
+
+impl Drawn {
+    fn open(cx: &mut TestAppContext) -> Self {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            kubiq::theme::set_mode(kubiq::app::boot_theme(), cx);
+        });
+        let held: Rc<RefCell<Option<Entity<Stage>>>> = Rc::default();
+        let taken = held.clone();
+        let window = cx.add_window(move |window, cx| {
+            let stage = cx.new(|_| Stage::default());
+            *taken.borrow_mut() = Some(stage.clone());
+            Root::new(stage, window, cx)
+        });
+        let stage = held.borrow_mut().take().expect("the window built its view");
+        Self {
+            stage,
+            window: window.into(),
+        }
+    }
+
+    /// Give the surface a message and draw it, twice: some components measure on the first frame.
+    fn show(&self, cx: &mut TestAppContext, message: &Value) {
+        self.window
+            .update(cx, |_, window, cx| {
+                self.stage.update(cx, |stage, cx| {
+                    stage_host()
+                        .apply(stage, message, window, cx)
+                        .expect("applied");
+                    cx.notify();
+                })
+            })
+            .expect("the window is open");
+        for _ in 0..2 {
+            self.window
+                .update(cx, |_, window, cx| window.draw(cx).clear(cx))
+                .expect("the window is open");
+            cx.run_until_parked();
+        }
+    }
+}
+
+/// No number in a payload stops the interface. Each number of each component is given every value
+/// that a script gets wrong, and pairs that make a range are given every pair of them.
+#[gpui::test]
+fn no_number_stops_the_interface(cx: &mut TestAppContext) {
+    let drawn = Drawn::open(cx);
+    let bad = [
+        json!(0),
+        json!(-1),
+        json!(-500),
+        json!(0.001),
+        json!(150),
+        json!(500),
+        json!(1e30),
+        json!(1e300),
+        json!(-1e300),
+        json!(1.7976931348623157e308),
+        json!("NaN"),
+        json!("inf"),
+        json!("-inf"),
+        json!(null),
+        json!("words"),
+        json!([1]),
+    ];
+    let mut surfaces: Vec<Value> = Vec::new();
+    let mut one = |component: Value| surfaces.push(component);
+
+    for (at, a) in bad.iter().enumerate() {
+        // Half of the pairs is enough, and holds each kind of value on both sides.
+        for b in bad.iter().skip(at % 2).step_by(2) {
+            for steps in [json!(null), json!(0), json!(4_000_000_000u32)] {
+                // The three numbers of a slider are typed, so a value of another type is a slider
+                // that does not parse.
+                let typed = |value: &Value| value.is_number() || value.is_null();
+                if typed(a) && typed(b) {
+                    one(
+                        json!({"component": "Slider", "min": a, "max": b, "steps": steps, "value": {"path": "/n"}}),
+                    );
+                    one(json!({"component": "Slider", "min": a, "max": b, "value": b}));
+                }
+            }
+            for kind in [
+                "line", "area", "bar", "stacked", "scatter", "donut", "heatmap", "gauge",
+            ] {
+                one(
+                    json!({"component": "Chart", "kind": kind, "min": a, "max": b, "unit": "bytes",
+                    "series": [{"name": "s", "values": [1, 5, 3]}]}),
+                );
+                one(json!({"component": "Chart", "kind": kind, "legend": true,
+                    "labels": ["A label that is wider than the whole of the chart ".repeat(20), "", "x"],
+                    "series": [{"name": "s", "values": [a, b, a]}, {"name": "t", "values": [b, null, b]}],
+                    "thresholds": [{"value": a}, {"value": b, "tone": "warning"}]}));
+            }
+            one(json!({"component": "Chart", "kind": "scatter",
+                "series": [{"name": "s", "values": [[a, b], [b, a], [1, 2]]}]}));
+            one(json!({"component": "Table", "height": 200,
+                "columns": [{"key": "p", "kind": "progress", "width": a, "minWidth": b},
+                            {"key": "s", "kind": "spark", "minWidth": a, "cut": "middle"},
+                            {"key": "n", "kind": "number"}],
+                "sort": {"key": "p", "desc": true},
+                "rows": [{"p": a, "s": [a, b, a], "n": b}, {"p": {"value": b, "sort": a}, "s": [], "n": a}]}));
+            one(
+                json!({"component": "Stat", "label": "x", "value": a, "spark": [a, b, a], "unit": "bytes"}),
+            );
+        }
+        for (component, prop) in [
+            ("Grid", "columns"),
+            ("Grid", "gap"),
+            ("Cell", "span"),
+            ("Cell", "height"),
+            ("Split", "ratio"),
+            ("Split", "height"),
+            ("Scroll", "height"),
+            ("Panel", "height"),
+            ("SurfaceView", "height"),
+            ("Select", "width"),
+            ("Spacer", "size"),
+            ("Progress", "value"),
+            ("KeyValue", "columns"),
+            ("Chart", "height"),
+            ("Table", "height"),
+            ("Tree", "height"),
+            ("Log", "height"),
+            ("Code", "height"),
+            ("Svg", "height"),
+            ("Svg", "width"),
+        ] {
+            let mut this = json!({"component": component, "child": "kid", "children": ["kid", "kid"],
+                "variant": "ring", "text": "one\ntwo", "surface": "x",
+                "items": [{"key": "a", "value": 1}, {"id": "b", "label": "b"}],
+                "options": [a, {"label": "x", "value": a}],
+                "lines": ["one", {"text": "two", "level": "error"}],
+                "columns": [{"key": "a"}], "rows": [{"a": 1}],
+                "series": [{"name": "s", "values": [1, 2]}],
+                "svg": "<svg viewBox=\"0 0 1e30 1e-30\"><rect width=\"1\" height=\"1\"/></svg>"});
+            this[prop] = a.clone();
+            one(this);
+        }
+        if a.is_number() || a.is_null() {
+            one(
+                json!({"component": "TextField", "variant": "longText", "rows": a, "value": {"path": "/t"}}),
+            );
+            one(json!({"component": "TextField", "variant": "longText", "rows": a, "value": "x"}));
+        }
+    }
+    for d in [
+        "M0 0 L5 5 Z L3 3",
+        "L1 1",
+        "M1e38 1e38 L-1e38 0 Z",
+        "M0 0 A1e30 1e30 0 0 1 9 9",
+        "m1e6 1e6 m1e6 1e6 l1e6 0 a999999 1e-9 45 1 0 1 1 z",
+    ] {
+        one(json!({"component": "Icon", "name": {"svgPath": d}}));
+    }
+    for weight in &bad {
+        one(json!({"component": "Text", "text": "x", "weight": weight}));
+    }
+
+    // Many to a message, so that the test does not make a window for each. A failure names the
+    // component by its place.
+    for (at, many) in surfaces.chunks(40).enumerate() {
+        let parent = ["Row", "Column"][at % 2];
+        let ids: Vec<String> = (0..many.len()).map(|index| format!("c{index}")).collect();
+        let mut components = vec![
+            json!({"id": "root", "component": parent, "wrap": true, "children": ids}),
+            json!({"id": "kid", "component": "Text", "text": "in", "weight": 1e300}),
+        ];
+        for (id, component) in ids.iter().zip(many) {
+            let mut component = component.clone();
+            component["id"] = json!(id);
+            components.push(component);
+        }
+        drawn.show(
+            cx,
+            &json!({"createSurface": {"surfaceId": "s1", "components": components,
+                "dataModel": {"n": 1e300, "t": "words"}}}),
+        );
+    }
+}
+
+/// A `longText` has a buffer of several lines, and keeps it while the model changes around it.
+#[gpui::test]
+fn a_long_text_keeps_its_lines(cx: &mut TestAppContext) {
+    let drawn = Drawn::open(cx);
+    let made = |variant: &str| {
+        json!({"createSurface": {"surfaceId": "s1", "components": [
+            {"id": "root", "component": "TextField", "label": "Notes", "variant": variant,
+             "value": {"path": "/notes"}}],
+            "dataModel": {"notes": "one\r\ntwo"}}})
+    };
+    drawn.show(cx, &made("longText"));
+    let area = drawn.stage.read_with(cx, |stage, cx| {
+        assert!(stage.live.fields.is_empty());
+        let area = &stage.live.areas["root@"].input;
+        assert_eq!(area.read(cx).value().as_ref(), "one\ntwo");
+        area.clone()
+    });
+    // A keystroke writes the model with the line break in it.
+    drawn
+        .window
+        .update(cx, |_, window, cx| {
+            area.update(cx, |area, cx| {
+                area.focus(window, cx);
+                area.replace("three\nfour", window, cx);
+            })
+        })
+        .expect("the window is open");
+    cx.run_until_parked();
+    drawn.stage.read_with(cx, |stage, cx| {
+        let held = stage.live.model["notes"].as_str().expect("text");
+        assert!(held.contains("three\nfour"), "{held:?}");
+        assert_eq!(area.read(cx).value().as_ref(), held);
+    });
+    drawn.show(
+        cx,
+        &json!({"updateDataModel": {"surfaceId": "s1", "path": "/notes", "value": "new\ntext"}}),
+    );
+    drawn.stage.read_with(cx, |stage, cx| {
+        let now = &stage.live.areas["root@"].input;
+        assert_eq!(now.entity_id(), area.entity_id(), "the buffer stays");
+        assert_eq!(now.read(cx).value().as_ref(), "new\ntext");
+    });
+    // The other variant is a field of one line.
+    drawn.show(cx, &made("shortText"));
+    drawn.stage.read_with(cx, |stage, _| {
+        assert!(stage.live.areas.is_empty());
+        assert_eq!(stage.live.fields.len(), 1);
+    });
 }

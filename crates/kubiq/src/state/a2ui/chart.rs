@@ -146,6 +146,10 @@ pub fn scale(lo: f64, hi: f64, count: usize, unit: &str, fixed: (bool, bool)) ->
         true => (lo, hi),
         false => (hi, lo),
     };
+    if !(hi - lo).is_finite() {
+        // The distance is what the step is made of.
+        (lo, hi) = (0.0, 1.0);
+    }
     if hi - lo < f64::EPSILON * hi.abs().max(1.0) {
         // One flat value still needs a band to sit in.
         let pad = if hi == 0.0 { 1.0 } else { hi.abs() * 0.5 };
@@ -180,6 +184,8 @@ pub fn scale(lo: f64, hi: f64, count: usize, unit: &str, fixed: (bool, bool)) ->
     }
     let slack = step * 1e-6;
     let ticks = (first as i64..=last as i64)
+        // Two ends that a payload fixed can be one float apart, and then a step rounds to nothing.
+        .take(count * 2 + 2)
         .map(|index| index as f64 * step)
         .filter(|tick| *tick >= lo - slack && *tick <= hi + slack)
         // `-0` prints with its sign.
@@ -300,8 +306,11 @@ pub fn format(value: f64, unit: &str, step: f64) -> String {
 }
 
 /// A number with the decimals its step needs, or about three significant digits with no step, and
-/// no trailing zeros.
+/// no trailing zeros. A number too long to read in full is a power of ten.
 fn digits(value: f64, step: f64) -> String {
+    if value.abs() >= 1e15 {
+        return format!("{value:.1e}");
+    }
     let decimals = match step.abs() > 0.0 {
         true => {
             let exact = (0..6).find(|places| {
@@ -323,6 +332,51 @@ fn digits(value: f64, step: f64) -> String {
         false => text,
     };
     if text == "-0" { "0".to_string() } else { text }
+}
+
+/// Whether the labels of an axis are numbers or points in time.
+///
+/// A reader fills in what is between two of these, so an axis may leave some out. A category that
+/// is left out is lost.
+pub fn in_sequence(labels: &[String]) -> bool {
+    const NAMES: [&str; 19] = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ];
+    const WORDS: [&str; 21] = [
+        "ms", "s", "sec", "m", "min", "h", "d", "w", "week", "q", "y", "day", "am", "pm", "t", "z",
+        "utc", "gmt", "ago", "now", "today",
+    ];
+    let known = |word: &str| {
+        let word = word.to_lowercase();
+        WORDS.contains(&word.as_str())
+            || NAMES
+                .iter()
+                .any(|name| *name == word || (word.len() == 3 && name.starts_with(&word)))
+    };
+    labels.iter().all(|label| {
+        label
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|word| !word.is_empty())
+            .all(known)
+    })
 }
 
 /// Every which label of a horizontal axis shows, so that `width` holds them with air between.

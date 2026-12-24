@@ -108,6 +108,11 @@ impl Prepared {
                 .fold(hi, f64::max);
             (min.unwrap_or(lo), max.unwrap_or(hi))
         });
+        // Ends in the wrong order are the same two ends.
+        let (ends, fixed) = match ends {
+            Some((lo, hi)) if lo > hi => (Some((hi, lo)), (max.is_some(), min.is_some())),
+            ends => (ends, (min.is_some(), max.is_some())),
+        };
         let longest = series.iter().map(|one| one.values.len()).max();
         Self {
             form,
@@ -116,7 +121,7 @@ impl Prepared {
             labels,
             unit: ext.text("unit"),
             ends,
-            fixed: (min.is_some(), max.is_some()),
+            fixed,
             thresholds,
             smooth: ext.flag("smooth"),
         }
@@ -644,6 +649,116 @@ fn box_at(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
     Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
 }
 
+/// Where the labels of a horizontal axis go: the marks they name, and the two ends that no label
+/// goes past.
+struct Row {
+    left: f32,
+    width: f32,
+    ends: (f32, f32),
+    y: f32,
+}
+
+/// The labels under a chart, never two on top of each other.
+///
+/// A sequence shows every label that fits, and a reader fills in the rest. A category that is left
+/// out is lost, so each one keeps its label, cut to the room of its mark. When even a cut label
+/// does not fit, every mark has a tick, and a tick with no label says that there is one.
+fn axis_labels(chart: &Prepared, row: &Row, window: &mut Window, cx: &mut App) {
+    let count = chart.labels.len().min(chart.count);
+    let whole: Vec<ShapedLine> = chart.labels[..count]
+        .iter()
+        .map(|text| shape(text.clone(), small(), theme::text_muted(), false, window))
+        .collect();
+    let widest = |labels: &[ShapedLine]| {
+        let widths = labels.iter().map(|text| f32::from(text.width()));
+        widths.fold(0.0, f32::max)
+    };
+    let slot = row.width / chart.count.max(1) as f32;
+    // The marks of a line go to both ends of the axis, and the label of an end moves inward.
+    let slotted = chart.form.slotted() || chart.form == Form::Heatmap;
+    let most = match slotted {
+        true => slot - 6.0,
+        false => slot * 0.66,
+    };
+    let sequence = math::in_sequence(&chart.labels[..count]);
+    let (labels, stride) = match sequence || widest(&whole) <= most {
+        true => {
+            let stride = math::label_stride(count, widest(&whole), row.width);
+            (whole, if sequence { stride } else { 1 })
+        }
+        false => {
+            let room = most.max(f32::from(small()) * 3.0);
+            let cut = |middle: bool| -> Vec<ShapedLine> {
+                whole
+                    .iter()
+                    .zip(&chart.labels)
+                    .map(|(whole, text)| shorten(whole, text, room, middle, window))
+                    .collect()
+            };
+            // Names that start alike differ in their ends, so those lose the middle.
+            let ends = cut(false);
+            let mut said = std::collections::HashSet::new();
+            let cut = match ends.iter().all(|text| said.insert(text.text.clone())) {
+                true => ends,
+                false => cut(true),
+            };
+            let stride = match room > most {
+                true => math::label_stride(count, widest(&cut), row.width),
+                false => 1,
+            };
+            (cut, stride)
+        }
+    };
+    for (index, text) in labels.iter().enumerate() {
+        let at = match slotted {
+            true => row.left + slot * (index as f32 + 0.5),
+            false => row.left + row.width * chart.along(index),
+        };
+        if stride > 1 && !sequence {
+            let tick = box_at(at.round(), row.y - 5.0, theme::hairline(), 4.0);
+            window.paint_quad(fill(tick, theme::text_faint()));
+        }
+        if index % stride != 0 {
+            continue;
+        }
+        // The first and the last label stay inside the chart. One wider than the chart starts at
+        // its left end.
+        let half = f32::from(text.width()) / 2.0;
+        let at = at.min(row.ends.1 - half).max(row.ends.0 + half);
+        label(text, point(px(at), px(row.y)), 0.5, 0.0, window, cx);
+    }
+}
+
+/// A label cut to `room` at its end or in its middle, with a mark where it is cut.
+fn shorten(whole: &ShapedLine, text: &str, room: f32, middle: bool, window: &Window) -> ShapedLine {
+    if f32::from(whole.width()) <= room {
+        return whole.clone();
+    }
+    let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+    let cut = |chars: usize| {
+        let tail = if middle { chars / 2 } else { 0 };
+        let last = match tail {
+            0 => "",
+            tail => &text[ends[ends.len() - tail]..],
+        };
+        let text = format!("{}\u{2026}{last}", text[..ends[chars - tail]].trim_end());
+        shape(text, small(), theme::text_muted(), false, window)
+    };
+    // The most characters that fit, and one at least.
+    let (mut fits, mut over) = (1, ends.len().max(2));
+    while over - fits > 1 {
+        let half = (fits + over) / 2;
+        match f32::from(cut(half).width()) <= room {
+            true => fits = half,
+            false => over = half,
+        }
+    }
+    match fits < ends.len() {
+        true => cut(fits),
+        false => whole.clone(),
+    }
+}
+
 fn axes(
     chart: &Prepared,
     pointer: &Pointer,
@@ -708,24 +823,13 @@ fn axes(
             label(&text, point(px(at), px(below)), 0.5, 0.0, window, cx);
         }
     } else {
-        let labels: Vec<ShapedLine> = chart
-            .labels
-            .iter()
-            .take(chart.count)
-            .map(|text| shape(text.clone(), small(), theme::text_muted(), false, window))
-            .collect();
-        let widest = labels
-            .iter()
-            .map(|text| f32::from(text.width()))
-            .fold(0.0, f32::max);
-        let stride = math::label_stride(labels.len(), widest, width);
-        for (index, text) in labels.iter().enumerate().step_by(stride) {
-            // The first and the last label stay inside the chart.
-            let half = f32::from(text.width()) / 2.0;
-            let at = left + width * chart.along(index);
-            let at = at.clamp(left + half - gutter + 2.0, left + width + 6.0 - half);
-            label(text, point(px(at), px(below)), 0.5, 0.0, window, cx);
-        }
+        let row = Row {
+            left,
+            width,
+            ends: (left - gutter + 2.0, left + width + 6.0),
+            y: below,
+        };
+        axis_labels(chart, &row, window, cx);
     }
 
     // What is under a drag, then the marks.
@@ -1089,24 +1193,13 @@ fn heatmap(
             }
         }
     }
-    let labels: Vec<ShapedLine> = chart
-        .labels
-        .iter()
-        .take(chart.count)
-        .map(|text| shape(text.clone(), small(), theme::text_muted(), false, window))
-        .collect();
-    let widest = labels
-        .iter()
-        .map(|text| f32::from(text.width()))
-        .fold(0.0, f32::max);
-    let stride = math::label_stride(labels.len(), widest, width);
-    for (index, text) in labels.iter().enumerate().step_by(stride) {
-        let half = f32::from(text.width()) / 2.0;
-        let at = left + (index as f32 + 0.5) * w - gap / 2.0;
-        let at = at.min(left + width - half);
-        let at = point(px(at), px(top + height + 5.0));
-        label(text, at, 0.5, 0.0, window, cx);
-    }
+    let row = Row {
+        left: left - gap / 2.0,
+        width,
+        ends: (left, left + width),
+        y: top + height + 5.0,
+    };
+    axis_labels(chart, &row, window, cx);
 }
 
 /// The centre and the outer radius of a donut in its box.

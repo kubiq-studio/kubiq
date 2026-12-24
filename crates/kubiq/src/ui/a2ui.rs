@@ -37,11 +37,11 @@ use gpui::{
     AnyElement, App, Entity, EntityId, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Window, div, px, rems,
 };
-use gpui_component::input::Input;
+use gpui_component::input::{Input, Textarea};
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 use serde_json::{Map, Value};
 
-use crate::state::a2ui::live::{Drag, Field, Host, Live, Range, filling};
+use crate::state::a2ui::live::{Area, Drag, Field, Host, Live, Range, area_rows, filling};
 use crate::state::a2ui::transient::{Memo, Transient};
 use crate::state::a2ui::{
     Children, Component, Dynamic, Kind, MAX_DEPTH, MAX_NODES, Parsed, Scope, Surface, scoped,
@@ -50,7 +50,7 @@ use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::eid2;
 use crate::ui::kit::{
-    ButtonStyle, check_box, choice_pill, field, icon_button, meter, mono, slab, text_button,
+    ButtonStyle, check_box, choice_pill, field, icon_button_if, meter, mono, slab, text_button_if,
     toggle_pill,
 };
 
@@ -210,6 +210,8 @@ pub struct Ctx<'a> {
     pub model: &'a Value,
     /// One buffer per text input, by [`crate::state::a2ui::scoped`] key.
     pub fields: &'a HashMap<String, Field>,
+    /// One buffer per bound `longText` field, by the same key.
+    pub areas: &'a HashMap<String, Area>,
     /// One state per bound slider, by the same key.
     pub sliders: &'a HashMap<String, Drag>,
     /// What blocked the last action, by the scoped key of the input that refused it. Empty until
@@ -247,6 +249,7 @@ impl<'a> Ctx<'a> {
             surface,
             model: &live.model,
             fields: &live.fields,
+            areas: &live.areas,
             sliders: &live.sliders,
             invalid: &live.invalid,
             blocked: live.blocked(),
@@ -287,6 +290,7 @@ pub fn still(parsed: &Parsed) -> AnyElement {
         surface: &parsed.surface,
         model: &parsed.model,
         fields: &fields,
+        areas: &HashMap::new(),
         sliders: &HashMap::new(),
         invalid: &invalid,
         blocked: false,
@@ -379,11 +383,24 @@ fn chrome(inner: AnyElement, component: &Component, fills: bool, scope: Scope<'_
     }
 }
 
+/// The least width of a child with a `weight` in a row that wraps. Under it the child goes to the
+/// next line.
+const WRAP_LEAST: f32 = 180.0;
+
+/// The `gap` of a payload, in the steps of four pixels that `container` counts in.
+fn gap_units(gap: Option<f32>) -> Option<f32> {
+    gap.map(|pixels| pixels.clamp(0.0, 64.0) / 4.0)
+}
+
 /// Which way a container lays its children, and whether its height is a definite one.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Flow {
     Row,
-    Column { definite: bool },
+    /// A row whose children go to another line when they do not fit.
+    Wrap,
+    Column {
+        definite: bool,
+    },
 }
 
 /// A child of a flex container, with the share its `weight` asks for.
@@ -405,6 +422,10 @@ pub(crate) fn placed(ctx: &Ctx, id: &str, depth: u32, scope: Scope<'_>, flow: Fl
         .flex_shrink(1.);
     match flow {
         Flow::Row => share.flex_basis(px(0.)),
+        // A share of nothing fits on every line, so a child that shares a line has a least width.
+        Flow::Wrap => share
+            .flex_basis(px(0.))
+            .min_w(px(theme::scaled(WRAP_LEAST))),
         Flow::Column { definite: true } => share.flex_basis(px(0.)).min_h(px(0.)),
         Flow::Column { definite: false } => share,
     }
@@ -490,21 +511,27 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
             children,
             justify,
             align,
+            wrap,
+            gap,
         } => container(
             ctx,
             depth,
             scope,
             children,
-            Flow::Row,
+            match wrap {
+                true => Flow::Wrap,
+                false => Flow::Row,
+            },
             ctx.fills_at(id),
             justify,
             align,
-            2.0,
+            gap_units(*gap).unwrap_or(2.0),
         ),
         Kind::Column {
             children,
             justify,
             align,
+            gap,
         } => container(
             ctx,
             depth,
@@ -517,10 +544,10 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
             justify,
             align,
             // The parts of a tool that fills its place touch, and their own rules part them.
-            match ctx.fills_at(id) && has_toolbar(ctx, children) {
+            gap_units(*gap).unwrap_or(match ctx.fills_at(id) && has_toolbar(ctx, children) {
                 true => 0.0,
                 false => 3.0,
-            },
+            }),
         ),
         Kind::List {
             children,
@@ -583,8 +610,13 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
             label,
             icon,
             action,
+            disabled,
+            disabled_reason,
             ..
         } => {
+            let disabled = disabled
+                .as_ref()
+                .is_some_and(|disabled| disabled.as_bool(ctx.model, scope));
             let label = match label {
                 Some(label) => Some(display(ctx, Some(label), scope)),
                 None => child
@@ -605,6 +637,7 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
                 icon,
                 variant.as_deref(),
                 action.is_some(),
+                disabled.then(|| display(ctx, disabled_reason.as_deref(), scope)),
                 scope,
             )
         }
@@ -614,9 +647,23 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
             value,
             placeholder,
             variant,
+            rows,
             ..
         } => {
+            let long = variant.as_deref() == Some("longText");
             let control = match ctx.fields.get(&key) {
+                // Several lines, and as many more as its text needs.
+                _ if let Some(area) = ctx.areas.get(&key) => field(theme::border(), false)
+                    .min_w(px(140.))
+                    .bg(theme::surface_raised())
+                    .child(
+                        Textarea::new(&area.input)
+                            .appearance(false)
+                            .bordered(false)
+                            .w_full()
+                            .text_size(theme::font(Family::Chrome, Role::Body)),
+                    )
+                    .into_any_element(),
                 // A bound field: the buffer *is* the value at the pointer, so there is one copy
                 // and a keystroke is already a write.
                 Some(field_state) => field(theme::border(), false)
@@ -642,8 +689,15 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
                         ),
                         false => (shown, theme::text()),
                     };
+                    let size = theme::font(Family::Chrome, Role::Body);
                     field(theme::border(), false)
-                        .h(px(28.))
+                        .map(|this| match long {
+                            true => this
+                                .items_start()
+                                .py_1()
+                                .min_h(size * 1.5 * area_rows(*rows) as f32),
+                            false => this.h(px(28.)),
+                        })
                         .min_w(px(140.))
                         .bg(theme::surface_raised())
                         .px_2()
@@ -656,7 +710,6 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
                         .into_any_element()
                 }
             };
-            let _ = variant;
             labelled(
                 ctx,
                 label.as_ref(),
@@ -720,8 +773,8 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
             let range = Range::of(*min, *max, *steps);
             let now = value
                 .as_ref()
-                .and_then(|value| value.as_f64(ctx.model, scope))
-                .map_or(range.min, |now| now as f32);
+                .and_then(|value| value.as_f64(ctx.model, scope));
+            let now = range.read(now);
             let track = match ctx.sliders.get(&key) {
                 Some(drag) => {
                     let tip = display(ctx, label.as_ref(), scope);
@@ -1032,7 +1085,11 @@ fn container(
         .flex()
         .min_w(px(0.))
         .gap(rems(gap * 0.25))
-        .when(flow != Flow::Row, |this| this.flex_col())
+        .map(|this| match flow {
+            Flow::Row => this,
+            Flow::Wrap => this.flex_wrap(),
+            Flow::Column { .. } => this.flex_col(),
+        })
         .when(fills, |this| this.flex_1().min_h(px(0.)));
 
     root = match justify.as_deref() {
@@ -1097,8 +1154,13 @@ fn button(
     icon: Option<Icon>,
     variant: Option<&str>,
     has_action: bool,
+    disabled: Option<SharedString>,
     scope: Scope<'_>,
 ) -> AnyElement {
+    // `disabled` holds the reason, which may be empty. A disabled button takes no press at all. One
+    // that a check blocks does, because the press is what shows the reader which input is wrong.
+    let enabled = disabled.is_none();
+    let reason = disabled.unwrap_or_default();
     let element_id = eid2("a2ui-button", id, scope.key());
     let on_action = ctx.hooks.on_action.clone();
     let fired = SharedString::from(key.to_string());
@@ -1109,7 +1171,11 @@ fn button(
     let label = label.filter(|label| !label.is_empty());
     let inner = match (icon, label) {
         (Some(icon), None) => {
-            icon_button(element_id, icon, "Button", false, click).into_any_element()
+            let tip = match reason.is_empty() {
+                true => "Button".into(),
+                false => reason,
+            };
+            icon_button_if(element_id, icon, tip, enabled, click).into_any_element()
         }
         (icon, label) => {
             let style = match variant {
@@ -1120,10 +1186,11 @@ fn button(
                 _ => ButtonStyle::Secondary,
             };
             let label = label.unwrap_or_else(|| "Button".into());
-            text_button(element_id, style, icon, label, click).into_any_element()
+            text_button_if(element_id, style, icon, label, enabled, reason, click)
+                .into_any_element()
         }
     };
-    dimmed(inner, ctx.blocked && has_action)
+    dimmed(inner, enabled && ctx.blocked && has_action)
 }
 
 /// One title of a tab strip, marked on its bottom edge like every strip of the window.

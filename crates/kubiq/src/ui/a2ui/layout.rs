@@ -37,6 +37,10 @@ impl Measured {
     pub(super) fn width(&self) -> f32 {
         self.0.get().map_or(0.0, |at| f32::from(at.size.width))
     }
+
+    pub(super) fn height(&self) -> f32 {
+        self.0.get().map_or(0.0, |at| f32::from(at.size.height))
+    }
 }
 
 /// An empty layer over a component that records its bounds, and asks for a frame when its width is
@@ -45,9 +49,10 @@ pub(super) fn measure(ext: &ExtCtx) -> AnyElement {
     let (held, redraw) = (ext.remembered::<Measured>(), ext.redraw());
     canvas(
         move |bounds, window, cx| {
-            let before = held.width();
+            let before = (held.width(), held.height());
             held.0.set(Some(bounds));
-            if (before - f32::from(bounds.size.width)).abs() > 0.5 {
+            let moved = |before: f32, now: Pixels| (before - f32::from(now)).abs() > 0.5;
+            if moved(before.0, bounds.size.width) || moved(before.1, bounds.size.height) {
                 // After this frame: a request made while drawing is part of the frame it is in.
                 window.defer(cx, move |window, cx| redraw(window, cx));
             }

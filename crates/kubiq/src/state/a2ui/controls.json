@@ -63,7 +63,8 @@
      "name",
      "token",
      "kind",
-     "tags"
+     "tags",
+     "notes"
     ]
    },
    {
@@ -149,6 +150,17 @@
      "path": "/tags"
     },
     "variant": "multipleSelection"
+   },
+   {
+    "id": "notes",
+    "component": "TextField",
+    "label": "Notes for the team",
+    "value": {
+     "path": "/notes"
+    },
+    "variant": "longText",
+    "rows": 3,
+    "placeholder": "What this service does, and who to ask"
    },
    {
     "id": "b",
@@ -302,7 +314,8 @@
      "b3",
      "b4",
      "b5"
-    ]
+    ],
+    "wrap": true
    },
    {
     "id": "b1",
@@ -343,7 +356,8 @@
      "p2",
      "i1",
      "i2",
-     "i3"
+     "i3",
+     "i4"
     ]
    },
    {
@@ -393,6 +407,19 @@
     "onClick": {
      "event": {
       "name": "delete"
+     }
+    }
+   },
+   {
+    "id": "i4",
+    "component": "IconButton",
+    "icon": "rotate-cw",
+    "label": "Restart",
+    "disabled": true,
+    "disabledReason": "The service does not run yet.",
+    "onClick": {
+     "event": {
+      "name": "restart"
      }
     }
    },
@@ -475,9 +502,11 @@
     "align": "center",
     "children": [
      "remove",
+     "publish",
      "cancel",
      "save"
-    ]
+    ],
+    "wrap": true
    },
    {
     "id": "remove",
@@ -488,6 +517,18 @@
     "onClick": {
      "event": {
       "name": "deleteDraft"
+     }
+    }
+   },
+   {
+    "id": "publish",
+    "component": "Button",
+    "label": "Publish",
+    "disabled": true,
+    "disabledReason": "Create the service first.",
+    "onClick": {
+     "event": {
+      "name": "publish"
      }
     }
    },
@@ -535,7 +576,8 @@
    "replicas": 3,
    "memory": 2,
    "strategy": "rolling",
-   "auto": true
+   "auto": true,
+   "notes": "Takes the paid orders from the queue.\nAsk the shop team before a change."
   }
  }
 }

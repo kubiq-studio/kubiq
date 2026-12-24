@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{AppContext as _, Context, Entity, Subscription, Window};
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::slider::{SliderEvent, SliderState, SliderValue};
 use serde_json::{Map, Value};
 
@@ -55,6 +55,16 @@ impl Field {
     }
 }
 
+/// One `longText` field in a drawn surface. A field of several lines has another state type than a
+/// field of one line.
+pub struct Area {
+    pub input: Entity<TextareaState>,
+    /// The **absolute** pointer this field writes to.
+    pub path: String,
+    rows: usize,
+    _sub: Subscription,
+}
+
 /// One input the renderer will draw that needs a buffer behind it.
 ///
 /// Produced without a window, which is what lets the template arithmetic — the part that turns a
@@ -69,6 +79,14 @@ pub struct Slot {
     pub placeholder: String,
     /// The `obscured` variant: a secret, drawn as dots.
     pub masked: bool,
+    /// The least number of lines of a `longText`. `None` for a field of one line.
+    pub rows: Option<usize>,
+}
+
+/// The least number of lines of a `longText` field, for the `rows` of its payload.
+pub fn area_rows(rows: Option<f32>) -> usize {
+    // A cast of NaN is 0.
+    (rows.unwrap_or(3.0) as usize).clamp(1, 40)
 }
 
 /// One slider in a drawn surface: the state the drag moves, and where it writes.
@@ -88,13 +106,28 @@ pub struct Range {
 }
 
 impl Range {
+    /// The largest end of a range. The distance between two of them is still a finite `f32`.
+    const LARGEST: f32 = 1e30;
+
     /// The catalog's `steps` is the number of divisions. With none named, a hundredth of the range
     /// is the grain. A backwards or empty range is made one that a thumb can move along.
     pub fn of(min: Option<f32>, max: Option<f32>, steps: Option<u32>) -> Self {
-        let (a, b) = (min.unwrap_or(0.0), max.unwrap_or(1.0));
+        let end = |end: Option<f32>| {
+            end.filter(|end| !end.is_nan())
+                .map(|end| end.clamp(-Self::LARGEST, Self::LARGEST))
+        };
+        // An end that is not given stays on its own side of the one that is.
+        let (a, b) = match (end(min), end(max)) {
+            (Some(min), Some(max)) => (min, max),
+            (Some(min), None) => (min, min.max(1.0)),
+            (None, Some(max)) => (max.min(0.0), max),
+            (None, None) => (0.0, 1.0),
+        };
         let (min, mut max) = (a.min(b), a.max(b));
-        if max <= min {
-            max = min + 1.0;
+        // Two ends that differ by less than an `f32` can hold are one.
+        let grain = (min.abs().max(max.abs()) * f32::EPSILON * 8.0).max(1e-30);
+        if max - min <= grain {
+            max = min + (min.abs() * 0.01).max(1.0);
         }
         let steps = match steps.unwrap_or(0) {
             0 => 100,
@@ -105,6 +138,13 @@ impl Range {
             max,
             step: (max - min) / steps as f32,
         }
+    }
+
+    /// The value of the model as a slider shows it: the least one when there is none.
+    pub fn read(&self, value: Option<f64>) -> f32 {
+        value.map_or(self.min, |value| {
+            (value as f32).clamp(-Self::LARGEST, Self::LARGEST)
+        })
     }
 
     /// A dragged value as the model keeps it, with the noise of the arithmetic taken off.
@@ -147,7 +187,7 @@ pub fn drag_slots(surface: &Surface, model: &Value) -> Vec<DragSlot> {
             key: scoped(&component.id, scope),
             path,
             range,
-            value: now.map_or(range.min, |now| now as f32),
+            value: range.read(now),
         });
     });
     slots
@@ -165,14 +205,20 @@ pub fn input_slots(parsed: &Parsed) -> Vec<Slot> {
 pub fn input_slots_in(surface: &Surface, model: &Value) -> Vec<Slot> {
     let mut slots = Vec::new();
     super::walk_in(surface, model, &mut |component, scope| {
-        let (value, placeholder, variant) = match &component.kind {
+        let (value, placeholder, variant, rows) = match &component.kind {
             Kind::TextField {
                 value,
                 placeholder,
                 variant,
+                rows,
                 ..
-            } => (value.as_ref(), placeholder.as_ref(), variant.as_deref()),
-            Kind::DateTimeInput { value, .. } => (value.as_ref(), None, None),
+            } => (
+                value.as_ref(),
+                placeholder.as_ref(),
+                variant.as_deref(),
+                *rows,
+            ),
+            Kind::DateTimeInput { value, .. } => (value.as_ref(), None, None, None),
             _ => return,
         };
         // A literal value is a field with nowhere to write, and the renderer draws it as the
@@ -180,9 +226,16 @@ pub fn input_slots_in(surface: &Surface, model: &Value) -> Vec<Slot> {
         let Some(path) = value.and_then(|value| value.write_target(scope)) else {
             return;
         };
+        let rows = (variant == Some("longText")).then(|| area_rows(rows));
         let seed = value
             .map(|value| value.as_display_string(model, scope))
             .unwrap_or_default();
+        let seed = match rows {
+            // A buffer of several lines keeps no carriage return, so a text with one would never
+            // be equal to what the buffer holds.
+            Some(_) => seed.replace("\r\n", "\n"),
+            None => seed,
+        };
         slots.push(Slot {
             key: scoped(&component.id, scope),
             component: component.id.clone(),
@@ -192,6 +245,7 @@ pub fn input_slots_in(surface: &Surface, model: &Value) -> Vec<Slot> {
                 .map(|text| text.as_display_string(model, scope))
                 .unwrap_or_default(),
             masked: variant == Some("obscured"),
+            rows,
         });
     });
     slots
@@ -217,6 +271,8 @@ pub struct Live {
     pub modal: Option<String>,
     /// One entry per text input, by [`Slot::key`].
     pub fields: HashMap<String, Field>,
+    /// One entry per `longText` field, by the same key. A field is in one of the two maps.
+    pub areas: HashMap<String, Area>,
     /// One entry per bound slider, by its scoped key.
     pub sliders: HashMap<String, Drag>,
     /// What the components remember between frames: open menus, hover, scroll.
@@ -365,6 +421,15 @@ impl Live {
 
     pub fn touch(&mut self) {
         self.revision += 1;
+    }
+
+    /// What the surface asks for and does not get ([`super::problems`]). A host reads it after
+    /// [`Host::apply`] and shows it where its author looks. The surface itself shows nothing.
+    pub fn problems(&self) -> Vec<String> {
+        self.surface
+            .as_ref()
+            .map(|surface| super::problems(surface, &self.model))
+            .unwrap_or_default()
     }
 
     /// Whether a check of the surface fails now, so that its buttons say so before a press.
@@ -580,10 +645,26 @@ impl<V: 'static> Host<V> {
             None => Default::default(),
         };
         let mut held = std::mem::take(&mut live.fields);
+        let mut held_areas = std::mem::take(&mut live.areas);
         let mut held_drags = std::mem::take(&mut live.sliders);
 
         let mut fields = HashMap::with_capacity(inputs.len());
+        let mut areas = HashMap::new();
         for slot in inputs {
+            if let Some(rows) = slot.rows {
+                let kept = held_areas
+                    .remove(&slot.key)
+                    .filter(|one| one.path == slot.path && one.rows == rows);
+                let area = match kept {
+                    Some(area) => {
+                        refresh_area(&area.input, &slot, window, cx);
+                        area
+                    }
+                    None => self.area(&slot, rows, window, cx),
+                };
+                areas.insert(slot.key, area);
+                continue;
+            }
             let kept = held.remove(&slot.key).filter(|one| one.path == slot.path);
             let field = match kept {
                 Some(field) => {
@@ -615,6 +696,7 @@ impl<V: 'static> Host<V> {
         }
         if let Some(live) = self.live(view) {
             live.fields = fields;
+            live.areas = areas;
             live.sliders = sliders;
         }
         cx.notify();
@@ -642,14 +724,45 @@ impl<V: 'static> Host<V> {
         Field::new(input, slot.path.clone(), subscription)
     }
 
+    fn area(&self, slot: &Slot, rows: usize, window: &mut Window, cx: &mut Context<V>) -> Area {
+        let input = cx.new(|cx| {
+            // It grows with its text to a limit, and scrolls after that.
+            TextareaState::new(window, cx)
+                .auto_grow(rows, rows.max(12))
+                .default_value(&slot.seed)
+                .placeholder(slot.placeholder.clone())
+        });
+        let (host, path) = (self.clone(), slot.path.clone());
+        let heard = move |view: &mut V,
+                          input: &Entity<TextareaState>,
+                          event: &InputEvent,
+                          window: &mut Window,
+                          cx: &mut Context<V>| {
+            if matches!(event, InputEvent::Change) {
+                let typed = Value::String(input.read(cx).value().to_string());
+                host.write(view, &path, typed, window, cx);
+            }
+        };
+        let subscription = cx.subscribe_in(&input, window, heard);
+        Area {
+            input,
+            path: slot.path.clone(),
+            rows,
+            _sub: subscription,
+        }
+    }
+
     fn drag(&self, slot: &DragSlot, window: &mut Window, cx: &mut Context<V>) -> Drag {
         let Range { min, max, step } = slot.range;
         let state = cx.new(|_| {
-            SliderState::new()
-                .min(min)
-                .max(max)
-                .step(step)
-                .default_value(slot.value.clamp(min, max))
+            // Each of the two setters clamps the value between the ends it has at that moment, and
+            // a clamp between reversed ends panics. The ends start at 0 and 100.
+            let state = SliderState::new();
+            let state = match max >= 0.0 {
+                true => state.max(max).min(min),
+                false => state.min(min).max(max),
+            };
+            state.step(step).default_value(slot.value.clamp(min, max))
         });
         let (host, path, range) = (self.clone(), slot.path.clone(), slot.range);
         let heard = move |view: &mut V,
@@ -696,6 +809,31 @@ fn refresh_input<V: 'static>(
             state.set_placeholder(slot.placeholder.clone(), window, cx)
         });
     }
+}
+
+/// The same for a buffer of several lines. The two states are one generic type that the library
+/// does not export, so nothing here can be written over both.
+fn refresh_area<V: 'static>(
+    input: &Entity<TextareaState>,
+    slot: &Slot,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) {
+    let (text, hint) = {
+        let held = input.read(cx);
+        (
+            held.value().as_ref() != slot.seed,
+            held.presentation().placeholder().as_ref() != slot.placeholder,
+        )
+    };
+    input.update(cx, |state, cx| {
+        if text {
+            state.set_value(slot.seed.clone(), window, cx);
+        }
+        if hint {
+            state.set_placeholder(slot.placeholder.clone(), window, cx);
+        }
+    });
 }
 
 /// The components that take all the height their place has, by id.

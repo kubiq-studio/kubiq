@@ -17,6 +17,15 @@
           "$ref": "#/$defs/Button"
         },
         {
+          "$ref": "#/$defs/Column"
+        },
+        {
+          "$ref": "#/$defs/Row"
+        },
+        {
+          "$ref": "#/$defs/TextField"
+        },
+        {
           "$ref": "#/$defs/Badge"
         },
         {
@@ -217,10 +226,145 @@
           "items": {
             "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/CheckRule"
           }
+        },
+        "disabled": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicBoolean",
+          "description": "The button is there and takes no press. False when absent."
+        },
+        "disabledReason": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "Why it takes no press. It is the tooltip of a disabled button."
         }
       },
       "required": [
         "component"
+      ]
+    },
+    "Column": {
+      "type": "object",
+      "description": "`Column` of the basic catalog, with the `gap` this renderer adds.",
+      "properties": {
+        "component": {
+          "const": "Column"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/ChildList"
+        },
+        "justify": {
+          "enum": [
+            "center",
+            "end",
+            "spaceAround",
+            "spaceBetween",
+            "spaceEvenly",
+            "start",
+            "stretch"
+          ]
+        },
+        "align": {
+          "enum": [
+            "start",
+            "center",
+            "end",
+            "stretch"
+          ]
+        },
+        "gap": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64,
+          "description": "Pixels between the children. 12 when absent, and 0 under a `Toolbar` that fills its place."
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "Row": {
+      "type": "object",
+      "description": "`Row` of the basic catalog, with the `wrap` and the `gap` this renderer adds.",
+      "properties": {
+        "component": {
+          "const": "Row"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/ChildList"
+        },
+        "justify": {
+          "enum": [
+            "center",
+            "end",
+            "spaceAround",
+            "spaceBetween",
+            "spaceEvenly",
+            "start",
+            "stretch"
+          ]
+        },
+        "align": {
+          "enum": [
+            "start",
+            "center",
+            "end",
+            "stretch"
+          ]
+        },
+        "wrap": {
+          "type": "boolean",
+          "description": "A child that does not fit goes to the next line. False when absent."
+        },
+        "gap": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64,
+          "description": "Pixels between the children. 8 when absent."
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "TextField": {
+      "type": "object",
+      "description": "`TextField` of the basic catalog, with the `rows` this renderer adds.",
+      "properties": {
+        "component": {
+          "const": "TextField"
+        },
+        "label": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "placeholder": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "variant": {
+          "enum": [
+            "longText",
+            "number",
+            "shortText",
+            "obscured"
+          ],
+          "description": "`longText` is a field of several lines that grows with its text."
+        },
+        "rows": {
+          "type": "number",
+          "description": "The least number of lines of a `longText`, 1 to 40. 3 when absent."
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/CheckRule"
+          }
+        }
+      },
+      "required": [
+        "component",
+        "label"
       ]
     },
     "Badge": {
@@ -295,7 +439,7 @@
         },
         "labels": {
           "$ref": "#/$defs/DynamicList",
-          "description": "One label for each position of `values`."
+          "description": "One label for each position of `values`. Labels that are times, dates or numbers are thinned when they do not fit. Any other label is cut."
         },
         "unit": {
           "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
@@ -444,6 +588,14 @@
         },
         "onClick": {
           "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/Action"
+        },
+        "disabled": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicBoolean",
+          "description": "The button is there and takes no press. False when absent."
+        },
+        "disabledReason": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "Why it takes no press. It is the tooltip of a disabled button."
         }
       },
       "required": [
@@ -454,7 +606,7 @@
     },
     "KeyValue": {
       "type": "object",
-      "description": "The facts about one thing.",
+      "description": "The facts about one thing. The keys take the width of the longest one, and half of the line at most.",
       "properties": {
         "component": {
           "const": "KeyValue"
@@ -824,15 +976,15 @@
         },
         "columns": {
           "$ref": "#/$defs/DynamicList",
-          "description": "The columns: `{key, title, width?, align?, kind?, tones?}`. `kind` is `text`, `mono`, `number`, `badge`, `status`, `progress` or `spark`. `align` is `start`, `center` or `end`. `tones` maps a value of the cell to a tone. A column with no `width` shares the free room."
+          "description": "The columns: `{key, title, width?, minWidth?, cut?, sortKey?, align?, kind?, tones?}`. `kind` is `text`, `mono`, `number`, `badge`, `status`, `progress` or `spark`. `align` is `start`, `center` or `end`. `tones` maps a value of the cell to a tone. A column with no `width` shares the free room, and `minWidth` (150 when absent) is the least it takes. `cut: \"middle\"` keeps the end of a text that does not fit. `sortKey` names the field of a row to sort by in place of `key`."
         },
         "rows": {
           "$ref": "#/$defs/DynamicList",
-          "description": "The rows: objects with the keys of the columns. A `status` or `badge` cell can be `{text, tone, busy?}`."
+          "description": "The rows: objects with the keys of the columns. A cell can be `{text, sort?, tone?, busy?}`, and `sort` is then what the column sorts by."
         },
         "rowKey": {
           "type": "string",
-          "description": "The key of a row's identity. Give one, or a selection does not follow its row."
+          "description": "The field of a row that is its identity. When absent it is `key`, then `id`, and then the place of the row, which a selection does not follow."
         },
         "selected": {
           "$ref": "#/$defs/DynamicValue",

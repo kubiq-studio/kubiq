@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: The GPUI rendering model, the complete theme token set and the rule that no colour escapes it, how a palette is switched, the shape every surface, modal and dialog is drawn in, the page every primitive is looked at on, and the design assets screens are built against.
 read_when: you are building or restyling a screen, adding a colour or a size, switching or extending a palette, raising a modal or the file picker, looking at a primitive on the style reference, or looking for the wireframe a layout came from
-updated: 2026-12-22
+updated: 2026-12-24
 verified: 2026-12-17
 code_anchors: [crates/kubiq/src/theme.rs, crates/kubiq/src/ui/onboarding/mod.rs, assets/icons/icons.yaml, _tools/icons.py, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/mod.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/board/mod.rs, crates/kubiq/src/state/board.rs, crates/kubiq/src/ui/kit/mod.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/ui/kit/colour.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/ui/kit/canvas.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/kit/overlay.rs, crates/kubiq/src/state/overlay.rs, crates/kubiq/src/ui/kit/ribbon.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/src/ui/kit/popover.rs, crates/kubiq/src/ui/kit/strip.rs, crates/kubiq/tests/tool_strip.rs, crates/kubiq/tests/capture.rs, crates/kubiq/src/ui/git/mod.rs, crates/kubiq/src/ui/mission/wbs.rs, crates/kubiq/src/ui/tests.rs, crates/kubiq/src/ui/teams/mod.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/ui/sink/style.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/tests/dismiss.rs, crates/kubiq/src/ui/remote_hosts.rs]
 depends_on: [tech-architecture]
@@ -538,6 +538,9 @@ the window's height with its body scrolling inside, square, filled with `surface
 identified by the coloured left edge — `accent` for a question, `danger` for something that will not
 come back. `scrim` is what it lays over the window.
 
+**A modal draws its title as the caller wrote it**, in the `Title` role, as the dialogs do. A title can
+hold a name, and a name in upper case is another name.
+
 Three rules come with it, and none of them is the caller's to re-decide. **It is painted where it is
 asked for**, through `deferred` and `anchored` at the window's origin, so a modal raised inside a
 dock panel covers the window instead of being clipped to the panel — which is what lets a screen own
@@ -555,6 +558,10 @@ dropdown, `menu_panel`, `context_panel`, `popover`, the navigators, the picker d
 `.occlude()`, because the stop only covers handlers on the panel's own children: its empty area
 and the gaps between rows hit nothing, and without a blocking hitbox the click, hover and scroll
 reach the panel underneath.
+
+**A list hangs from the edge of its trigger.** `menu_panel` stands on a box with no size at the bottom
+corner of the trigger, or at the top corner for `MENU_ANCHOR_UP`. The list opens under its trigger
+when there is room, and `anchored` moves it into the window when there is not.
 
 **A dropdown inside a modal calls `above_modal`.** A `Picker` or `MultiPicker` paints at
 `MENU_LAYER` (1) by default. Every modal paints at 2, and that includes the application's settings
@@ -634,8 +641,9 @@ beside its close when docked, and had no way to reach it once `board.popup` cent
 Two primitives are built on top of `kit::modal` rather than beside it, in `ui/kit/overlay.rs`, so a
 screen never hand-rolls a confirm or a "type a name" dialog again. **`confirm_modal`** is a question
 with two answers — `danger: true` draws the `danger` edge for something irreversible, `false` draws
-`accent` for an ordinary question — with a Cancel and a labelled confirm underneath, in the ghost
-and primary button shapes every other footer in the window uses. **`prompt_modal`** is one labelled
+`accent` for an ordinary question — with a Cancel and a labelled confirm underneath. Cancel is a ghost
+button. The confirm is `ButtonStyle::Danger` for a danger and the primary button for an ordinary
+question, so a button that destroys never looks like Save. **`prompt_modal`** is one labelled
 field and a confirm: the caller owns the field's `InputState`, so what was typed survives a redraw
 and the caller reads it back when the confirm fires, and `confirm_enabled: false` dims the confirm
 button with `.opacity(0.5)`. A settings page does not use `prompt_modal`: its disabled buttons are
@@ -643,6 +651,8 @@ button with `.opacity(0.5)`. A settings page does not use `prompt_modal`: its di
 tooltip. Both close over `kit::modal`'s scrim, edge and dismiss rules rather than repeating
 them; a screen that needs a bespoke body still reaches for `kit::modal` directly, as the harness
 login does.
+
+`kit::text_button_if` is any `ButtonStyle` with an `enabled` and a reason. `primary_button_if` and `ghost_button_if` are made from it. `kit::elided_middle` cuts the middle of a name and keeps its end.
 
 `kit::secondary_button(id, icon, label, on_click)` is the bordered button that sits beside a `primary_button` at the same height. `kit::keycap(binding)` draws a binding such as `cmd-shift-n` as the component library's Kbd, or in mono text when the binding does not parse.
 

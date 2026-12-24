@@ -231,6 +231,12 @@ pub enum Kind {
         justify: Option<String>,
         #[serde(default)]
         align: Option<String>,
+        /// Kubiq's: what does not fit goes to another line.
+        #[serde(default)]
+        wrap: bool,
+        /// Kubiq's: the pixels between the children.
+        #[serde(default)]
+        gap: Option<f32>,
     },
     Column {
         #[serde(default)]
@@ -239,6 +245,9 @@ pub enum Kind {
         justify: Option<String>,
         #[serde(default)]
         align: Option<String>,
+        /// Kubiq's: the pixels between the children.
+        #[serde(default)]
+        gap: Option<f32>,
     },
     List {
         #[serde(default)]
@@ -279,6 +288,12 @@ pub enum Kind {
         icon: Option<Dynamic>,
         #[serde(default, alias = "onClick")]
         action: Option<Action>,
+        /// Kubiq's: the button is there and takes no press.
+        #[serde(default)]
+        disabled: Option<Dynamic>,
+        /// Kubiq's: why it takes none, as the tooltip.
+        #[serde(default, rename = "disabledReason")]
+        disabled_reason: Option<Box<Dynamic>>,
         #[serde(default)]
         checks: Vec<CheckRule>,
     },
@@ -291,6 +306,9 @@ pub enum Kind {
         placeholder: Option<Dynamic>,
         #[serde(default)]
         variant: Option<String>,
+        /// Kubiq's: the least number of lines of a `longText`.
+        #[serde(default)]
+        rows: Option<f32>,
         #[serde(default)]
         checks: Vec<CheckRule>,
     },
@@ -514,7 +532,8 @@ fn component(raw: Value) -> Result<Component, String> {
     let weight = props
         .get("weight")
         .and_then(Value::as_f64)
-        .map(|w| w as f32);
+        // A share and not a size: past this it would only cost the others all of their room.
+        .map(|weight| weight.clamp(0.0, 1000.0) as f32);
     let accessibility = props
         .remove("accessibility")
         .and_then(|value| serde_json::from_value(value).ok());
@@ -588,6 +607,32 @@ pub fn walk_in(surface: &Surface, model: &Value, visit: &mut dyn FnMut(&Componen
         Scope::default(),
         &mut visit,
     );
+}
+
+/// What a surface asks for and does not get, as one sentence each.
+///
+/// A component that has nothing to draw draws nothing, so its author sees a hole and no reason.
+/// This finds the reasons for the host to show: a `Text` with no `text`, and a `Text` bound to a
+/// pointer that finds nothing. A component in a template is named once.
+pub fn problems(surface: &Surface, model: &Value) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    walk_in(surface, model, &mut |component, scope| {
+        let Kind::Text { text, .. } = &component.kind else {
+            return;
+        };
+        let id = &component.id;
+        let problem = match text {
+            None => format!("Text `{id}` has no `text`"),
+            Some(Dynamic::Path(path)) if value::get(model, &scope.resolve(path)).is_none() => {
+                format!("Text `{id}` is bound to `{path}`, and the data model has nothing there")
+            }
+            Some(_) => return,
+        };
+        if !found.contains(&problem) {
+            found.push(problem);
+        }
+    });
+    found
 }
 
 /// The ids an extension component draws, by the names every container of the catalog uses:

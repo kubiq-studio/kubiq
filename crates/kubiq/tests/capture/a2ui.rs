@@ -20,6 +20,8 @@ use super::*;
 struct Stage {
     live: Live,
     sent: Vec<String>,
+    /// A question of the window over the surface, and whether it is a danger.
+    asks: Option<bool>,
 }
 
 fn host() -> Host<Stage> {
@@ -34,7 +36,7 @@ fn host() -> Host<Stage> {
 }
 
 impl Render for Stage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let embed = |id: &str, _: &str| -> AnyElement {
             div()
                 .flex_1()
@@ -54,6 +56,18 @@ impl Render for Stage {
             .flex_col()
             .bg(theme::app_bg())
             .text_color(theme::text())
+            .children(self.asks.map(|danger| {
+                kubiq::ui::kit::confirm_modal(
+                    "ask",
+                    "Delete the \u{201c}payments-API\u{201d} project",
+                    "Its panes close, and its files stay on the disk.",
+                    if danger { "Delete" } else { "Continue" },
+                    danger,
+                    |_, _| {},
+                    |_, _| {},
+                    window,
+                )
+            }))
             .children(drawn.map(|(fills, drawn)| {
                 div()
                     .id("stage-scroll")
@@ -255,4 +269,107 @@ fn a2ui_pointer_capture() {
     set.click(424., 536.);
     set.shot("a2ui-explorer-overview");
     println!("sent: {:?}", set.sent());
+}
+
+/// What a picture shows and a test cannot: names cut in the middle, a tail with whole lines,
+/// categories that keep their labels, keys as wide as they need, and a row that wraps.
+#[test]
+#[ignore]
+fn a2ui_fit_capture() {
+    let lines: Vec<_> = (1..=60)
+        .map(|n| serde_json::json!({"time": format!("12:00:{n:02}"), "level": "info", "text": format!("line {n}")}))
+        .collect();
+    let regions = [
+        "Europe west",
+        "Europe north",
+        "North America east",
+        "North America west",
+        "South America",
+        "Africa",
+        "Middle East",
+        "Asia south",
+        "Asia north-east",
+        "Oceania",
+    ];
+    let hours: Vec<_> = (0..24).map(|hour| format!("{hour:02}:00")).collect();
+    let many: Vec<_> = (0..40).map(|n| format!("service-{n}")).collect();
+    let rising = |count: usize| (0..count).map(|n| 20 + (n * 7) % 13).collect::<Vec<_>>();
+    let rows: Vec<_> = ["x2x9k", "b7r4m", "zz81q"]
+        .iter()
+        .map(|end| serde_json::json!({"key": end, "name": format!("payments-api-worker-canary-7f9c6d5b48-{end}"), "age": "2h"}))
+        .collect();
+    let message = serde_json::json!({"createSurface": {"surfaceId": "fit", "components": [
+        {"id": "root", "component": "Column", "children":
+            ["bar", "hours", "crowd", "heat", "line", "pairs", "short", "table", "log", "tall", "tags", "form"]},
+        {"id": "bar", "component": "Chart", "kind": "bar", "height": 130, "labels": regions,
+         "series": [{"name": "orders", "values": rising(10)}]},
+        {"id": "hours", "component": "Chart", "kind": "bar", "height": 130, "labels": hours,
+         "series": [{"name": "orders", "values": rising(24)}]},
+        {"id": "crowd", "component": "Chart", "kind": "bar", "height": 130, "labels": many,
+         "series": [{"name": "orders", "values": rising(40)}]},
+        {"id": "heat", "component": "Chart", "kind": "heatmap", "height": 90, "labels": regions,
+         "series": [{"name": "orders", "values": rising(10)}, {"name": "errors", "values": rising(10)}]},
+        {"id": "line", "component": "Chart", "height": 130, "labels": regions,
+         "series": [{"name": "orders", "values": rising(10)}]},
+        {"id": "pairs", "component": "KeyValue", "columns": 2, "items": [
+            {"key": "Id", "value": "4711"}, {"key": "Owner", "value": "Ada"},
+            {"key": "Last successful deployment", "value": "yesterday"}, {"key": "Port", "value": "8080", "mono": true},
+            {"key": "Zone", "value": "eu-west-1"}]},
+        {"id": "short", "component": "KeyValue", "items": [
+            {"key": "A key that is much too long for the half of a side panel that it may take", "value": "cut"},
+            {"key": "Id", "value": "1"}]},
+        {"id": "table", "component": "Table", "rows": rows, "columns": [
+            {"key": "name", "title": "Name", "kind": "mono", "cut": "middle", "minWidth": 120},
+            {"key": "age", "title": "Age", "width": 220}]},
+        {"id": "log", "component": "Log", "height": 150, "lines": lines},
+        {"id": "tall", "component": "Log", "lines": lines},
+        {"id": "tags", "component": "Row", "wrap": true, "children": ["t0", "t1", "t2", "t3", "t4", "w1", "w2", "w3"]},
+        {"id": "t0", "component": "Badge", "text": "first of the tags"},
+        {"id": "t1", "component": "Badge", "text": "second of the tags"},
+        {"id": "t2", "component": "Badge", "text": "third of the tags"},
+        {"id": "t3", "component": "Badge", "text": "fourth of the tags"},
+        {"id": "t4", "component": "Badge", "text": "fifth of the tags"},
+        {"id": "w1", "component": "Stat", "label": "One", "value": 1, "weight": 1},
+        {"id": "w2", "component": "Stat", "label": "Two", "value": 2, "weight": 1},
+        {"id": "w3", "component": "Stat", "label": "Three", "value": 3, "weight": 1},
+        {"id": "form", "component": "Column", "children": ["long", "literal", "off"]},
+        {"id": "long", "component": "TextField", "label": "Empty", "variant": "longText", "rows": 2,
+         "placeholder": "A placeholder", "value": {"path": "/none"}},
+        {"id": "literal", "component": "TextField", "label": "Not bound", "variant": "longText", "rows": 2, "value": "one\ntwo"},
+        {"id": "off", "component": "Row", "children": ["o1", "o2", "o3", "o4", "o5"]},
+        {"id": "o1", "component": "Button", "label": "Primary", "variant": "primary", "disabled": true},
+        {"id": "o2", "component": "Button", "label": "Default", "icon": "box", "disabled": true},
+        {"id": "o3", "component": "Button", "label": "Danger", "variant": "danger", "disabled": true},
+        {"id": "o4", "component": "Button", "label": "Borderless", "variant": "borderless", "disabled": true},
+        {"id": "o5", "component": "IconButton", "icon": "box", "label": "Box", "disabled": true},
+    ], "dataModel": {}}});
+    for (w, h, tag) in [(1000., 1850., "wide"), (420., 1950., "narrow")] {
+        let mut set = Set::open(w, h);
+        set.apply(&message);
+        for (id, mode) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+            set.theme(id);
+            set.shot(&format!("a2ui-fit-{tag}-{mode}"));
+        }
+    }
+}
+
+/// The question of a window, for a danger and for an ordinary answer.
+#[test]
+#[ignore]
+fn a2ui_confirm_capture() {
+    let mut set = Set::open(640., 300.);
+    for danger in [true, false] {
+        let stage = set.stage.clone();
+        set.cx.update(|cx| {
+            stage.update(cx, |stage, cx| {
+                stage.asks = Some(danger);
+                cx.notify();
+            })
+        });
+        for (id, mode) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+            set.theme(id);
+            let kind = if danger { "danger" } else { "plain" };
+            set.shot(&format!("a2ui-confirm-{kind}-{mode}"));
+        }
+    }
 }
