@@ -153,6 +153,10 @@ fn reading(value: &Value, unit: &str) -> (String, String) {
         return (data::text(value), unit.to_string());
     };
     let number = number.as_f64().unwrap_or(0.0);
+    // A unit of several words, such as `of 11`, is a text to show and no scale to pick.
+    if unit.contains(' ') {
+        return (chart::format(number, "", 0.0), unit.to_string());
+    }
     let shown = chart::format(number, unit, 0.0);
     match shown.rsplit_once(' ') {
         Some((number, unit)) => (number.to_string(), unit.to_string()),
@@ -610,4 +614,21 @@ pub(super) fn log(ext: &ExtCtx) -> AnyElement {
                 .min_h(px(0.)),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_unit_of_several_words_stays_whole() {
+        let read = |value: Value, unit: &str| {
+            let (number, unit) = reading(&value, unit);
+            format!("{number}|{unit}")
+        };
+        assert_eq!(read(json!(8), "of 11"), "8|of 11");
+        assert_eq!(read(json!(12), "%"), "12|%");
+        assert_eq!(read(json!("8"), "of 11"), "8|of 11");
+    }
 }

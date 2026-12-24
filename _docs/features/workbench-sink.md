@@ -155,9 +155,10 @@ two sources of truth and one test between them. An edition adds components with
   no hook gets a line of text. The protocol reserves the name `Surface`, and a payload that uses it
   gets `SurfaceView`.
 
-**Three components of the basic catalog have an addition too.** A `Row` with `wrap` puts what does not
+**Four components of the basic catalog have an addition too.** A `Row` with `wrap` puts what does not
 fit on the next line, and there a child with a `weight` keeps a least width. `gap` on a `Row` or a
-`Column` is the number of pixels between its children. A `TextField` with the
+`Column` is the number of pixels between its children. An `Icon` takes a `tone` and a `size` in
+pixels. A `TextField` with the
 variant `longText` is a field of several lines. It starts at `rows` lines and grows with its text. Its
 buffer is in `Live::areas`, and the buffers of the other fields are in `Live::fields`.
 

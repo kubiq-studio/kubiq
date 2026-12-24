@@ -438,7 +438,10 @@ fn every_shipped_svg_path_parses() {
     for example in a2ui::EXAMPLES {
         let parsed = a2ui::parse(example.source).unwrap();
         for component in parsed.surface.by_id.values() {
-            let Kind::Icon { name: Some(name) } = &component.kind else {
+            let Kind::Icon {
+                name: Some(name), ..
+            } = &component.kind
+            else {
                 continue;
             };
             let Some(d) = name

@@ -474,20 +474,27 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
                 .pipe_size(width, height)
         }
 
-        Kind::Icon { name } => {
+        Kind::Icon { name, tone, size } => {
+            let ink = match display(ctx, tone.as_ref(), scope) {
+                tone if tone.is_empty() => theme::text_muted(),
+                tone => tone::tone(&tone).ink,
+            };
             let value = name
                 .as_ref()
                 .map(|name| name.eval(ctx.model, scope))
                 .unwrap_or(Value::Null);
             // A name, or an object carrying `svgPath`, or a binding that resolved to either.
             if let Some(d) = value.get("svgPath").and_then(Value::as_str) {
-                return path::draw(eid2("a2ui-path", id, scope.key()), d, theme::text_muted());
+                return path::draw(eid2("a2ui-path", id, scope.key()), d, ink);
             }
             let name = value.as_str().unwrap_or_default();
             match icon(name) {
                 Some(icon) => icon
-                    .with_size(Size::Small)
-                    .text_color(theme::text_muted())
+                    .with_size(match size {
+                        Some(size) => Size::Size(px(theme::scaled(size.clamp(8.0, 128.0)))),
+                        None => Size::Small,
+                    })
+                    .text_color(ink)
                     .into_any_element(),
                 // An unknown name is shown as the name, rather than as a glyph that means something
                 // else.
@@ -1239,7 +1246,7 @@ fn dimmed(inner: AnyElement, blocked: bool) -> AnyElement {
 /// icon-only button. A `svgPath` glyph has no name, so a button with one falls through to the
 /// labelled shapes rather than losing its action to a button with nothing in it.
 fn button_icon(ctx: &Ctx, child: &str, scope: Scope<'_>) -> Option<Icon> {
-    let Kind::Icon { name } = &ctx.surface.get(child)?.kind else {
+    let Kind::Icon { name, .. } = &ctx.surface.get(child)?.kind else {
         return None;
     };
     icons::icon(name.as_ref()?.eval(ctx.model, scope).as_str()?)

@@ -20,6 +20,9 @@
           "$ref": "#/$defs/Column"
         },
         {
+          "$ref": "#/$defs/Icon"
+        },
+        {
           "$ref": "#/$defs/Row"
         },
         {
@@ -279,6 +282,31 @@
       "required": [
         "component",
         "children"
+      ]
+    },
+    "Icon": {
+      "type": "object",
+      "description": "`Icon` of the basic catalog, with the `tone` and the `size` this renderer adds.",
+      "properties": {
+        "component": {
+          "const": "Icon"
+        },
+        "name": {
+          "description": "A name, `{svgPath}` or a binding to either."
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone"
+        },
+        "size": {
+          "type": "number",
+          "minimum": 8,
+          "maximum": 128,
+          "description": "The side in pixels. 14 when absent."
+        }
+      },
+      "required": [
+        "component",
+        "name"
       ]
     },
     "Row": {

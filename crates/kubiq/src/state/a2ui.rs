@@ -211,6 +211,12 @@ pub enum Kind {
     Icon {
         #[serde(default)]
         name: Option<Dynamic>,
+        /// Kubiq's: a tone name in place of the muted text colour.
+        #[serde(default)]
+        tone: Option<Dynamic>,
+        /// Kubiq's: the side of the icon in pixels.
+        #[serde(default)]
+        size: Option<f32>,
     },
     Video {
         #[serde(default)]
