@@ -34,6 +34,7 @@ pub struct Ctx {
     #[cfg(feature = "db")]
     pub db: crate::db::DbReach,
     /// The Kubiq connections that own a CLI sign-in ([`crate::connectors::own`]).
+    #[cfg(feature = "listener")]
     pub connections: crate::connectors::own::OwnSignIns,
     /// Opens a terminal for the asking window.
     pub panes: PaneOpener,
