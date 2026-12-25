@@ -300,24 +300,23 @@ impl Spaces {
         let _ = std::thread::Builder::new()
             .name(format!("spaces-{client:?}"))
             .spawn(move || {
-                let forward = |event: Event| {
+                let forward = |event: Box<Event>| {
                     take(&held, &event);
-                    let event = Box::new(event);
                     to.send(Message::SpacesEvent(SpacesEvent::Engine { event }));
                 };
                 enum Next {
                     Note(Option<Note>),
-                    Event(Option<Event>),
+                    Event(Option<Box<Event>>),
                 }
                 loop {
                     let next = flume::Selector::new()
                         .recv(&noted, |n| Next::Note(n.ok()))
-                        .recv(&rx, |e| Next::Event(e.ok()))
+                        .recv(&rx, |e| Next::Event(e.ok().map(Box::new)))
                         .wait();
                     match next {
                         Next::Note(Some(note)) => note_down(&held, note),
                         // The window is gone. The engine still says how its spaces end.
-                        Next::Note(None) => return rx.iter().for_each(forward),
+                        Next::Note(None) => return rx.iter().map(Box::new).for_each(forward),
                         Next::Event(Some(event)) => {
                             noted.try_iter().for_each(|n| note_down(&held, n));
                             forward(event);

@@ -231,10 +231,9 @@ impl Mirror {
                     document,
                     selection,
                 } = entry
+                    && let Some(ids) = draw(document, ops)
                 {
-                    if let Some(ids) = draw(document, ops) {
-                        *selection = ids;
-                    }
+                    *selection = ids;
                 }
             }
             Event::Html { surface, url, .. } => {
