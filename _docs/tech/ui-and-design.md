@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: The GPUI rendering model, the complete theme token set and the rule that no colour escapes it, how a palette is switched, the shape every surface, modal and dialog is drawn in, the page every primitive is looked at on, and the design assets screens are built against.
 read_when: you are building or restyling a screen, adding a colour or a size, switching or extending a palette, raising a modal or the file picker, looking at a primitive on the style reference, or looking for the wireframe a layout came from
-updated: 2026-12-24
+updated: 2026-12-25
 verified: 2026-12-17
 code_anchors: [crates/kubiq/src/theme.rs, crates/kubiq/src/ui/onboarding/mod.rs, assets/icons/icons.yaml, _tools/icons.py, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/mod.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/board/mod.rs, crates/kubiq/src/state/board.rs, crates/kubiq/src/ui/kit/mod.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/ui/kit/colour.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/ui/kit/canvas.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/kit/overlay.rs, crates/kubiq/src/state/overlay.rs, crates/kubiq/src/ui/kit/ribbon.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/src/ui/kit/popover.rs, crates/kubiq/src/ui/kit/strip.rs, crates/kubiq/tests/tool_strip.rs, crates/kubiq/tests/capture.rs, crates/kubiq/src/ui/git/mod.rs, crates/kubiq/src/ui/mission/wbs.rs, crates/kubiq/src/ui/tests.rs, crates/kubiq/src/ui/teams/mod.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/ui/sink/style.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/tests/dismiss.rs, crates/kubiq/src/ui/remote_hosts.rs]
 depends_on: [tech-architecture]
@@ -1095,6 +1095,14 @@ is the standard way a GPUI flex child refuses to shrink.
 **Scrolling needs an `.id(...)` and a tracked handle.** `.overflow_y_scroll()` does nothing without
 an id. A scrollbar is a sibling of the scroll area, absolutely positioned over it, so it stays put
 while the content moves under it — not a child, which would scroll with the content.
+
+**A long view draws its scrollbar through the kit.** `kit::scroll_area` wraps a `div` or a
+`uniform_list` and owns the handle. `kit::scroll_area_with` takes a handle the caller holds.
+`kit::scrollbar` is the bar alone, for a `list()` or a view that lays itself out. The bar stays drawn
+on every platform unless the system hides its own scrollbars, and then it shows only during a scroll
+(`theme::dress_component_library`). A bar that stays drawn takes a gutter beside the content, so it
+covers no control at the end of a row. A terminal is the exception: its bar shows only during a
+scroll and under the pointer, because a gutter would take columns from the harness.
 
 **A control that floats over a scroll area is a sibling too**, in a `relative` wrapper around it,
 for the same reason and one more: nothing in the scrolled content moves when the control appears,

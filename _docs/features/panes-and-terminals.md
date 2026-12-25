@@ -232,7 +232,8 @@ characters never reach the input handler at all.
 mouse reporting owns clicks, drags and the wheel. When reporting is off, a click-drag selects
 text (double-click a word, triple-click a line), and a click with no
 drag on an OSC 8 or `http(s)://` URL opens it. The wheel in the alternate screen becomes arrows; in
-the normal screen it moves the pane through scrollback. On Windows the release copies the
+the normal screen it moves the pane through scrollback. A scrollbar over the pane's right edge shows
+during a scroll and under the pointer, and a drag on it moves the same viewport. On Windows the release copies the
 selection, as the console does (`input::COPY_ON_SELECT`). On macOS and Linux only the copy chord
 copies, so a selection does not replace the clipboard. An OS file drop always pastes quoted
 absolute paths as bracketed paste, including while mouse reporting is on; the vendored

@@ -253,15 +253,18 @@ fn results(app: &AppState, search: &SearchState, cx: &mut Context<AppState>) -> 
         }
     }
 
-    div()
-        .id("search-results")
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .children(rows)
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        "search-results-bar",
+        div()
+            .id("search-results")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .children(rows),
+    )
+    .into_any_element()
 }
 
 /// How much of a hit line sits ahead of its first match. Only the head is windowed: a long tail is

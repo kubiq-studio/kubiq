@@ -12,11 +12,16 @@
 //! The tab, its dot and its close belong to the dock's skin. What is left here is the surface the
 //! emulator sits on, and the configuration every emulator is built with.
 
-use gpui::{AnyElement, App, Edges, IntoElement, ParentElement, Styled, div, px};
-use gpui_terminal::{ColorPalette, TerminalConfig};
+use gpui::{
+    AnyElement, App, Bounds, Edges, IntoElement, ParentElement, Pixels, Point, Size, Styled, div,
+    point, px, size,
+};
+use gpui_component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode};
+use gpui_terminal::{ColorPalette, Scrollback, TerminalConfig};
 
 use crate::app::AppState;
 use crate::theme;
+use crate::ui::eid;
 use crate::ui::kit::mono;
 use kubiq_proto::ids::PaneId;
 
@@ -24,7 +29,7 @@ use kubiq_proto::ids::PaneId;
 ///
 /// The pane is named rather than looked up from focus: under a dock every pane has a panel of its
 /// own, and which of them the user is typing into is the dock's answer, not this module's.
-pub fn pane(app: &AppState, pane_id: PaneId, _cx: &App) -> AnyElement {
+pub fn pane(app: &AppState, pane_id: PaneId, cx: &App) -> AnyElement {
     let pane = app.pane(pane_id);
     let terminal = app.terminal(pane_id);
     let running = pane.map(|pane| pane.running).unwrap_or(false);
@@ -45,7 +50,21 @@ pub fn pane(app: &AppState, pane_id: PaneId, _cx: &App) -> AnyElement {
 
     match terminal {
         Some(terminal) => body
-            .child(div().flex().flex_1().min_h(px(0.)).child(terminal.clone()))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(terminal.clone())
+                    .child(
+                        div().absolute().inset_0().child(
+                            Scrollbar::vertical(&TerminalScroll(terminal.read(cx).scrollback()))
+                                .id(eid("terminal-bar", pane_id))
+                                .mode(ScrollbarMode::Hover),
+                        ),
+                    ),
+            )
             .into_any_element(),
         // The emulator is dropped as the panel leaves the dock; this line is the frame in between.
         None => body
@@ -54,6 +73,37 @@ pub fn pane(app: &AppState, pane_id: PaneId, _cx: &App) -> AnyElement {
             .justify_center()
             .child(mono("no pane", theme::text_faint()))
             .into_any_element(),
+    }
+}
+
+/// A terminal's scrollback as the scrollbar reads it, in pixels of whole lines.
+///
+/// The bar shows on a scroll and under the pointer, never at rest: a gutter would take columns from
+/// the harness, and a bar always drawn would cover its last ones.
+#[derive(Clone)]
+struct TerminalScroll(Scrollback);
+
+impl ScrollbarHandle for TerminalScroll {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.0.bounds()
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        let above = self.0.history().saturating_sub(self.0.offset());
+        point(px(0.), -(self.0.line_height() * above as f32))
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        let above = (-offset.y / self.0.line_height()).round().max(0.) as usize;
+        self.0.scroll_to(self.0.history().saturating_sub(above));
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        let view = self.0.bounds().size;
+        size(
+            view.width,
+            view.height + self.0.line_height() * self.0.history() as f32,
+        )
     }
 }
 

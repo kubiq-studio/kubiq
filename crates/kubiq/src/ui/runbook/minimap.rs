@@ -106,12 +106,38 @@ pub(super) fn tones_for(
         m.tones = Rc::new(tones(layout, book, snap.map(|s| &**s)));
         m.tones_of = Some(key);
     }
+    follow(&mut m, layout);
+    m.tones.clone()
+}
+
+/// A new layout: the row indices moved, so every row is counted again.
+fn follow(m: &mut Mini, layout: &Layout) {
     if m.serial != Some(layout.serial) {
-        // A new layout: the row indices moved, so every row is counted again.
         m.serial = Some(layout.serial);
         m.heights.clear();
     }
-    m.tones.clone()
+}
+
+/// What the tab's scrollbar measures the runbook by: the same heights the strip draws.
+pub(super) fn bar(
+    mini: &Rc<RefCell<Mini>>,
+    layout: &Layout,
+    list: &ListState,
+) -> crate::ui::kit::EstimatedList {
+    let mut m = mini.borrow_mut();
+    follow(&mut m, layout);
+    heights(&mut m, list);
+    let mut height = 0.;
+    let tops = m
+        .heights
+        .iter()
+        .map(|h| {
+            let top = height;
+            height += h;
+            top
+        })
+        .collect();
+    crate::ui::kit::EstimatedList::new(list.clone(), tops, height)
 }
 
 /// Scroll the list so the document point under `y` (a window coordinate on the strip) is in the

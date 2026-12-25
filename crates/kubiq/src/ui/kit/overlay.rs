@@ -233,7 +233,7 @@ fn modal_frame(
         None => panel.max_h(max_h),
     };
 
-    let mut body_slot = div()
+    let body_slot = div()
         .id(ElementId::Name(format!("{id}-body").into()))
         .flex()
         .flex_col()
@@ -242,10 +242,15 @@ fn modal_frame(
         .gap_3()
         .px_3()
         .pb_3();
-    body_slot = if fill_height.is_some() {
-        body_slot
+    let body_slot = body_slot.child(body);
+    let body_slot = if fill_height.is_some() {
+        body_slot.into_any_element()
     } else {
-        body_slot.overflow_y_scroll()
+        super::scroll_area(
+            ElementId::Name(format!("{id}-body-bar").into()),
+            body_slot.overflow_y_scroll(),
+        )
+        .into_any_element()
     };
 
     let panel = panel
@@ -285,7 +290,7 @@ fn modal_frame(
                     )
                 })),
         )
-        .child(body_slot.child(body))
+        .child(body_slot)
         .child(
             div()
                 .px_3()

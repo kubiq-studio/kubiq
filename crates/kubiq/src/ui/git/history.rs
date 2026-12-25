@@ -70,7 +70,9 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
             cx.notify();
         }))
         .children(uncommitted_row(app, lanes, cx))
-        .child(
+        .child(crate::ui::kit::scroll_area_with(
+            "git-history-bar",
+            &app.git_scroll,
             uniform_list("git-history", shown, move |range, window, cx| {
                 let Some(git) = view.read(cx).git_view(cx) else {
                     return Vec::new();
@@ -108,10 +110,9 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 }
                 elements
             })
-            .track_scroll(&app.git_scroll)
             .flex_1()
             .min_h(px(0.)),
-        );
+        ));
 
     if !git.log_done {
         list = list.child(load_more_row(git.log_inflight.is_some(), cx));

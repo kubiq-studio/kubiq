@@ -193,7 +193,8 @@ are the design decisions of `_docs/inbox/completed/settings-ux.md` §8.
 - **A filling pane needs `flex_1` *and* `min_h(px(0.))`** (or `min_w`). One without the other is
   the standard refuses-to-shrink bug.
 - **Scrolling needs `.id(...)`** — `.overflow_y_scroll()` does nothing without one. A scrollbar
-  is an absolutely-positioned *sibling* of the scroll area, never a child.
+  is an absolutely-positioned *sibling* of the scroll area, never a child. Wrap a long view in
+  `kit::scroll_area` (`ui/kit/scroll.rs`), which does both and owns the handle.
 - **A ULID-keyed row takes `ui::eid` / `ui::eid2`.** `ElementId`'s tuple form carries a `u64`;
   hashing a ULID into one collides silently. Enum-discriminant rows keep the tuple form.
 - **A canvas layer fills its parent absolutely** and takes no click; one sized to its content

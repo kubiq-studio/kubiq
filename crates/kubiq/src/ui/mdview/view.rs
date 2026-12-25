@@ -880,6 +880,7 @@ impl Render for MdView {
             self.list.remeasure();
         }
 
+        let bar = self.minimap.bar(&self.doc, &self.list, &metrics);
         let view = cx.entity().downgrade();
         let strip = reserved.map(|reserved| {
             let press = view.clone();
@@ -1032,7 +1033,16 @@ impl Render for MdView {
             )
             .child(measure)
             .children(before)
-            .child(rows)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .min_h(px(0.))
+                    .child(rows)
+                    .child(crate::ui::kit::scrollbar("mdview-bar", &bar)),
+            )
             .children(after)
             .children(find_bar)
             .children(navigator)

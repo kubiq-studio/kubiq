@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every open question, known gap and deferred item across the project, in one register.
 read_when: you are planning the next piece of work, or you hit something unresolved and need somewhere to put it
-updated: 2026-12-24
+updated: 2026-12-25
 verified: 2026-12-15
 review_cycle: monthly
 ---
@@ -419,7 +419,6 @@ change what Kubiq does (here), or where a document lives (there)?
 | G418 | Multi-agent v2 naming is read from Codex's source and a hand-written fixture, not a live capture. A real Codex subagent session recorded with `raw` filled would confirm the `subAgentActivity` and `source.subAgent.thread_spawn` shapes the mapper names delegates from | [`features/workbench-teams.md`](./features/workbench-teams.md) |
 | G420 | An `MdView`'s text selection is one block deep, by design of the view's rows. A drag stops at its block's edges, so a passage across a paragraph and a list cannot be selected or copied in one gesture. The fix is a document-wide text model over the virtualised `list()`, which `ui/mdview/selection.rs` says the view does not have | [`features/workbench-ide.md`](./features/workbench-ide.md), [`features/workbench-tasks.md`](./features/workbench-tasks.md) |
 | G421 | A selection drag does not auto-scroll. `ui/mdview/selection.rs` follows the pointer out of the block it started in, but nothing scrolls the list when the pointer reaches the viewport's edge, so a selection cannot be extended past what is on screen | [`features/workbench-ide.md`](./features/workbench-ide.md) |
-| G422 | The zoom dialog has no scrollbars. Its body scrolls both ways under the wheel (`ui/mdview/zoom.rs`), but nothing shows the reader where they are in a long fence or a wide table | [`features/workbench-ide.md`](./features/workbench-ide.md) |
 | G423 | The zoom dialog's Esc is handled by the view, not the window's Escape ladder. `ui/mdview/zoom.rs` closes on Esc itself, so the key bypasses `AppState::cancel_dialog` (`app/shell.rs`) and does not peel the overlays in the order every other dialog does | [`features/workbench-ide.md`](./features/workbench-ide.md) |
 | G437 | A soft line break in markdown draws as a hard one. CommonMark reads a single newline inside a paragraph as a space; the pinned `gpui-component` text view keeps the `\n` in the `Text` node's value (`text/format/markdown.rs`) and lays it out as a line break (`text/inline_flow.rs`, and GPUI's own shaping for a paragraph with no image), with no option to fold it. The help panel works around it — `app::help_images::localise` folds each newline inside a paragraph's `Text` source span to a space when a page is read — but every other caller of `viewer::markdown` (a markdown file tab, the docs fixture, the plan surface) still draws a wrapped paragraph as ragged short lines. The fix is upstream (fold soft breaks in the parse), or the same pass moved into `viewer::markdown` so every caller gets it | [`wip/help.md`](./wip/help.md), [`help/structure.md`](./help/structure.md) |
 | G438 | Most shortcuts are bound `cmd-` only, so on Windows and Linux they need the Super/Win key, not Ctrl. `crates/kubiq/src/app/mod.rs` binds `cmd-s` (save), `cmd-k` (navigator), `cmd-shift-f` (search), `cmd-shift-o` (outline), `cmd-alt-k` (bookmark), `cmd-enter` (submit search), `cmd-shift-enter` (chat focus), `cmd-1`..`cmd-9` (project slots), `cmd-shift-=` (zoom), `cmd-shift-z` (image redo) and the rest of the 41 `cmd-` bindings with no `ctrl-` twin; the commit-compare click uses the `platform` modifier. Closing it is a per-platform binding table that maps the primary modifier to Ctrl off macOS, with the help pages naming both forms | [`features/workbench.md`](./features/workbench.md), [`tech/ui-and-design.md`](./tech/ui-and-design.md) |
@@ -570,6 +569,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G657 | Nobody has run a live page of a space on macOS or Windows. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 | G658 | A space package signs with a key file through `spaces-cli` only. A lost or stolen key has no way back. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 | G659 | A space with `tasks = "write"` writes text that an agent reads and can follow. The comment names the space. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G660 | Some scrolling views still draw no scrollbar. The long ones go through `kit::scroll_area` or `kit::scrollbar`. Those without one: the database panels, the HTTP client, the spaces, the task board and lists, the pull request views, the outline, the references, the file picker, the git refs and the kit's menus | [`tech/ui-and-design.md`](./tech/ui-and-design.md) |
 
 ## Related docs
 

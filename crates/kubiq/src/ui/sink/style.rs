@@ -886,6 +886,30 @@ fn controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                 .into_any_element(),
         ),
         labelled(
+            "scroll_area",
+            div()
+                .w(px(200.))
+                .h(px(80.))
+                .flex()
+                .flex_col()
+                .border_1()
+                .border_color(theme::border())
+                .child(crate::ui::kit::scroll_area(
+                    "sink-scroll-bar",
+                    div()
+                        .id("sink-scroll")
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .overflow_y_scroll()
+                        .children(
+                            (1..=12).map(|n| div().px_2().flex_none().child(format!("Row {n}"))),
+                        ),
+                ))
+                .into_any_element(),
+        ),
+        labelled(
             "meter",
             div()
                 .w(px(160.))

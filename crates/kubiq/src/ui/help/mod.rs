@@ -198,14 +198,22 @@ fn contents(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
         .collect();
 
     div()
-        .id("help-contents")
         .w(px(CONTENTS_WIDTH))
+        .flex()
         .flex_none()
+        .flex_col()
         .h_full()
-        .overflow_y_scroll()
         .border_r_1()
         .border_color(theme::border())
-        .children(rows)
+        .child(crate::ui::kit::scroll_area(
+            "help-contents-bar",
+            div()
+                .id("help-contents")
+                .flex_1()
+                .min_h(px(0.))
+                .overflow_y_scroll()
+                .children(rows),
+        ))
 }
 
 /// The page itself, or the honest thing to say where there is no page.

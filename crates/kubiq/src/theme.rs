@@ -1878,6 +1878,7 @@ fn dress_component_library(p: &Palette, cx: &mut App) {
     // `rems(...)`, so this one number is what makes several hundred hand-placed spacings follow
     // the UI scale. The library's mono size is the content family's base, which is what its
     // editors and its code blocks measure in.
+    let auto_hide = cx.should_auto_hide_scrollbars();
     let theme = gpui_component::Theme::global_mut(cx);
     theme.font_size = px(REM_BASE * ui_scale());
     theme.mono_font_size = px(content_base());
@@ -1889,6 +1890,14 @@ fn dress_component_library(p: &Palette, cx: &mut App) {
     // a slider thumb, an avatar and a badge dot square off with everything else.
     theme.radius = px(0.);
     theme.radius_lg = px(0.);
+
+    // The bar stays drawn unless the system hides its own. The library's answer for that case is
+    // "on hover", which leaves a mouse user no sign that a view is long.
+    theme.scrollbar_mode = if auto_hide {
+        gpui_component::scroll::ScrollbarMode::Scrolling
+    } else {
+        gpui_component::scroll::ScrollbarMode::Always
+    };
 
     // Through `DerefMut`, so `t.list` names `ThemeColor`'s row colour rather than the `Theme`
     // field of the same name that holds the list's geometry.
@@ -1963,7 +1972,8 @@ fn dress_component_library(p: &Palette, cx: &mut App) {
     t.tab = p.surface.pane_bg.into();
     t.tab_active = p.surface.base.into();
     t.tab_bar = p.surface.app_bg.into();
-    t.scrollbar = p.surface.pane_bg.into();
+    // No track: the bar lies over panes, pages and dialogs, and one ground cannot match them all.
+    t.scrollbar = gpui::transparent_black();
     t.scrollbar_thumb = p.border.default.into();
     t.scrollbar_thumb_hover = p.text.faint.into();
 

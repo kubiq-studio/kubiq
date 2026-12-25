@@ -507,7 +507,7 @@ fn table(
         .flex_1()
         .min_h(px(0.))
         .child(header)
-        .child(rows);
+        .child(crate::ui::kit::scroll_area("store-rows-bar", rows));
     if !writes {
         return frame.into_any_element();
     }

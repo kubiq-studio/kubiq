@@ -269,6 +269,17 @@ impl Minimap {
         self.cache.key = None;
     }
 
+    /// What the preview's scrollbar measures the document by: the same heights the strip draws.
+    pub fn bar(
+        &mut self,
+        doc: &Document,
+        list: &ListState,
+        m: &Metrics,
+    ) -> crate::ui::kit::EstimatedList {
+        let map = Map::build(doc, list, m, &mut self.cache);
+        crate::ui::kit::EstimatedList::new(list.clone(), map.tops, map.height)
+    }
+
     /// A click or a drag on the strip: put the preview where the pointer is, and answer the root
     /// block it landed in (the caller's `on_jump(block_ix)`).
     ///
