@@ -195,6 +195,8 @@ pub(crate) mod shelf;
 #[cfg(feature = "desktop")]
 pub mod shell_integration;
 pub mod shells;
+#[cfg(feature = "spaces")]
+pub mod spaces;
 pub mod store;
 pub mod tasksrc;
 #[cfg(feature = "harness")]

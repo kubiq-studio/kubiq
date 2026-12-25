@@ -130,6 +130,56 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
     register(
         reg,
         RailModeSpec {
+            id: ids::RAIL_SPACES,
+            group: ids::RAIL_APP,
+            label: "Spaces",
+            note: "Run small applications that you and your agents make.",
+            slug: "spaces",
+            icon: || Icon::new(KubiqIcon::ModeSpaces),
+            ui_id: uid::RAIL_MODE_SPACES,
+            availability: Availability::Always,
+            // The docks have the panels of the space in front, and no terminal.
+            has_pane_region: false,
+            needs_project: false,
+            opens_left: false,
+            opens_right: false,
+            centre: Some(crate::ui::spaces::shell::centre),
+            default_layout: None,
+            destination: None,
+            furniture: None,
+            side_furniture: None,
+            on_enter: None,
+            lens: None,
+        },
+    );
+    register(
+        reg,
+        RailModeSpec {
+            id: ids::RAIL_SPACE_IDE,
+            group: ids::RAIL_APP,
+            label: "Space IDE",
+            note: "Write, check, test and package a space beside its live preview.",
+            slug: "space-ide",
+            icon: || Icon::new(KubiqIcon::ModeSpaceIde),
+            ui_id: uid::RAIL_MODE_SPACE_IDE,
+            availability: Availability::Always,
+            // The docks have the panels of the space in front, and no terminal.
+            has_pane_region: false,
+            needs_project: false,
+            opens_left: false,
+            opens_right: false,
+            centre: Some(crate::ui::spaces::shell::centre),
+            default_layout: None,
+            destination: None,
+            furniture: None,
+            side_furniture: None,
+            on_enter: None,
+            lens: None,
+        },
+    );
+    register(
+        reg,
+        RailModeSpec {
             id: ids::RAIL_SINK,
             group: ids::RAIL_APP,
             label: "Sink",

@@ -1,0 +1,15 @@
+{
+  "name": "Scales a deployment and cordons a node",
+  "steps": [
+    {"command": "pause"},
+    {"action": {"surface": "nav", "component": "root.0", "name": "select", "context": {"id": "shop|deployments"}}},
+    {"expect": {"surface": "main", "text": "checkout"}},
+    {"action": {"surface": "main", "component": "root.table-deployments", "name": "action", "context": {"action": "up", "key": "checkout"}}},
+    {"expect": {"toast": "checkout scaled to"}},
+    {"action": {"surface": "nav", "component": "root.0", "name": "select", "context": {"id": "nodes"}}},
+    {"action": {"surface": "main", "component": "root.table-nodes", "name": "row", "context": {"key": "node-b"}}},
+    {"click": "Cordon"},
+    {"expect": {"toast": "node-b cordoned"}},
+    {"expect": {"surface": "main", "text": "Cordoned"}}
+  ]
+}

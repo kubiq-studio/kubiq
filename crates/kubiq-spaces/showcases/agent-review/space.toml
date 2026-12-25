@@ -1,0 +1,18 @@
+manifest = 1
+
+[space]
+id = "studio.kubiq.agent-review"
+name = "Agent Review"
+version = "0.1.0"
+api = "0.3"
+entry = "src/main.tsx"
+description = "A review desk for the work of simulated coding agents."
+icon = "git-pull-request"
+license = "MIT"
+
+[limits]
+memory_mb = 64
+step_ms = 2000
+
+[settings]
+tickMs = 1600

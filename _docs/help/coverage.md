@@ -37,6 +37,10 @@ This table is also the screenshot-rot index: when an interface area changes, its
 | terminal | §4.1 (instance) | concepts/panes | — | done | — |
 | editor.file | §4.1 (instance) | workbench/editor | panel.kubiq.item.file | done | — |
 | viewer.runbook | added | workbench/runbooks | — (shares panel.kubiq.item.file with workbench/editor) | done | — |
+| mode.spaces | added | workbench/spaces | rail.spaces | done | — |
+| mode.space-ide | added | workbench/space-ide | rail.space-ide | done | — |
+| settings.spaces | added | settings/spaces | — | done | — |
+| spaces.agent | added | how-to/build-a-space-with-an-agent | — | done | — |
 | viewer.diff | §4.1 | git/diff | panel.kubiq.git.diff | done | guides/review-and-commit |
 | explorer | §4.2 | workbench/explorer | panel.kubiq.explorer | done | guides/first-project-and-agent |
 | explorer.toolbar | §4.2 | workbench/explorer | panel.kubiq.explorer | done | — |

@@ -1,0 +1,12 @@
+{
+  "name": "Says what to change before the next step",
+  "steps": [
+    {"click": {"component": "next"}},
+    {"expect": {"text": "Write a version, for example 2.4.0."}},
+    {"expect": {"text": "2 answers need a change"}},
+    {"click": {"component": "suggest"}},
+    {"fill": {"component": "notes", "value": "Refunds now show in the ledger at once."}},
+    {"click": {"component": "next"}},
+    {"expect": {"surface": "form", "text": "The environment and the way the new version takes over."}}
+  ]
+}

@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+// A stand-in for the `docker` program, for a test of the real path with no Docker. It answers the
+// commands of space.toml in the format of Docker 28 and refuses all others. It starts nothing.
+// Put this folder first in the PATH of the test run. The state of a container is a file in
+// $TMPDIR/fake-docker, so a `stop` shows in the next `ps`. Delete that folder to start again.
+
+const fs = require("node:fs"), path = require("node:path"), os = require("node:os"), crypto = require("node:crypto");
+const dir = path.join(os.tmpdir(), "fake-docker");
+fs.mkdirSync(dir, { recursive: true });
+const [verb, ...rest] = process.argv.slice(2);
+const say = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
+const id = (name) => crypto.createHash("sha256").update(name).digest("hex");
+const compose = (service) => `com.docker.compose.project=blog,com.docker.compose.service=${service},com.docker.compose.depends_on=db:service_healthy:false,cache:service_started:false,com.docker.compose.version=2.39.1`;
+const LIST = [
+  { Names: "blog-web-1", Image: "ghcr.io/acme/blog:1.9.0", Command: '"docker-entrypoint.sh node server.js"', Ports: "0.0.0.0:8080->3000/tcp, [::]:8080->3000/tcp", Up: "Up 2 hours (healthy)", Labels: compose("web"), Networks: "blog_default", Mounts: "", cpu: 7.31, mem: "181.4MiB / 7.656GiB" },
+  { Names: "blog-db-1", Image: "postgres:17", Command: '"docker-entrypoint.sh postgres"', Ports: "5432/tcp", Up: "Up 2 hours (healthy)", Labels: compose("db"), Networks: "blog_default", Mounts: "blog_pgdata", cpu: 0.42, mem: "61.88MiB / 7.656GiB" },
+  { Names: "blog-cache-1", Image: "valkey/valkey:8", Command: '"docker-entrypoint.sh valkey-server"', Ports: "6379/tcp", Up: "Up 2 hours", Labels: compose("cache"), Networks: "blog_default", Mounts: "", cpu: 0.18, mem: "9.227MiB / 7.656GiB" },
+  { Names: "mailpit", Image: "axllent/mailpit", Command: '"/mailpit"', Ports: "0.0.0.0:1025->1025/tcp, [::]:1025->1025/tcp, 0.0.0.0:8025->8025/tcp, [::]:8025->8025/tcp", Up: "Up 5 minutes (health: starting)", Labels: "org.opencontainers.image.title=Mailpit,org.opencontainers.image.description=An email, and SMTP, testing tool", Networks: "bridge", Mounts: "", cpu: 0.02, mem: "14.1MiB / 7.656GiB" },
+  { Names: "old-import", Image: "ghcr.io/acme/blog:1.8.2", Command: '"node import.js --all"', Ports: "", Up: "", Labels: "", Networks: "bridge", Mounts: "/home/me/dump", cpu: 0, mem: "0B / 0B" },
+];
+for (const c of LIST) c.ID = id(c.Names);
+const file = (c) => path.join(dir, c.ID);
+const down = (c) => (fs.existsSync(file(c)) ? fs.readFileSync(file(c), "utf8") === "down" : c.Names === "old-import");
+const fail = (text) => { process.stderr.write(`${text}\n`); process.exit(1); };
+const find = (given) => LIST.find((c) => c.ID === given) ?? fail(`Error response from daemon: No such container: ${given}`);
+const now = Date.now();
+
+if (verb === "version") {
+  say({ Client: { Version: "28.5.1", ApiVersion: "1.51", Os: "linux", Arch: "amd64", Context: "default" }, Server: { Platform: { Name: "Docker Engine - Community" }, Version: "28.5.1", ApiVersion: "1.51", Os: "linux", Arch: "amd64" } });
+} else if (verb === "ps") {
+  for (const { cpu, mem, Up, ...c } of LIST) {
+    const off = down(c);
+    const status = off ? (c.Names === "old-import" ? "Exited (1) 3 days ago" : "Exited (0) 2 seconds ago") : fs.existsSync(file(c)) ? "Up 3 seconds" : Up;
+    say({ ...c, CreatedAt: "2026-12-24 08:11:42 +0000 UTC", LocalVolumes: c.Mounts ? "1" : "0", RunningFor: "2 hours ago", Size: "0B", State: off ? "exited" : "running", Status: status, Ports: off ? "" : c.Ports });
+  }
+} else if (verb === "images") {
+  const row = (Repository, Tag, Size, CreatedSince) => say({ Containers: "N/A", CreatedAt: "2026-12-02 10:21:09 +0000 UTC", CreatedSince, Digest: "<none>", ID: id(Repository + Tag).slice(0, 12), Repository, SharedSize: "N/A", Size, Tag, UniqueSize: "N/A", VirtualSize: Size });
+  row("ghcr.io/acme/blog", "1.9.0", "312MB", "2 hours ago"); row("ghcr.io/acme/blog", "1.8.2", "309MB", "3 days ago");
+  row("postgres", "17", "438MB", "5 weeks ago"); row("valkey/valkey", "8", "115MB", "6 weeks ago");
+  row("axllent/mailpit", "latest", "33.1MB", "2 weeks ago"); row("<none>", "<none>", "1.02GB", "4 weeks ago");
+} else if (verb === "stats") {
+  // The real command measures for about two seconds.
+  setTimeout(() => {
+    const t = now / 1000 - 1.76e9;
+    for (const c of LIST.filter((x) => !down(x))) {
+      const cpu = c.cpu * (1 + 0.5 * Math.sin(t / 5 + c.cpu)), moved = (t % 1e5) * (c.cpu + 0.1);
+      const kb = (n) => (n > 1000 ? `${(n / 1000).toPrecision(3)}MB` : `${n.toPrecision(3)}kB`);
+      say({ BlockIO: "12.3MB / 4.1kB", CPUPerc: `${cpu.toFixed(2)}%`, Container: c.ID, ID: c.ID, MemPerc: "1.20%", MemUsage: c.mem, Name: c.Names, NetIO: `${kb(moved)} / ${kb(moved * 2)}`, PIDs: "11" });
+    }
+  }, 1600);
+} else if (verb === "logs") {
+  const c = find(rest.at(-1));
+  const WORDS = c.Names === "blog-db-1"
+    ? ["2>LOG:  checkpoint starting: time", "2>LOG:  checkpoint complete: wrote 48 buffers (0.3%)", '2>ERROR:  relation "drafts" does not exist at character 15']
+    : ["GET /posts/42 200 12ms", "\x1b[32minfo\x1b[0m rendered page=/ ms=18", "2>warn: slow upstream ms=930", "GET /feed.xml 304 2ms"];
+  const count = down(c) ? 6 : 30, step = rest.includes("--follow") ? 800 : 3000;
+  const write = (at) => {
+    const text = WORDS[Math.floor(at / step) % WORDS.length];
+    const line = `${new Date(at).toISOString().replace("Z", "417031Z")} ${text.replace(/^2>/, "")}\n`;
+    (text.startsWith("2>") ? process.stderr : process.stdout).write(line);
+  };
+  const last = Math.floor(now / step) * step;
+  for (let i = count; i >= 0; i -= 1) write(last - i * step);
+  // The real command follows until the container stops.
+  if (rest.includes("--follow") && !down(c)) {
+    let at = last;
+    setInterval(() => { if (down(c)) process.exit(0); write((at += step)); }, step);
+  }
+} else if (["start", "stop", "restart"].includes(verb)) {
+  const c = find(rest[0]);
+  if (verb !== "stop" && c.Names === "old-import") fail("Error response from daemon: failed to create task for container: exec: \"node\": executable file not found in $PATH");
+  setTimeout(() => { fs.writeFileSync(file(c), verb === "stop" ? "down" : "up"); process.stdout.write(`${rest[0]}\n`); }, 700);
+} else fail(`docker: '${verb}' is not a command of the stand-in.`);

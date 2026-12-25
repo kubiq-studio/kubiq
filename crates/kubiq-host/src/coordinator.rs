@@ -527,6 +527,11 @@ struct Coordinator {
         flume::Sender<crate::mcp::WorkspaceAsk>,
         flume::Receiver<crate::mcp::WorkspaceAsk>,
     ),
+    /// The spaces of the windows, an engine each (`D312`).
+    spaces: crate::spaces::Spaces,
+    /// What the spaces ask of the catalogue, drained by [`Self::collect_spaces_asks`] every turn of
+    /// the run loop.
+    spaces_asks: flume::Receiver<crate::spaces::SpacesAsk>,
     /// The agents' code navigation tools (`kubiq-nav`): the MCP listener's asks for a root's
     /// [`crate::nav::Scope`], drained by [`Self::collect_code_asks`] every turn of the run loop.
     code_asks: (
@@ -1461,6 +1466,21 @@ impl Coordinator {
         let workspace_asks = flume::unbounded();
         // The agents' code navigation tools reach the run loop through this one.
         let code_asks = flume::unbounded();
+        // The spaces, built before the listener so `kubiq-spaces` reaches the engines of the windows.
+        let (spaces_ask, spaces_asks) = flume::unbounded();
+        let spaces = crate::spaces::Spaces::new(
+            root.path.clone(),
+            settings.clone(),
+            spaces_ask,
+            host.voice(),
+            crate::mcp::WorkAccess {
+                work: work.clone(),
+                everyone: host.mailbox(To::Everyone),
+                wake: host.voice(),
+                remote: crate::tasksrc::store::RemoteText::new(root.path.clone()),
+            },
+            missions.clone(),
+        );
         // The agents' item tools reach the project providers, which are made after the servers.
         let item_tools = crate::tasksrc::projects::agents::Late::default();
         // The SQL servers' reach, kept here as well: a database write an agent asks for is armed
@@ -1512,6 +1532,7 @@ impl Coordinator {
                 crate::mcp::figure_reach(figures.clone(), browser_reach, host.voice()),
                 crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
                 crate::mcp::code_reach(code_asks.0.clone(), host.voice()),
+                crate::mcp::spaces_reach(spaces.clone()),
                 crate::tasksrc::projects::agents::reach(item_tools.clone()),
             ]
             .into_iter()
@@ -1833,6 +1854,8 @@ impl Coordinator {
             removing: HashSet::new(),
             provisioning: HashMap::new(),
             workspace_asks,
+            spaces,
+            spaces_asks,
             code_asks,
             panes: HashMap::new(),
             owners: HashMap::new(),
@@ -1964,6 +1987,7 @@ impl Coordinator {
             self.collect_workspace_asks();
             self.collect_provider_asks();
             self.collect_code_asks();
+            self.collect_spaces_asks();
             self.collect_ext_panes();
             self.start_illustrators();
             self.start_canvas_agents();
@@ -2229,6 +2253,8 @@ impl Coordinator {
         self.browser_commands.client_gone(client);
         // And no remote call it was relaying will be answered either.
         self.remote_calls.client_gone(client);
+        // Its spaces end, each with the programs that it started.
+        self.spaces.client_gone(client);
         // Its nav requests stop: nobody is left to read the answer.
         self.active_navs.retain(|_, nav| {
             if nav.client == client {
@@ -3786,6 +3812,9 @@ impl Coordinator {
                 self.agents.set_figures(host.figures);
                 if !host.figures {
                     self.figures.stop_all(None);
+                }
+                if host.spaces != before.spaces {
+                    self.spaces.rules_changed();
                 }
                 self.agents.set_canvas(host.canvas);
                 if !host.canvas {
@@ -6146,6 +6175,16 @@ impl Coordinator {
             Message::Exec(exec) => {
                 let replies = crate::exec::service(&self.root.path).handle(exec);
                 self.answer(client, replies);
+            }
+
+            // ── the space family (`D312`) ───────────────────────────
+            Message::Spaces(request) => {
+                let host = &self.host;
+                self.spaces
+                    .handle(client, request, || host.mailbox(To::Client(client)));
+            }
+            Message::SpacesEvent(_) => {
+                tracing::warn!("a window sent a spaces event, which only the host may send");
             }
 
             // ── the extension family (`D265`) ───────────────────────
@@ -11342,6 +11381,54 @@ impl Coordinator {
     fn reap_navs(&mut self) {
         self.active_navs
             .retain(|_, nav| !nav.cancel.load(Ordering::Relaxed));
+    }
+
+    /// Answer what the spaces ask of the catalogue. Nothing here waits for them.
+    fn collect_spaces_asks(&mut self) {
+        use crate::spaces::{Place, SpacesAsk};
+        while let Ok(ask) = self.spaces_asks.try_recv() {
+            match ask {
+                SpacesAsk::Projects(answer) => {
+                    let _ = answer.send(self.projects.list());
+                }
+                SpacesAsk::Place {
+                    project,
+                    cwd,
+                    answer,
+                } => {
+                    let owner = self.projects.project_of(project);
+                    let root = match cwd {
+                        Some(cwd) => self.projects.root_holding(owner, std::path::Path::new(&cwd)),
+                        None => project,
+                    };
+                    let place = self.projects.record(root).map(|record| Place {
+                        owner,
+                        root,
+                        // The folder of a project on a drone is not on this machine.
+                        folder: (record.runs_on.is_none()).then(|| PathBuf::from(&record.path)),
+                    });
+                    let _ = answer.send(place);
+                }
+                SpacesAsk::Show {
+                    key,
+                    path,
+                    project,
+                    answer,
+                } => {
+                    let agent = key.parse::<AgentId>().ok();
+                    let pane = key.parse::<PaneId>().ok();
+                    let client = agent
+                        .and_then(|id| self.conversation_owners.get(&id).map(|o| o.0))
+                        .or_else(|| self.owners.get(&pane?).copied());
+                    if let Some(client) = client {
+                        let show = kubiq_proto::spaces::SpacesEvent::Show { path, project };
+                        self.host
+                            .send(To::Client(client), Message::SpacesEvent(show));
+                    }
+                    let _ = answer.send(client.is_some());
+                }
+            }
+        }
     }
 
     /// Answer the agents' `kubiq-nav` calls the MCP listener left: each gets its root's

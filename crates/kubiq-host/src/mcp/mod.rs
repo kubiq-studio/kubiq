@@ -117,6 +117,8 @@ pub mod remote;
 mod runbook;
 pub mod server;
 pub mod sign_in;
+#[cfg(feature = "spaces")]
+mod spaces;
 #[cfg(feature = "db")]
 pub mod sql;
 #[cfg(feature = "data")]
@@ -155,6 +157,9 @@ pub use registry::{AgentFacts, ProjectFacts, Registry};
 pub use remote::RemoteCalls;
 pub use notebook::reach as notebook_reach;
 pub use runbook::reach as runbook_reach;
+#[cfg(feature = "spaces")]
+pub use spaces::reach as spaces_reach;
+pub(crate) use tasks::mutate;
 pub use testing::reach as tests_reach;
 pub use server::{Serving, start};
 pub use workspaces::{WorkspaceAsk, reach as workspaces_reach};
@@ -178,6 +183,17 @@ pub struct WorkAccess {
     pub wake: kubiq_proto::bus::Voice,
     /// Which tasks have the text of a work item, so a tool says that it is data.
     pub remote: crate::tasksrc::store::RemoteText,
+}
+
+impl WorkAccess {
+    /// Tell the mission runner that this task moved.
+    pub fn schedule(&self, project_id: kubiq_proto::ids::ProjectId, task_id: kubiq_proto::ids::TaskId) {
+        let message = kubiq_proto::messages::Message::MissionSchedule {
+            project_id,
+            task_id,
+        };
+        self.wake.say(message);
+    }
 }
 
 /// How the `kubiq-doc` tools reach a task's plan or a project file, and how they tell every window what changed.

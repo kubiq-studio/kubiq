@@ -1,0 +1,78 @@
+/* Every colour is a token of the theme. The page looks like an A2UI panel: a surface with a left
+   edge and a head of 34 px. */
+html, body { height: 100%; margin: 0; padding: 0; }
+body { font: 13px/1.4 var(--kubiq-font); background: var(--kubiq-app-bg); user-select: none; -webkit-user-select: none; }
+
+main {
+  height: 100%; min-height: 560px; padding: 8px; display: grid; gap: 8px;
+  grid-template: minmax(0, 1.12fr) minmax(0, 1fr) / minmax(0, 1.12fr) minmax(0, 1fr);
+}
+#scatter { grid-column: 1 / -1; }
+.card {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  background: var(--kubiq-pane-bg); border-left: 2px solid var(--kubiq-border);
+}
+.card > header {
+  flex: none; height: 34px; padding: 0 8px 0 12px; display: flex; align-items: center; gap: 8px;
+  border-bottom: 1px solid var(--kubiq-border); white-space: nowrap;
+}
+h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.card small { font-size: 11px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.card svg { flex: 1; min-height: 0; width: 100%; display: block; }
+button.link { background: none; border: 0; color: var(--kubiq-accent); font-size: 11px; padding: 2px 6px; cursor: pointer; }
+button.link:hover { background: var(--kubiq-hover); }
+
+#legend { display: flex; gap: 12px; font-size: 11px; color: var(--kubiq-text-muted); }
+#legend span { display: inline-flex; align-items: center; gap: 5px; }
+#legend svg { flex: none; width: 10px; height: 10px; overflow: visible; }
+
+/* The four areas. main.js sets --apps, --services, --libs and --tools on the root. */
+.a-apps { --c: var(--apps); }
+.a-services { --c: var(--services); }
+.a-libs { --c: var(--libs); }
+.a-tools { --c: var(--tools); }
+
+text { font: 11px var(--kubiq-font); fill: var(--kubiq-text-muted); }
+
+/* graph */
+#graph svg { cursor: grab; }
+#graph svg:active { cursor: grabbing; }
+.edge { stroke: var(--kubiq-text-faint); stroke-opacity: 0.26; fill: none; }
+.edge.dim { stroke-opacity: 0.07; }
+.edge.lit { stroke: var(--kubiq-text-muted); stroke-opacity: 0.75; }
+.node { cursor: pointer; }
+.node path, .dot path { fill: var(--c); stroke: var(--kubiq-pane-bg); stroke-width: 1.5px; }
+.node path { vector-effect: non-scaling-stroke; }
+.dim path { fill-opacity: 0.16; }
+.focus path, .hover path { stroke: var(--kubiq-text); stroke-width: 2px; }
+.name { fill: var(--kubiq-text); stroke: var(--kubiq-pane-bg); stroke-width: 3px; paint-order: stroke; stroke-linejoin: round; pointer-events: none; }
+
+/* sunburst */
+.arc { cursor: pointer; }
+.arc:hover { filter: brightness(1.12); }
+.arc.leaf { cursor: default; }
+.arc.dim { opacity: 0.22; }
+.arc-name { pointer-events: none; font-size: 10.5px; }
+.centre { cursor: pointer; fill: transparent; }
+.centre:hover { fill: var(--kubiq-hover); }
+.centre-name { font-weight: 600; font-size: 12px; fill: var(--kubiq-text); pointer-events: none; }
+.centre-value { font-size: 11px; pointer-events: none; }
+
+/* scatter */
+.axis path, .axis line { stroke: var(--kubiq-border); }
+.axis .domain { stroke: var(--kubiq-text-faint); }
+.axis text { font: 10.5px var(--kubiq-font); fill: var(--kubiq-text-muted); font-variant-numeric: tabular-nums; }
+.title { fill: var(--kubiq-text); font-size: 11px; font-weight: 500; }
+.dot { pointer-events: none; }
+.bar { fill: var(--kubiq-text-faint); opacity: 0.35; }
+.bar.part { fill: var(--kubiq-text-muted); opacity: 1; }
+.brush .selection { fill: var(--kubiq-accent); fill-opacity: 0.12; stroke: var(--kubiq-accent); stroke-opacity: 0.9; shape-rendering: crispEdges; }
+
+#tip {
+  position: fixed; z-index: 2; pointer-events: none; max-width: 240px; padding: 7px 10px; font-size: 11px;
+  background: var(--kubiq-surface-raised); border-left: 2px solid var(--kubiq-accent);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.28); color: var(--kubiq-text-muted);
+}
+#tip b { display: block; font-size: 12px; color: var(--kubiq-text); font-weight: 600; margin-bottom: 2px; }
+#tip div { display: flex; gap: 12px; justify-content: space-between; font-variant-numeric: tabular-nums; }
+#tip div i { font-style: normal; color: var(--kubiq-text); }

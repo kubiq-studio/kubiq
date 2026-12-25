@@ -1,0 +1,11 @@
+{
+  "name": "Approves the work of an agent",
+  "steps": [
+    {"command": "pause"},
+    {"expect": {"at": "/status/0/text", "equals": "2 wait for you"}},
+    {"click": {"component": "approve"}},
+    {"expect": {"toast": "fix/reaper-lock is merged"}},
+    {"expect": {"surface": "review", "text": "Merged"}},
+    {"expect": {"at": "/status/0/text", "equals": "1 wait for you"}}
+  ]
+}

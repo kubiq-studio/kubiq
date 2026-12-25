@@ -1,0 +1,18 @@
+manifest = 1
+
+[space]
+id = "studio.kubiq.html-compare"
+name = "Live or Picture"
+version = "0.1.0"
+api = "0.3"
+entry = "src/main.tsx"
+description = "One page shown two ways, live and as pictures, with its numbers side by side."
+icon = "columns-2"
+license = "MIT"
+
+[limits]
+memory_mb = 48
+step_ms = 2000
+
+[web]
+live = true

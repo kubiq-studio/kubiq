@@ -1,0 +1,11 @@
+manifest = 1
+
+[space]
+id = "test.basic"
+name = "Basic"
+version = "0.1.0"
+api = "0.1"
+entry = "src/main.tsx"
+
+[settings]
+greeting = "hello"

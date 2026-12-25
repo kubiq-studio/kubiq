@@ -1,0 +1,12 @@
+{
+  "name": "The area controls filter the table of the selection",
+  "steps": [
+    {"expect": {"at": "/status/0/text", "equals": "68 packages"}},
+    {"expect": {"surface": "selection", "text": "web-store"}},
+    {"input": {"surface": "controls", "pointer": "/apps", "value": false}},
+    {"expect": {"surface": "selection", "noText": "web-store"}},
+    {"click": "Reset controls"},
+    {"expect": {"surface": "selection", "text": "web-store"}},
+    {"expect": {"at": "/status/0/text", "equals": "68 packages"}}
+  ]
+}

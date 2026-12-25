@@ -1,0 +1,11 @@
+{
+  "name": "Imports a diagram from JSON and opens a template",
+  "steps": [
+    {"click": "Apply to the board"},
+    {"expect": {"at": "/status/0/text", "equals": "Sign-up"}},
+    {"click": "Order lifecycle"},
+    {"expect": {"at": "/status/0/text", "equals": "Order lifecycle"}},
+    {"command": "undo"},
+    {"expect": {"at": "/status/0/text", "equals": "Sign-up"}}
+  ]
+}

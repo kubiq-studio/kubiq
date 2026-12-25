@@ -1,0 +1,11 @@
+{
+  "name": "A drag on a chart zooms and Reset zoom goes back",
+  "steps": [
+    {"command": "pause"},
+    {"action": {"surface": "dash", "component": "root.1.0.4.0.0", "name": "range", "context": {"from": 2, "to": 8}}},
+    {"expect": {"surface": "dash", "text": "Reset zoom"}},
+    {"expect": {"at": "/surfaces/dash/dataModel/range", "equals": ""}},
+    {"click": "Reset zoom"},
+    {"expect": {"at": "/surfaces/dash/dataModel/range", "equals": "15m"}}
+  ]
+}

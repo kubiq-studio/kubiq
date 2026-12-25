@@ -269,6 +269,148 @@ fn project_section(s: &mut AppState, id: SlotId, cx: &mut Context<AppState>) {
     s.set_sink_project_nav(ProjectNav(id), cx);
 }
 
+/// Open the example space with this id, in Spaces or in the Space IDE, and then do `then` with its
+/// view. A step after it finds the space running.
+fn example(
+    s: &mut AppState,
+    id: &'static str,
+    ide: bool,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+    then: impl FnOnce(&mut AppState, u64, &mut Window, &mut Context<AppState>) + 'static,
+) {
+    use kubiq_spaces::work::{WorkOp, WorkReply};
+    s.set_rail_mode([RailMode::SPACES, RailMode::SPACE_IDE][ide as usize], cx);
+    let shell = s.spaces_shell(window, cx);
+    let (hub, code) = (s.spaces_hub(window, cx), shell.read(cx).code.clone());
+    let project = s.project(cx);
+    let app = cx.weak_entity();
+    hub.update(cx, |hub, _| {
+        hub.ask(project, WorkOp::List, move |answer, window, cx| {
+            let Ok(WorkReply::List { spaces }) = answer else {
+                return tracing::error!("tour: no list of spaces");
+            };
+            let Some(space) = spaces.into_iter().find(|s| s.id == id) else {
+                return tracing::error!("tour: no space {id}");
+            };
+            code.update(cx, |code, cx| code.open(space.path, ide, window, cx));
+            let front = code.read(cx).hub.read(cx).active;
+            let _ = app.update(cx, |s, cx| {
+                if let Some(instance) = front {
+                    then(s, instance, window, cx);
+                }
+            });
+        })
+    });
+}
+
+/// The spaces: the card, a space that runs, and the Space IDE around it. In order, because each one
+/// uses what the last one started.
+fn spaces() -> Vec<Step> {
+    use crate::ui::spaces::editor::SourceEditor;
+    fn editor(
+        s: &AppState,
+        instance: u64,
+        cx: &mut Context<AppState>,
+        f: impl FnOnce(&mut SourceEditor, &mut Context<SourceEditor>),
+    ) {
+        let code = s.spaces.shell().map(|shell| shell.read(cx).code.clone());
+        let editor = code.and_then(|code| code.read(cx).editor(instance).cloned());
+        if let Some(editor) = editor {
+            editor.update(cx, f);
+        }
+    }
+    vec![
+        step("spaces-consent", |s, window, cx| {
+            example(
+                s,
+                "studio.kubiq.docker-live",
+                false,
+                window,
+                cx,
+                |_, _, _, _| {},
+            );
+        }),
+        step("spaces-start", |s, window, cx| {
+            example(s, "studio.kubiq.kanban", false, window, cx, |_, _, _, _| {});
+        }),
+        step("spaces-canvas", |s, window, cx| {
+            example(s, "studio.kubiq.kanban", false, window, cx, |_, _, _, _| {});
+        }),
+        step("spaces-forms", |s, window, cx| {
+            example(
+                s,
+                "studio.kubiq.release-form",
+                false,
+                window,
+                cx,
+                |_, _, _, _| {},
+            );
+        }),
+        step("space-ide-code", |s, window, cx| {
+            example(
+                s,
+                "studio.kubiq.release-form",
+                true,
+                window,
+                cx,
+                |s, id, _, cx| {
+                    editor(s, id, cx, |editor, cx| {
+                        editor.open("src/main.tsx".into(), cx)
+                    });
+                },
+            );
+        }),
+        step("space-ide-files", |s, window, cx| {
+            example(
+                s,
+                "studio.kubiq.docker-live",
+                true,
+                window,
+                cx,
+                |_, _, _, _| {},
+            );
+        }),
+        step("space-ide-manifest", |s, window, cx| {
+            example(
+                s,
+                "studio.kubiq.docker-live",
+                true,
+                window,
+                cx,
+                |s, id, _, cx| {
+                    editor(s, id, cx, |editor, cx| {
+                        editor.open("space.toml".into(), cx);
+                        editor.show_form(true, cx);
+                    });
+                },
+            );
+        }),
+        step("space-ide-tests-run", |s, window, cx| {
+            example(
+                s,
+                "studio.kubiq.release-form",
+                true,
+                window,
+                cx,
+                |s, id, _, cx| {
+                    editor(s, id, cx, |editor, cx| editor.run_tests(cx));
+                },
+            );
+        }),
+        step("space-ide-tests", |s, window, cx| {
+            example(
+                s,
+                "studio.kubiq.release-form",
+                true,
+                window,
+                cx,
+                |_, _, _, _| {},
+            );
+        }),
+    ]
+}
+
 /// The steps that open a drill-in, a tab or a prompt, not just a section's first scroll. A step
 /// whose record is not in the config root opens the list and draws no page.
 fn drill_ins() -> Vec<Step> {
@@ -479,6 +621,7 @@ fn steps() -> Vec<Step> {
     }
 
     steps.extend(drill_ins());
+    steps.extend(spaces());
 
     steps.extend([
         step("about", |s, _, cx| s.open_about(cx)),

@@ -1,0 +1,134 @@
+[package]
+name = "kubiq-spaces"
+version = "0.1.0"
+edition = "2024"
+license-file = "../../LICENSE"
+description = "The engine of spaces: manifest, scopes, messages, canvas and, behind `engine`, the runtime, the powers and the packages. A leaf — no Kubiq crate, no GPUI."
+publish = false
+
+[[bin]]
+name = "spaces-cli"
+path = "src/bin/spaces-cli.rs"
+required-features = ["engine"]
+
+[[test]]
+name = "api"
+required-features = ["engine"]
+
+[[test]]
+name = "basic"
+required-features = ["engine"]
+
+[[test]]
+name = "cli"
+required-features = ["engine"]
+
+[[test]]
+name = "frames"
+required-features = ["engine"]
+
+[[test]]
+name = "hostile"
+required-features = ["engine"]
+
+[[test]]
+name = "html"
+required-features = ["engine"]
+
+[[test]]
+name = "package"
+required-features = ["engine"]
+
+[[test]]
+name = "page_stats"
+required-features = ["engine"]
+
+[[test]]
+name = "panels"
+required-features = ["engine"]
+
+[[test]]
+name = "powers"
+required-features = ["engine"]
+
+[[test]]
+name = "reload"
+required-features = ["engine"]
+
+[[test]]
+name = "runtime"
+required-features = ["engine"]
+
+[[test]]
+name = "safe"
+required-features = ["engine"]
+
+[[test]]
+name = "watch"
+required-features = ["engine"]
+
+[[test]]
+name = "workshop"
+required-features = ["engine"]
+
+[[example]]
+name = "bench"
+required-features = ["engine"]
+
+[features]
+default = []
+# The half that does I/O. `kubiq-host` turns it on, and nothing else does: the contract and the
+# interface use the plain half.
+engine = [
+    "dep:anyhow",
+    "dep:percent-encoding",
+    "dep:base64",
+    "dep:semver",
+    "dep:flume",
+    "dep:ed25519-dalek",
+    "dep:getrandom",
+    "dep:rquickjs",
+    "dep:oxc",
+    "dep:zip",
+    "dep:notify",
+    "dep:tiny_http",
+    "dep:ureq",
+    "dep:libc",
+    "dep:landlock",
+]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1"
+toml = "1.1"
+# Edits a manifest and keeps its comments and its order.
+toml_edit = "0.25"
+regex = "1"
+sha2 = "0.11"
+semver = { version = "1", optional = true }
+base64 = { version = "0.23", optional = true }
+percent-encoding = { version = "2", optional = true }
+anyhow = { version = "1", optional = true }
+flume = { version = "0.12", optional = true }
+# The signature of a package. A release candidate, because it is the one version in the lock.
+ed25519-dalek = { version = "=3.0.0-rc.1", optional = true }
+getrandom = { version = "0.4", optional = true }
+# The interpreter and its TypeScript front end, at the versions of `crates/kubiq`'s script page.
+# `loader` gives ES modules. `futures` stays off, because the event loop is this crate's own.
+rquickjs = { version = "0.14", features = ["loader"], optional = true }
+oxc = { version = "0.153", default-features = false, features = ["codegen", "semantic", "transformer"], optional = true }
+# The bundle format, the watch behind hot reload, and the loopback origin of an HTML surface.
+zip = { version = "9.9", default-features = false, features = ["deflate"], optional = true }
+notify = { version = "8.2", optional = true }
+tiny_http = { version = "0.12", optional = true }
+ureq = { version = "3", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
+
+# The lock of a worker process: no file, no network, no signal to another process.
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = { version = "0.4", optional = true }
+
+[dev-dependencies]
+tempfile = "3"

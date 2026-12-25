@@ -2107,6 +2107,7 @@ impl AppState {
             exported_asks: RefCell::new(Vec::new()),
             figures: Default::default(),
             canvases: Default::default(),
+            spaces: Default::default(),
             viewports: RefCell::new(HashMap::new()),
             viewport_drag: RefCell::new(None),
             vim: VimState::default(),

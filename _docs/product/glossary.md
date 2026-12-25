@@ -163,6 +163,11 @@ A named colour in the application's palette — a surface, a text weight, a bord
 instead of a literal colour anywhere in the UI. Owned by
 [`../tech/ui-and-design.md`](../tech/ui-and-design.md).
 
+### Space
+
+A small application in TypeScript that runs inside a Kubiq window. It is a folder with a `space.toml`, or
+one `.kubiqspace` file. A **scope** is one part of what a space may use, and the settings can turn it off.
+
 ### Kitchen sink
 
 The rail destination where Kubiq is tested against itself: twelve pages that hold the editor, one

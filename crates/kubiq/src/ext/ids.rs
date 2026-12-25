@@ -126,6 +126,9 @@ pub const RAIL_DB: SlotId = SlotId::new("kubiq.rail.db");
 pub const RAIL_STORAGE: SlotId = SlotId::new("kubiq.rail.storage");
 pub const RAIL_API: SlotId = SlotId::new("kubiq.rail.api");
 pub const RAIL_TASKS: SlotId = SlotId::new("kubiq.rail.tasks");
+/// The two modes of spaces: one runs them, the other has their source too.
+pub const RAIL_SPACES: SlotId = SlotId::new("kubiq.rail.spaces");
+pub const RAIL_SPACE_IDE: SlotId = SlotId::new("kubiq.rail.space-ide");
 pub const RAIL_SINK: SlotId = SlotId::new("kubiq.rail.sink");
 
 // ── The bar-menu container (`T-267`) ────────────────────────────────
@@ -202,6 +205,9 @@ pub const CELLS_SETTINGS: SlotId = SlotId::new("kubiq.app.cells");
 /// The "Execution" section of the app settings: execution model instances and channel defaults
 /// (`ui::exec`).
 pub const EXECUTION: SlotId = SlotId::new("kubiq.app.execution");
+/// The "Spaces" sections of the app settings and of the project settings (`ui::spaces::settings`).
+pub const SPACES_APP: SlotId = SlotId::new("kubiq.app.spaces");
+pub const PROJECT_SPACES: SlotId = SlotId::new("kubiq.project.spaces");
 
 // ── The kitchen sink's own demo registrations (`X11`, invariant 9, M4) ──────
 //
@@ -260,6 +266,11 @@ pub const EXT_PANEL: SlotId = SlotId::new("ext-panel");
 pub const FIGURE_PANEL: SlotId = SlotId::new("kubiq.figure");
 /// The tab of an agent's canvas.
 pub const CANVAS_PANEL: SlotId = SlotId::new("kubiq.canvas");
+/// The panels that a space puts in the docks, one spec for each side of the window.
+pub const SPACE_LEFT: SlotId = SlotId::new("kubiq.space-left");
+pub const SPACE_RIGHT: SlotId = SlotId::new("kubiq.space-right");
+pub const SPACE_BOTTOM: SlotId = SlotId::new("kubiq.space-bottom");
+pub const SPACE_CENTRE: SlotId = SlotId::new("kubiq.space-centre");
 
 // ── The extension receiver container (`ext::message`, `D265`) ───────
 

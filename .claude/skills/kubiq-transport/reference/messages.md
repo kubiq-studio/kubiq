@@ -334,6 +334,12 @@ broadcast. `BrowserReply` echoes `project_id` so a multi-host window routes it b
 machine. Answered by `crates/kubiq-host/src/tests/`, `discovery/` and `exec/`. The rows are in
 `_docs/tech/transport-contract.md`. A run an agent starts through `kubiq-tests` reaches every window.
 
+### Spaces — the small applications of a window
+
+`Spaces(SpacesRequest)` and `SpacesEvent(SpacesEvent)` (`crates/kubiq-proto/src/spaces.rs`). They carry
+the message set of the engine whole (`kubiq-spaces/src/proto.rs`), and each window has an engine of its
+own. No project id routes them. Answered by `crates/kubiq-host/src/spaces/`.
+
 ### Project providers — remote items, pull requests and reviews
 
 `Providers { project_id, request }` and `ProvidersEvent { project_id, event }`

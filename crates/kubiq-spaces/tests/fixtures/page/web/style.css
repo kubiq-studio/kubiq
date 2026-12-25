@@ -1,0 +1,14 @@
+header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+main { display: flex; gap: 32px; align-items: center; }
+svg { width: 260px; height: 260px; flex: none; }
+table { flex: 1; max-width: 420px; }
+.n { text-align: right; font-variant-numeric: tabular-nums; }
+tbody tr, path { cursor: pointer; }
+tbody tr:hover { background: var(--kubiq-hover); }
+tr.on { background: var(--kubiq-selected); }
+path { stroke: var(--kubiq-pane-bg); stroke-width: 2; opacity: 0.8; transition: opacity 80ms; }
+path:hover, path.on { opacity: 1; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; }
+.total { fill: var(--kubiq-text); font: 600 28px var(--kubiq-font); text-anchor: middle; }
+.unit { fill: var(--kubiq-text-muted); font: 12px var(--kubiq-font); text-anchor: middle; }
+#note { margin-top: 16px; color: var(--kubiq-text-muted); }

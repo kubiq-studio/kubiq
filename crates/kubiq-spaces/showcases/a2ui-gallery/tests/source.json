@@ -1,0 +1,10 @@
+{
+  "name": "Shows the source of an example and fires a toast",
+  "steps": [
+    {"click": {"component": "src-row"}},
+    {"expect": {"surface": "stage-layout", "text": "spaceBetween"}},
+    {"command": "show-feedback"},
+    {"click": {"component": "toast-success"}},
+    {"expect": {"toast": "Deployed to staging"}}
+  ]
+}

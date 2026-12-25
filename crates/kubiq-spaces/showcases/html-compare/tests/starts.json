@@ -1,0 +1,11 @@
+{
+  "name": "Shows the page two ways above one table",
+  "steps": [
+    {"expect": {"at": "/surfaces/live/kind", "equals": "html"}},
+    {"expect": {"at": "/surfaces/picture/kind", "equals": "html"}},
+    {"expect": {"surface": "strip", "text": "Frame rate"}},
+    {"expect": {"surface": "strip", "text": "Round trip"}},
+    {"click": "Measure calls"},
+    {"expect": {"surface": "expect", "text": "Left falls back to pictures."}}
+  ]
+}

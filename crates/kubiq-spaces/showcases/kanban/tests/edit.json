@@ -1,0 +1,13 @@
+{
+  "name": "Edits a card and undoes it",
+  "steps": [
+    {"canvas": {"surface": "lanes", "event": {"type": "select", "ids": ["ATL-106"]}}},
+    {"expect": {"surface": "card-panel", "text": "ATL-106"}},
+    {"fill": {"component": "title", "value": "Apple Pay for guests"}},
+    {"click": "Save changes"},
+    {"expect": {"toast": "Saved ATL-106"}},
+    {"expect": {"surface": "lanes", "text": "Apple Pay for guests"}},
+    {"click": {"component": "undo"}},
+    {"expect": {"surface": "lanes", "text": "Apple Pay on the basket page", "noText": "Apple Pay for guests"}}
+  ]
+}

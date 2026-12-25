@@ -1,0 +1,15 @@
+manifest = 1
+
+[space]
+id = "studio.kubiq.a2ui-gallery"
+name = "A2UI Gallery"
+version = "0.1.0"
+api = "0.3"
+entry = "src/main.tsx"
+description = "Every native component, live, with its source and its data."
+icon = "blocks"
+license = "MIT"
+
+[limits]
+memory_mb = 64
+step_ms = 2000

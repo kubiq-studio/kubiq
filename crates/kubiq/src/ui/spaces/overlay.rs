@@ -1,0 +1,539 @@
+//! What stands over a space: the question about permissions, the card of a crash, the script's
+//! dialogs, the command menu and the toasts.
+
+use crate::theme::{self, Family, Role};
+use crate::ui::kit::{self, ghost_button, icon_button, mono, primary_button, slab};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, deferred, div, px,
+};
+use gpui_component::{Icon, IconName, Sizable as _};
+use kubiq_spaces::grants;
+use kubiq_spaces::permissions::{PermissionRow, Risk};
+use kubiq_spaces::proto::Dialog;
+use serde_json::Value;
+
+use crate::ui::spaces::tone;
+use crate::ui::spaces::view::{Phase, SpaceView};
+
+/// A reload failed: say it over the interface that still runs.
+pub fn banner(s: &SpaceView, cx: &mut Context<SpaceView>) -> Option<AnyElement> {
+    let why = s.load_error.clone()?;
+    Some(
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .pl_3()
+            .pr_2()
+            .py_1()
+            .bg(theme::danger_soft())
+            .border_l(px(theme::accent_edge()))
+            .border_color(theme::danger())
+            .child(
+                Icon::new(IconName::TriangleAlert)
+                    .with_size(theme::icon_md())
+                    .flex_none()
+                    .text_color(theme::danger()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(theme::font(Family::Chrome, Role::Body))
+                    .text_color(theme::text())
+                    .child("The new version did not load. The last good one still runs."),
+            )
+            .child(
+                kit::elided(
+                    "load-error",
+                    why.lines().next().unwrap_or_default().to_string(),
+                    theme::text_muted(),
+                    theme::font(Family::Chrome, Role::Meta),
+                )
+                .flex_1()
+                .min_w(px(0.)),
+            )
+            .child(ghost_button(
+                "load-error-show",
+                None,
+                "Show",
+                cx.listener(|this, _, _, cx| {
+                    this.dev.show_errors();
+                    cx.notify();
+                }),
+            ))
+            .child(icon_button(
+                "load-error-close",
+                IconName::Close,
+                "Dismiss",
+                false,
+                cx.listener(|this, _, _, cx| {
+                    this.load_error = None;
+                    cx.notify();
+                }),
+            ))
+            .into_any_element(),
+    )
+}
+
+pub fn layers(s: &SpaceView, window: &mut Window, cx: &mut Context<SpaceView>) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    match &s.phase {
+        Phase::Consent => out.push(consent(s, cx)),
+        Phase::Crashed(why) => out.push(crash(why, s, cx)),
+        _ => out.extend(dialog(s, window, cx)),
+    }
+    if s.menu {
+        out.push(menu(s, cx));
+    }
+    if !s.toasts.is_empty() {
+        out.push(
+            deferred(
+                div()
+                    .absolute()
+                    .right(px(14.))
+                    .bottom(px(36.))
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .gap_1p5()
+                    .children(s.toasts.iter().map(|toast| {
+                        div()
+                            .max_w(px(380.))
+                            .px_3()
+                            .py_2()
+                            .bg(theme::surface_raised())
+                            .border_l(px(theme::accent_edge()))
+                            .border_color(tone::ink(toast.tone))
+                            .shadow_md()
+                            .text_size(theme::font(Family::Chrome, Role::Body))
+                            .text_color(theme::text())
+                            .child(toast.text.clone())
+                    })),
+            )
+            .priority(3)
+            .into_any_element(),
+        );
+    }
+    out
+}
+
+/// A card in the middle of the space, with the space under it out of reach.
+fn over(card: impl IntoElement) -> AnyElement {
+    deferred(
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(theme::scrim())
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .child(card),
+    )
+    .priority(2)
+    .into_any_element()
+}
+
+fn heading(text: String) -> gpui::Div {
+    div()
+        .text_size(theme::font(Family::Chrome, Role::Title))
+        .text_color(theme::text())
+        .child(text)
+}
+
+fn words(text: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .text_size(theme::font(Family::Chrome, Role::Body))
+        .text_color(theme::text_muted())
+        .child(text.into())
+}
+
+/// Which key signed the code. The name of an author is only what the code says of itself, so the card
+/// does not show one.
+fn signer(s: &SpaceView) -> gpui::Div {
+    let (head, ink, text) = match &s.signer {
+        Some(key) => (
+            format!("Signed with key {}", kubiq_spaces::permissions::short(key)),
+            theme::text(),
+            "The key proves that two versions have one author. It does not prove who that is.",
+        ),
+        None => (
+            "Not signed".to_string(),
+            theme::warning(),
+            "Nothing proves where this code comes from.",
+        ),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .child(mono(head, ink).text_size(theme::font(Family::Chrome, Role::Meta)))
+        .child(words(text).text_size(theme::font(Family::Chrome, Role::Meta)))
+}
+
+fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
+    let allowed = s
+        .consent
+        .iter()
+        .filter(|r| !s.denied.contains(&r.key))
+        .count();
+    let rows: Vec<AnyElement> = s
+        .consent
+        .iter()
+        .enumerate()
+        .map(|(ix, row)| {
+            let (ink, risk) = match row.risk {
+                Risk::High => (theme::danger(), "high risk"),
+                Risk::Medium => (theme::warning(), "medium risk"),
+                Risk::Low => (theme::text_muted(), "low risk"),
+            };
+            let (deny, allow) = (row.key.clone(), row.key.clone());
+            let denied = s.denied.contains(&row.key);
+            let of = |r: &&PermissionRow| r.program == row.program;
+            let many = s.consent.iter().filter(of).count();
+            let first = ix == 0 || s.consent[ix - 1].program != row.program;
+            let program = row.program.as_ref().filter(|_| many > 1);
+            let head = program.filter(|_| first).map(|name| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pt_1()
+                    .child(
+                        mono(name.clone(), theme::text())
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_size(theme::font(Family::Chrome, Role::Body)),
+                    )
+                    .child(words(format!("{many} permissions")).flex_none())
+            });
+            let line = div()
+                .when(program.is_some(), |this| this.ml_3())
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .py_2()
+                .border_l(px(theme::accent_edge()))
+                .border_color(ink)
+                .bg(theme::surface())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(
+                            div()
+                                .text_size(theme::font(Family::Chrome, Role::Body))
+                                .text_color(theme::text())
+                                .child(row.text.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(
+                                    mono(risk, ink)
+                                        .flex_none()
+                                        .text_size(theme::font(Family::Chrome, Role::Micro)),
+                                )
+                                .child(
+                                    mono(row.key.clone(), theme::text_faint())
+                                        .min_w(px(0.))
+                                        .truncate()
+                                        .text_size(theme::font(Family::Chrome, Role::Micro)),
+                                ),
+                        ),
+                )
+                .child(kit::choice_group(
+                    SharedString::from(format!("grant-{ix}")),
+                    &[("Deny", None), ("Allow", None)],
+                    usize::from(!denied),
+                    true,
+                    {
+                        let space = cx.entity();
+                        move |pick, _, cx| {
+                            space.update(cx, |s, cx| {
+                                match pick {
+                                    0 => s.denied.insert(deny.clone()),
+                                    _ => s.denied.remove(&allow),
+                                };
+                                cx.notify();
+                            })
+                        }
+                    },
+                ));
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(head)
+                .child(line)
+                .into_any_element()
+        })
+        .collect();
+    let total = s.consent.len();
+    let older = s.consent.iter().any(|r| r.key == grants::OLDER);
+    let go = if older && s.denied.contains(grants::OLDER) {
+        "Do not start".to_string()
+    } else if s.review.is_some() {
+        format!("Restart with {allowed} of {total}")
+    } else {
+        format!("Start with {allowed} of {total}")
+    };
+    over(
+        slab(theme::accent())
+            .w(px(620.))
+            .max_w_full()
+            .max_h_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_5()
+            .bg(theme::surface_raised())
+            .child(heading(if s.review.is_some() {
+                format!("Permissions of {}", s.name())
+            } else {
+                format!("{} asks for permission", s.name())
+            }))
+            .child(signer(s))
+            .child(words(if older {
+                "This version is older than the one that ran here before. It starts only when you \
+                 allow that. The other permissions are optional."
+            } else {
+                "The space runs without any of these. A call that you deny fails in the script, and \
+                 the console says so."
+            }))
+            .children(s.proxy.then(|| {
+                words(
+                    "A proxy is in use. It finds the address behind the name of a host, so Kubiq \
+                     cannot check that a name does not lead to this machine or its network.",
+                )
+            }))
+            .child(
+                div()
+                    .id("grants")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(rows),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(kit::check_box("remember", s.remember, cx.listener(|this, _, _, cx| {
+                        this.remember = !this.remember;
+                        cx.notify();
+                    })))
+                    .child(words("Remember for this space"))
+                    .child(div().flex_1())
+                    .children(s.review.is_some().then(|| {
+                        ghost_button("keep", None, "Cancel", cx.listener(|this, _, _, cx| {
+                            this.keep_permissions(cx)
+                        }))
+                    }))
+                    .child(ghost_button("deny-all", None, "Deny all", cx.listener(|this, _, _, cx| {
+                        this.denied = this.consent.iter().map(|r| r.key.clone()).collect();
+                        this.answer_consent(cx);
+                    })))
+                    .child(primary_button(
+                        "consent-go",
+                        None,
+                        go,
+                        cx.listener(|this, _, _, cx| this.answer_consent(cx)),
+                    )),
+            ),
+    )
+}
+
+fn crash(why: &str, s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
+    // The stack belongs to the last error of the console, which came just before the stop.
+    let stack = s
+        .console
+        .iter()
+        .rev()
+        .take(5)
+        .find_map(|l| l.stack.clone().or_else(|| l.origin.clone()));
+    let report = match &stack {
+        Some(stack) => format!("{why}\n{stack}"),
+        None => why.to_string(),
+    };
+    over(
+        slab(theme::danger())
+            .w(px(560.))
+            .max_w_full()
+            .max_h_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_5()
+            .bg(theme::surface_raised())
+            .child(heading(format!("{} stopped", s.name())))
+            .child(
+                div()
+                    .text_size(theme::font(Family::Chrome, Role::Body))
+                    .text_color(theme::text())
+                    .child(why.to_string()),
+            )
+            .children(stack.map(|stack| {
+                div()
+                    .id("crash-stack")
+                    .max_h(px(180.))
+                    .overflow_y_scroll()
+                    .p_2()
+                    .bg(theme::app_bg())
+                    .child(
+                        mono(stack, theme::text_muted())
+                            .text_size(theme::font(Family::Chrome, Role::Meta)),
+                    )
+            }))
+            .child(words(
+                "The interface is as it was when the space stopped. Nothing in it answers.",
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .child(ghost_button(
+                        "crash-copy",
+                        None,
+                        "Copy",
+                        cx.listener(move |this, _, _, cx| this.copy(report.clone(), cx)),
+                    ))
+                    .child(ghost_button(
+                        "crash-console",
+                        None,
+                        "Open the console",
+                        cx.listener(|this, _, _, cx| {
+                            this.dev.show_errors();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(primary_button(
+                        "crash-reload",
+                        None,
+                        "Reload",
+                        cx.listener(|this, _, _, cx| this.reload(cx)),
+                    )),
+            ),
+    )
+}
+
+/// The question a script asked.
+fn dialog(s: &SpaceView, window: &mut Window, cx: &mut Context<SpaceView>) -> Option<AnyElement> {
+    let (_, spec) = s.dialogs.front()?;
+    let (space, gone) = (cx.entity(), cx.entity());
+    let dismiss = move |window: &mut Window, cx: &mut gpui::App| {
+        gone.update(cx, |s, cx| s.answer(None, window, cx));
+    };
+    Some(match spec {
+        Dialog::Confirm {
+            title,
+            text,
+            ok,
+            danger,
+        } => kit::confirm_modal(
+            "space-confirm",
+            title,
+            text,
+            ok.as_deref().unwrap_or("OK"),
+            *danger,
+            move |window, cx| {
+                space.update(cx, |s, cx| s.answer(Some(Value::Bool(true)), window, cx))
+            },
+            dismiss,
+            window,
+        ),
+        Dialog::Prompt { title, text, .. } => kit::prompt_modal(
+            "space-prompt",
+            title,
+            (!text.is_empty()).then_some(text.as_str()),
+            "Value",
+            &s.prompt,
+            "OK",
+            true,
+            move |window, cx| space.update(cx, |s, cx| s.answer_prompt(window, cx)),
+            dismiss,
+            window,
+            cx,
+        ),
+    })
+}
+
+/// The commands of the space, under their button.
+fn menu(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
+    let rows: Vec<AnyElement> = s
+        .commands
+        .iter()
+        .map(|c| {
+            let id = c.id.clone();
+            div()
+                .id(SharedString::from(format!("command-{}", c.id)))
+                .h(px(28.))
+                .px_3()
+                .flex()
+                .items_center()
+                .gap_2()
+                .cursor_pointer()
+                .hover(|this| this.bg(theme::hover()))
+                .child(div().size(theme::icon_md()).flex_none().children(
+                    c.icon.as_deref().and_then(tone::icon).map(|i| {
+                        i.with_size(theme::icon_md())
+                            .text_color(theme::text_muted())
+                    }),
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_size(theme::font(Family::Chrome, Role::Body))
+                        .text_color(theme::text())
+                        .child(c.title.clone()),
+                )
+                .children(c.key.as_deref().map(|k| {
+                    mono(k.to_string(), theme::text_faint())
+                        .flex_none()
+                        .text_size(theme::font(Family::Chrome, Role::Micro))
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.run_command(id.clone(), cx)))
+                .into_any_element()
+        })
+        .collect();
+    deferred(
+        div()
+            .id("command-menu")
+            .absolute()
+            .top(px(40.))
+            .right(px(8.))
+            .w(px(280.))
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .occlude()
+            .py_1()
+            .bg(theme::surface_raised())
+            .border_1()
+            .border_color(theme::border())
+            .shadow_lg()
+            .when(rows.is_empty(), |this| {
+                this.child(words("No commands.").p_3())
+            })
+            .children(rows)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.menu = false;
+                cx.notify();
+            })),
+    )
+    .priority(2)
+    .into_any_element()
+}

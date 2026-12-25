@@ -5263,6 +5263,13 @@ pub enum Message {
     // ── Execution family: the execution model kinds, instances and channel bindings ──
     /// The machine's execution models. See [`crate::exec`]. Names no pane and no project.
     Exec(crate::exec::ExecMessage),
+
+    // ── Space family (`D312`) ───────────────────────────────────────
+    /// UI → host: the window's engine of spaces. See [`crate::spaces`]. Names no pane and no
+    /// project: spaces run on the window's own machine.
+    Spaces(crate::spaces::SpacesRequest),
+    /// Host → UI, to the one window whose engine it is.
+    SpacesEvent(crate::spaces::SpacesEvent),
 }
 
 impl Message {

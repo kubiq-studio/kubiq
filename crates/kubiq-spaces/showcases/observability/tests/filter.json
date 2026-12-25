@@ -1,0 +1,12 @@
+{
+  "name": "A press on a service filters every panel",
+  "steps": [
+    {"command": "pause"},
+    {"expect": {"at": "/surfaces/dash/dataModel/service", "equals": "all"}},
+    {"action": {"surface": "dash", "component": "root.1.0.10.0.0", "name": "row", "context": {"key": "payments"}}},
+    {"expect": {"at": "/surfaces/dash/dataModel/service", "equals": "payments"}},
+    {"expect": {"surface": "dash", "text": "Traffic by route"}},
+    {"action": {"surface": "dash", "component": "root.1.0.10.0.0", "name": "row", "context": {"key": "payments"}}},
+    {"expect": {"at": "/surfaces/dash/dataModel/service", "equals": "all"}}
+  ]
+}

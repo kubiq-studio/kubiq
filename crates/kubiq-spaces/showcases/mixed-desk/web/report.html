@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Report</title>
+<link rel="stylesheet" href="report.css">
+<article hidden>
+  <p class="kicker"><span id="team"></span><time id="time"></time></p>
+  <h1 id="name"></h1>
+  <p class="lead" id="about"></p>
+  <figure>
+    <p class="big"><b id="ms"></b><span>ms at p95</span></p>
+    <svg id="line" viewBox="0 0 400 90" preserveAspectRatio="none" role="img" aria-label="p95 of the last 40 seconds"><line/><polyline/></svg>
+    <figcaption><i></i>usual: <span id="usual"></span></figcaption>
+  </figure>
+  <p id="words"></p>
+  <h2>What it needs</h2>
+  <table><tbody id="needs"></tbody></table>
+  <h2>Who uses it</h2>
+  <p id="users"></p>
+</article>
+<script type="module" src="report.js"></script>
+</html>

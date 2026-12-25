@@ -798,6 +798,24 @@ pub fn tape_dir() -> std::path::PathBuf {
 fn tape_value(message: &Message) -> Option<serde_json::Value> {
     use crate::remote_tools::{RemoteOp, RemoteOutput};
 
+    // A space can show and hold anything, also a password that a person types into it, and it draws
+    // many times a second. The tape says only that something went by.
+    let engine = match message {
+        Message::Spaces(crate::spaces::SpacesRequest::Engine { request }) => {
+            Some(("Spaces", request.name()))
+        }
+        Message::SpacesEvent(crate::spaces::SpacesEvent::Engine { event }) => {
+            Some(("SpacesEvent", event.name()))
+        }
+        _ => None,
+    };
+    if let Some((family, name)) = engine {
+        return Some(serde_json::json!({
+            "type": family,
+            "payload": { "kind": "engine", "name": name, "note": "not taped" },
+        }));
+    }
+
     let mut value = crate::messages::redacting_secrets(|| serde_json::to_value(message)).ok()?;
     // JSON pointers under `/payload`, each with the length the placeholder states.
     let mut bodies: Vec<(String, usize)> = Vec::new();

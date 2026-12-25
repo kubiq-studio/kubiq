@@ -509,6 +509,11 @@ impl Bus {
         self.client_for(self.active).unwrap_or(&self.local).sender()
     }
 
+    /// A sender to the host in this process, whichever host is active.
+    pub fn local_sender(&self) -> Outbox {
+        self.local.sender()
+    }
+
     /// The write half for one pane's keystrokes. Resolves against the pane's own recorded host —
     /// falling back to `active` for a pane this `Bus` was never told about, which today never
     /// happens, since every pane is recorded when its workspace is drawn.

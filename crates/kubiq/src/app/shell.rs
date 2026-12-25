@@ -181,6 +181,7 @@ impl AppState {
     /// keep. The window's own close is what parks or deletes what is left.
     fn drop_project(&mut self, project: ProjectId, cx: &mut Context<Self>) {
         self.remember(project, cx);
+        self.close_spaces_of(project, cx);
         let Some(open) = self.projects.remove(&project) else {
             return;
         };
@@ -2145,6 +2146,7 @@ impl Render for AppState {
         // and the sessions and browsers they arrive through are settled first.
         self.settle_web_panels(window, cx);
         self.settle_canvases(window, cx);
+        self.settle_spaces(window, cx);
         self.apply_web_documents(window, cx);
         // The keyboard a file panel asked for waits for its buffer, which `attach_arrived_files`
         // may have just delivered in this same frame — so the editor is focused after it, not

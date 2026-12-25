@@ -1,0 +1,11 @@
+{
+  "name": "Restarts a resource from the inspector",
+  "steps": [
+    {"command": "pause"},
+    {"canvas": {"surface": "map", "event": {"type": "select", "ids": ["sql"]}}},
+    {"expect": {"surface": "inspector", "text": "sql-orders"}},
+    {"click": "Restart"},
+    {"expect": {"toast": "sql-orders restarts"}},
+    {"expect": {"surface": "inspector", "text": "Restarting"}}
+  ]
+}

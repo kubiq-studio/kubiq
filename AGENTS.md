@@ -7,12 +7,13 @@ Four crates make the application: `crates/kubiq-proto` (the contract, the bus, t
 `crates/kubiq-host` (the headless host: processes, pseudo-terminals, the project catalogue),
 `crates/kubiq` (the GPUI interface) and `crates/kubiq-app` (the binary, the only thing that names both
 halves). `crates/kubiq-drone` serves one machine's terminal, files and facts over a byte stream, and
-`crates/kubiq-tunnel` forwards ports to it. Twelve engine crates name no GPUI and neither half:
+`crates/kubiq-tunnel` forwards ports to it. Thirteen engine crates name no GPUI and neither half:
 `kubiq-db` (databases), `kubiq-store` (object stores: S3, Azure Blob and SFTP), `kubiq-http` (HTTP
 requests and OpenCollection files), `kubiq-md` (markdown), `kubiq-code` (symbols from text),
 `kubiq-cells` (what the notebook and the runbook share), `kubiq-notebook`, `kubiq-runbook`,
 `kubiq-test` (test adapters and report parsers), `kubiq-draw` (the 2-D diagram model),
-`kubiq-archify` (the Archify diagrams) and `kubiq-figure` (agent figures). The harness-management
+`kubiq-archify` (the Archify diagrams), `kubiq-figure` (agent figures) and `kubiq-spaces` (the engine of
+the spaces). The harness-management
 library they embed is in `crates/agent-manager`.
 
 ## Finding things

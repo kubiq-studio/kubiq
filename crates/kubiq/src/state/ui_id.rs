@@ -251,6 +251,8 @@ pub const RAIL_MODE_DB: UiId = UiId::new("rail.mode.db");
 pub const RAIL_MODE_STORAGE: UiId = UiId::new("rail.mode.storage");
 pub const RAIL_MODE_API: UiId = UiId::new("rail.mode.api");
 pub const RAIL_MODE_TASKS: UiId = UiId::new("rail.mode.tasks");
+pub const RAIL_MODE_SPACES: UiId = UiId::new("rail.mode.spaces");
+pub const RAIL_MODE_SPACE_IDE: UiId = UiId::new("rail.mode.space-ide");
 pub const RAIL_MODE_SINK: UiId = UiId::new("rail.mode.sink");
 /// The kitchen sink's own demo mode (`X11`, M4) — a contribution, not a base variant, so it is
 /// named the same way a second edition's own mode would be.
@@ -317,6 +319,8 @@ pub const CATALOGUE: &[UiId] = &[
     RAIL_MODE_STORAGE,
     RAIL_MODE_API,
     RAIL_MODE_TASKS,
+    RAIL_MODE_SPACES,
+    RAIL_MODE_SPACE_IDE,
     RAIL_MODE_SINK,
     RAIL_MODE_EXT_DEMO,
     TITLEBAR,
@@ -489,6 +493,22 @@ const DESCRIPTIONS: &[(UiId, TargetInfo)] = &[
             label: "Storage",
             blurb: "The project's object stores and file servers: buckets, containers and \
                     folders, with upload, download and links.",
+        },
+    ),
+    (
+        RAIL_MODE_SPACES,
+        TargetInfo {
+            label: "Spaces",
+            blurb: "Runs spaces, the small applications that you and your agents make: the list, \
+                    the running ones and what each one costs.",
+        },
+    ),
+    (
+        RAIL_MODE_SPACE_IDE,
+        TargetInfo {
+            label: "Space IDE",
+            blurb: "The source of a space beside its live preview, with its checks, its tests and \
+                    its packages.",
         },
     ),
     (

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Live or Picture</title>
+<link rel="stylesheet" href="style.css">
+<main>
+  <section id="motion">
+    <header><h3>Motion</h3><output id="fps">0 fps</output></header>
+    <canvas id="wave" role="img" aria-label="A dot on a moving wave, with a trail"></canvas>
+    <div class="track" aria-hidden="true"><i></i></div>
+    <p><b id="frames">0</b> frames drawn, slowest of the last second <b id="slow">0 ms</b></p>
+  </section>
+
+  <section id="typing">
+    <header><h3>Typing</h3><output id="keys">0 changes</output></header>
+    <input id="name" autocomplete="off" spellcheck="false" placeholder="Type é, 日本 or an emoji" aria-label="Text field">
+    <div id="note" contenteditable="true" role="textbox" aria-label="Rich text" spellcheck="false">Select <b>some</b> of <i>these</i> words, then drag or replace them.</div>
+    <p id="ime">No input method was used yet.</p>
+  </section>
+
+  <section id="paint">
+    <header><h3>Click to paint</h3><output id="latency">no click yet</output></header>
+    <button id="target">Click here several times</button>
+    <div id="bars" aria-hidden="true"></div>
+  </section>
+
+  <section id="bridge">
+    <header><h3>Round trip to the script</h3><output id="trip">not measured</output></header>
+    <button id="ping">Call it 40 times</button>
+    <div id="calls" aria-hidden="true"></div>
+  </section>
+
+  <section id="drag">
+    <header><h3>Pointer</h3><output id="where">drag the card</output></header>
+    <div id="pen"><div id="card" tabindex="0">Drag me</div></div>
+  </section>
+
+  <section id="list">
+    <header><h3>Scroll and hover</h3><output id="at">row 1</output></header>
+    <ol id="rows" tabindex="0"></ol>
+  </section>
+</main>
+<script type="module" src="page.js"></script>
+</html>

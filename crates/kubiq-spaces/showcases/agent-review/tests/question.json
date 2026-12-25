@@ -1,0 +1,16 @@
+{
+  "name": "Answers no to a question of an agent",
+  "steps": [
+    {"command": "pause"},
+    {"command": "next"},
+    {"expect": {"surface": "review", "text": "Cy wants to run cargo update"}},
+    {"click": {"component": "deny"}},
+    {"expect": {"surface": "review", "text": "Cy stopped"}},
+    {"click": {"component": "again"}},
+    {"command": "step"},
+    {"command": "step"},
+    {"command": "step"},
+    {"command": "step"},
+    {"expect": {"surface": "review", "text": "Cy wants to run cargo update"}}
+  ]
+}

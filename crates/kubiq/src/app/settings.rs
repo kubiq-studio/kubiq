@@ -1045,6 +1045,51 @@ impl AppState {
         cx.notify();
     }
 
+    /// Change the switches of spaces, for the application or for the project that owns `project`.
+    /// The host applies them at once to what runs.
+    pub fn change_space_rules(
+        &mut self,
+        project: Option<ProjectId>,
+        change: impl FnOnce(&mut kubiq_proto::spaces::SpaceRules),
+        cx: &mut Context<Self>,
+    ) {
+        let owner = project.map(|id| WindowRegistry::read(cx).project_of(id));
+        self.workbench.settings.host.spaces.change(owner, change);
+        self.remember_host_settings();
+        cx.notify();
+    }
+
+    /// Ask for the list of spaces that the settings show. The spaces of `project` are on it too.
+    pub fn ask_space_list(&mut self, project: Option<ProjectId>, cx: &mut Context<Self>) {
+        let owner = project.map(|id| WindowRegistry::read(cx).project_of(id));
+        let page = &mut self.workbench.settings.spaces;
+        if page.project != owner {
+            page.listed = None;
+        }
+        (page.project, page.loading) = (owner, true);
+        cx.notify();
+        // The first use of the hub takes the window, and a section comes on screen without one.
+        let (app, id) = (cx.entity(), self.window_id);
+        cx.defer(move |cx| {
+            let Some(window) = cx.windows().into_iter().find(|w| w.window_id() == id) else {
+                return;
+            };
+            let _ = window.update(cx, |_, window, cx| {
+                let hub = app.update(cx, |app, cx| app.spaces_hub(window, cx));
+                let answer = app.downgrade();
+                hub.update(cx, |hub, _| {
+                    let list = kubiq_proto::spaces::WorkOp::List;
+                    hub.ask(owner, list, move |result, _, cx| {
+                        let _ = answer.update(cx, |app, cx| {
+                            app.workbench.settings.spaces.take(owner, result);
+                            cx.notify();
+                        });
+                    })
+                });
+            });
+        });
+    }
+
     /// Which `$HOME` a confined agent runs with. Host-owned, like the toggle above.
     ///
     /// Picking the kept home seeds a name where there is none, so the choice can never be stored

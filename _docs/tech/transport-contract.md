@@ -3705,6 +3705,24 @@ in the editor.
 The conversation family's `StartConversation`, `AgentPicks` and `AgentDefinition` each carry
 `policies: Vec<String>` with `#[serde(default)]`, the same shape as `grants` and `mcps`.
 
+## The space family
+
+The spaces of a window ([`features/workbench-spaces.md`](../features/workbench-spaces.md), `D312`). Two
+variants carry the family (`crates/kubiq-proto/src/spaces.rs`). The engine has its own message set in
+`kubiq-spaces/src/proto.rs`, and the family carries it whole. No message names a pane or a project as its
+route: a space runs on the machine of the window. A drone does not answer the family.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `Spaces(Engine)` | UI → host | `request`: one request of the engine. The first one starts the engine of the window | `SpacesEvent(Engine)`, zero or more |
+| `Spaces(Look)` | UI → host | `look`: the project in front, and what its agents do | — |
+| `SpacesEvent(Engine)` | host → UI | `event`: one event of the engine | — |
+| `SpacesEvent(Show)` | host → UI | `path`, `project`: an agent asks the window to run this space | `Spaces(Engine)` with `Open`, or nothing when it runs already |
+
+**An event goes only to the window whose engine it is.** The instance number in it belongs to that window.
+**The tape keeps the name of an engine message and not its body,** because a space can hold what a person
+typed. A change of `HostSettings::spaces` through `SetSettings` reaches each engine as `Rules`.
+
 ## The execution family
 
 The execution models of the host's machine: the kinds the host can wrap a launch with, the instances

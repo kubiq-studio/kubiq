@@ -1,0 +1,87 @@
+manifest = 1
+
+[space]
+id = "studio.kubiq.docker-live"
+name = "Docker Live"
+version = "0.1.0"
+api = "0.1"
+entry = "src/main.tsx"
+description = "Containers, images, live stats and logs of the Docker on this machine, or of sample data."
+icon = "container"
+license = "MIT"
+
+[limits]
+memory_mb = 64
+step_ms = 2000
+
+[settings]
+refreshMs = 2000
+logLines = 200
+
+# One entry for each command. Every argument is fixed, except the id of a container and the number
+# of log lines. `DOCKER_HOST` leads to a Docker that is not at its usual place. Only the log runs
+# with no time limit. No entry can create, remove, pull, build, run or enter a container.
+
+[[permissions.proc]]
+name = "docker-version"
+program = "docker"
+env = ["DOCKER_HOST"]
+args = ["version", "--format", "json"]
+max_args = 3
+timeout_ms = 8000
+
+[[permissions.proc]]
+name = "docker-ps"
+program = "docker"
+env = ["DOCKER_HOST"]
+args = ["ps", "--all", "--no-trunc", "--format", "json"]
+max_args = 5
+timeout_ms = 8000
+
+[[permissions.proc]]
+name = "docker-images"
+program = "docker"
+env = ["DOCKER_HOST"]
+args = ["images", "--format", "json"]
+max_args = 3
+timeout_ms = 8000
+
+[[permissions.proc]]
+name = "docker-stats"
+program = "docker"
+env = ["DOCKER_HOST"]
+args = ["stats", "--no-stream", "--no-trunc", "--format", "json"]
+max_args = 5
+timeout_ms = 15000
+
+[[permissions.proc]]
+name = "docker-logs"
+program = "docker"
+env = ["DOCKER_HOST"]
+args = ["logs", "--timestamps", "--follow", "--tail", "[1-9][0-9]{0,2}", "[0-9a-f]{64}"]
+max_args = 6
+stream = true
+
+[[permissions.proc]]
+name = "docker-start"
+program = "docker"
+env = ["DOCKER_HOST"]
+args = ["start", "[0-9a-f]{64}"]
+max_args = 2
+timeout_ms = 30000
+
+[[permissions.proc]]
+name = "docker-stop"
+program = "docker"
+env = ["DOCKER_HOST"]
+args = ["stop", "[0-9a-f]{64}"]
+max_args = 2
+timeout_ms = 60000
+
+[[permissions.proc]]
+name = "docker-restart"
+program = "docker"
+env = ["DOCKER_HOST"]
+args = ["restart", "[0-9a-f]{64}"]
+max_args = 2
+timeout_ms = 90000

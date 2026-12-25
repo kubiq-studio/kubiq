@@ -922,6 +922,7 @@ fn speaks_toon(slug: &str) -> bool {
             | catalogue::KUBIQ_RUNBOOK
             | catalogue::KUBIQ_NOTEBOOK
             | catalogue::KUBIQ_TESTS
+            | catalogue::KUBIQ_SPACES
     )
 }
 

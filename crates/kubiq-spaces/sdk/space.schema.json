@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "space.toml",
+  "description": "The manifest of a Kubiq space, version 1. An unknown key is an error.",
+  "type": "object",
+  "required": ["manifest", "space"],
+  "additionalProperties": false,
+  "properties": {
+    "manifest": { "const": 1, "description": "The version of the format." },
+    "space": {
+      "type": "object",
+      "required": ["id", "name", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-z0-9][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)*$", "description": "Lower-case words joined with `.`. It names the data folder and the permissions." },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 80, "description": "The version of the space. A signed package needs MAJOR.MINOR.PATCH." },
+        "entry": { "type": "string", "default": "src/main.ts", "description": "The entry module, a path inside the space." },
+        "description": { "type": "string", "maxLength": 2000, "default": "" },
+        "icon": { "type": ["string", "null"], "maxLength": 80, "description": "A Lucide icon name in kebab case." },
+        "authors": { "type": "array", "items": { "type": "string", "maxLength": 80 }, "default": [] },
+        "license": { "type": ["string", "null"], "maxLength": 80 },
+        "api": { "type": ["string", "null"], "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", "description": "MAJOR.MINOR: the oldest version of the space API that the space was tested with. A package needs it." }
+      }
+    },
+    "libs": {
+      "type": "object",
+      "description": "Bundled libraries. The key is the name that a module imports.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["path"],
+        "properties": {
+          "path": { "type": "string", "description": "One self-contained ES module in the space." },
+          "version": { "type": ["string", "null"] },
+          "license": { "type": ["string", "null"] },
+          "sha256": { "type": ["string", "null"], "pattern": "^[0-9a-fA-F]{64}$", "description": "The hash of the file. A package needs it." }
+        }
+      }
+    },
+    "web": {
+      "type": "object",
+      "description": "What the pages of HTML surfaces may reach. Each entry is a permission.",
+      "additionalProperties": false,
+      "properties": {
+        "connect": { "type": "array", "items": { "type": "string" }, "description": "Exact origins for connect-src: https, http, wss or ws." },
+        "resource": { "type": "array", "items": { "type": "string" }, "description": "Exact origins for pictures, fonts and media." },
+        "live": { "type": "boolean", "default": false, "description": "A page may run in the browser of the system. Needs api 0.3." }
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "http": {
+          "type": ["object", "null"],
+          "required": ["hosts"],
+          "additionalProperties": false,
+          "properties": {
+            "hosts": { "type": "array", "items": { "type": "string" }, "description": "`api.example.com`, `*.example.com` or `localhost:8080`." }
+          }
+        },
+        "fs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["root"],
+            "additionalProperties": false,
+            "properties": {
+              "root": { "type": "string", "description": "`$project`, `$project/…`, `$home/…` or an absolute path." },
+              "write": { "type": "boolean", "default": false }
+            }
+          }
+        },
+        "proc": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "program"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "description": "The name that `proc.exec` and `proc.spawn` take." },
+              "program": { "type": "string" },
+              "args": { "type": "array", "maxItems": 64, "items": { "type": "string" }, "description": "One regular expression for each argument. It is anchored at both ends." },
+              "extra_args": { "type": ["string", "null"], "description": "The expression that each further argument must match." },
+              "max_args": { "type": ["integer", "null"], "minimum": 0 },
+              "timeout_ms": { "type": ["integer", "null"], "minimum": 0, "description": "For `proc.exec` only." },
+              "stream": { "type": "boolean", "default": false, "description": "`proc.spawn` may start it too." },
+              "env": { "type": "array", "maxItems": 8, "items": { "type": "string" }, "description": "Variables of the user that the program gets." }
+            }
+          }
+        },
+        "kubiq": {
+          "type": ["object", "null"],
+          "description": "Kubiq itself. Needs api 0.2.",
+          "required": ["projects"],
+          "additionalProperties": false,
+          "properties": {
+            "projects": { "enum": ["current", "all"], "description": "The scope of the other two." },
+            "tasks": { "enum": ["read", "write", null] },
+            "agents": { "enum": ["read", null] }
+          }
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "memory_mb": { "type": "integer", "minimum": 8, "maximum": 512, "default": 64 },
+        "step_ms": { "type": "integer", "minimum": 50, "maximum": 30000, "default": 2000, "description": "The longest time that one step may run." }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "description": "Default settings: strings, numbers and booleans. `space.settings` gives them to the script."
+    }
+  }
+}

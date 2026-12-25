@@ -1,0 +1,17 @@
+manifest = 1
+
+[space]
+id = "studio.kubiq.observability"
+name = "Observability"
+version = "0.1.0"
+api = "0.1"
+entry = "src/main.tsx"
+description = "A Grafana-like dashboard of a simulated shop platform."
+icon = "activity"
+
+[limits]
+memory_mb = 96
+step_ms = 2000
+
+[settings]
+tickMs = 1000

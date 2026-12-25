@@ -1,0 +1,10 @@
+{
+  "name": "Asks for a title and adds a card",
+  "steps": [
+    {"command": "new"},
+    {"expect": {"dialog": "New card"}},
+    {"answer": "Write the release note"},
+    {"expect": {"surface": "lanes", "text": "Write the release note"}},
+    {"expect": {"at": "/status/0/text", "equals": "22 cards"}}
+  ]
+}

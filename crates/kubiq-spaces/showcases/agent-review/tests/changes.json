@@ -1,0 +1,15 @@
+{
+  "name": "Asks for changes, and the agent does them",
+  "steps": [
+    {"command": "pause"},
+    {"click": {"component": "ask-changes"}},
+    {"fill": {"component": "words", "value": "Name the pool thread."}},
+    {"click": {"component": "send"}},
+    {"expect": {"toast": "Ada works on your changes"}},
+    {"expect": {"surface": "plan", "text": "Do the changes you asked for"}},
+    {"command": "step"},
+    {"command": "step"},
+    {"command": "step"},
+    {"expect": {"surface": "story", "text": "Did the changes you asked for"}}
+  ]
+}

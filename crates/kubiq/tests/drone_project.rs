@@ -278,12 +278,12 @@ fn the_project_banner_dismisses_on_click(cx: &mut gpui::TestAppContext) {
 fn the_remote_nav_needs_a_record_to_attach_to(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
 
-    // Sixteen: the base's own eight, Project providers and Ways to work, the catalog's Skills and
-    // MCP servers twins, Databases, Storage, APIs, Documentation, Integrations and Browser. The
-    // count is here because the arm's *position* is not what this test is about — which is exactly
-    // why it has to move every time something is contributed, and `settings_container.rs` is where
+    // Seventeen: the base's own eight, Project providers and Ways to work, the catalog's Skills and
+    // MCP servers twins, Databases, Storage, APIs, Documentation, Integrations, Browser and
+    // Spaces. The count is here because the arm's *position* is not what this test is about — which
+    // is exactly why it has to move every time something is contributed, and `settings_container.rs` is where
     // the ordered list is pinned.
-    assert_eq!(kubiq::ext::settings::project_sections().len(), 16);
+    assert_eq!(kubiq::ext::settings::project_sections().len(), 17);
     assert_eq!(ProjectNav(ids::PROJECT_REMOTE).label(), "Remote");
     assert_eq!(ProjectNav(ids::PROJECT_KB).label(), "Knowledge base");
 

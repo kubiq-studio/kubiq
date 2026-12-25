@@ -195,7 +195,8 @@ pub fn register(reg: &mut Registry<SettingsSectionSpec>, spec: SettingsSectionSp
     reg.insert(spec.group, spec);
 }
 
-/// The base's own 23 sections — 15 in the overlay, 8 in the project dialog.
+/// The base's own 44 sections — 27 in the overlay, 17 in the project dialog. Windows has one more in
+/// the overlay.
 ///
 /// A second edition receives this already seeded on `Contributions`, which is what lets it
 /// relabel, reorder and remove the base's own rather than only append to them (`D177`).
@@ -219,6 +220,8 @@ pub fn base_registry() -> Registry<SettingsSectionSpec> {
     crate::ui::cells::settings::register(&mut reg);
     // The execution models: instances and the channel defaults.
     crate::ui::exec::register_section(&mut reg);
+    // The two pages of spaces: what runs, and what it may use.
+    crate::ui::spaces::settings::register(&mut reg);
     reg
 }
 

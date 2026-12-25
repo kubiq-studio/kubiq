@@ -1509,6 +1509,8 @@ sink still draws the larger
 fixture nav; that page is how the furniture is looked at, not how the application is configured.
 Its `style` page draws every settings primitive and its `settings` page draws one record section
 and one draft form from list to discard prompt.
+**Spaces** is in the System group too, and the project dialog has a page with the same name: which
+spaces run and what they may use, see [`workbench-spaces.md`](workbench-spaces.md).
 
 **Every settings page follows one set of rules.** They apply to application settings, project
 settings and every section an edition registers. The Remote section is the reference

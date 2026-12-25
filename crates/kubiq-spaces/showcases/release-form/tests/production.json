@@ -1,0 +1,14 @@
+{
+  "name": "Production asks for more than staging",
+  "steps": [
+    {"fill": {"component": "version", "value": "2.4.0"}},
+    {"fill": {"component": "notes", "value": "Refunds now show in the ledger at once."}},
+    {"click": {"component": "next"}},
+    {"fill": {"component": "env", "value": "production"}},
+    {"click": {"component": "next"}},
+    {"expect": {"text": "Production is frozen"}},
+    {"click": {"component": "next"}},
+    {"expect": {"text": "Choose who approves. Production needs a second person from Payments."}},
+    {"expect": {"text": "Confirm that the tests passed on staging."}}
+  ]
+}

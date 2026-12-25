@@ -49,6 +49,7 @@ fn the_overlay_draws_the_same_rows_in_the_same_order() {
     expected.push("Diagrams");
     expected.push("Cells");
     expected.push("Execution");
+    expected.push("Spaces");
     assert_eq!(rows, expected);
 }
 
@@ -77,6 +78,7 @@ fn the_project_dialog_draws_the_same_rows_in_the_same_order() {
             "Documentation",
             "Integrations",
             "Browser",
+            "Spaces",
         ]
     );
 }
@@ -126,6 +128,7 @@ fn the_live_dialog_offers_general_always_and_the_record_backed_only_with_a_recor
         ids::PROJECT_REMOTE,
         ids::PROJECT_KB,
         ids::PROJECT_DB,
+        ids::PROJECT_SPACES,
     ];
     let sink_only = [ids::PROJECT_DOCUMENTATION, ids::PROJECT_INTEGRATIONS];
 
@@ -164,11 +167,11 @@ fn the_live_dialog_offers_general_always_and_the_record_backed_only_with_a_recor
     }
 }
 
-/// The sections that ask the host something on arrival, and only those — twelve, and thirteen on
+/// The sections that ask the host something on arrival, and only those — thirteen, and fourteen on
 /// Windows, where Shell integration asks the same way Command line does. The chain of
 /// `if nav == …` this replaced is what a contributed section could not have joined.
 #[test]
-fn twelve_overlay_sections_ask_something_on_arrival() {
+fn thirteen_overlay_sections_ask_something_on_arrival() {
     let asking: Vec<&str> = app_sections()
         .iter()
         .filter(|spec| spec.on_show.is_some())
@@ -191,6 +194,7 @@ fn twelve_overlay_sections_ask_something_on_arrival() {
         expected.push(ids::SHELL_INTEGRATION.0);
     }
     expected.push(ids::EXECUTION.0);
+    expected.push(ids::SPACES_APP.0);
     assert_eq!(asking, expected);
 }
 

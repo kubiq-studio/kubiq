@@ -3540,6 +3540,38 @@
    "source": "crates.io"
   },
   {
+   "name": "curve25519-dalek",
+   "version": "5.0.0-rc.1",
+   "license": "BSD-3-Clause",
+   "license_urls": [
+    "https://spdx.org/licenses/BSD-3-Clause.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/curve25519-dalek/5.0.0-rc.1/source/LICENSE",
+   "repository": "https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek",
+   "homepage": "https://github.com/dalek-cryptography/curve25519-dalek",
+   "authors": [
+    "Isis Lovecruft <isis@patternsinthevoid.net>",
+    "Henry de Valence <hdevalence@hdevalence.ca>"
+   ],
+   "copyright": "Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.",
+   "source": "crates.io"
+  },
+  {
+   "name": "curve25519-dalek-derive",
+   "version": "0.1.1",
+   "license": "MIT/Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/curve25519-dalek-derive/0.1.1/source/LICENSE-APACHE",
+   "repository": "https://github.com/dalek-cryptography/curve25519-dalek",
+   "homepage": "https://github.com/dalek-cryptography/curve25519-dalek",
+   "authors": [],
+   "copyright": null,
+   "source": "crates.io"
+  },
+  {
    "name": "darling",
    "version": "0.24.1",
    "license": "MIT",
@@ -4191,6 +4223,41 @@
    "source": "crates.io"
   },
   {
+   "name": "ed25519",
+   "version": "3.0.0",
+   "license": "Apache-2.0 OR MIT",
+   "license_urls": [
+    "https://spdx.org/licenses/Apache-2.0.html",
+    "https://spdx.org/licenses/MIT.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/ed25519/3.0.0/source/LICENSE-APACHE",
+   "repository": "https://github.com/RustCrypto/signatures",
+   "homepage": "https://github.com/RustCrypto/signatures/tree/master/ed25519",
+   "authors": [
+    "RustCrypto Developers"
+   ],
+   "copyright": "Copyright 2018-2022 RustCrypto Developers",
+   "source": "crates.io"
+  },
+  {
+   "name": "ed25519-dalek",
+   "version": "3.0.0-rc.1",
+   "license": "BSD-3-Clause",
+   "license_urls": [
+    "https://spdx.org/licenses/BSD-3-Clause.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/ed25519-dalek/3.0.0-rc.1/source/LICENSE",
+   "repository": "https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek",
+   "homepage": "https://github.com/dalek-cryptography/curve25519-dalek",
+   "authors": [
+    "isis lovecruft <isis@patternsinthevoid.net>",
+    "Tony Arcieri <bascule@gmail.com>",
+    "Michael Rosenberg <michael@mrosenberg.pub>"
+   ],
+   "copyright": "Copyright (c) 2017-2019 isis agora lovecruft. All rights reserved.",
+   "source": "crates.io"
+  },
+  {
    "name": "either",
    "version": "1.19.0",
    "license": "MIT OR Apache-2.0",
@@ -4763,6 +4830,24 @@
     "The image-rs Developers"
    ],
    "copyright": null,
+   "source": "crates.io"
+  },
+  {
+   "name": "fiat-crypto",
+   "version": "0.3.0",
+   "license": "MIT OR Apache-2.0 OR BSD-1-Clause",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html",
+    "https://spdx.org/licenses/BSD-1-Clause.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/fiat-crypto/0.3.0/source/LICENSE-APACHE",
+   "repository": "https://github.com/mit-plv/fiat-crypto",
+   "homepage": "https://github.com/mit-plv/fiat-crypto",
+   "authors": [
+    "Fiat Crypto library authors <jgross@mit.edu>"
+   ],
+   "copyright": "Copyright 2015-2020 the fiat-crypto authors (see the AUTHORS file)",
    "source": "crates.io"
   },
   {
@@ -15921,6 +16006,23 @@
    "source": "crates.io"
   },
   {
+   "name": "signature",
+   "version": "3.0.0",
+   "license": "Apache-2.0 OR MIT",
+   "license_urls": [
+    "https://spdx.org/licenses/Apache-2.0.html",
+    "https://spdx.org/licenses/MIT.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/signature/3.0.0/source/LICENSE-MIT",
+   "repository": "https://github.com/RustCrypto/traits",
+   "homepage": null,
+   "authors": [
+    "RustCrypto Developers"
+   ],
+   "copyright": "Copyright (c) 2018-2026 RustCrypto Developers",
+   "source": "crates.io"
+  },
+  {
    "name": "simd-adler32",
    "version": "0.3.10",
    "license": "MIT",
@@ -22968,6 +23070,20 @@
     "David Tolnay <dtolnay@gmail.com>"
    ],
    "copyright": null,
+   "source": "crates.io"
+  },
+  {
+   "name": "zopfli",
+   "version": "0.8.4",
+   "license": "Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/zopfli/0.8.4/source/COPYING",
+   "repository": "https://github.com/zopfli-rs/zopfli",
+   "homepage": null,
+   "authors": [],
+   "copyright": "Copyright 2011 Google Inc.",
    "source": "crates.io"
   },
   {

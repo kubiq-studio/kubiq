@@ -118,6 +118,9 @@ keyring = { version = "4", optional = true }
 # The database explorer's engine, with its four drivers: the host opens every connection, the
 # interface never does (`D199`). Behind `db`.
 kubiq-db = { path = "../kubiq-db", features = ["drivers"], optional = true }
+# The engine of the spaces: a script runtime in a process of its own for each running space.
+kubiq-spaces = { path = "../kubiq-spaces", features = ["engine"], optional = true }
+parking_lot = { version = "0.12", optional = true }
 # The object-store engine. The model is always here, so the driver registry (`data::registry`)
 # compiles in every build; `data` turns on its drivers (S3, Azure Blob, SFTP).
 kubiq-store = { path = "../kubiq-store" }
@@ -262,12 +265,15 @@ share = [
     "harness",
     "listener",
 ]
+# The spaces: `spaces/`. Its tools for the agents are a server of `mcp`, which is why it names the
+# `harness` + `listener` pair.
+spaces = ["dep:kubiq-spaces", "dep:parking_lot", "harness", "listener"]
 # The layout engine ELK for figures, which gives the shapes `tree` and `radial`. Not in `full`:
 # `kubiq-app` turns it on by default. The code that it ports is under EPL-2.0.
 elk = ["kubiq-figure?/elk"]
 # Everything above, together — what the coordinator needs, and what `default` turns on. Not a
 # lean embedder's feature; it exists so `coordinator` has one name to gate on instead of five.
-full = ["git", "index", "harness", "listener", "desktop", "db", "share", "data", "api"]
+full = ["git", "index", "harness", "listener", "desktop", "db", "share", "data", "api", "spaces"]
 # The on-device assist backend. Off, `assist::select` answers with the stub backend, which reports
 # assistance unavailable — a complete build, and the only one possible on a machine without a
 # Swift toolchain and the macOS 26 SDK. Not a default here: `kubiq-app` turns it on, so switching it
@@ -289,6 +295,12 @@ required-features = ["harness"]
 [[test]]
 name = "archify_evidence"
 required-features = ["harness"]
+
+# A `main` of its own, because the runtime of a space is the same program in another process.
+[[test]]
+name = "spaces"
+harness = false
+required-features = ["full"]
 
 [[test]]
 name = "coordinator"

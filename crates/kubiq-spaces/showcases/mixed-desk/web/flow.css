@@ -1,0 +1,16 @@
+html, body { height: 100%; }
+body { padding: 0; position: relative; overflow: hidden; background: var(--kubiq-app-bg); }
+#lines, #dots, #services { position: absolute; inset: 0; width: 100%; height: 100%; }
+#lines path { fill: none; stroke: var(--kubiq-border); stroke-width: 2; vector-effect: non-scaling-stroke; }
+#lines path.near { stroke: var(--kubiq-text-faint); }
+#dots { pointer-events: none; }
+#services button {
+  position: absolute; transform: translate(-50%, -50%); padding: 4px 9px; font-size: 12px; cursor: pointer; white-space: nowrap;
+  background: var(--kubiq-surface); border: 1px solid var(--kubiq-border); border-left: 3px solid var(--kubiq-success);
+}
+#services button:hover { background: var(--kubiq-hover); }
+#services button.warning { border-left-color: var(--kubiq-warning); }
+#services button.danger { border-left-color: var(--kubiq-danger); }
+#services button.selected { border-color: var(--kubiq-accent); background: var(--kubiq-surface-raised); font-weight: 600; }
+#by { position: absolute; right: 8px; bottom: 6px; font: 11px var(--kubiq-mono); color: var(--kubiq-text-muted); }
+@media (max-width: 420px) { #services button { padding: 2px 5px; font-size: 10.5px; } }

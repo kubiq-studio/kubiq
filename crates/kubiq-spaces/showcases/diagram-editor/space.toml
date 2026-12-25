@@ -1,0 +1,17 @@
+manifest = 1
+
+[space]
+id = "studio.kubiq.diagram-editor"
+name = "Diagram Editor"
+version = "0.1.0"
+api = "0.1"
+entry = "src/main.tsx"
+description = "A draw.io-like editor: shapes, lines, groups, undo and auto-layout by dagre."
+icon = "workflow"
+
+[limits]
+memory_mb = 96
+step_ms = 2000
+
+[libs]
+dagre = { path = "vendor/dagre.mjs", version = "3.1.5", license = "MIT", sha256 = "e96fafe891d68157351d3bcbf375383e8aed8b3efa84d92d12777eabc0fb2579" }

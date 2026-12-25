@@ -48,6 +48,8 @@ See [Harnesses](concepts-harnesses).
 
 **Skill** — packaged instructions given to a harness for a run.
 
+**Space** — a small application that runs inside the window. See [Spaces](workbench-spaces).
+
 **Subagent** — an agent that another agent started.
 
 **Tab** — the handle of a panel.

@@ -1,0 +1,26 @@
+{
+  "name": "Runs a release to staging",
+  "steps": [
+    {"command": "pause"},
+    {"fill": {"component": "version", "value": "2.4.0"}},
+    {"fill": {"component": "notes", "value": "Refunds now show in the ledger at once."}},
+    {"click": {"component": "next"}},
+    {"click": {"component": "next"}},
+    {"click": {"component": "next"}},
+    {"expect": {"surface": "form", "text": "Release to staging"}},
+    {"click": {"component": "next"}},
+    {"command": "advance"},
+    {"command": "advance"},
+    {"command": "advance"},
+    {"command": "advance"},
+    {"command": "advance"},
+    {"command": "advance"},
+    {"command": "advance"},
+    {"command": "advance"},
+    {"command": "advance"},
+    {"command": "advance"},
+    {"command": "advance"},
+    {"expect": {"text": "payments-api 2.4.0 is live on staging"}},
+    {"expect": {"toast": "payments-api 2.4.0 is live"}}
+  ]
+}

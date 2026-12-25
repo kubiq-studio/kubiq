@@ -1,0 +1,3037 @@
+{
+ "version": "0.4.0",
+ "surface": {
+  "globals": {
+   "TextDecoder": {
+    "kind": "class",
+    "members": {
+     "decode": {
+      "type": "(input?: ArrayBuffer | ArrayBufferView) => string"
+     },
+     "encoding": {
+      "type": "\"utf-8\"",
+      "readonly": true
+     },
+     "new()": {
+      "type": "(label?: string) => this"
+     }
+    }
+   },
+   "TextEncoder": {
+    "kind": "class",
+    "members": {
+     "encode": {
+      "type": "(text?: string) => Uint8Array"
+     },
+     "encoding": {
+      "type": "\"utf-8\"",
+      "readonly": true
+     }
+    }
+   },
+   "URL": {
+    "kind": "class",
+    "members": {
+     "hash": {
+      "type": "string"
+     },
+     "host": {
+      "type": "string",
+      "readonly": true
+     },
+     "hostname": {
+      "type": "string"
+     },
+     "href": {
+      "type": "string",
+      "readonly": true
+     },
+     "new()": {
+      "type": "(url: string | URL, base?: string | URL) => this"
+     },
+     "origin": {
+      "type": "string",
+      "readonly": true
+     },
+     "password": {
+      "type": "string"
+     },
+     "pathname": {
+      "type": "string"
+     },
+     "port": {
+      "type": "string"
+     },
+     "protocol": {
+      "type": "string"
+     },
+     "search": {
+      "type": "string"
+     },
+     "searchParams": {
+      "type": "URLSearchParams",
+      "readonly": true
+     },
+     "static canParse": {
+      "type": "(url: string | URL, base?: string | URL) => boolean"
+     },
+     "toJSON": {
+      "type": "() => string"
+     },
+     "toString": {
+      "type": "() => string"
+     },
+     "username": {
+      "type": "string"
+     }
+    }
+   },
+   "URLSearchParams": {
+    "kind": "class",
+    "members": {
+     "[Symbol.iterator]": {
+      "type": "() => IterableIterator<[ string, string ]>"
+     },
+     "append": {
+      "type": "(key: string, value: string) => void"
+     },
+     "delete": {
+      "type": "(key: string) => void"
+     },
+     "entries": {
+      "type": "() => IterableIterator<[ string, string ]>"
+     },
+     "forEach": {
+      "type": "(fn: (value: string, key: string, params: URLSearchParams) => void) => void"
+     },
+     "get": {
+      "type": "(key: string) => string | null"
+     },
+     "getAll": {
+      "type": "(key: string) => string[]"
+     },
+     "has": {
+      "type": "(key: string) => boolean"
+     },
+     "keys": {
+      "type": "() => IterableIterator<string>"
+     },
+     "new()": {
+      "type": "(init?: string | Record<string, string> | Iterable<[ string, string ]> | URLSearchParams) => this"
+     },
+     "set": {
+      "type": "(key: string, value: string) => void"
+     },
+     "size": {
+      "type": "number",
+      "readonly": true
+     },
+     "sort": {
+      "type": "() => void"
+     },
+     "toString": {
+      "type": "() => string"
+     },
+     "values": {
+      "type": "() => IterableIterator<string>"
+     }
+    }
+   },
+   "clearInterval": {
+    "kind": "function",
+    "type": "(id: number | undefined) => void"
+   },
+   "clearTimeout": {
+    "kind": "function",
+    "type": "(id: number | undefined) => void"
+   },
+   "console": {
+    "kind": "const",
+    "members": {
+     "assert": {
+      "type": "(ok: unknown, ...args: unknown[]) => void"
+     },
+     "count": {
+      "type": "(label?: string) => void"
+     },
+     "debug": {
+      "type": "(...args: unknown[]) => void"
+     },
+     "dir": {
+      "type": "(value: unknown) => void"
+     },
+     "error": {
+      "type": "(...args: unknown[]) => void"
+     },
+     "group": {
+      "type": "(...args: unknown[]) => void"
+     },
+     "groupEnd": {
+      "type": "() => void"
+     },
+     "info": {
+      "type": "(...args: unknown[]) => void"
+     },
+     "log": {
+      "type": "(...args: unknown[]) => void"
+     },
+     "table": {
+      "type": "(rows: unknown, columns?: string[]) => void"
+     },
+     "time": {
+      "type": "(label?: string) => void"
+     },
+     "timeEnd": {
+      "type": "(label?: string) => void"
+     },
+     "timeLog": {
+      "type": "(label?: string, ...args: unknown[]) => void"
+     },
+     "trace": {
+      "type": "(...args: unknown[]) => void"
+     },
+     "warn": {
+      "type": "(...args: unknown[]) => void"
+     }
+    }
+   },
+   "crypto": {
+    "kind": "const",
+    "members": {
+     "randomUUID": {
+      "type": "() => string"
+     }
+    }
+   },
+   "performance": {
+    "kind": "const",
+    "members": {
+     "now": {
+      "type": "() => number"
+     }
+    }
+   },
+   "queueMicrotask": {
+    "kind": "function",
+    "type": "(fn: () => void) => void"
+   },
+   "reportError": {
+    "kind": "function",
+    "type": "(error: unknown) => void"
+   },
+   "setInterval": {
+    "kind": "function",
+    "type": "(fn: (...args: any[]) => void, ms?: number, ...args: any[]) => number"
+   },
+   "setTimeout": {
+    "kind": "function",
+    "type": "(fn: (...args: any[]) => void, ms?: number, ...args: any[]) => number"
+   },
+   "structuredClone": {
+    "kind": "function",
+    "type": "<T>(value: T) => T"
+   }
+  },
+  "kubiq": {
+   "A2uiSurface": {
+    "kind": "interface",
+    "generics": "<M = any>",
+    "extends": [
+     "Surface"
+    ],
+    "members": {
+     "get": {
+      "type": "(pointer: string) => any"
+     },
+     "kind": {
+      "type": "\"a2ui\"",
+      "readonly": true
+     },
+     "load": {
+      "type": "(envelope: object) => void"
+     },
+     "model": {
+      "type": "M",
+      "readonly": true
+     },
+     "on": {
+      "type": "(name: string, fn: (event: ActionEvent) => void) => Off"
+     },
+     "onInput": {
+      "type": "(fn: (pointer: string, value: any) => void) => Off"
+     },
+     "refresh": {
+      "type": "() => void"
+     },
+     "render": {
+      "type": "(tree: Element | (() => Element)) => void"
+     },
+     "set": {
+      "type": "(pointer: string, value: unknown) => void"
+     }
+    }
+   },
+   "ActionEvent": {
+    "kind": "interface",
+    "members": {
+     "component": {
+      "type": "string"
+     },
+     "context": {
+      "type": "any"
+     },
+     "name": {
+      "type": "string"
+     },
+     "surface": {
+      "type": "string"
+     }
+    }
+   },
+   "Agent": {
+    "kind": "interface",
+    "members": {
+     "activity": {
+      "type": "AgentActivity",
+      "readonly": true
+     },
+     "branch": {
+      "type": "string",
+      "readonly": true
+     },
+     "contextPercent": {
+      "type": "number",
+      "readonly": true
+     },
+     "harness": {
+      "type": "string",
+      "readonly": true
+     },
+     "id": {
+      "type": "string",
+      "readonly": true
+     },
+     "model": {
+      "type": "string",
+      "readonly": true
+     },
+     "name": {
+      "type": "string",
+      "readonly": true
+     },
+     "parent": {
+      "type": "string | null",
+      "readonly": true
+     },
+     "task": {
+      "type": "string | null",
+      "readonly": true
+     },
+     "title": {
+      "type": "string | null",
+      "readonly": true
+     }
+    },
+    "since": "0.2"
+   },
+   "AgentActivity": {
+    "kind": "type",
+    "type": "\"thinking\" | \"writing\" | \"tools\" | \"needs-you\" | \"ended\" | \"failed\"",
+    "since": "0.2"
+   },
+   "Badge": {
+    "kind": "interface",
+    "members": {
+     "text": {
+      "type": "string"
+     },
+     "tone": {
+      "type": "Tone",
+      "optional": true
+     }
+    }
+   },
+   "CanvasEdge": {
+    "kind": "interface",
+    "members": {
+     "animated": {
+      "type": "boolean",
+      "optional": true
+     },
+     "arrow": {
+      "type": "\"none\" | \"end\" | \"both\"",
+      "optional": true
+     },
+     "dash": {
+      "type": "\"solid\" | \"dashed\" | \"dotted\"",
+      "optional": true
+     },
+     "from": {
+      "type": "string"
+     },
+     "fromSide": {
+      "type": "Side",
+      "optional": true
+     },
+     "id": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string",
+      "optional": true
+     },
+     "route": {
+      "type": "\"curve\" | \"straight\" | \"elbow\"",
+      "optional": true
+     },
+     "to": {
+      "type": "string"
+     },
+     "toSide": {
+      "type": "Side",
+      "optional": true
+     },
+     "tone": {
+      "type": "Tone",
+      "optional": true
+     },
+     "width": {
+      "type": "number",
+      "optional": true
+     }
+    }
+   },
+   "CanvasEvents": {
+    "kind": "interface",
+    "members": {
+     "connect": {
+      "type": "{ from: string; to: string; fromSide: Side; toSide: Side }"
+     },
+     "delete": {
+      "type": "{ ids: string[] }"
+     },
+     "ground": {
+      "type": "{ x: number; y: number; double: boolean }"
+     },
+     "key": {
+      "type": "{ key: string }"
+     },
+     "move": {
+      "type": "{ nodes: MovedNode[]; groups: Array<{ id: string; x: number; y: number }> }"
+     },
+     "open": {
+      "type": "{ id: string }"
+     },
+     "resize": {
+      "type": "{ id: string; w: number; h: number }"
+     },
+     "select": {
+      "type": "{ ids: string[] }"
+     },
+     "view": {
+      "type": "Viewport & { resized: boolean }"
+     }
+    }
+   },
+   "CanvasGroup": {
+    "kind": "interface",
+    "members": {
+     "accepts": {
+      "type": "boolean",
+      "optional": true
+     },
+     "badges": {
+      "type": "Badge[]",
+      "optional": true
+     },
+     "columns": {
+      "type": "number",
+      "optional": true
+     },
+     "data": {
+      "type": "any",
+      "optional": true
+     },
+     "gap": {
+      "type": "number",
+      "optional": true
+     },
+     "group": {
+      "type": "string | null",
+      "optional": true
+     },
+     "h": {
+      "type": "number",
+      "optional": true
+     },
+     "icon": {
+      "type": "string",
+      "optional": true
+     },
+     "id": {
+      "type": "string"
+     },
+     "layout": {
+      "type": "\"free\" | \"column\" | \"row\" | \"grid\"",
+      "optional": true
+     },
+     "locked": {
+      "type": "boolean",
+      "optional": true
+     },
+     "pad": {
+      "type": "number",
+      "optional": true
+     },
+     "solid": {
+      "type": "boolean",
+      "optional": true
+     },
+     "subtitle": {
+      "type": "string",
+      "optional": true
+     },
+     "title": {
+      "type": "string",
+      "optional": true
+     },
+     "tone": {
+      "type": "Tone",
+      "optional": true
+     },
+     "w": {
+      "type": "number",
+      "optional": true
+     },
+     "x": {
+      "type": "number",
+      "optional": true
+     },
+     "y": {
+      "type": "number",
+      "optional": true
+     }
+    }
+   },
+   "CanvasNode": {
+    "kind": "interface",
+    "members": {
+     "badges": {
+      "type": "Badge[]",
+      "optional": true
+     },
+     "busy": {
+      "type": "boolean",
+      "optional": true
+     },
+     "data": {
+      "type": "any",
+      "optional": true
+     },
+     "filled": {
+      "type": "boolean",
+      "optional": true
+     },
+     "follow": {
+      "type": "string | null",
+      "optional": true
+     },
+     "group": {
+      "type": "string | null",
+      "optional": true
+     },
+     "h": {
+      "type": "number",
+      "optional": true
+     },
+     "icon": {
+      "type": "string",
+      "optional": true
+     },
+     "id": {
+      "type": "string"
+     },
+     "locked": {
+      "type": "boolean",
+      "optional": true
+     },
+     "progress": {
+      "type": "number",
+      "optional": true
+     },
+     "resizable": {
+      "type": "boolean",
+      "optional": true
+     },
+     "shape": {
+      "type": "Shape",
+      "optional": true
+     },
+     "status": {
+      "type": "Tone",
+      "optional": true
+     },
+     "subtitle": {
+      "type": "string",
+      "optional": true
+     },
+     "surface": {
+      "type": "Surface | string | null",
+      "optional": true
+     },
+     "text": {
+      "type": "string",
+      "optional": true
+     },
+     "title": {
+      "type": "string",
+      "optional": true
+     },
+     "tone": {
+      "type": "Tone",
+      "optional": true
+     },
+     "w": {
+      "type": "number",
+      "optional": true
+     },
+     "x": {
+      "type": "number",
+      "optional": true
+     },
+     "y": {
+      "type": "number",
+      "optional": true
+     }
+    }
+   },
+   "CanvasOptions": {
+    "kind": "interface",
+    "members": {
+     "connect": {
+      "type": "boolean",
+      "optional": true
+     },
+     "controls": {
+      "type": "boolean",
+      "optional": true
+     },
+     "detailFrom": {
+      "type": "number",
+      "optional": true
+     },
+     "fit": {
+      "type": "boolean",
+      "optional": true
+     },
+     "grid": {
+      "type": "boolean",
+      "optional": true
+     },
+     "locked": {
+      "type": "boolean",
+      "optional": true
+     },
+     "minimap": {
+      "type": "boolean",
+      "optional": true
+     },
+     "readonly": {
+      "type": "boolean",
+      "optional": true
+     },
+     "snap": {
+      "type": "number",
+      "optional": true
+     },
+     "surfaceFrom": {
+      "type": "number",
+      "optional": true
+     }
+    }
+   },
+   "CanvasSurface": {
+    "kind": "interface",
+    "extends": [
+     "Surface"
+    ],
+    "members": {
+     "edge": {
+      "type": "(edge: Partial<CanvasEdge> & { id: string }) => void"
+     },
+     "edges": {
+      "type": "ReadonlyArray<Readonly<CanvasEdge>>",
+      "readonly": true
+     },
+     "fit": {
+      "type": "(options?: { ids?: string[]; align?: \"centre\" | \"top\" | \"left\" | \"top-left\" }) => void"
+     },
+     "getEdge": {
+      "type": "(id: string) => Readonly<CanvasEdge> | undefined"
+     },
+     "getGroup": {
+      "type": "(id: string) => Readonly<CanvasGroup> | undefined"
+     },
+     "getNode": {
+      "type": "(id: string) => Readonly<Required<CanvasNode>> | undefined"
+     },
+     "group": {
+      "type": "(group: CanvasGroup) => void"
+     },
+     "groups": {
+      "type": "ReadonlyArray<Readonly<CanvasGroup>>",
+      "readonly": true
+     },
+     "kind": {
+      "type": "\"canvas\"",
+      "readonly": true
+     },
+     "node": {
+      "type": "(node: CanvasNode) => void"
+     },
+     "nodes": {
+      "type": "ReadonlyArray<Readonly<CanvasNode>>",
+      "readonly": true
+     },
+     "on": {
+      "type": "<K extends keyof CanvasEvents>(name: K, fn: (event: CanvasEvents[K]) => void) => Off"
+     },
+     "options": {
+      "type": "(options: CanvasOptions) => void"
+     },
+     "order": {
+      "type": "(ids: string[]) => void"
+     },
+     "remove": {
+      "type": "(...ids: string[]) => void"
+     },
+     "reset": {
+      "type": "(doc: { nodes?: CanvasNode[]; edges?: CanvasEdge[]; groups?: CanvasGroup[]; options?: CanvasOptions }) => void"
+     },
+     "select": {
+      "type": "(ids: string[]) => void"
+     },
+     "selection": {
+      "type": "ReadonlyArray<string>",
+      "readonly": true
+     },
+     "view": {
+      "type": "(view: { x?: number; y?: number; zoom?: number }) => void"
+     },
+     "viewport": {
+      "type": "Viewport",
+      "readonly": true
+     }
+    }
+   },
+   "Child": {
+    "kind": "type",
+    "type": "Element | string | number | boolean | null | undefined | Child[]"
+   },
+   "Element": {
+    "kind": "interface",
+    "members": {
+     "component": {
+      "type": "string",
+      "readonly": true
+     },
+     "key": {
+      "type": "string",
+      "optional": true,
+      "readonly": true
+     },
+     "props": {
+      "type": "Record<string, unknown>",
+      "readonly": true
+     }
+    }
+   },
+   "ErrorCode": {
+    "kind": "type",
+    "type": "\"denied\" | \"not-granted\" | \"not-found\" | \"timeout\" | \"too-large\" | \"failed\""
+   },
+   "Group": {
+    "kind": "type",
+    "type": "Surface | Panel | Panel[] | { share?: number; panels: Panel[]; active?: string } | (RegionSplit & { share?: number })",
+    "since": "0.3"
+   },
+   "HtmlSurface": {
+    "kind": "interface",
+    "extends": [
+     "Surface"
+    ],
+    "members": {
+     "emit": {
+      "type": "(name: string, data?: unknown) => void"
+     },
+     "expose": {
+      "type": "(name: string, fn: (...args: any[]) => unknown) => void"
+     },
+     "kind": {
+      "type": "\"html\"",
+      "readonly": true
+     },
+     "on": {
+      "type": "(name: string, fn: (data: any) => void) => Off"
+     }
+    }
+   },
+   "HttpResponse": {
+    "kind": "interface",
+    "members": {
+     "headers": {
+      "type": "Record<string, string>"
+     },
+     "json": {
+      "type": "<T = any>() => T"
+     },
+     "ok": {
+      "type": "boolean"
+     },
+     "status": {
+      "type": "number"
+     },
+     "text": {
+      "type": "() => string"
+     }
+    }
+   },
+   "Json": {
+    "kind": "type",
+    "type": "null | boolean | number | string | Json[] | { [key: string]: Json }"
+   },
+   "MovedNode": {
+    "kind": "interface",
+    "members": {
+     "from": {
+      "type": "{ x: number; y: number; group: string | null; index: number | null }"
+     },
+     "group": {
+      "type": "string | null"
+     },
+     "id": {
+      "type": "string"
+     },
+     "index": {
+      "type": "number | null"
+     },
+     "x": {
+      "type": "number"
+     },
+     "y": {
+      "type": "number"
+     }
+    }
+   },
+   "Off": {
+    "kind": "type",
+    "type": "() => void"
+   },
+   "Panel": {
+    "kind": "interface",
+    "members": {
+     "badge": {
+      "type": "string",
+      "optional": true
+     },
+     "closable": {
+      "type": "boolean",
+      "optional": true
+     },
+     "dock": {
+      "type": "boolean",
+      "optional": true,
+      "since": "0.3"
+     },
+     "flush": {
+      "type": "boolean",
+      "optional": true
+     },
+     "icon": {
+      "type": "string",
+      "optional": true
+     },
+     "id": {
+      "type": "string"
+     },
+     "surface": {
+      "type": "Surface"
+     },
+     "title": {
+      "type": "string",
+      "optional": true
+     }
+    }
+   },
+   "PermissionError": {
+    "kind": "class",
+    "extends": [
+     "Error"
+    ],
+    "members": {
+     "code": {
+      "type": "\"denied\" | \"not-granted\"",
+      "readonly": true
+     },
+     "permission": {
+      "type": "string",
+      "readonly": true
+     }
+    }
+   },
+   "PowerError": {
+    "kind": "type",
+    "type": "Error & { readonly code: ErrorCode }"
+   },
+   "Program": {
+    "kind": "interface",
+    "members": {
+     "done": {
+      "type": "Promise<{ code: number; killed: boolean }>",
+      "readonly": true
+     },
+     "kill": {
+      "type": "() => void"
+     },
+     "onLines": {
+      "type": "(fn: (lines: ProgramLine[], dropped: number) => void) => Off"
+     }
+    }
+   },
+   "ProgramLine": {
+    "kind": "interface",
+    "members": {
+     "stream": {
+      "type": "\"stdout\" | \"stderr\""
+     },
+     "text": {
+      "type": "string"
+     }
+    }
+   },
+   "Project": {
+    "kind": "interface",
+    "members": {
+     "healthy": {
+      "type": "boolean",
+      "readonly": true
+     },
+     "id": {
+      "type": "string",
+      "readonly": true
+     },
+     "name": {
+      "type": "string",
+      "readonly": true
+     },
+     "openPanes": {
+      "type": "number",
+      "readonly": true
+     }
+    },
+    "since": "0.2"
+   },
+   "Region": {
+    "kind": "type",
+    "type": "Surface | Panel | Panel[] | { size?: number; panels: Panel[]; active?: string } | RegionSplit"
+   },
+   "RegionSplit": {
+    "kind": "interface",
+    "members": {
+     "direction": {
+      "type": "\"row\" | \"column\"",
+      "optional": true
+     },
+     "groups": {
+      "type": "Group[]"
+     },
+     "size": {
+      "type": "number",
+      "optional": true
+     }
+    },
+    "since": "0.3"
+   },
+   "ScopeId": {
+    "kind": "type",
+    "type": "string",
+    "since": "0.4"
+   },
+   "ScopeState": {
+    "kind": "type",
+    "type": "\"granted\" | \"denied\" | \"not-asked\" | \"off\"",
+    "since": "0.4"
+   },
+   "Shape": {
+    "kind": "type",
+    "type": "\"card\" | \"rect\" | \"round\" | \"ellipse\" | \"diamond\" | \"hexagon\" | \"cylinder\" | \"note\" | \"text\""
+   },
+   "Side": {
+    "kind": "type",
+    "type": "\"auto\" | \"top\" | \"right\" | \"bottom\" | \"left\""
+   },
+   "Surface": {
+    "kind": "interface",
+    "members": {
+     "close": {
+      "type": "() => void"
+     },
+     "id": {
+      "type": "string",
+      "readonly": true
+     },
+     "kind": {
+      "type": "\"a2ui\" | \"canvas\" | \"html\"",
+      "readonly": true
+     }
+    }
+   },
+   "Task": {
+    "kind": "interface",
+    "members": {
+     "id": {
+      "type": "string",
+      "readonly": true
+     },
+     "labels": {
+      "type": "string[]",
+      "readonly": true
+     },
+     "parent": {
+      "type": "string | null",
+      "readonly": true
+     },
+     "priority": {
+      "type": "\"low\" | \"normal\" | \"high\"",
+      "readonly": true
+     },
+     "status": {
+      "type": "TaskStatus",
+      "readonly": true
+     },
+     "title": {
+      "type": "string",
+      "readonly": true
+     },
+     "waitsOn": {
+      "type": "string[]",
+      "readonly": true
+     }
+    },
+    "since": "0.2"
+   },
+   "TaskStatus": {
+    "kind": "type",
+    "type": "\"backlog\" | \"ready\" | \"blocked\" | \"in-progress\" | \"in-review\" | \"done\" | \"abandoned\"",
+    "since": "0.2"
+   },
+   "Tone": {
+    "kind": "type",
+    "type": "\"default\" | \"accent\" | \"success\" | \"warning\" | \"danger\" | \"info\" | \"muted\" | \"chart-1\" | \"chart-2\" | \"chart-3\" | \"chart-4\""
+   },
+   "Viewport": {
+    "kind": "interface",
+    "members": {
+     "h": {
+      "type": "number"
+     },
+     "w": {
+      "type": "number"
+     },
+     "x": {
+      "type": "number"
+     },
+     "y": {
+      "type": "number"
+     },
+     "zoom": {
+      "type": "number"
+     }
+    }
+   },
+   "agents": {
+    "kind": "const",
+    "members": {
+     "list": {
+      "type": "(project?: string) => Promise<Agent[]>"
+     },
+     "on": {
+      "type": "(name: \"change\", fn: (now: { project: string | null; agents: Agent[] }) => void, project?: string) => Off"
+     }
+    },
+    "since": "0.2"
+   },
+   "batch": {
+    "kind": "function",
+    "type": "(fn: () => void) => void"
+   },
+   "bind": {
+    "kind": "function",
+    "type": "(pointer: string) => any"
+   },
+   "commands": {
+    "kind": "const",
+    "members": {
+     "add": {
+      "type": "(command: { id: string; title: string; icon?: string; key?: string; pinned?: boolean; run(): void }) => Off"
+     }
+    }
+   },
+   "fs": {
+    "kind": "const",
+    "members": {
+     "exists": {
+      "type": "(path: string) => Promise<boolean>"
+     },
+     "list": {
+      "type": "(path: string) => Promise<Array<{ name: string; dir: boolean; size: number }>>"
+     },
+     "read": {
+      "type": "(path: string) => Promise<string>"
+     },
+     "write": {
+      "type": "(path: string, text: string) => Promise<void>"
+     }
+    }
+   },
+   "http": {
+    "kind": "const",
+    "members": {
+     "fetch": {
+      "type": "(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number }) => Promise<HttpResponse>"
+     }
+    }
+   },
+   "layout": {
+    "kind": "const",
+    "members": {
+     "close": {
+      "type": "(panel: string) => void"
+     },
+     "focus": {
+      "type": "(panel: string) => void"
+     },
+     "on": {
+      "type": "(name: \"activate\" | \"close\", fn: (panel: string) => void) => Off"
+     },
+     "open": {
+      "type": "(region: \"left\" | \"centre\" | \"right\" | \"bottom\", panel: Panel, options?: { near?: string; split?: \"row\" | \"column\" }) => void"
+     },
+     "set": {
+      "type": "(layout: { left?: Region; centre?: Region; right?: Region; bottom?: Region }) => void"
+     },
+     "update": {
+      "type": "(panel: string, patch: Partial<Panel>) => void"
+     }
+    }
+   },
+   "proc": {
+    "kind": "const",
+    "members": {
+     "exec": {
+      "type": "(name: string, args?: string[], options?: { stdin?: string; timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>"
+     },
+     "spawn": {
+      "type": "(name: string, args?: string[]) => Program"
+     }
+    }
+   },
+   "projects": {
+    "kind": "const",
+    "members": {
+     "current": {
+      "type": "() => Promise<Project | null>"
+     },
+     "list": {
+      "type": "() => Promise<Project[]>"
+     },
+     "on": {
+      "type": "(name: \"change\", fn: (now: { current: string | null; projects: Project[] }) => void) => Off"
+     }
+    },
+    "since": "0.2"
+   },
+   "scopes": {
+    "kind": "const",
+    "members": {
+     "has": {
+      "type": "(id: ScopeId) => Promise<boolean>"
+     },
+     "list": {
+      "type": "() => Promise<Array<{ id: ScopeId; state: ScopeState }>>"
+     },
+     "state": {
+      "type": "(id: ScopeId) => Promise<ScopeState>"
+     }
+    },
+    "since": "0.4"
+   },
+   "space": {
+    "kind": "const",
+    "members": {
+     "api": {
+      "type": "string",
+      "readonly": true
+     },
+     "id": {
+      "type": "string",
+      "readonly": true
+     },
+     "name": {
+      "type": "string",
+      "readonly": true
+     },
+     "onClose": {
+      "type": "(fn: () => void) => Off"
+     },
+     "reloaded": {
+      "type": "boolean",
+      "readonly": true
+     },
+     "settings": {
+      "type": "Record<string, any>",
+      "readonly": true
+     },
+     "version": {
+      "type": "string",
+      "readonly": true
+     }
+    }
+   },
+   "state": {
+    "kind": "const",
+    "members": {
+     "clear": {
+      "type": "() => void"
+     },
+     "delete": {
+      "type": "(key: string) => void"
+     },
+     "get": {
+      "type": "<T = any>(key: string, fallback?: T) => T"
+     },
+     "keys": {
+      "type": "() => string[]"
+     },
+     "set": {
+      "type": "(key: string, value: unknown) => void"
+     }
+    }
+   },
+   "tasks": {
+    "kind": "const",
+    "members": {
+     "comment": {
+      "type": "(project: string, task: string, text: string) => Promise<void>"
+     },
+     "create": {
+      "type": "(project: string, task: { title: string }) => Promise<Task>"
+     },
+     "list": {
+      "type": "(project?: string) => Promise<Task[]>"
+     },
+     "move": {
+      "type": "(project: string, task: string, status: TaskStatus) => Promise<Task>"
+     },
+     "on": {
+      "type": "(name: \"change\", fn: (now: { project: string | null; tasks: Task[] }) => void, project?: string) => Off"
+     },
+     "setTitle": {
+      "type": "(project: string, task: string, title: string) => Promise<Task>"
+     }
+    },
+    "since": "0.2"
+   },
+   "ui": {
+    "kind": "const",
+    "members": {
+     "a2ui": {
+      "type": "<M = any>(id: string, model?: M) => A2uiSurface<M>"
+     },
+     "canvas": {
+      "type": "(id: string, options?: CanvasOptions) => CanvasSurface"
+     },
+     "clipboard": {
+      "type": "{ write(text: string): void }",
+      "readonly": true
+     },
+     "confirm": {
+      "type": "(spec: string | { title: string; text?: string; ok?: string; danger?: boolean }) => Promise<boolean>"
+     },
+     "html": {
+      "type": "(id: string, page: string, options?: { data?: unknown; render?: \"live\" | \"picture\" }) => HtmlSurface"
+     },
+     "onTheme": {
+      "type": "(fn: () => void) => Off"
+     },
+     "prompt": {
+      "type": "(spec: string | { title: string; text?: string; value?: string; placeholder?: string }) => Promise<string | null>"
+     },
+     "status": {
+      "type": "(items: Array<{ id: string; text: string; tone?: Tone; icon?: string }>) => void"
+     },
+     "theme": {
+      "type": "{ dark: boolean; tokens: Record<string, string> }",
+      "readonly": true
+     },
+     "toast": {
+      "type": "(text: string, options?: Tone | { tone?: Tone; id?: string }) => void"
+     }
+    }
+   }
+  },
+  "kubiq/a2ui": {
+   "Action": {
+    "kind": "type",
+    "type": "{ event: { name: string; context?: Record<string, unknown>; userMessage?: string } } | { functionCall: { call: string; args?: Record<string, unknown> } }"
+   },
+   "AgentCard": {
+    "kind": "function",
+    "type": "(props: AgentCardProps) => Element",
+    "since": "0.3"
+   },
+   "AgentCardProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "activity": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "branch": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "contextPercent": {
+      "type": "Bindable<number>",
+      "optional": true
+     },
+     "harness": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "model": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "name": {
+      "type": "Bindable<string>"
+     },
+     "note": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "onClick": {
+      "type": "Handler",
+      "optional": true
+     },
+     "selected": {
+      "type": "Bindable<boolean>",
+      "optional": true
+     },
+     "title": {
+      "type": "Bindable<string>",
+      "optional": true
+     }
+    },
+    "since": "0.3"
+   },
+   "Align": {
+    "kind": "type",
+    "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+   },
+   "Badge": {
+    "kind": "function",
+    "type": "(props: BadgeProps) => Element"
+   },
+   "BadgeProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "icon": {
+      "type": "string",
+      "optional": true
+     },
+     "text": {
+      "type": "Bindable<string | number>"
+     },
+     "tone": {
+      "type": "Bindable<Tone>",
+      "optional": true
+     }
+    }
+   },
+   "Bindable": {
+    "kind": "type",
+    "generics": "<T>",
+    "type": "T | { path: string }"
+   },
+   "BoxProps": {
+    "kind": "interface",
+    "extends": [
+     "Common",
+     "Children"
+    ],
+    "members": {
+     "align": {
+      "type": "Align",
+      "optional": true
+     },
+     "gap": {
+      "type": "number",
+      "optional": true
+     },
+     "justify": {
+      "type": "Justify",
+      "optional": true
+     }
+    }
+   },
+   "Button": {
+    "kind": "function",
+    "type": "(props: ButtonProps) => Element"
+   },
+   "ButtonProps": {
+    "kind": "interface",
+    "extends": [
+     "Common",
+     "Children"
+    ],
+    "members": {
+     "child": {
+      "type": "Child",
+      "optional": true
+     },
+     "disabled": {
+      "type": "Bindable<boolean>",
+      "optional": true
+     },
+     "disabledReason": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "icon": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "label": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "onClick": {
+      "type": "Handler",
+      "optional": true
+     },
+     "variant": {
+      "type": "\"primary\" | \"borderless\" | \"default\" | \"danger\"",
+      "optional": true
+     }
+    }
+   },
+   "Callout": {
+    "kind": "function",
+    "type": "(props: CalloutProps) => Element",
+    "since": "0.3"
+   },
+   "CalloutProps": {
+    "kind": "interface",
+    "extends": [
+     "Common",
+     "Children"
+    ],
+    "members": {
+     "child": {
+      "type": "Child",
+      "optional": true
+     },
+     "icon": {
+      "type": "string",
+      "optional": true
+     },
+     "text": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "title": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "tone": {
+      "type": "Bindable<Tone>",
+      "optional": true
+     }
+    },
+    "since": "0.3"
+   },
+   "Card": {
+    "kind": "function",
+    "type": "(props: CardProps) => Element"
+   },
+   "CardProps": {
+    "kind": "interface",
+    "extends": [
+     "Common",
+     "Children"
+    ],
+    "members": {
+     "child": {
+      "type": "Child",
+      "optional": true
+     }
+    }
+   },
+   "Cell": {
+    "kind": "function",
+    "type": "(props: CellProps) => Element"
+   },
+   "CellProps": {
+    "kind": "interface",
+    "extends": [
+     "Common",
+     "Children"
+    ],
+    "members": {
+     "child": {
+      "type": "Child",
+      "optional": true
+     },
+     "height": {
+      "type": "number",
+      "optional": true
+     },
+     "span": {
+      "type": "number",
+      "optional": true
+     }
+    }
+   },
+   "Chart": {
+    "kind": "function",
+    "type": "(props: ChartProps) => Element"
+   },
+   "ChartProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "fill": {
+      "type": "boolean",
+      "optional": true
+     },
+     "height": {
+      "type": "number",
+      "optional": true
+     },
+     "kind": {
+      "type": "\"line\" | \"area\" | \"bar\" | \"stacked\" | \"scatter\" | \"donut\" | \"heatmap\" | \"gauge\""
+     },
+     "labels": {
+      "type": "Bindable<string[]>",
+      "optional": true
+     },
+     "legend": {
+      "type": "boolean",
+      "optional": true
+     },
+     "max": {
+      "type": "number",
+      "optional": true
+     },
+     "min": {
+      "type": "number",
+      "optional": true
+     },
+     "onPoint": {
+      "type": "Handler<{ series: string; index: number; value: number | null; label: string }>",
+      "optional": true
+     },
+     "onRange": {
+      "type": "Handler<{ from: number; to: number; fromLabel?: string; toLabel?: string }>",
+      "optional": true
+     },
+     "series": {
+      "type": "Bindable<Series[]>"
+     },
+     "smooth": {
+      "type": "boolean",
+      "optional": true
+     },
+     "thresholds": {
+      "type": "Array<{ value: number; tone: Tone }>",
+      "optional": true
+     },
+     "unit": {
+      "type": "string",
+      "optional": true
+     }
+    }
+   },
+   "CheckBox": {
+    "kind": "function",
+    "type": "(props: CheckBoxProps) => Element"
+   },
+   "CheckBoxProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "label": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "onChange": {
+      "type": "Handler<{ value: boolean }>",
+      "optional": true
+     },
+     "value": {
+      "type": "Bindable<boolean>",
+      "optional": true
+     }
+    }
+   },
+   "Children": {
+    "kind": "interface",
+    "members": {
+     "children": {
+      "type": "Child",
+      "optional": true
+     }
+    }
+   },
+   "ChoicePicker": {
+    "kind": "function",
+    "type": "(props: ChoicePickerProps) => Element"
+   },
+   "ChoicePickerProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "label": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "onChange": {
+      "type": "Handler<{ value: string[] }>",
+      "optional": true
+     },
+     "options": {
+      "type": "Option[]"
+     },
+     "value": {
+      "type": "Bindable<string[]>",
+      "optional": true
+     },
+     "variant": {
+      "type": "\"mutuallyExclusive\" | \"multipleSelection\"",
+      "optional": true
+     }
+    }
+   },
+   "Code": {
+    "kind": "function",
+    "type": "(props: CodeProps) => Element"
+   },
+   "CodeProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "fill": {
+      "type": "boolean",
+      "optional": true
+     },
+     "height": {
+      "type": "number",
+      "optional": true
+     },
+     "language": {
+      "type": "string",
+      "optional": true
+     },
+     "text": {
+      "type": "Bindable<string>"
+     }
+    }
+   },
+   "Column": {
+    "kind": "function",
+    "type": "(props: BoxProps) => Element"
+   },
+   "Common": {
+    "kind": "interface",
+    "members": {
+     "id": {
+      "type": "string",
+      "optional": true
+     },
+     "key": {
+      "type": "string | number",
+      "optional": true
+     },
+     "weight": {
+      "type": "number",
+      "optional": true
+     }
+    }
+   },
+   "DateTimeInput": {
+    "kind": "function",
+    "type": "(props: DateTimeInputProps) => Element"
+   },
+   "DateTimeInputProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "enableDate": {
+      "type": "boolean",
+      "optional": true
+     },
+     "enableTime": {
+      "type": "boolean",
+      "optional": true
+     },
+     "label": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "onChange": {
+      "type": "Handler<{ value: string }>",
+      "optional": true
+     },
+     "value": {
+      "type": "Bindable<string>",
+      "optional": true
+     }
+    }
+   },
+   "Diff": {
+    "kind": "function",
+    "type": "(props: DiffProps) => Element",
+    "since": "0.3"
+   },
+   "DiffProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "fill": {
+      "type": "boolean",
+      "optional": true
+     },
+     "height": {
+      "type": "number",
+      "optional": true
+     },
+     "text": {
+      "type": "Bindable<string>"
+     }
+    },
+    "since": "0.3"
+   },
+   "Divider": {
+    "kind": "function",
+    "type": "(props: DividerProps) => Element"
+   },
+   "DividerProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "axis": {
+      "type": "\"horizontal\" | \"vertical\"",
+      "optional": true
+     }
+    }
+   },
+   "Empty": {
+    "kind": "function",
+    "type": "(props: EmptyProps) => Element"
+   },
+   "EmptyProps": {
+    "kind": "interface",
+    "extends": [
+     "Common",
+     "Children"
+    ],
+    "members": {
+     "child": {
+      "type": "Child",
+      "optional": true
+     },
+     "fill": {
+      "type": "boolean",
+      "optional": true
+     },
+     "icon": {
+      "type": "string",
+      "optional": true
+     },
+     "text": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "title": {
+      "type": "Bindable<string>",
+      "optional": true
+     }
+    }
+   },
+   "Entry": {
+    "kind": "interface",
+    "members": {
+     "icon": {
+      "type": "string",
+      "optional": true
+     },
+     "id": {
+      "type": "string",
+      "optional": true
+     },
+     "mono": {
+      "type": "boolean",
+      "optional": true
+     },
+     "text": {
+      "type": "string",
+      "optional": true
+     },
+     "time": {
+      "type": "string",
+      "optional": true
+     },
+     "title": {
+      "type": "string"
+     },
+     "tone": {
+      "type": "Tone",
+      "optional": true
+     }
+    },
+    "since": "0.3"
+   },
+   "Grid": {
+    "kind": "function",
+    "type": "(props: GridProps) => Element"
+   },
+   "GridProps": {
+    "kind": "interface",
+    "extends": [
+     "Common",
+     "Children"
+    ],
+    "members": {
+     "columns": {
+      "type": "number",
+      "optional": true
+     },
+     "gap": {
+      "type": "number",
+      "optional": true
+     }
+    }
+   },
+   "Handler": {
+    "kind": "type",
+    "generics": "<C = any>",
+    "type": "((event: ActionEvent & { context: C }) => void) | string | Action"
+   },
+   "Icon": {
+    "kind": "function",
+    "type": "(props: IconProps) => Element"
+   },
+   "IconButton": {
+    "kind": "function",
+    "type": "(props: IconButtonProps) => Element"
+   },
+   "IconButtonProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "active": {
+      "type": "Bindable<boolean>",
+      "optional": true
+     },
+     "disabled": {
+      "type": "Bindable<boolean>",
+      "optional": true
+     },
+     "disabledReason": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "icon": {
+      "type": "Bindable<string>"
+     },
+     "label": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "onClick": {
+      "type": "Handler",
+      "optional": true
+     },
+     "tone": {
+      "type": "Bindable<Tone>",
+      "optional": true
+     }
+    }
+   },
+   "IconProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "name": {
+      "type": "Bindable<string>"
+     },
+     "size": {
+      "type": "number",
+      "optional": true
+     },
+     "tone": {
+      "type": "Bindable<Tone>",
+      "optional": true
+     }
+    }
+   },
+   "Image": {
+    "kind": "function",
+    "type": "(props: ImageProps) => Element"
+   },
+   "ImageProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "description": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "url": {
+      "type": "Bindable<string>"
+     }
+    }
+   },
+   "Justify": {
+    "kind": "type",
+    "type": "\"start\" | \"center\" | \"end\" | \"spaceBetween\" | \"spaceAround\" | \"spaceEvenly\" | \"stretch\""
+   },
+   "KeyValue": {
+    "kind": "function",
+    "type": "(props: KeyValueProps) => Element"
+   },
+   "KeyValueItem": {
+    "kind": "interface",
+    "members": {
+     "key": {
+      "type": "string"
+     },
+     "mono": {
+      "type": "boolean",
+      "optional": true
+     },
+     "tone": {
+      "type": "Tone",
+      "optional": true
+     },
+     "value": {
+      "type": "string | number | boolean | null"
+     }
+    }
+   },
+   "KeyValueProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "columns": {
+      "type": "number",
+      "optional": true
+     },
+     "items": {
+      "type": "Bindable<KeyValueItem[]>"
+     }
+    }
+   },
+   "List": {
+    "kind": "function",
+    "type": "(props: ListProps) => Element"
+   },
+   "ListProps": {
+    "kind": "interface",
+    "extends": [
+     "Common",
+     "Children"
+    ],
+    "members": {
+     "align": {
+      "type": "Align",
+      "optional": true
+     },
+     "direction": {
+      "type": "\"vertical\" | \"horizontal\"",
+      "optional": true
+     }
+    }
+   },
+   "Log": {
+    "kind": "function",
+    "type": "(props: LogProps) => Element"
+   },
+   "LogLine": {
+    "kind": "interface",
+    "members": {
+     "level": {
+      "type": "\"debug\" | \"info\" | \"warn\" | \"error\"",
+      "optional": true
+     },
+     "source": {
+      "type": "string",
+      "optional": true
+     },
+     "text": {
+      "type": "string"
+     },
+     "time": {
+      "type": "string",
+      "optional": true
+     }
+    }
+   },
+   "LogProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "fill": {
+      "type": "boolean",
+      "optional": true
+     },
+     "follow": {
+      "type": "boolean",
+      "optional": true
+     },
+     "height": {
+      "type": "number",
+      "optional": true
+     },
+     "lines": {
+      "type": "Bindable<LogLine[]>"
+     }
+    }
+   },
+   "Meter": {
+    "kind": "function",
+    "type": "(props: MeterProps) => Element",
+    "since": "0.3"
+   },
+   "MeterPart": {
+    "kind": "interface",
+    "members": {
+     "label": {
+      "type": "string"
+     },
+     "tone": {
+      "type": "Tone",
+      "optional": true
+     },
+     "value": {
+      "type": "number"
+     }
+    },
+    "since": "0.3"
+   },
+   "MeterProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "items": {
+      "type": "Bindable<MeterPart[]>"
+     },
+     "label": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "legend": {
+      "type": "boolean",
+      "optional": true
+     },
+     "max": {
+      "type": "Bindable<number>",
+      "optional": true
+     },
+     "unit": {
+      "type": "string",
+      "optional": true
+     }
+    },
+    "since": "0.3"
+   },
+   "Modal": {
+    "kind": "function",
+    "type": "(props: ModalProps) => Element"
+   },
+   "ModalProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "content": {
+      "type": "Child"
+     },
+     "trigger": {
+      "type": "Child"
+     }
+    }
+   },
+   "Option": {
+    "kind": "interface",
+    "members": {
+     "label": {
+      "type": "string"
+     },
+     "value": {
+      "type": "string"
+     }
+    }
+   },
+   "Panel": {
+    "kind": "function",
+    "type": "(props: PanelProps) => Element"
+   },
+   "PanelProps": {
+    "kind": "interface",
+    "extends": [
+     "Common",
+     "Children"
+    ],
+    "members": {
+     "actions": {
+      "type": "Child[]",
+      "optional": true
+     },
+     "child": {
+      "type": "Child",
+      "optional": true
+     },
+     "fill": {
+      "type": "boolean",
+      "optional": true
+     },
+     "flush": {
+      "type": "boolean",
+      "optional": true
+     },
+     "height": {
+      "type": "number",
+      "optional": true
+     },
+     "icon": {
+      "type": "string",
+      "optional": true
+     },
+     "subtitle": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "title": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "tone": {
+      "type": "Bindable<Tone>",
+      "optional": true
+     }
+    }
+   },
+   "Progress": {
+    "kind": "function",
+    "type": "(props: ProgressProps) => Element"
+   },
+   "ProgressProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "label": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "tone": {
+      "type": "Bindable<Tone>",
+      "optional": true
+     },
+     "value": {
+      "type": "Bindable<number>"
+     },
+     "variant": {
+      "type": "\"bar\" | \"ring\"",
+      "optional": true
+     }
+    }
+   },
+   "Row": {
+    "kind": "function",
+    "type": "(props: RowProps) => Element"
+   },
+   "RowContext": {
+    "kind": "interface",
+    "generics": "<R>",
+    "members": {
+     "index": {
+      "type": "number"
+     },
+     "key": {
+      "type": "string"
+     },
+     "row": {
+      "type": "R"
+     }
+    }
+   },
+   "RowProps": {
+    "kind": "interface",
+    "extends": [
+     "BoxProps"
+    ],
+    "members": {
+     "wrap": {
+      "type": "boolean",
+      "optional": true
+     }
+    }
+   },
+   "Scroll": {
+    "kind": "function",
+    "type": "(props: ScrollProps) => Element"
+   },
+   "ScrollProps": {
+    "kind": "interface",
+    "extends": [
+     "Common",
+     "Children"
+    ],
+    "members": {
+     "child": {
+      "type": "Child",
+      "optional": true
+     },
+     "flush": {
+      "type": "boolean",
+      "optional": true
+     },
+     "height": {
+      "type": "number",
+      "optional": true
+     }
+    }
+   },
+   "Segmented": {
+    "kind": "function",
+    "type": "(props: SegmentedProps) => Element"
+   },
+   "SegmentedProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "label": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "onChange": {
+      "type": "Handler<{ value: string }>",
+      "optional": true
+     },
+     "options": {
+      "type": "Bindable<Option[]>"
+     },
+     "value": {
+      "type": "Bindable<string>",
+      "optional": true
+     }
+    }
+   },
+   "Select": {
+    "kind": "function",
+    "type": "(props: SelectProps) => Element"
+   },
+   "SelectProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "label": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "onChange": {
+      "type": "Handler<{ value: string }>",
+      "optional": true
+     },
+     "options": {
+      "type": "Bindable<Option[]>"
+     },
+     "placeholder": {
+      "type": "string",
+      "optional": true
+     },
+     "value": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "width": {
+      "type": "number",
+      "optional": true
+     }
+    }
+   },
+   "Series": {
+    "kind": "interface",
+    "members": {
+     "name": {
+      "type": "string"
+     },
+     "tone": {
+      "type": "Tone",
+      "optional": true
+     },
+     "values": {
+      "type": "number[]"
+     }
+    }
+   },
+   "Slider": {
+    "kind": "function",
+    "type": "(props: SliderProps) => Element"
+   },
+   "SliderProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "label": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "max": {
+      "type": "number",
+      "optional": true
+     },
+     "min": {
+      "type": "number",
+      "optional": true
+     },
+     "onChange": {
+      "type": "Handler<{ value: number }>",
+      "optional": true
+     },
+     "step": {
+      "type": "number",
+      "optional": true
+     },
+     "value": {
+      "type": "Bindable<number>",
+      "optional": true
+     }
+    }
+   },
+   "Spacer": {
+    "kind": "function",
+    "type": "(props: Common) => Element"
+   },
+   "Split": {
+    "kind": "function",
+    "type": "(props: SplitProps) => Element"
+   },
+   "SplitProps": {
+    "kind": "interface",
+    "extends": [
+     "Common",
+     "Children"
+    ],
+    "members": {
+     "axis": {
+      "type": "\"horizontal\" | \"vertical\"",
+      "optional": true
+     },
+     "ratio": {
+      "type": "Bindable<number>",
+      "optional": true
+     }
+    }
+   },
+   "Stat": {
+    "kind": "function",
+    "type": "(props: StatProps) => Element"
+   },
+   "StatProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "caption": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "delta": {
+      "type": "Bindable<string | number>",
+      "optional": true
+     },
+     "deltaTone": {
+      "type": "Bindable<Tone>",
+      "optional": true
+     },
+     "label": {
+      "type": "Bindable<string>"
+     },
+     "spark": {
+      "type": "Bindable<number[]>",
+      "optional": true
+     },
+     "tone": {
+      "type": "Bindable<Tone>",
+      "optional": true
+     },
+     "unit": {
+      "type": "string",
+      "optional": true
+     },
+     "value": {
+      "type": "Bindable<string | number>"
+     }
+    }
+   },
+   "Status": {
+    "kind": "function",
+    "type": "(props: StatusProps) => Element"
+   },
+   "StatusProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "busy": {
+      "type": "Bindable<boolean>",
+      "optional": true
+     },
+     "text": {
+      "type": "Bindable<string>"
+     },
+     "tone": {
+      "type": "Bindable<Tone>",
+      "optional": true
+     }
+    }
+   },
+   "Step": {
+    "kind": "interface",
+    "members": {
+     "detail": {
+      "type": "string",
+      "optional": true
+     },
+     "id": {
+      "type": "string"
+     },
+     "state": {
+      "type": "StepState",
+      "optional": true
+     },
+     "time": {
+      "type": "string",
+      "optional": true
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "since": "0.3"
+   },
+   "StepState": {
+    "kind": "type",
+    "type": "\"waiting\" | \"active\" | \"done\" | \"failed\" | \"skipped\"",
+    "since": "0.3"
+   },
+   "Steps": {
+    "kind": "function",
+    "type": "(props: StepsProps) => Element",
+    "since": "0.3"
+   },
+   "StepsProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "axis": {
+      "type": "\"vertical\" | \"horizontal\"",
+      "optional": true
+     },
+     "items": {
+      "type": "Bindable<Step[]>"
+     },
+     "onSelect": {
+      "type": "Handler<{ id: string; step: Step }>",
+      "optional": true
+     },
+     "progress": {
+      "type": "boolean",
+      "optional": true
+     },
+     "selected": {
+      "type": "Bindable<string | null>",
+      "optional": true
+     }
+    },
+    "since": "0.3"
+   },
+   "Surface": {
+    "kind": "function",
+    "type": "(props: SurfaceProps) => Element"
+   },
+   "SurfaceProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "height": {
+      "type": "number",
+      "optional": true
+     },
+     "surface": {
+      "type": "SurfaceObject | string"
+     }
+    }
+   },
+   "Table": {
+    "kind": "function",
+    "type": "<R = any>(props: TableProps<R>) => Element"
+   },
+   "TableAction": {
+    "kind": "interface",
+    "members": {
+     "icon": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "tone": {
+      "type": "Tone",
+      "optional": true
+     }
+    }
+   },
+   "TableCell": {
+    "kind": "interface",
+    "members": {
+     "busy": {
+      "type": "boolean",
+      "optional": true
+     },
+     "sort": {
+      "type": "string | number",
+      "optional": true
+     },
+     "text": {
+      "type": "string",
+      "optional": true
+     },
+     "tone": {
+      "type": "Tone",
+      "optional": true
+     },
+     "value": {
+      "type": "string | number | null",
+      "optional": true
+     }
+    }
+   },
+   "TableColumn": {
+    "kind": "interface",
+    "members": {
+     "align": {
+      "type": "\"start\" | \"center\" | \"end\"",
+      "optional": true
+     },
+     "cut": {
+      "type": "\"middle\"",
+      "optional": true
+     },
+     "key": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "\"text\" | \"mono\" | \"number\" | \"badge\" | \"status\" | \"progress\" | \"spark\"",
+      "optional": true
+     },
+     "minWidth": {
+      "type": "number",
+      "optional": true
+     },
+     "sortKey": {
+      "type": "string",
+      "optional": true
+     },
+     "title": {
+      "type": "string"
+     },
+     "tones": {
+      "type": "Record<string, Tone>",
+      "optional": true
+     },
+     "width": {
+      "type": "number",
+      "optional": true
+     }
+    }
+   },
+   "TableProps": {
+    "kind": "interface",
+    "generics": "<R = any>",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "actions": {
+      "type": "TableAction[]",
+      "optional": true
+     },
+     "columns": {
+      "type": "TableColumn[]"
+     },
+     "empty": {
+      "type": "string",
+      "optional": true
+     },
+     "fill": {
+      "type": "boolean",
+      "optional": true
+     },
+     "height": {
+      "type": "number",
+      "optional": true
+     },
+     "onAction": {
+      "type": "Handler<RowContext<R> & { action: string }>",
+      "optional": true
+     },
+     "onOpen": {
+      "type": "Handler<RowContext<R>>",
+      "optional": true
+     },
+     "onRow": {
+      "type": "Handler<RowContext<R>>",
+      "optional": true
+     },
+     "rowKey": {
+      "type": "string",
+      "optional": true
+     },
+     "rows": {
+      "type": "Bindable<R[]>"
+     },
+     "selected": {
+      "type": "Bindable<string | null>",
+      "optional": true
+     },
+     "sort": {
+      "type": "Bindable<{ key: string; desc?: boolean } | null>",
+      "optional": true
+     }
+    }
+   },
+   "Tabs": {
+    "kind": "function",
+    "type": "(props: TabsProps) => Element"
+   },
+   "TabsProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "tabs": {
+      "type": "Array<{ title: Bindable<string>; child: Child }>"
+     }
+    }
+   },
+   "TaskCard": {
+    "kind": "function",
+    "type": "(props: TaskCardProps) => Element",
+    "since": "0.3"
+   },
+   "TaskCardProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "assignee": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "code": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "labels": {
+      "type": "Bindable<string[]>",
+      "optional": true
+     },
+     "onClick": {
+      "type": "Handler",
+      "optional": true
+     },
+     "priority": {
+      "type": "Bindable<\"low\" | \"normal\" | \"high\">",
+      "optional": true
+     },
+     "progress": {
+      "type": "Bindable<number>",
+      "optional": true
+     },
+     "selected": {
+      "type": "Bindable<boolean>",
+      "optional": true
+     },
+     "status": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "title": {
+      "type": "Bindable<string>"
+     }
+    },
+    "since": "0.3"
+   },
+   "Text": {
+    "kind": "function",
+    "type": "(props: TextProps) => Element"
+   },
+   "TextField": {
+    "kind": "function",
+    "type": "(props: TextFieldProps) => Element"
+   },
+   "TextFieldProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "label": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "onChange": {
+      "type": "Handler<{ value: string }>",
+      "optional": true
+     },
+     "placeholder": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "rows": {
+      "type": "number",
+      "optional": true
+     },
+     "value": {
+      "type": "Bindable<string>",
+      "optional": true
+     },
+     "variant": {
+      "type": "\"shortText\" | \"longText\" | \"number\" | \"obscured\"",
+      "optional": true
+     }
+    }
+   },
+   "TextProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "children": {
+      "type": "Words",
+      "optional": true
+     },
+     "text": {
+      "type": "Bindable<string | number>",
+      "optional": true
+     },
+     "tone": {
+      "type": "Bindable<Tone>",
+      "optional": true
+     },
+     "variant": {
+      "type": "\"body\" | \"caption\" | \"h1\" | \"h2\" | \"h3\" | \"mono\" | \"strong\"",
+      "optional": true
+     }
+    }
+   },
+   "Timeline": {
+    "kind": "function",
+    "type": "(props: TimelineProps) => Element",
+    "since": "0.3"
+   },
+   "TimelineProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "fill": {
+      "type": "boolean",
+      "optional": true
+     },
+     "follow": {
+      "type": "boolean",
+      "optional": true
+     },
+     "height": {
+      "type": "number",
+      "optional": true
+     },
+     "items": {
+      "type": "Bindable<Entry[]>"
+     },
+     "onSelect": {
+      "type": "Handler<{ id: string; index: number; item: Entry }>",
+      "optional": true
+     }
+    },
+    "since": "0.3"
+   },
+   "Toolbar": {
+    "kind": "function",
+    "type": "(props: Common & Children) => Element"
+   },
+   "Tree": {
+    "kind": "function",
+    "type": "(props: TreeProps) => Element"
+   },
+   "TreeNode": {
+    "kind": "interface",
+    "members": {
+     "badge": {
+      "type": "string | number",
+      "optional": true
+     },
+     "children": {
+      "type": "TreeNode[]",
+      "optional": true
+     },
+     "detail": {
+      "type": "string",
+      "optional": true
+     },
+     "icon": {
+      "type": "string",
+      "optional": true
+     },
+     "id": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     },
+     "tone": {
+      "type": "Tone",
+      "optional": true
+     }
+    }
+   },
+   "TreeProps": {
+    "kind": "interface",
+    "extends": [
+     "Common"
+    ],
+    "members": {
+     "expanded": {
+      "type": "Bindable<string[]>",
+      "optional": true
+     },
+     "fill": {
+      "type": "boolean",
+      "optional": true
+     },
+     "height": {
+      "type": "number",
+      "optional": true
+     },
+     "nodes": {
+      "type": "Bindable<TreeNode[]>"
+     },
+     "onSelect": {
+      "type": "Handler<{ id: string; node: TreeNode }>",
+      "optional": true
+     },
+     "onToggle": {
+      "type": "Handler<{ id: string; node: TreeNode }>",
+      "optional": true
+     },
+     "selected": {
+      "type": "Bindable<string | null>",
+      "optional": true
+     }
+    }
+   },
+   "Words": {
+    "kind": "type",
+    "type": "string | number | boolean | null | undefined | { path: string } | Words[]"
+   },
+   "h": {
+    "kind": "function",
+    "type": "<P>(type: ((props: P) => Element) | string, props?: P | null, ...children: Child[]) => Element"
+   }
+  },
+  "kubiq/jsx-runtime": {
+   "Fragment": {
+    "kind": "const",
+    "type": "unique symbol"
+   },
+   "JSX.Element": {
+    "kind": "type",
+    "type": "KubiqElement"
+   },
+   "JSX.ElementChildrenAttribute": {
+    "kind": "interface",
+    "members": {
+     "children": {
+      "type": "{}"
+     }
+    }
+   },
+   "JSX.ElementType": {
+    "kind": "type",
+    "type": "(props: any) => KubiqElement | Child"
+   },
+   "JSX.IntrinsicAttributes": {
+    "kind": "interface",
+    "members": {
+     "key": {
+      "type": "string | number",
+      "optional": true
+     }
+    }
+   },
+   "JSX.IntrinsicElements": {
+    "kind": "interface",
+    "members": {}
+   },
+   "jsx": {
+    "kind": "function",
+    "type": "(type: unknown, props: unknown, key?: string | number) => KubiqElement"
+   },
+   "jsxs": {
+    "kind": "function",
+    "type": "(type: unknown, props: unknown, key?: string | number) => KubiqElement"
+   }
+  },
+  "page": {
+   "SpaceJson": {
+    "kind": "type",
+    "type": "null | boolean | number | string | SpaceJson[] | { [key: string]: SpaceJson }"
+   },
+   "SpacePage": {
+    "kind": "interface",
+    "generics": "<Data = any>",
+    "members": {
+     "call": {
+      "type": "<T = any>(name: string, ...args: unknown[]) => Promise<T>"
+     },
+     "data": {
+      "type": "Data",
+      "readonly": true
+     },
+     "emit": {
+      "type": "(name: string, data?: unknown) => void"
+     },
+     "on": {
+      "type": "(name: string, fn: (data: any) => void) => () => void"
+     },
+     "onTheme": {
+      "type": "(fn: (theme: SpaceTheme) => void) => () => void"
+     },
+     "theme": {
+      "type": "SpaceTheme",
+      "readonly": true
+     }
+    }
+   },
+   "SpaceTheme": {
+    "kind": "interface",
+    "members": {
+     "dark": {
+      "type": "boolean",
+      "readonly": true
+     },
+     "tokens": {
+      "type": "Readonly<Record<string, string>>",
+      "readonly": true
+     }
+    }
+   },
+   "Window": {
+    "kind": "interface",
+    "members": {
+     "space": {
+      "type": "SpacePage",
+      "readonly": true
+     }
+    }
+   },
+   "space": {
+    "kind": "const",
+    "type": "SpacePage"
+   }
+  },
+  "page.css": {
+   "--kubiq-font": {
+    "kind": "style"
+   },
+   "--kubiq-mono": {
+    "kind": "style"
+   },
+   "--kubiq-radius": {
+    "kind": "style"
+   },
+   ".primary": {
+    "kind": "style"
+   }
+  }
+ }
+}
