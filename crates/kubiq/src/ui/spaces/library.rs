@@ -22,8 +22,9 @@ pub struct Library {
     project: Option<ProjectId>,
 }
 
-/// The groups of the page, in their order. An added folder is one of the user's.
-fn groups(spaces: &[Listed]) -> [(&'static str, Vec<&Listed>); 4] {
+/// The groups of the page, in their order. An added folder is one of the user's. The built-in
+/// examples are there only when `examples` says so.
+fn groups(spaces: &[Listed], examples: bool) -> [(&'static str, Vec<&Listed>); 4] {
     let of = |kinds: &[Kind]| {
         let spaces = spaces.iter();
         spaces.filter(|s| kinds.contains(&s.kind)).collect()
@@ -32,7 +33,10 @@ fn groups(spaces: &[Listed]) -> [(&'static str, Vec<&Listed>); 4] {
         ("This project", of(&[Kind::Project])),
         ("Yours", of(&[Kind::Mine, Kind::Added])),
         ("Packages", of(&[Kind::Package])),
-        ("Examples", of(&[Kind::Example])),
+        (
+            "Examples",
+            of(if examples { &[Kind::Example] } else { &[] }),
+        ),
     ]
 }
 
@@ -114,7 +118,8 @@ impl Library {
 impl Render for Library {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hub = self.code.read(cx).hub.clone();
-        let groups = groups(&self.spaces).map(|(title, spaces)| {
+        let examples = hub.read(cx).examples();
+        let groups = groups(&self.spaces, examples).map(|(title, spaces)| {
             let cards = spaces.iter().map(|s| {
                 let off = !hub.read(cx).allows(&s.id);
                 space_card(&self.code, s, off)
@@ -126,7 +131,9 @@ impl Render for Library {
         let shown = groups
             .into_iter()
             .filter(|(title, cards)| !cards.is_empty() || (*title == "Yours" && self.listed));
-        let shown: Vec<AnyElement> = shown.map(|(title, cards)| group(title, cards)).collect();
+        let shown: Vec<AnyElement> = shown
+            .map(|(title, cards)| group(title, cards, examples))
+            .collect();
         div()
             .id("spaces-home-page")
             .size_full()
@@ -182,7 +189,7 @@ impl Render for Library {
     }
 }
 
-fn group(title: &'static str, cards: Vec<AnyElement>) -> AnyElement {
+fn group(title: &'static str, cards: Vec<AnyElement>, examples: bool) -> AnyElement {
     let none = cards.is_empty();
     div()
         .flex()
@@ -199,7 +206,10 @@ fn group(title: &'static str, cards: Vec<AnyElement>) -> AnyElement {
                 div()
                     .text_size(theme::font(Family::Chrome, Role::Body))
                     .text_color(theme::text_faint())
-                    .child("Nothing yet. Create a space, clone an example, or add a folder."),
+                    .child(match examples {
+                        true => "Nothing yet. Create a space, clone an example, or add a folder.",
+                        false => "Nothing yet. Create a space, or add a folder.",
+                    }),
             )
         })
         .child(div().flex().flex_wrap().gap_3().children(cards))
@@ -368,9 +378,8 @@ fn space_card(code: &Entity<Code>, s: &Listed, off: bool) -> AnyElement {
 mod tests {
     use super::*;
 
-    #[test]
-    fn each_space_is_in_one_group() {
-        let of = |kind| Listed {
+    fn listed(kind: Kind) -> Listed {
+        Listed {
             path: "/a".into(),
             id: "a".into(),
             manifest: None,
@@ -385,7 +394,11 @@ mod tests {
             kind,
             editable: true,
             forgettable: false,
-        };
+        }
+    }
+
+    #[test]
+    fn each_space_is_in_one_group() {
         let all = [
             Kind::Example,
             Kind::Mine,
@@ -393,8 +406,8 @@ mod tests {
             Kind::Added,
             Kind::Package,
         ]
-        .map(of);
-        let sizes = groups(&all).map(|(title, spaces)| (title, spaces.len()));
+        .map(listed);
+        let sizes = groups(&all, true).map(|(title, spaces)| (title, spaces.len()));
         let expected = [
             ("This project", 1),
             ("Yours", 2),
@@ -402,5 +415,13 @@ mod tests {
             ("Examples", 1),
         ];
         assert_eq!(sizes, expected);
+    }
+
+    #[test]
+    fn the_examples_are_there_only_when_asked_for() {
+        let all = [listed(Kind::Mine), listed(Kind::Example)];
+        let sizes = |examples| groups(&all, examples).map(|(_, spaces)| spaces.len());
+        assert_eq!(sizes(false), [0, 1, 0, 0]);
+        assert_eq!(sizes(true), [0, 1, 0, 1]);
     }
 }

@@ -26,7 +26,8 @@ while it runs.
 ### Where spaces come from
 
 The list has five kinds: the spaces of the project in front, the library of the user, added folders,
-packages and the examples of the build. A project keeps its spaces in `spaces/<name>`, so they are in
+packages and the examples of the build. The library and the settings show the examples only while
+*Enable dev settings* is on (`Tier::Dev`). An open example keeps running when it goes off. A project keeps its spaces in `spaces/<name>`, so they are in
 version control with it. A project whose own folder has a `space.toml` is a space too.
 
 ### Running one

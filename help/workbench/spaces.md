@@ -20,7 +20,7 @@ A space is a folder with a `space.toml` file, or one package file that ends in `
 
 | Part | What it does |
 |---|---|
-| **This project**, **Yours**, **Packages**, **Examples** | The list: the project's `spaces/` folder (or the project folder, when it has a `space.toml`), your library and added folders, packages, and the built-in examples |
+| **This project**, **Yours**, **Packages**, **Examples** | The list: the project's `spaces/` folder (or the project folder, when it has a `space.toml`), your library and added folders, packages, and the built-in examples. The examples show only while **Enable dev settings** is on in **Settings › Experimental** |
 | **New space…**, **Add folder…**, **Open package…** | Makes a space, or puts a folder or package of this computer on the list |
 | **Read the list again** | Reads the list from disk |
 | A card | **Open** runs it; **Edit code** or **See the code** opens the Space IDE; **Clone…** and **Package** copy or pack it; **Take it off the list** deletes no file |

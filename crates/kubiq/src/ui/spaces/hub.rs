@@ -41,6 +41,8 @@ pub struct Hub {
     project: Option<ProjectId>,
     /// The switches of the settings.
     rules: SpaceSettings,
+    /// Does the library show the built-in examples?
+    examples: bool,
     next: InstanceId,
     dark: Option<bool>,
 }
@@ -58,6 +60,7 @@ impl Hub {
             active: None,
             project: None,
             rules: SpaceSettings::default(),
+            examples: false,
             next: 1,
             dark: None,
         }
@@ -105,11 +108,13 @@ impl Hub {
         Hub::new(send)
     }
 
-    /// Take what the window shows now: its project, and the switches of the settings.
+    /// Take what the window shows now: its project, and the switches of the settings. `examples` is
+    /// `Enable dev settings`.
     pub fn follow(
         &mut self,
         project: Option<ProjectId>,
         rules: &SpaceSettings,
+        examples: bool,
         cx: &mut Context<Self>,
     ) {
         if self.project != project {
@@ -120,6 +125,15 @@ impl Hub {
             self.rules = rules.clone();
             cx.notify();
         }
+        if self.examples != examples {
+            self.examples = examples;
+            cx.notify();
+        }
+    }
+
+    /// Does the library show the built-in examples?
+    pub fn examples(&self) -> bool {
+        self.examples
     }
 
     /// The project in front. A space that opens now runs under it.

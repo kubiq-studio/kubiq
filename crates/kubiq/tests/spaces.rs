@@ -295,6 +295,21 @@ fn a_space_of_another_project_does_not_take_the_screen(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn the_examples_follow_the_dev_settings(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.mode(RailMode::SPACES, cx);
+    let shown = |cx: &mut TestAppContext| {
+        f.state
+            .read_with(cx, |app, cx| app.spaces.hub().unwrap().read(cx).examples())
+    };
+    assert!(!shown(cx));
+    f.act(cx, |app, _, cx| app.toggle_dev_settings(cx));
+    assert!(shown(cx));
+    f.act(cx, |app, _, cx| app.toggle_dev_settings(cx));
+    assert!(!shown(cx));
+}
+
+#[gpui::test]
 fn a_space_that_is_off_in_the_settings_does_not_open(cx: &mut TestAppContext) {
     let f = Fixture::open(cx);
     f.mode(RailMode::SPACES, cx);

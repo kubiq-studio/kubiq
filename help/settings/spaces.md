@@ -18,7 +18,7 @@ project. A change applies at once. A running space whose rules change starts aga
 |---|---|
 | **Run spaces** | Off: no space runs, and the running ones stop |
 | **What spaces may use** | One switch for each part: the network, files, programs, projects, tasks, agents and the clipboard |
-| **The spaces** | Each space with its kind (**Example**, **Library**, **Project**, **Added folder** or **Package**) and its own run switch |
+| **The spaces** | Each space with its kind (**Example**, **Library**, **Project**, **Added folder** or **Package**) and its own run switch. An example shows only while **Enable dev settings** is on in **Settings › Experimental** |
 | **Show the manifest** | Opens the inspector of one space |
 | **Refresh** | Reads the list again |
 

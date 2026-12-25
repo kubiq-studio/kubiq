@@ -232,6 +232,9 @@ fn page(id: &str, app: &AppState, layer: Layer, cx: &mut Context<AppState>) -> A
         body.push(scope_row(id, info, layer, cx));
     }
     body.push(section_label("The spaces").into_any_element());
+    // The library shows the built-in examples under the same switch.
+    let examples = app.offers(Tier::Dev);
+    let shown = |space: &Listed| examples || space.kind != Kind::Example;
     match &list.listed {
         None => body.push(
             kit::loading(
@@ -244,13 +247,14 @@ fn page(id: &str, app: &AppState, layer: Layer, cx: &mut Context<AppState>) -> A
             Status::Error,
             &format!("The list of spaces did not load: {why}"),
         )),
-        Some(Ok(spaces)) if spaces.is_empty() => {
+        Some(Ok(spaces)) if !spaces.iter().any(shown) => {
             body.push(section_note("There are no spaces yet."))
         }
         Some(Ok(spaces)) => {
             let open = list.expanded.as_deref();
             let rows = spaces
                 .iter()
+                .filter(|space| shown(space))
                 .map(|space| space_row(id, space, open == Some(space.path.as_str()), layer, cx));
             let rows: Vec<AnyElement> = rows.collect();
             body.push(div().flex().flex_col().children(rows).into_any_element());

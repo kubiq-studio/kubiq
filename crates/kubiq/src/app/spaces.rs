@@ -14,7 +14,7 @@ use kubiq_proto::spaces::{Event, InstanceId, Look, LookAgent, SpacesEvent, Space
 
 use super::{AppState, HostRef};
 use crate::state::RailMode;
-use crate::state::settings::Status;
+use crate::state::settings::{Status, Tier};
 use crate::state::windows::WindowRegistry;
 use crate::ui::spaces::docks::Docked;
 use crate::ui::spaces::hub::Hub;
@@ -231,7 +231,8 @@ impl AppState {
                 .unwrap_or_default(),
         };
         let rules = &self.workbench.settings.host.spaces;
-        hub.update(cx, |hub, cx| hub.follow(look.project, rules, cx));
+        let examples = self.offers(Tier::Dev);
+        hub.update(cx, |hub, cx| hub.follow(look.project, rules, examples, cx));
         if self.spaces.look.as_ref() != Some(&look) {
             self.spaces.look = Some(look.clone());
             let look = Message::Spaces(SpacesRequest::Look { look });

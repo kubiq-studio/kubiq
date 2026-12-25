@@ -1414,7 +1414,8 @@ keeps going.
   `open_remote_manager()` / `open_remote_connect()` / `open_remote_project_picker()` themselves.
   The **SSH profiles** block stays stable, and with it the Remote section: a database
   connection's tunnel dials them too.
-- *Enable dev settings* (`Tier::Dev`): the **Sink** rail mode (`Availability::When`), the
+- *Enable dev settings* (`Tier::Dev`): the **Sink** rail mode (`Availability::When`), the built-in
+  examples in the library and the settings of spaces, the
   **Extensions demo** section and the demo rail mode it gates. Switching a tier off with the window
   in a mode that leaves the rail moves the window to the first mode still on it.
 
