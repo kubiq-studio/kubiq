@@ -100,8 +100,9 @@ impl AppState {
         }
     }
 
-    /// Close an extension panel in every place, on screen or not.
-    pub(super) fn close_ext_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
+    /// Close an extension panel in every place, on screen or not. Its spec is told, as after a click
+    /// on its ×.
+    pub fn close_ext_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
         let panel = self.panels.get(&kind).cloned();
         self.closed_ext_panel(&kind, cx);
         // The tree still has the panel, and it leaves through a `Window`. The spec was told

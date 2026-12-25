@@ -5,8 +5,8 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-24
-verified: 2026-12-22
+updated: 2026-12-25
+verified: 2026-12-25
 depends_on: [tech-architecture]
 review_cycle: quarterly
 ---
@@ -7320,6 +7320,30 @@ so a plugin could give an agent an order in the user's name.
 code of Kubiq that fills it in, and never directly. The title of a task has no author, so a title that a
 plugin wrote shows only through the comment beside it. A build from before this decision cannot read a
 `tasks.toml` that holds such a comment.
+
+### D311 — A page that Kubiq does not trust opens in a guarded web view
+
+An edition can show a page of a third party, such as one of a plugin. `web_view::open_guarded` is the
+one entry for it. This amends `D265`.
+
+- **The page stays inside its scope.** The scope is an address that ends with `/`. The view refuses a
+  navigation to any other address, each new window and each download.
+- **It leaves nothing.** Its store is in memory and goes with the view.
+- **It has no way into Kubiq.** It has no message handler and no inspector.
+- **A script removes WebRTC and the capture calls** before the first script of the page. No content
+  policy stops them.
+- **The network of the page is not a duty of the view.** The server of the page sends the content
+  policy. The edition serves the page from an address that has one.
+- **An edition can close its panel.** `AppState::close_ext_panel` is public. A program that opened a
+  panel must also be able to take it away.
+
+**Why:** `open` and `open_browser` are for pages that Kubiq or the user chose. They let a page navigate
+to any address and keep a store. An edition cannot build a view of its own, because the sweep that
+hides a view is in this module.
+
+**Cost:** the native view covers what Kubiq draws in its place. On Windows, all in-memory stores of a
+process are one, so two guarded pages share cookies. A resource hint can still ask the DNS for a name.
+Linux has no embedded browser (`G243`), so an edition needs another way to show the page there.
 
 ## Related docs
 
