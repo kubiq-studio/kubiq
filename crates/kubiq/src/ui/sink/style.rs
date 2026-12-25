@@ -421,6 +421,64 @@ fn controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                 .into_any_element(),
         ),
         labelled(
+            "text_button \u{b7} any icon, and the danger style",
+            crate::ui::kit::text_button(
+                "sink-danger",
+                crate::ui::kit::ButtonStyle::Danger,
+                Some(IconName::Delete.into()),
+                "Delete",
+                |_, _, _| {},
+            )
+            .into_any_element(),
+        ),
+        labelled(
+            "text_button_if \u{b7} each style, off",
+            row([
+                crate::ui::kit::ButtonStyle::Primary,
+                crate::ui::kit::ButtonStyle::Secondary,
+                crate::ui::kit::ButtonStyle::Danger,
+                crate::ui::kit::ButtonStyle::Ghost,
+            ]
+            .into_iter()
+            .map(|style| {
+                crate::ui::kit::text_button_if(
+                    ElementId::Name(format!("sink-off-{style:?}").into()),
+                    style,
+                    None,
+                    format!("{style:?}"),
+                    false,
+                    "Nothing is picked.",
+                    |_, _, _| {},
+                )
+                .into_any_element()
+            })
+            .collect()),
+        ),
+        labelled(
+            "elided_middle",
+            div()
+                .flex()
+                .w(px(160.))
+                .child(crate::ui::kit::elided_middle(
+                    "sink-elided-middle",
+                    "payments-api-7f9c6d5b48-x2x9k",
+                    theme::text(),
+                    theme::font(theme::Family::Chrome, theme::Role::Body),
+                ))
+                .into_any_element(),
+        ),
+        labelled(
+            "icon_button_toned",
+            crate::ui::kit::icon_button_toned(
+                "sink-icon-toned",
+                IconName::Delete,
+                "Delete",
+                theme::danger(),
+                |_, _, _| {},
+            )
+            .into_any_element(),
+        ),
+        labelled(
             "icon_button",
             div()
                 .flex()
@@ -860,6 +918,18 @@ fn controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                     .collect();
                     spark(values, theme::db_chart(series), 72.0, 22.0)
                 }))
+                .into_any_element(),
+        ),
+        labelled(
+            "spark_fill \u{b7} with its wash, as wide as its box",
+            div()
+                .w(px(160.))
+                .h(px(28.))
+                .child(crate::ui::kit::spark_fill(
+                    vec![3.0, 4.0, 3.5, 5.0, 4.2, 6.0, 5.5, 7.0],
+                    theme::db_chart(1),
+                    true,
+                ))
                 .into_any_element(),
         ),
         labelled(

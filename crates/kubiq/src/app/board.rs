@@ -787,6 +787,7 @@ impl AppState {
                 project_id,
                 task_id,
                 text,
+                plugin: None,
             },
         );
         if let Some(board) = self.board_mut(cx) {

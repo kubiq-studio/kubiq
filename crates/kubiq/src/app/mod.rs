@@ -255,6 +255,11 @@ impl BusHub {
         cx.set_global(Self(hub));
     }
 
+    /// A client of the host for code that is not a window, such as a registered rail mode.
+    pub fn connect(cx: &App) -> bus::Client {
+        Self::read(cx).connect()
+    }
+
     fn read(cx: &App) -> &bus::Hub {
         &cx.global::<Self>().0
     }
@@ -1717,6 +1722,7 @@ mod settings;
 pub mod share;
 mod shell;
 mod sink;
+pub use sink::{a2ui_host, script_panel_host};
 mod size;
 pub mod ssh_connect;
 pub(crate) mod stats;

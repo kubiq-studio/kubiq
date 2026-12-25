@@ -2322,7 +2322,7 @@ fn describe(comment: &kubiq_proto::work::Comment) -> (HistoryKind, Option<AgentI
         LaunchRole::MissionReviewer => "mission reviewer",
     };
     match &comment.event {
-        None => (HistoryKind::Comment, None, with(comment.author.label())),
+        None => (HistoryKind::Comment, None, with(&comment.signature())),
         Some(event) => match event {
             RunEvent::Phase { to } => (
                 HistoryKind::Phase,

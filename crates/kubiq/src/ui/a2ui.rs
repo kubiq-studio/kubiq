@@ -20,36 +20,55 @@
 //!
 //! **Three platform limits.** GPUI has no video and no audio element, so `Video` and `AudioPlayer`
 //! are framed placeholders naming their URL. `Image` is framed too, and that one is a rule rather
-//! than a limit: nothing drawn from an agent's payload may fetch (`D115`). And the catalog's 59
-//! icon names are not Kubiq's set, so a name with no honest equivalent is drawn as the name.
+//! than a limit: nothing drawn from an agent's payload may fetch (`D115`). And an icon name that no
+//! set here knows is drawn as the name ([`icons`]).
+//!
+//! **What fills passes its height down.** A list, a tree or a table with `fill` takes the height its
+//! place has, and that works only when every container above it does too. `Ctx` holds which do
+//! ([`crate::state::a2ui::live::filling`]), and a host asks [`Ctx::fills`] whether to give the
+//! surface a definite height or a scroller.
 
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Entity, EntityId, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px, rems,
 };
-use gpui_component::input::Input;
+use gpui_component::input::{Input, Textarea};
 use gpui_component::{Icon, IconName, Sizable as _, Size};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::state::a2ui::live::Field;
+use crate::state::a2ui::live::{Area, Drag, Field, Host, Live, Range, area_rows, filling};
+use crate::state::a2ui::transient::{Memo, Transient};
 use crate::state::a2ui::{
-    Children, Component, Dynamic, Kind, MAX_DEPTH, Parsed, Scope, Surface, scoped,
+    Children, Component, Dynamic, Kind, MAX_DEPTH, MAX_NODES, Parsed, Scope, Surface, TabEntry,
+    scoped,
 };
 use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::eid2;
 use crate::ui::kit::{
-    card, check_box, choice_pill, field, ghost_button, icon_button, meter, mono, primary_button,
-    slab, toggle_pill,
+    ButtonStyle, check_box, choice_pill, field, icon_button_if, meter, mono, slab, text_button_if,
+    toggle_pill,
 };
 
+pub mod chart;
+pub mod controls;
+pub mod display;
+pub mod icons;
+pub mod layout;
 pub mod path;
 pub mod registry;
 pub mod svg;
+pub mod table;
+pub mod text;
+pub mod tone;
+pub mod tree;
+
+pub use icons::{icon, icon_for};
 
 /// A tab title was clicked: which `Tabs` component, and which of its entries.
 ///
@@ -74,15 +93,128 @@ pub type FireAction = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 /// template row a control belongs to, and a scope cannot survive into a closure.
 pub type WriteAction = Rc<dyn Fn(SharedString, Value, &mut Window, &mut App)>;
 
+/// A gesture on an extension component: its scoped key, the property that holds the action, and
+/// what the component adds to the action's context, such as the row that was clicked.
+///
+/// The view resolves it with [`Live::fire`], so an `onRow` becomes the same envelope a button's
+/// `action` does.
+pub type EventAction =
+    Rc<dyn Fn(SharedString, SharedString, Map<String, Value>, &mut Window, &mut App)>;
+
+/// How the host view draws a foreign surface for the `SurfaceView` component: the id of the surface,
+/// and the scoped key of the component that asks, for an element id.
+///
+/// The host keeps the chain of what it is drawing. This module does not know what a foreign surface
+/// holds, so it cannot see that one contains itself.
+pub type Embed<'a> = &'a dyn Fn(&str, &str) -> AnyElement;
+
+/// Ask the view that hosts the surface to draw again. For a change of interface state that no
+/// message carries: a menu that opened, a row under the pointer.
+pub type Redraw = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// How anything that happened on a surface leaves it.
+#[derive(Clone)]
+pub struct Hooks {
+    pub on_tab: TabAction,
+    pub on_modal: ModalAction,
+    pub on_action: FireAction,
+    pub on_value: WriteAction,
+    pub on_event: EventAction,
+    pub on_link: LinkAction,
+    pub redraw: Redraw,
+}
+
+impl Hooks {
+    /// Callbacks that do nothing, for a picture of a surface.
+    pub fn none() -> Self {
+        Self {
+            on_tab: Rc::new(|_, _, _, _| {}),
+            on_modal: Rc::new(|_, _, _| {}),
+            on_action: Rc::new(|_, _, _| {}),
+            on_value: Rc::new(|_, _, _, _| {}),
+            on_event: Rc::new(|_, _, _, _, _| {}),
+            on_link: std::sync::Arc::new(|_, _, _, _| {}),
+            redraw: Rc::new(|_, _| {}),
+        }
+    }
+}
+
+/// The callbacks of a surface that `view` owns through `host`. A link does nothing until the view
+/// sets `on_link`: what a link may open is the policy of the window, not of a surface.
+pub fn hooks<V: 'static>(host: &Host<V>, view: &Entity<V>) -> Hooks {
+    let on_tab = {
+        let (host, view) = (host.clone(), view.clone());
+        Rc::new(
+            move |id: SharedString, index: usize, _: &mut Window, cx: &mut App| {
+                view.update(cx, |this, cx| {
+                    if let Some(live) = host.live(this) {
+                        live.tabs.insert(id.to_string(), index);
+                    }
+                    cx.notify();
+                });
+            },
+        )
+    };
+    let on_modal = {
+        let (host, view) = (host.clone(), view.clone());
+        Rc::new(move |id: SharedString, _: &mut Window, cx: &mut App| {
+            view.update(cx, |this, cx| {
+                if let Some(live) = host.live(this) {
+                    live.toggle_modal(id.to_string());
+                }
+                cx.notify();
+            });
+        })
+    };
+    let on_value = {
+        let (host, view) = (host.clone(), view.clone());
+        Rc::new(
+            move |path: SharedString, value: Value, window: &mut Window, cx: &mut App| {
+                view.update(cx, |this, cx| host.write(this, &path, value, window, cx));
+            },
+        )
+    };
+    let on_event: EventAction = {
+        let (host, view) = (host.clone(), view.clone());
+        Rc::new(move |key, prop, extra, window, cx| {
+            view.update(cx, |this, cx| {
+                host.fire(this, &key, &prop, extra, window, cx)
+            });
+        })
+    };
+    let on_action = {
+        let on_event = on_event.clone();
+        Rc::new(
+            move |key: SharedString, window: &mut Window, cx: &mut App| {
+                on_event(key, "action".into(), Map::new(), window, cx)
+            },
+        )
+    };
+    let id: EntityId = view.entity_id();
+    Hooks {
+        on_tab,
+        on_modal,
+        on_action,
+        on_value,
+        on_event,
+        redraw: Rc::new(move |_, cx| cx.notify(id)),
+        ..Hooks::none()
+    }
+}
+
 /// Everything drawing a surface needs that is not in the surface.
 ///
-/// The data model and the field buffers are read; the five callbacks are how anything that happened
-/// leaves. They are plain closures, in the kit's own shape, so nothing under `ui/` names `AppState`.
+/// The data model and the buffers are read, and [`Hooks`] is how anything that happened leaves.
+/// They are plain closures, in the kit's own shape, so nothing under `ui/a2ui` names `AppState`.
 pub struct Ctx<'a> {
     pub surface: &'a Surface,
     pub model: &'a Value,
     /// One buffer per text input, by [`crate::state::a2ui::scoped`] key.
     pub fields: &'a HashMap<String, Field>,
+    /// One buffer per bound `longText` field, by the same key.
+    pub areas: &'a HashMap<String, Area>,
+    /// One state per bound slider, by the same key.
+    pub sliders: &'a HashMap<String, Drag>,
     /// What blocked the last action, by the scoped key of the input that refused it. Empty until
     /// something has actually been submitted — a form does not accuse a reader of a mistake they
     /// have not had a chance to make.
@@ -92,14 +224,64 @@ pub struct Ctx<'a> {
     pub blocked: bool,
     pub tabs: &'a HashMap<String, usize>,
     pub open_modal: Option<&'a str>,
-    pub on_tab: TabAction,
-    pub on_modal: ModalAction,
-    pub on_action: FireAction,
-    pub on_value: WriteAction,
-    pub on_link: LinkAction,
+    /// What the components remember between frames.
+    pub transient: Transient,
+    /// Moves with every change to the components or the model ([`Live::revision`]).
+    pub revision: u64,
+    pub hooks: Hooks,
+    /// Draws the `SurfaceView` component. With none, that component is a placeholder.
+    pub embed: Option<Embed<'a>>,
+    /// Write the pointer of every bound input under it. For a page about bindings, not for a tool.
+    pub show_bindings: bool,
     /// A picture of a surface and not a surface that a reader uses, such as a figure of an agent.
     /// A card does not answer the pointer, and no text of it loads a picture.
     pub still: bool,
+    filling: Rc<HashSet<String>>,
+    /// How many more components this render draws ([`MAX_NODES`]).
+    left: Cell<u32>,
+}
+
+impl<'a> Ctx<'a> {
+    /// The context of a live surface, or `None` while there is no surface to draw.
+    pub fn new(live: &'a Live, hooks: Hooks) -> Option<Self> {
+        let surface = live.surface.as_ref()?;
+        let filled = live.transient.of::<Memo<HashSet<String>>>("");
+        Some(Self {
+            surface,
+            model: &live.model,
+            fields: &live.fields,
+            areas: &live.areas,
+            sliders: &live.sliders,
+            invalid: &live.invalid,
+            blocked: live.blocked(),
+            tabs: &live.tabs,
+            open_modal: live.modal.as_deref(),
+            transient: live.transient.clone(),
+            revision: live.revision(),
+            hooks,
+            embed: None,
+            show_bindings: false,
+            still: false,
+            filling: filled.get(live.revision(), || filling(surface)),
+            left: Cell::new(MAX_NODES),
+        })
+    }
+
+    /// Let the `SurfaceView` component draw what the host view knows by id.
+    pub fn embed(mut self, embed: Embed<'a>) -> Self {
+        self.embed = Some(embed);
+        self
+    }
+
+    /// Whether the surface wants all the height it is given. The host then draws it in a box with a
+    /// definite height and no scroller, because a list in it scrolls by itself.
+    pub fn fills(&self) -> bool {
+        self.fills_at(&self.surface.root)
+    }
+
+    pub(crate) fn fills_at(&self, id: &str) -> bool {
+        self.filling.contains(id)
+    }
 }
 
 /// Draw a surface that has display components only, as a picture: nothing in it acts.
@@ -109,44 +291,58 @@ pub fn still(parsed: &Parsed) -> AnyElement {
         surface: &parsed.surface,
         model: &parsed.model,
         fields: &fields,
+        areas: &HashMap::new(),
+        sliders: &HashMap::new(),
         invalid: &invalid,
         blocked: false,
         tabs: &tabs,
         open_modal: None,
-        on_tab: Rc::new(|_, _, _, _| {}),
-        on_modal: Rc::new(|_, _, _| {}),
-        on_action: Rc::new(|_, _, _| {}),
-        on_value: Rc::new(|_, _, _, _| {}),
-        on_link: std::sync::Arc::new(|_, _, _, _| {}),
+        transient: Transient::default(),
+        revision: 0,
+        hooks: Hooks::none(),
+        embed: None,
+        show_bindings: false,
         still: true,
+        filling: Rc::new(filling(&parsed.surface)),
+        left: Cell::new(MAX_NODES),
     })
 }
 
-/// Whether the Markdown view would load something for this text, or read it as HTML.
-fn loads(text: &str) -> bool {
-    use markdown::mdast::Node;
-    fn any(node: &Node) -> bool {
-        matches!(
-            node,
-            Node::Image(_) | Node::ImageReference(_) | Node::Html(_)
-        ) || node.children().into_iter().flatten().any(any)
-    }
-    markdown::to_mdast(text, &markdown::ParseOptions::gfm()).map_or(true, |tree| any(&tree))
-}
-
-/// Draw a surface, from its root down.
+/// Draw a surface, from its root down. One that [`Ctx::fills`] takes the whole of its box.
 pub fn render(ctx: &Ctx) -> AnyElement {
-    node(ctx, &ctx.surface.root, 0, Scope::default())
+    let root = node(ctx, &ctx.surface.root, 0, Scope::default(), ctx.fills());
+    match ctx.fills() {
+        true => div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h(px(0.))
+            .child(root)
+            .into_any_element(),
+        false => root,
+    }
 }
 
 /// One component and everything under it.
 ///
 /// The depth counter is the cycle guard: the adjacency list may point two components at each other,
 /// and a renderer that followed that would never return.
-pub(crate) fn node(ctx: &Ctx, id: &str, depth: u32, scope: Scope<'_>) -> AnyElement {
-    if depth > MAX_DEPTH {
+///
+/// `across` says that the place is a column that stretches its children. A container there says its
+/// width, all of the place, and does not leave it to the stretch. The picture is the same. But the
+/// layout measures a child with no width of its own once more, and a column inside a column doubled
+/// the time at each level. It is wrong in a row, and in a column with another `align`: there a
+/// child is as wide as its content.
+///
+/// **Each level of a surface is a level of this recursion**, and a debug build gives each builder
+/// call its own room on the stack. So a function that calls back here holds no builder: it collects
+/// the children, and another function builds the box around them.
+pub(crate) fn node(ctx: &Ctx, id: &str, depth: u32, scope: Scope<'_>, across: bool) -> AnyElement {
+    let left = ctx.left.get();
+    if depth > MAX_DEPTH || left == 0 {
         return note(format!("‹too deep: {id}›"));
     }
+    ctx.left.set(left - 1);
     let Some(component) = ctx.surface.get(id) else {
         return missing(id);
     };
@@ -160,35 +356,43 @@ pub(crate) fn node(ctx: &Ctx, id: &str, depth: u32, scope: Scope<'_>) -> AnyElem
         return div().into_any_element();
     }
 
-    chrome(draw(ctx, component, depth, scope), component, scope)
+    let fills = ctx.fills_at(id);
+    let label = component
+        .accessibility
+        .as_ref()
+        .and_then(|access| access.label.as_ref())
+        .filter(|label| !label.is_empty());
+    if !fills && label.is_none() {
+        return draw(ctx, component, depth, scope, across);
+    }
+    // The wrapper is a column that stretches.
+    let inner = draw(ctx, component, depth, scope, true);
+    chrome(inner, component, label, fills, scope, across)
 }
 
-/// The two properties every component may carry whatever its type: how much of a row it takes, and
-/// what it says to something that is not looking at it.
+/// What every component gets whatever its type: the height its place has, when it fills, and what it
+/// says to something that is not looking at it.
 ///
 /// A wrapper rather than a builder call, because [`AnyElement`] cannot be restyled once it is
 /// erased — and only a wrapper when there is something to say, so an ordinary component pays
 /// nothing.
-fn chrome(inner: AnyElement, component: &Component, scope: Scope<'_>) -> AnyElement {
-    let label = component
-        .accessibility
-        .as_ref()
-        .and_then(|access| access.label.clone())
-        .filter(|label| !label.is_empty());
-    if component.weight.is_none() && label.is_none() {
-        return inner;
-    }
-
-    let mut wrapper = div()
+fn chrome(
+    inner: AnyElement,
+    component: &Component,
+    label: Option<&String>,
+    fills: bool,
+    scope: Scope<'_>,
+    across: bool,
+) -> AnyElement {
+    let wrapper = div()
         .flex()
         .flex_col()
         .min_w(px(0.))
         .min_h(px(0.))
+        .when(fills, |this| this.flex_1())
+        .when(across, |this| this.w_full())
         .child(inner);
-    if let Some(weight) = component.weight {
-        wrapper = wrapper.flex_grow(weight);
-    }
-    match label {
+    match label.cloned() {
         Some(label) => wrapper
             .id(eid2("a2ui-a11y", &component.id, scope.key()))
             .tooltip(move |window, cx| {
@@ -199,43 +403,211 @@ fn chrome(inner: AnyElement, component: &Component, scope: Scope<'_>) -> AnyElem
     }
 }
 
-/// One component, as itself.
-fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyElement {
+/// The least width of a child with a `weight` in a row that wraps. Under it the child goes to the
+/// next line.
+const WRAP_LEAST: f32 = 180.0;
+
+/// The `gap` of a payload, in the steps of four pixels that `container` counts in.
+fn gap_units(gap: Option<f32>) -> Option<f32> {
+    gap.map(|pixels| pixels.clamp(0.0, 64.0) / 4.0)
+}
+
+/// Which way a container lays its children, and whether its height is a definite one.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Flow {
+    Row,
+    /// A row whose children go to another line when they do not fit.
+    Wrap,
+    Column {
+        definite: bool,
+    },
+}
+
+/// A child of a flex container, with the share its `weight` asks for.
+///
+/// The weights of a row share its whole width, as `flex: <weight>` does. A share of the rest only
+/// would give the same column of a table another width in each row. In a column with no definite
+/// height there is nothing to share, so the weight says nothing there.
+pub(crate) fn placed(
+    ctx: &Ctx,
+    id: &str,
+    depth: u32,
+    scope: Scope<'_>,
+    flow: Flow,
+    across: bool,
+) -> AnyElement {
+    let weight = ctx.surface.get(id).and_then(|child| child.weight);
+    match weight.filter(|weight| *weight > 0.0) {
+        // The share is a column that stretches.
+        Some(weight) => share(node(ctx, id, depth, scope, true), weight, flow, across),
+        None => node(ctx, id, depth, scope, across),
+    }
+}
+
+fn share(child: AnyElement, weight: f32, flow: Flow, across: bool) -> AnyElement {
+    let share = div()
+        .flex()
+        .flex_col()
+        .when(across, |this| this.w_full())
+        .min_w(px(0.))
+        .flex_grow(weight)
+        .flex_shrink(1.);
+    match flow {
+        Flow::Row => share.flex_basis(px(0.)),
+        // A share of nothing fits on every line, so a child that shares a line has a least width.
+        Flow::Wrap => share
+            .flex_basis(px(0.))
+            .min_w(px(theme::scaled(WRAP_LEAST))),
+        Flow::Column { definite: true } => share.flex_basis(px(0.)).min_h(px(0.)),
+        Flow::Column { definite: false } => share,
+    }
+    .child(child)
+    .into_any_element()
+}
+
+/// One component, as itself. What holds others is here, and [`leaf`] has the rest.
+fn draw(
+    ctx: &Ctx,
+    component: &Component,
+    depth: u32,
+    scope: Scope<'_>,
+    across: bool,
+) -> AnyElement {
+    let id = component.id.as_str();
+    match &component.kind {
+        Kind::Row {
+            children,
+            justify,
+            align,
+            wrap,
+            gap,
+        } => container(
+            ctx,
+            depth,
+            scope,
+            children,
+            Shape {
+                flow: match wrap {
+                    true => Flow::Wrap,
+                    false => Flow::Row,
+                },
+                fills: ctx.fills_at(id),
+                across,
+                justify: justify.as_deref(),
+                align: align.as_deref(),
+                gap: gap_units(*gap).unwrap_or(2.0),
+            },
+        ),
+        Kind::Column {
+            children,
+            justify,
+            align,
+            gap,
+        } => container(
+            ctx,
+            depth,
+            scope,
+            children,
+            Shape {
+                flow: Flow::Column {
+                    definite: ctx.fills_at(id),
+                },
+                fills: ctx.fills_at(id),
+                across,
+                justify: justify.as_deref(),
+                align: align.as_deref(),
+                // The parts of a tool that fills its place touch, and their own rules part them.
+                gap: gap_units(*gap).unwrap_or(
+                    match ctx.fills_at(id) && has_toolbar(ctx, children) {
+                        true => 0.0,
+                        false => 3.0,
+                    },
+                ),
+            },
+        ),
+        Kind::List {
+            children,
+            direction,
+            align,
+        } => container(
+            ctx,
+            depth,
+            scope,
+            children,
+            Shape {
+                flow: match direction.as_deref() == Some("horizontal") {
+                    true => Flow::Row,
+                    false => Flow::Column { definite: false },
+                },
+                fills: false,
+                across,
+                justify: None,
+                align: align.as_deref(),
+                gap: 1.5,
+            },
+        ),
+        Kind::Card { child } => {
+            let child = match child {
+                Some(child) => node(ctx, child, depth + 1, scope, true),
+                None => note("empty card"),
+            };
+            card(child, ctx.still, ctx.fills_at(id), across)
+        }
+        Kind::Tabs { tabs } => {
+            if tabs.is_empty() {
+                return note("tabs with no entries");
+            }
+            let selected = ctx.tabs.get(id).copied().unwrap_or(0).min(tabs.len() - 1);
+            let page = node(ctx, &tabs[selected].child, depth + 1, scope, true);
+            tabbed(ctx, id, tabs, selected, page, scope, across)
+        }
+        Kind::Modal { trigger, content } => {
+            let trigger = match trigger {
+                Some(trigger) => node(ctx, trigger, depth + 1, scope, false),
+                None => note("modal with no trigger"),
+            };
+            let content = (ctx.open_modal == Some(id)).then(|| match content {
+                Some(content) => node(ctx, content, depth + 1, scope, true),
+                None => note("modal with no content"),
+            });
+            disclosure(ctx, id, trigger, content, scope, across)
+        }
+        // A component from a catalog other than the basic one. Kubiq's own is what the registry
+        // answers for; anything else draws the placeholder the protocol asks for.
+        Kind::Extension { component, props } => match registry::lookup(component) {
+            Some(draw) => draw(&registry::ExtCtx {
+                id,
+                key: &scoped(id, scope),
+                props,
+                ctx,
+                depth,
+                scope,
+                across,
+            }),
+            None => note(format!("unsupported component: {component}")),
+        },
+        _ => leaf(ctx, component, scope),
+    }
+}
+
+/// A component that draws no other one.
+fn leaf(ctx: &Ctx, component: &Component, scope: Scope<'_>) -> AnyElement {
     let id = component.id.as_str();
     let key = scoped(id, scope);
 
     match &component.kind {
-        Kind::Text { text, variant } => {
-            let body = display(ctx, text.as_ref(), scope);
-            let caption = variant.as_deref() == Some("caption");
-            let (role, colour) = match caption {
-                true => (Role::Meta, theme::text_muted()),
-                false => (Role::Body, theme::text()),
-            };
-            // The catalog says `Text` is a Markdown subset, and a heading drawn as its own hash is
-            // the reason to honour that. A run with no markup in it skips the block layout.
-            match markup(&body) && !(ctx.still && loads(&body)) {
-                true => div()
-                    .text_size(theme::font(Family::Chrome, role))
-                    .text_color(colour)
-                    .child(
-                        gpui_component::text::TextView::markdown(
-                            eid2("a2ui-md", id, scope.key()),
-                            body,
-                        )
-                        .on_link_click({
-                            let on_link = ctx.on_link.clone();
-                            move |target, event, window, cx| on_link(target, event, window, cx)
-                        }),
-                    )
-                    .into_any_element(),
-                false => div()
-                    .text_size(theme::font(Family::Chrome, role))
-                    .text_color(colour)
-                    .child(body)
-                    .into_any_element(),
-            }
-        }
+        Kind::Text {
+            text,
+            variant,
+            tone,
+        } => text::draw(
+            ctx,
+            id,
+            text.as_ref(),
+            variant.as_deref(),
+            tone.as_ref(),
+            scope,
+        ),
 
         // Framed, and not because a decoder is missing: a surface drawn from an agent's payload
         // makes no outbound request, so there is nothing to draw but where the picture would have
@@ -259,23 +631,30 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
                 .pipe_size(width, height)
         }
 
-        Kind::Icon { name } => {
+        Kind::Icon { name, tone, size } => {
+            let ink = match display(ctx, tone.as_ref(), scope) {
+                tone if tone.is_empty() => theme::text_muted(),
+                tone => tone::tone(&tone).ink,
+            };
             let value = name
                 .as_ref()
                 .map(|name| name.eval(ctx.model, scope))
                 .unwrap_or(Value::Null);
             // A name, or an object carrying `svgPath`, or a binding that resolved to either.
             if let Some(d) = value.get("svgPath").and_then(Value::as_str) {
-                return path::draw(eid2("a2ui-path", id, scope.key()), d, theme::text_muted());
+                return path::draw(eid2("a2ui-path", id, scope.key()), d, ink);
             }
             let name = value.as_str().unwrap_or_default();
-            match icon_for(name) {
-                Some(icon) => Icon::new(icon)
-                    .with_size(Size::Small)
-                    .text_color(theme::text_muted())
+            match icon(name) {
+                Some(icon) => icon
+                    .with_size(match size {
+                        Some(size) => Size::Size(px(theme::scaled(size.clamp(8.0, 128.0)))),
+                        None => Size::Small,
+                    })
+                    .text_color(ink)
                     .into_any_element(),
-                // The catalog names 59 icons and Kubiq's set is not that set. An unmapped name is
-                // shown as the name, rather than as a glyph that means something else.
+                // An unknown name is shown as the name, rather than as a glyph that means something
+                // else.
                 None => mono(format!("⬚ {name}"), theme::text_faint()).into_any_element(),
             }
         }
@@ -291,50 +670,6 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
             &display(ctx, url.as_ref(), scope),
         )
         .pipe_none(),
-
-        Kind::Row {
-            children,
-            justify,
-            align,
-        } => container(ctx, depth, scope, children, false, justify, align, 2.0),
-        Kind::Column {
-            children,
-            justify,
-            align,
-        } => container(ctx, depth, scope, children, true, justify, align, 3.0),
-        Kind::List {
-            children,
-            direction,
-            align,
-        } => container(
-            ctx,
-            depth,
-            scope,
-            children,
-            direction.as_deref() != Some("horizontal"),
-            &None,
-            align,
-            1.5,
-        ),
-
-        Kind::Card { child } => {
-            let child = match child {
-                Some(child) => node(ctx, child, depth + 1, scope),
-                None => note("empty card"),
-            };
-            match ctx.still {
-                true => slab(theme::border())
-                    .p_2()
-                    .gap_2()
-                    .child(child)
-                    .into_any_element(),
-                false => card(eid2("a2ui-card", id, scope.key()), theme::border(), false)
-                    .p_2()
-                    .gap_2()
-                    .child(child)
-                    .into_any_element(),
-            }
-        }
 
         Kind::Divider { axis } => match axis.as_deref() == Some("vertical") {
             // `self_stretch` rather than a full height: a divider has to draw whatever its row's
@@ -352,32 +687,71 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
         Kind::Button {
             child,
             variant,
+            label,
+            icon,
             action,
+            disabled,
+            disabled_reason,
             ..
-        } => button(
-            ctx,
-            id,
-            &key,
-            child.as_deref(),
-            variant.as_deref(),
-            action.is_some(),
-            depth,
-            scope,
-        ),
+        } => {
+            let disabled = disabled
+                .as_ref()
+                .is_some_and(|disabled| disabled.as_bool(ctx.model, scope));
+            let label = match label {
+                Some(label) => Some(display(ctx, Some(label), scope)),
+                None => child
+                    .as_deref()
+                    .map(|child| button_label(ctx, child, scope)),
+            };
+            let icon = match icon {
+                Some(icon) => icons::icon(&display(ctx, Some(icon), scope)),
+                None => child
+                    .as_deref()
+                    .and_then(|child| button_icon(ctx, child, scope)),
+            };
+            button(
+                ctx,
+                id,
+                &key,
+                label,
+                icon,
+                variant.as_deref(),
+                action.is_some(),
+                disabled.then(|| display(ctx, disabled_reason.as_deref(), scope)),
+                scope,
+            )
+        }
 
         Kind::TextField {
             label,
             value,
             placeholder,
             variant,
+            rows,
             ..
         } => {
+            let long = variant.as_deref() == Some("longText");
             let control = match ctx.fields.get(&key) {
+                // Several lines, and as many more as its text needs.
+                _ if let Some(area) = ctx.areas.get(&key) => field(theme::border(), false)
+                    .min_w(px(140.))
+                    .bg(theme::surface_raised())
+                    .child(
+                        Textarea::new(&area.input)
+                            .appearance(false)
+                            .bordered(false)
+                            .w_full()
+                            .text_size(theme::font(Family::Chrome, Role::Body)),
+                    )
+                    .into_any_element(),
                 // A bound field: the buffer *is* the value at the pointer, so there is one copy
                 // and a keystroke is already a write.
                 Some(field_state) => field(theme::border(), false)
-                    .h(px(26.))
-                    .px_2()
+                    .h(px(28.))
+                    .min_w(px(140.))
+                    // A field sits on a panel as often as on the page, and the panel has the kit's
+                    // own field colour.
+                    .bg(theme::surface_raised())
                     .child(
                         Input::new(&field_state.input)
                             .appearance(false)
@@ -395,8 +769,17 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
                         ),
                         false => (shown, theme::text()),
                     };
+                    let size = theme::font(Family::Chrome, Role::Body);
                     field(theme::border(), false)
-                        .h(px(26.))
+                        .map(|this| match long {
+                            true => this
+                                .items_start()
+                                .py_1()
+                                .min_h(size * 1.5 * area_rows(*rows) as f32),
+                            false => this.h(px(28.)),
+                        })
+                        .min_w(px(140.))
+                        .bg(theme::surface_raised())
                         .px_2()
                         .child(
                             div()
@@ -407,7 +790,6 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
                         .into_any_element()
                 }
             };
-            let _ = variant;
             labelled(
                 ctx,
                 label.as_ref(),
@@ -424,7 +806,7 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
                 .map(|value| value.as_bool(ctx.model, scope))
                 .unwrap_or(false);
             let write = value.as_ref().and_then(|value| value.write_target(scope));
-            let on_value = ctx.on_value.clone();
+            let on_value = ctx.hooks.on_value.clone();
             div()
                 .flex()
                 .flex_col()
@@ -455,7 +837,7 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
                                 .child(display(ctx, label.as_ref(), scope)),
                         ),
                 )
-                .children(binding_note(value.as_ref()))
+                .children(binding_note(ctx, value.as_ref()))
                 .children(invalid_note(ctx.invalid.get(&key)))
                 .into_any_element()
         }
@@ -468,78 +850,35 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
             steps,
             ..
         } => {
-            let min = min.unwrap_or(0.);
-            let max = max.unwrap_or(1.);
+            let range = Range::of(*min, *max, *steps);
             let now = value
                 .as_ref()
-                .and_then(|value| value.as_f64(ctx.model, scope))
-                .map(|v| v as f32)
-                .unwrap_or(min);
-            let span = max - min;
-            let fraction = match span.abs() < f32::EPSILON {
-                true => 0.,
-                false => ((now - min) / span).clamp(0., 1.),
-            };
-            // The catalog's `steps` is the number of discrete divisions, so one nudge is one
-            // division — and with none named, a hundredth of the span is a reasonable grain.
-            let grain = match steps.unwrap_or(0) {
-                0 => span / 100.0,
-                steps => span / steps as f32,
-            };
-            let write = value.as_ref().and_then(|value| value.write_target(scope));
-            let nudge = |delta: f32| {
-                let write = write.clone();
-                let on_value = ctx.on_value.clone();
-                move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                    if let Some(path) = &write {
-                        let next = (now + delta).clamp(min.min(max), max.max(min));
-                        on_value(
-                            SharedString::from(path.clone()),
-                            serde_json::json!(next),
-                            window,
-                            cx,
-                        );
-                    }
+                .and_then(|value| value.as_f64(ctx.model, scope));
+            let now = range.read(now);
+            let track = match ctx.sliders.get(&key) {
+                Some(drag) => {
+                    let tip = display(ctx, label.as_ref(), scope);
+                    let tip = if tip.is_empty() { "Value".into() } else { tip };
+                    let id = eid2("a2ui-slider", id, scope.key());
+                    crate::ui::kit::Slider::new(id, &drag.state, tip).into_any_element()
+                }
+                // A literal has nowhere to write, so it is a reading and not a control.
+                None => {
+                    let along = (now - range.min) / (range.max - range.min);
+                    meter(along, theme::accent()).into_any_element()
                 }
             };
             let control = div()
-                .w(px(220.))
                 .flex()
-                .flex_col()
-                .gap_1()
-                .child(meter(fraction, theme::accent()))
-                // A meter does not drag, so the value is moved the way every other number in the
-                // window is moved. Stated as the limit it is: `kit::stepper` itself is not reached
-                // for, because its two element ids are built from a `&'static str` and a component
-                // inside a template needs an id carrying which repeat it is.
+                .items_center()
+                .gap_3()
+                .child(div().flex_1().min_w(px(80.)).child(track))
                 .child(
-                    div()
+                    mono(format!("{}", range.round(now)), theme::text_muted())
+                        .min_w(px(36.))
                         .flex()
-                        .flex_none()
-                        .items_center()
-                        .child(icon_button(
-                            eid2("a2ui-slider-down", id, scope.key()),
-                            IconName::Minus,
-                            "Decrease",
-                            false,
-                            nudge(-grain),
-                        ))
-                        .child(
-                            div()
-                                .w(px(46.))
-                                .flex()
-                                .justify_center()
-                                .child(mono(format!("{now}"), theme::text_muted())),
-                        )
-                        .child(icon_button(
-                            eid2("a2ui-slider-up", id, scope.key()),
-                            IconName::Plus,
-                            "Increase",
-                            false,
-                            nudge(grain),
-                        )),
+                        .justify_end(),
                 )
-                .child(mono(format!("{now} ∈ [{min}, {max}]"), theme::text_faint()))
                 .into_any_element();
             labelled(
                 ctx,
@@ -581,7 +920,7 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
                 let on = chosen.iter().any(|held| held == &value);
                 let next = next_choice(&chosen, &value, single, on);
                 let write = write.clone();
-                let on_value = ctx.on_value.clone();
+                let on_value = ctx.hooks.on_value.clone();
                 let click = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                     if let Some(path) = &write {
                         on_value(
@@ -713,100 +1052,13 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
             )
         }
 
-        Kind::Tabs { tabs } => {
-            if tabs.is_empty() {
-                return note("tabs with no entries");
-            }
-            let selected = ctx.tabs.get(id).copied().unwrap_or(0).min(tabs.len() - 1);
-            let strip = tabs.iter().enumerate().map(|(index, tab)| {
-                let active = index == selected;
-                let on_tab = ctx.on_tab.clone();
-                let owner = SharedString::from(id.to_string());
-                div()
-                    .id(eid2("a2ui-tab", id, index))
-                    .h(px(30.))
-                    .px_3()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .border_b_2()
-                    .border_color(match active {
-                        true => theme::accent(),
-                        false => theme::border(),
-                    })
-                    .text_size(theme::font(Family::Chrome, Role::Body))
-                    .text_color(match active {
-                        true => theme::text(),
-                        false => theme::text_muted(),
-                    })
-                    .cursor_pointer()
-                    .hover(|this| this.bg(theme::hover()))
-                    .child(
-                        tab.title
-                            .as_ref()
-                            .map(|title| title.as_display_string(ctx.model, scope))
-                            .unwrap_or_default(),
-                    )
-                    .on_click(move |_, window, cx| on_tab(owner.clone(), index, window, cx))
-                    .into_any_element()
-            });
-
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(div().flex().children(strip))
-                .child(node(ctx, &tabs[selected].child, depth + 1, scope))
-                .into_any_element()
-        }
-
-        // Not `kit::modal`: a real overlay belongs to the page hosting this surface, and one is
-        // painted at the window origin. Inline disclosure is what a preview can honestly show.
-        Kind::Modal { trigger, content } => {
-            let on_modal = ctx.on_modal.clone();
-            let owner = SharedString::from(id.to_string());
-            let open = ctx.open_modal == Some(id);
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .id(eid2("a2ui-modal", id, scope.key()))
-                        .cursor_pointer()
-                        .child(match trigger {
-                            Some(trigger) => node(ctx, trigger, depth + 1, scope),
-                            None => note("modal with no trigger"),
-                        })
-                        .on_click(move |_, window, cx| on_modal(owner.clone(), window, cx)),
-                )
-                .when(open, |this| {
-                    this.child(
-                        slab(theme::accent())
-                            .bg(theme::surface_raised())
-                            .p_2()
-                            .gap_2()
-                            .child(match content {
-                                Some(content) => node(ctx, content, depth + 1, scope),
-                                None => note("modal with no content"),
-                            }),
-                    )
-                })
-                .into_any_element()
-        }
-
-        // A component from a catalog other than the basic one. Kubiq's own is what the registry
-        // answers for; anything else draws the placeholder the protocol asks for.
-        Kind::Extension { component, props } => match registry::lookup(component) {
-            Some(draw) => draw(&registry::ExtCtx {
-                id,
-                props,
-                ctx,
-                depth,
-                scope,
-            }),
-            None => note(format!("unsupported component: {component}")),
-        },
+        Kind::Row { .. }
+        | Kind::Column { .. }
+        | Kind::List { .. }
+        | Kind::Card { .. }
+        | Kind::Tabs { .. }
+        | Kind::Modal { .. }
+        | Kind::Extension { .. } => div().into_any_element(),
     }
 }
 
@@ -815,23 +1067,73 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
 /// **`align` defaults to `stretch`**, which is the catalog's default and not the one this renderer
 /// used to take — a `Column` of cards that does not fill its width is not what any payload written
 /// against the specification expects.
-#[allow(clippy::too_many_arguments)]
 fn container(
     ctx: &Ctx,
     depth: u32,
     scope: Scope<'_>,
     children: &Children,
-    column: bool,
-    justify: &Option<String>,
-    align: &Option<String>,
-    gap: f32,
+    shape: Shape<'_>,
 ) -> AnyElement {
-    let mut root = div()
-        .flex()
-        .gap(px(gap * 4.0))
-        .when(column, |this| this.flex_col());
+    let across = shape.stretches_across();
+    // A template is one component drawn once per element the pointer finds, with that element as
+    // the binding scope — which is what makes a relative path inside it resolve.
+    let kids: Vec<AnyElement> = match children.template() {
+        Some((path, template)) => {
+            let base = scope.resolve(path);
+            let count = crate::state::a2ui::value::get(ctx.model, &base)
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let one = |index: usize| {
+                let item = format!("{base}/{index}");
+                let scope = Scope {
+                    item: Some(&item),
+                    index: Some(index),
+                };
+                node(ctx, template, depth + 1, scope, across)
+            };
+            (0..count).map(one).collect()
+        }
+        None => {
+            let one = |id: &String| placed(ctx, id, depth + 1, scope, shape.flow, across);
+            children.ids().iter().map(one).collect()
+        }
+    };
+    arranged(shape, kids)
+}
 
-    root = match justify.as_deref() {
+/// How a container lays its children.
+struct Shape<'a> {
+    flow: Flow,
+    fills: bool,
+    /// Its own place, as [`node`] has it.
+    across: bool,
+    justify: Option<&'a str>,
+    align: Option<&'a str>,
+    gap: f32,
+}
+
+impl Shape<'_> {
+    /// Whether each child is as wide as the container, which is `across` for the children.
+    fn stretches_across(&self) -> bool {
+        matches!(self.flow, Flow::Column { .. })
+            && !matches!(self.align, Some("center" | "end" | "start"))
+    }
+}
+
+fn arranged(shape: Shape<'_>, kids: Vec<AnyElement>) -> AnyElement {
+    let root = div()
+        .flex()
+        .min_w(px(0.))
+        .gap(rems(shape.gap * 0.25))
+        .map(|this| match shape.flow {
+            Flow::Row => this,
+            Flow::Wrap => this.flex_wrap(),
+            Flow::Column { .. } => this.flex_col(),
+        })
+        .when(shape.across, |this| this.w_full())
+        .when(shape.fills, |this| this.flex_1().min_h(px(0.)));
+
+    let root = match shape.justify {
         Some("center") => root.justify_center(),
         Some("end") => root.justify_end(),
         Some("spaceBetween") => root.justify_between(),
@@ -839,55 +1141,122 @@ fn container(
         Some("spaceEvenly") => root.justify_evenly(),
         _ => root.justify_start(),
     };
-    root = match align.as_deref() {
+    let root = match shape.align {
         Some("center") => root.items_center(),
         Some("end") => root.items_end(),
         Some("start") => root.items_start(),
+        // A height that is passed down goes to every child of a row.
         _ => root.items_stretch(),
     };
+    root.children(kids).into_any_element()
+}
 
-    // A template is one component drawn once per element the pointer finds, with that element as
-    // the binding scope — which is what makes a relative path inside it resolve.
-    if let Some((path, template)) = children.template() {
-        let base = scope.resolve(path);
-        let count = crate::state::a2ui::value::get(ctx.model, &base)
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        return root
-            .children((0..count).map(|index| {
-                let item = format!("{base}/{index}");
-                node(
-                    ctx,
-                    template,
-                    depth + 1,
-                    Scope {
-                        item: Some(&item),
-                        index: Some(index),
-                    },
-                )
-            }))
-            .into_any_element();
-    }
+/// The box of a `Card`. Not `kit::card`: that one is a thing to pick, and a card of the catalog has
+/// no action.
+fn card(child: AnyElement, still: bool, fills: bool, across: bool) -> AnyElement {
+    slab(theme::border())
+        .map(|this| match still {
+            true => this.p_2(),
+            false => this.p_3(),
+        })
+        .gap_2()
+        .when(across, |this| this.w_full())
+        .when(fills && !still, |this| this.flex_1().min_h(px(0.)))
+        .child(child)
+        .into_any_element()
+}
 
-    root.children(children.ids().iter().map(|id| {
-        let child = node(ctx, id, depth + 1, scope);
-        let weight = ctx.surface.get(id).and_then(|child| child.weight);
-        match weight.filter(|_| ctx.still && !column) {
-            // In a figure the weights share the whole width of a row, as `flex: <weight>` does. A
-            // share of the rest only would give the same column of a table another width in each row.
-            Some(weight) => div()
+/// The strip of a `Tabs`, over the page that is in front.
+fn tabbed(
+    ctx: &Ctx,
+    id: &str,
+    tabs: &[TabEntry],
+    selected: usize,
+    page: AnyElement,
+    scope: Scope<'_>,
+    across: bool,
+) -> AnyElement {
+    let key = scoped(id, scope);
+    let strip = tabs.iter().enumerate().map(|(index, tab)| {
+        let on_tab = ctx.hooks.on_tab.clone();
+        let owner = SharedString::from(id.to_string());
+        let title = display(ctx, tab.title.as_ref(), scope);
+        let key = eid2("a2ui-tab", &key, index);
+        tab_button(key, title, index == selected, move |window, cx| {
+            on_tab(owner.clone(), index, window, cx)
+        })
+    });
+    let fills = ctx.fills_at(id);
+    let flush = ctx.fills_at(&tabs[selected].child);
+    div()
+        .flex()
+        .flex_col()
+        .when(across, |this| this.w_full())
+        .when(fills, |this| this.flex_1().min_h(px(0.)))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .border_b(px(theme::hairline()))
+                .border_color(theme::border())
+                .children(strip),
+        )
+        .child(
+            div()
                 .flex()
                 .flex_col()
+                .w_full()
                 .min_w(px(0.))
-                .flex_grow(weight)
-                .flex_shrink(1.)
-                .flex_basis(px(0.))
-                .child(child)
-                .into_any_element(),
-            None => child,
-        }
-    }))
-    .into_any_element()
+                // What fills is flush, like a list under the tabs of the window.
+                .when(!flush, |this| this.pt_3())
+                .when(fills, |this| this.flex_1().min_h(px(0.)))
+                .child(page),
+        )
+        .into_any_element()
+}
+
+/// A `Modal`, with its content under it when it is open. Not `kit::modal`: a real overlay belongs
+/// to the page hosting this surface, and one is painted at the window origin. Inline disclosure is
+/// what a preview can honestly show.
+fn disclosure(
+    ctx: &Ctx,
+    id: &str,
+    trigger: AnyElement,
+    content: Option<AnyElement>,
+    scope: Scope<'_>,
+    across: bool,
+) -> AnyElement {
+    let on_modal = ctx.hooks.on_modal.clone();
+    let owner = SharedString::from(id.to_string());
+    div()
+        .flex()
+        .flex_col()
+        .when(across, |this| this.w_full())
+        .gap_2()
+        .child(
+            div()
+                .id(eid2("a2ui-modal", id, scope.key()))
+                .cursor_pointer()
+                .child(trigger)
+                .on_click(move |_, window, cx| on_modal(owner.clone(), window, cx)),
+        )
+        .children(content.map(|content| {
+            slab(theme::accent())
+                .w_full()
+                .bg(theme::surface_raised())
+                .p_2()
+                .gap_2()
+                .child(content)
+        }))
+        .into_any_element()
+}
+
+/// Whether a column starts with a `Toolbar`, which is what makes it a tool and not a page.
+fn has_toolbar(ctx: &Ctx, children: &Children) -> bool {
+    let first = children.ids().first().and_then(|id| ctx.surface.get(id));
+    first.is_some_and(
+        |first| matches!(&first.kind, Kind::Extension { component, .. } if component == "Toolbar"),
+    )
 }
 
 /// A button, and the one place a surface can refuse to do what it was asked.
@@ -896,49 +1265,78 @@ fn button(
     ctx: &Ctx,
     id: &str,
     key: &str,
-    child: Option<&str>,
+    label: Option<SharedString>,
+    icon: Option<Icon>,
     variant: Option<&str>,
     has_action: bool,
-    depth: u32,
+    disabled: Option<SharedString>,
     scope: Scope<'_>,
 ) -> AnyElement {
+    // `disabled` holds the reason, which may be empty. A disabled button takes no press at all. One
+    // that a check blocks does, because the press is what shows the reader which input is wrong.
+    let enabled = disabled.is_none();
+    let reason = disabled.unwrap_or_default();
     let element_id = eid2("a2ui-button", id, scope.key());
-    let on_action = ctx.on_action.clone();
+    let on_action = ctx.hooks.on_action.clone();
     let fired = SharedString::from(key.to_string());
     let click = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
         on_action(fired.clone(), window, cx)
     };
 
-    // The catalog's own guidance: a button's child is usually a `Text`, and an `Icon` only for an
-    // icon-only button. An icon child drawn as a label would read as its component id, which is
-    // the payload's private name for it and means nothing to anybody looking at the screen.
-    if let Some(icon) = button_icon(ctx, child, scope) {
-        let inner = icon_button(element_id, icon, "Button", false, click).into_any_element();
-        return dimmed(inner, ctx.blocked && has_action);
-    }
-
-    let label = button_label(ctx, child, depth, scope);
-    let inner = match variant {
-        Some("primary") => primary_button(element_id, None, label, click).into_any_element(),
-        // The catalog's third variant: a label that is a button, with no chrome around it.
-        Some("borderless") => div()
-            .id(element_id)
-            .h(px(26.))
-            .px_1()
-            .flex()
-            .flex_none()
-            .items_center()
-            .text_size(theme::font(Family::Chrome, Role::Body))
-            .text_color(theme::accent())
-            .cursor_pointer()
-            .hover(|this| this.bg(theme::hover()))
-            .child(label)
-            .on_click(click)
-            .into_any_element(),
-        _ => ghost_button(element_id, None, label, click).into_any_element(),
+    let label = label.filter(|label| !label.is_empty());
+    let inner = match (icon, label) {
+        (Some(icon), None) => {
+            let tip = match reason.is_empty() {
+                true => "Button".into(),
+                false => reason,
+            };
+            icon_button_if(element_id, icon, tip, enabled, click).into_any_element()
+        }
+        (icon, label) => {
+            let style = match variant {
+                Some("primary") => ButtonStyle::Primary,
+                Some("danger") => ButtonStyle::Danger,
+                // The catalog's third variant: a label that is a button, with no chrome around it.
+                Some("borderless") => ButtonStyle::Ghost,
+                _ => ButtonStyle::Secondary,
+            };
+            let label = label.unwrap_or_else(|| "Button".into());
+            text_button_if(element_id, style, icon, label, enabled, reason, click)
+                .into_any_element()
+        }
     };
+    dimmed(inner, enabled && ctx.blocked && has_action)
+}
 
-    dimmed(inner, ctx.blocked && has_action)
+/// One title of a tab strip, marked on its bottom edge like every strip of the window.
+pub(crate) fn tab_button(
+    id: gpui::ElementId,
+    title: SharedString,
+    active: bool,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .id(id)
+        .h(px(theme::scaled(32.)))
+        .px_3()
+        .flex()
+        .flex_none()
+        .items_center()
+        .border_b_2()
+        .border_color(match active {
+            true => theme::accent(),
+            false => theme::transparent(),
+        })
+        .text_size(theme::font(Family::Chrome, Role::Body))
+        .text_color(match active {
+            true => theme::text(),
+            false => theme::text_muted(),
+        })
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::hover()).text_color(theme::text()))
+        .child(title)
+        .on_click(move |_, window, cx| on_click(window, cx))
+        .into_any_element()
 }
 
 /// A failing check disables the action rather than firing it, which is the catalog's own
@@ -951,13 +1349,15 @@ fn dimmed(inner: AnyElement, blocked: bool) -> AnyElement {
 }
 
 /// The glyph a button draws instead of a label, when its child is an `Icon` this build can draw.
-fn button_icon(ctx: &Ctx, child: Option<&str>, scope: Scope<'_>) -> Option<IconName> {
-    let Kind::Icon { name } = &ctx.surface.get(child?)?.kind else {
+///
+/// The catalog's own guidance: a button's child is usually a `Text`, and an `Icon` only for an
+/// icon-only button. A `svgPath` glyph has no name, so a button with one falls through to the
+/// labelled shapes rather than losing its action to a button with nothing in it.
+fn button_icon(ctx: &Ctx, child: &str, scope: Scope<'_>) -> Option<Icon> {
+    let Kind::Icon { name, .. } = &ctx.surface.get(child)?.kind else {
         return None;
     };
-    // A `svgPath` glyph is not an `IconName`, so an icon-only button carrying one falls through to
-    // the labelled shapes rather than losing its action to a button with nothing in it.
-    icon_for(name.as_ref()?.eval(ctx.model, scope).as_str()?)
+    icons::icon(name.as_ref()?.eval(ctx.model, scope).as_str()?)
 }
 
 /// The list a choice writes back, for a click on one option.
@@ -987,11 +1387,6 @@ fn display(ctx: &Ctx, prop: Option<&Dynamic>, scope: Scope<'_>) -> SharedString 
     )
 }
 
-/// Whether a run of text carries any of the markup `Text`'s Markdown subset would render.
-fn markup(text: &str) -> bool {
-    text.contains(['*', '_', '`', '[', '#'])
-}
-
 /// A label above a control, the pointer it writes to under it, and what refused it.
 fn labelled(
     ctx: &Ctx,
@@ -1013,7 +1408,7 @@ fn labelled(
                 .child(label)
         }))
         .child(control)
-        .children(binding_note(bound))
+        .children(binding_note(ctx, bound))
         .children(invalid_note(invalid))
         .into_any_element()
 }
@@ -1022,7 +1417,8 @@ fn labelled(
 ///
 /// A bound property now draws its *value*, which is the whole point of the data model — so this is
 /// the only thing left on the page that says where a keystroke went.
-fn binding_note(bound: Option<&Dynamic>) -> Option<AnyElement> {
+fn binding_note(ctx: &Ctx, bound: Option<&Dynamic>) -> Option<AnyElement> {
+    let bound = bound.filter(|_| ctx.show_bindings);
     bound.and_then(Dynamic::path).map(|path| {
         mono(format!("↳ {path}"), theme::text_faint())
             .text_size(theme::font(Family::Chrome, Role::Meta))
@@ -1125,61 +1521,14 @@ impl PipeSize for gpui::Div {
     }
 }
 
-/// What a button says: the text of its child, or whatever that child draws as.
-fn button_label(ctx: &Ctx, child: Option<&str>, depth: u32, scope: Scope<'_>) -> SharedString {
-    let Some(child) = child else {
-        return SharedString::from("Button");
-    };
-    let _ = depth;
-    match ctx.surface.get(child) {
-        Some(Component {
-            kind: Kind::Text { text, .. },
-            ..
-        }) => display(ctx, text.as_ref(), scope),
+/// What a button says for its child: the child's text, nothing for an icon that draws, or the
+/// child's id.
+fn button_label(ctx: &Ctx, child: &str, scope: Scope<'_>) -> SharedString {
+    if button_icon(ctx, child, scope).is_some() {
+        return SharedString::default();
+    }
+    match ctx.surface.get(child).map(|child| &child.kind) {
+        Some(Kind::Text { text, .. }) => display(ctx, text.as_ref(), scope),
         _ => SharedString::from(child.to_string()),
     }
-}
-
-/// The catalog's icon name, where Kubiq's set has one that means the same thing.
-///
-/// A2UI names 59 Material-flavoured icons and Kubiq draws a smaller, differently-shaped set. Only
-/// the honest matches are here — a name with no equivalent is drawn as the name, because a glyph
-/// that nearly means the right thing is worse than none.
-pub fn icon_for(name: &str) -> Option<IconName> {
-    Some(match name {
-        "accountCircle" => IconName::CircleUser,
-        "add" => IconName::Plus,
-        "arrowBack" => IconName::ArrowLeft,
-        "arrowForward" => IconName::ArrowRight,
-        "calendarToday" | "event" => IconName::Calendar,
-        "check" => IconName::Check,
-        "close" => IconName::Close,
-        "delete" => IconName::Delete,
-        "download" => IconName::ArrowDown,
-        "error" => IconName::CircleX,
-        "favorite" => IconName::Heart,
-        "favoriteOff" => IconName::HeartOff,
-        "folder" => IconName::Folder,
-        "info" => IconName::Info,
-        "locationOn" => IconName::Map,
-        "mail" => IconName::Inbox,
-        "menu" => IconName::Menu,
-        "moreHoriz" => IconName::Ellipsis,
-        "moreVert" => IconName::EllipsisVertical,
-        "notifications" => IconName::Bell,
-        "pause" => IconName::Pause,
-        "person" => IconName::User,
-        "play" => IconName::Play,
-        "refresh" => IconName::RotateCw,
-        "search" => IconName::Search,
-        "settings" => IconName::Settings,
-        "share" => IconName::ExternalLink,
-        "star" => IconName::Star,
-        "starOff" => IconName::StarOff,
-        "upload" => IconName::ArrowUp,
-        "visibility" => IconName::Eye,
-        "visibilityOff" => IconName::EyeOff,
-        "warning" => IconName::TriangleAlert,
-        _ => return None,
-    })
 }

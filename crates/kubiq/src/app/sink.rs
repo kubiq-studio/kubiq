@@ -3,8 +3,26 @@ use super::*;
 use kubiq_proto::projects::OriginVia;
 use kubiq_proto::work::AgentId;
 
+use crate::state::a2ui::action::Fired;
+use crate::state::a2ui::live::Host;
 use crate::state::conversation::Conversation;
 use crate::ui::sink::project::Form;
+
+/// The surface of the A2UI page: what it sends goes to its log and no further.
+pub fn a2ui_host() -> Host<AppState> {
+    Host::new(
+        |app: &mut AppState| Some(&mut app.sink.a2ui.live),
+        |_, _, _, _| {},
+    )
+}
+
+/// The panel a script on the script page declared: what it sends goes back to the script.
+pub fn script_panel_host() -> Host<AppState> {
+    Host::new(
+        |app: &mut AppState| Some(&mut app.sink.script.a2ui),
+        |app, fired, _, cx| app.script_panel_fired(fired, cx),
+    )
+}
 
 impl AppState {
     pub fn set_sink_section(&mut self, section: SinkSection, cx: &mut Context<Self>) {
@@ -286,49 +304,8 @@ impl AppState {
             }
         };
 
-        {
-            let live = &mut self.sink.a2ui.live;
-            live.error = None;
-            live.tabs.clear();
-            live.modal = None;
-            live.invalid.clear();
-            // Clearing the map is the whole teardown: a `Subscription` unsubscribes when it drops,
-            // so a field from the payload being replaced cannot still be writing into the model.
-            live.fields.clear();
-            live.surface = Some(parsed.surface.clone());
-            live.surface_id = parsed.surface_id.clone();
-            live.send_data_model = parsed.send_data_model;
-            live.model = parsed.model.clone();
-        }
-
-        // One buffer per text input, allocated here rather than while drawing: a render that
-        // allocated an entity would allocate a fresh one every frame.
-        for slot in crate::state::a2ui::live::input_slots(&parsed) {
-            let input = cx.new(|cx| {
-                gpui_component::input::InputState::new(window, cx).default_value(&slot.seed)
-            });
-            let path = slot.path.clone();
-            let subscription = cx.subscribe_in(
-                &input,
-                window,
-                move |this, input, event: &gpui_component::input::InputEvent, _window, cx| {
-                    if matches!(event, gpui_component::input::InputEvent::Change) {
-                        let typed = input.read(cx).value().to_string();
-                        this.sink
-                            .a2ui
-                            .live
-                            .set(&path, serde_json::Value::String(typed));
-                        cx.notify();
-                    }
-                },
-            );
-            self.sink.a2ui.live.fields.insert(
-                slot.key,
-                crate::state::a2ui::live::Field::new(input, slot.path, subscription),
-            );
-        }
-
-        cx.notify();
+        self.sink.a2ui.live.create(parsed);
+        a2ui_host().sync(self, window, cx);
     }
 
     /// Write one value into the drawn surface's data model, at a pointer the renderer resolved.
@@ -340,10 +317,10 @@ impl AppState {
         &mut self,
         pointer: String,
         value: serde_json::Value,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sink.a2ui.live.set(&pointer, value);
-        cx.notify();
+        a2ui_host().write(self, &pointer, value, window, cx);
     }
 
     /// A button on a drawn surface was clicked: send what it says, or refuse to.
@@ -353,63 +330,8 @@ impl AppState {
     /// An action carrying a function call is **reported and not run**: `openUrl` opens nothing,
     /// because nothing drawn from an agent's payload may move this window or reach the network
     /// (`D115`).
-    pub fn fire_a2ui_action(&mut self, key: String, cx: &mut Context<Self>) {
-        use crate::state::a2ui::{Action, action, live, scoped};
-
-        let Some(parsed) = self.sink.a2ui.live.parsed() else {
-            return;
-        };
-        let (component_id, item, index) = live::Live::scope_of(&key);
-        let scope = live::scope(item.as_ref(), index);
-
-        let Some(component) = parsed.surface.get(&component_id) else {
-            return;
-        };
-        let Some(what) = component.kind.button_action() else {
-            return;
-        };
-
-        let failures = action::blocking_checks(&parsed);
-        if !failures.is_empty() {
-            let count = failures.len();
-            self.sink.a2ui.live.invalid = failures.into_iter().collect();
-            self.sink.a2ui.live.record(format!(
-                "blocked: {count} check{} failed, nothing was sent",
-                if count == 1 { "" } else { "s" }
-            ));
-            cx.notify();
-            return;
-        }
-        self.sink.a2ui.live.invalid.clear();
-
-        let entry = match what {
-            Action::Event(event) => {
-                let envelope = action::envelope(
-                    &parsed.surface_id,
-                    &component_id,
-                    event,
-                    &parsed.model,
-                    scope,
-                    &chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-                    parsed.send_data_model,
-                );
-                serde_json::to_string_pretty(&envelope).unwrap_or_default()
-            }
-            // Reported, never performed. The one place that rule could be broken is the one place
-            // it is kept.
-            Action::Call(call) => format!(
-                "local call: {}({}) — reported, not performed",
-                call.call,
-                call.args.keys().cloned().collect::<Vec<_>>().join(", ")
-            ),
-            Action::Unknown(value) => format!(
-                "action in a shape this build does not know: {}",
-                serde_json::to_string(value).unwrap_or_default()
-            ),
-        };
-        let _ = scoped(&component_id, scope);
-        self.sink.a2ui.live.record(entry);
-        cx.notify();
+    pub fn fire_a2ui_action(&mut self, key: String, window: &mut Window, cx: &mut Context<Self>) {
+        a2ui_host().fire(self, &key, "action", Default::default(), window, cx);
     }
 
     /// Empty the A2UI page's record of what it has sent.
@@ -421,25 +343,6 @@ impl AppState {
     /// Bring the data model or the action log forward under the payload.
     pub fn show_a2ui_pane(&mut self, pane: crate::state::sink::A2uiPane, cx: &mut Context<Self>) {
         self.sink.a2ui.pane = pane;
-        cx.notify();
-    }
-
-    /// Bring one tab of a drawn `Tabs` forward. Navigation inside the preview, not a value: it
-    /// writes nothing into the data model.
-    pub fn select_a2ui_tab(&mut self, id: String, index: usize, cx: &mut Context<Self>) {
-        self.sink.a2ui.live.tabs.insert(id, index);
-        cx.notify();
-    }
-
-    /// Disclose a drawn `Modal`'s content, or fold the open one away. Only one is open at a time,
-    /// the same rule the window's own overlays follow.
-    pub fn toggle_a2ui_modal(&mut self, id: String, cx: &mut Context<Self>) {
-        let live = &mut self.sink.a2ui.live;
-        live.modal = if live.modal.as_deref() == Some(id.as_str()) {
-            None
-        } else {
-            Some(id)
-        };
         cx.notify();
     }
 
@@ -1140,49 +1043,8 @@ impl AppState {
             }
         };
 
-        {
-            let live = &mut self.sink.script.a2ui;
-            live.error = None;
-            live.tabs.clear();
-            live.modal = None;
-            live.invalid.clear();
-            // Clearing the map is the whole teardown: a `Subscription` unsubscribes when it drops,
-            // so a field from the payload being replaced cannot still be writing into the model.
-            live.fields.clear();
-            live.surface = Some(parsed.surface.clone());
-            live.surface_id = parsed.surface_id.clone();
-            live.send_data_model = parsed.send_data_model;
-            live.model = parsed.model.clone();
-        }
-
-        // One buffer per text input, allocated here rather than while drawing: a render that
-        // allocated an entity would allocate a fresh one every frame.
-        for slot in crate::state::a2ui::live::input_slots(&parsed) {
-            let input = cx.new(|cx| {
-                gpui_component::input::InputState::new(window, cx).default_value(&slot.seed)
-            });
-            let path = slot.path.clone();
-            let subscription = cx.subscribe_in(
-                &input,
-                window,
-                move |this, input, event: &gpui_component::input::InputEvent, _window, cx| {
-                    if matches!(event, gpui_component::input::InputEvent::Change) {
-                        let typed = input.read(cx).value().to_string();
-                        this.sink
-                            .script
-                            .a2ui
-                            .set(&path, serde_json::Value::String(typed));
-                        cx.notify();
-                    }
-                },
-            );
-            self.sink.script.a2ui.fields.insert(
-                slot.key,
-                crate::state::a2ui::live::Field::new(input, slot.path, subscription),
-            );
-        }
-
-        cx.notify();
+        self.sink.script.a2ui.create(parsed);
+        script_panel_host().sync(self, window, cx);
     }
 
     /// Forget the last run. The buffers are untouched — this clears the console, not the program.
@@ -1214,125 +1076,27 @@ impl AppState {
         cx.notify();
     }
 
-    /// Write one value into the preview surface's data model, at a pointer the renderer resolved.
-    /// Everything a control in the preview does ends here, exactly as [`Self::set_a2ui_value`]
-    /// ends every control on the A2UI page.
-    pub fn set_script_a2ui_value(
-        &mut self,
-        pointer: String,
-        value: serde_json::Value,
-        cx: &mut Context<Self>,
-    ) {
-        self.sink.script.a2ui.set(&pointer, value);
-        cx.notify();
-    }
-
-    /// Bring one tab of a drawn `Tabs` forward in the script preview. Navigation inside the
-    /// surface, not a value: it writes nothing into the data model.
-    pub fn select_script_a2ui_tab(&mut self, id: String, index: usize, cx: &mut Context<Self>) {
-        self.sink.script.a2ui.tabs.insert(id, index);
-        cx.notify();
-    }
-
-    /// Disclose a drawn `Modal`'s content in the script preview, or fold the open one away.
-    pub fn toggle_script_a2ui_modal(&mut self, id: String, cx: &mut Context<Self>) {
-        let live = &mut self.sink.script.a2ui;
-        live.modal = if live.modal.as_deref() == Some(id.as_str()) {
-            None
-        } else {
-            Some(id)
-        };
-        cx.notify();
-    }
-
-    /// A button on the script's panel was clicked: send what it says, or refuse to — and then
-    /// hand the event back to the script that declared the panel.
+    /// Hand what the script's panel sent back to the script that declared it.
     ///
-    /// The mirror of [`Self::fire_a2ui_action`], with the same rules — a failing check blocks, and
-    /// a function call is reported and never performed (`D115`) — plus the one thing this panel
-    /// has that the A2UI page's has not: an author. A declaration made with a handler re-runs the
-    /// script with the event in hand, because nothing survives a run and there is no closure left
-    /// to call. A declaration made without one does not, and the log says why.
-    pub fn fire_script_a2ui_action(&mut self, key: String, cx: &mut Context<Self>) {
-        use crate::state::a2ui::{Action, action, live, scoped};
-
-        let Some(parsed) = self.sink.script.a2ui.parsed() else {
+    /// A declaration made with a handler re-runs the script with the event in hand, because nothing
+    /// survives a run and there is no closure left to call. A declaration made without one does
+    /// not, and the log says why.
+    fn script_panel_fired(&mut self, fired: Fired, cx: &mut Context<Self>) {
+        let Fired::Event(sent) = fired else {
             return;
         };
-        let (component_id, item, index) = live::Live::scope_of(&key);
-        let scope = live::scope(item.as_ref(), index);
-
-        let Some(component) = parsed.surface.get(&component_id) else {
-            return;
-        };
-        let Some(what) = component.kind.button_action() else {
-            return;
-        };
-
-        let failures = action::blocking_checks(&parsed);
-        if !failures.is_empty() {
-            let count = failures.len();
-            self.sink.script.a2ui.invalid = failures.into_iter().collect();
+        if self.sink.script.ui.as_ref().is_some_and(|ui| ui.handler) {
+            let event = crate::state::script::ScriptEvent {
+                name: sent.name,
+                surface_id: sent.surface_id,
+                component_id: sent.component_id,
+            };
+            self.replay_sink_script(event, cx);
+        } else {
             self.sink.script.a2ui.record(format!(
-                "blocked: {count} check{} failed, nothing was sent",
-                if count == 1 { "" } else { "s" }
+                "{}: the declaration carried no handler, so nothing was replayed",
+                sent.name
             ));
-            cx.notify();
-            return;
-        }
-        self.sink.script.a2ui.invalid.clear();
-
-        let mut replay = None;
-        let entry = match what {
-            Action::Event(event) => {
-                let envelope = action::envelope(
-                    &parsed.surface_id,
-                    &component_id,
-                    event,
-                    &parsed.model,
-                    scope,
-                    &chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-                    parsed.send_data_model,
-                );
-                replay = Some(crate::state::script::ScriptEvent {
-                    name: event.name.clone(),
-                    surface_id: parsed.surface_id.clone(),
-                    component_id: component_id.clone(),
-                });
-                serde_json::to_string_pretty(&envelope).unwrap_or_default()
-            }
-            // Reported, never performed. The one place that rule could be broken is the one place
-            // it is kept.
-            Action::Call(call) => format!(
-                "local call: {}({}) — reported, not performed",
-                call.call,
-                call.args.keys().cloned().collect::<Vec<_>>().join(", ")
-            ),
-            Action::Unknown(value) => format!(
-                "action in a shape this build does not know: {}",
-                serde_json::to_string(value).unwrap_or_default()
-            ),
-        };
-        let _ = scoped(&component_id, scope);
-        self.sink.script.a2ui.record(entry);
-
-        let handled = self
-            .sink
-            .script
-            .ui
-            .as_ref()
-            .map(|ui| ui.handler)
-            .unwrap_or(false);
-        match (replay, handled) {
-            (Some(event), true) => self.replay_sink_script(event, cx),
-            (Some(event), false) => {
-                self.sink.script.a2ui.record(format!(
-                    "{}: the declaration carried no handler, so nothing was replayed",
-                    event.name
-                ));
-                cx.notify();
-            }
-            _ => cx.notify(),
         }
     }
 

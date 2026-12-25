@@ -49,7 +49,9 @@ use crate::state::overlay::Toast;
 use crate::state::settings::Status;
 use crate::theme;
 use crate::theme::{Family, Role};
-use crate::ui::kit::controls::{field, ghost_button, icon_button, primary_button};
+use crate::ui::kit::controls::{
+    ButtonStyle, field, ghost_button, icon_button, primary_button, text_button,
+};
 use crate::ui::kit::settings::label_block;
 
 /// One modal: a title, a body, and whatever actions the caller offers under it.
@@ -262,10 +264,12 @@ fn modal_frame(
                         .flex_1()
                         .min_w(px(0.))
                         .truncate()
-                        .text_size(theme::font(Family::Chrome, Role::Micro))
+                        .text_size(theme::font(Family::Chrome, Role::Title))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text_faint())
-                        .child(SharedString::from(title.to_uppercase()))
+                        .text_color(theme::text())
+                        // As the caller wrote it: a title can hold a name, and a name in upper
+                        // case is another name.
+                        .child(full.clone())
                         .tooltip(move |window, cx| {
                             gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx)
                         })
@@ -333,7 +337,8 @@ pub fn modal_note(text: &str) -> impl IntoElement {
 /// A question with two answers, on top of [`modal`].
 ///
 /// `danger` picks the edge colour: something irreversible reads in [`theme::danger`], an
-/// ordinary question in [`theme::accent`] — the same rule a modal's edge always follows. This
+/// ordinary question in [`theme::accent`] — the same rule a modal's edge always follows. The
+/// confirm button takes the same tone, so the button that destroys never looks like Save. This
 /// is the shape three hand-rolled confirms in the window used to repeat each with its own
 /// footer; they answer to this one instead.
 #[allow(clippy::too_many_arguments)]
@@ -368,8 +373,12 @@ pub fn confirm_modal(
             "Cancel",
             move |_, window, cx| cancel_dismiss(window, cx),
         ))
-        .child(primary_button(
+        .child(text_button(
             ElementId::Name(format!("{id}-confirm").into()),
+            match danger {
+                true => ButtonStyle::Danger,
+                false => ButtonStyle::Primary,
+            },
             None,
             confirm_label.to_string(),
             move |_, window, cx| on_confirm(window, cx),

@@ -56,6 +56,10 @@ mod work_demo;
 #[path = "capture/work.rs"]
 mod work_shots;
 
+/// The A2UI surfaces, in a view of their own that is not the workbench.
+#[path = "capture/a2ui.rs"]
+mod a2ui_shots;
+
 const W: f32 = 1440.;
 const H: f32 = 900.;
 

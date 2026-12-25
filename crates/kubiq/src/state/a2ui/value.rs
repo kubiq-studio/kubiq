@@ -8,13 +8,24 @@
 //! **Nothing here fails.** A pointer arrives from an agent, so it may index a string, walk past the
 //! end of an array, or be nonsense entirely. The protocol's answer everywhere is graceful
 //! degradation, so a read that cannot be made returns nothing and a write that cannot be made does
-//! nothing — no error type, no panic, and no half-written model.
+//! nothing — no panic, and no half-written model.
+//!
+//! **One write is refused aloud.** An index far past the end of a list asks for all the places before
+//! it, and a pointer of a few letters could fill the memory. So [`set`] counts what it has to add
+//! before it adds anything, and says what is wrong with a pointer that asks for too much.
 //!
 //! Two places the specification departs from RFC 6901 and both are load-bearing: `"/"` addresses
 //! the whole model alongside `""`, because that is what `updateDataModel` sends to replace it; and
 //! writing an explicit null *removes* what the pointer names rather than storing a null there.
 
 use serde_json::{Map, Value};
+
+/// The most empty places that one write adds to the lists of the model, over the whole pointer.
+pub const MAX_GAP: usize = 1000;
+
+/// The most segments of a pointer that writes. Each one can make a level of the model, and to drop a
+/// value takes the stack for each level.
+pub const MAX_SEGMENTS: usize = 128;
 
 /// The value at this pointer, or nothing when the model does not carry it.
 pub fn get<'a>(model: &'a Value, pointer: &str) -> Option<&'a Value> {
@@ -38,12 +49,63 @@ pub fn get<'a>(model: &'a Value, pointer: &str) -> Option<&'a Value> {
 /// index or the append token `-`, an object otherwise — and writing past the end of an array pads
 /// it with nulls. A null value removes what the pointer names instead of storing it, which is what
 /// `updateDataModel` means by an explicit null.
-pub fn set(model: &mut Value, pointer: &str, value: Value) {
+///
+/// A pointer that needs more than [`MAX_GAP`] empty places or has more than [`MAX_SEGMENTS`]
+/// segments changes nothing, and the error is a sentence for a person.
+pub fn set(model: &mut Value, pointer: &str, value: Value) -> Result<(), String> {
     if is_whole_document(pointer) {
         *model = value;
-        return;
+        return Ok(());
     }
     let path = segments(pointer);
+    if path.len() > MAX_SEGMENTS {
+        let count = path.len();
+        return Err(format!(
+            "a pointer has {count} segments, and the most is {MAX_SEGMENTS}"
+        ));
+    }
+    let gap = gap(model, &path, value.is_null());
+    if gap > MAX_GAP {
+        return Err(format!(
+            "`{pointer}` needs {gap} empty places in a list, and the most is {MAX_GAP}"
+        ));
+    }
+    write(model, &path, value);
+    Ok(())
+}
+
+/// How many empty places a write at this path adds to lists, before the ones it fills.
+fn gap(model: &Value, path: &[String], removing: bool) -> usize {
+    // More digits than a position can have are far past the end of every list.
+    let place = |segment: &str| match is_index(segment) {
+        true => index(segment).unwrap_or(usize::MAX),
+        false => 0,
+    };
+    let mut held = Some(model);
+    let mut gap = 0usize;
+    for (depth, segment) in path.iter().enumerate() {
+        // A removal adds nothing in the list that it removes from.
+        if removing && depth + 1 == path.len() {
+            break;
+        }
+        held = match held {
+            Some(Value::Object(map)) => map.get(segment),
+            Some(Value::Array(items)) => {
+                let at = place(segment);
+                gap = gap.saturating_add(at.saturating_sub(items.len()));
+                items.get(at)
+            }
+            // A new container is a list when its segment is an index.
+            _ => {
+                gap = gap.saturating_add(place(segment));
+                None
+            }
+        };
+    }
+    gap
+}
+
+fn write(model: &mut Value, path: &[String], value: Value) {
     let Some((last, parents)) = path.split_last() else {
         return;
     };
@@ -183,11 +245,11 @@ mod tests {
         assert_eq!(get(&model, "/"), Some(&model));
 
         let mut model = json!({"a": 1});
-        set(&mut model, "/", json!({"b": 2}));
+        set(&mut model, "/", json!({"b": 2})).unwrap();
         assert_eq!(model, json!({"b": 2}));
 
         let mut model = json!({"a": 1});
-        set(&mut model, "", Value::Null);
+        set(&mut model, "", Value::Null).unwrap();
         assert_eq!(model, Value::Null);
     }
 
@@ -209,53 +271,53 @@ mod tests {
         assert_eq!(get(&model, "/~01"), Some(&json!(3)));
 
         let mut model = json!({});
-        set(&mut model, "/a~1b", json!(true));
-        set(&mut model, "/c~0d", json!(true));
+        set(&mut model, "/a~1b", json!(true)).unwrap();
+        set(&mut model, "/c~0d", json!(true)).unwrap();
         assert_eq!(model, json!({"a/b": true, "c~d": true}));
     }
 
     #[test]
     fn intermediates_take_the_shape_the_next_segment_implies() {
         let mut model = json!({});
-        set(&mut model, "/user/name", json!("ada"));
+        set(&mut model, "/user/name", json!("ada")).unwrap();
         assert_eq!(model, json!({"user": {"name": "ada"}}));
 
         let mut model = json!({});
-        set(&mut model, "/rows/0/name", json!("ada"));
+        set(&mut model, "/rows/0/name", json!("ada")).unwrap();
         assert_eq!(model, json!({"rows": [{"name": "ada"}]}));
 
         let mut model = json!({"rows": "not a container"});
-        set(&mut model, "/rows/0", json!(1));
+        set(&mut model, "/rows/0", json!(1)).unwrap();
         assert_eq!(model, json!({"rows": [1]}));
     }
 
     #[test]
     fn dash_appends_and_gaps_pad() {
         let mut model = json!({"rows": [1]});
-        set(&mut model, "/rows/-", json!(2));
+        set(&mut model, "/rows/-", json!(2)).unwrap();
         assert_eq!(model, json!({"rows": [1, 2]}));
 
         let mut model = json!({});
-        set(&mut model, "/rows/-/name", json!("ada"));
+        set(&mut model, "/rows/-/name", json!("ada")).unwrap();
         assert_eq!(model, json!({"rows": [{"name": "ada"}]}));
 
         let mut model = json!({"rows": [1]});
-        set(&mut model, "/rows/3", json!(9));
+        set(&mut model, "/rows/3", json!(9)).unwrap();
         assert_eq!(model, json!({"rows": [1, null, null, 9]}));
     }
 
     #[test]
     fn null_removes_rather_than_stores() {
         let mut model = json!({"a": 1, "b": 2});
-        set(&mut model, "/a", Value::Null);
+        set(&mut model, "/a", Value::Null).unwrap();
         assert_eq!(model, json!({"b": 2}));
 
         let mut model = json!({"rows": [1, 2, 3]});
-        set(&mut model, "/rows/1", Value::Null);
+        set(&mut model, "/rows/1", Value::Null).unwrap();
         assert_eq!(model, json!({"rows": [1, 3]}));
 
         let mut model = json!({"rows": [1]});
-        set(&mut model, "/rows/9", Value::Null);
+        set(&mut model, "/rows/9", Value::Null).unwrap();
         assert_eq!(model, json!({"rows": [1]}));
     }
 
@@ -268,15 +330,44 @@ mod tests {
 
         let mut model = json!({"a": "text"});
         let before = model.clone();
-        set(&mut model, "/a/0/b", json!(1));
-        set(&mut model, "/////", json!(1));
+        set(&mut model, "/a/0/b", json!(1)).unwrap();
+        set(&mut model, "/////", json!(1)).unwrap();
         // A write through a scalar builds containers rather than panicking; the point is only that
         // nothing here unwinds.
         assert!(model.is_object());
         let _ = before;
 
         let mut model = Value::String("scalar".into());
-        set(&mut model, "/a", json!(1));
+        set(&mut model, "/a", json!(1)).unwrap();
         assert_eq!(model, Value::String("scalar".into()));
+    }
+
+    /// A pointer of a few letters cannot fill the memory. What is refused changes nothing.
+    #[test]
+    fn a_pointer_far_past_the_end_is_refused() {
+        let far = [
+            "/rows/4000000000".to_string(),
+            "/new/4000000000".to_string(),
+            "/rows/999999999/name".to_string(),
+            "/rows/99999999999999999999".to_string(),
+            format!("/rows/{}", 2 + MAX_GAP + 1),
+            // Each step is small, and together they are not.
+            "/deep/600/600".to_string(),
+            "/a".repeat(MAX_SEGMENTS + 1),
+        ];
+        for pointer in &far {
+            let held = json!({"rows": [1, 2]});
+            let mut model = held.clone();
+            assert!(set(&mut model, pointer, json!(1)).is_err(), "{pointer}");
+            assert_eq!(model, held, "{pointer}");
+        }
+
+        let mut model = json!({"rows": [1, 2]});
+        let last = 2 + MAX_GAP;
+        set(&mut model, &format!("/rows/{last}"), json!(9)).unwrap();
+        assert_eq!(model["rows"].as_array().unwrap().len(), last + 1);
+        // To remove what is not there needs no place.
+        set(&mut model, "/rows/4000000000", Value::Null).unwrap();
+        assert_eq!(model["rows"].as_array().unwrap().len(), last + 1);
     }
 }

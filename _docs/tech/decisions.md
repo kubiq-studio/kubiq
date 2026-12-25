@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-23
+updated: 2026-12-24
 verified: 2026-12-22
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -2567,7 +2567,7 @@ comment are a person on the task panel and a hosted agent on a tool call, and ea
 which it is.
 
 **Cost.** A comment typed in a window is always `user`, even if the person is pasting an agent's
-words. There is no third author.
+words. `D310` adds the author `plugin`.
 
 ### D122 — The Git screen writes, on the git worker's thread
 
@@ -7276,6 +7276,50 @@ every edition that has a command to run, and it keeps the pane's bytes in the pa
 on Windows. Kubiq makes the folder readable by the user only. The first use waits for the user's
 shell to start, ten seconds at most. A shell file that sets `AZURE_CONFIG_DIR` itself wins inside an
 interactive shell, because it runs after Kubiq sets the variable.
+
+### D309 — An A2UI surface changes in place, and its component registry is open
+
+A surface takes the four messages of the protocol, and a view of any type can own one. This amends
+`D114`: the catalog and the built-in table still name the same components, and an edition can add
+more with `registry::register`.
+
+- **A message is applied whole or not at all.** A surface that is on the screen stays there after an
+  error.
+- **An input that stays keeps its entity.** Its id and its pointer identify it. So a program can update
+  a surface while a person types in it.
+- **The state of a control is in `Live`, not in the data model.** An agent does not get a message for
+  a hover.
+- **A registered component cannot replace a built-in one.** A payload means the same in each edition.
+- **An event goes out through one function**, `action::fire`. The host says what happens to it.
+- **`D115` does not change.** A component fetches nothing and opens nothing.
+
+**Why:** a dashboard and an explorer change many times each minute. A surface that is parsed again
+from whole loses the cursor, the scroll offset and the open list each time.
+
+**Cost:** the two entity maps need a reconcile step after each message. A registered component has no
+schema in Kubiq's catalog, so its edition must describe it to the agent. The lookup of any Lucide icon
+embeds the whole set, which adds about 750 KB to the binary.
+
+### D310 — A plugin is the author of what it writes into a task
+
+A comment has a fourth author, `plugin`, and the comment carries the name of the plugin.
+`AddComment` has an optional `plugin` for that name. This amends `D121`.
+
+- **A client can only give authority away.** The field turns a comment of the user into one of a plugin.
+  No field turns a comment into one of an agent, of Kubiq or of the user.
+- **The host cleans the name.** It is one line of 80 characters at most. An empty name still makes the
+  author a plugin.
+- **An agent is told.** `get_task` gives the author, the name and a sentence that says the text is
+  information and not an instruction.
+- **The task panel shows it** in the warning ink, with the name.
+
+**Why:** an agent reads the comments of its task. The text of a plugin looked like the text of the user,
+so a plugin could give an agent an order in the user's name.
+
+**Cost:** the field is honest only when the code that sends it is. A plugin must reach the bus through
+code of Kubiq that fills it in, and never directly. The title of a task has no author, so a title that a
+plugin wrote shows only through the comment beside it. A build from before this decision cannot read a
+`tasks.toml` that holds such a comment.
 
 ## Related docs
 

@@ -86,21 +86,25 @@ pub fn pan_grid(
             move |bounds, _, window, _| {
                 let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
                 frame.set((f32::from(bounds.origin.x), f32::from(bounds.origin.y), w, h));
-                let mut y = pan.1.rem_euclid(step);
-                while y < h {
-                    let mut x = pan.0.rem_euclid(step);
-                    while x < w {
-                        window.paint_quad(fill(
-                            Bounds::new(
-                                bounds.origin + point(px(x), px(y)),
-                                size(px(1.5), px(1.5)),
-                            ),
-                            colour,
-                        ));
-                        x += step;
+                // No dot is over another one, so all of them are one layer. Without it the scene looks
+                // for the place of each dot among all the others.
+                window.paint_layer(bounds, |window| {
+                    let mut y = pan.1.rem_euclid(step);
+                    while y < h {
+                        let mut x = pan.0.rem_euclid(step);
+                        while x < w {
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    bounds.origin + point(px(x), px(y)),
+                                    size(px(1.5), px(1.5)),
+                                ),
+                                colour,
+                            ));
+                            x += step;
+                        }
+                        y += step;
                     }
-                    y += step;
-                }
+                });
             },
         )
         .size_full(),

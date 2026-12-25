@@ -303,12 +303,20 @@ impl<'a> Lexer<'a> {
         }
 
         let text = std::str::from_utf8(&self.bytes[start..self.at]).unwrap_or("");
-        text.parse::<f32>().map_err(|_| {
+        let number = text.parse::<f32>().map_err(|_| {
             format!(
                 "`{}` is followed by `{text}`, which is not a number",
                 command as char
             )
-        })
+        })?;
+        // The squares of an arc's radii and the painter's own arithmetic stay finite below this.
+        match number.abs() <= 1e6 {
+            true => Ok(number),
+            false => Err(format!(
+                "`{}` is followed by a number that is too large",
+                command as char
+            )),
+        }
     }
 
     /// Two numbers, which is what most commands take at a time.

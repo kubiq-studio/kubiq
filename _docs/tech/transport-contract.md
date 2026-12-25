@@ -1866,7 +1866,7 @@ sessions and agents are minted per project. A task id alone would not say which 
 | `RemoveStep` | UI → host | `project_id`, `task_id`, `step_id` | `TaskChanged` or `WorkError` |
 | `MoveStep` | UI → host | `project_id`, `task_id`, `step_id`, `to` | `TaskChanged` or `WorkError` |
 | `ToggleStep` | UI → host | `project_id`, `task_id`, `step_id` | `TaskChanged` or `WorkError` |
-| `AddComment` | UI → host | `project_id`, `task_id`, `text` | `TaskChanged` or `WorkError` |
+| `AddComment` | UI → host | `project_id`, `task_id`, `text`, `plugin?` | `TaskChanged` or `WorkError` |
 | `AssignAgent` | UI → host | `project_id`, `agent_id`, `task_id?` | `AgentChanged` or `WorkError` |
 | `SendToAgent` | UI → host | `project_id`, `agent_id`, `text` | `AgentChanged` or `WorkError` |
 | `WorkList` | host → UI | `project_id`, `sessions[]`, `agents[]`, `tasks[]` | — |
@@ -1905,9 +1905,10 @@ goes to every window — the same posture MCP task mutations already take (`D120
 **`project_id` is echoed on every reply**, and `task_id` on a `TaskDeleted`, because an answer
 arrives after the click that asked for it and the window may have moved on.
 
-**`AddComment` carries the text and nothing else.** The host stamps the author as `user`; an MCP
+**`AddComment` cannot choose an author.** The host stamps the author as `user`; an MCP
 tool that posts a comment stamps `agent`. The author is who wrote it, not a field the writer sets
-(`D121`).
+(`D121`). The one exception takes authority away: with `plugin`, the name of a plugin, the host stamps
+`plugin` and keeps the name (`D310`).
 
 **A move and an assignment are their own messages rather than fields on `UpdateTask`**, by the same
 test `D31` applies to the project family. `UpdateTask` is display only: it renames, re-describes and
@@ -2808,7 +2809,7 @@ Forty-seven records travel inside payloads.
 | `Step` | `id`, `title`, `state`, `owner?` |
 | `Label` | `name`, `colour` |
 | `Attachment` | `target`, `label?` |
-| `Comment` | `id`, `author`, `text`, `created_at` |
+| `Comment` | `id`, `author`, `text`, `created_at`, `plugin?` |
 | `TaskField` | one of `Shape?`, `Kind?`, `Level?`, `Parent?`, `References[]`, `Prerequisites[]`, `Attachments[]`, `Complexity?`, `AssignedTo?`, `Key?`, `Link?`, `Labels[]`, `Colour?` |
 | `WorkSession` | `id`, `name`, `branch`, `worktree` |
 | `WorkAgent` | `id`, `session`, `task?`, `parent?`, `name`, `title?`, `definition?`, `summary?`, `activity`, `branch`, `tokens`, `harness`, `model`, `context_pct`, `persistent`, `restorable`, `accept_all`, `debug_dump?`, `run_dir?`, `config_dir?`, `thread[]` |

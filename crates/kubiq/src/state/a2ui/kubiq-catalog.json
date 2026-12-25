@@ -3,7 +3,7 @@
   "$id": "https://kubiq.app/a2ui/v1_0/catalog.json",
   "catalogId": "https://kubiq.app/a2ui/v1_0/catalog.json",
   "protocolVersion": "1.0",
-  "instructions": "An `Svg`'s markup must be self-contained: no `<use>`, no `<image>`, no `href`, no external `url()`, and no `<script>` or `<foreignObject>` — the renderer refuses markup that reaches outside itself. Draw with `stroke=\"currentColor\"` or `fill=\"currentColor\"` when a mark should follow the interface's own text colour rather than a fixed one. An `Svg` is sized by its own `viewBox`, not by a width or height prop.",
+  "instructions": "An `Svg`'s markup must be self-contained: no `<use>`, no `<image>`, no `href`, no external `url()`, and no `<script>` or `<foreignObject>` — the renderer refuses markup that reaches outside itself. Draw with `stroke=\"currentColor\"` or `fill=\"currentColor\"` when a mark should follow the interface's own text colour rather than a fixed one. An `Svg` is sized by its own `viewBox`, not by a width or height prop. Build a tool from `Toolbar`, `Split`, `Panel`, `Tree` and `Table`: put `fill` on the list that scrolls, and `flush` on the panel around it. Build a dashboard from `Grid` and `Cell`: 12 columns, a `Stat` in a span of 3, a `Panel` with a `Chart` in a span of 4 to 8. Name a `tone` for what a thing means and never a colour. Show a state with `Status` or `Badge`, so that it has a word. Put lists in the data model and bind them, then change them with `updateDataModel`. Bind `value`, `selected`, `sort` and `expanded` when the program has to know them.",
   "$defs": {
     "anyComponent": {
       "anyOf": [
@@ -11,12 +11,966 @@
           "$ref": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json#/$defs/anyComponent"
         },
         {
+          "$ref": "#/$defs/Text"
+        },
+        {
+          "$ref": "#/$defs/Button"
+        },
+        {
+          "$ref": "#/$defs/Column"
+        },
+        {
+          "$ref": "#/$defs/Icon"
+        },
+        {
+          "$ref": "#/$defs/Row"
+        },
+        {
+          "$ref": "#/$defs/TextField"
+        },
+        {
+          "$ref": "#/$defs/Badge"
+        },
+        {
+          "$ref": "#/$defs/Cell"
+        },
+        {
+          "$ref": "#/$defs/Chart"
+        },
+        {
+          "$ref": "#/$defs/Code"
+        },
+        {
+          "$ref": "#/$defs/Empty"
+        },
+        {
+          "$ref": "#/$defs/Grid"
+        },
+        {
+          "$ref": "#/$defs/IconButton"
+        },
+        {
+          "$ref": "#/$defs/KeyValue"
+        },
+        {
+          "$ref": "#/$defs/Log"
+        },
+        {
+          "$ref": "#/$defs/Panel"
+        },
+        {
+          "$ref": "#/$defs/Progress"
+        },
+        {
+          "$ref": "#/$defs/Scroll"
+        },
+        {
+          "$ref": "#/$defs/Segmented"
+        },
+        {
+          "$ref": "#/$defs/Select"
+        },
+        {
+          "$ref": "#/$defs/Spacer"
+        },
+        {
+          "$ref": "#/$defs/Split"
+        },
+        {
+          "$ref": "#/$defs/Stat"
+        },
+        {
+          "$ref": "#/$defs/Status"
+        },
+        {
+          "$ref": "#/$defs/SurfaceView"
+        },
+        {
           "$ref": "#/$defs/Svg"
+        },
+        {
+          "$ref": "#/$defs/Table"
+        },
+        {
+          "$ref": "#/$defs/Toolbar"
+        },
+        {
+          "$ref": "#/$defs/Tree"
         }
       ]
     },
     "anyFunction": {
       "$ref": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json#/$defs/anyFunction"
+    },
+    "Tone": {
+      "description": "What a colour means. An unknown name is `default`.",
+      "anyOf": [
+        {
+          "enum": [
+            "default",
+            "accent",
+            "success",
+            "warning",
+            "danger",
+            "info",
+            "muted",
+            "chart-1",
+            "chart-2",
+            "chart-3",
+            "chart-4"
+          ]
+        },
+        {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DataBinding"
+        },
+        {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/FunctionCall"
+        }
+      ]
+    },
+    "DynamicValue": {
+      "description": "Any JSON value, or a binding. Bind a value that a reader changes.",
+      "anyOf": [
+        {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DataBinding"
+        },
+        {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/FunctionCall"
+        },
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "object",
+            "array",
+            "null"
+          ]
+        }
+      ]
+    },
+    "DynamicList": {
+      "description": "A list, or a binding to one.",
+      "anyOf": [
+        {
+          "type": "array"
+        },
+        {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DataBinding"
+        },
+        {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/FunctionCall"
+        }
+      ]
+    },
+    "Text": {
+      "type": "object",
+      "description": "`Text` of the basic catalog, with the `variant`s and the `tone` this renderer adds.",
+      "properties": {
+        "component": {
+          "const": "Text"
+        },
+        "text": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "variant": {
+          "enum": [
+            "body",
+            "caption",
+            "h1",
+            "h2",
+            "h3",
+            "mono",
+            "strong"
+          ]
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone"
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "Button": {
+      "type": "object",
+      "description": "`Button` of the basic catalog. `label` and `icon` replace a `child`. `onClick` is another name of `action`.",
+      "properties": {
+        "component": {
+          "const": "Button"
+        },
+        "child": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/ComponentId"
+        },
+        "label": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "icon": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "An icon name in kebab case, such as `box`, `server` or `database`."
+        },
+        "variant": {
+          "enum": [
+            "default",
+            "primary",
+            "borderless",
+            "danger"
+          ]
+        },
+        "action": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/Action"
+        },
+        "onClick": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/Action"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/CheckRule"
+          }
+        },
+        "disabled": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicBoolean",
+          "description": "The button is there and takes no press. False when absent."
+        },
+        "disabledReason": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "Why it takes no press. It is the tooltip of a disabled button."
+        }
+      },
+      "required": [
+        "component"
+      ]
+    },
+    "Column": {
+      "type": "object",
+      "description": "`Column` of the basic catalog, with the `gap` this renderer adds.",
+      "properties": {
+        "component": {
+          "const": "Column"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/ChildList"
+        },
+        "justify": {
+          "enum": [
+            "center",
+            "end",
+            "spaceAround",
+            "spaceBetween",
+            "spaceEvenly",
+            "start",
+            "stretch"
+          ]
+        },
+        "align": {
+          "enum": [
+            "start",
+            "center",
+            "end",
+            "stretch"
+          ]
+        },
+        "gap": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64,
+          "description": "Pixels between the children. 12 when absent, and 0 under a `Toolbar` that fills its place."
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "Icon": {
+      "type": "object",
+      "description": "`Icon` of the basic catalog, with the `tone` and the `size` this renderer adds.",
+      "properties": {
+        "component": {
+          "const": "Icon"
+        },
+        "name": {
+          "description": "A name, `{svgPath}` or a binding to either."
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone"
+        },
+        "size": {
+          "type": "number",
+          "minimum": 8,
+          "maximum": 128,
+          "description": "The side in pixels. 14 when absent."
+        }
+      },
+      "required": [
+        "component",
+        "name"
+      ]
+    },
+    "Row": {
+      "type": "object",
+      "description": "`Row` of the basic catalog, with the `wrap` and the `gap` this renderer adds.",
+      "properties": {
+        "component": {
+          "const": "Row"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/ChildList"
+        },
+        "justify": {
+          "enum": [
+            "center",
+            "end",
+            "spaceAround",
+            "spaceBetween",
+            "spaceEvenly",
+            "start",
+            "stretch"
+          ]
+        },
+        "align": {
+          "enum": [
+            "start",
+            "center",
+            "end",
+            "stretch"
+          ]
+        },
+        "wrap": {
+          "type": "boolean",
+          "description": "A child that does not fit goes to the next line. False when absent."
+        },
+        "gap": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64,
+          "description": "Pixels between the children. 8 when absent."
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "TextField": {
+      "type": "object",
+      "description": "`TextField` of the basic catalog, with the `rows` this renderer adds.",
+      "properties": {
+        "component": {
+          "const": "TextField"
+        },
+        "label": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "placeholder": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "variant": {
+          "enum": [
+            "longText",
+            "number",
+            "shortText",
+            "obscured"
+          ],
+          "description": "`longText` is a field of several lines that grows with its text."
+        },
+        "rows": {
+          "type": "number",
+          "description": "The least number of lines of a `longText`, 1 to 40. 3 when absent."
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/CheckRule"
+          }
+        }
+      },
+      "required": [
+        "component",
+        "label"
+      ]
+    },
+    "Badge": {
+      "type": "object",
+      "description": "A word on a soft fill of its tone. For a label or a category.",
+      "properties": {
+        "component": {
+          "const": "Badge"
+        },
+        "text": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone"
+        },
+        "icon": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "An icon name in kebab case, such as `box`, `server` or `database`."
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "Cell": {
+      "type": "object",
+      "description": "One place of a `Grid`. What is in it takes its height.",
+      "properties": {
+        "component": {
+          "const": "Cell"
+        },
+        "child": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/ComponentId"
+        },
+        "span": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "How many columns the cell takes in a wide window."
+        },
+        "height": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "Height in pixels at the normal scale of the interface."
+        }
+      },
+      "required": [
+        "component",
+        "child"
+      ]
+    },
+    "Chart": {
+      "type": "object",
+      "description": "Numbers as a picture, with the reading of each point under the pointer. Use `line` for change over time, `bar` to compare, `stacked` and `donut` for parts of a whole, `heatmap` for two dimensions, `gauge` for one value against a limit.",
+      "properties": {
+        "component": {
+          "const": "Chart"
+        },
+        "kind": {
+          "enum": [
+            "line",
+            "area",
+            "bar",
+            "stacked",
+            "scatter",
+            "donut",
+            "heatmap",
+            "gauge"
+          ]
+        },
+        "series": {
+          "$ref": "#/$defs/DynamicList",
+          "description": "The series: `{name, tone?, values}`. A value is a number, or null for a gap. A scatter takes `[x, y]` pairs. A donut has one slice for each series, or for each value of a single series. A heatmap has one row for each series. A gauge shows the last value of the first series."
+        },
+        "labels": {
+          "$ref": "#/$defs/DynamicList",
+          "description": "One label for each position of `values`. Labels that are times, dates or numbers are thinned when they do not fit. Any other label is cut."
+        },
+        "unit": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "`bytes`, `bytes/s`, `s`, `ms`, `%`, `ratio` (0 to 1, read as a percentage), or any word to put after the number."
+        },
+        "min": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber"
+        },
+        "max": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber"
+        },
+        "thresholds": {
+          "$ref": "#/$defs/DynamicList",
+          "description": "Lines to read the values against: `{value, tone}`."
+        },
+        "height": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "Height in pixels at the normal scale of the interface."
+        },
+        "fill": {
+          "type": "boolean",
+          "description": "Take all the height of the place. Use it for a list that scrolls by itself."
+        },
+        "legend": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicBoolean",
+          "description": "Shown by default when there is more than one series."
+        },
+        "smooth": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicBoolean",
+          "description": "Draw a curve through the points. It never goes past a point."
+        },
+        "onPoint": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/Action",
+          "description": "Pressed on a point. Adds `series`, `index`, `value` and `label` to the context."
+        },
+        "onRange": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/Action",
+          "description": "Dragged over a range. Adds `from`, `to`, `fromLabel` and `toLabel` to the context."
+        }
+      },
+      "required": [
+        "component",
+        "kind",
+        "series"
+      ]
+    },
+    "Code": {
+      "type": "object",
+      "description": "A source text, highlighted and read-only.",
+      "properties": {
+        "component": {
+          "const": "Code"
+        },
+        "text": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "language": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "A language name, such as `yaml`, `json`, `rust` or `bash`."
+        },
+        "height": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "Height in pixels at the normal scale of the interface."
+        },
+        "fill": {
+          "type": "boolean",
+          "description": "Take all the height of the place. Use it for a list that scrolls by itself."
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "Empty": {
+      "type": "object",
+      "description": "What a place with nothing in it says.",
+      "properties": {
+        "component": {
+          "const": "Empty"
+        },
+        "icon": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "An icon name in kebab case, such as `box`, `server` or `database`."
+        },
+        "title": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "text": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "child": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/ComponentId",
+          "description": "What to do about it, such as a button."
+        }
+      },
+      "required": [
+        "component",
+        "title"
+      ]
+    },
+    "Grid": {
+      "type": "object",
+      "description": "Rows and columns of `Cell`. In a narrow window a cell gets wider and the row wraps.",
+      "properties": {
+        "component": {
+          "const": "Grid"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/ChildList"
+        },
+        "columns": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "12 when absent."
+        },
+        "gap": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "Pixels between the cells. 12 when absent."
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "IconButton": {
+      "type": "object",
+      "description": "A button with an icon and no words.",
+      "properties": {
+        "component": {
+          "const": "IconButton"
+        },
+        "icon": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "An icon name in kebab case, such as `box`, `server` or `database`."
+        },
+        "label": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "What it does. It is the tooltip."
+        },
+        "active": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicBoolean"
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone"
+        },
+        "onClick": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/Action"
+        },
+        "disabled": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicBoolean",
+          "description": "The button is there and takes no press. False when absent."
+        },
+        "disabledReason": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "Why it takes no press. It is the tooltip of a disabled button."
+        }
+      },
+      "required": [
+        "component",
+        "icon",
+        "label"
+      ]
+    },
+    "KeyValue": {
+      "type": "object",
+      "description": "The facts about one thing. The keys take the width of the longest one, and half of the line at most.",
+      "properties": {
+        "component": {
+          "const": "KeyValue"
+        },
+        "items": {
+          "$ref": "#/$defs/DynamicList",
+          "description": "The pairs: `{key, value, tone?, mono?}`."
+        },
+        "columns": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "How many pairs share a line. 1 when absent."
+        }
+      },
+      "required": [
+        "component",
+        "items"
+      ]
+    },
+    "Log": {
+      "type": "object",
+      "description": "Lines of a log. A warning and an error are tinted.",
+      "properties": {
+        "component": {
+          "const": "Log"
+        },
+        "lines": {
+          "$ref": "#/$defs/DynamicList",
+          "description": "The lines, oldest first: `{time?, level?, source?, text}`, or bare text."
+        },
+        "height": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "Height in pixels at the normal scale of the interface."
+        },
+        "fill": {
+          "type": "boolean",
+          "description": "Take all the height of the place. Use it for a list that scrolls by itself."
+        },
+        "follow": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicBoolean",
+          "description": "Stay at the last line while lines arrive. True when absent. A reader who scrolls up is left alone."
+        }
+      },
+      "required": [
+        "component",
+        "lines"
+      ]
+    },
+    "Panel": {
+      "type": "object",
+      "description": "A titled surface around one child.",
+      "properties": {
+        "component": {
+          "const": "Panel"
+        },
+        "title": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "subtitle": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "icon": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "An icon name in kebab case, such as `box`, `server` or `database`."
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone"
+        },
+        "child": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/ComponentId"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/ComponentId"
+          },
+          "description": "Components at the end of the header, such as `IconButton`."
+        },
+        "flush": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicBoolean",
+          "description": "No space around the child. Use it for a table, a tree or a log."
+        },
+        "height": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "Height in pixels at the normal scale of the interface."
+        },
+        "fill": {
+          "type": "boolean",
+          "description": "Take all the height of the place. Use it for a list that scrolls by itself."
+        }
+      },
+      "required": [
+        "component"
+      ]
+    },
+    "Progress": {
+      "type": "object",
+      "description": "How far along something is.",
+      "properties": {
+        "component": {
+          "const": "Progress"
+        },
+        "value": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "0 to 1."
+        },
+        "label": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone"
+        },
+        "variant": {
+          "enum": [
+            "bar",
+            "ring"
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "value"
+      ]
+    },
+    "Scroll": {
+      "type": "object",
+      "description": "A child with more height than its place. With no `height` it takes all the height there is.",
+      "properties": {
+        "component": {
+          "const": "Scroll"
+        },
+        "child": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/ComponentId"
+        },
+        "flush": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicBoolean",
+          "description": "No space around the child."
+        },
+        "height": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "Height in pixels at the normal scale of the interface."
+        }
+      },
+      "required": [
+        "component",
+        "child"
+      ]
+    },
+    "Segmented": {
+      "type": "object",
+      "description": "One choice of two to five short options, all of them in view.",
+      "properties": {
+        "component": {
+          "const": "Segmented"
+        },
+        "label": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "options": {
+          "$ref": "#/$defs/DynamicList",
+          "description": "The options: `{label, value}` each, or bare values."
+        },
+        "value": {
+          "$ref": "#/$defs/DynamicValue"
+        },
+        "onChange": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/Action",
+          "description": "Adds `value` to the context."
+        }
+      },
+      "required": [
+        "component",
+        "options"
+      ]
+    },
+    "Select": {
+      "type": "object",
+      "description": "One choice from a list that drops down.",
+      "properties": {
+        "component": {
+          "const": "Select"
+        },
+        "label": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "options": {
+          "$ref": "#/$defs/DynamicList",
+          "description": "The options: `{label, value}` each, or bare values."
+        },
+        "value": {
+          "$ref": "#/$defs/DynamicValue"
+        },
+        "placeholder": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "width": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "Pixels. 180 when absent."
+        },
+        "onChange": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/Action",
+          "description": "Adds `value` to the context."
+        }
+      },
+      "required": [
+        "component",
+        "options"
+      ]
+    },
+    "Spacer": {
+      "type": "object",
+      "description": "Takes the free room of a row, and pushes what follows to its end.",
+      "properties": {
+        "component": {
+          "const": "Spacer"
+        }
+      },
+      "required": [
+        "component"
+      ]
+    },
+    "Split": {
+      "type": "object",
+      "description": "Two panes with a divider a reader drags. It takes all the height of its place, and stacks in a narrow window.",
+      "properties": {
+        "component": {
+          "const": "Split"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/ComponentId"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "axis": {
+          "enum": [
+            "horizontal",
+            "vertical"
+          ],
+          "description": "`horizontal` puts the two side by side."
+        },
+        "ratio": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "The share of the first pane, 0 to 1."
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "Stat": {
+      "type": "object",
+      "description": "One number that matters.",
+      "properties": {
+        "component": {
+          "const": "Stat"
+        },
+        "label": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "$ref": "#/$defs/DynamicValue"
+        },
+        "unit": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "The units of `Chart`. A number is then shortened."
+        },
+        "delta": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "The change, with its sign."
+        },
+        "deltaTone": {
+          "$ref": "#/$defs/Tone"
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone"
+        },
+        "spark": {
+          "$ref": "#/$defs/DynamicList",
+          "description": "Numbers, oldest first."
+        },
+        "caption": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        }
+      },
+      "required": [
+        "component",
+        "label",
+        "value"
+      ]
+    },
+    "Status": {
+      "type": "object",
+      "description": "A state: a coloured dot and the word for it.",
+      "properties": {
+        "component": {
+          "const": "Status"
+        },
+        "text": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString"
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone"
+        },
+        "busy": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicBoolean",
+          "description": "The thing is still going on."
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "SurfaceView": {
+      "type": "object",
+      "description": "Another surface of the application, drawn here.",
+      "properties": {
+        "component": {
+          "const": "SurfaceView"
+        },
+        "surface": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "The id of the surface."
+        },
+        "height": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "Height in pixels at the normal scale of the interface."
+        }
+      },
+      "required": [
+        "component",
+        "surface"
+      ]
     },
     "Svg": {
       "type": "object",
@@ -40,11 +994,196 @@
         "component",
         "markup"
       ]
+    },
+    "Table": {
+      "type": "object",
+      "description": "Records in rows. The header stays, a press on it sorts, and any number of rows scrolls.",
+      "properties": {
+        "component": {
+          "const": "Table"
+        },
+        "columns": {
+          "$ref": "#/$defs/DynamicList",
+          "description": "The columns: `{key, title, width?, minWidth?, cut?, sortKey?, align?, kind?, tones?}`. `kind` is `text`, `mono`, `number`, `badge`, `status`, `progress` or `spark`. `align` is `start`, `center` or `end`. `tones` maps a value of the cell to a tone. A column with no `width` shares the free room, and `minWidth` (150 when absent) is the least it takes. `cut: \"middle\"` keeps the end of a text that does not fit. `sortKey` names the field of a row to sort by in place of `key`."
+        },
+        "rows": {
+          "$ref": "#/$defs/DynamicList",
+          "description": "The rows: objects with the keys of the columns. A cell can be `{text, sort?, tone?, busy?}`, and `sort` is then what the column sorts by."
+        },
+        "rowKey": {
+          "type": "string",
+          "description": "The field of a row that is its identity. When absent it is `key`, then `id`, and then the place of the row, which a selection does not follow."
+        },
+        "selected": {
+          "$ref": "#/$defs/DynamicValue",
+          "description": "The identity of the selected row, as text."
+        },
+        "sort": {
+          "$ref": "#/$defs/DynamicValue",
+          "description": "`{key, desc}`, or null."
+        },
+        "actions": {
+          "$ref": "#/$defs/DynamicList",
+          "description": "Buttons on the row under the pointer: `{icon, label, name, tone?}`."
+        },
+        "height": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "Height in pixels at the normal scale of the interface."
+        },
+        "fill": {
+          "type": "boolean",
+          "description": "Take all the height of the place. Use it for a list that scrolls by itself."
+        },
+        "empty": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicString",
+          "description": "What the table says with no rows."
+        },
+        "onRow": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/Action",
+          "description": "A press on a row. Adds `row`, `key` and `index` to the context."
+        },
+        "onOpen": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/Action",
+          "description": "A double press on a row. Adds the same."
+        },
+        "onAction": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/Action",
+          "description": "A press on a button of a row. Adds the same and `action`, the name."
+        }
+      },
+      "required": [
+        "component",
+        "columns",
+        "rows"
+      ]
+    },
+    "Toolbar": {
+      "type": "object",
+      "description": "A row of controls over the thing they act on.",
+      "properties": {
+        "component": {
+          "const": "Toolbar"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/ChildList"
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "Tree": {
+      "type": "object",
+      "description": "Things inside other things.",
+      "properties": {
+        "component": {
+          "const": "Tree"
+        },
+        "nodes": {
+          "$ref": "#/$defs/DynamicList",
+          "description": "The roots: `{id, label, icon?, tone?, detail?, badge?, children?}`. An empty `children` is a node that can open and has nothing in it yet."
+        },
+        "selected": {
+          "$ref": "#/$defs/DynamicValue",
+          "description": "The id of the selected node."
+        },
+        "expanded": {
+          "$ref": "#/$defs/DynamicValue",
+          "description": "The ids of the open nodes. When absent, the first level is open."
+        },
+        "height": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/DynamicNumber",
+          "description": "Height in pixels at the normal scale of the interface."
+        },
+        "fill": {
+          "type": "boolean",
+          "description": "Take all the height of the place. Use it for a list that scrolls by itself."
+        },
+        "onSelect": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/Action",
+          "description": "Adds `id` and `node` to the context."
+        },
+        "onToggle": {
+          "$ref": "https://a2ui.org/specification/v1_0/json/common_types.json#/$defs/Action",
+          "description": "Adds `id` and `node` to the context."
+        }
+      },
+      "required": [
+        "component",
+        "nodes"
+      ]
     }
   },
   "components": {
+    "Badge": {
+      "$ref": "#/$defs/Badge"
+    },
+    "Cell": {
+      "$ref": "#/$defs/Cell"
+    },
+    "Chart": {
+      "$ref": "#/$defs/Chart"
+    },
+    "Code": {
+      "$ref": "#/$defs/Code"
+    },
+    "Empty": {
+      "$ref": "#/$defs/Empty"
+    },
+    "Grid": {
+      "$ref": "#/$defs/Grid"
+    },
+    "IconButton": {
+      "$ref": "#/$defs/IconButton"
+    },
+    "KeyValue": {
+      "$ref": "#/$defs/KeyValue"
+    },
+    "Log": {
+      "$ref": "#/$defs/Log"
+    },
+    "Panel": {
+      "$ref": "#/$defs/Panel"
+    },
+    "Progress": {
+      "$ref": "#/$defs/Progress"
+    },
+    "Scroll": {
+      "$ref": "#/$defs/Scroll"
+    },
+    "Segmented": {
+      "$ref": "#/$defs/Segmented"
+    },
+    "Select": {
+      "$ref": "#/$defs/Select"
+    },
+    "Spacer": {
+      "$ref": "#/$defs/Spacer"
+    },
+    "Split": {
+      "$ref": "#/$defs/Split"
+    },
+    "Stat": {
+      "$ref": "#/$defs/Stat"
+    },
+    "Status": {
+      "$ref": "#/$defs/Status"
+    },
+    "SurfaceView": {
+      "$ref": "#/$defs/SurfaceView"
+    },
     "Svg": {
       "$ref": "#/$defs/Svg"
+    },
+    "Table": {
+      "$ref": "#/$defs/Table"
+    },
+    "Toolbar": {
+      "$ref": "#/$defs/Toolbar"
+    },
+    "Tree": {
+      "$ref": "#/$defs/Tree"
     }
   },
   "functions": {}

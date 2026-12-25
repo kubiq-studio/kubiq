@@ -2882,9 +2882,14 @@ pub enum Message {
     // A `path` is relative to the store, with `/` between folders. A cache key is a query file's
     // address: `queries/<path>` for a store file, `files/<path>` for a project file.
     /// What the store holds. Answered with [`Message::QueryFilesListed`].
-    QueryFiles { project_id: ProjectId },
+    QueryFiles {
+        project_id: ProjectId,
+    },
     /// Read one store file. Answered with [`Message::QueryFileText`].
-    ReadQueryFile { project_id: ProjectId, path: String },
+    ReadQueryFile {
+        project_id: ProjectId,
+        path: String,
+    },
     /// Create a store file under a free name that the host chooses: `<stem>.sql`, else
     /// `<stem> 2.sql`, and on. `conn` and `database` become the file's cache entry. `request` is
     /// the asker's own token. The asker gets [`Message::QueryFileCreated`], then every window gets
@@ -2902,7 +2907,10 @@ pub enum Message {
     },
     /// Create a folder of the store at `path`. Every window gets [`Message::QueryFilesListed`]. A
     /// failure is [`Message::QueryFileFailed`], to the asker.
-    CreateQueryFolder { project_id: ProjectId, path: String },
+    CreateQueryFolder {
+        project_id: ProjectId,
+        path: String,
+    },
     /// Save one store file that exists, whole. A file that is gone is refused, so a save never
     /// creates a file. Every window gets [`Message::QueryFileText`] with the new text. A failure is
     /// [`Message::QueryFileFailed`], to the asker.
@@ -3756,10 +3764,15 @@ pub enum Message {
     },
     /// Leave a comment on a task. The host stamps the author as the user: a comment's author is
     /// who wrote it, not a field the writer sets (`D121`).
+    ///
+    /// `plugin` is the one thing a client may say about it: the words are of the plugin with this
+    /// name and not the user's (`D310`). It can only take the user's authority away.
     AddComment {
         project_id: ProjectId,
         task_id: TaskId,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plugin: Option<String>,
     },
     /// Move an agent's card into another task's outline, or out of every one.
     ///
