@@ -254,13 +254,14 @@ pub(super) fn draw(ext: &ExtCtx) -> AnyElement {
 
 /// The box of a chart. It has a height in every case, because a canvas has none of its own.
 fn frame(ext: &ExtCtx) -> gpui::Div {
-    let least = theme::scaled(180.);
+    let usual = theme::scaled(180.);
     sized(ext, div().relative().flex().flex_col().gap_2())
         .min_w(px(0.))
         .map(|this| match (ext.height(), ext.fills()) {
             (Some(_), _) => this,
-            (None, true) => this.min_h(px(least)),
-            (None, false) => this.h(px(least)).flex_none(),
+            // Its place decides, down to what still reads as a chart.
+            (None, true) => this.min_h(px(theme::scaled(60.))),
+            (None, false) => this.h(px(usual)).flex_none(),
         })
 }
 

@@ -812,23 +812,29 @@ fn leaf(ctx: &Ctx, component: &Component, scope: Scope<'_>) -> AnyElement {
                 .flex_col()
                 .gap_1()
                 .child(
+                    // The label is a part of the control, so the row takes the click and not the box.
                     div()
+                        .id(eid2("a2ui-check", id, scope.key()))
+                        .self_start()
+                        .max_w_full()
                         .flex()
                         .items_center()
                         .gap_2()
+                        .when(write.is_some(), |this| this.cursor_pointer())
+                        .on_click(move |_, window, cx| {
+                            if let Some(path) = &write {
+                                on_value(
+                                    SharedString::from(path.clone()),
+                                    Value::Bool(!checked),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })
                         .child(check_box(
-                            eid2("a2ui-check", id, scope.key()),
+                            eid2("a2ui-check-box", id, scope.key()),
                             checked,
-                            move |_, window, cx| {
-                                if let Some(path) = &write {
-                                    on_value(
-                                        SharedString::from(path.clone()),
-                                        Value::Bool(!checked),
-                                        window,
-                                        cx,
-                                    );
-                                }
-                            },
+                            |_, _, _| {},
                         ))
                         .child(
                             div()
