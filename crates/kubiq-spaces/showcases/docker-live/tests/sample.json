@@ -1,0 +1,9 @@
+{
+  "name": "Shows sample data and stops a container of it",
+  "steps": [
+    {"click": "Show sample data"},
+    {"command": "pause"},
+    {"expect": {"at": "/status/2/text", "equals": "1 unhealthy"}},
+    {"expect": {"surface": "detail", "text": "Stop"}}
+  ]
+}

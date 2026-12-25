@@ -21,6 +21,7 @@ use kubiq_proto::mcp::{McpAuthStatus, McpSignInStage};
 use kubiq_proto::messages::{AccountInfo, AgentDefinition, CliDir, LoginStatus};
 use kubiq_proto::quota::{QuotaGauge, QuotaReading, QuotaSnapshot};
 use kubiq_proto::settings::{HostSettings, SshAuth, SshProfile};
+use kubiq_proto::spaces::{Listed, WorkReply};
 use serde::{Deserialize, Serialize};
 
 use crate::app::ssh_connect::{DroneState, HostCheck};
@@ -1033,10 +1034,39 @@ pub enum FeedbackTest {
     Done(FeedbackTestResult),
 }
 
+/// The list of spaces, as the two Spaces sections show it.
+#[derive(Clone, Debug, Default)]
+pub struct SpacesPage {
+    /// The last answer. `None` until it came.
+    pub listed: Option<Result<Vec<Listed>, String>>,
+    /// The project whose own spaces are on the list.
+    pub project: Option<ProjectId>,
+    pub loading: bool,
+    /// The path of the space whose manifest is in view.
+    pub expanded: Option<String>,
+}
+
+impl SpacesPage {
+    /// Take the answer for `project`. One for another project came too late.
+    pub fn take(&mut self, project: Option<ProjectId>, result: Result<WorkReply, String>) {
+        if self.project != project {
+            return;
+        }
+        self.loading = false;
+        self.listed = Some(match result {
+            Ok(WorkReply::List { spaces }) => Ok(spaces),
+            Ok(_) => Err("The host gave an answer of another kind.".into()),
+            Err(why) => Err(why),
+        });
+    }
+}
+
 /// The settings overlay, and the values it is showing.
 #[derive(Clone, Debug, Default)]
 pub struct SettingsState {
     pub open: bool,
+    /// The list that the Spaces sections show.
+    pub spaces: SpacesPage,
     pub nav: SettingsSection,
     /// What the overlay's search box holds — the nav lists only the sections it matches
     /// ([`crate::ext::settings::SettingsSectionSpec::matches`]). Kept across opens, because the

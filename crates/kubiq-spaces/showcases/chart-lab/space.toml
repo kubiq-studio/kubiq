@@ -1,0 +1,18 @@
+manifest = 1
+
+[space]
+id = "studio.kubiq.chart-lab"
+name = "Chart Lab"
+version = "0.1.0"
+api = "0.1"
+entry = "src/main.tsx"
+description = "Three linked d3 charts in a page, driven by native controls."
+icon = "chart-network"
+license = "MIT"
+
+[limits]
+memory_mb = 64
+step_ms = 2000
+
+[libs]
+d3 = { path = "vendor/d3.mjs", version = "7.9.2", license = "ISC", sha256 = "ed796208be34b1557c1f82f543d9966bcbe30ac587d6038bb5d0cd94f969dbe4" }

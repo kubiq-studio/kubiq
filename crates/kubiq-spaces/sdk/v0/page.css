@@ -1,0 +1,50 @@
+/* The base of a page, so a bare page looks like Kubiq. The origin puts it before the page's own
+   styles. Every rule is in `:where`, which has no weight, so any rule of the page wins.
+   A colour is a token of the theme. The system colour is for a host that has sent no theme. */
+:root {
+  --kubiq-font: system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+  --kubiq-mono: Menlo, "Cascadia Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+  /* The controls of Kubiq have square corners. */
+  --kubiq-radius: 0px;
+}
+:where(*, *::before, *::after) { box-sizing: border-box; }
+:where(html) {
+  background: var(--kubiq-pane-bg, Canvas);
+  color: var(--kubiq-text, CanvasText);
+  font: 13px/1.5 var(--kubiq-font);
+  accent-color: var(--kubiq-accent, AccentColor);
+  scrollbar-color: var(--kubiq-border, GrayText) transparent;
+  scrollbar-width: thin;
+  -webkit-text-size-adjust: 100%;
+}
+:where(body) { margin: 0; padding: 16px; }
+:where(h1, h2, h3, h4) { margin: 0 0 8px; line-height: 1.3; font-weight: 600; }
+:where(h1) { font-size: 20px; }
+:where(h2) { font-size: 16px; }
+:where(h3, h4) { font-size: 13px; }
+:where(p, ul, ol, pre, table) { margin: 0 0 12px; }
+:where(small) { color: var(--kubiq-text-muted, GrayText); }
+:where(a) { color: var(--kubiq-accent, LinkText); }
+:where(hr) { border: 0; border-top: 1px solid var(--kubiq-border, GrayText); margin: 16px 0; }
+:where(code, pre, kbd, samp) { font-family: var(--kubiq-mono); font-size: 12px; }
+:where(pre) {
+  padding: 10px 12px; overflow: auto; border-radius: var(--kubiq-radius);
+  background: var(--kubiq-surface, Field);
+}
+:where(button, input, select, textarea) {
+  font: inherit; color: inherit; padding: 4px 10px; border-radius: var(--kubiq-radius);
+  border: 1px solid var(--kubiq-border, GrayText); background: var(--kubiq-surface, Field);
+}
+:where(input[type="checkbox"], input[type="radio"], input[type="range"]) { padding: 0; }
+:where(button:hover:not(:disabled)) { background: var(--kubiq-hover, Field); }
+:where(button:disabled) { color: var(--kubiq-text-faint, GrayText); }
+:where(button.primary) {
+  background: var(--kubiq-accent, AccentColor); border-color: transparent;
+  color: var(--kubiq-on-accent, AccentColorText);
+}
+:where(button.primary:hover:not(:disabled)) { background: var(--kubiq-accent, AccentColor); filter: brightness(1.08); }
+:where(:focus-visible) { outline: 2px solid var(--kubiq-border-focus, Highlight); outline-offset: 1px; }
+:where(table) { border-collapse: collapse; }
+:where(th, td) { padding: 5px 10px; text-align: left; border-bottom: 1px solid var(--kubiq-border, GrayText); }
+:where(th) { color: var(--kubiq-text-muted, GrayText); font-weight: 500; }
+::selection { background: var(--kubiq-accent-soft, Highlight); }

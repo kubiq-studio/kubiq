@@ -1069,6 +1069,8 @@ pub struct AppState {
     pub figures: crate::state::figures::Figures,
     /// The canvases that are open in this window. The records are the conversations'.
     pub canvases: crate::state::canvas::Canvases,
+    /// The spaces of this window: the hub, what the two rail modes draw, and the docked panels.
+    pub spaces: spaces::SpacesState,
     /// The same, for a picture a web panel exported rather than one this window can draw: the
     /// document and the palette it was asked for. The ask only ever reads the disk tier; it is the
     /// fallback for a `.drawio` file the native converter cannot read.
@@ -1722,6 +1724,7 @@ mod settings;
 pub mod share;
 mod shell;
 mod sink;
+pub mod spaces;
 pub use sink::{a2ui_host, script_panel_host};
 mod size;
 pub mod ssh_connect;
@@ -1850,6 +1853,7 @@ fn describe(error: &FileError) -> String {
 /// Called once by the binary, which owns the application's own actions and leaves the window's to
 /// the window. The context is what keeps the binding from meaning "save" outside a workbench.
 pub fn install_key_bindings(cx: &mut App) {
+    crate::ui::spaces::code::bind_keys(cx);
     cx.bind_keys([
         gpui::KeyBinding::new("cmd-s", SaveFile, Some("Workbench")),
         gpui::KeyBinding::new("cmd-n", NewFile, Some("Workbench")),

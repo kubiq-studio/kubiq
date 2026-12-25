@@ -1,0 +1,11 @@
+{
+  "name": "Deletes a card and brings it back",
+  "steps": [
+    {"canvas": {"surface": "lanes", "event": {"type": "delete", "ids": ["ATL-101"]}}},
+    {"expect": {"toast": "Deleted ATL-101. Undo brings it back."}},
+    {"expect": {"at": "/status/0/text", "equals": "20 cards"}},
+    {"command": "undo"},
+    {"expect": {"at": "/status/0/text", "equals": "21 cards"}},
+    {"expect": {"surface": "lanes", "text": "ATL-101"}}
+  ]
+}

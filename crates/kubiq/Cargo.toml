@@ -51,6 +51,9 @@ kubiq-runbook = { path = "../kubiq-runbook" }
 # The drawing engine — one diagram model, and the Excalidraw and draw.io converters onto it —
 # behind the scene painter in `ui/viewer/scene.rs`. A leaf with no GPUI and no Kubiq crate in it.
 kubiq-draw = { path = "../kubiq-draw" }
+# The pure half of spaces: manifest, scopes, messages, canvas. The feature `engine` stays off here,
+# because the runtime and all its I/O are the host's.
+kubiq-spaces = { path = "../kubiq-spaces" }
 # The checks of a figure's source. Without `draw`, so no layout engine comes with it.
 kubiq-figure = { path = "../kubiq-figure" }
 

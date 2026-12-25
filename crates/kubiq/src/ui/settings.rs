@@ -14,8 +14,7 @@ use gpui_component::input::Input;
 use gpui_component::{Icon, IconName};
 use kubiq_proto::assist::{AiProviderInfo, AiProviderKind, AssistProvider, ModelRole};
 use kubiq_proto::connectors::{
-    CertReason, OAUTH_REDIRECT, OauthApp, ProviderId,
-    TrustedCert, origin,
+    CertReason, OAUTH_REDIRECT, OauthApp, ProviderId, TrustedCert, origin,
 };
 use kubiq_proto::ids::{PaneId, ProjectId};
 use kubiq_proto::messages::{
@@ -32,9 +31,8 @@ use crate::ext::settings::{
 use crate::ext::{Registry, SlotId, ids};
 use crate::state::Layer;
 use crate::state::settings::{
-    AiProviderForm, AssistInfo, CliShortcut, LoginStep,
-    MarkdownOpen, SettingsSection, SshMethod, TabClose, ToolEditScope,
-    describe_status, drone_uptime, drone_version_skew, magnitude,
+    AiProviderForm, AssistInfo, CliShortcut, LoginStep, MarkdownOpen, SettingsSection, SshMethod,
+    TabClose, ToolEditScope, describe_status, drone_uptime, drone_version_skew, magnitude,
 };
 use crate::state::settings::{
     ConnectorTab, FIELD_AGENT_HOME, FIELD_GRANT_PATH, HarnessForm, HarnessTab,
@@ -663,7 +661,7 @@ fn experimental(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             ),
             setting_row(
                 "Enable dev settings",
-                "The kitchen sink rail mode, and any developer screen an edition contributes.",
+                "The kitchen sink rail mode, the example spaces, and any developer screen an edition contributes.",
                 check_box(
                     "app-settings-dev",
                     ui.dev_settings,
@@ -5616,7 +5614,12 @@ fn login_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> 
             ..
         } => (
             "Signing in".to_string(),
-            vec![crate::ui::connect::device_code(user_code, verification_url, 15 * 60, cx)],
+            vec![crate::ui::connect::device_code(
+                user_code,
+                verification_url,
+                15 * 60,
+                cx,
+            )],
             cancel("app-settings-login-cancel-code", cx),
         ),
         LoginStep::Starting { agent_type } => (
@@ -6189,7 +6192,9 @@ fn connectors(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 .map(
                     |connection| match flows.iter().find(|flow| (flow.owns)(connection)) {
                         Some(flow) => (flow.row)(app, connection, window, cx),
-                        None => crate::ui::connect::connection_row(app, connection, now_ms, window, cx),
+                        None => {
+                            crate::ui::connect::connection_row(app, connection, now_ms, window, cx)
+                        }
                     },
                 )
                 .collect();

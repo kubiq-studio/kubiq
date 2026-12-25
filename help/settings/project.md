@@ -29,6 +29,7 @@ opens **General** alone: name the project and create it, and the other sections 
 | **Skills**, **MCP servers** | Skills and tool servers only this project's agents can be given; see [Skills](settings-skills) and [MCP servers](settings-mcp-servers) |
 | **Tasks** | **Shown** and **Shut when empty** for each lane of the board, and the **Boards** list with **Shown**, **Delete** and **New board** |
 | **Task sync** | Binds the board to a board kept somewhere else; see [Task sync](settings-project-task-sync) |
+| **Spaces** | What spaces may do in this project; see [Spaces settings](settings-spaces) |
 | **Remote** | **Runs here** or **On a drone**, with **Reached through** (an SSH profile), **Folder on that machine** and **Lifetime**, then **Save** |
 | **Knowledge base**, **Databases** | The sources documents are read from, and the connections databases are reached by; see [Knowledge base sources](kb-sources), [Project databases](settings-project-databases) and [Databases](db-overview) |
 

@@ -1,0 +1,24 @@
+manifest = 1
+
+[space]
+id = "studio.kubiq.agent-teams"
+name = "Agent Teams"
+version = "0.2.0"
+api = "0.2"
+entry = "src/main.tsx"
+description = "A board of coding agents and their tasks: a simulated team, or the one of your project."
+icon = "mode-teams"
+
+[limits]
+memory_mb = 64
+step_ms = 1000
+
+# For the live side. Without it the space shows the simulated team.
+[permissions.kubiq]
+projects = "current"
+tasks = "write"
+agents = "read"
+
+[settings]
+seed = 11
+tickMs = 1500

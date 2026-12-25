@@ -34,6 +34,8 @@ fn the_rail_draws_the_same_ten_modes_in_the_same_order() {
             // APP
             "Dashboard",
             "All Teams",
+            "Spaces",
+            "Space IDE",
             "Sink",
             "Extensions demo",
             // PROJECT — the Explorer lens leads it (`inbox-unified-explorer` §5)
@@ -58,7 +60,17 @@ fn the_two_groups_hold_what_they_always_held() {
     assert_eq!(names, ["APP", "PROJECT"], "the headings and their order");
 
     let app: Vec<&str> = groups[0].1.iter().map(|m| m.label()).collect();
-    assert_eq!(app, ["Dashboard", "All Teams", "Sink", "Extensions demo"]);
+    assert_eq!(
+        app,
+        [
+            "Dashboard",
+            "All Teams",
+            "Spaces",
+            "Space IDE",
+            "Sink",
+            "Extensions demo"
+        ]
+    );
 
     // `ctrl-1` counts these, so the order is a keyboard contract and not only a drawing one.
     let project: Vec<&str> = groups[1].1.iter().map(|m| m.label()).collect();
@@ -80,8 +92,22 @@ fn every_slug_is_the_one_a_help_page_already_claims() {
     assert_eq!(
         slugs,
         [
-            "control", "teamsall", "sink", "ext-demo", "explorer", "ide", "git", "db", "storage",
-            "api", "agents", "teams", "kb", "tasks",
+            "control",
+            "teamsall",
+            "spaces",
+            "space-ide",
+            "sink",
+            "ext-demo",
+            "explorer",
+            "ide",
+            "git",
+            "db",
+            "storage",
+            "api",
+            "agents",
+            "teams",
+            "kb",
+            "tasks",
         ]
     );
 }
@@ -110,6 +136,8 @@ fn a_first_visit_opens_the_same_regions() {
         RailMode::CONTROL,
         RailMode::TEAMS,
         RailMode::TEAMS_ALL,
+        RailMode::SPACES,
+        RailMode::SPACE_IDE,
         RailMode::SINK,
     ] {
         assert_eq!(regions(mode), (false, false, false), "{}", mode.as_str());
@@ -122,7 +150,7 @@ fn a_first_visit_opens_the_same_regions() {
     );
 }
 
-/// Dashboard and Sink are the two *base* modes that report on the application rather than on a
+/// Dashboard, the two modes of spaces and Sink are the *base* modes that report on the application rather than on a
 /// project's folder, so a pane started from either has nowhere to be seen and the window moves to
 /// the IDE first. The kitchen sink's own demo mode (M4) answers the same way, for the same reason
 /// — it is about the extension mechanism, not about a project's folder either.
@@ -133,19 +161,32 @@ fn only_the_application_modes_have_no_pane_region() {
         .filter(|spec| !spec.has_pane_region)
         .map(|spec| spec.label)
         .collect();
-    assert_eq!(without, ["Dashboard", "Sink", "Extensions demo"]);
+    assert_eq!(
+        without,
+        [
+            "Dashboard",
+            "Spaces",
+            "Space IDE",
+            "Sink",
+            "Extensions demo"
+        ]
+    );
 }
 
-/// The sink is the base's one mode that is not a place: there is no project behind it to address.
-/// The demo mode beside it answers the same way — it is not a place either.
+/// The sink is a mode that is not a place: there is no project behind it to address.
+/// The demo mode beside it answers the same way — it is not a place either. The two modes of spaces
+/// have none, because an open space ends with its window.
 #[test]
-fn the_sink_and_the_demo_mode_are_not_a_destination() {
+fn the_spaces_the_sink_and_the_demo_mode_are_not_a_destination() {
     let placeless: Vec<&str> = rail::modes()
         .iter()
         .filter(|spec| spec.destination.is_none())
         .map(|spec| spec.label)
         .collect();
-    assert_eq!(placeless, ["Sink", "Extensions demo"]);
+    assert_eq!(
+        placeless,
+        ["Spaces", "Space IDE", "Sink", "Extensions demo"]
+    );
 }
 
 /// All ten of the base's modes are built, and so is the kitchen sink's own demo (M4), so the
@@ -323,12 +364,14 @@ fn a_schema_five_blob_reads_its_modes_under_the_old_names() {
     // sink's own demo mode (M4) is excluded on purpose: it never had a schema-5 variant name,
     // being a contribution rather than a conversion — and so is DB, which post-dates the schema.
     for spec in rail::modes() {
-        // DB, the demo and the Explorer lens came after the rename, so none has a legacy name.
+        // DB, spaces, the demo and the Explorer lens came after the rename, so none has a legacy name.
         if spec.id == ids::EXT_DEMO_RAIL
             || spec.id == ids::RAIL_DB
             || spec.id == ids::RAIL_STORAGE
             || spec.id == ids::RAIL_API
             || spec.id == ids::RAIL_EXPLORER
+            || spec.id == ids::RAIL_SPACES
+            || spec.id == ids::RAIL_SPACE_IDE
         {
             continue;
         }

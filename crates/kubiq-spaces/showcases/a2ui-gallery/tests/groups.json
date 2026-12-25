@@ -1,0 +1,12 @@
+{
+  "name": "Each component has an example, and each group opens",
+  "steps": [
+    {"expect": {"at": "/status/0/tone", "equals": "success"}},
+    {"expect": {"surface": "data", "text": "{"}},
+    {"command": "show-inputs"},
+    {"click": "Deploy"},
+    {"expect": {"surface": "seen", "text": "primary"}},
+    {"command": "show-kubiq"},
+    {"expect": {"surface": "stage-kubiq", "text": "AgentCard"}}
+  ]
+}

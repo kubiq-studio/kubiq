@@ -1,0 +1,21 @@
+manifest = 1
+
+[space]
+id = "test.libs"
+name = "Libs"
+version = "0.1.0"
+api = "0.1"
+entry = "src/main.tsx"
+description = ""
+
+# A space has no power until it asks here. See docs/package-format.md.
+# [permissions.http]
+# hosts = ["api.example.com"]
+
+[limits]
+memory_mb = 64
+step_ms = 2000
+
+[libs]
+dagre = { path = "vendor/dagre.mjs", version = "3.1.5", license = "MIT", sha256 = "e96fafe891d68157351d3bcbf375383e8aed8b3efa84d92d12777eabc0fb2579" }
+d3-shape = { path = "vendor/d3-shape.mjs", version = "3.2.1", license = "ISC", sha256 = "d1319a160ae4a6d9a9d90183a3e0203b009fa1303537052fcffcd124d193ae5f" }

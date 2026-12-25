@@ -27,6 +27,7 @@ What belongs to one project, such as its name, colour and task board, is in
 | **Agent definitions** | Saved setups an agent starts from; see [Agent definitions](agents-definitions) |
 | **Skills**, **MCP servers** | The skills and tool servers an agent definition or a start can give an agent; see [Skills](settings-skills) and [MCP servers](settings-mcp-servers) |
 | **Assistance** | The model that names conversations and drafts short text; see [Assistance](settings-assist) |
+| **Spaces** | Which [spaces](workbench-spaces) run and what they may use; see [Spaces settings](settings-spaces) |
 | **Connectors** | Your signed-in identities at GitHub, GitLab and similar; see [Connectors](settings-connectors) |
 | **Remote** | Other machines, how to sign in to them, what runs on them, and this desktop serving others; see [Remote](settings-hosts) |
 | **Tools**, **Command line** | Commands you can run from the title bar, and the `kubiq` launcher; see [Tools and command line](settings-tools) |

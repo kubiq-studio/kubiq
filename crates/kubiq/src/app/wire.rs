@@ -3470,6 +3470,7 @@ impl AppState {
             Message::PolicyError { error } => self.apply_policy_error(error, cx),
             // The execution models: the host's snapshot is the whole page.
             Message::Exec(message) => self.apply_exec(message, cx),
+            Message::SpacesEvent(event) => self.apply_spaces(event, cx),
             // What this build can inject into a harness. Replaced whole, the same way the harness
             // list is: the host's answer *is* the catalogue, and a server this build no longer
             // ships has to leave the checklist.

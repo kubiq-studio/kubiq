@@ -1,0 +1,13 @@
+{
+  "name": "One selection goes over all panels",
+  "steps": [
+    {"command": "pause"},
+    {"action": {"surface": "tree", "component": "root", "name": "select", "context": {"id": "catalog"}}},
+    {"expect": {"at": "/status/1/text", "equals": "catalog"}},
+    {"expect": {"at": "/surfaces/map/selection", "equals": ["catalog"]}},
+    {"expect": {"at": "/surfaces/services/dataModel/selected", "equals": "catalog"}},
+    {"canvas": {"surface": "map", "event": {"type": "select", "ids": ["events"]}}},
+    {"expect": {"at": "/surfaces/tree/dataModel/selected", "equals": "events"}},
+    {"expect": {"surface": "log", "text": "events chosen in the map"}}
+  ]
+}

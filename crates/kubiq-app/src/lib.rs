@@ -446,6 +446,11 @@ fn raise_open_file_limit() {
 /// The boot, entire: the console, the config root, the stores, the one host, the path intake,
 /// the component library and the palette, and the first window.
 pub fn run(boot: Boot) {
+    // The runtime of a space is this program again, in a process that locks itself in before it
+    // reads a script. It must be nothing else before that, so this is the first line. It never
+    // returns for such a process.
+    kubiq_host::spaces::main_if_worker();
+
     // Asked for before anything is started, because it decides what kind of process this is: a
     // `--serve` run is a headless host that keeps its terminal, and anything else is the
     // interface. Parsing takes no other effect — a bad flag exits while still attached — so

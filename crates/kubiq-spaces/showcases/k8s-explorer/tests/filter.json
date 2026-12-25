@@ -1,0 +1,13 @@
+{
+  "name": "Filters pods by name and shows a cluster that is offline",
+  "steps": [
+    {"command": "pause"},
+    {"expect": {"surface": "main", "text": "api-gateway-"}},
+    {"input": {"surface": "main", "pointer": "/filter", "value": "checkout"}},
+    {"expect": {"surface": "main", "text": "checkout-", "noText": "api-gateway-"}},
+    {"action": {"surface": "nav", "component": "root.0", "name": "select", "context": {"id": "staging"}}},
+    {"expect": {"surface": "main", "text": "staging-eu-2 is offline"}},
+    {"click": "Back to prod-eu-1"},
+    {"expect": {"surface": "main", "text": "api-gateway-"}}
+  ]
+}

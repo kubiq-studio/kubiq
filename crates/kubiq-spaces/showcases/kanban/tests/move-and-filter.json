@@ -1,0 +1,12 @@
+{
+  "name": "Moves a card to another lane and filters the board",
+  "steps": [
+    {"canvas": {"surface": "lanes", "event": {"type": "move", "nodes": [{"id": "ATL-101", "x": 224, "y": 56, "group": "lane:ready", "index": 0}]}}},
+    {"expect": {"at": "/status/2/text", "equals": "Undo: move ATL-101 to Ready"}},
+    {"expect": {"surface": "lanes", "text": "ATL-101"}},
+    {"input": {"surface": "page", "pointer": "/text", "value": "Apple Pay"}},
+    {"expect": {"at": "/status/0/text", "equals": "1 of 21 cards shown"}},
+    {"click": {"component": "clear-filter"}},
+    {"expect": {"at": "/status/0/text", "equals": "21 cards"}}
+  ]
+}

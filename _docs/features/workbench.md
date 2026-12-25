@@ -1414,7 +1414,8 @@ keeps going.
   `open_remote_manager()` / `open_remote_connect()` / `open_remote_project_picker()` themselves.
   The **SSH profiles** block stays stable, and with it the Remote section: a database
   connection's tunnel dials them too.
-- *Enable dev settings* (`Tier::Dev`): the **Sink** rail mode (`Availability::When`), the
+- *Enable dev settings* (`Tier::Dev`): the **Sink** rail mode (`Availability::When`), the built-in
+  examples in the library and the settings of spaces, the
   **Extensions demo** section and the demo rail mode it gates. Switching a tier off with the window
   in a mode that leaves the rail moves the window to the first mode still on it.
 
@@ -1509,6 +1510,8 @@ sink still draws the larger
 fixture nav; that page is how the furniture is looked at, not how the application is configured.
 Its `style` page draws every settings primitive and its `settings` page draws one record section
 and one draft form from list to discard prompt.
+**Spaces** is in the System group too, and the project dialog has a page with the same name: which
+spaces run and what they may use, see [`workbench-spaces.md`](workbench-spaces.md).
 
 **Every settings page follows one set of rules.** They apply to application settings, project
 settings and every section an edition registers. The Remote section is the reference

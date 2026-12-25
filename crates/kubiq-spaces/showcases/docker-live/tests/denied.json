@@ -1,0 +1,7 @@
+{
+  "name": "Says why it has no data without the permission",
+  "steps": [
+    {"expect": {"text": "You denied the Docker commands"}},
+    {"expect": {"at": "/status/0/text", "equals": "no Docker"}}
+  ]
+}

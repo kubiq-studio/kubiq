@@ -1,0 +1,12 @@
+{
+  "name": "Adds a form that changes the simulation",
+  "steps": [
+    {"command": "pause"},
+    {"command": "add-form"},
+    {"expect": {"text": "Traffic, in percent of today"}},
+    {"fill": {"component": "load", "value": 250}},
+    {"expect": {"surface": "load-1", "text": "Requests"}},
+    {"expect": {"at": "/surfaces/load-1/dataModel/load", "equals": 250}},
+    {"command": "reset"}
+  ]
+}

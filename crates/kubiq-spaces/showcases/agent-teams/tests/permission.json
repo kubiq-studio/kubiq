@@ -1,0 +1,12 @@
+{
+  "name": "Answers a permission of the simulated team",
+  "steps": [
+    {"command": "pause"},
+    {"canvas": {"surface": "teams", "event": {"type": "select", "ids": ["build"]}}},
+    {"expect": {"surface": "inspector", "text": "Permission needed"}},
+    {"expect": {"surface": "inspector", "text": "git push origin feat/sign-archive"}},
+    {"click": "Allow"},
+    {"expect": {"toast": "Builder goes on"}},
+    {"expect": {"surface": "inspector", "noText": "Permission needed"}}
+  ]
+}

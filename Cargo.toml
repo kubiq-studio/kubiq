@@ -17,6 +17,7 @@ members = [
     "crates/kubiq-notebook",
     "crates/kubiq-proto",
     "crates/kubiq-runbook",
+    "crates/kubiq-spaces",
     "crates/kubiq-store",
     "crates/kubiq-test",
     "crates/kubiq-tunnel",
@@ -27,6 +28,13 @@ members = [
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# The interpreter of a space. Without optimisation a script runs three to four times slower, so a
+# debug build says nothing about the speed of a space. It costs one minute, once.
+[profile.dev.package.rquickjs-sys]
+opt-level = 3
+[profile.dev.package.rquickjs-core]
+opt-level = 3
 
 # GPUI, patched to make `Window::render_to_image` available outside `test-support` on every
 # platform (a live X11/Wayland implementation included). Only the crates that change are

@@ -1,0 +1,405 @@
+//! The open spaces of one window.
+//!
+//! One loop takes every event and gives it to the space it names. Whoever makes the hub gives the
+//! two ends of the channel, so a test can feed it by hand.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::time::{Duration, Instant};
+
+use crate::theme;
+use gpui::{App, AppContext as _, Context, Entity, Rgba, Window};
+use kubiq_proto::ids::ProjectId;
+use kubiq_proto::spaces::SpaceSettings;
+use kubiq_spaces::proto::{Event, InstanceId, Request};
+use kubiq_spaces::scopes::Effective;
+use kubiq_spaces::work::{WorkOp, WorkReply};
+
+use crate::ui::spaces::view::{Phase, Send, SpaceView};
+
+/// The time between two batches of events. The window draws at most once for each batch, whatever a
+/// script sends.
+const FRAME: Duration = Duration::from_millis(16);
+/// How long one batch may take. What is left comes in the next one, in order.
+const BATCH: Duration = Duration::from_millis(8);
+
+/// What to do with the answer to a [`WorkOp`]. The error is a sentence for the user.
+type Then = Box<dyn FnOnce(Result<WorkReply, String>, &mut Window, &mut App)>;
+
+pub struct Hub {
+    send: Send,
+    /// Who waits for which answer.
+    asked: HashMap<u64, Then>,
+    tickets: u64,
+    /// The files with changes that are not saved, by space. The editor counts them.
+    unsaved: HashMap<InstanceId, usize>,
+    /// A close waits for the user, because changes would be lost.
+    pub closing: Option<InstanceId>,
+    /// In the order of their tabs.
+    pub open: Vec<(InstanceId, Entity<SpaceView>)>,
+    pub active: Option<InstanceId>,
+    /// The project in front. For a linked workspace it is the project that owns it.
+    project: Option<ProjectId>,
+    /// The switches of the settings.
+    rules: SpaceSettings,
+    /// Does the library show the built-in examples?
+    examples: bool,
+    next: InstanceId,
+    dark: Option<bool>,
+}
+
+impl Hub {
+    pub fn new(send: Send) -> Self {
+        crate::ui::spaces::kit::register();
+        Hub {
+            send,
+            asked: HashMap::new(),
+            tickets: 0,
+            unsaved: HashMap::new(),
+            closing: None,
+            open: Vec::new(),
+            active: None,
+            project: None,
+            rules: SpaceSettings::default(),
+            examples: false,
+            next: 1,
+            dark: None,
+        }
+    }
+
+    /// A hub that takes every event of `rx`, in one loop. It closes its spaces when it goes.
+    pub fn connected(
+        send: Send,
+        rx: flume::Receiver<Event>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.on_release(|hub, cx| {
+            for (_, view) in std::mem::take(&mut hub.open) {
+                view.update(cx, |view, _| view.close());
+            }
+        })
+        .detach();
+        cx.spawn_in(window, async move |hub, cx| {
+            let mut waiting = VecDeque::new();
+            loop {
+                if waiting.is_empty() {
+                    match rx.recv_async().await {
+                        Ok(first) => waiting.push_back(first),
+                        Err(_) => break,
+                    }
+                }
+                // What a step of the script sent comes as one frame, and not as many.
+                waiting.extend(rx.try_iter());
+                let begun = Instant::now();
+                let kept = hub.update_in(cx, |hub, window, cx| {
+                    hub.tell_theme();
+                    hub.deliver_some(&mut waiting, BATCH, window, cx);
+                });
+                if kept.is_err() {
+                    break;
+                }
+                // A batch that took long is followed by a pause of the same length, so that the
+                // window draws and the other panels have half of the thread.
+                let pause = begun.elapsed().max(FRAME);
+                cx.background_executor().timer(pause).await;
+            }
+        })
+        .detach();
+        Hub::new(send)
+    }
+
+    /// Take what the window shows now: its project, and the switches of the settings. `examples` is
+    /// `Enable dev settings`.
+    pub fn follow(
+        &mut self,
+        project: Option<ProjectId>,
+        rules: &SpaceSettings,
+        examples: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project != project {
+            self.project = project;
+            cx.notify();
+        }
+        if self.rules != *rules {
+            self.rules = rules.clone();
+            cx.notify();
+        }
+        if self.examples != examples {
+            self.examples = examples;
+            cx.notify();
+        }
+    }
+
+    /// Does the library show the built-in examples?
+    pub fn examples(&self) -> bool {
+        self.examples
+    }
+
+    /// The project in front. A space that opens now runs under it.
+    pub fn project(&self) -> Option<ProjectId> {
+        self.project
+    }
+
+    /// Do the settings let the space `id` run under the project in front?
+    pub fn allows(&self, id: &str) -> bool {
+        self.effective(self.project, id).enabled
+    }
+
+    /// What the settings say about the space `id` under a project.
+    pub fn effective(&self, project: Option<ProjectId>, id: &str) -> Effective {
+        self.rules.effective(project, id)
+    }
+
+    /// The space of this path under this project, when it is open.
+    pub fn find(
+        &self,
+        path: &str,
+        project: Option<ProjectId>,
+        cx: &App,
+    ) -> Option<(InstanceId, Entity<SpaceView>)> {
+        let of = |v: &Entity<SpaceView>| {
+            let v = v.read(cx);
+            v.path == path && v.project == project
+        };
+        self.open.iter().find(|(_, v)| of(v)).cloned()
+    }
+
+    /// Open a space under a project and bring it forward. One that is open already comes forward as
+    /// it is. The same path under another project is another space.
+    pub fn open(
+        &mut self,
+        path: String,
+        project: Option<ProjectId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SpaceView> {
+        if let Some((id, view)) = self.find(&path, project, cx) {
+            self.active = Some(id);
+            cx.notify();
+            return view;
+        }
+        self.tell_theme();
+        let instance = self.next;
+        self.next += 1;
+        let send = self.send.clone();
+        let view = cx.new(|cx| SpaceView::new(instance, path.clone(), project, send, window, cx));
+        self.open.push((instance, view.clone()));
+        self.active = Some(instance);
+        (self.send)(Request::Open {
+            instance,
+            path,
+            project: project.map(|id| id.to_string()),
+        });
+        cx.notify();
+        view
+    }
+
+    /// Ask the host about files. The own spaces of `project` are on its list too. `then` runs after
+    /// the update in which the answer came, so it may use the hub.
+    pub fn ask(
+        &mut self,
+        project: Option<ProjectId>,
+        op: WorkOp,
+        then: impl FnOnce(Result<WorkReply, String>, &mut Window, &mut App) + 'static,
+    ) {
+        self.tickets += 1;
+        self.asked.insert(self.tickets, Box::new(then));
+        (self.send)(Request::Work {
+            ticket: self.tickets,
+            project: project.map(|id| id.to_string()),
+            op,
+        });
+    }
+
+    /// Run the source of an open space again, also when its instance has ended.
+    pub fn restart(&mut self, instance: InstanceId, cx: &mut Context<Self>) {
+        let Some((_, view)) = self.open.iter().find(|(id, _)| *id == instance) else {
+            return;
+        };
+        let (path, project) = {
+            let view = view.read(cx);
+            (view.path.clone(), view.project.map(|id| id.to_string()))
+        };
+        let ended = view.read(cx).phase == Phase::Closed;
+        view.update(cx, |view, cx| match ended {
+            true => {
+                view.phase = Phase::Loading;
+                let open = Request::Open {
+                    instance,
+                    path,
+                    project,
+                };
+                view.request(open, cx);
+            }
+            false => view.reload(cx),
+        });
+    }
+
+    pub fn unsaved(&self, instance: InstanceId) -> usize {
+        self.unsaved.get(&instance).copied().unwrap_or_default()
+    }
+
+    pub fn set_unsaved(&mut self, instance: InstanceId, files: usize, cx: &mut Context<Self>) {
+        if self.unsaved(instance) != files {
+            self.unsaved.insert(instance, files);
+            cx.notify();
+        }
+    }
+
+    /// Close a space. When its source has changes that are not saved, the user is asked first.
+    pub fn close(&mut self, instance: InstanceId, cx: &mut Context<Self>) {
+        if self.unsaved(instance) > 0 {
+            self.closing = Some(instance);
+            cx.notify();
+        } else {
+            self.close_now(instance, cx);
+        }
+    }
+
+    pub fn close_now(&mut self, instance: InstanceId, cx: &mut Context<Self>) {
+        self.unsaved.remove(&instance);
+        self.closing = self.closing.filter(|id| *id != instance);
+        let Some(at) = self.open.iter().position(|(id, _)| *id == instance) else {
+            return;
+        };
+        let (_, view) = self.open.remove(at);
+        view.update(cx, |v, _| v.close());
+        if self.active == Some(instance) {
+            self.active = self
+                .open
+                .get(at.min(self.open.len().saturating_sub(1)))
+                .map(|o| o.0);
+        }
+        cx.notify();
+    }
+
+    pub fn front(&self) -> Option<&Entity<SpaceView>> {
+        self.open
+            .iter()
+            .find(|(id, _)| Some(*id) == self.active)
+            .map(|(_, v)| v)
+    }
+
+    /// Take what came since the last frame.
+    pub fn deliver_all(&mut self, events: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
+        self.deliver_some(&mut events.into(), Duration::MAX, window, cx);
+    }
+
+    /// Take events from the front until the time is up, one at least. The spaces do the work that is
+    /// for a surface and not for an event once, at the end.
+    ///
+    /// Of the pictures of one page only the last one is seen, so only that one is decoded.
+    pub fn deliver_some(
+        &mut self,
+        events: &mut VecDeque<Event>,
+        time: Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let page = |event: &Event| match event {
+            Event::HtmlFrame {
+                instance, surface, ..
+            } => Some((*instance, surface.clone())),
+            _ => None,
+        };
+        let last: HashMap<_, usize> = events
+            .iter()
+            .enumerate()
+            .filter_map(|(i, event)| Some((page(event)?, i)))
+            .collect();
+        let begun = Instant::now();
+        let mut touched: Vec<Entity<SpaceView>> = Vec::new();
+        let mut i = 0;
+        while let Some(event) = events.pop_front() {
+            let event = match event {
+                Event::Work { ticket, result } => {
+                    if let Some(then) = self.asked.remove(&ticket) {
+                        window.defer(cx, move |window, cx| then(result, window, cx));
+                    }
+                    i += 1;
+                    continue;
+                }
+                event => event,
+            };
+            let to = event.instance();
+            let seen = page(&event).is_none_or(|p| last[&p] == i);
+            if let Some((_, view)) = self.open.iter().find(|(id, _)| Some(*id) == to && seen) {
+                view.update(cx, |view, cx| view.take(event, window, cx));
+                if !touched.contains(view) {
+                    touched.push(view.clone());
+                }
+            }
+            i += 1;
+            if begun.elapsed() >= time {
+                break;
+            }
+        }
+        for view in touched {
+            view.update(cx, |view, cx| view.settle(window, cx));
+        }
+    }
+
+    pub fn deliver(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        self.deliver_all(vec![event], window, cx);
+    }
+
+    /// Tell the scripts the palette, when it changed.
+    pub fn tell_theme(&mut self) {
+        let dark = theme::Theme::current().is_dark();
+        if self.dark.replace(dark) != Some(dark) {
+            (self.send)(Request::Theme {
+                dark,
+                tokens: tokens(),
+            });
+        }
+    }
+}
+
+/// The theme's tokens for a page, as `#rrggbb`. A soft colour is laid over the panel first, because
+/// a page has no ground of ours to let through.
+fn tokens() -> BTreeMap<String, String> {
+    let ground = theme::pane_bg();
+    let hex = |c: Rgba| {
+        let over = |top: f32, under: f32| {
+            ((top * c.a + under * (1.0 - c.a)).clamp(0.0, 1.0) * 255.0).round() as u8
+        };
+        format!(
+            "#{:02x}{:02x}{:02x}",
+            over(c.r, ground.r),
+            over(c.g, ground.g),
+            over(c.b, ground.b)
+        )
+    };
+    [
+        ("app-bg", theme::app_bg()),
+        ("pane-bg", theme::pane_bg()),
+        ("surface", theme::surface()),
+        ("surface-raised", theme::surface_raised()),
+        ("hover", theme::hover()),
+        ("selected", theme::selected()),
+        ("text", theme::text()),
+        ("text-muted", theme::text_muted()),
+        ("text-faint", theme::text_faint()),
+        ("on-accent", theme::on_accent()),
+        ("accent", theme::accent()),
+        ("accent-soft", theme::accent_soft()),
+        ("border", theme::border()),
+        ("border-focus", theme::border_focus()),
+        ("success", theme::success()),
+        ("success-soft", theme::success_soft()),
+        ("warning", theme::warning()),
+        ("warning-soft", theme::warning_soft()),
+        ("danger", theme::danger()),
+        ("danger-soft", theme::danger_soft()),
+        ("info", theme::info()),
+        ("info-soft", theme::info_soft()),
+        ("chart-1", theme::db_chart(1)),
+        ("chart-2", theme::db_chart(2)),
+        ("chart-3", theme::db_chart(3)),
+        ("chart-4", theme::db_chart(4)),
+    ]
+    .into_iter()
+    .map(|(name, colour)| (name.to_string(), hex(colour)))
+    .collect()
+}

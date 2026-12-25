@@ -1,0 +1,10 @@
+{
+  "name": "The cost form changes the forecast against the budget",
+  "steps": [
+    {"command": "pause"},
+    {"input": {"surface": "cost", "pointer": "/budget", "value": 2000}},
+    {"expect": {"surface": "cost", "text": " over"}},
+    {"input": {"surface": "cost", "pointer": "/budget", "value": 10000}},
+    {"expect": {"surface": "cost", "text": " left", "noText": " over"}}
+  ]
+}

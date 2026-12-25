@@ -61,6 +61,10 @@ pub struct HostSettings {
     /// conversation. On by default. A change applies to the next launch.
     #[serde(default = "figures_default")]
     pub figures: bool,
+    /// Which spaces run, and which parts of their API they have, for the application and for each
+    /// project ([`crate::spaces`]).
+    #[serde(default)]
+    pub spaces: crate::spaces::SpaceSettings,
     /// The layout engine to prefer for a figure, by id. `None`, and an id this build does not
     /// have, use the first engine that supports the request.
     #[serde(default)]
@@ -1036,7 +1040,10 @@ pub enum RemoteScheme {
 ///
 /// Thirty-one adds `own_cli` to a connection (`D308`). An older build drops it on its next write,
 /// and the connection silently signs in as whoever the user's own Azure CLI is signed in as.
-pub const HOST_SETTINGS_SCHEMA: u32 = 31;
+///
+/// Thirty-two adds [`HostSettings::spaces`]. An older build drops it on its next write, and each
+/// space and each scope that the user turned off is on again.
+pub const HOST_SETTINGS_SCHEMA: u32 = 32;
 
 fn figures_default() -> bool {
     true
@@ -1158,6 +1165,7 @@ impl Default for HostSettings {
             assist: AssistProvider::default(),
             auto_name_conversations: auto_name_conversations_default(),
             figures: figures_default(),
+            spaces: Default::default(),
             figure_layout: None,
             canvas: false,
             restore_conversations: restore_conversations_default(),

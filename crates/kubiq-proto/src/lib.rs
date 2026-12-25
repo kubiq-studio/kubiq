@@ -105,6 +105,7 @@ pub mod runbook;
 pub mod search;
 pub mod settings;
 pub mod share;
+pub mod spaces;
 pub mod ssh;
 pub mod stats;
 pub mod store;

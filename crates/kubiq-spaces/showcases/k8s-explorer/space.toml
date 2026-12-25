@@ -1,0 +1,18 @@
+manifest = 1
+
+[space]
+id = "studio.kubiq.k8s-explorer"
+name = "K8s Explorer"
+version = "0.1.0"
+api = "0.1"
+entry = "src/main.tsx"
+description = "A Lens-like explorer on a simulated cluster."
+icon = "ship-wheel"
+
+[limits]
+memory_mb = 96
+step_ms = 2000
+
+[settings]
+seed = 7
+tickMs = 1000

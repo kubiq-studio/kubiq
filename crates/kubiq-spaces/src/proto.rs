@@ -1,0 +1,761 @@
+//! The message family between the interface and the host half. Plain data only.
+//!
+//! `kubiq-proto` carries it as the space family of its messages: every message
+//! carries the instance, and a surface message carries the surface.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::canvas;
+use crate::html_stats::HtmlStats;
+use crate::manifest::Manifest;
+use crate::permissions::{Grant, PermissionRow};
+use crate::work::{WorkOp, WorkReply};
+
+pub type InstanceId = u64;
+
+/// Interface to host.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "t", rename_all = "camelCase")]
+pub enum Request {
+    /// Open a space from a folder or from a `.kubiqspace` package.
+    Open {
+        instance: InstanceId,
+        path: String,
+        /// The id of the project that the space opens in. `$project` and the rules of the
+        /// settings come from it, and it stays the same while the space is open.
+        #[serde(default)]
+        project: Option<String>,
+    },
+    /// The settings changed. Each instance compares them with what it runs under. One that lost or
+    /// gained a scope starts again, and one that is off stops.
+    Rules,
+    /// The answer to `Event::Consent`. The space starts after it.
+    Consent {
+        instance: InstanceId,
+        grants: Vec<Grant>,
+        remember: bool,
+    },
+    /// Show every ask again with its answer, so that a person can change it. `Event::Consent`
+    /// follows, and the answer to it reloads the space. `open: false` closes the card with no change.
+    /// The runtime in use goes on until then.
+    Permissions {
+        instance: InstanceId,
+        open: bool,
+    },
+    Close {
+        instance: InstanceId,
+    },
+    /// Build a new runtime from the source. The old one runs until the new one has loaded.
+    Reload {
+        instance: InstanceId,
+    },
+    /// An A2UI action or component event.
+    Action {
+        instance: InstanceId,
+        surface: String,
+        component: String,
+        name: String,
+        context: Value,
+    },
+    /// Two-way input: a control wrote `value` at `pointer` of the surface's data model.
+    Input {
+        instance: InstanceId,
+        surface: String,
+        pointer: String,
+        value: Value,
+    },
+    Canvas {
+        instance: InstanceId,
+        surface: String,
+        event: canvas::CanvasEvent,
+    },
+    /// The user closed, chose or resized a panel.
+    Layout {
+        instance: InstanceId,
+        change: LayoutChange,
+    },
+    Command {
+        instance: InstanceId,
+        id: String,
+    },
+    /// The answer to `Event::Dialog`. `None` is a cancel.
+    Answer {
+        instance: InstanceId,
+        dialog: u64,
+        value: Option<Value>,
+    },
+    /// The console's prompt: evaluate inside the running instance.
+    Eval {
+        instance: InstanceId,
+        source: String,
+    },
+    /// The palette, for pages and for `ui.theme`. Token name to `#rrggbb`.
+    Theme {
+        dark: bool,
+        tokens: BTreeMap<String, String>,
+    },
+    /// Frame mode only: the size an HTML surface is drawn at, in logical pixels, and the scale.
+    HtmlSize {
+        instance: InstanceId,
+        surface: String,
+        w: u32,
+        h: u32,
+        scale: f32,
+    },
+    /// Frame mode only: a pointer or key event for the page.
+    HtmlInput {
+        instance: InstanceId,
+        surface: String,
+        input: HtmlInput,
+    },
+    /// Everything about the instance, for the inspector: answered with `Event::Inspect`.
+    Inspect {
+        instance: InstanceId,
+    },
+    /// Report `Event::Stats` each second from now on, also when nothing happened, and with the
+    /// counts of the heap when `heap` is set. A panel that shows the numbers sends it while it is
+    /// open, and sends it with both off when it closes.
+    Watch {
+        instance: InstanceId,
+        #[serde(default)]
+        on: bool,
+        #[serde(default)]
+        heap: bool,
+    },
+    /// Something about the files of spaces, open or not. `Event::Work` answers with the same ticket.
+    Work {
+        ticket: u64,
+        /// The id of the project whose own spaces are on the list too.
+        #[serde(default)]
+        project: Option<String>,
+        op: WorkOp,
+    },
+}
+
+/// Host to interface.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "t", rename_all = "camelCase")]
+pub enum Event {
+    /// The manifest was read. Sent before the script runs, and again after a reload.
+    Opened {
+        instance: InstanceId,
+        manifest: Box<Manifest>,
+        source: Source,
+        /// The fingerprint of the key that signed the package. `None` for a folder and for a package
+        /// with no signature. It says that two versions have one author, not who that is.
+        #[serde(default)]
+        signer: Option<String>,
+    },
+    /// The space asks for permissions that nobody has answered yet.
+    Consent {
+        instance: InstanceId,
+        rows: Vec<PermissionRow>,
+        /// Requests go through a proxy, which finds the address behind a name by itself. The check
+        /// that a name does not lead to this machine cannot run then, and the card says so.
+        #[serde(default)]
+        proxy: bool,
+    },
+    /// The runtime has evaluated the entry module. `ms` is the load time.
+    Ready {
+        instance: InstanceId,
+        ms: u64,
+        reload: bool,
+    },
+    Layout {
+        instance: InstanceId,
+        layout: Layout,
+    },
+    /// An A2UI envelope: `createSurface`, `updateComponents`, `updateDataModel` or `deleteSurface`.
+    A2ui {
+        instance: InstanceId,
+        surface: String,
+        envelope: Value,
+    },
+    Canvas {
+        instance: InstanceId,
+        surface: String,
+        ops: Vec<canvas::Op>,
+    },
+    /// An HTML surface exists. `url` is on the loopback origin.
+    Html {
+        instance: InstanceId,
+        surface: String,
+        url: String,
+        /// The script asked for a browser in the window, and the user allowed it. An interface that
+        /// has none sends `Request::HtmlSize`, and gets pictures.
+        #[serde(default)]
+        live: bool,
+    },
+    /// Frame mode only: a picture of an HTML surface, as PNG, with its size in logical pixels.
+    HtmlFrame {
+        instance: InstanceId,
+        surface: String,
+        w: u32,
+        h: u32,
+        #[serde(with = "picture")]
+        png: std::sync::Arc<Vec<u8>>,
+    },
+    SurfaceClosed {
+        instance: InstanceId,
+        surface: String,
+    },
+    Commands {
+        instance: InstanceId,
+        commands: Vec<Command>,
+    },
+    /// Items for the space's status line.
+    Status {
+        instance: InstanceId,
+        items: Vec<StatusItem>,
+    },
+    Toast {
+        instance: InstanceId,
+        tone: canvas::Tone,
+        text: String,
+        /// A toast with the id of one on the screen replaces it.
+        #[serde(default)]
+        id: Option<String>,
+    },
+    /// Put a text on the clipboard. The host sent it in a step that a person started.
+    Clipboard {
+        instance: InstanceId,
+        text: String,
+    },
+    Dialog {
+        instance: InstanceId,
+        dialog: u64,
+        spec: Dialog,
+    },
+    Console {
+        instance: InstanceId,
+        line: ConsoleLine,
+    },
+    Stats {
+        instance: InstanceId,
+        stats: Stats,
+    },
+    Inspect {
+        instance: InstanceId,
+        value: Value,
+    },
+    /// The instance stopped. The interface keeps the surfaces and offers Reload.
+    Crashed {
+        instance: InstanceId,
+        reason: String,
+    },
+    Closed {
+        instance: InstanceId,
+    },
+    /// The answer to `Request::Work`. The error is a sentence for the user.
+    Work {
+        ticket: u64,
+        result: Result<WorkReply, String>,
+    },
+}
+
+impl Request {
+    /// Send it to another space.
+    pub fn set_instance(&mut self, id: InstanceId) {
+        match self {
+            Request::Open { instance, .. }
+            | Request::Consent { instance, .. }
+            | Request::Permissions { instance, .. }
+            | Request::Close { instance, .. }
+            | Request::Reload { instance, .. }
+            | Request::Action { instance, .. }
+            | Request::Input { instance, .. }
+            | Request::Canvas { instance, .. }
+            | Request::Layout { instance, .. }
+            | Request::Command { instance, .. }
+            | Request::Answer { instance, .. }
+            | Request::Eval { instance, .. }
+            | Request::HtmlSize { instance, .. }
+            | Request::HtmlInput { instance, .. }
+            | Request::Inspect { instance, .. }
+            | Request::Watch { instance, .. } => *instance = id,
+            Request::Rules | Request::Theme { .. } | Request::Work { .. } => {}
+        }
+    }
+
+    /// The instance of the requests that change what an interface holds of a space.
+    pub fn told(&self) -> Option<InstanceId> {
+        match self {
+            Request::Permissions { instance, .. }
+            | Request::Input { instance, .. }
+            | Request::Answer { instance, .. } => Some(*instance),
+            _ => None,
+        }
+    }
+
+    /// The name of the variant, for a log that must not have what is in it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Request::Open { .. } => "Open",
+            Request::Rules => "Rules",
+            Request::Consent { .. } => "Consent",
+            Request::Permissions { .. } => "Permissions",
+            Request::Close { .. } => "Close",
+            Request::Reload { .. } => "Reload",
+            Request::Action { .. } => "Action",
+            Request::Input { .. } => "Input",
+            Request::Canvas { .. } => "Canvas",
+            Request::Layout { .. } => "Layout",
+            Request::Command { .. } => "Command",
+            Request::Answer { .. } => "Answer",
+            Request::Eval { .. } => "Eval",
+            Request::Theme { .. } => "Theme",
+            Request::HtmlSize { .. } => "HtmlSize",
+            Request::HtmlInput { .. } => "HtmlInput",
+            Request::Inspect { .. } => "Inspect",
+            Request::Watch { .. } => "Watch",
+            Request::Work { .. } => "Work",
+        }
+    }
+}
+
+impl Event {
+    /// The space that it is about.
+    pub fn instance(&self) -> Option<InstanceId> {
+        match self {
+            Event::Opened { instance, .. }
+            | Event::Consent { instance, .. }
+            | Event::Ready { instance, .. }
+            | Event::Layout { instance, .. }
+            | Event::A2ui { instance, .. }
+            | Event::Canvas { instance, .. }
+            | Event::Html { instance, .. }
+            | Event::HtmlFrame { instance, .. }
+            | Event::SurfaceClosed { instance, .. }
+            | Event::Commands { instance, .. }
+            | Event::Status { instance, .. }
+            | Event::Toast { instance, .. }
+            | Event::Clipboard { instance, .. }
+            | Event::Dialog { instance, .. }
+            | Event::Console { instance, .. }
+            | Event::Stats { instance, .. }
+            | Event::Inspect { instance, .. }
+            | Event::Crashed { instance, .. }
+            | Event::Closed { instance, .. } => Some(*instance),
+            Event::Work { .. } => None,
+        }
+    }
+
+    /// The name of the variant, for a log that must not have what is in it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Event::Opened { .. } => "Opened",
+            Event::Consent { .. } => "Consent",
+            Event::Ready { .. } => "Ready",
+            Event::Layout { .. } => "Layout",
+            Event::A2ui { .. } => "A2ui",
+            Event::Canvas { .. } => "Canvas",
+            Event::Html { .. } => "Html",
+            Event::HtmlFrame { .. } => "HtmlFrame",
+            Event::SurfaceClosed { .. } => "SurfaceClosed",
+            Event::Commands { .. } => "Commands",
+            Event::Status { .. } => "Status",
+            Event::Toast { .. } => "Toast",
+            Event::Clipboard { .. } => "Clipboard",
+            Event::Dialog { .. } => "Dialog",
+            Event::Console { .. } => "Console",
+            Event::Stats { .. } => "Stats",
+            Event::Inspect { .. } => "Inspect",
+            Event::Crashed { .. } => "Crashed",
+            Event::Closed { .. } => "Closed",
+            Event::Work { .. } => "Work",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Source {
+    /// A folder under development: watched, reloaded on save.
+    Folder,
+    /// A verified `.kubiqspace` package: read-only.
+    Package,
+}
+
+/// The logical layout. The interface maps it onto its own panels.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Layout {
+    pub left: Option<Region>,
+    pub centre: Option<Region>,
+    pub right: Option<Region>,
+    pub bottom: Option<Region>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Region {
+    /// Width of a side region or height of the bottom one, in logical pixels.
+    pub size: Option<f32>,
+    /// More than one panel draws a tab strip.
+    pub panels: Vec<Panel>,
+    /// The id of the panel in front.
+    pub active: Option<String>,
+    /// Stacks of panels that share the region. When there are any, `panels` is empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Region>,
+    /// How the groups stand.
+    pub direction: Direction,
+    /// For a group: its part of the region, against the shares of the others. 1 is the usual one.
+    pub share: Option<f32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Direction {
+    /// Side by side.
+    #[default]
+    Row,
+    /// One below the other.
+    Column,
+}
+
+impl Region {
+    /// Every stack of panels in the region, with its path: `centre`, or `centre/0/1` in a split.
+    pub fn stacks<'a>(&'a self, path: &str) -> Vec<(String, &'a Region)> {
+        if self.groups.is_empty() {
+            return vec![(path.to_string(), self)];
+        }
+        let inner = self.groups.iter().enumerate();
+        inner
+            .flat_map(|(i, g)| g.stacks(&format!("{path}/{i}")))
+            .collect()
+    }
+
+    pub fn all_panels(&self) -> Vec<&Panel> {
+        let stacks = self.stacks("");
+        stacks.iter().flat_map(|(_, r)| &r.panels).collect()
+    }
+
+    /// Do `f` to every stack, and drop the groups that have no panel left.
+    pub fn each_stack(&mut self, f: &mut dyn FnMut(&mut Region)) {
+        if self.groups.is_empty() {
+            return f(self);
+        }
+        for group in &mut self.groups {
+            group.each_stack(f);
+        }
+        self.groups.retain(|g| !g.is_empty());
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.panels.is_empty() && self.groups.is_empty()
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Panel {
+    pub id: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub badge: Option<String>,
+    /// The surface it draws.
+    pub surface: String,
+    pub closable: bool,
+    /// Padding round an A2UI surface. A canvas and a page never have any.
+    pub flush: bool,
+    /// It stands in the docks of the Kubiq window, on the side of its region, and not in the space.
+    pub dock: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum LayoutChange {
+    Activate {
+        panel: String,
+    },
+    Close {
+        panel: String,
+    },
+    Resize {
+        region: String,
+        size: f32,
+    },
+    /// The groups of a split have new parts. `group` is the path of the split: `centre`, `centre/1`.
+    Share {
+        group: String,
+        shares: Vec<f32>,
+    },
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Command {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub key: Option<String>,
+    /// Draws the command as a button in the space's title row.
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StatusItem {
+    pub id: String,
+    pub text: String,
+    pub tone: canvas::Tone,
+    pub icon: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Dialog {
+    Confirm {
+        title: String,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        ok: Option<String>,
+        #[serde(default)]
+        danger: bool,
+    },
+    Prompt {
+        title: String,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        value: String,
+        #[serde(default)]
+        placeholder: String,
+    },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Level {
+    Debug,
+    Info,
+    Warn,
+    Error,
+    /// The host about the instance: load, reload, a permission check, a limit.
+    System,
+    /// The prompt's echo and its answer.
+    Eval,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsoleLine {
+    pub level: Level,
+    pub text: String,
+    /// Milliseconds since the instance opened.
+    pub at: u64,
+    /// `src/main.ts:12:4` in the author's own source, through the source map.
+    #[serde(default)]
+    pub origin: Option<String>,
+    /// A stack, already mapped, one frame per line.
+    #[serde(default)]
+    pub stack: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Stats {
+    pub memory: u64,
+    pub memory_limit: u64,
+    pub timers: u32,
+    pub pending: u32,
+    pub surfaces: u32,
+    pub events: u64,
+    pub messages: u64,
+    /// The longest single step since the last report, in microseconds.
+    pub longest_us: u64,
+    /// What the host measured from outside. A limit uses only these numbers.
+    pub host: HostStats,
+    /// What the process of the space says about itself. It can be false, so no limit uses it.
+    /// `memory`, `timers` and `longest_us` above are of this kind too.
+    pub worker: WorkerStats,
+    /// The pages of the instance, and the browser that all instances share. The browser and the
+    /// host count them. Absent while no `Request::Watch` is on, and where pages have no numbers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub html: Option<HtmlStats>,
+}
+
+/// Measured by the host. A number that the system does not give is absent.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HostStats {
+    /// The process of the space. Absent when the runtime is a thread of the host.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// Processor time of that process since it started, in milliseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_ms: Option<u64>,
+    /// The share of one processor that it used since the last report. 100 is one whole processor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_percent: Option<f32>,
+    /// The share that it may use over time, in the same unit. Over it the host slows it down.
+    /// Absent where the host cannot measure the process.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_limit: Option<f32>,
+    /// How long the step that runs now has run, in milliseconds. Absent when no step runs. The
+    /// host counts it, so it grows also while the space hangs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step_ms: Option<u64>,
+    /// Its resident memory, in bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rss: Option<u64>,
+    /// How long the host held the process back since the last report, for its share of processor
+    /// time, in milliseconds.
+    pub paused_ms: u64,
+    /// By namespace: `fs`, `http`, `proc`. Counted since the runtime loaded.
+    pub powers: BTreeMap<String, PowerStats>,
+    /// The programs of `proc.spawn` that run now.
+    pub programs: Vec<ProgramStats>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PowerStats {
+    pub calls: u64,
+    pub errors: u64,
+    /// Bytes of the arguments, as JSON.
+    pub bytes_in: u64,
+    /// Bytes of the answers, as JSON.
+    pub bytes_out: u64,
+    pub total_us: u64,
+    pub longest_us: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ProgramStats {
+    /// The `name` of its row in the manifest.
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rss: Option<u64>,
+}
+
+/// Said by the worker about its own loop.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WorkerStats {
+    /// Requests of the host that wait for a step.
+    pub queue: u32,
+    /// The longest time a timer fired after it was due, since the last report.
+    pub timer_delay_us: u64,
+    /// Of the last 512 steps.
+    pub step_median_us: u64,
+    pub step_p95_us: u64,
+    /// The share of the time since the last report that a step ran. 1 is all of it.
+    pub busy: f32,
+    /// The handlers and timers that used most time since the last report, 10 at most.
+    pub top: Vec<Hot>,
+    /// Only when the request asked for it, because the count walks the heap.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heap: Option<HeapStats>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Hot {
+    /// `command <id>`, `action <surface> <name>`, `timer <delay> ms`, and so on.
+    pub name: String,
+    pub count: u64,
+    pub total_us: u64,
+    pub longest_us: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HeapStats {
+    pub objects: u64,
+    pub strings: u64,
+    pub functions: u64,
+    pub arrays: u64,
+    pub shapes: u64,
+    pub atoms: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum HtmlInput {
+    Move {
+        x: f32,
+        y: f32,
+        #[serde(default)]
+        pressed: bool,
+    },
+    Down {
+        x: f32,
+        y: f32,
+        #[serde(default)]
+        count: u32,
+    },
+    Up {
+        x: f32,
+        y: f32,
+    },
+    /// `dy` over 0 shows what is above and `dx` over 0 what is at the left, as in GPUI.
+    Wheel {
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+    },
+    Key {
+        key: String,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        ctrl: bool,
+        #[serde(default)]
+        shift: bool,
+        #[serde(default)]
+        alt: bool,
+        #[serde(default)]
+        meta: bool,
+    },
+}
+
+/// The bytes of a picture, as bytes and not as a list of numbers.
+mod picture {
+    use std::sync::Arc;
+
+    use serde::de::{SeqAccess, Visitor};
+    use serde::{Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(png: &Arc<Vec<u8>>, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_bytes(png)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Arc<Vec<u8>>, D::Error> {
+        struct Bytes;
+        impl<'de> Visitor<'de> for Bytes {
+            type Value = Vec<u8>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("the bytes of a picture")
+            }
+            fn visit_bytes<E>(self, bytes: &[u8]) -> Result<Vec<u8>, E> {
+                Ok(bytes.to_vec())
+            }
+            fn visit_byte_buf<E>(self, bytes: Vec<u8>) -> Result<Vec<u8>, E> {
+                Ok(bytes)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<u8>, A::Error> {
+                let mut out = Vec::new();
+                while let Some(byte) = seq.next_element()? {
+                    out.push(byte);
+                }
+                Ok(out)
+            }
+        }
+        from.deserialize_byte_buf(Bytes).map(Arc::new)
+    }
+}

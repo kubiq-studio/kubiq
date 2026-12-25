@@ -32,6 +32,9 @@ kubiq-figure = { path = "../kubiq-figure" }
 # The API model the API family's records are made of (`api.rs` re-exports it). Default features only:
 # the client is the host's, so the interface cannot send a request through here.
 kubiq-http = { path = "../kubiq-http" }
+# The space model the space family's records are made of (`spaces.rs` re-exports it). Default features
+# only: the script engine is the host's, so the interface can run no script through here.
+kubiq-spaces = { path = "../kubiq-spaces" }
 serde ={ version = "1.0", features = ["derive"] }
 # ULID behind the contract's id newtypes: sorts by creation time, 26 characters
 ulid = { version = "3", features = ["serde"] }

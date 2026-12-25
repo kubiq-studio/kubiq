@@ -1,0 +1,12 @@
+manifest = 1
+
+[space]
+id = "test.page"
+name = "Page"
+version = "0.1.0"
+api = "0.1"
+entry = "src/main.ts"
+description = "A donut drawn by a page with d3-shape. The script holds the data."
+
+[libs]
+d3-shape = { path = "vendor/d3-shape.mjs", version = "3.2.1", license = "ISC", sha256 = "d1319a160ae4a6d9a9d90183a3e0203b009fa1303537052fcffcd124d193ae5f" }

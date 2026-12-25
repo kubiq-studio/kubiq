@@ -1,0 +1,19 @@
+manifest = 1
+
+[space]
+id = "studio.kubiq.azure-map"
+name = "Azure Map"
+version = "0.1.0"
+api = "0.1"
+entry = "src/main.tsx"
+description = "A resource map of a simulated Azure subscription: groups, traffic, cost and metrics on one board."
+icon = "cloud"
+
+[limits]
+memory_mb = 96
+step_ms = 2000
+
+[settings]
+seed = 11
+tickMs = 1000
+budget = 6000

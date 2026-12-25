@@ -1,0 +1,14 @@
+manifest = 1
+
+[space]
+id = "studio.kubiq.kanban"
+name = "Sprint board"
+version = "0.1.0"
+api = "0.1"
+entry = "src/main.tsx"
+description = "A sprint board with limits, swimlanes, undo and an editor."
+icon = "kanban"
+
+[limits]
+memory_mb = 64
+step_ms = 1000

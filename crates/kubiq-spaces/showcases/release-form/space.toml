@@ -1,0 +1,18 @@
+manifest = 1
+
+[space]
+id = "studio.kubiq.release-form"
+name = "Release Form"
+version = "0.1.0"
+api = "0.3"
+entry = "src/main.tsx"
+description = "A guided form that plans, checks and runs a simulated release."
+icon = "rocket"
+license = "MIT"
+
+[limits]
+memory_mb = 48
+step_ms = 2000
+
+[settings]
+tickMs = 450

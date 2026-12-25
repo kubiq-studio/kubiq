@@ -1,0 +1,12 @@
+{
+  "name": "One selection moves the map, the tree and the inspector",
+  "steps": [
+    {"command": "pause"},
+    {"canvas": {"surface": "map", "event": {"type": "select", "ids": ["sql"]}}},
+    {"expect": {"surface": "inspector", "text": "sql-orders"}},
+    {"expect": {"at": "/surfaces/tree/dataModel/selected", "equals": "sql"}},
+    {"action": {"surface": "tree", "component": "root.1", "name": "select", "context": {"id": "web"}}},
+    {"expect": {"at": "/surfaces/map/selection", "equals": ["web"]}},
+    {"expect": {"surface": "inspector", "noText": "sql-orders"}}
+  ]
+}

@@ -61,6 +61,7 @@ pub fn base_registry() -> Registry<ExtPanelSpec> {
     let mut reg = Registry::new();
     crate::ui::conversation::figure::panel(&mut reg);
     crate::ui::conversation::canvas::panel(&mut reg);
+    crate::ui::spaces::docks::panel(&mut reg);
     crate::ui::sink::ext_demo::panel(&mut reg);
     reg
 }

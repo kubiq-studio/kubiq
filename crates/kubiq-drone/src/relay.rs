@@ -1101,6 +1101,7 @@ fn refusal(message: &Message) -> Option<Message> {
         "this host is a drone: it serves a terminal, files and machine facts, and nothing else";
 
     use kubiq_proto::ids::{ProjectId, StoreConnId};
+    use kubiq_proto::spaces::{Event, Request, SpacesRequest};
     use kubiq_proto::store::{StoreErrorKind, StoreFailure, StoreOp};
     let store_unavailable = || StoreFailure::new(StoreErrorKind::Unavailable, NOT_HERE);
     let store_done = |project_id: ProjectId, conn: StoreConnId, op: StoreOp| StoreDone {
@@ -1152,6 +1153,25 @@ fn refusal(message: &Message) -> Option<Message> {
         | TrustProjectItems { .. } => AccountError {
             error: NOT_HERE.to_string(),
         },
+
+        // ── the spaces, which run on the machine of the window ──
+        Spaces(SpacesRequest::Engine { request }) => {
+            let reason = NOT_HERE.to_string();
+            let event = match &**request {
+                Request::Work { ticket, .. } => Event::Work {
+                    ticket: *ticket,
+                    result: Err(reason),
+                },
+                Request::Open { instance, .. } => Event::Crashed {
+                    instance: *instance,
+                    reason,
+                },
+                _ => return None,
+            };
+            SpacesEvent(kubiq_proto::spaces::SpacesEvent::Engine {
+                event: Box::new(event),
+            })
+        }
 
         // ── the skills and MCP catalog ──
         ListCatalog { .. }

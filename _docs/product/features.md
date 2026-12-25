@@ -104,6 +104,16 @@ Owned by [IDE mode](../features/workbench-ide.md).
 - **Notebooks and runbooks.** Run the cells of a Jupyter notebook or of a runbook ([Cell documents](../features/workbench-cells.md), [Runbooks](../features/workbench-runbooks.md)).
 - **Tests.** Discover and run a project's tests, and read each result.
 
+## Spaces
+
+Owned by [Spaces](../features/workbench-spaces.md).
+
+- **Run spaces.** Open small applications of the project, of your library or of the examples, side by side.
+- **Consent.** See what a space asks for before it runs, and allow or refuse each row.
+- **Switches.** Turn spaces, one space, or one part of the space API off, for the application or for a project.
+- **Space IDE.** Write a space beside its running copy, with a manifest form, problems, tests and packages.
+- **Agents build spaces.** An agent reads the guide, makes a space, tests it and runs it in your window.
+
 ## Object storage
 
 Owned by The workbench (the Storage mode).

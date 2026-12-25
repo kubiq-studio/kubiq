@@ -79,6 +79,7 @@ pub mod settings;
 pub mod shell;
 pub mod sink;
 pub mod size;
+pub mod spaces;
 pub mod stats;
 pub mod status_bar;
 pub mod store;

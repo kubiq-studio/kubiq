@@ -466,10 +466,7 @@ fn change_state(
     // Said into the host's own inbox rather than decided here, because the runner runs on the
     // coordinator's thread and this is the listener's. Unconditional: a pass on a task in no
     // mission is a lookup.
-    access.wake.say(Message::MissionSchedule {
-        project_id: project,
-        task_id: id,
-    });
+    access.schedule(project, id);
     if messages.is_empty() {
         let tasks = load_tasks(access, project)?;
         let task = tasks
@@ -685,7 +682,7 @@ pub(super) fn labels_from_names(
 
 /// Also the mission server's, so a tool that writes a task field reaches the board and the
 /// windows the same way wherever it is called from.
-pub(super) fn mutate(
+pub(crate) fn mutate(
     access: &WorkAccess,
     run: impl FnOnce(&mut Work) -> Vec<Reply>,
 ) -> Result<Vec<Message>, String> {

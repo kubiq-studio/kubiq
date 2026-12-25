@@ -41,6 +41,7 @@ vendored third-party crates, and everything else is documentation or tooling.
 | `crates/kubiq-runbook/` | the runbook engine: markdown cells, their graph and their run evidence, a leaf |
 | `crates/kubiq-archify/` | the Archify engine: format, validation, layout, scene, SVG, a leaf |
 | `crates/kubiq-figure/` | agent figures: the model, the checks and the layout of a picture an agent draws |
+| `crates/kubiq-spaces/` | the engine of the spaces: scripts, surfaces, consent, packages, the author guide, a leaf |
 | `crates/kubiq/` | the desktop interface (GPUI) |
 | `crates/kubiq-app/` | the binary, the only thing that names both halves |
 | `crates/kubiq-drone/` | the windowless binary that serves one machine over a byte stream |
@@ -466,6 +467,8 @@ interface does not depend on the host, so a module in the wrong crate does not c
 | `kubiq-runbook/src/` | The runbook engine: format, model, lint, graph, evidence, and behind `service` the worker | A GPUI type or a stored derived state |
 | `kubiq-archify/src/` | The Archify engine: format, validation, layout, scene, SVG | A GPUI type, a process, a socket or a window |
 | `kubiq-figure/src/` | Agent figures: the model the wire holds, the page and A2UI checks, the time limit, and behind `draw` the layout | A GPUI type |
+| `kubiq-spaces/src/` | The spaces (`D312`): the messages, the manifest, the scopes and the manifest check, and behind `engine` the runtime, its worker process, the powers, the tests and the packages. `guide/`, `sdk/` and `showcases/` are compiled in | A GPUI type or another Kubiq crate |
+| `kubiq-host/src/spaces/`, `mcp/spaces.rs` | One engine for each window, the project folders and rules it asks for, and the `kubiq-spaces` tools | An answer to a consent card |
 | `kubiq-draw/src/` | The drawing engine (`D222`): `model.rs` (the group tree a painter walks), `excalidraw.rs` (the scene parser and its stacking order), `drawio.rs` (mxGraph, compressed and multi-page), `bounded.rs` (both of them with limits, for a source an agent wrote), `svg.rs` (a drawing as SVG markup), `xml.rs` (how deep an XML text nests, asked before a parser that recurses), `colour.rs`, `codec.rs` | A GPUI type, a Kubiq crate, or a theme colour |
 | `kubiq-tunnel/src/` | Forwarded ports (`D227`) over any `Read`/`Write` duplex, std threads: `mux.rs` (the multiplexer, its credit and in-flight cap), `rate.rs` (the link's token bucket), `local.rs` (`TunnelManager`, the window's loopback listeners and their status), `remote.rs` (`serve` and its `AllowList`, the drone's dialer), `http.rs` (the HTTP kind's rewrites, both directions: `Host`, the host-bearing headers, response bodies), `tls.rs` (`upstream_tls`), `pipe.rs` (a socket spliced to a stream). Depends on `kubiq-proto` only | A GPUI type, a host or drone type, a carrier's channel setup, or a `Message` |
 | `kubiq-store/src/` | The object-store engine: `spec.rs` (`DriverSpec`, `AuthKind`, `FieldSpec`), `model.rs` (`ObjectStore`, `Listing`, `StoreError`), `cred.rs` (`Credential`, `TokenSource`, `Transport`), and, behind the `drivers` feature, `driver/` — S3 and Azure Blob over blocking `ureq` REST, and SFTP v3 over a piped `ssh` | A GPUI type, a Kubiq crate, or an async runtime |

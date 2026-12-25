@@ -1,0 +1,275 @@
+//! What the interface asks about the files of spaces, and the answers. `workshop` does the work.
+
+use serde::{Deserialize, Serialize};
+
+use crate::manifest::Manifest;
+use crate::permissions::PermissionRow;
+use crate::scopes::SpaceScope;
+
+/// How the refusal of a write starts, when the file is not the one that was read.
+pub(crate) const CONFLICT: &str = "The file changed on disk";
+
+/// Is this error a write that would lose what somebody else wrote?
+pub fn is_conflict(error: &str) -> bool {
+    error.starts_with(CONFLICT)
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum WorkOp {
+    /// Every space that can be opened.
+    List,
+    /// Put a folder or a package of this machine on the list. It stays where it is.
+    Add {
+        path: String,
+    },
+    /// Take an added path off the list. No file is deleted.
+    Forget {
+        path: String,
+    },
+    /// Copy a folder or a package to a new folder of the library, with an id of its own.
+    Clone {
+        path: String,
+        name: String,
+        #[serde(default)]
+        place: Place,
+    },
+    /// A new space, from a template of `spaces-cli new`.
+    New {
+        name: String,
+        template: String,
+        #[serde(default)]
+        place: Place,
+    },
+    /// The files of a space.
+    Files {
+        path: String,
+    },
+    Read {
+        path: String,
+        file: String,
+    },
+    /// Write a whole file. `hash` is the one of the text that was read. `None` makes a new file,
+    /// and never replaces one.
+    Write {
+        path: String,
+        file: String,
+        text: String,
+        hash: Option<String>,
+    },
+    /// Give a file another path. It never replaces a file.
+    Rename {
+        path: String,
+        file: String,
+        to: String,
+    },
+    /// Delete one file. The manifest stays.
+    Delete {
+        path: String,
+        file: String,
+    },
+    /// Write the hash of each `[libs]` entry into the manifest.
+    PinLibs {
+        path: String,
+    },
+    /// Run the tests of the space, or the one in `file`. It takes no turn of the other operations.
+    Test {
+        path: String,
+        #[serde(default)]
+        file: Option<String>,
+    },
+    /// What `spaces-cli check` finds, with places.
+    Check {
+        path: String,
+    },
+    /// Write the package of a folder into the library, verify it and put it on the list.
+    Pack {
+        path: String,
+    },
+}
+
+/// Where a new space goes.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Place {
+    /// The library of the user.
+    #[default]
+    Library,
+    /// `spaces/` in the folder of the project, so that it is in version control with the project.
+    Project,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "r", rename_all = "camelCase")]
+pub enum WorkReply {
+    List {
+        spaces: Vec<Listed>,
+    },
+    /// The space that was added, copied or made. `left_out` names what a copy does not have.
+    Space {
+        space: Listed,
+        left_out: Vec<String>,
+    },
+    Forgotten,
+    Files(Files),
+    Text(Text),
+    Written {
+        hash: String,
+    },
+    /// The file was renamed or deleted.
+    Done,
+    Tested(TestReport),
+    Checked(Report),
+    Packed(Packed),
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    /// An example of this build. Its folder goes with the build, so nothing writes into one.
+    Example,
+    /// A folder of the library.
+    Mine,
+    /// A folder of the project: its own folder, or one in its `spaces/`.
+    Project,
+    /// A folder that the user added from elsewhere.
+    Added,
+    /// A package, wherever it is. Nothing writes into one.
+    Package,
+}
+
+impl Kind {
+    pub fn editable(self) -> bool {
+        !matches!(self, Kind::Example | Kind::Package)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Listed {
+    pub path: String,
+    /// `space.id`. Empty when the manifest does not read. The rules of the settings go by it.
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub icon: Option<String>,
+    pub version: String,
+    /// The whole manifest, for a person who looks at it before the space runs.
+    pub manifest: Option<Box<Manifest>>,
+    /// What its consent card asks, and the scopes behind that.
+    pub asks: Vec<PermissionRow>,
+    pub scopes: Vec<SpaceScope>,
+    /// The fingerprint of the key that signed the package.
+    pub signer: Option<String>,
+    /// Why its manifest does not read, or why the package does not verify.
+    pub error: Option<String>,
+    pub kind: Kind,
+    pub editable: bool,
+    /// It is on the list because the user or `Pack` put it there, so `Forget` works on it.
+    pub forgettable: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Files {
+    pub kind: Kind,
+    pub editable: bool,
+    /// The entry of the manifest, when the manifest reads.
+    pub entry: Option<String>,
+    /// Each folder before what is in it, folders first.
+    pub files: Vec<FileInfo>,
+    /// There are more than the list holds.
+    pub more: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileInfo {
+    pub path: String,
+    pub dir: bool,
+    pub size: u64,
+    /// The editor can open it.
+    pub text: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Text {
+    pub text: String,
+    /// The sha256 of the bytes, for the next `Write`.
+    pub hash: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Severity {
+    /// The space does not load.
+    Error,
+    Warning,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Problem {
+    pub level: Severity,
+    pub file: String,
+    /// From 1. 0 when no line is to blame.
+    pub line: u32,
+    pub col: u32,
+    pub text: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Report {
+    pub problems: Vec<Problem>,
+    /// The version of the API that the space runs on.
+    pub api: Option<String>,
+    pub modules: usize,
+    /// What the consent card asks, one line each.
+    pub permissions: Vec<String>,
+}
+
+impl Report {
+    pub fn errors(&self) -> usize {
+        let errors = self.problems.iter();
+        errors.filter(|p| p.level == Severity::Error).count()
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Packed {
+    pub path: String,
+    pub name: String,
+    /// The size of the package.
+    pub bytes: u64,
+    pub files: usize,
+    pub sha256: String,
+}
+
+/// What the tests of a space said.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TestReport {
+    pub cases: Vec<TestCase>,
+}
+
+impl TestReport {
+    pub fn failed(&self) -> usize {
+        self.cases.iter().filter(|c| !c.passed).count()
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TestCase {
+    pub name: String,
+    /// `tests/count.json`. Empty for the start of a space that has no tests.
+    pub file: String,
+    pub passed: bool,
+    pub ms: u64,
+    pub failures: Vec<String>,
+    /// The console of the run.
+    pub console: Vec<String>,
+}

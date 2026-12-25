@@ -564,6 +564,12 @@ change what Kubiq does (here), or where a document lives (there)?
 | G647 | The overview of the differences shows no owner. It cannot send a change to an item of another person, and the user sends it from the task. | [`features/workbench-tasks.md`](./features/workbench-tasks.md) |
 | G650 | The `@` menu of a chat does not open the browser of work items. | [`features/workbench-tasks.md`](./features/workbench-tasks.md) |
 | G653 | The code pages of the web export have no anchor for a definition. highlight.js replaces the content of the code block, so an anchor in it does not survive. | [`tech/indexing.md`](./tech/indexing.md) |
+| G654 | The worker of a space is locked on Linux only. On macOS it has resource limits, and on Windows it has only a process of its own. There a fault in the script engine gives an attacker the rights of the user. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G655 | A space has a share of the processor on Linux only. On macOS and Windows a busy script can use one core until its step limit. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G656 | Behind a proxy, a public host name of a space can lead to a private address. The consent card says so. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G657 | Nobody has run a live page of a space on macOS or Windows. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G658 | A space package signs with a key file through `spaces-cli` only. A lost or stolen key has no way back. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G659 | A space with `tasks = "write"` writes text that an agent reads and can follow. The comment names the space. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 
 ## Related docs
 

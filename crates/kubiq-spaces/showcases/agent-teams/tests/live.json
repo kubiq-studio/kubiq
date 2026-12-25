@@ -1,0 +1,123 @@
+{
+  "name": "Shows the live agents and follows the project",
+  "allow": [
+    "kubiq:projects:current",
+    "kubiq:tasks:write",
+    "kubiq:agents:read"
+  ],
+  "kubiq": {
+    "current": "p-relay",
+    "projects": [
+      {
+        "id": "p-relay",
+        "name": "relay",
+        "healthy": true,
+        "openPanes": 3
+      },
+      {
+        "id": "p-site",
+        "name": "website",
+        "healthy": true,
+        "openPanes": 0
+      }
+    ],
+    "work": {
+      "p-relay": {
+        "tasks": [
+          {
+            "id": "k1",
+            "title": "Retry a dropped connection",
+            "status": "in-progress",
+            "priority": "high",
+            "labels": [
+              "network"
+            ]
+          },
+          {
+            "id": "k2",
+            "title": "Write the upgrade notes",
+            "status": "ready",
+            "priority": "normal",
+            "waitsOn": [
+              "k1"
+            ]
+          },
+          {
+            "id": "k3",
+            "title": "Measure the start time",
+            "status": "in-review",
+            "priority": "low"
+          },
+          {
+            "id": "k4",
+            "title": "Remove the old config key",
+            "status": "done",
+            "priority": "normal"
+          }
+        ],
+        "agents": [
+          {
+            "id": "a1",
+            "name": "claude",
+            "title": "Plan the release",
+            "activity": "thinking",
+            "harness": "claude-code",
+            "model": "opus",
+            "branch": "main",
+            "contextPercent": 34
+          },
+          {
+            "id": "a2",
+            "name": "claude 2",
+            "title": "Fix the retry loop",
+            "activity": "tools",
+            "harness": "claude-code",
+            "model": "sonnet",
+            "branch": "retry",
+            "task": "k1",
+            "parent": "a1",
+            "contextPercent": 78
+          },
+          {
+            "id": "a3",
+            "name": "codex",
+            "title": null,
+            "activity": "needs-you",
+            "harness": "codex",
+            "model": "gpt-5-codex",
+            "branch": "retry",
+            "task": "k1",
+            "contextPercent": 12
+          },
+          {
+            "id": "a4",
+            "name": "gemini",
+            "title": "Time the cold start",
+            "activity": "ended",
+            "harness": "gemini-cli",
+            "model": "gemini-2.5-pro",
+            "branch": "bench",
+            "task": "k3",
+            "parent": "a1",
+            "contextPercent": 51
+          }
+        ]
+      }
+    }
+  },
+  "steps": [
+    {"command": "pause"},
+    {"input": {"surface": "page", "pointer": "/source", "value": "live"}},
+    {"action": {"surface": "page", "component": "root.0.0", "name": "change", "context": {"value": "live"}}},
+    {"expect": {"surface": "teams", "text": "Fix the retry loop"}},
+    {"expect": {"surface": "inspector", "text": "relay"}},
+    {"expect": {"surface": "tasks", "text": "Retry a dropped connection"}},
+    {"fill": {"surface": "tasks", "text": "Name a new task", "value": "Check the logs"}},
+    {"click": "Add"},
+    {"expect": {"surface": "tasks", "text": "Check the logs"}},
+    {"kubiq": {"current": "p-site"}},
+    {"expect": {"surface": "page", "text": "No agent works in this project"}},
+    {"kubiq": {"current": null}},
+    {"expect": {"surface": "page", "text": "No project is open"}}
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "a2ui-gallery": {
+    "cpuMs": 64,
+    "p95Ms": 19.4,
+    "heapMb": 1.6,
+    "rssMb": 27.2,
+    "messages": 13
+  },
+  "agent-review": {
+    "cpuMs": 30,
+    "p95Ms": 4.8,
+    "heapMb": 0.7,
+    "rssMb": 26.1,
+    "messages": 9
+  },
+  "agent-teams": {
+    "cpuMs": 46,
+    "p95Ms": 6.7,
+    "heapMb": 0.7,
+    "rssMb": 26.8,
+    "messages": 11
+  },
+  "azure-map": {
+    "cpuMs": 86,
+    "p95Ms": 19.1,
+    "heapMb": 0.9,
+    "rssMb": 27.3,
+    "messages": 30,
+    "pageHeapMb": 0.9,
+    "pageNodes": 313
+  },
+  "chart-lab": {
+    "cpuMs": 36,
+    "p95Ms": 6.8,
+    "heapMb": 0.7,
+    "rssMb": 26.4,
+    "messages": 6,
+    "pageHeapMb": 3.2,
+    "pageNodes": 1167
+  },
+  "diagram-editor": {
+    "cpuMs": 117,
+    "p95Ms": 45.7,
+    "heapMb": 1.3,
+    "rssMb": 28,
+    "messages": 9
+  },
+  "docker-live": {
+    "cpuMs": 86,
+    "p95Ms": 5.2,
+    "heapMb": 1,
+    "rssMb": 27.2,
+    "messages": 32
+  },
+  "html-compare": {
+    "cpuMs": 63,
+    "p95Ms": 4.1,
+    "heapMb": 0.6,
+    "rssMb": 26,
+    "messages": 37,
+    "pageHeapMb": 1.8,
+    "pageNodes": 3188
+  },
+  "k8s-explorer": {
+    "cpuMs": 63,
+    "p95Ms": 15.8,
+    "heapMb": 0.9,
+    "rssMb": 26.9,
+    "messages": 6
+  },
+  "kanban": {
+    "cpuMs": 39,
+    "p95Ms": 6.6,
+    "heapMb": 0.6,
+    "rssMb": 26.6,
+    "messages": 7
+  },
+  "mixed-desk": {
+    "cpuMs": 82,
+    "p95Ms": 10.8,
+    "heapMb": 0.7,
+    "rssMb": 26.1,
+    "messages": 47,
+    "pageHeapMb": 2.5,
+    "pageNodes": 292
+  },
+  "observability": {
+    "cpuMs": 93,
+    "p95Ms": 57.2,
+    "heapMb": 1.6,
+    "rssMb": 27.9,
+    "messages": 4
+  },
+  "release-form": {
+    "cpuMs": 31,
+    "p95Ms": 4.2,
+    "heapMb": 0.6,
+    "rssMb": 26,
+    "messages": 6
+  }
+}

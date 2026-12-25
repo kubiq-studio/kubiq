@@ -1,0 +1,16 @@
+{
+  "name": "Places a shape, deletes one and undoes",
+  "steps": [
+    {"expect": {"at": "/status/1/text", "equals": "13 shapes, 15 lines"}},
+    {"canvas": {"surface": "shapes", "event": {"type": "select", "ids": ["rect"]}}},
+    {"expect": {"surface": "palette", "text": "Click the board to place"}},
+    {"canvas": {"surface": "board", "event": {"type": "ground", "x": 40, "y": 40, "double": false}}},
+    {"expect": {"at": "/status/1/text", "equals": "14 shapes, 15 lines"}},
+    {"command": "undo"},
+    {"expect": {"at": "/status/1/text", "equals": "13 shapes, 15 lines"}},
+    {"canvas": {"surface": "board", "event": {"type": "delete", "ids": ["api"]}}},
+    {"expect": {"at": "/status/1/text", "equals": "12 shapes, 11 lines"}},
+    {"command": "undo"},
+    {"expect": {"at": "/status/1/text", "equals": "13 shapes, 15 lines"}}
+  ]
+}

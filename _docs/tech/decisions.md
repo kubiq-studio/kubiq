@@ -7345,6 +7345,37 @@ hides a view is in this module.
 process are one, so two guarded pages share cookies. A resource hint can still ask the DNS for a name.
 Linux has no embedded browser (`G243`), so an edition needs another way to show the page there.
 
+### D312 — The space engine is a leaf crate, with one engine for each window
+
+Spaces run in `crates/kubiq-spaces`. The crate has a pure half and a half behind the feature `engine`.
+
+- **The interface uses the pure half.** The messages, the manifest, the scopes and the check of a manifest
+  are one code for both sides. The interface cannot run a script, because the engine is not in its graph.
+- **The engine keeps its own message set.** `Spaces` and `SpacesEvent` carry it whole. The engine also runs
+  on a command line and in tests, without a bus.
+- **Each window has an engine.** An instance number, a consent card and the current project belong to one
+  window.
+- **A runtime is a process of the same executable.** It locks itself before it reads a script.
+
+**Why:** a space is code that Kubiq did not write. A fault in the script engine must cost one process.
+
+**Cost:** each running space costs a process. The lock is complete on Linux only.
+
+### D313 — The settings turn a scope off, and never on
+
+The switches of spaces are in `HostSettings::spaces`, for the application and for each project.
+
+- **Two rules, and both must say yes:** the general one and the one of the space. The value of the project
+  wins in each.
+- **A scope that is off is no answer.** Its rows leave the consent card, and the saved answers stay.
+- **A change ends the runtime.** A power that goes must take its programs with it.
+- **A test has no power of its own.** A file of a space can say `allow`, and its author can be anybody. So
+  Kubiq gives a test only what the user allowed on the card.
+
+**Why:** the card asks for one space at a time. A person also wants to say once that no space runs a program.
+
+**Cost:** a project can turn on again what the application turned off. The user of both is the same person.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce
