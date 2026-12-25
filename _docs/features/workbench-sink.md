@@ -5,8 +5,8 @@ kind: feature
 status: draft
 summary: The rail's Sink mode — the application's own test bench, twelve pages of fixtures with nothing behind them — a buffer, one page per special viewer, the style reference, the file picker in each shape a screen can ask for, the two settings layouts, a live conversation beside its bus traffic, the A2UI surface, the script scratchpad and the teamsim testbed.
 read_when: you are changing the kitchen sink's pages or fixtures, the A2UI renderer, the script scratchpad, the teamsim testbed, or looking for a surface to try a primitive on
-updated: 2026-12-24
-verified: 2026-12-24
+updated: 2026-12-25
+verified: 2026-12-25
 code_anchors: [crates/kubiq/src/state/sink.rs, crates/kubiq/src/app/sink.rs, crates/kubiq/src/ui/sink/mod.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/sink/docs.rs, crates/kubiq/src/ui/sink/style.rs, crates/kubiq/src/ui/sink/files.rs, crates/kubiq/src/ui/sink/settings.rs, crates/kubiq/src/ui/sink/script.rs, crates/kubiq/src/ui/sink/teamsim.rs, crates/kubiq/src/ui/sink/a2ui.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq/src/state/script.rs, crates/kubiq/src/state/teamsim.rs, crates/kubiq/src/state/a2ui.rs, crates/kubiq/src/state/a2ui/value.rs, crates/kubiq/src/state/a2ui/eval.rs, crates/kubiq/src/state/a2ui/action.rs, crates/kubiq/src/state/a2ui/live.rs, crates/kubiq/src/state/a2ui/svg.rs, crates/kubiq/src/state/a2ui/path.rs, crates/kubiq/src/state/a2ui/kubiq-catalog.json, crates/kubiq/src/state/a2ui/data.rs, crates/kubiq/src/state/a2ui/chart.rs, crates/kubiq/src/state/a2ui/transient.rs, crates/kubiq/src/ui/a2ui.rs, crates/kubiq/src/ui/a2ui/registry.rs, crates/kubiq/src/ui/a2ui/svg.rs, crates/kubiq/src/ui/a2ui/path.rs, crates/kubiq/src/ui/a2ui/tone.rs, crates/kubiq/src/ui/a2ui/icons.rs, crates/kubiq/src/ui/a2ui/text.rs, crates/kubiq/src/ui/a2ui/controls.rs, crates/kubiq/src/ui/a2ui/layout.rs, crates/kubiq/src/ui/a2ui/display.rs, crates/kubiq/src/ui/a2ui/table.rs, crates/kubiq/src/ui/a2ui/tree.rs, crates/kubiq/src/ui/a2ui/chart.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/kit/menu.rs, _tools/teamsim/FORMAT.md, crates/kubiq/tests/a2ui.rs, crates/kubiq/tests/capture/a2ui.rs, crates/kubiq/tests/script.rs, crates/kubiq/tests/sink.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly
@@ -198,7 +198,11 @@ is a gap. The colours come from `theme::db_chart`, or from a tone. A crosshair a
 values under the pointer. A drag across a time axis sends `onRange`. Labels that are times, dates or
 numbers are thinned when they do not fit, because a reader can fill in the rest. Any other label is a
 category: each one stays and is cut to the room of its mark, in the middle when the starts are alike. When a cut label does not fit either,
-each mark has a tick, and a tick with no label says that there is one.
+each mark has a tick, and a tick with no label says that there is one. A chart that fills its place takes
+the height of the place, 60 pixels at least. Any other chart without a `height` has 180 pixels.
+
+**A click on the label of a `CheckBox` changes it.** An `IconButton` keeps its `tone` while it is `active`,
+over the soft ground of that tone.
 
 **An event of a component carries what was clicked.** `action::fire` makes the envelope for both
 pages. It merges the row, the node or the range into the context that the author wrote. The author's

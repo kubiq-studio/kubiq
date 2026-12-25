@@ -68,14 +68,24 @@ mod platform {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<(), String> {
-        open_with(key, wry::WebViewBuilder::new().with_url(url), window, cx)
+        open_with(
+            key,
+            wry::WebViewBuilder::new().with_url(url),
+            DEVTOOLS,
+            window,
+            cx,
+        )
     }
+
+    /// Whether a page that Kubiq trusts gets the inspector.
+    pub(super) const DEVTOOLS: bool = cfg!(debug_assertions);
 
     /// [`open`] over a builder the caller already configured — the internal browser's, with its
     /// handlers on.
     pub(super) fn open_with(
         key: &str,
         builder: wry::WebViewBuilder<'_>,
+        devtools: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<(), String> {
@@ -85,9 +95,8 @@ mod platform {
         let raw = raw_window_handle::HasWindowHandle::window_handle(window)
             .map_err(|err| format!("this window has no native handle: {err}"))?;
 
-        #[cfg(debug_assertions)]
-        let builder = builder.with_devtools(true);
         let webview = builder
+            .with_devtools(devtools)
             .build_as_child(&raw)
             .map_err(|err| format!("could not start the embedded browser: {err}"))?;
         #[cfg(target_os = "macos")]
@@ -402,7 +411,7 @@ pub fn open_browser(
                     push(&k_ipc, BrowserEvent::NewTab(url.to_string()));
                 }
             });
-        platform::open_with(key, builder, window, cx)?;
+        platform::open_with(key, builder, platform::DEVTOOLS, window, cx)?;
         if let Some(view) = platform::view(key) {
             auth::register(view.read(cx).raw(), key, profile.dir_name());
             presentation::register(view.read(cx).raw(), key);
@@ -835,6 +844,72 @@ pub fn laid_out_width(key: &str, cx: &App) -> Option<f32> {
     {
         let _ = (key, cx);
         None
+    }
+}
+
+/// Whether an address stays inside `scope`, the only place a guarded page may be. The scope is an
+/// address that ends with `/`, so `http://127.0.0.1:80/` never admits port 8000.
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows", test)),
+    allow(dead_code)
+)]
+fn in_scope(url: &str, scope: &str) -> bool {
+    scope.ends_with('/') && url.starts_with(scope) && !url[scope.len()..].contains("..")
+}
+
+/// Runs before the first script of a guarded page. WebRTC sends packets that no content policy
+/// stops, and the capture calls would ask the user in the name of Kubiq.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const GUARD_SCRIPT: &str = r#"
+(function () {
+  var none = { value: undefined, writable: false, configurable: false };
+  ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel'].forEach(function (name) {
+    try { Object.defineProperty(window, name, none); } catch (e) {}
+  });
+  ['mediaDevices', 'getUserMedia', 'webkitGetUserMedia', 'geolocation'].forEach(function (name) {
+    try { Object.defineProperty(Navigator.prototype, name, none); } catch (e) {}
+  });
+})();
+"#;
+
+/// Open an embedded browser for a page that Kubiq does **not** trust, such as one of a plugin.
+/// Idempotent, like [`open`].
+///
+/// The page stays inside `scope`: a navigation to any other address is refused, and so is every
+/// new window and every download. Its store is in memory and goes with the browser. It has no
+/// inspector, no message to the application, no WebRTC and no camera. What it may `fetch` is the
+/// business of the content policy that its own server sends.
+///
+/// On Windows all in-memory stores of a process are one, so two guarded pages share cookies.
+pub fn open_guarded(
+    key: &str,
+    url: &str,
+    scope: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<(), String> {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        if platform::is_open(key) {
+            return Ok(());
+        }
+        if !in_scope(url, scope) {
+            return Err("the page is outside the scope it asks for".to_string());
+        }
+        let scope = scope.to_string();
+        let builder = wry::WebViewBuilder::new()
+            .with_incognito(true)
+            .with_initialization_script(GUARD_SCRIPT)
+            .with_navigation_handler(move |url| in_scope(&url, &scope))
+            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+            .with_download_started_handler(|_, _| false)
+            .with_url(url);
+        platform::open_with(key, builder, false, window, cx)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (key, url, scope, window, cx);
+        Err("an embedded browser is not available on this platform".to_string())
     }
 }
 
@@ -2194,5 +2269,30 @@ pub fn sweeper(suppressed: bool) -> AnyElement {
     {
         let _ = suppressed;
         div().into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_scope;
+
+    #[test]
+    fn a_guarded_page_stays_inside_its_scope() {
+        let scope = "http://127.0.0.1:4100/token/";
+        assert!(in_scope(
+            "http://127.0.0.1:4100/token/web/index.html",
+            scope
+        ));
+        for url in [
+            "http://127.0.0.1:4100/other/",
+            "http://127.0.0.1:4100/token/../other/",
+            "http://127.0.0.1:41000/token/",
+            "https://example.com/?http://127.0.0.1:4100/token/",
+            "about:blank",
+            "file:///etc/passwd",
+        ] {
+            assert!(!in_scope(url, scope), "{url}");
+        }
+        assert!(!in_scope("http://127.0.0.1:4100/", "http://127.0.0.1:410"));
     }
 }

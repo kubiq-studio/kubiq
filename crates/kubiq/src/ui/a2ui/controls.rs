@@ -55,10 +55,11 @@ pub(super) fn icon_button(ext: &ExtCtx) -> AnyElement {
     match icons::icon(&name) {
         Some(icon) => {
             let active = ext.flag("active");
-            match toned && !active {
+            match toned {
                 true => {
-                    let ink = ext.tone("tone").ink;
-                    kit::icon_button_toned(ext.eid("icon"), icon, tip, ink, on_click)
+                    let tone = ext.tone("tone");
+                    kit::icon_button_toned(ext.eid("icon"), icon, tip, tone.ink, on_click)
+                        .when(active, |this| this.bg(tone.soft))
                 }
                 false => kit::icon_button(ext.eid("icon"), icon, tip, active, on_click),
             }

@@ -144,7 +144,7 @@ process, a path on disk or a file descriptor.
 | `connect.rs` | The connect page of Settings › Connectors |
 | `teams/` | `mod.rs` the screen and toolbar, `graph.rs` cards on a dotted ground joined to whoever spawned them, `status.rs` the hexagonal mark, `tasks.rs` the drawer under it |
 | `git/` | `mod.rs`, `refs.rs` the ref sidebar, `history.rs` the log and its lanes, `changes.rs` what the selected row is about, `diff.rs` what the selected path changed |
-| `browser.rs`, `web_view.rs` | The browser tab: the action bar (address field and history dropdown, loader/Stop, ⋯ menu) over a raw native webview; `open_browser` is `web_view`'s browser-configured open |
+| `browser.rs`, `web_view.rs` | The browser tab: the action bar (address field and history dropdown, loader/Stop, ⋯ menu) over a raw native webview; `open_browser` is `web_view`'s browser-configured open, `open_guarded` the one for a page Kubiq does not trust (`D311`) |
 | `api/` | API mode — `explorer.rs` (the APIs section), `tab.rs` with `request.rs`, `response.rs`, `tables.rs`; `environment.rs`, `dialogs.rs`, `settings.rs` |
 | `db/` | DB mode — `mod.rs` (the empty centre page), `explorer.rs` (the tree panel and password prompt), `table.rs` with `grid.rs`, `cell_input.rs`, `json.rs`; `sql.rs` with `results.rs`, `plan.rs`; `conn_form.rs`, `settings.rs` (the Databases section body), `keys.rs` (actions and bindings in the `DbTable`/`DbSql` contexts) |
 | `stats.rs` | The Control screen |
