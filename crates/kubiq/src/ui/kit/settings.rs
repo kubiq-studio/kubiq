@@ -337,10 +337,11 @@ pub fn settings_split(
                 .border_r_1()
                 .border_color(theme::border())
                 .children(search.map(|search| div().flex_none().px_2().pt_3().child(search)))
-                .child(
+                .child(super::scroll_area_with(
+                    ElementId::Name(format!("{prefix}-nav-bar").into()),
+                    &scroll,
                     div()
                         .id(ElementId::Name(format!("{prefix}-nav").into()))
-                        .track_scroll(&scroll)
                         .flex()
                         .flex_1()
                         .min_h(px(0.))
@@ -350,9 +351,10 @@ pub fn settings_split(
                         .py_3()
                         .overflow_y_scroll()
                         .children(rows),
-                ),
+                )),
         )
-        .child(
+        .child(super::scroll_area(
+            ElementId::Name(format!("{prefix}-body-bar").into()),
             div()
                 .id(ElementId::Name(format!("{prefix}-body").into()))
                 .flex()
@@ -364,7 +366,7 @@ pub fn settings_split(
                 .px_5()
                 .py_4()
                 .child(body),
-        )
+        ))
         .into_any_element()
 }
 
@@ -782,20 +784,23 @@ pub fn record_list(
             .children(filter)
             .children(header.add)
     });
+    let rows_max = px(theme::settings_detail_height() - theme::scaled(theme::SETTINGS_SECTION_BAR));
     let body = if rows.is_empty() {
         div().py_3().child(empty).into_any_element()
     } else {
-        div()
-            .id(ElementId::Name(format!("{id}-rows").into()))
-            .flex()
-            .flex_none()
-            .flex_col()
-            .max_h(px(
-                theme::settings_detail_height() - theme::scaled(theme::SETTINGS_SECTION_BAR)
-            ))
-            .overflow_y_scroll()
-            .children(rows)
-            .into_any_element()
+        super::scroll_area(
+            ElementId::Name(format!("{id}-rows-bar").into()),
+            div()
+                .id(ElementId::Name(format!("{id}-rows").into()))
+                .flex()
+                .flex_none()
+                .flex_col()
+                .max_h(rows_max)
+                .overflow_y_scroll()
+                .children(rows),
+        )
+        .max_height(rows_max)
+        .into_any_element()
     };
     div()
         .w(relative(1.))
@@ -877,7 +882,8 @@ pub fn section_page(id: &str, bar: AnyElement, body: Vec<AnyElement>) -> AnyElem
         .flex()
         .flex_col()
         .child(bar)
-        .child(
+        .child(super::scroll_area(
+            ElementId::Name(format!("{id}-page-bar").into()),
             div()
                 .id(ElementId::Name(format!("{id}-page").into()))
                 .flex()
@@ -889,7 +895,7 @@ pub fn section_page(id: &str, bar: AnyElement, body: Vec<AnyElement>) -> AnyElem
                 .pr_2()
                 .overflow_y_scroll()
                 .children(body),
-        )
+        ))
         .into_any_element()
 }
 
@@ -1160,18 +1166,21 @@ pub fn detail_page_at(
         )
         .children(banner.map(|banner| div().flex_none().pt_2().child(banner)))
         .child(
-            div()
-                .id(ElementId::Name(format!("{id}-body").into()))
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.))
-                .gap_4()
-                .py_3()
-                .pr_2()
-                .overflow_y_scroll()
-                .when_some(scroll, |this, scroll| this.track_scroll(scroll))
-                .children(body),
+            super::scroll_area(
+                ElementId::Name(format!("{id}-body-bar").into()),
+                div()
+                    .id(ElementId::Name(format!("{id}-body").into()))
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .gap_4()
+                    .py_3()
+                    .pr_2()
+                    .overflow_y_scroll()
+                    .children(body),
+            )
+            .handle(scroll),
         )
         .child(
             div()
@@ -1255,7 +1264,8 @@ pub fn form_page(
         .flex()
         .flex_col()
         .children(bar)
-        .child(
+        .child(super::scroll_area(
+            ElementId::Name(format!("{id}-page-bar").into()),
             div()
                 .id(ElementId::Name(format!("{id}-page").into()))
                 .flex()
@@ -1265,7 +1275,7 @@ pub fn form_page(
                 .pr_2()
                 .overflow_y_scroll()
                 .children(body),
-        )
+        ))
         .child(
             div()
                 .flex_none()

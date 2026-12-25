@@ -325,17 +325,21 @@ pub fn overlay(
     window: &Window,
 ) -> AnyElement {
     let viewport = window.viewport_size();
-    let scroller = div()
-        .id("md-zoom-scroll")
-        .flex_1()
-        .min_h(px(0.))
-        .w_full()
-        .overflow_scroll()
-        .bg(theme::markdown().code_bg)
-        .border_1()
-        .border_color(theme::border())
-        .child(body)
-        .into_any_element();
+    let scroller = kit::scroll_area(
+        "md-zoom-bar",
+        div()
+            .id("md-zoom-scroll")
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .overflow_scroll()
+            .bg(theme::markdown().code_bg)
+            .border_1()
+            .border_color(theme::border())
+            .child(body),
+    )
+    .both()
+    .into_any_element();
     let copy = kit::icon_button_if(
         "md-zoom-copy",
         IconName::Copy,

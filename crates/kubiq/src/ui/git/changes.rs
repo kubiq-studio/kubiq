@@ -176,33 +176,41 @@ fn working_tree(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> 
 
     let count = rows.len();
     let view = cx.entity();
-    let mut body = div().flex().flex_col().flex_1().min_h(px(0.)).child(
-        uniform_list("git-changes", count, move |range, window, cx| {
-            let app = view.read(cx);
-            let entries = app.git_entries(cx).unwrap_or(&[]);
-            let selected = app.git_view(cx).and_then(|git| git.selected_path.clone());
-            range
-                .filter_map(|slot| match rows.get(slot)? {
-                    Flat::Header {
-                        section,
-                        count,
-                        open,
-                    } => {
-                        Some(list_header(*section, *count, *open, &view, window).into_any_element())
-                    }
-                    Flat::Row(side, index) => {
-                        let entry = entries.get(*index)?;
-                        let picked = selected
-                            .as_ref()
-                            .is_some_and(|(held, path)| *held == *side && path == &entry.rel_path);
-                        Some(change_row(*side, entry, picked, &view, window))
-                    }
+    let mut body =
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .child(crate::ui::kit::scroll_area(
+                "git-changes-bar",
+                uniform_list("git-changes", count, move |range, window, cx| {
+                    let app = view.read(cx);
+                    let entries = app.git_entries(cx).unwrap_or(&[]);
+                    let selected = app.git_view(cx).and_then(|git| git.selected_path.clone());
+                    range
+                        .filter_map(|slot| match rows.get(slot)? {
+                            Flat::Header {
+                                section,
+                                count,
+                                open,
+                            } => Some(
+                                list_header(*section, *count, *open, &view, window)
+                                    .into_any_element(),
+                            ),
+                            Flat::Row(side, index) => {
+                                let entry = entries.get(*index)?;
+                                let picked = selected.as_ref().is_some_and(|(held, path)| {
+                                    *held == *side && path == &entry.rel_path
+                                });
+                                Some(change_row(*side, entry, picked, &view, window))
+                            }
+                        })
+                        .collect::<Vec<AnyElement>>()
                 })
-                .collect::<Vec<AnyElement>>()
-        })
-        .flex_1()
-        .min_h(px(0.)),
-    );
+                .flex_1()
+                .min_h(px(0.)),
+            ));
 
     // A working tree with nothing to say is a fact worth printing: it is the difference between
     // clean and not yet read, and only one of the two is worth being pleased about.
@@ -293,23 +301,29 @@ fn range_files(
         .children(commit.map(commit_details))
         .child(change_search_row(app, window, cx))
         .child(
-            div().flex().flex_col().flex_1().min_h(px(0.)).child(
-                uniform_list("git-range-files", count, move |range, window, _cx| {
-                    range
-                        .filter_map(|slot| {
-                            let file = files.get(slot)?;
-                            Some(range_row(
-                                file,
-                                selected.as_deref() == Some(file.rel_path.as_str()),
-                                &view,
-                                window,
-                            ))
-                        })
-                        .collect::<Vec<AnyElement>>()
-                })
+            div()
+                .flex()
+                .flex_col()
                 .flex_1()
-                .min_h(px(0.)),
-            ),
+                .min_h(px(0.))
+                .child(crate::ui::kit::scroll_area(
+                    "git-range-files-bar",
+                    uniform_list("git-range-files", count, move |range, window, _cx| {
+                        range
+                            .filter_map(|slot| {
+                                let file = files.get(slot)?;
+                                Some(range_row(
+                                    file,
+                                    selected.as_deref() == Some(file.rel_path.as_str()),
+                                    &view,
+                                    window,
+                                ))
+                            })
+                            .collect::<Vec<AnyElement>>()
+                    })
+                    .flex_1()
+                    .min_h(px(0.)),
+                )),
         )
         .into_any_element()
 }

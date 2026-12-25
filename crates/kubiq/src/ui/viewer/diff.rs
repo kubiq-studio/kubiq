@@ -105,16 +105,20 @@ pub fn render(diff: &FileDiff, layout: ViewLayout) -> AnyElement {
     let width = content_width(rows.max_chars, side_by_side);
 
     let mut body = super::surface().child(
-        uniform_list("diff-body", count, move |range, _window, _cx| {
-            range
-                .filter_map(|index| rows.flat.get(index).map(|row| draw(row, width)))
-                .collect::<Vec<AnyElement>>()
-        })
-        // A uniform row cannot grow, so the width has to be known up front rather than measured
-        // from item 0 (almost always a short `@@` header) — see `content_width`.
-        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-        .flex_1()
-        .min_h(px(0.)),
+        crate::ui::kit::scroll_area(
+            "diff-body-bar",
+            uniform_list("diff-body", count, move |range, _window, _cx| {
+                range
+                    .filter_map(|index| rows.flat.get(index).map(|row| draw(row, width)))
+                    .collect::<Vec<AnyElement>>()
+            })
+            // A uniform row cannot grow, so the width has to be known up front rather than measured
+            // from item 0 (almost always a short `@@` header) — see `content_width`.
+            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+            .flex_1()
+            .min_h(px(0.)),
+        )
+        .both(),
     );
 
     if diff.truncated {

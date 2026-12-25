@@ -1,7 +1,7 @@
 //! Reusable primitives, with no knowledge of the workbench.
 //!
 //! Only what `gpui-component` does not already give us belongs here — its `Icon`, `Kbd`, `Editor`,
-//! `Textarea`, `Scrollbar` and resizable group are used directly rather than wrapped.
+//! `Textarea` and resizable group are used directly rather than wrapped.
 
 use std::rc::Rc;
 
@@ -48,6 +48,7 @@ pub mod panel;
 pub mod popover;
 pub mod quota;
 mod ribbon;
+pub mod scroll;
 pub mod settings;
 pub mod slider;
 pub mod strip;
@@ -82,6 +83,7 @@ pub use panel::{Tab, panel, panel_header, tab_strip};
 pub use popover::{popover, popover_at};
 pub use quota::quota_ring;
 pub use ribbon::{RIBBON_SIZE, Ribbon, RibbonCorner, ribbon};
+pub use scroll::{EstimatedList, scroll_area, scroll_area_with, scrollbar};
 pub use settings::{
     DialogSpec, ListHeader, NavGroup, NavItem, Notice, OnClick, RECORD_LIST_FILTER_ABOVE,
     SecretClear, SecretState, SecretVerbs, Status, banner, clear_detail_back, column,

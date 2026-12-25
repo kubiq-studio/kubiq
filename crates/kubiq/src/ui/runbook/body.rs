@@ -311,6 +311,11 @@ pub(super) fn body(
         let tones = minimap::tones_for(&mini, &layout, &parsed.book, snap.as_ref());
         minimap::strip(key, mini, state.clone(), tones, cx)
     });
+    let mini = md_tab(cx, key).mini.clone();
+    let bar = crate::ui::kit::scrollbar(
+        eid("rb-body-bar", &key.1),
+        &minimap::bar(&mini, &layout, &state),
+    );
     let rows = Rc::new(RowCtx {
         key: key.clone(),
         parsed: parsed.clone(),
@@ -339,6 +344,7 @@ pub(super) fn body(
             .min_h(px(0.)),
         )
         .child(page_canvas(width, selections))
+        .child(bar)
         .children(find_bar);
     div()
         .id(eid("rb-body", &key.1))

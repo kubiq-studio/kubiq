@@ -88,8 +88,10 @@ pub fn tree_body(
     focus: Option<&FocusHandle>,
     nothing: bool,
     rows: Vec<gpui::AnyElement>,
-) -> Stateful<Div> {
-    div()
+) -> impl IntoElement {
+    let id = id.into();
+    let bar = ElementId::from((id.clone(), "bar"));
+    let body = div()
         .id(id)
         .when_some(focus, |this, focus| this.track_focus(focus))
         .flex()
@@ -97,7 +99,6 @@ pub fn tree_body(
         .flex_1()
         .min_h(px(0.))
         .overflow_y_scroll()
-        .track_scroll(scroll)
         .children(nothing.then(|| {
             div()
                 .px_3()
@@ -106,5 +107,6 @@ pub fn tree_body(
                 .text_color(theme::text_faint())
                 .child("Nothing matches")
         }))
-        .children(rows)
+        .children(rows);
+    crate::ui::kit::scroll_area_with(bar, scroll, body)
 }

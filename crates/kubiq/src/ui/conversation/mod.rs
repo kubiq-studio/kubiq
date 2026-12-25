@@ -1774,7 +1774,18 @@ fn transcript(
         // The find bar is a strip over the list, not an overlay: it hides no line of the
         // transcript.
         .children(find::bar(app, view, cx))
-        .child(div().flex().flex_col().flex_1().min_h(px(0.)).child(list));
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .child(list)
+                .children(scroll.map(|scroll| {
+                    crate::ui::kit::scrollbar(view.eid("transcript-bar"), &*scroll.handle)
+                })),
+        );
     if scroll.is_some_and(TranscriptScroll::away) {
         framed = framed.child(to_tail_button(view, cx));
     }

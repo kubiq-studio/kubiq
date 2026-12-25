@@ -386,14 +386,18 @@ pub(super) fn header(
                         )),
                 )
                 .child(
-                    div()
-                        .id(eid("rb-report", &key.1))
-                        .max_h(px(260.))
-                        .overflow_y_scroll()
-                        .child(output::markdown_block(
-                            format!("rb-report-md-{}", key.1),
-                            report,
-                        )),
+                    kit::scroll_area(
+                        eid("rb-report-bar", &key.1),
+                        div()
+                            .id(eid("rb-report", &key.1))
+                            .max_h(px(260.))
+                            .overflow_y_scroll()
+                            .child(output::markdown_block(
+                                format!("rb-report-md-{}", key.1),
+                                report,
+                            )),
+                    )
+                    .max_height(px(260.)),
                 ),
         );
     }

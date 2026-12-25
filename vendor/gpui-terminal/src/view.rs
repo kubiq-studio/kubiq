@@ -492,8 +492,48 @@ pub struct TerminalView {
     marked_text: Option<String>,
 }
 
+/// A handle on a terminal's scrollback: how much there is, where the viewport is, and a way to move
+/// it. The alternate screen has no history, so there `history` is zero.
+#[derive(Clone)]
+pub struct Scrollback {
+    term: Arc<parking_lot::Mutex<alacritty_terminal::Term<crate::event::GpuiEventProxy>>>,
+    layout: Arc<parking_lot::Mutex<GridLayout>>,
+}
+
+impl Scrollback {
+    /// Lines above the live screen.
+    pub fn history(&self) -> usize {
+        self.term.lock().grid().history_size()
+    }
+
+    /// Where the view was last painted.
+    pub fn bounds(&self) -> Bounds<Pixels> {
+        self.layout.lock().bounds
+    }
+
+    /// Lines between the viewport and the bottom. Zero is the live screen.
+    pub fn offset(&self) -> usize {
+        self.term.lock().grid().display_offset()
+    }
+
+    /// Put the viewport `lines` above the bottom.
+    pub fn scroll_to(&self, lines: usize) {
+        let mut term = self.term.lock();
+        let lines = lines.min(term.grid().history_size()) as i32;
+        let delta = lines - term.grid().display_offset() as i32;
+        term.scroll_display(Scroll::Delta(delta));
+    }
+
+    /// The height of one line, as last painted.
+    pub fn line_height(&self) -> Pixels {
+        self.layout.lock().cell_height
+    }
+}
+
 #[derive(Clone, Copy)]
 struct GridLayout {
+    /// The whole view, padding included.
+    bounds: Bounds<Pixels>,
     origin: Point<Pixels>,
     cell_width: Pixels,
     cell_height: Pixels,
@@ -502,6 +542,7 @@ struct GridLayout {
 impl Default for GridLayout {
     fn default() -> Self {
         Self {
+            bounds: Bounds::default(),
             origin: Point::default(),
             cell_width: px(8.0),
             cell_height: px(16.0),
@@ -1151,6 +1192,14 @@ impl TerminalView {
         }
     }
 
+    /// The scrollback as a scrollbar needs it, usable without the view.
+    pub fn scrollback(&self) -> Scrollback {
+        Scrollback {
+            term: self.state.term_arc(),
+            layout: self.layout.clone(),
+        }
+    }
+
     /// Handle scroll events.
     fn on_scroll(
         &mut self,
@@ -1550,6 +1599,7 @@ impl Render for TerminalView {
                             y: bounds.origin.y + padding.top,
                         };
                         *layout.lock() = GridLayout {
+                            bounds,
                             origin,
                             cell_width: measured_renderer.cell_width,
                             cell_height: measured_renderer.cell_height,

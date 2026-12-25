@@ -60,6 +60,10 @@ mod work_shots;
 #[path = "capture/a2ui.rs"]
 mod a2ui_shots;
 
+/// The scrollbars of the long views.
+#[path = "capture/scrollbars.rs"]
+mod scrollbar_shots;
+
 const W: f32 = 1440.;
 const H: f32 = 900.;
 
