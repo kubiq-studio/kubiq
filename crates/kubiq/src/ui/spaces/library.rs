@@ -117,6 +117,11 @@ impl Library {
         self.spaces().iter().any(|s| s.path == path && s.editable)
     }
 
+    /// Is the space at this path on the list?
+    pub fn has(&self, path: &str) -> bool {
+        self.spaces().iter().any(|s| s.path == path)
+    }
+
     /// Read the list again, unless the first answer is still on its way.
     pub fn list_again(&mut self, cx: &mut Context<Self>) {
         if self.listed {

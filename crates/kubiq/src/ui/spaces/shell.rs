@@ -1,12 +1,15 @@
 //! What the rail mode of spaces draws in its first tab: the list of spaces, or the list of the ones
 //! that run. A space that runs has a tab of its own beside it (`docks.rs`).
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled,
     WeakEntity, Window, div, px,
 };
+
+use kubiq_spaces::proto::InstanceId;
 
 use crate::app::AppState;
 use crate::theme;
@@ -35,6 +38,8 @@ pub struct Shell {
     place: Place,
     /// The mode is on the screen.
     shown: bool,
+    /// The open spaces that the list was read again for.
+    sought: HashSet<InstanceId>,
 }
 
 /// What is in front.
@@ -109,6 +114,7 @@ impl Shell {
             running,
             place: Place::Home,
             shown: false,
+            sought: HashSet::new(),
         }
     }
 
@@ -132,9 +138,15 @@ impl Shell {
         }
     }
 
-    /// Tell each open space whether its files are the user's to change.
-    fn mark(&self, cx: &mut Context<Self>) {
-        for (_, view) in self.hub.read(cx).open.clone() {
+    /// Tell each open space whether its files are the user's to change. A space that the list lacks
+    /// can be a new one of an agent, so the list is read again, once for each.
+    fn mark(&mut self, cx: &mut Context<Self>) {
+        let open = self.hub.read(cx).open.clone();
+        self.sought.retain(|id| open.iter().any(|(o, _)| o == id));
+        for (id, view) in open {
+            if !self.library.read(cx).has(&view.read(cx).path) && self.sought.insert(id) {
+                self.library.update(cx, |library, cx| library.list(cx));
+            }
             let editable = self.library.read(cx).edits(&view.read(cx).path);
             if view.read(cx).editable != editable {
                 view.update(cx, |view, cx| {

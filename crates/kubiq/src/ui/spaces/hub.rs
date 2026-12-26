@@ -268,7 +268,8 @@ impl Hub {
 
     /// Has an editor changes in a file of this folder that it did not save?
     pub fn has_unsaved(&self, folder: &str) -> bool {
-        self.unsaved.iter().any(|file| file.starts_with(folder))
+        let within = |file: &PathBuf| crate::app::relative_to_root(file, folder).is_some();
+        self.unsaved.iter().any(within)
     }
 
     pub fn close(&mut self, instance: InstanceId, cx: &mut Context<Self>) {

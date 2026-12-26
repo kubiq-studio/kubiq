@@ -46,7 +46,7 @@ const said = (word: string) => new Promise<void>((done) => setTimeout(() => { co
 layout.set({
   centre: { direction: "column", groups: [
     { share: 0.7, panels: [{ id: "a", surface: a }] },
-    { share: 0.3, panels: [{ id: "b", surface: b, dock: true }] },
+    { share: 0.3, panels: [{ id: "b", surface: b, dock: 1 as any }] },
   ] },
 });
 await said("first");

@@ -23,7 +23,7 @@ back to a mode finds it as you left it.
 | **DB** | The project's [databases](db-overview): connections on the left, table data in the centre, SQL editors below. Off until you switch it on |
 | **Git** | The project's [repository](git-overview): branches on the left, history and diffs in the centre, changes on the right |
 | **Agents** | Every agent in the project, one [column](agents-columns) each |
-| **Teams** | How the project's agents are arranged, and which task each serves; see [Teams](teams-overview) |
+| **Teams** | The second tab of **Agents**: how the project's agents are arranged, and which task each serves; see [Teams](teams-overview) |
 | **KB** | The project's [documents](kb-overview), read from wherever they live |
 | **Tasks** | A board of cards, one column per status; see [Tasks](tasks-overview) |
 | **Dashboard** | What Kubiq is doing and what your agents have spent, across every project; see [The Dashboard](workbench-control) |

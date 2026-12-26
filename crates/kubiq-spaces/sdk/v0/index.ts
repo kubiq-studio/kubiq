@@ -195,7 +195,7 @@ function panel(p: any): any {
   if (!p || typeof p !== "object" || p.surface === undefined) throw new TypeError("A panel needs a surface.");
   const surface = surfaceId(p.surface);
   const id = typeof p.id === "string" && p.id ? p.id : surface;
-  return { id, title: p.title ?? id, icon: p.icon ?? null, badge: p.badge ?? null, surface, closable: !!p.closable, flush: !!p.flush, dock: p.dock ?? null };
+  return { id, title: p.title ?? id, icon: p.icon ?? null, badge: p.badge ?? null, surface, closable: !!p.closable, flush: !!p.flush, dock: p.dock == null ? null : !!p.dock };
 }
 
 function region(r: any): any {

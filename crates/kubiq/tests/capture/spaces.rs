@@ -222,6 +222,15 @@ fn spaces_capture() {
     };
     tools(&mut fx);
     fx.shot("spaces-tools");
+    update(&mut fx, |s, _, cx| {
+        let view = s.spaces.hub().unwrap().read(cx).front().unwrap().clone();
+        view.update(cx, |view, cx| {
+            view.dev.show(kubiq::ui::spaces::dev::Tool::Inspector);
+            view.dev.aspect = kubiq::ui::spaces::dev::Aspect::Messages;
+            cx.notify();
+        });
+    });
+    fx.shot("spaces-inspector");
     fx.mode(RailMode::IDE);
     fx.shot("spaces-ide");
     tools(&mut fx);

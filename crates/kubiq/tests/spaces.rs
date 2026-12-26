@@ -492,23 +492,52 @@ fn the_tools_are_tabs_of_the_bottom_dock(cx: &mut TestAppContext) {
         "space-tool/Checks",
         "space-tool/Console",
         "space-tool/Inspector",
-        "space-tool/Messages",
-        "space-tool/Stats",
     ];
     assert_eq!(f.panels(cx), all);
     f.mode(RailMode::IDE, cx);
     assert_eq!(f.panels(cx), all);
 
     // The × takes one tool away, and the button brings them all back.
-    let kind = PanelKind::Extension("kubiq.space-tool/Stats".into());
+    let kind = PanelKind::Extension("kubiq.space-tool/Inspector".into());
     f.state.update(cx, |app, cx| app.close_ext_panel(kind, cx));
     cx.run_until_parked();
     assert_eq!(f.panels(cx).len(), all.len() - 1);
-    view.read_with(cx, |view, _| assert!(!view.dev.shows(Tool::Stats)));
+    view.read_with(cx, |view, _| assert!(!view.dev.shows(Tool::Inspector)));
     change(|dev| dev.toggle(), cx);
     assert_eq!(f.panels(cx), ["space-area"]);
     change(|dev| dev.toggle(), cx);
     assert_eq!(f.panels(cx), all);
+
+    // A package has no Checks, so the tools are closed when the other two are.
+    view.update(cx, |view, cx| {
+        view.source = Source::Package;
+        cx.notify();
+    });
+    for tool in ["Console", "Inspector"] {
+        let kind = PanelKind::Extension(format!("kubiq.space-tool/{tool}"));
+        f.state.update(cx, |app, cx| app.close_ext_panel(kind, cx));
+        cx.run_until_parked();
+    }
+    view.read_with(cx, |view, _| assert!(!view.dev.open));
+}
+
+/// An agent makes a space and shows it while the mode of spaces is in front.
+#[gpui::test]
+fn a_space_that_the_list_lacks_is_looked_for_once(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.mode(RailMode::SPACES, cx);
+    let none = |op: &WorkOp| match op {
+        WorkOp::List => Some(WorkReply::List { spaces: Vec::new() }),
+        _ => None,
+    };
+    f.serve(cx, none);
+    f.show(f.front, cx);
+    let lists = |ops: Vec<WorkOp>| ops.iter().filter(|op| matches!(op, WorkOp::List)).count();
+    let asked = lists(f.serve(cx, none));
+    assert!(asked > 0, "the list is read again");
+    let id = f.active(cx);
+    f.read(id, "", cx);
+    assert_eq!(lists(f.serve(cx, none)), 0, "and only once");
 }
 
 /// The list of the running spaces had no way out when the last one closed.

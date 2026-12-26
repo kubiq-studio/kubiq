@@ -59,7 +59,8 @@ row, with the name of the space, its commands and its buttons.
 - **The side panels of a space are panels of the docks**, 8 at most, while the space is in the main view of the
   Spaces mode. In the other modes, and for a companion, they stand inside the tab of the space. `dock: false`
   keeps a panel there always.
-- **The developer tools are tabs of the bottom dock**: Console, Inspector, Messages, Stats and Checks. One
+- **The developer tools are tabs of the bottom dock**: Console, Inspector and Checks. The
+  Inspector has three tabs of its own: Inspector, Messages and Stats. One
   button of the space shows and hides them. The × of a tool hides that tool.
 - **The × of a space closes it.** The files that are written stay.
 - **The list of running spaces** shows what each one uses. When the last one closes, the page of spaces comes
@@ -191,7 +192,7 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
 ## Related docs
 
 - [Transport contract](../tech/transport-contract.md) — the message rows
-- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314` and `D316`
+- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314` and `D317`
 - [Workbench](./workbench.md) — the modes and the panels
 
 ## Next steps

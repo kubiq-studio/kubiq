@@ -5,7 +5,7 @@ memory grows, and once before you pack it. There are two places:
 
 | Place | Shows |
 |---|---|
-| The **Stats** tab of the developer drawer | All numbers of one space, with the history of the last minute |
+| The **Stats** tab of the **Inspector** tool | All numbers of one space, with the history of the last minute |
 | **Running spaces**, the second button of the row with the tabs | One line for each open space. It is there to find the one that costs too much, and to stop it |
 
 A script cannot read these numbers. "n/a" means that nobody has the number. It does not mean 0. On macOS and

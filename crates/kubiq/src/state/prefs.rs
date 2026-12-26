@@ -441,6 +441,10 @@ pub struct ViewPrefs {
     /// `OptIn`. `#[serde(default)]` like every field added after the first release.
     #[serde(default)]
     pub opted_in_modes: Vec<RailMode>,
+    /// The tab each rail entry with tabs was last left on, keyed by the entry (`D316`). An entry
+    /// with no record opens its first tab.
+    #[serde(default)]
+    pub rail_tabs: std::collections::HashMap<RailMode, RailMode>,
     /// The sections this project shows or hides in the Explorer lens, whatever its modes are. A
     /// section with no entry follows the app-wide setting (`UiSettings::explorer_sections`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -563,6 +567,7 @@ impl Default for ViewPrefs {
             editor_wrap: None,
             hidden_modes: Vec::new(),
             opted_in_modes: Vec::new(),
+            rail_tabs: std::collections::HashMap::new(),
             explorer_sections: std::collections::BTreeMap::new(),
             browser_private: false,
             browser_persist: true,

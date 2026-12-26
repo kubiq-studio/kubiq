@@ -25,7 +25,7 @@ use gpui::{
 };
 use gpui_component::IconName;
 use kubiq_spaces::manifest::Pane;
-use kubiq_spaces::proto::{InstanceId, Layout, LayoutChange, Panel, Region, Request, Source};
+use kubiq_spaces::proto::{InstanceId, Layout, LayoutChange, Panel, Region, Request};
 
 use crate::ui::spaces::dev::{self, TOOLS, Tool};
 use crate::ui::spaces::hub::Hub;
@@ -350,7 +350,7 @@ impl Docks {
                 space.change_layout(LayoutChange::Close { panel: panel.id }, cx)
             }),
             Body::Tool(tool) => space.update(cx, |space, cx| {
-                space.dev.hide(tool);
+                space.dev.hide(tool, space.source);
                 cx.notify();
             }),
         }
@@ -439,10 +439,8 @@ impl Docks {
                     }),
             );
         }
-        let tools = TOOLS.iter().filter(|tool| {
-            // A package never changes, so there is nothing to check.
-            s.dev.shows(**tool) && (**tool != Tool::Checks || s.source == Source::Folder)
-        });
+        let tools = TOOLS.iter();
+        let tools = tools.filter(|tool| s.dev.shows(**tool) && tool.fits(s.source));
         out.extend(tools.map(|tool| Want {
             key: format!("{}/{}", SPACE_TOOL.0, tool.name()),
             space: space.clone(),

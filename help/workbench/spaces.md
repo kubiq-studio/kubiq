@@ -38,7 +38,7 @@ Each space that runs is a tab of the window, with its icon and a mark for its st
 | The three dots | The commands of the space, and **Edit code**, **Publish…** and **Ask an agent…** for a space that you write |
 | **Permissions** | Its consent card, with your answers |
 | **Reload the space** | Loads the space again |
-| **Developer tools** | Shows or hides **Console**, **Inspector**, **Messages**, **Stats** and **Checks** in the bottom dock |
+| **Developer tools** | Shows or hides **Console**, **Inspector** and **Checks** in the bottom dock. **Inspector** has the tabs **Inspector**, **Messages** and **Stats** |
 
 A space can have panels in the side docks. They work as the other panels there.
 

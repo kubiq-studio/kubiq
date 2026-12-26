@@ -653,6 +653,12 @@ impl AppState {
                         this.update(cx, |this, cx| this.select_file(path, cx));
                     }
                 });
+            let mode_app = app.clone();
+            let mode_tab: crate::ui::dock::skin::ModeTabRun = Rc::new(move |mode, _window, cx| {
+                if let Some(this) = mode_app.upgrade() {
+                    this.update(cx, |this, cx| this.open_mode_tab(mode, cx));
+                }
+            });
             // The chat strip's `+` opens the same two-row menu the agents screen's does; both
             // of its rows still add a view, so the strip keeps meaning "add a view".
             let chat_app = app.clone();
@@ -681,6 +687,7 @@ impl AppState {
                     .with_new_pane(new_pane)
                     .with_new_chat(new_chat)
                     .with_tab_menu(tab_menu)
+                    .with_mode_tab(mode_tab)
                     .with_hidden_tabs(hidden_tabs, skin_marks)
                     .with_file_tab_promote(file_tab_promote),
             )
