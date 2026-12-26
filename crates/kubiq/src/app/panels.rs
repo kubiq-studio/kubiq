@@ -1035,10 +1035,7 @@ impl AppState {
     fn space_alone(&self, kind: &PanelKind, cx: &App) -> bool {
         let area = crate::ui::spaces::docks::is_centre_area;
         kind.ext_key().is_some_and(area)
-            && matches!(
-                self.workbench.rail_mode,
-                RailMode::IDE | RailMode::EXPLORER
-            )
+            && matches!(self.workbench.rail_mode, RailMode::IDE | RailMode::EXPLORER)
             && self
                 .open_project(cx)
                 .is_some_and(|open| open.editor.open.is_empty())
@@ -1177,14 +1174,16 @@ impl AppState {
         // Which of them are on screen *now*, read before the restore rearranges the tree. A blob
         // written before a panel was revealed cannot name it, and dropping it is the panel
         // vanishing a frame after the user asked for it.
-        let mut on_screen: Vec<PanelKind> = panels
+        let on_screen: Vec<PanelKind> = panels
             .iter()
             .filter(|(_, panel)| dock::holds(&dock, panel, cx))
             .map(|(kind, _)| kind.clone())
             .collect();
-        // The map has no order, and the tabs that go back in keep the one of their strip.
-        let strip = self.layout_blob(cx).map(|now| dock::kinds_in(&now)).unwrap_or_default();
-        on_screen.sort_by_key(|kind| strip.iter().position(|one| one == kind));
+        // The order of the tabs now. The map has none, and the leftovers below go back in this one.
+        let strip = self
+            .layout_blob(cx)
+            .map(|now| dock::kinds_in(&now))
+            .unwrap_or_default();
         let app = self.this.clone();
         // The chats of the project on screen. Entering another project closed their panels, and
         // an id the project still holds is one this process made.
@@ -1264,7 +1263,12 @@ impl AppState {
         // The tab each group displays now is the one the saved arrangement named. A leftover
         // joins a group as its displayed tab, so the selection is put back after the adds.
         let shown = dock::displayed(&dock, cx);
-        for (kind, panel) in panels {
+        let mut leftovers: Vec<_> = panels.into_iter().collect();
+        leftovers.sort_by_key(|(kind, _)| {
+            let at = strip.iter().position(|one| one == kind);
+            at.unwrap_or(usize::MAX)
+        });
+        for (kind, panel) in leftovers {
             if kept.contains_key(&kind) {
                 continue;
             }
