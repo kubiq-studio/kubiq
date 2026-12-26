@@ -96,28 +96,32 @@ pub enum WorkOp {
     Publish {
         path: String,
         version: String,
+        /// The id of the [`Taken`] that the user saw and agreed to.
+        #[serde(default)]
+        agreed: Option<String>,
     },
 }
 
-/// The version to publish next: the one of the manifest while nobody has it, and else the one after
-/// the newest of `published`.
-pub fn next_version(current: &str, published: &[String]) -> String {
-    let parts = |text: &str| -> Option<[u64; 3]> {
-        let mut out = [0; 3];
-        let mut parts = text.split(['-', '+']).next()?.split('.');
-        for part in &mut out {
-            *part = parts.next()?.parse().ok()?;
-        }
-        parts.next().is_none().then_some(out)
-    };
-    let newest = published.iter().filter_map(|v| parts(v)).max();
-    let now = parts(current);
-    match (newest, now) {
-        (None, Some(_)) => current.into(),
-        (Some(newest), Some(now)) if now > newest => current.into(),
-        (Some([major, minor, patch]), _) => format!("{major}.{minor}.{}", patch.saturating_add(1)),
-        (None, None) => "0.1.0".into(),
-    }
+/// Where a project keeps its spaces, in its folder.
+pub const IN_PROJECT: &str = "spaces";
+
+/// Is the folder at this path in a project a space of the project: the project itself, or a folder
+/// in its `spaces/`? Only there do the tools of an agent accept a space.
+pub fn of_project(rel: &str) -> bool {
+    let inside = rel
+        .strip_prefix(IN_PROJECT)
+        .and_then(|r| r.strip_prefix('/'));
+    rel.is_empty() || inside.is_some_and(|name| !name.is_empty() && !name.contains('/'))
+}
+
+/// An id that another folder published. Its data and its permissions go by the id, so whatever is
+/// published under it gets them.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Taken {
+    pub id: String,
+    /// The folder that published it last. `None` when nothing says which one.
+    pub folder: Option<String>,
 }
 
 /// Where a new space goes.
@@ -149,6 +153,9 @@ pub enum WorkReply {
     /// A version that nobody has.
     Next {
         version: String,
+        /// Another folder published the id of this space.
+        #[serde(default)]
+        taken: Option<Taken>,
     },
     Files(Files),
     Text(Text),
@@ -321,16 +328,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_next_version_is_one_that_nobody_has() {
-        let next = |now: &str, had: &[&str]| {
-            let had: Vec<String> = had.iter().map(|v| v.to_string()).collect();
-            next_version(now, &had)
-        };
-        assert_eq!(next("0.1.0", &[]), "0.1.0");
-        assert_eq!(next("0.1.0", &["0.1.0"]), "0.1.1");
-        assert_eq!(next("0.1.0", &["0.1.9", "0.1.10"]), "0.1.11");
-        assert_eq!(next("1.0.0", &["0.1.10"]), "1.0.0");
-        assert_eq!(next("soon", &[]), "0.1.0");
-        assert_eq!(next("soon", &["2.0.0"]), "2.0.1");
+    fn a_space_of_a_project_is_the_project_or_a_folder_in_spaces() {
+        for rel in ["", "spaces/board"] {
+            assert!(of_project(rel), "{rel}");
+        }
+        for rel in [
+            "board",
+            "spaces",
+            "spaces/",
+            "spaces/a/b",
+            "spacesx/a",
+            "a/spaces/b",
+        ] {
+            assert!(!of_project(rel), "{rel}");
+        }
     }
 }

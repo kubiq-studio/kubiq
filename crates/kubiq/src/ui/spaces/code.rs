@@ -25,7 +25,7 @@ use kubiq_proto::ids::ProjectId;
 use kubiq_spaces::permissions::short;
 use kubiq_spaces::proto::InstanceId;
 use kubiq_spaces::template::TEMPLATES;
-use kubiq_spaces::work::{Kind, Packed, Place, WorkOp, WorkReply};
+use kubiq_spaces::work::{Kind, Packed, Place, Taken, WorkOp, WorkReply};
 
 use crate::ui::spaces::editor::{After, SourceEditor, colour_tsx};
 use crate::ui::spaces::hub::Hub;
@@ -70,6 +70,8 @@ enum Dialog {
     Publish {
         path: String,
         project: Option<ProjectId>,
+        /// The dialog says it, so a publish from there agrees to it.
+        taken: Option<Taken>,
     },
     File {
         instance: InstanceId,
@@ -392,6 +394,21 @@ impl Code {
         .detach();
     }
 
+    /// Publish from the list. The package has the files of the disk, so an open editor with changes
+    /// stops it.
+    pub fn publish_card(&mut self, name: &str, path: String, cx: &mut Context<Self>) {
+        let hub = self.hub.read(cx);
+        let mut of_path = hub.open.iter().filter(|(_, s)| s.read(cx).path == path);
+        if of_path.any(|(id, _)| hub.unsaved(*id) > 0) {
+            return self.fail(
+                format!("The editor of {name} has changes that are not saved. Save them, then publish it."),
+                cx,
+            );
+        }
+        let project = hub.project();
+        self.ask_publish(path, project, cx)
+    }
+
     /// Ask for the version to publish. The one that is there fits the registry.
     pub fn ask_publish(
         &mut self,
@@ -406,8 +423,15 @@ impl Code {
             op,
             cx,
             move |this, result, window, cx| match result {
-                Ok(WorkReply::Next { version }) => {
-                    this.begin(Dialog::Publish { path, project }, &version, window, cx);
+                // The user opened another dialog in the meantime, and it stays.
+                Ok(_) | Err(_) if this.asks() || this.hub.read(cx).closing.is_some() => {}
+                Ok(WorkReply::Next { version, taken }) => {
+                    let publish = Dialog::Publish {
+                        path,
+                        project,
+                        taken,
+                    };
+                    this.begin(publish, &version, window, cx);
                 }
                 Ok(_) => this.fail(odd(), cx),
                 Err(why) => this.fail(why, cx),
@@ -538,10 +562,15 @@ impl Code {
                 // Into the project in front, and not the one that has the original.
                 (front.or(*project), op)
             }
-            Some(Dialog::Publish { path, project }) => {
+            Some(Dialog::Publish {
+                path,
+                project,
+                taken,
+            }) => {
                 let op = WorkOp::Publish {
                     path: path.clone(),
                     version: name,
+                    agreed: taken.as_ref().map(|t| t.id.clone()),
                 };
                 (*project, op)
             }
@@ -794,6 +823,23 @@ pub fn overlay(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option
     )
 }
 
+/// What a publish under the id of another folder means.
+fn same_space(taken: &Taken) -> String {
+    let from = match &taken.folder {
+        Some(folder) => format!(
+            "The id `{}` was published from {folder}, and this is another folder.",
+            taken.id
+        ),
+        None => format!(
+            "The id `{}` was published before, and Kubiq does not know from which folder.",
+            taken.id
+        ),
+    };
+    format!(
+        "{from} The package gets the data and the permissions of that space. Publish it only when it is the same space, for example after you moved it. Else change `id` in space.toml first."
+    )
+}
+
 fn dialog(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let this = code.read(cx);
     if let Some(instance) = this.hub.read(cx).closing {
@@ -858,17 +904,21 @@ fn dialog(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option<AnyE
                 window,
             ))
         }
-        Dialog::Publish { .. } => Some(kit::prompt_modal(
+        Dialog::Publish { taken, .. } => Some(kit::prompt_modal(
             "space-publish",
             "Publish the space",
-            note(match this.busy {
-                true => "The check and the tests run. The dialog closes when the package is in the registry\u{2026}",
-                false => "Kubiq checks and tests the space, writes the version into its manifest, and puts a signed package into your registry. A published version never changes.",
+            note(&match (this.busy, taken) {
+                (true, _) => "The check and the tests run. The dialog closes when the package is in the registry\u{2026}".into(),
+                (false, Some(taken)) => same_space(taken),
+                (false, None) => "Kubiq checks and tests the space, writes the version into its manifest, and puts a signed package into your registry. A published version never changes.".to_string(),
             })
             .as_deref(),
             "Version",
             &this.name,
-            "Publish",
+            match taken {
+                Some(_) => "Publish as the same space",
+                None => "Publish",
+            },
             ready,
             confirm,
             dismiss,

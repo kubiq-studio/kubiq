@@ -12,6 +12,7 @@ use gpui::{App, AppContext as _, Context, Entity, Window};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::messages::Message;
 use kubiq_proto::spaces::{Event, InstanceId, Look, LookAgent, SpacesEvent, SpacesRequest};
+use kubiq_spaces::work::of_project;
 
 use super::explorer::relative_to_root;
 use super::{AppState, HostRef};
@@ -115,7 +116,8 @@ impl AppState {
         cx.notify();
     }
 
-    /// The innermost project of this machine that holds this path, and the path in it.
+    /// The innermost project of this machine that has this space as its own, and the path in it. A
+    /// space in another folder of a project is not one, and the tools refuse it there.
     fn project_around(&self, path: &str, cx: &App) -> Option<(ProjectId, String)> {
         WindowRegistry::read(cx)
             .all()
@@ -125,7 +127,7 @@ impl AppState {
             })
             .filter_map(|p| {
                 let rel = relative_to_root(Path::new(path), &p.record.path)?;
-                Some((p.record.id, rel))
+                of_project(&rel).then_some((p.record.id, rel))
             })
             .min_by_key(|(_, rel)| rel.len())
     }
@@ -178,8 +180,9 @@ impl AppState {
             self.bus.host_of_project(*id) == HostRef::Local && !self.bus.is_pinned(*id)
         });
         let root = root.and_then(|id| WindowRegistry::read(cx).project(id));
-        let inside =
-            root.is_some_and(|p| relative_to_root(Path::new(&path), &p.record.path).is_some());
+        let inside = root.is_some_and(|p| {
+            relative_to_root(Path::new(&path), &p.record.path).is_some_and(|rel| of_project(&rel))
+        });
         match inside {
             true => agent::ask(self, &name, &path, window, cx),
             false => match self.project_around(&path, cx) {

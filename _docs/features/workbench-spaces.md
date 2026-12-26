@@ -82,17 +82,23 @@ space under test is the one that the user uses, so each save shows at once.
   with an error and a space with a failed test. Then it writes the version into the manifest and signs the
   package. The package has the files that the tests saw: a file that changed since then stops the publish.
   When a publish fails, the registry has nothing new and the manifest gets its old version back.
+- **A card does not publish past an open editor** that has changes. It says to save them first.
 - **A publish does not stop.** Its dialog stays until the answer comes.
 - **The dialog proposes the next version** from the files of the registry. A package that is off the list
-  counts, and one with no signature does not. A publish replaces a package with no signature.
+  counts, and one with no signature does not. After a prerelease it proposes the release. A publish replaces
+  a package with no signature. It never replaces one that does not open, because that can be a published one.
 - **All signed versions of a space share data and answers**, because the key and the id are the same. Kubiq
   asks before it runs an older version than the last one. A new space and a copy get an id with a random end,
   so two spaces with one name do not share.
+- **Another folder with the same id needs the consent of the user.** An agent can write any id into a manifest.
+  So the registry notes the folder that published each id, and the dialog says when this folder is another one.
 - **A space can run under two projects at once.** All that run from one source write one state. A save of one
-  keeps the keys that another wrote. Each reads the values of the others when it starts again.
+  keeps the keys that another wrote. Each reads the values of the others when it starts again. The limit of
+  1 MiB is for all together. The console says which key was not saved.
 - **Ask an agent** opens the new-agent dialog with the tools of `kubiq-spaces` and a first message that names
   the space. The user starts it. The sandbox of an agent gives it only the folder of its project. So Kubiq
-  goes to the project that holds the space first. A space that no project holds opens as its own project.
+  goes first to the project that has the space as its own folder or in its `spaces/`. The tools refuse a
+  space that is elsewhere in a project, so each other space opens as its own project.
 
 ### The agent
 
@@ -123,6 +129,7 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
   owner project.
 - **Files.** `spaces/` under the config root: `library/`, `examples/<hash>/`, `data/<id>/<source>/` and
   `author.key`. The registry is `library/packages/<id>-<version>.kubiqspace`. The first publish makes the key.
+  `library/publishers.json` has the folder that published each id last.
   On macOS and Linux only the user can read the file.
 - **The space API** has a version of its own. Its rules, the package
   format, the pages and the safe mode have notes in the folder `docs` of `crates/kubiq-spaces`.

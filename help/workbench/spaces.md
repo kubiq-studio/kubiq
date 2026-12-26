@@ -88,6 +88,7 @@ in `allow` and you allowed the same request for this space before.
 - Publish a version: press **Publish…**, check the **Version** and press **Publish**. Kubiq checks and tests
   the space, then signs the package. You can keep the published version open beside the **dev** one. Each has
   its own data and permissions. A new published version keeps the data and permissions of the last one.
+  When the dialog says that another folder published the same id, go on only when it is the same space.
 - Go back to an older version: press **Open** on its card in **Registry**. Kubiq asks before it runs.
 - Change your answers: press **Permissions**. The space starts again.
 - Turn spaces, or parts of what they may use, off: [Spaces settings](settings-spaces).
@@ -104,6 +105,7 @@ until you close its tab or the window.
 - **Off in the settings.** Turn it on in [Spaces settings](settings-spaces).
 - **Kubiq did not publish.** The dialog says why: a problem, a failed test, a file that changed during the
   tests, or a version that is in the registry already. A library with no hash is one cause: press **Pin libraries**.
+  From a card, save the changes of the open editor first.
 - **A package or a built-in example.** Both are read-only: press **Clone to edit**.
 - **A file changed on disk too.** Press **Overwrite**, or **Take the file from disk**.
 - **The space waits for permission in a test.** Run the space, answer its card, then run the tests again.

@@ -207,3 +207,24 @@ fn two_that_run_from_one_folder_do_not_lose_the_state_of_each_other() {
     .unwrap();
     assert_eq!(stored, json!({"one": 1, "two": 1}));
 }
+
+/// Each worker counts its own copy, so only the store sees that two do not fit.
+#[test]
+fn a_write_that_the_shared_state_has_no_room_for_is_said() {
+    let dir = space(&[(
+        "src/main.ts",
+        "import { state } from 'kubiq';\n(globalThis as any).put = (k: string) => state.set(k, 'x'.repeat(600 * 1024));\n",
+    )]);
+    let mut h = Harness::new(Policy::AllowAll);
+    for id in [1, 2] {
+        h.run(id, dir.path());
+    }
+    h.eval(1, "put('one')");
+    h.send(Request::Eval {
+        instance: 2,
+        source: "put('two')".into(),
+    });
+    h.wait(|e| {
+        matches!(e, Event::Console { instance: 2, line } if line.text.contains("`two` was not saved"))
+    });
+}

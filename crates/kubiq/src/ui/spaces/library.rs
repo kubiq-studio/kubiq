@@ -369,9 +369,8 @@ fn space_card(code: &Entity<Code>, s: &Listed, off: bool) -> AnyElement {
                         named("package"),
                         "Publish\u{2026}",
                         false,
-                        act(code, s, |code, path, _, _, cx| {
-                            let project = code.hub.read(cx).project();
-                            code.ask_publish(path, project, cx)
+                        act(code, s, |code, path, name, _, cx| {
+                            code.publish_card(name, path, cx)
                         }),
                     ))
                 })

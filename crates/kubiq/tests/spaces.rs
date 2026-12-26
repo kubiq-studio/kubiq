@@ -20,7 +20,7 @@ use kubiq_proto::spaces::{
     Event, Listed, Look, Request, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
 use kubiq_spaces::proto::{Layout, Panel, Region};
-use kubiq_spaces::work::{FileInfo, Files, Kind, TestCase, TestReport, Text};
+use kubiq_spaces::work::{FileInfo, Files, Kind, Taken, TestCase, TestReport, Text};
 
 const PATH: &str = "/tmp/front/spaces/board";
 
@@ -602,6 +602,101 @@ fn an_agent_for_a_space_starts_in_a_project_that_holds_it(cx: &mut TestAppContex
     assert_eq!(now, Some(f.other));
     let path = "/tmp/other/spaces/list".to_string();
     assert_eq!(in_front(&f, cx), (path, Some(f.other), true));
+
+    // The tools of an agent refuse one that is elsewhere in a project, so it is its own project.
+    for path in ["/tmp/other/board", "/tmp/front/tools/spaces/board"] {
+        assert_eq!(asks(path, cx), [path]);
+    }
+}
+
+/// What came with the project is all that the window gets, so nothing waits for an answer.
+#[gpui::test]
+fn a_project_from_another_window_opens_where_it_was_left_the_next_time(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let own = a_project("pong-play");
+    let id = own.record.id;
+    f.host
+        .send(To::Everyone, Message::ProjectAdded { project: own });
+    cx.run_until_parked();
+    f.act(cx, |_, _, cx| kubiq::app::open_project_window(Some(id), cx));
+    edit(&f, Kind::Mine, OWN, cx);
+    let now = f.state.read_with(cx, |app, cx| app.project(cx));
+    assert_eq!(now, Some(id), "it moved to this window");
+    assert_eq!(in_front(&f, cx), (OWN.to_string(), Some(id), true));
+
+    f.act(cx, |app, _, cx| app.close_project(id, true, cx));
+    f.act(cx, |app, _, cx| app.take_project(id, cx));
+    let view = kubiq::state::prefs::ViewPrefs {
+        rail_mode: RailMode::GIT,
+        ..Default::default()
+    };
+    f.host.send(
+        To::Everyone,
+        Message::Preferences {
+            scope: kubiq_proto::projects::Scope::Project(id),
+            value: Some(kubiq::state::prefs::encode(&view)),
+        },
+    );
+    cx.run_until_parked();
+    assert_eq!(f.rail_mode(cx), RailMode::GIT);
+}
+
+#[gpui::test]
+fn a_late_version_does_not_replace_the_dialog_that_the_user_opened(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.mode(RailMode::SPACES, cx);
+    f.serve(cx, a_folder);
+    let front = f.front;
+    f.act(cx, |app, window, cx| {
+        let code = app.spaces_shell(window, cx).read(cx).code.clone();
+        code.update(cx, |code, cx| {
+            code.ask_publish(PATH.into(), Some(front), cx);
+            code.ask_new(window, cx);
+        });
+    });
+    f.serve(cx, |op| match op {
+        WorkOp::Next { .. } => Some(WorkReply::Next {
+            version: "0.3.0".into(),
+            taken: None,
+        }),
+        op => a_folder(op),
+    });
+    f.act(cx, |app, window, cx| {
+        let code = app.spaces_shell(window, cx).read(cx).code.clone();
+        code.update(cx, |code, cx| {
+            assert!(code.asks());
+            code.confirm(window, cx);
+        });
+    });
+    let (asked, _) = f.said(cx);
+    let publishes =
+        |r: &Request| matches!(r, Request::Work { op, .. } if matches!(op, WorkOp::Publish { .. }));
+    assert!(!asked.iter().any(publishes), "{asked:?}");
+}
+
+#[gpui::test]
+fn a_card_does_not_publish_past_an_editor_that_did_not_save(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.show(f.front, cx);
+    f.serve(cx, a_folder);
+    let asks = |unsaved: usize, cx: &mut TestAppContext| {
+        f.act(cx, |app, window, cx| {
+            let code = app.spaces_shell(window, cx).read(cx).code.clone();
+            code.update(cx, |code, cx| {
+                code.hub.update(cx, |hub, cx| {
+                    let id = hub.active.expect("a space");
+                    hub.set_unsaved(id, unsaved, cx);
+                });
+                code.publish_card("Board", PATH.into(), cx);
+            });
+        });
+        let (asked, _) = f.said(cx);
+        asked
+            .iter()
+            .any(|r| matches!(r, Request::Work { op, .. } if matches!(op, WorkOp::Next { .. })))
+    };
+    assert!(!asks(1, cx));
+    assert!(asks(0, cx));
 }
 
 /// The host says each new project to every window.
@@ -639,6 +734,10 @@ fn the_dialog_of_a_publish_stays_until_the_answer(cx: &mut TestAppContext) {
     f.serve(cx, |op| match op {
         WorkOp::Next { .. } => Some(WorkReply::Next {
             version: "0.3.0".into(),
+            taken: Some(Taken {
+                id: "local.board".into(),
+                folder: Some("/tmp/old/board".into()),
+            }),
         }),
         op => a_folder(op),
     });
@@ -657,13 +756,17 @@ fn the_dialog_of_a_publish_stays_until_the_answer(cx: &mut TestAppContext) {
     let ticket = asked.iter().find_map(|r| match r {
         Request::Work {
             ticket,
-            op: WorkOp::Publish { version, .. },
+            op: WorkOp::Publish {
+                version, agreed, ..
+            },
             ..
-        } => Some((*ticket, version.clone())),
+        } => Some((*ticket, version.clone(), agreed.clone())),
         _ => None,
     });
-    let (ticket, version) = ticket.expect("a publish");
+    let (ticket, version, agreed) = ticket.expect("a publish");
     assert_eq!(version, "0.3.0");
+    // The dialog said whose id it is.
+    assert_eq!(agreed.as_deref(), Some("local.board"));
 
     let leave = |cx: &mut TestAppContext| {
         f.act(cx, |app, window, cx| {

@@ -13,7 +13,8 @@ use kubiq_spaces::proto::{Event, Request};
 use kubiq_spaces::scopes::Effective;
 use kubiq_spaces::testing::Setup;
 use kubiq_spaces::workshop::{
-    self, Config, FileInfo, Kind, Listed, Place, Problem, Report, Severity, WorkOp, WorkReply,
+    self, Config, FileInfo, Kind, Listed, Place, Problem, Report, Severity, Taken, WorkOp,
+    WorkReply,
 };
 
 struct Shop {
@@ -718,6 +719,7 @@ fn a_space_of_a_normal_folder_is_published_signed_and_a_version_never_changes() 
         let op = WorkOp::Publish {
             path: made.path.clone(),
             version: version.into(),
+            agreed: None,
         };
         match shop.run(op)? {
             WorkReply::Packed(packed) => Ok(packed),
@@ -787,16 +789,33 @@ fn own_space(shop: &mut Shop, home: &Path) -> (String, String) {
 }
 
 fn publish(shop: &Shop, path: &str, version: &str) -> Result<workshop::Packed, String> {
-    let (path, version) = (path.into(), version.into());
-    match shop.run(WorkOp::Publish { path, version })? {
+    publish_as(shop, path, version, None)
+}
+
+fn publish_as(
+    shop: &Shop,
+    path: &str,
+    version: &str,
+    agreed: Option<&str>,
+) -> Result<workshop::Packed, String> {
+    let op = WorkOp::Publish {
+        path: path.into(),
+        version: version.into(),
+        agreed: agreed.map(Into::into),
+    };
+    match shop.run(op)? {
         WorkReply::Packed(packed) => Ok(packed),
         other => panic!("{other:?}"),
     }
 }
 
 fn next(shop: &Shop, path: &str) -> String {
+    asked(shop, path).0
+}
+
+fn asked(shop: &Shop, path: &str) -> (String, Option<Taken>) {
     match shop.run(WorkOp::Next { path: path.into() }).unwrap() {
-        WorkReply::Next { version } => version,
+        WorkReply::Next { version, taken } => (version, taken),
         other => panic!("{other:?}"),
     }
 }
@@ -901,4 +920,89 @@ fn a_file_that_changes_during_the_tests_is_not_signed() {
     assert!(has_first_version(&path));
     // The file is there before the tests now.
     publish(&shop, &path, "0.2.0").unwrap();
+}
+
+#[test]
+fn a_damaged_package_keeps_its_version() {
+    let home = tempfile::tempdir().unwrap();
+    let mut shop = shop();
+    let (path, _) = own_space(&mut shop, home.path());
+    let first = publish(&shop, &path, "1.0.0").unwrap();
+    std::fs::write(&first.path, "broken").unwrap();
+    assert_eq!(next(&shop, &path), "1.0.1");
+    let why = publish(&shop, &path, "1.0.0").unwrap_err();
+    assert!(why.contains("does not open"), "{why}");
+    let pack = WorkOp::Pack { path: path.clone() };
+    assert!(shop.run(pack).unwrap_err().contains("does not open"));
+    assert_eq!(std::fs::read(&first.path).unwrap(), b"broken");
+    publish(&shop, &path, "1.0.1").unwrap();
+}
+
+/// An agent can write the id of another space into a manifest, and the id opens its data.
+#[test]
+fn the_id_of_another_folder_is_published_only_when_the_user_agrees() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut shop = shop();
+    let (mail, id) = own_space(&mut shop, a.path());
+    publish(&shop, &mail, "1.0.0").unwrap();
+    assert_eq!(asked(&shop, &mail).1, None);
+
+    let (other, own) = own_space(&mut shop, b.path());
+    assert_eq!(asked(&shop, &other).1, None);
+    let file = Path::new(&other).join("space.toml");
+    let toml = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, toml.replace(&own, &id)).unwrap();
+    let taken = |folder: Option<&str>| {
+        Some(Taken {
+            id: id.clone(),
+            folder: folder.map(Into::into),
+        })
+    };
+    assert_eq!(asked(&shop, &other).1, taken(Some(&mail)));
+    // The user agreed to nothing, or to another id than the one that is there now.
+    for agreed in [None, Some(own.as_str())] {
+        let why = publish_as(&shop, &other, "1.0.1", agreed).unwrap_err();
+        assert!(why.contains("Another folder published"), "{why}");
+    }
+    assert_eq!(registry(&shop).len(), 1);
+    publish_as(&shop, &other, "1.0.1", Some(&id)).unwrap();
+    assert_eq!(asked(&shop, &other).1, None);
+
+    // With no note of the folder, the packages still say that somebody published the id.
+    std::fs::remove_file(shop.config.library.join("publishers.json")).unwrap();
+    assert_eq!(asked(&shop, &other).1, taken(None));
+}
+
+#[test]
+fn two_first_publishes_at_once_make_one_key() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut shop = shop();
+    let (one, _) = own_space(&mut shop, a.path());
+    let (two, _) = own_space(&mut shop, b.path());
+    let barrier = std::sync::Barrier::new(2);
+    let packed: Vec<_> = std::thread::scope(|s| {
+        let run = |path: &str| {
+            let path = path.to_string();
+            let (config, setup, barrier) = (&shop.config, &shop.setup, &barrier);
+            s.spawn(move || {
+                barrier.wait();
+                let op = WorkOp::Publish {
+                    path,
+                    version: "0.1.0".into(),
+                    agreed: None,
+                };
+                workshop::run(config, setup, &[], op)
+            })
+        };
+        let threads = [run(&one), run(&two)];
+        threads.map(|t| t.join().unwrap()).into()
+    });
+    let signers: Vec<_> = packed
+        .into_iter()
+        .map(|reply| match reply.unwrap() {
+            WorkReply::Packed(packed) => packed.signer.expect("a signature"),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(signers[0], signers[1]);
 }
