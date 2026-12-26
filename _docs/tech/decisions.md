@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-25
+updated: 2026-12-26
 verified: 2026-12-25
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -7412,6 +7412,29 @@ withdrawn, and nothing refreshed the file between releases.
 
 **Cost:** a first run with no network has no registry list. A registry agent that the user added is
 not offered until one fetch lands. The built-in harnesses do not depend on the registry.
+
+### D316 — Agents and Teams are two tabs of one rail entry, and stay two modes
+
+The rail has one entry for a project's agents. Its screen has two tabs: `Agents`, the columns, and `Teams`,
+the graph. Under the tabs they are still two rail modes. `RailModeSpec::tab_of` joins them, and any mode can
+name another mode of its group there.
+
+- **Each tab keeps its own arrangement.** The list of agents belongs to `Agents`. A chat at the right belongs
+  to `Teams`. A switch hides the one and shows the other, with the per-mode layout that was there before.
+- **The tabs are the dock's tabs.** They take the place of the centre panel's one tab. A second row of tabs
+  under it said the same name twice.
+- **The entry opens the tab it was left on**, for each project (`ViewPrefs::rail_tabs`).
+- **The two tiles in the Modes setting stay.** With one mode hidden there are no tabs. With both hidden there
+  is no entry. No saved preference changes its meaning.
+- **`All Teams` keeps its own entry.** It is about every project of the window, not about one.
+
+**Why:** the two screens show the same agents, and a user goes from one to the other all the time. One mode
+with a switch inside was the other choice. It needs a second key for the layout, the links and the help page,
+and each rule that asks for `RailMode::AGENTS` must then ask for the tab too.
+
+**Cost:** the `ctrl-` digits count entries, so each mode after `Teams` has a digit one lower. The digit of the
+entry goes to the next tab on a second press. The tabs stand to the right of the list of agents, so they move
+to the left when the list goes.
 
 ## Related docs
 

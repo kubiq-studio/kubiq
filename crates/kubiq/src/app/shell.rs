@@ -798,17 +798,68 @@ impl AppState {
 
     // ── Panes ───────────────────────────────────────────────────────
 
-    /// Activate the Nth rail mode enabled for the current project, `slot` 1-based —
-    /// `ctrl-1`..`ctrl-9`. The order is [`RailMode::project_modes`]'s, so `ctrl-1` is IDE, the
-    /// first mode of that group, then the rest in rail order. `Control` and `Sink` are not in
-    /// that group, so no digit reaches them. A digit past the last enabled mode is a no-op.
+    /// Activate the Nth entry the rail draws for the current project, `slot` 1-based —
+    /// `ctrl-1`..`ctrl-9`. The order is [`RailMode::project_modes`]'s, so `ctrl-1` is the Explorer
+    /// lens, the first mode of that group, then the rest in rail order. `Control` and `Sink` are not
+    /// in that group, so no digit reaches them. A digit past the last entry is a no-op.
+    ///
+    /// The digit of the entry the window is already in goes to its next tab, which is how the
+    /// keyboard reaches Teams (`D316`). An entry with one tab stays where it is.
     pub fn activate_rail_mode_slot(&mut self, slot: u8, cx: &mut Context<Self>) {
-        let mode = RailMode::project_modes()
-            .filter(|mode| self.mode_enabled(*mode, cx))
-            .nth(usize::from(slot).saturating_sub(1));
-        if let Some(mode) = mode {
+        let Some(entry) = RailMode::project_modes()
+            .filter(|mode| self.on_rail(*mode, cx))
+            .nth(usize::from(slot).saturating_sub(1))
+        else {
+            return;
+        };
+        let current = self.workbench.rail_mode;
+        if current.entry() != entry {
+            self.open_rail_entry(entry, cx);
+            return;
+        }
+        let tabs = self.rail_tabs(entry, cx);
+        if let Some(at) = tabs.iter().position(|mode| *mode == current) {
+            self.set_rail_mode(tabs[(at + 1) % tabs.len()], cx);
+        }
+    }
+
+    /// The enabled modes behind one rail entry, in tab order. One is a mode with no tabs to draw,
+    /// and none is an entry that is not on the rail.
+    pub fn rail_tabs(&self, mode: RailMode, cx: &App) -> Vec<RailMode> {
+        mode.tabs()
+            .filter(|tab| self.mode_enabled(*tab, cx))
+            .collect()
+    }
+
+    /// Whether the rail draws an entry for this mode: it is not a tab of another one, and at least
+    /// one mode behind it is enabled.
+    pub fn on_rail(&self, mode: RailMode, cx: &App) -> bool {
+        mode.entry() == mode && mode.tabs().any(|tab| self.mode_enabled(tab, cx))
+    }
+
+    /// A click on a rail entry: the tab the project last had open behind it, else its first. The
+    /// entry the window is already in stays on the tab it shows.
+    pub fn open_rail_entry(&mut self, entry: RailMode, cx: &mut Context<Self>) {
+        if self.workbench.rail_mode.entry() == entry {
+            return;
+        }
+        let tabs = self.rail_tabs(entry, cx);
+        let last = self
+            .open_project(cx)
+            .and_then(|open| open.prefs.rail_tabs.get(&entry).copied())
+            .filter(|tab| tabs.contains(tab));
+        if let Some(mode) = last.or(tabs.first().copied()) {
             self.set_rail_mode(mode, cx);
         }
+    }
+
+    /// A press on another mode's tab in the dock's strip. The tab names a screen, so the screen
+    /// comes to the front even where the mode was left on another tab of its centre.
+    pub fn open_mode_tab(&mut self, mode: RailMode, cx: &mut Context<Self>) {
+        self.set_rail_mode(mode, cx);
+        self.pending_panels
+            .push(PanelEdit::Reveal(PanelKind::Centre));
+        cx.notify();
     }
 
     /// Move the window to another rail mode, because the user asked for it — the rail, the mode
@@ -903,6 +954,9 @@ impl AppState {
             // itself is not written here — this mode's has not been restored yet.
             if let Some(open) = self.projects.get_mut(&project) {
                 open.prefs.rail_mode = mode;
+                if mode.tabs().nth(1).is_some() {
+                    open.prefs.rail_tabs.insert(mode.entry(), mode);
+                }
             }
             self.store_prefs(project);
         }

@@ -5,7 +5,7 @@ kind: product
 status: current
 summary: What a person can do with Kubiq, grouped by area — agents and chat, panes and layout, projects, the IDE, Git, knowledge base, database, tasks and missions, teams, remote hosts, connectors, notifications and settings — each pointing at the document that owns it.
 read_when: you want the list of what Kubiq does, or you are checking whether a capability exists before proposing it
-updated: 2026-12-24
+updated: 2026-12-26
 verified: 2026-10-09
 review_cycle: quarterly
 depends_on: [prod-overview, feat-workbench, feat-chat, feat-panes, feat-sessions, feat-workbench-agents, feat-workbench-ide, feat-workbench-git, feat-workbench-db, feat-workbench-api, feat-workbench-tasks, feat-workbench-teams, feat-drone, feat-connectors, feat-notifications, feat-logs, feat-stats]
@@ -67,7 +67,7 @@ Owned by [Panes and terminals](../features/panes-and-terminals.md) and The workb
 - **Exit closes the tab.** An agent that exits takes its pane with it.
 - **Rename tabs.** Type over a pane's title.
 - **Dock.** Arrange panels in the left, right, bottom and centre regions, drag them between regions, and have the arrangement come back.
-- **Activity rail.** Switch the centre between modes (IDE, Git, Agents, Teams, Tasks, KB, DB, Control and more).
+- **Activity rail.** Switch the centre between modes (IDE, Git, Agents, Tasks, KB, DB, Control and more). Agents and Teams are two tabs of one entry.
 - **Run tools.** Run named commands and a project's runner targets from the titlebar.
 
 ## Projects and workspace sessions

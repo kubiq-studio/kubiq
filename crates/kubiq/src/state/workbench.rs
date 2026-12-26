@@ -117,6 +117,23 @@ impl RailMode {
         if self.is_lens() { RailMode::IDE } else { self }
     }
 
+    /// The mode whose rail entry opens this one: the mode itself, or the one it is a tab of
+    /// (`D316`). A tab of a mode that nothing is registered under is an entry of its own.
+    pub fn entry(self) -> RailMode {
+        self.spec()
+            .and_then(|spec| spec.tab_of)
+            .map(RailMode)
+            .filter(|parent| parent.spec().is_some())
+            .unwrap_or(self)
+    }
+
+    /// Every mode behind this mode's rail entry, in tab order: the entry first, then its tabs.
+    pub fn tabs(self) -> impl Iterator<Item = RailMode> {
+        let entry = self.entry();
+        std::iter::once(entry)
+            .chain(Self::every().filter(move |mode| *mode != entry && mode.entry() == entry))
+    }
+
     /// Whether a pane started here has an edge region to land in that the user is looking at.
     ///
     /// Every mode but two is a view onto a project's work — `TeamsAll` onto several projects' at
@@ -163,8 +180,8 @@ impl RailMode {
 
     /// The modes that belong to a project, in the order the rail draws them — the `rail/project`
     /// group, as opposed to Control, All Teams and Sink, which are the `rail/app` group and are
-    /// not about one. This is what a digit shortcut for "the current project's mode" counts:
-    /// `ctrl-1` is the first of these that is enabled, not Control.
+    /// not about one. A digit shortcut counts the rail entries among these
+    /// (`AppState::activate_rail_mode_slot`): `ctrl-1` is the first one on the rail, not Control.
     pub fn project_modes() -> impl Iterator<Item = RailMode> {
         crate::ext::rail::modes_in(ids::RAIL_PROJECT)
     }

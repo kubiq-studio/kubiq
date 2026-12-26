@@ -26,9 +26,10 @@ use gpui_component::dock::{
 };
 use gpui_component::{Icon, IconName, InteractiveElementExt as _, Sizable as _, Size};
 
-use crate::state::PanelKind;
+use crate::state::{PanelKind, RailMode, ui_id};
 use crate::theme;
 use crate::ui::dock::{TabInfo, WorkbenchPanel};
+use crate::ui::ident::Identified as _;
 
 /// The tab strip's height, shared with `ui::kit::tab_strip` so a dock tab and an editor tab sit on
 /// the same line.
@@ -78,6 +79,10 @@ pub type TabMenuRun = Rc<dyn Fn(PanelKind, f32, f32, &mut Window, &mut App)>;
 /// A preview tab becomes permanent when it is double-clicked, the same gesture as on the explorer
 /// row that opened it. The name of the file is the tab key; `AppState` knows how to promote it.
 pub type FileTabPromoteRun = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
+/// The press on the tab of another mode of the same rail entry (`D316`). The skin draws the tab;
+/// the window is what changes mode.
+pub type ModeTabRun = Rc<dyn Fn(RailMode, &mut Window, &mut App)>;
 
 /// The press on a strip's hidden-unsaved mark, handed across the renderer seam.
 ///
@@ -138,6 +143,44 @@ fn tab_of(panel: &Arc<dyn BasePanelView>, cx: &App) -> TabInfo {
     }
 }
 
+/// A mode's icon on its tab.
+fn mode_mark(mode: RailMode, colour: gpui::Rgba) -> Icon {
+    crate::ui::rail::mode_icon(mode)
+        .with_size(Size::Size(theme::icon_sm()))
+        .text_color(colour)
+}
+
+/// Mark a mode's tab with the mode's [`ui_id`] name. The rail button of an entry already carries
+/// the entry's own name, so only a mode with no button is named here.
+fn mode_name(tab: Stateful<Div>, mode: RailMode) -> Stateful<Div> {
+    match mode.entry() == mode {
+        true => tab,
+        false => tab.ui_id(ui_id::rail_mode(mode)),
+    }
+}
+
+/// The tab of a mode that is not on screen. It holds no panel, so it takes no drag and no menu.
+fn mode_tab(mode: RailMode, run: ModeTabRun) -> Stateful<Div> {
+    let tab = div()
+        .id(SharedString::from(format!("mode-tab-{}", mode.slug())))
+        .h(px(TAB_BAR))
+        .px_3()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .border_b_2()
+        .border_color(theme::border())
+        .text_size(theme::font(theme::Family::Chrome, theme::Role::Body))
+        .text_color(theme::text_muted())
+        .cursor_pointer()
+        .hover(|this| this.text_color(theme::text()))
+        .child(mode_mark(mode, theme::text_muted()))
+        .child(mode.label())
+        .on_click(move |_, window, cx| run(mode, window, cx));
+    mode_name(tab, mode)
+}
+
 /// The label that follows the pointer while a tab is dragged. The library's drag payload renders
 /// nothing, because a preview is appearance.
 struct DragLabel {
@@ -189,6 +232,8 @@ pub struct Skin {
     /// The file-tab double-click, so a preview tab can be promoted to permanent. `None` where the
     /// skin has no project-facing window to hand the click to.
     file_tab_promote: Option<FileTabPromoteRun>,
+    /// The press on another mode's tab. `None` draws the centre's own tab alone.
+    mode_tab: Option<ModeTabRun>,
     /// The hidden-unsaved mark's press. `None` draws no mark.
     hidden_tabs: Option<HiddenTabsRun>,
     /// The tabs each strip's hidden-unsaved mark lists, by group. The window writes it.
@@ -209,6 +254,7 @@ impl Default for Skin {
             new_chat: None,
             tab_menu: None,
             file_tab_promote: None,
+            mode_tab: None,
             hidden_tabs: None,
             hidden_marks: HiddenMarks::default(),
         }
@@ -249,6 +295,14 @@ impl Skin {
     pub fn with_file_tab_promote(self: &Rc<Self>, run: FileTabPromoteRun) -> Rc<Self> {
         Rc::new(Self {
             file_tab_promote: Some(run),
+            ..(**self).clone()
+        })
+    }
+
+    /// Attach the tabs of the other modes that share the centre's rail entry.
+    pub fn with_mode_tab(self: &Rc<Self>, run: ModeTabRun) -> Rc<Self> {
+        Rc::new(Self {
+            mode_tab: Some(run),
             ..(**self).clone()
         })
     }
@@ -448,13 +502,26 @@ impl TabGroupRenderer for Skin {
             // A hidden panel keeps its place in the tree and its tab slot; the skin is what leaves
             // it undrawn.
             .filter(|(_, panel)| panel.visible(cx))
-            .map(|(ix, panel)| {
+            .flat_map(|(ix, panel)| {
                 let active = ix == active_ix;
-                if active {
-                    active_tab_ix = next_tab_ix;
-                }
-                next_tab_ix += 1;
                 let info = tab_of(panel, cx);
+                // The other modes of the centre's rail entry are tabs beside its own, so the strip
+                // reads as one row of screens (`D316`).
+                let (mut before, mut after) = (Vec::new(), Vec::new());
+                let own_mode = self.mode_tab.as_ref().zip(info.mode_tabs.as_ref()).map(
+                    |(run, (current, modes))| {
+                        let at = modes.iter().position(|mode| mode == current).unwrap_or(0);
+                        for (n, mode) in modes.iter().enumerate().filter(|(n, _)| *n != at) {
+                            let side = if n < at { &mut before } else { &mut after };
+                            side.push(mode_tab(*mode, run.clone()));
+                        }
+                        *current
+                    },
+                );
+                if active {
+                    active_tab_ix = next_tab_ix + before.len();
+                }
+                next_tab_ix += before.len() + 1 + after.len();
                 // Not `group.is_closable()`: the library's group refuses to give up its last
                 // panel, and Kubiq collapses the emptied region instead. The panel's own answer is
                 // the whole of the policy — see `ui::dock::close_panel`.
@@ -505,6 +572,17 @@ impl TabGroupRenderer for Skin {
                             .with_size(Size::Size(theme::icon_sm()))
                             .text_color(info.title_colour),
                     );
+                }
+
+                if let Some(mode) = own_mode {
+                    tab = tab.child(mode_mark(
+                        mode,
+                        if active {
+                            theme::accent()
+                        } else {
+                            info.title_colour
+                        },
+                    ));
                 }
 
                 tab = tab.child(info.label.clone());
@@ -577,7 +655,8 @@ impl TabGroupRenderer for Skin {
                 }
 
                 let select = group.clone();
-                tab.on_click(move |_, window, cx| select.select_tab(ix, window, cx))
+                let tab = tab
+                    .on_click(move |_, window, cx| select.select_tab(ix, window, cx))
                     // The drag is the library's: dropping this tab re-parents a panel *id*, so the
                     // entity behind it is never rebuilt and a dragged terminal keeps its stream.
                     .when_some(group.drag_panel(ix, cx), |this, drag| {
@@ -609,7 +688,12 @@ impl TabGroupRenderer for Skin {
                         this.when_some(key, move |this, key| {
                             this.on_double_click(move |_, window, cx| run(&key, window, cx))
                         })
-                    })
+                    });
+                let tab = match own_mode {
+                    Some(mode) => mode_name(tab, mode),
+                    None => tab,
+                };
+                before.into_iter().chain([tab]).chain(after)
             })
             .collect();
 

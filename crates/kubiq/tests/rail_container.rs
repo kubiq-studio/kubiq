@@ -82,6 +82,27 @@ fn the_two_groups_hold_what_they_always_held() {
     assert_eq!(slots, project, "`ctrl-1` is the Explorer lens");
 }
 
+/// Teams is a tab of Agents (`D316`), and the only one: every other mode is its own rail entry.
+#[test]
+fn teams_is_a_tab_of_agents_and_nothing_else_is_a_tab() {
+    for mode in RailMode::every() {
+        let expected = if mode == RailMode::TEAMS {
+            RailMode::AGENTS
+        } else {
+            mode
+        };
+        assert_eq!(mode.entry(), expected, "{}", mode.as_str());
+    }
+    for mode in [RailMode::AGENTS, RailMode::TEAMS] {
+        assert_eq!(
+            mode.tabs().collect::<Vec<_>>(),
+            [RailMode::AGENTS, RailMode::TEAMS]
+        );
+    }
+    let unknown = RailMode(kubiq::ext::SlotId::new("studio.rail.portfolio"));
+    assert_eq!(unknown.entry(), unknown);
+}
+
 /// The help keys. A slug is what `rail.<slug>` binds a page to, so a conversion that changed one
 /// would quietly unbind the page that claimed the old spelling.
 #[test]
