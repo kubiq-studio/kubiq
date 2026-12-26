@@ -543,12 +543,16 @@ impl Docks {
                 }),
             }
             let id = space.read(cx).instance;
+            let here = app.read(cx).ext_open_here(key, cx);
             let reveal = match body {
                 Body::Area => raise == Some(id),
                 Body::Script(_) => comes,
-                Body::Tool(tool) => space.read(cx).dev.asked == Some(*tool),
+                // The bottom dock of a mode can be closed when the tools come to it.
+                Body::Tool(tool) => {
+                    let dev = &space.read(cx).dev;
+                    dev.asked == Some(*tool) || (!here && dev.tool == *tool)
+                }
             };
-            let here = app.read(cx).ext_open_here(key, cx);
             if reveal && matches!(body, Body::Tool(_)) {
                 asked = Some((space.clone(), key.clone()));
             } else if reveal {

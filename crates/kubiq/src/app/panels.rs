@@ -997,7 +997,11 @@ impl AppState {
                         && !asked.contains(panel.read(cx).kind());
                     if behind {
                         let written = self.is_settled_echo(cx);
-                        let shown = dock::displayed(&self.dock, cx);
+                        let mut shown = dock::displayed(&self.dock, cx);
+                        // With no file open, the page behind a space hides, so the space is in front.
+                        if self.space_alone(panel.read(cx).kind(), cx) {
+                            shown.clear();
+                        }
                         dock::add(&self.dock.clone(), &panel, home, window, cx);
                         dock::reselect(&self.dock.clone(), &shown, window, cx);
                         if written {
@@ -1025,6 +1029,19 @@ impl AppState {
             }
         }
         revealed
+    }
+
+    /// Whether this is the tab of a space that comes to the centre of a lens with no file open.
+    fn space_alone(&self, kind: &PanelKind, cx: &App) -> bool {
+        let area = crate::ui::spaces::docks::is_centre_area;
+        kind.ext_key().is_some_and(area)
+            && matches!(
+                self.workbench.rail_mode,
+                RailMode::IDE | RailMode::EXPLORER
+            )
+            && self
+                .open_project(cx)
+                .is_some_and(|open| open.editor.open.is_empty())
     }
 
     /// Whether a panel kind is a chat tab attached to nothing, bound for a right region that is

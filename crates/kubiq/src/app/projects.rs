@@ -1762,9 +1762,9 @@ impl AppState {
                 let Some(mut view) = prefs::decode::<prefs::ViewPrefs>(&blob) else {
                     return;
                 };
-                // The project opened to show its space, and not where it was left.
+                // The project opened to show the code of its space, and not where it was left.
                 if arriving {
-                    view.rail_mode = RailMode::SPACES;
+                    view.rail_mode = RailMode::IDE;
                 }
                 // The one awkward step of the `4 → 5` migration: the content size was written
                 // once per project and is becoming a single interface value, so the upgrade has

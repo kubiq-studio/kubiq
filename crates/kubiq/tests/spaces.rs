@@ -667,6 +667,9 @@ fn a_space_with_a_folder_of_its_own_is_edited_as_a_project(cx: &mut TestAppConte
     // The IDE has the module that the space starts with in its editor.
     f.serve(cx, a_folder);
     assert_eq!(edited(&f, cx).as_deref(), Some("main.ts"));
+    let space = f.active(cx);
+    f.read(space, "", cx);
+    assert_eq!(f.panels(cx), ["space-area"]);
 
     // What the project remembers comes later, and does not take the space off the screen.
     let view = kubiq::state::prefs::ViewPrefs {
@@ -680,6 +683,8 @@ fn a_space_with_a_folder_of_its_own_is_edited_as_a_project(cx: &mut TestAppConte
     f.host.send(To::Everyone, prefs(&view));
     cx.run_until_parked();
     assert_eq!(f.rail_mode(cx), RailMode::IDE);
+    assert_eq!(f.panels(cx), ["space-area"]);
+    assert_eq!(edited(&f, cx).as_deref(), Some("main.ts"));
 
     // The second time the project is known, so the window only goes there.
     let front = f.front;

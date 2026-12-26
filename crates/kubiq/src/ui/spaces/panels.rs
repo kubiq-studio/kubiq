@@ -310,6 +310,14 @@ pub fn body(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                 .filter(|t| centre.panels.iter().any(|p| p.id == *t))
                 .or(front);
         }
+        // The row of the space has its name already, so one panel alone needs no title of its own.
+        let alone = left.is_none() && right.is_none() && bottom.is_none();
+        if let ([only], [], true) = (&mut centre.panels[..], &centre.groups[..], alone)
+            && !only.closable
+            && only.badge.is_none()
+        {
+            only.title.clear();
+        }
         let meter = s.meter.clone();
         let split = |name, size: Option<f32>| size.map(|size| splitter(&space, name, size));
         div()
