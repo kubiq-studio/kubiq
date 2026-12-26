@@ -1177,11 +1177,14 @@ impl AppState {
         // Which of them are on screen *now*, read before the restore rearranges the tree. A blob
         // written before a panel was revealed cannot name it, and dropping it is the panel
         // vanishing a frame after the user asked for it.
-        let on_screen: Vec<PanelKind> = panels
+        let mut on_screen: Vec<PanelKind> = panels
             .iter()
             .filter(|(_, panel)| dock::holds(&dock, panel, cx))
             .map(|(kind, _)| kind.clone())
             .collect();
+        // The map has no order, and the tabs that go back in keep the one of their strip.
+        let strip = self.layout_blob(cx).map(|now| dock::kinds_in(&now)).unwrap_or_default();
+        on_screen.sort_by_key(|kind| strip.iter().position(|one| one == kind));
         let app = self.this.clone();
         // The chats of the project on screen. Entering another project closed their panels, and
         // an id the project still holds is one this process made.
