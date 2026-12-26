@@ -146,3 +146,41 @@ fn chat_scrollbar_capture() {
     fx.shot("bars-chat-warmup");
     fx.shot("bars-chat");
 }
+
+/// The panels beside the documents: a lane of the board and the branches of a repository.
+#[test]
+#[ignore]
+fn panel_scrollbars_capture() {
+    let mut fx = open_sized(1200., 600.);
+    let p = fx.project;
+    for n in 0..40 {
+        // Cards of two heights, so the bar of the lane has to guess at the ones it did not draw.
+        let words = if n % 3 == 0 {
+            " with a longer title that wraps"
+        } else {
+            ""
+        };
+        fx.send(Message::TaskCreated {
+            project_id: p,
+            task: a_task(
+                &format!("T-{n}"),
+                &format!("Task {n}{words}"),
+                Status::Ready,
+            ),
+        });
+    }
+    fx.mode(RailMode::TASKS);
+    fx.shot("bars-board-warmup");
+    fx.shot("bars-board");
+
+    fx.send(Message::GitRefs {
+        project_id: p,
+        repo: String::new(),
+        refs: (0..60)
+            .map(|n| gref(&format!("branch-{n:02}"), GitRefKind::Local, n == 0))
+            .collect(),
+    });
+    fx.mode(RailMode::GIT);
+    fx.shot("bars-git-warmup");
+    fx.shot("bars-git");
+}

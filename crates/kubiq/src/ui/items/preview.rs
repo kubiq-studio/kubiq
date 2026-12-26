@@ -216,7 +216,7 @@ fn edit_end(
                 Tone::Warning,
                 "The item changed since you started. Save replaces this new value:",
             ))
-            .child(
+            .child(crate::ui::kit::scroll_area(
                 div()
                     .id("item-edit-now")
                     .max_h(px(200.))
@@ -226,7 +226,7 @@ fn edit_end(
                     .border_l_2()
                     .border_color(theme::warning())
                     .child(value),
-            )
+            ))
     });
     div()
         .flex()

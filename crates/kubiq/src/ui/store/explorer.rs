@@ -68,7 +68,7 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .enumerate()
         .map(|(ix, row)| line(ix, row, store, font, cx))
         .collect();
-    let mut body = body.child(header).child(
+    let mut body = body.child(header).child(crate::ui::kit::scroll_area(
         div()
             .id("store-tree")
             .flex()
@@ -77,7 +77,7 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             .min_h(px(0.))
             .overflow_y_scroll()
             .children(rows),
-    );
+    ));
 
     if app.workbench.open_menu == Some(MenuId::Store)
         && let Some(menu) = store.menu.clone()

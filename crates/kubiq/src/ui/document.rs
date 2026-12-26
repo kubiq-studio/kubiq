@@ -487,18 +487,24 @@ fn thread_list(app: &AppState, doc: &DocumentEditor, cx: &mut Context<AppState>)
 
     div()
         .id(eid("plan-annotations-list", &key))
+        .relative()
         .flex()
         .flex_col()
         .flex_1()
         .min_h(px(0.))
         .p_2()
+        .pr(crate::ui::kit::list_gutter(&list_state, cx).max(px(8.)))
         .child(
-            list(list_state, move |index, window, cx| {
+            list(list_state.clone(), move |index, window, cx| {
                 thread_row(index, &view, window, cx)
             })
             .flex_1()
             .min_h(px(0.)),
         )
+        .child(crate::ui::kit::list_scrollbar(
+            "plan-annotations-bar",
+            &list_state,
+        ))
         .into_any_element()
 }
 

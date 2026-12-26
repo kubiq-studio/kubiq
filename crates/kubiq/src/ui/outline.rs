@@ -126,106 +126,110 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
     let body = if rows.is_empty() {
         empty_panel("No matching definitions.").into_any_element()
     } else {
-        uniform_list("outline-list", count, move |range, window, cx| {
-            let state = view.read(cx);
-            let defs = &state.outline;
-            range
-                .filter_map(|at| {
-                    let tree = rows.get(at)?;
-                    let index = tree.index;
-                    let def = defs.get(index)?;
-                    let line = def.line;
-                    let folded = state.outline_folded.contains(&(def.name.clone(), line));
-                    let toggle = (def.name.clone(), line);
-                    let name = def.name.clone();
-                    let key = key.clone();
-                    Some(
-                        div()
-                            .id(gpui::ElementId::Name(format!("outline-{index}").into()))
-                            .cursor_pointer()
-                            .when(here == Some(index), |this| this.bg(theme::selected()))
-                            .hover(|this| this.bg(theme::hover()))
-                            .on_click(window.listener_for(&view, move |this, _, _, cx| {
-                                this.goto_outline(project, &key, line, cx)
-                            }))
-                            .when(occurrences, |this| {
-                                this.on_mouse_down(
-                                    gpui::MouseButton::Right,
-                                    window.listener_for(
-                                        &view,
-                                        move |this, event: &gpui::MouseDownEvent, _, cx| {
+        crate::ui::kit::scroll_area_with(
+            &app.outline_scroll,
+            uniform_list("outline-list", count, move |range, window, cx| {
+                let state = view.read(cx);
+                let defs = &state.outline;
+                range
+                    .filter_map(|at| {
+                        let tree = rows.get(at)?;
+                        let index = tree.index;
+                        let def = defs.get(index)?;
+                        let line = def.line;
+                        let folded = state.outline_folded.contains(&(def.name.clone(), line));
+                        let toggle = (def.name.clone(), line);
+                        let name = def.name.clone();
+                        let key = key.clone();
+                        Some(
+                            div()
+                                .id(gpui::ElementId::Name(format!("outline-{index}").into()))
+                                .cursor_pointer()
+                                .when(here == Some(index), |this| this.bg(theme::selected()))
+                                .hover(|this| this.bg(theme::hover()))
+                                .on_click(window.listener_for(&view, move |this, _, _, cx| {
+                                    this.goto_outline(project, &key, line, cx)
+                                }))
+                                .when(occurrences, |this| {
+                                    this.on_mouse_down(
+                                        gpui::MouseButton::Right,
+                                        window.listener_for(
+                                            &view,
+                                            move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                let at = event.position;
+                                                this.open_outline_menu(
+                                                    name.clone(),
+                                                    (f32::from(at.x), f32::from(at.y)),
+                                                    cx,
+                                                );
+                                            },
+                                        ),
+                                    )
+                                })
+                                .h(px(row))
+                                .w_full()
+                                .pl_3()
+                                .pr_3()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap_1()
+                                .child(div().w(px(def.depth as f32 * indent)).flex_none())
+                                .child(if tree.has_children {
+                                    twisty(
+                                        gpui::ElementId::Name(
+                                            format!("outline-fold-{index}").into(),
+                                        ),
+                                        !folded,
+                                        window.listener_for(&view, move |this, _, _, cx| {
                                             cx.stop_propagation();
-                                            let at = event.position;
-                                            this.open_outline_menu(
-                                                name.clone(),
-                                                (f32::from(at.x), f32::from(at.y)),
-                                                cx,
-                                            );
-                                        },
-                                    ),
+                                            let key = toggle.clone();
+                                            if !this.outline_folded.remove(&key) {
+                                                this.outline_folded.insert(key);
+                                            }
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .into_any_element()
+                                } else {
+                                    div().size(px(16.)).flex_none().into_any_element()
+                                })
+                                .child(
+                                    mono(def.kind.sigil(), theme::text_muted())
+                                        .text_size(theme::font(
+                                            theme::Family::Content,
+                                            theme::Role::Dense,
+                                        ))
+                                        .flex_none()
+                                        .w(px(font * 2.4)),
                                 )
-                            })
-                            .h(px(row))
-                            .w_full()
-                            .pl_3()
-                            .pr_3()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap_1()
-                            .child(div().w(px(def.depth as f32 * indent)).flex_none())
-                            .child(if tree.has_children {
-                                twisty(
-                                    gpui::ElementId::Name(format!("outline-fold-{index}").into()),
-                                    !folded,
-                                    window.listener_for(&view, move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        let key = toggle.clone();
-                                        if !this.outline_folded.remove(&key) {
-                                            this.outline_folded.insert(key);
-                                        }
-                                        cx.notify();
-                                    }),
+                                .child(
+                                    mono(def.name.clone(), theme::text())
+                                        .text_size(theme::font(
+                                            theme::Family::Content,
+                                            theme::Role::Body,
+                                        ))
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .truncate(),
                                 )
-                                .into_any_element()
-                            } else {
-                                div().size(px(16.)).flex_none().into_any_element()
-                            })
-                            .child(
-                                mono(def.kind.sigil(), theme::text_muted())
-                                    .text_size(theme::font(
-                                        theme::Family::Content,
-                                        theme::Role::Dense,
-                                    ))
-                                    .flex_none()
-                                    .w(px(font * 2.4)),
-                            )
-                            .child(
-                                mono(def.name.clone(), theme::text())
-                                    .text_size(theme::font(
-                                        theme::Family::Content,
-                                        theme::Role::Body,
-                                    ))
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .truncate(),
-                            )
-                            .child(
-                                mono(format!("{line}"), theme::text_muted())
-                                    .text_size(theme::font(
-                                        theme::Family::Content,
-                                        theme::Role::Dense,
-                                    ))
-                                    .flex_none(),
-                            )
-                            .into_any_element(),
-                    )
-                })
-                .collect::<Vec<AnyElement>>()
-        })
-        .track_scroll(&app.outline_scroll)
-        .flex_1()
-        .min_h(px(0.))
+                                .child(
+                                    mono(format!("{line}"), theme::text_muted())
+                                        .text_size(theme::font(
+                                            theme::Family::Content,
+                                            theme::Role::Dense,
+                                        ))
+                                        .flex_none(),
+                                )
+                                .into_any_element(),
+                        )
+                    })
+                    .collect::<Vec<AnyElement>>()
+            })
+            .flex_1()
+            .min_h(px(0.)),
+        )
         .into_any_element()
     };
 

@@ -129,7 +129,7 @@ pub(super) fn draw(ext: &ExtCtx) -> AnyElement {
     sized(ext, div().flex().flex_col())
         .min_w(px(0.))
         .when(!bounded, |this| this.h(px(natural)).flex_none())
-        .child(list)
+        .child(crate::ui::kit::scroll_area(list))
         .into_any_element()
 }
 

@@ -700,7 +700,6 @@ fn cells_list(key: &Key, window: &mut Window, cx: &mut Context<AppState>) -> Any
             .into_any_element(),
     );
     kit::scroll_area(
-        eid("nb-cells-bar", &key.1),
         div()
             .id(eid("nb-cells", &key.1))
             .flex_1()

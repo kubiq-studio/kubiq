@@ -254,7 +254,6 @@ fn results(app: &AppState, search: &SearchState, cx: &mut Context<AppState>) -> 
     }
 
     crate::ui::kit::scroll_area(
-        "search-results-bar",
         div()
             .id("search-results")
             .flex()

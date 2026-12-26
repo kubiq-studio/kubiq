@@ -233,7 +233,7 @@ fn list(
         .border_r(px(theme::hairline()))
         .border_color(theme::border())
         .child(toolbar)
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id(eid("db-roles-list", key))
                 .flex()
@@ -251,7 +251,7 @@ fn list(
                             .child("No role matches."),
                     )
                 }),
-        )
+        ))
         .child(foot)
         .into_any_element()
 }
@@ -453,16 +453,18 @@ fn detail(
 }
 
 pub(super) fn scroller(key: &str, body: Div) -> AnyElement {
-    div()
-        .id(eid("db-role-body", key))
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .p_4()
-        .child(body.max_w(px(theme::scaled(FORM_MAX))))
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id(eid("db-role-body", key))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .p_4()
+            .child(body.max_w(px(theme::scaled(FORM_MAX)))),
+    )
+    .into_any_element()
 }
 
 pub(super) fn help(text: impl Into<SharedString>) -> Div {
@@ -1131,7 +1133,7 @@ fn pending(
             .when_some(tab.batch_error.clone(), |this, error| {
                 this.child(strip("db-roles-batch-error", theme::danger(), error))
             })
-            .child(
+            .child(crate::ui::kit::scroll_area(
                 div()
                     .id(eid("db-roles-pending", key))
                     .flex()
@@ -1145,7 +1147,7 @@ fn pending(
                     .font_family(theme::MONO_FONT)
                     .text_size(theme::font(Family::Content, Role::Body))
                     .children(blocks),
-            )
+            ))
             .into_any_element(),
     )
 }

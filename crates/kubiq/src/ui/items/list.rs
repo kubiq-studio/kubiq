@@ -23,17 +23,20 @@ pub fn rows(
     make: impl FnOnce() -> Vec<ItemsRow>,
     draw: impl Fn(&AppState, &ItemsRow, &Entity<AppState>, &App) -> AnyElement + 'static,
     view: &Entity<AppState>,
+    cx: &App,
 ) -> AnyElement {
     let (rows, state) = app.items.scrolls.borrow_mut().follow(name, key, make);
     let view = view.clone();
     div()
         .id(name)
+        .relative()
+        .pr(crate::ui::kit::list_gutter(&state, cx))
         .flex()
         .flex_1()
         .min_h(px(0.))
         .min_w(px(0.))
         .child(
-            gpui::list(state, move |ix, _, cx| match rows.get(ix) {
+            gpui::list(state.clone(), move |ix, _, cx| match rows.get(ix) {
                 Some(row) => div()
                     .w_full()
                     .child(draw(view.read(cx), row, &view, cx))
@@ -42,6 +45,7 @@ pub fn rows(
             })
             .size_full(),
         )
+        .child(crate::ui::kit::list_scrollbar((name, 0usize), &state))
         .into_any_element()
 }
 
@@ -62,6 +66,7 @@ pub fn my(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         make,
         draw,
         &cx.entity(),
+        cx,
     )
 }
 
@@ -85,6 +90,7 @@ pub fn all(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         make,
         draw,
         &cx.entity(),
+        cx,
     )
 }
 

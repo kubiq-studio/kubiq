@@ -71,7 +71,6 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
         }))
         .children(uncommitted_row(app, lanes, cx))
         .child(crate::ui::kit::scroll_area_with(
-            "git-history-bar",
             &app.git_scroll,
             uniform_list("git-history", shown, move |range, window, cx| {
                 let Some(git) = view.read(cx).git_view(cx) else {

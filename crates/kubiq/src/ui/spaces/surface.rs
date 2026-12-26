@@ -220,8 +220,10 @@ fn form(
             .flex_col()
             .min_h(px(0.))
             .overflow_hidden()
-            .child(body),
-        false => frame.overflow_y_scroll().child(body),
+            .child(body)
+            .into_any_element(),
+        false => {
+            crate::ui::kit::scroll_area(frame.overflow_y_scroll().child(body)).into_any_element()
+        }
     }
-    .into_any_element()
 }

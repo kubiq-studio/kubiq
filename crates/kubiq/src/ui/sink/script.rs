@@ -386,15 +386,17 @@ fn right(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
 /// took — or, when Validate has spoken, its verdict and nothing else.
 fn console(app: &AppState) -> AnyElement {
     let shell = || {
-        div()
-            .id("script-console")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.))
-            .p_2()
-            .gap_0p5()
-            .overflow_y_scroll()
+        crate::ui::kit::scroll_area(
+            div()
+                .id("script-console")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .p_2()
+                .gap_0p5()
+                .overflow_y_scroll(),
+        )
     };
 
     // Validate clears the run before it speaks, so a report is never drawn beside one.
@@ -665,7 +667,7 @@ fn panel(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     ctx.show_bindings = true;
     let fills = ctx.fills();
 
-    div()
+    let page = div()
         .id("script-panel")
         .flex()
         .flex_col()
@@ -697,8 +699,11 @@ fn panel(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                         .text_size(theme::font(Family::Chrome, Role::Micro)),
                 )
                 .into_any_element()
-        }))
-        .into_any_element()
+        }));
+    match fills {
+        true => page.into_any_element(),
+        false => crate::ui::kit::scroll_area(page).into_any_element(),
+    }
 }
 
 /// What a console line's level is worth, from the status group.

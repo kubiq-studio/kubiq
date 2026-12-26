@@ -499,19 +499,21 @@ fn scroller(
         note(empty.to_string(), theme::text_faint())
     } else {
         let (view, key) = (cx.entity(), key.to_string());
-        uniform_list(
-            ElementId::Name(format!("{id}:{key}").into()),
-            count,
-            move |range, window, cx| {
-                let app = view.read(cx);
-                match app.db(cx).and_then(|db| db.activity_tab(&key)) {
-                    Some(tab) => rows(tab, &key, range, &view, window),
-                    None => Vec::new(),
-                }
-            },
+        crate::ui::kit::scroll_area(
+            uniform_list(
+                ElementId::Name(format!("{id}:{key}").into()),
+                count,
+                move |range, window, cx| {
+                    let app = view.read(cx);
+                    match app.db(cx).and_then(|db| db.activity_tab(&key)) {
+                        Some(tab) => rows(tab, &key, range, &view, window),
+                        None => Vec::new(),
+                    }
+                },
+            )
+            .flex_1()
+            .min_h(px(0.)),
         )
-        .flex_1()
-        .min_h(px(0.))
         .into_any_element()
     };
     div()
@@ -1186,7 +1188,7 @@ fn detail(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> Option<
                         }),
                     )),
             )
-            .child(
+            .child(crate::ui::kit::scroll_area(
                 div()
                     .id(eid("db-activity-query", key))
                     .max_h(px(theme::scaled(QUERY_HEIGHT)))
@@ -1201,7 +1203,7 @@ fn detail(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> Option<
                     } else {
                         s.query.clone()
                     }),
-            )
+            ))
             .into_any_element(),
     )
 }

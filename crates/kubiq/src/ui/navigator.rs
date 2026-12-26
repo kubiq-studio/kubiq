@@ -133,19 +133,15 @@ fn panel(app: &AppState, nav: &NavigatorState, cx: &mut Context<AppState>) -> im
                 .border_color(theme::accent())
                 .shadow_lg()
                 .occlude()
-                .child(
-                    crate::ui::kit::scroll_area(
-                        "navigator-bar",
-                        div()
-                            .id("navigator-rows")
-                            .flex()
-                            .flex_col()
-                            .max_h(px(420.))
-                            .overflow_y_scroll()
-                            .children(children),
-                    )
-                    .max_height(px(420.)),
-                ),
+                .child(crate::ui::kit::scroll_area(
+                    div()
+                        .id("navigator-rows")
+                        .flex()
+                        .flex_col()
+                        .max_h(px(420.))
+                        .overflow_y_scroll()
+                        .children(children),
+                )),
         ),
     )
     // Above the kit's dropdowns, which sit at 1: the navigator is raised over the whole chrome.

@@ -551,7 +551,7 @@ fn contents(dialog: &UtilityDialog, file: &str, view: &gpui::Entity<AppState>) -
             )
             .into_any_element()
         });
-        column = column.child(
+        column = column.child(crate::ui::kit::scroll_area(
             div()
                 .id("db-restore-toc")
                 .flex()
@@ -559,7 +559,7 @@ fn contents(dialog: &UtilityDialog, file: &str, view: &gpui::Entity<AppState>) -
                 .max_h(px(theme::scaled(TOC_HEIGHT)))
                 .overflow_y_scroll()
                 .children(rows),
-        );
+        ));
     }
     setting_row(
         "Contents",

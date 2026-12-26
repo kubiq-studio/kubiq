@@ -1075,14 +1075,16 @@ fn table(tab: &DbPlanTab, a: &Analysis, key: &str, cx: &mut Context<AppState>) -
             ))
             .child(cell(buffers_text(n), 200.0, false, theme::text_muted()))
     });
-    div()
-        .id(crate::ui::eid("db-plan-table", tab.session))
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_scroll()
-        .child(header)
-        .children(rows)
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id(crate::ui::eid("db-plan-table", tab.session))
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_scroll()
+            .child(header)
+            .children(rows),
+    )
+    .into_any_element()
 }
 
 fn tile(value: String, caption: &str) -> AnyElement {
@@ -1201,16 +1203,18 @@ fn stats(tab: &DbPlanTab, a: &Analysis) -> AnyElement {
         ));
     }
     let tiles = showplan::tiles(a).unwrap_or(tiles);
-    div()
-        .id(crate::ui::eid("db-plan-stats", tab.session))
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .p_2()
-        .child(div().flex().flex_row().flex_wrap().gap_2().children(tiles))
-        .child(stat_table("Node type", plan::by_type(a), a))
-        .child(stat_table("Relation", plan::by_relation(a), a))
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id(crate::ui::eid("db-plan-stats", tab.session))
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .p_2()
+            .child(div().flex().flex_row().flex_wrap().gap_2().children(tiles))
+            .child(stat_table("Node type", plan::by_type(a), a))
+            .child(stat_table("Relation", plan::by_relation(a), a)),
+    )
+    .into_any_element()
 }
 
 /// The plan as captured, selectable, with a Copy ([`raw_text`]).
@@ -1352,45 +1356,47 @@ fn compare_view(tab: &DbPlanTab) -> AnyElement {
                     .child(f.clone())
             }))
     };
-    div()
-        .id(crate::ui::eid("db-plan-compare", tab.session))
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_scroll()
-        .p_2()
-        .when_some(tab.what_if.as_ref(), |d, index| {
-            d.child(
-                div()
-                    .pb_2()
-                    .text_size(meta())
-                    .text_color(theme::agent_controlled())
-                    .child(format!(
-                        "What-if with a hypothetical index (HypoPG). Estimates only: nothing \
+    crate::ui::kit::scroll_area(
+        div()
+            .id(crate::ui::eid("db-plan-compare", tab.session))
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_scroll()
+            .p_2()
+            .when_some(tab.what_if.as_ref(), |d, index| {
+                d.child(
+                    div()
+                        .pb_2()
+                        .text_size(meta())
+                        .text_color(theme::agent_controlled())
+                        .child(format!(
+                            "What-if with a hypothetical index (HypoPG). Estimates only: nothing \
                          was built. {index}"
-                    )),
-            )
-        })
-        .child(head(vec![
-            cell("Total", 180.0, false, faint()),
-            cell(labels[0].clone(), 120.0, true, faint()),
-            cell(labels[1].clone(), 120.0, true, faint()),
-            cell("Change", 80.0, true, faint()),
-        ]))
-        .children(totals)
-        .child(div().pt_3().child(head(vec![
-            cell("#", 36.0, true, faint()),
-            cell(labels[0].clone(), 260.0, false, faint()),
-            cell("Time", 100.0, true, faint()),
-            cell("Rows", 80.0, true, faint()),
-            cell(labels[1].clone(), 260.0, false, faint()),
-            cell("Time", 100.0, true, faint()),
-            cell("Rows", 80.0, true, faint()),
-            cell("Change", 80.0, true, faint()),
-        ])))
-        .children(nodes)
-        .child(list("Findings gone", &c.gone, theme::success()))
-        .child(list("Findings new", &c.new, theme::warning()))
-        .into_any_element()
+                        )),
+                )
+            })
+            .child(head(vec![
+                cell("Total", 180.0, false, faint()),
+                cell(labels[0].clone(), 120.0, true, faint()),
+                cell(labels[1].clone(), 120.0, true, faint()),
+                cell("Change", 80.0, true, faint()),
+            ]))
+            .children(totals)
+            .child(div().pt_3().child(head(vec![
+                cell("#", 36.0, true, faint()),
+                cell(labels[0].clone(), 260.0, false, faint()),
+                cell("Time", 100.0, true, faint()),
+                cell("Rows", 80.0, true, faint()),
+                cell(labels[1].clone(), 260.0, false, faint()),
+                cell("Time", 100.0, true, faint()),
+                cell("Rows", 80.0, true, faint()),
+                cell("Change", 80.0, true, faint()),
+            ])))
+            .children(nodes)
+            .child(list("Findings gone", &c.gone, theme::success()))
+            .child(list("Findings new", &c.new, theme::warning())),
+    )
+    .into_any_element()
 }
 
 fn kv(label: &str, value: String, colour: Rgba) -> AnyElement {
@@ -1655,18 +1661,20 @@ fn detail(tab: &DbPlanTab, a: &Analysis, key: &str, cx: &mut Context<AppState>) 
         }
         body = body.child(kv(&k, v, theme::text_muted()));
     }
-    div()
-        .id(crate::ui::eid("db-plan-detail", tab.session))
-        .flex_none()
-        .w(px(theme::scaled(DETAIL_WIDTH)))
-        .h_full()
-        .overflow_y_scroll()
-        .p_3()
-        .border_l(px(theme::hairline()))
-        .border_color(theme::border())
-        .bg(theme::surface())
-        .child(body)
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id(crate::ui::eid("db-plan-detail", tab.session))
+            .flex_none()
+            .w(px(theme::scaled(DETAIL_WIDTH)))
+            .h_full()
+            .overflow_y_scroll()
+            .p_3()
+            .border_l(px(theme::hairline()))
+            .border_color(theme::border())
+            .bg(theme::surface())
+            .child(body),
+    )
+    .into_any_element()
 }
 
 fn finding_row(
@@ -1788,7 +1796,7 @@ fn findings_list(
                 .text_color(theme::text_muted())
                 .child(format!("Findings ({})", a.findings.len())),
         )
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id(crate::ui::eid("db-plan-findings", tab.session))
                 .flex_1()
@@ -1804,7 +1812,7 @@ fn findings_list(
                     )
                 })
                 .children(rows),
-        )
+        ))
         .into_any_element()
 }
 

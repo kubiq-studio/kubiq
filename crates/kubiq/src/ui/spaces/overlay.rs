@@ -314,15 +314,17 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                 )
             }))
             .child(
-                div()
-                    .id("grants")
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .children(rows),
+                crate::ui::kit::scroll_area(
+                    div()
+                        .id("grants")
+                        .flex_1()
+                        .min_h(px(0.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(rows),
+                ),
             )
             .child(
                 div()
@@ -384,16 +386,18 @@ fn crash(why: &str, s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                     .child(why.to_string()),
             )
             .children(stack.map(|stack| {
-                div()
-                    .id("crash-stack")
-                    .max_h(px(180.))
-                    .overflow_y_scroll()
-                    .p_2()
-                    .bg(theme::app_bg())
-                    .child(
-                        mono(stack, theme::text_muted())
-                            .text_size(theme::font(Family::Chrome, Role::Meta)),
-                    )
+                crate::ui::kit::scroll_area(
+                    div()
+                        .id("crash-stack")
+                        .max_h(px(180.))
+                        .overflow_y_scroll()
+                        .p_2()
+                        .bg(theme::app_bg())
+                        .child(
+                            mono(stack, theme::text_muted())
+                                .text_size(theme::font(Family::Chrome, Role::Meta)),
+                        ),
+                )
             }))
             .child(words(
                 "The interface is as it was when the space stopped. Nothing in it answers.",
@@ -510,7 +514,7 @@ fn menu(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                 .into_any_element()
         })
         .collect();
-    deferred(
+    deferred(crate::ui::kit::scroll_area(
         div()
             .id("command-menu")
             .absolute()
@@ -533,7 +537,7 @@ fn menu(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                 this.menu = false;
                 cx.notify();
             })),
-    )
+    ))
     .priority(2)
     .into_any_element()
 }

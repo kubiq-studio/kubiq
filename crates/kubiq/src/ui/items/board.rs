@@ -159,35 +159,50 @@ fn column(
         )
         .child(if long {
             let view = view.clone();
-            gpui::list(scroll, move |ix, _, cx| {
-                div()
-                    .w_full()
-                    .px_2()
-                    .pt_2()
-                    .children(
-                        rows.get(ix)
-                            .and_then(|row| card_of(view.read(cx), row, &view, cx)),
-                    )
-                    .into_any_element()
-            })
-            .flex_1()
-            .min_h(px(0.))
-            .into_any_element()
-        } else {
             div()
-                .id(eid("items-column-body", &key))
+                .relative()
+                .pr(crate::ui::kit::list_gutter(&scroll, cx))
                 .flex()
                 .flex_col()
-                .min_h(px(64.))
-                .overflow_y_scroll()
-                .gap_2()
-                .p_2()
-                .children(
-                    rows.is_empty()
-                        .then(|| faint("Drop an item here").py_4().text_center()),
+                .flex_1()
+                .min_h(px(0.))
+                .child(
+                    gpui::list(scroll.clone(), move |ix, _, cx| {
+                        div()
+                            .w_full()
+                            .px_2()
+                            .pt_2()
+                            .children(
+                                rows.get(ix)
+                                    .and_then(|row| card_of(view.read(cx), row, &view, cx)),
+                            )
+                            .into_any_element()
+                    })
+                    .flex_1()
+                    .min_h(px(0.)),
                 )
-                .children(rows.iter().filter_map(|row| card_of(app, row, view, cx)))
+                .child(crate::ui::kit::list_scrollbar(
+                    eid("items-column-bar", &key),
+                    &scroll,
+                ))
                 .into_any_element()
+        } else {
+            crate::ui::kit::scroll_area(
+                div()
+                    .id(eid("items-column-body", &key))
+                    .flex()
+                    .flex_col()
+                    .min_h(px(64.))
+                    .overflow_y_scroll()
+                    .gap_2()
+                    .p_2()
+                    .children(
+                        rows.is_empty()
+                            .then(|| faint("Drop an item here").py_4().text_center()),
+                    )
+                    .children(rows.iter().filter_map(|row| card_of(app, row, view, cx))),
+            )
+            .into_any_element()
         })
         .into_any_element()
 }

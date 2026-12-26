@@ -183,7 +183,6 @@ fn working_tree(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> 
             .flex_1()
             .min_h(px(0.))
             .child(crate::ui::kit::scroll_area(
-                "git-changes-bar",
                 uniform_list("git-changes", count, move |range, window, cx| {
                     let app = view.read(cx);
                     let entries = app.git_entries(cx).unwrap_or(&[]);
@@ -307,7 +306,6 @@ fn range_files(
                 .flex_1()
                 .min_h(px(0.))
                 .child(crate::ui::kit::scroll_area(
-                    "git-range-files-bar",
                     uniform_list("git-range-files", count, move |range, window, _cx| {
                         range
                             .filter_map(|slot| {

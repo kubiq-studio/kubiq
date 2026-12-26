@@ -127,12 +127,14 @@ pub(super) fn form(
 
 /// Rows that scroll when they are higher than the room they have.
 fn scroll(content: AnyElement) -> AnyElement {
-    div()
-        .id("api-pane")
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .child(content)
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id("api-pane")
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .child(content),
+    )
+    .into_any_element()
 }
 
 /// A tooltip with what a button does and its shortcut.

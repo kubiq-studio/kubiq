@@ -18,42 +18,46 @@ pub fn view(scope: &str, text: &RawText) -> AnyElement {
     let copy = text.exact.clone();
     let size = theme::font(Family::Content, Role::Dense);
     let body = match &text.shown {
-        Shown::Selectable(markdown) => div()
-            .id(crate::ui::eid("db-plan-raw", scope))
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_scroll()
-            .p_2()
-            .cursor_text()
-            .child(
-                TextView::markdown(crate::ui::eid("db-plan-raw-text", scope), markdown.clone())
-                    .selectable(true)
-                    .text_size(size),
-            )
-            .into_any_element(),
+        Shown::Selectable(markdown) => crate::ui::kit::scroll_area(
+            div()
+                .id(crate::ui::eid("db-plan-raw", scope))
+                .flex_1()
+                .min_h(px(0.))
+                .overflow_scroll()
+                .p_2()
+                .cursor_text()
+                .child(
+                    TextView::markdown(crate::ui::eid("db-plan-raw-text", scope), markdown.clone())
+                        .selectable(true)
+                        .text_size(size),
+                ),
+        )
+        .into_any_element(),
         Shown::Lines(lines, longest) => {
             let lines = lines.clone();
-            uniform_list(
-                crate::ui::eid("db-plan-raw-lines", scope),
-                lines.len(),
-                move |range, _, _| {
-                    range
-                        .map(|i| {
-                            div()
-                                .whitespace_nowrap()
-                                .font_family(theme::MONO_FONT)
-                                .text_size(size)
-                                .text_color(theme::text())
-                                .child(lines[i].clone())
-                        })
-                        .collect::<Vec<_>>()
-                },
+            crate::ui::kit::scroll_area(
+                uniform_list(
+                    crate::ui::eid("db-plan-raw-lines", scope),
+                    lines.len(),
+                    move |range, _, _| {
+                        range
+                            .map(|i| {
+                                div()
+                                    .whitespace_nowrap()
+                                    .font_family(theme::MONO_FONT)
+                                    .text_size(size)
+                                    .text_color(theme::text())
+                                    .child(lines[i].clone())
+                            })
+                            .collect::<Vec<_>>()
+                    },
+                )
+                .with_width_from_item(Some(*longest))
+                .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+                .flex_1()
+                .min_h(px(0.))
+                .p_2(),
             )
-            .with_width_from_item(Some(*longest))
-            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-            .flex_1()
-            .min_h(px(0.))
-            .p_2()
             .into_any_element()
         }
     };

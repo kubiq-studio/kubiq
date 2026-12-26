@@ -438,12 +438,14 @@ fn json_rows(tab: &DbDocsTab, key: &str, cx: &mut Context<AppState>) -> AnyEleme
                 .into_any_element()
         })
         .collect();
-    div()
-        .id(ElementId::Name(format!("db-docs-json:{key}").into()))
-        .size_full()
-        .overflow_y_scroll()
-        .children(rows)
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id(ElementId::Name(format!("db-docs-json:{key}").into()))
+            .size_full()
+            .overflow_y_scroll()
+            .children(rows),
+    )
+    .into_any_element()
 }
 
 /// Load more, under the documents.

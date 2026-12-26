@@ -233,7 +233,7 @@ fn body(
             None,
             None,
         ))
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id(eid("mission-scroll", task_id))
                 .flex()
@@ -242,7 +242,7 @@ fn body(
                 .min_h(px(0.))
                 .overflow_y_scroll()
                 .child(content),
-        )
+        ))
         .into_any_element()
 }
 

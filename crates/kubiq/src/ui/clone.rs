@@ -51,34 +51,36 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     // Escape is the window's: `AppState::cancel_dialog` peels the open picker first and takes
     // the modal only on a second press. This modal used to bind the key itself, and was the only
     // surface that knew the rule.
-    let body = div()
-        .id("clone-body")
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .gap_3()
-        .pt_3()
-        .children(clone.error.as_ref().map(|error| {
-            div()
-                .px_2()
-                .py_2()
-                .flex_none()
-                .bg(theme::danger_soft())
-                .border_l(px(theme::accent_edge()))
-                .border_color(theme::danger())
-                .text_size(theme::font(theme::Family::Chrome, theme::Role::Label))
-                .text_color(theme::text())
-                .child(clone_error_note(error))
-        }))
-        .children(connector_picker(app, clone, cx))
-        .children(repo_list(app, clone, window, cx))
-        .child(url_field(app, clone, window, cx))
-        .child(branch_picker(app, clone, window, cx))
-        .child(destination(app, clone, window, cx))
-        .child(options(clone, cx))
-        .into_any_element();
+    let body = crate::ui::kit::scroll_area(
+        div()
+            .id("clone-body")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .gap_3()
+            .pt_3()
+            .children(clone.error.as_ref().map(|error| {
+                div()
+                    .px_2()
+                    .py_2()
+                    .flex_none()
+                    .bg(theme::danger_soft())
+                    .border_l(px(theme::accent_edge()))
+                    .border_color(theme::danger())
+                    .text_size(theme::font(theme::Family::Chrome, theme::Role::Label))
+                    .text_color(theme::text())
+                    .child(clone_error_note(error))
+            }))
+            .children(connector_picker(app, clone, cx))
+            .children(repo_list(app, clone, window, cx))
+            .child(url_field(app, clone, window, cx))
+            .child(branch_picker(app, clone, window, cx))
+            .child(destination(app, clone, window, cx))
+            .child(options(clone, cx)),
+    )
+    .into_any_element();
 
     modal_sized(
         "clone-modal",
@@ -219,7 +221,7 @@ fn repo_list(
                         .child(Input::new(&app.clone_filter_input).appearance(false)),
                 ),
         )
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id("clone-repos")
                 .flex()
@@ -229,7 +231,7 @@ fn repo_list(
                 .overflow_y_scroll()
                 .bg(theme::surface())
                 .children(rows),
-        )
+        ))
         .into_any_element();
     Some(list)
 }

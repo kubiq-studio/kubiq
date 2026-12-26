@@ -363,14 +363,19 @@ pub fn pannable(id: impl Into<ElementId>) -> Stateful<Div> {
 /// The frame a board scrolls in. Separate from [`Board::content`] because the content is what takes
 /// the drop and the frame is what takes the scroll, and one element cannot be both without the
 /// drop reading the scroller's bounds instead of the canvas's.
-pub fn scroller(id: impl Into<ElementId>, scroll: &ScrollHandle) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .flex_1()
-        .min_w(px(0.))
-        .min_h(px(0.))
-        .overflow_scroll()
-        .track_scroll(scroll)
-        .bg(theme::app_bg())
+pub fn scroller(
+    id: impl Into<ElementId>,
+    scroll: &ScrollHandle,
+) -> crate::ui::kit::ScrollArea<Stateful<Div>> {
+    crate::ui::kit::scroll_area_with(
+        scroll,
+        div()
+            .id(id)
+            .flex()
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .overflow_scroll()
+            .bg(theme::app_bg()),
+    )
 }

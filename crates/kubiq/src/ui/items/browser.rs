@@ -131,6 +131,7 @@ pub fn render(
             move || items.iter().cloned().map(ItemsRow::Item).collect(),
             row,
             &view,
+            cx,
         )
     } else if waiting {
         div()

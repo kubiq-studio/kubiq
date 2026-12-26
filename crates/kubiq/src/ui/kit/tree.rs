@@ -89,8 +89,6 @@ pub fn tree_body(
     nothing: bool,
     rows: Vec<gpui::AnyElement>,
 ) -> impl IntoElement {
-    let id = id.into();
-    let bar = ElementId::from((id.clone(), "bar"));
     let body = div()
         .id(id)
         .when_some(focus, |this, focus| this.track_focus(focus))
@@ -108,5 +106,5 @@ pub fn tree_body(
                 .child("Nothing matches")
         }))
         .children(rows);
-    crate::ui::kit::scroll_area_with(bar, scroll, body)
+    crate::ui::kit::scroll_area_with(scroll, body)
 }

@@ -508,31 +508,33 @@ fn general(
             "REFRESH CONCURRENTLY needs a unique index on the materialized view.",
         ));
     }
-    div()
-        .id(eid("db-obj-general", key))
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .p_4()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .max_w(px(theme::scaled(FORM_MAX)))
-                .child(form_group(&capitalised(tab.object.kind_word()), rows))
-                .when(!fact_rows.is_empty(), |this| {
-                    this.child(form_group("Details", fact_rows))
-                })
-                .when(!actions.is_empty(), |this| {
-                    this.child(div().flex().flex_row().gap_2().children(actions))
-                })
-                .children(drop_option)
-                .children(notes),
-        )
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id(eid("db-obj-general", key))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .p_4()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .max_w(px(theme::scaled(FORM_MAX)))
+                    .child(form_group(&capitalised(tab.object.kind_word()), rows))
+                    .when(!fact_rows.is_empty(), |this| {
+                        this.child(form_group("Details", fact_rows))
+                    })
+                    .when(!actions.is_empty(), |this| {
+                        this.child(div().flex().flex_row().gap_2().children(actions))
+                    })
+                    .children(drop_option)
+                    .children(notes),
+            ),
+    )
+    .into_any_element()
 }
 
 /// One closed-choice row of General: a picker when it edits, else the value.
@@ -662,14 +664,14 @@ fn definition(tab: &DbObjectTab, widgets: &ObjectWidgets, key: &str) -> AnyEleme
         .flex_1()
         .min_h(px(0.))
         .child(head)
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id(eid("db-obj-definition", key))
                 .flex_1()
                 .min_h(px(0.))
                 .overflow_y_scroll()
                 .child(body),
-        )
+        ))
         .into_any_element()
 }
 
@@ -798,19 +800,21 @@ fn privileges(
                 this.db_object_close_menus(&dismiss, cx)
             }))
     });
-    div()
-        .id(eid("db-obj-privileges", key))
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .child(header)
-        .children(rows)
-        .when_some(add, |this, add| {
-            this.child(div().p_2().w(px(theme::scaled(240.))).child(add))
-        })
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id(eid("db-obj-privileges", key))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .child(header)
+            .children(rows)
+            .when_some(add, |this, add| {
+                this.child(div().p_2().w(px(theme::scaled(240.))).child(add))
+            }),
+    )
+    .into_any_element()
 }
 
 // ── SQL ─────────────────────────────────────────────────────────────
@@ -980,7 +984,7 @@ fn pending(
             .when_some(tab.batch_error.clone(), |this, error| {
                 this.child(strip("db-obj-batch-error", theme::danger(), error))
             })
-            .child(
+            .child(crate::ui::kit::scroll_area(
                 div()
                     .id(eid("db-obj-pending", key))
                     .flex()
@@ -994,7 +998,7 @@ fn pending(
                     .font_family(theme::MONO_FONT)
                     .text_size(theme::font(Family::Content, Role::Body))
                     .children(blocks),
-            )
+            ))
             .into_any_element(),
     )
 }

@@ -173,8 +173,7 @@ fn viewer(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .flex_col()
         .flex_1()
         .min_h(px(0.))
-        .overflow_y_scroll()
-        .track_scroll(&state.scroll);
+        .overflow_y_scroll();
 
     // ponytail: every entry is laid out, not just the visible ones. The ring is capped at
     // TAPE_CAPACITY and this is a bench page; make it a uniform_list if that stops being true.
@@ -193,7 +192,7 @@ fn viewer(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             .child(mono("Nothing on the bus yet.", theme::text_faint()))
             .into_any_element()
     } else {
-        list.into_any_element()
+        crate::ui::kit::scroll_area_with(&state.scroll, list).into_any_element()
     };
 
     let selected = state
@@ -405,7 +404,7 @@ fn formatted(app: &AppState, entry: Option<&Arc<TapeEntry>>) -> AnyElement {
             ),
     );
 
-    pane.child(
+    pane.child(crate::ui::kit::scroll_area(
         div()
             .id("sink-tape-body")
             .flex()
@@ -423,7 +422,7 @@ fn formatted(app: &AppState, entry: Option<&Arc<TapeEntry>>) -> AnyElement {
                     })
                     .collect::<Vec<_>>(),
             ),
-    )
+    ))
     .into_any_element()
 }
 

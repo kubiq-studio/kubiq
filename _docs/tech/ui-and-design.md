@@ -1096,9 +1096,13 @@ is the standard way a GPUI flex child refuses to shrink.
 an id. A scrollbar is a sibling of the scroll area, absolutely positioned over it, so it stays put
 while the content moves under it — not a child, which would scroll with the content.
 
-**A long view draws its scrollbar through the kit.** `kit::scroll_area` wraps a `div` or a
-`uniform_list` and owns the handle. `kit::scroll_area_with` takes a handle the caller holds.
-`kit::scrollbar` is the bar alone, for a `list()` or a view that lays itself out. The bar stays drawn
+**Every view that scrolls down draws its scrollbar through the kit.** `kit::scroll_area` wraps a
+`div` or a `uniform_list` and owns the handle. `kit::scroll_area_with` takes a handle the caller
+holds. The area takes the body's flex, size, margin and position, so a call site only wraps what it
+had. `kit::list_scrollbar` is the bar of a `list()`, and its box takes `kit::list_gutter` as its right
+padding. A `list()` reports no height for a row it did
+not draw, so this bar counts such a row at the average of the rows it knows. `kit::scrollbar` is the
+bar alone, for a view that lays itself out. The bar stays drawn
 on every platform unless the system hides its own scrollbars, and then it shows only during a scroll
 (`theme::dress_component_library`). A bar that stays drawn takes a gutter beside the content, so it
 covers no control at the end of a row. A terminal is the exception: its bar shows only during a

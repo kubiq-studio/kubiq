@@ -650,21 +650,23 @@ fn dropdown(app: &AppState, key: &str, cx: &mut Context<AppState>) -> AnyElement
         .collect();
 
     let list = deferred(
-        anchored().snap_to_window_with_margin(px(8.)).child(
-            div()
-                .id("browser-dropdown")
-                .w(px(520.))
-                .max_h(px(320.))
-                .flex()
-                .flex_col()
-                .overflow_y_scroll()
-                .bg(theme::surface_raised())
-                .border_l(px(theme::accent_edge()))
-                .border_color(theme::accent())
-                .shadow_lg()
-                .occlude()
-                .children(rows),
-        ),
+        anchored()
+            .snap_to_window_with_margin(px(8.))
+            .child(crate::ui::kit::scroll_area(
+                div()
+                    .id("browser-dropdown")
+                    .w(px(520.))
+                    .max_h(px(320.))
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .bg(theme::surface_raised())
+                    .border_l(px(theme::accent_edge()))
+                    .border_color(theme::accent())
+                    .shadow_lg()
+                    .occlude()
+                    .children(rows),
+            )),
     )
     .priority(2);
 

@@ -206,7 +206,6 @@ fn contents(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
         .border_r_1()
         .border_color(theme::border())
         .child(crate::ui::kit::scroll_area(
-            "help-contents-bar",
             div()
                 .id("help-contents")
                 .flex_1()

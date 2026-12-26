@@ -202,48 +202,50 @@ fn about_page(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             }))
     });
 
-    div()
-        .id("about-page")
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .items_center()
-        .gap_3()
-        .pt_4()
-        .child(img(ImageSource::Image(logo)).size(px(LOGO_SIZE)))
-        .child(
-            div()
-                .text_size(theme::font(Family::Chrome, Role::Title))
-                .text_color(theme::text())
-                .child("Kubiq"),
-        )
-        .child(note("The agentic workspace", theme::text_muted()))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(note("Version", theme::text_muted()))
-                .child(mono(running, theme::text()))
-                .child(note(
-                    format!("\u{00b7} {}", state.settings.channel.label()),
-                    theme::text_faint(),
-                )),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(link("about-site", "Website", version::SITE))
-                .child(link("about-repo", "Source code", version::REPO)),
-        )
-        .child(note(state.line(), status_colour(&state.status)))
-        .children(offer)
-        .child(buttons)
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id("about-page")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .items_center()
+            .gap_3()
+            .pt_4()
+            .child(img(ImageSource::Image(logo)).size(px(LOGO_SIZE)))
+            .child(
+                div()
+                    .text_size(theme::font(Family::Chrome, Role::Title))
+                    .text_color(theme::text())
+                    .child("Kubiq"),
+            )
+            .child(note("The agentic workspace", theme::text_muted()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(note("Version", theme::text_muted()))
+                    .child(mono(running, theme::text()))
+                    .child(note(
+                        format!("\u{00b7} {}", state.settings.channel.label()),
+                        theme::text_faint(),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(link("about-site", "Website", version::SITE))
+                    .child(link("about-repo", "Source code", version::REPO)),
+            )
+            .child(note(state.line(), status_colour(&state.status)))
+            .children(offer)
+            .child(buttons),
+    )
+    .into_any_element()
 }
 
 fn releases_page(
@@ -274,27 +276,29 @@ fn releases_page(
             .collect(),
     };
 
-    div()
-        .id("about-releases")
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .gap_3()
-        .child(note(
-            "Each channel's newest release for this platform. Following a channel offers its \
+    crate::ui::kit::scroll_area(
+        div()
+            .id("about-releases")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .gap_3()
+            .child(note(
+                "Each channel's newest release for this platform. Following a channel offers its \
              releases and those of every steadier one.",
-            theme::text_muted(),
-        ))
-        .children(rows)
-        .child(div().flex().child(ghost_button(
-            "about-releases-refresh",
-            None,
-            "Refresh",
-            cx.listener(|this, _, _, cx| this.refresh_releases(cx)),
-        )))
-        .into_any_element()
+                theme::text_muted(),
+            ))
+            .children(rows)
+            .child(div().flex().child(ghost_button(
+                "about-releases-refresh",
+                None,
+                "Refresh",
+                cx.listener(|this, _, _, cx| this.refresh_releases(cx)),
+            ))),
+    )
+    .into_any_element()
 }
 
 fn channel_row(
@@ -425,7 +429,7 @@ fn licence_text_page(package: &'static ThirdParty, view: &Entity<AppState>) -> A
                     theme::text(),
                 )),
         )
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id("about-licence-text")
                 .flex()
@@ -441,7 +445,7 @@ fn licence_text_page(package: &'static ThirdParty, view: &Entity<AppState>) -> A
                         .clone()
                         .map(|it| note(it, theme::text_muted())),
                 ),
-        )
+        ))
         .into_any_element()
 }
 
@@ -463,7 +467,7 @@ fn licences_page(view: &Entity<AppState>) -> AnyElement {
             ),
             theme::text_muted(),
         ))
-        .child(
+        .child(crate::ui::kit::scroll_area(
             uniform_list("about-licences", count, move |range, _, _| {
                 range
                     .filter_map(|ix| third_party().get(ix).map(|p| package_row(ix, p, &view)))
@@ -471,7 +475,7 @@ fn licences_page(view: &Entity<AppState>) -> AnyElement {
             })
             .flex_1()
             .min_h(px(0.)),
-        )
+        ))
         .into_any_element()
 }
 

@@ -82,7 +82,7 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
         .enumerate()
         .map(|(ix, row)| line(ix, row, api, font, cx))
         .collect();
-    body.child(
+    body.child(crate::ui::kit::scroll_area(
         div()
             .id("api-tree")
             .flex()
@@ -91,7 +91,7 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
             .min_h(px(0.))
             .overflow_y_scroll()
             .children(rows),
-    )
+    ))
     .children(menu(
         app,
         |owner| matches!(owner, MenuOwner::Add | MenuOwner::Row(_)),

@@ -557,7 +557,7 @@ fn checklist_panel(id: &'static str, rows: Vec<AnyElement>, view: &Entity<AppSta
         anchored()
             .anchor(MENU_ANCHOR_UP)
             .snap_to_window_with_margin(px(8.))
-            .child(
+            .child(crate::ui::kit::scroll_area(
                 div()
                     .id(id)
                     .w(px(MCP_PANEL_WIDTH))
@@ -582,7 +582,7 @@ fn checklist_panel(id: &'static str, rows: Vec<AnyElement>, view: &Entity<AppSta
                             view.update(cx, |this, cx| this.dismiss_new_agent_list(window, cx));
                         }
                     }),
-            ),
+            )),
     )
     .priority(MODAL_MENU_LAYER)
     .into_any_element()
@@ -1605,19 +1605,21 @@ fn resume_list(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> A
         Some(entries) if entries.is_empty() => note("No conversations to resume."),
         Some(entries) => {
             let now = chrono::Utc::now();
-            div()
-                .id("new-agent-resume-rows")
-                .flex()
-                .flex_col()
-                .max_h(px(360.))
-                .overflow_y_scroll()
-                .children(
-                    entries
-                        .iter()
-                        .enumerate()
-                        .map(|(index, entry)| resume_row(app, entry, index, now, cx)),
-                )
-                .into_any_element()
+            crate::ui::kit::scroll_area(
+                div()
+                    .id("new-agent-resume-rows")
+                    .flex()
+                    .flex_col()
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
+                    .children(
+                        entries
+                            .iter()
+                            .enumerate()
+                            .map(|(index, entry)| resume_row(app, entry, index, now, cx)),
+                    ),
+            )
+            .into_any_element()
         }
     };
 

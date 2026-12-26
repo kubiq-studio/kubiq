@@ -246,11 +246,7 @@ fn modal_frame(
     let body_slot = if fill_height.is_some() {
         body_slot.into_any_element()
     } else {
-        super::scroll_area(
-            ElementId::Name(format!("{id}-body-bar").into()),
-            body_slot.overflow_y_scroll(),
-        )
-        .into_any_element()
+        super::scroll_area(body_slot.overflow_y_scroll()).into_any_element()
     };
 
     let panel = panel

@@ -194,7 +194,7 @@ fn list(
         .border_r(px(theme::hairline()))
         .border_color(theme::border())
         .child(toolbar)
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id(eid("db-roles-list", key))
                 .flex()
@@ -203,7 +203,7 @@ fn list(
                 .min_h(px(0.))
                 .overflow_y_scroll()
                 .children(rows),
-        )
+        ))
         .child(foot)
         .into_any_element()
 }

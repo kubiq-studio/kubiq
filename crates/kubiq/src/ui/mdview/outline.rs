@@ -92,16 +92,18 @@ pub fn list(
         return note(&format!("No {}", structure.title()));
     }
     let all: Vec<usize> = (0..structure.items().len()).collect();
-    div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .py_1()
-        .children(rows(structure, &all, None, id, on_pick))
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id(id)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .py_1()
+            .children(rows(structure, &all, None, id, on_pick)),
+    )
+    .into_any_element()
 }
 
 /// One item: indented by depth, the two top levels in the heading colour so the shape of the
@@ -384,7 +386,8 @@ impl<T: 'static> JumpHooks<T> {
                     .text_size(theme::font(Family::Chrome, Role::Body))
                     .child(Input::new(&input)),
             )
-            .child(
+            .child(crate::ui::kit::scroll_area_with(
+                &scroll,
                 div()
                     .id("md-jump-rows")
                     .flex()
@@ -392,10 +395,9 @@ impl<T: 'static> JumpHooks<T> {
                     .flex_1()
                     .min_h(px(0.))
                     .overflow_y_scroll()
-                    .track_scroll(&scroll)
                     .py_1()
                     .children(body),
-            );
+            ));
 
         let viewport = window.viewport_size();
         let backdrop = div()

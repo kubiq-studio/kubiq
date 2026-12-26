@@ -77,9 +77,10 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .overflow_y_scroll()
         .child(bar);
     if !loaded {
-        return column
-            .child(section_loading("db-queries-loading", "Loading queries"))
-            .into_any_element();
+        return crate::ui::kit::scroll_area(
+            column.child(section_loading("db-queries-loading", "Loading queries")),
+        )
+        .into_any_element();
     }
     let drop_onto = db
         .queries
@@ -156,7 +157,7 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             }),
         ));
     }
-    column.into_any_element()
+    crate::ui::kit::scroll_area(column).into_any_element()
 }
 
 /// One line of the tree. A folder is a drop target. A file passes a drop to its folder.

@@ -384,7 +384,6 @@ fn quick_list(
         .border_color(theme::border())
         .child(filter_field(app, window, cx))
         .child(crate::ui::kit::scroll_area(
-            "quick-open-bar",
             div()
                 .id("quick-open")
                 .flex()
@@ -532,11 +531,7 @@ fn workspace_section(
             }),
         ));
     }
-    crate::ui::kit::scroll_area(
-        SharedString::from(format!("explorer-workspace-bar-{root}")),
-        body,
-    )
-    .into_any_element()
+    crate::ui::kit::scroll_area(body).into_any_element()
 }
 
 /// One row of another workspace's section: the twisty, the icon, the name and the git badge.
@@ -1022,7 +1017,6 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
         .children(bookmarks_section(app, cx))
         .child(filter_field(app, window, cx))
         .child(crate::ui::kit::scroll_area_with(
-            "explorer-tree-bar",
             &app.explorer_scroll,
             div()
                 .id("explorer-tree")
@@ -1547,20 +1541,16 @@ fn bookmarks_section(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyEl
                 cx.listener(|this, _, _, cx| this.toggle_bookmarks_section(cx)),
             ))
             .when(open, |this| {
-                this.child(
-                    crate::ui::kit::scroll_area(
-                        "explorer-bookmark-bar",
-                        div()
-                            .id("explorer-bookmark-rows")
-                            .flex()
-                            .flex_col()
-                            .flex_none()
-                            .max_h(px(180.))
-                            .overflow_y_scroll()
-                            .children(rows),
-                    )
-                    .max_height(px(180.)),
-                )
+                this.child(crate::ui::kit::scroll_area(
+                    div()
+                        .id("explorer-bookmark-rows")
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .max_h(px(180.))
+                        .overflow_y_scroll()
+                        .children(rows),
+                ))
             })
             .into_any_element(),
     )

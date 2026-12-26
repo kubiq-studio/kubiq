@@ -283,16 +283,18 @@ fn results(app: &AppState, query: &ProjectHits, cx: &mut Context<AppState>) -> A
     {
         app.references_scroll.scroll_to_item(at);
     }
-    div()
-        .id("references-results")
-        .track_scroll(&app.references_scroll)
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .children(rows)
-        .into_any_element()
+    crate::ui::kit::scroll_area_with(
+        &app.references_scroll,
+        div()
+            .id("references-results")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .children(rows),
+    )
+    .into_any_element()
 }
 
 /// The length of a hit's name.

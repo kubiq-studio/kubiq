@@ -120,7 +120,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         // tall question — four options, "Other" open under it, notes under that — must not push
         // the tab strip itself off screen with it. `feedback.rs`'s own body carries the same
         // `id` + `flex_1` + `min_h(0)` + `overflow_y_scroll` shape.
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id("ask-answers")
                 .flex()
@@ -133,7 +133,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                     true => asking(record, question, tab, dialog.cursor, app, window, cx),
                     false => answered(record, question, tab),
                 })),
-        )
+        ))
         .into_any_element();
 
     let modal = modal_sized(

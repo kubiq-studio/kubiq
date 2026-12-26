@@ -165,7 +165,7 @@ fn panel_of(ext: &ExtCtx, actions: Vec<AnyElement>, inside: Option<AnyElement>) 
             )
     });
 
-    let mut body = div()
+    let body = div()
         .id(ext.eid("body"))
         .flex()
         .flex_col()
@@ -173,14 +173,18 @@ fn panel_of(ext: &ExtCtx, actions: Vec<AnyElement>, inside: Option<AnyElement>) 
         .min_w(px(0.))
         .when(!ext.flag("flush"), |this| this.p_3())
         .when(ext.fills() || bounded, |this| this.flex_1().min_h(px(0.)));
-    if bounded && !inner {
-        body = body.overflow_y_scroll();
-    }
+    let scrolls = bounded && !inner;
     sized(ext, slab(tone.edge))
         .when(ext.across, |this| this.w_full())
         .min_w(px(0.))
         .children(header)
-        .children(inside.map(|inside| body.child(inside)))
+        .children(inside.map(|inside| {
+            match scrolls {
+                true => crate::ui::kit::scroll_area(body.overflow_y_scroll().child(inside))
+                    .into_any_element(),
+                false => body.child(inside).into_any_element(),
+            }
+        }))
         .into_any_element()
 }
 
@@ -298,14 +302,16 @@ fn split_of(ext: &ExtCtx, [first, second]: [Half; 2]) -> AnyElement {
             .flex_shrink(1.)
             .child(match scrolls {
                 None => inside,
-                Some(id) => div()
-                    .id(id)
-                    .flex_1()
-                    .w_full()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .child(inside)
-                    .into_any_element(),
+                Some(id) => crate::ui::kit::scroll_area(
+                    div()
+                        .id(id)
+                        .flex_1()
+                        .w_full()
+                        .min_h(px(0.))
+                        .overflow_y_scroll()
+                        .child(inside),
+                )
+                .into_any_element(),
             })
     };
 
@@ -386,14 +392,16 @@ pub(super) fn scroll(ext: &ExtCtx) -> AnyElement {
 }
 
 fn scroll_of(ext: &ExtCtx, inside: Option<AnyElement>) -> AnyElement {
-    sized(ext, div())
-        .id(ext.eid("scroll"))
-        .when(ext.across, |this| this.w_full())
-        .min_w(px(0.))
-        .when(!ext.flag("flush"), |this| this.p_3())
-        .overflow_y_scroll()
-        .children(inside)
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        sized(ext, div())
+            .id(ext.eid("scroll"))
+            .when(ext.across, |this| this.w_full())
+            .min_w(px(0.))
+            .when(!ext.flag("flush"), |this| this.p_3())
+            .overflow_y_scroll()
+            .children(inside),
+    )
+    .into_any_element()
 }
 
 pub(super) fn empty(ext: &ExtCtx) -> AnyElement {

@@ -110,17 +110,19 @@ pub fn list(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .map(|task| task_card(&work, &all_tasks, task, cx))
         .collect();
 
-    div()
-        .id("teams-task-list")
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .p_3()
-        .gap_2()
-        .overflow_y_scroll()
-        .children(rows)
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id("teams-task-list")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .p_3()
+            .gap_2()
+            .overflow_y_scroll()
+            .children(rows),
+    )
+    .into_any_element()
 }
 
 /// One task's card: its shape, whether it waits on something, its title, its steps and their

@@ -164,54 +164,63 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
                     (format!("Cancelled after {}", elapsed(job)), theme::warning())
                 }
             };
-            div()
-                .id("db-jobs-log")
-                .flex_1()
-                .min_w(px(0.))
-                .p_2()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .overflow_y_scroll()
-                .child(mono(job.statement.clone(), theme::text_strong()))
-                .when_some(job.progress, |log, (done, total)| {
-                    let line = match total {
-                        Some(total) => format!("{} of {}", bytes(done), bytes(total)),
-                        None => bytes(done),
-                    };
-                    log.when_some(total.filter(|t| *t > 0), |log, total| {
-                        log.child(meter(
-                            (done as f64 / total as f64).min(1.0) as f32,
-                            theme::accent(),
+            crate::ui::kit::scroll_area(
+                div()
+                    .id("db-jobs-log")
+                    .flex_1()
+                    .min_w(px(0.))
+                    .p_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .overflow_y_scroll()
+                    .child(mono(job.statement.clone(), theme::text_strong()))
+                    .when_some(job.progress, |log, (done, total)| {
+                        let line = match total {
+                            Some(total) => format!("{} of {}", bytes(done), bytes(total)),
+                            None => bytes(done),
+                        };
+                        log.when_some(total.filter(|t| *t > 0), |log, total| {
+                            log.child(meter(
+                                (done as f64 / total as f64).min(1.0) as f32,
+                                theme::accent(),
+                            ))
+                        })
+                        .child(mono(line, theme::text_muted()))
+                    })
+                    .when(job.dropped > 0, |log| {
+                        log.child(mono(
+                            format!("… {} earlier lines dropped", job.dropped),
+                            theme::text_muted(),
                         ))
                     })
-                    .child(mono(line, theme::text_muted()))
-                })
-                .when(job.dropped > 0, |log| {
-                    log.child(mono(
-                        format!("… {} earlier lines dropped", job.dropped),
-                        theme::text_muted(),
-                    ))
-                })
-                .children(job.lines.iter().map(|line| {
-                    let colour = match line.severity.as_str() {
-                        "WARNING" => theme::warning(),
-                        "ERROR" | "FATAL" | "PANIC" => theme::danger(),
-                        // A backup or restore tool's own line: its words say what it is.
-                        "" if line.message.to_lowercase().contains("error") => theme::danger(),
-                        "" if line.message.to_lowercase().contains("warning") => theme::warning(),
-                        _ => theme::text(),
-                    };
-                    mono(line.line(), colour)
-                }))
-                .child(mono(outcome.0, outcome.1))
-                .into_any_element()
+                    .children(job.lines.iter().map(|line| {
+                        let colour = match line.severity.as_str() {
+                            "WARNING" => theme::warning(),
+                            "ERROR" | "FATAL" | "PANIC" => theme::danger(),
+                            // A backup or restore tool's own line: its words say what it is.
+                            "" if line.message.to_lowercase().contains("error") => theme::danger(),
+                            "" if line.message.to_lowercase().contains("warning") => theme::warning(),
+                            _ => theme::text(),
+                        };
+                        mono(line.line(), colour)
+                    }))
+                    .child(mono(outcome.0, outcome.1)),
+            )
+            .into_any_element()
         }
     };
 
     panel()
         .size_full()
         .child(toolbar)
-        .child(div().flex().flex_1().min_h(px(0.)).child(list).child(log))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h(px(0.))
+                .child(crate::ui::kit::scroll_area(list))
+                .child(log),
+        )
         .into_any_element()
 }

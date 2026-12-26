@@ -104,19 +104,21 @@ pub fn panel(
             ))
             .into_any_element()
     } else {
-        div()
-            .id("archify-diagnostics-list")
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .children(
-                outcome
-                    .diagnostics
-                    .iter()
-                    .enumerate()
-                    .map(|(index, d)| row(key, buffer, index, d, cx)),
-            )
-            .into_any_element()
+        crate::ui::kit::scroll_area(
+            div()
+                .id("archify-diagnostics-list")
+                .flex()
+                .flex_col()
+                .overflow_y_scroll()
+                .children(
+                    outcome
+                        .diagnostics
+                        .iter()
+                        .enumerate()
+                        .map(|(index, d)| row(key, buffer, index, d, cx)),
+                ),
+        )
+        .into_any_element()
     };
     div()
         .flex()

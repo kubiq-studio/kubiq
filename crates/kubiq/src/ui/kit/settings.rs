@@ -338,7 +338,6 @@ pub fn settings_split(
                 .border_color(theme::border())
                 .children(search.map(|search| div().flex_none().px_2().pt_3().child(search)))
                 .child(super::scroll_area_with(
-                    ElementId::Name(format!("{prefix}-nav-bar").into()),
                     &scroll,
                     div()
                         .id(ElementId::Name(format!("{prefix}-nav").into()))
@@ -354,7 +353,6 @@ pub fn settings_split(
                 )),
         )
         .child(super::scroll_area(
-            ElementId::Name(format!("{prefix}-body-bar").into()),
             div()
                 .id(ElementId::Name(format!("{prefix}-body").into()))
                 .flex()
@@ -789,7 +787,6 @@ pub fn record_list(
         div().py_3().child(empty).into_any_element()
     } else {
         super::scroll_area(
-            ElementId::Name(format!("{id}-rows-bar").into()),
             div()
                 .id(ElementId::Name(format!("{id}-rows").into()))
                 .flex()
@@ -799,7 +796,6 @@ pub fn record_list(
                 .overflow_y_scroll()
                 .children(rows),
         )
-        .max_height(rows_max)
         .into_any_element()
     };
     div()
@@ -883,7 +879,6 @@ pub fn section_page(id: &str, bar: AnyElement, body: Vec<AnyElement>) -> AnyElem
         .flex_col()
         .child(bar)
         .child(super::scroll_area(
-            ElementId::Name(format!("{id}-page-bar").into()),
             div()
                 .id(ElementId::Name(format!("{id}-page").into()))
                 .flex()
@@ -1167,7 +1162,6 @@ pub fn detail_page_at(
         .children(banner.map(|banner| div().flex_none().pt_2().child(banner)))
         .child(
             super::scroll_area(
-                ElementId::Name(format!("{id}-body-bar").into()),
                 div()
                     .id(ElementId::Name(format!("{id}-body").into()))
                     .flex()
@@ -1265,7 +1259,6 @@ pub fn form_page(
         .flex_col()
         .children(bar)
         .child(super::scroll_area(
-            ElementId::Name(format!("{id}-page-bar").into()),
             div()
                 .id(ElementId::Name(format!("{id}-page").into()))
                 .flex()

@@ -28,18 +28,20 @@ use crate::ui::kit::{choice_pill, elided, mono, primary_button};
 use crate::ui::sink::style::{group, labelled, row};
 
 pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    div()
-        .id("sink-files")
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w(px(0.))
-        .min_h(px(0.))
-        .bg(theme::app_bg())
-        .overflow_y_scroll()
-        .child(ask(app, cx))
-        .child(answer(app))
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id("sink-files")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .bg(theme::app_bg())
+            .overflow_y_scroll()
+            .child(ask(app, cx))
+            .child(answer(app)),
+    )
+    .into_any_element()
 }
 
 /// Every field of the request, and the button that raises a dialog out of them.

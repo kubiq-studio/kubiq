@@ -124,7 +124,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
     let mut root = panel()
         .children(repositories(app, cx))
         .child(search)
-        .child(body);
+        .child(crate::ui::kit::scroll_area(body));
 
     if let Some(menu) = menu
         && matches!(
@@ -242,7 +242,7 @@ fn repositories(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement
                 shown,
                 cx.listener(|this, _, _, cx| this.toggle_git_repos(cx)),
             ))
-            .child(rows)
+            .child(crate::ui::kit::scroll_area(rows))
             .into_any_element(),
     )
 }

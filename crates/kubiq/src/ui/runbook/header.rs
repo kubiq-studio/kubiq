@@ -385,20 +385,16 @@ pub(super) fn header(
                             },
                         )),
                 )
-                .child(
-                    kit::scroll_area(
-                        eid("rb-report-bar", &key.1),
-                        div()
-                            .id(eid("rb-report", &key.1))
-                            .max_h(px(260.))
-                            .overflow_y_scroll()
-                            .child(output::markdown_block(
-                                format!("rb-report-md-{}", key.1),
-                                report,
-                            )),
-                    )
-                    .max_height(px(260.)),
-                ),
+                .child(kit::scroll_area(
+                    div()
+                        .id(eid("rb-report", &key.1))
+                        .max_h(px(260.))
+                        .overflow_y_scroll()
+                        .child(output::markdown_block(
+                            format!("rb-report-md-{}", key.1),
+                            report,
+                        )),
+                )),
         );
     }
     col.into_any_element()
