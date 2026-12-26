@@ -486,6 +486,8 @@ mod tests {
         let full = r#"
 manifest = 1
 [space]
+tags = ["a"]
+pane = "left"
 id = "a.b"
 name = "B"
 version = "1.0.0"

@@ -652,7 +652,7 @@ fn web_origin(origin: &str, schemes: &[&str]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::web_origin;
+    use super::*;
 
     #[test]
     fn a_space_has_a_few_tags_and_one_side_to_open_on() {

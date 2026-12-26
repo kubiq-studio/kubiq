@@ -438,7 +438,8 @@ impl TabGroupRenderer for Skin {
         _window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let active_ix = group.active_ix();
+        // The panel on the screen. It is the first visible one when the selected one is hidden.
+        let front = group.active_panel().map(|panel| panel.view().entity_id());
         let mut active_tab_ix = 0usize;
         let mut next_tab_ix = 0usize;
         let tabs: Vec<_> = group
@@ -449,7 +450,7 @@ impl TabGroupRenderer for Skin {
             // it undrawn.
             .filter(|(_, panel)| panel.visible(cx))
             .map(|(ix, panel)| {
-                let active = ix == active_ix;
+                let active = Some(panel.view().entity_id()) == front;
                 if active {
                     active_tab_ix = next_tab_ix;
                 }
