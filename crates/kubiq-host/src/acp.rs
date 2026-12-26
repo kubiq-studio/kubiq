@@ -8,8 +8,8 @@
 //! ([`crate::shells::user_path`]) and which agents the user added
 //! ([`kubiq_proto::settings::HostSettings::acp_agents`]).
 //!
-//! The registry shown is always [`acp_registry::load`]: the cache, else the bundled snapshot, so
-//! an offline first run still has a list. A fetch happens only when the cache is older than the
+//! The registry shown is always [`acp_registry::load`]: the cache, else nothing, so an
+//! offline first run has no list. A fetch happens only when the cache is missing or older than the
 //! TTL ([`refresh_if_stale`]), never on the coordinator. [`check`], [`install`] and the refresh
 //! block — a shell spawn, a download, a package install — and are only ever called from a thread
 //! of their own. [`install_harnesses`] reads one local file and stats a handful of paths, and runs
@@ -130,7 +130,7 @@ pub(crate) enum Refresh {
     NotDue,
     /// A fetched copy was stored; the caller re-offers and re-reports.
     Landed,
-    /// The fetch, or the write of its result, failed; the cached or bundled copy stays.
+    /// The fetch, or the write of its result, failed; the cached copy, if any, stays.
     Failed,
 }
 
@@ -162,6 +162,11 @@ pub(crate) fn refresh_in_background(root: &Path, voice: &Voice) {
         });
 }
 
+/// Whether there is a local copy of the registry to show before a refresh.
+pub(crate) fn has_copy(root: &Path) -> bool {
+    acp_registry::load(&cache_dir(root)).1 != acp_registry::Origin::Missing
+}
+
 /// Classify the local registry against the user's real `PATH`. It never fetches; the note says
 /// which copy is shown. Blocking on the `PATH` probe.
 pub(crate) fn check(root: &Path, commands: &BTreeMap<String, String>) -> Message {
@@ -173,11 +178,15 @@ pub(crate) fn check(root: &Path, commands: &BTreeMap<String, String>) -> Message
 pub(crate) fn check_refresh_failed(root: &Path, commands: &BTreeMap<String, String>) -> Message {
     let mut message = check_in(root, commands, crate::shells::user_path());
     if let Message::AcpRegistryChecked { note, .. } = &mut message {
-        let kept = match acp_registry::load(&cache_dir(root)).1 {
-            acp_registry::Origin::Bundled => "the bundled registry",
-            _ => "the cached registry",
-        };
-        *note = Some(format!("Showing {kept} \u{2014} refresh failed."));
+        *note = Some(
+            if has_copy(root) {
+                "Showing the cached registry \u{2014} refresh failed."
+            } else {
+                "The ACP registry could not be downloaded or saved. Check the network, then \
+                 check the registry again."
+            }
+            .to_string(),
+        );
     }
     message
 }
@@ -192,8 +201,8 @@ fn check_in(root: &Path, commands: &BTreeMap<String, String>, path: &OsStr) -> M
             "Showing the cached registry, {} hours old \u{2014} refreshing.",
             age.as_secs() / 3600
         ),
-        acp_registry::Origin::Bundled => {
-            "Showing the registry bundled with Kubiq \u{2014} no fetched copy yet.".to_string()
+        acp_registry::Origin::Missing => {
+            "The ACP registry is not downloaded yet.".to_string()
         }
     };
     report(root, &registry, commands, path, Some(note))
@@ -467,6 +476,19 @@ mod tests {
     fn tail_keeps_the_last_non_empty_lines() {
         assert_eq!(tail("a\n\nb\nc\n", 2), "b\nc");
         assert_eq!(tail("", 3), "");
+    }
+
+    #[test]
+    fn a_failed_first_fetch_lists_nothing_and_says_why() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(!has_copy(root.path()));
+        let Message::AcpRegistryChecked { agents, note } =
+            check_refresh_failed(root.path(), &BTreeMap::new())
+        else {
+            panic!("not a check")
+        };
+        assert!(agents.is_empty());
+        assert!(note.unwrap().contains("could not be downloaded"));
     }
 
     /// A cached registry with one downloadable agent whose archive is a raw executable, and
