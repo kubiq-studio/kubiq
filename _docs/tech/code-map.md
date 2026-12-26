@@ -1517,6 +1517,7 @@ the documents in its row.
 | `crates/kubiq-spaces/src/manifest_edit.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/scopes.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/testing.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq-spaces/src/work.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/workshop.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-tunnel/Cargo.toml` | [`project-structure.md`](./project-structure.md) |
 | `crates/kubiq-tunnel/src/duplex.rs` | [`transport-contract.md`](./transport-contract.md) |
@@ -1947,6 +1948,7 @@ the documents in its row.
 | `crates/kubiq/src/ui/sink/style.rs` | [`features/workbench-sink.md`](../features/workbench-sink.md), [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/sink/teamsim.rs` | [`features/workbench-sink.md`](../features/workbench-sink.md), [`features/workbench-teams.md`](../features/workbench-teams.md), [`inbox/completed/teams-layout-spike.md`](../inbox/completed/teams-layout-spike.md) |
 | `crates/kubiq/src/ui/size.rs` | [`features/workbench.md`](../features/workbench.md), [`ui-and-design.md`](./ui-and-design.md) |
+| `crates/kubiq/src/ui/spaces/code.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/hub.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/manifest.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/settings.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
@@ -2267,7 +2269,6 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/ui/spaces/canvas/edges.rs` |
 | `crates/kubiq/src/ui/spaces/canvas/mod.rs` |
 | `crates/kubiq/src/ui/spaces/canvas/node.rs` |
-| `crates/kubiq/src/ui/spaces/code.rs` |
 | `crates/kubiq/src/ui/spaces/dev.rs` |
 | `crates/kubiq/src/ui/spaces/docks.rs` |
 | `crates/kubiq/src/ui/spaces/editor.rs` |

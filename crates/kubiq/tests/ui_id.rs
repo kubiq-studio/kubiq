@@ -149,7 +149,6 @@ fn every_rail_mode_has_a_catalogued_name() {
         RailMode::API,
         RailMode::TASKS,
         RailMode::SPACES,
-        RailMode::SPACE_IDE,
         RailMode::SINK,
     ] {
         let id = ui_id::rail_mode(mode);
@@ -779,7 +778,6 @@ fn the_rail_and_titlebar_mark_every_name_phase_3a_claims(cx: &mut gpui::TestAppC
         ui_id::rail_mode(RailMode::KB),
         ui_id::rail_mode(RailMode::TASKS),
         ui_id::rail_mode(RailMode::SPACES),
-        ui_id::rail_mode(RailMode::SPACE_IDE),
         // Not `RailMode::SINK`: the sink is dev furniture, on the rail only while
         // `Enable dev settings` is, and the shell renders with the default (off).
         ui_id::TITLEBAR,

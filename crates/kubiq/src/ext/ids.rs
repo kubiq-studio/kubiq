@@ -126,9 +126,7 @@ pub const RAIL_DB: SlotId = SlotId::new("kubiq.rail.db");
 pub const RAIL_STORAGE: SlotId = SlotId::new("kubiq.rail.storage");
 pub const RAIL_API: SlotId = SlotId::new("kubiq.rail.api");
 pub const RAIL_TASKS: SlotId = SlotId::new("kubiq.rail.tasks");
-/// The two modes of spaces: one runs them, the other has their source too.
 pub const RAIL_SPACES: SlotId = SlotId::new("kubiq.rail.spaces");
-pub const RAIL_SPACE_IDE: SlotId = SlotId::new("kubiq.rail.space-ide");
 pub const RAIL_SINK: SlotId = SlotId::new("kubiq.rail.sink");
 
 // ── The bar-menu container (`T-267`) ────────────────────────────────

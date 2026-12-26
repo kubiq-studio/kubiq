@@ -17,6 +17,7 @@ use kubiq_spaces::signing::{self, SecretKey, Signer};
 use kubiq_spaces::template;
 use kubiq_spaces::testing::{self, step_request};
 use kubiq_spaces::workbench::{self, Fake, Workbench};
+use kubiq_spaces::workshop;
 use serde_json::{Value, json};
 
 const USAGE: &str = "\
@@ -826,7 +827,7 @@ fn new(raw: &[String]) -> Result<bool, String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "space".into());
-    let id = format!("local.{}", template::slug(&name));
+    let id = workshop::new_id(&template::slug(&name)).map_err(|e| e.to_string())?;
     let files = template::files(template, &id, &name)?;
     if folder.exists()
         && std::fs::read_dir(&folder)

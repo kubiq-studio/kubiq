@@ -82,10 +82,8 @@ impl RailMode {
     /// The HTTP requests: opt-in, after Storage in the PROJECT group.
     pub const API: RailMode = RailMode(ids::RAIL_API);
     pub const TASKS: RailMode = RailMode(ids::RAIL_TASKS);
-    /// Runs spaces, the small applications of `ui/spaces`.
+    /// Runs spaces, the small applications of `ui/spaces`, with their source beside them on demand.
     pub const SPACES: RailMode = RailMode(ids::RAIL_SPACES);
-    /// The same spaces with their source, their checks and their tests.
-    pub const SPACE_IDE: RailMode = RailMode(ids::RAIL_SPACE_IDE);
     /// The kitchen sink: the application's own test bench. The one mode with no project behind it
     /// at all — see [`super::sink`].
     pub const SINK: RailMode = RailMode(ids::RAIL_SINK);

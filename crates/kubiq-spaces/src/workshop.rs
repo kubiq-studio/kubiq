@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+use semver::Version;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use crate::api;
 use crate::bundle::{self, Bundle};
@@ -21,6 +23,7 @@ use crate::paths;
 use crate::permissions::Risk;
 use crate::proto::{Event, Source};
 use crate::runtime::loader;
+use crate::signing::SecretKey;
 use crate::template;
 use crate::testing::Setup;
 use crate::work::CONFLICT;
@@ -32,8 +35,8 @@ pub const MAX_TEXT: u64 = 2 << 20;
 const PACKAGES: &str = "packages";
 /// The paths that the user added, in the library.
 const ADDED: &str = "added.json";
-/// Where a project keeps its spaces, in its folder.
-pub const IN_PROJECT: &str = "spaces";
+/// The folder that published each id last, in the library.
+const PUBLISHERS: &str = "publishers.json";
 
 /// Where the workshop finds and puts spaces.
 #[derive(Clone)]
@@ -42,6 +45,8 @@ pub struct Config {
     pub library: PathBuf,
     /// The built-in showcases, one folder or package each.
     pub examples: PathBuf,
+    /// The private key that signs what the user publishes. The first publish makes it.
+    pub key: PathBuf,
 }
 
 /// The worker of one host. The operations run in the order in which they were asked.
@@ -91,7 +96,7 @@ impl Workshop {
     pub fn ask(&self, ticket: u64, setup: Setup, op: WorkOp, open: Vec<PathBuf>) {
         let _ = self.queue.send(Job {
             ticket,
-            slow: matches!(op, WorkOp::Test { .. }),
+            slow: matches!(op, WorkOp::Test { .. } | WorkOp::Publish { .. }),
             op,
             setup,
             open,
@@ -140,6 +145,69 @@ struct Known {
 fn library_lock() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Held while a package goes into the registry, so that two do not take one version. A holder may
+/// take the lock of the library, and nobody takes them the other way round.
+fn registry_lock() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// An id for a new space. The end is random, because a package of the user has its data and its
+/// permissions by the id, and two spaces can have one name.
+pub fn new_id(slug: &str) -> Result2<String> {
+    let mut tail = [0u8; 4];
+    getrandom::fill(&mut tail)
+        .map_err(|e| anyhow::anyhow!("The system gives no randomness: {e}"))?;
+    Ok(format!("local.{slug}-{:08x}", u32::from_be_bytes(tail)))
+}
+
+/// Refuse to write over a published version. A package without a signature can go, because nobody
+/// published it. One that does not open stays, because it can be a published one that is damaged.
+fn free(package: &Path, version: &str) -> Result2<()> {
+    if !package.try_exists().unwrap_or(true) {
+        return Ok(());
+    }
+    match Bundle::open(package) {
+        Ok(bundle) if bundle.signer().is_none() => Ok(()),
+        Ok(_) => refuse!(
+            "Version {version} is published, and a version never changes. Pick a higher one."
+        ),
+        Err(why) => refuse!(
+            "The registry has a package of version {version} that does not open, and Kubiq does not write over it. Pick a higher version. {}: {why:#}",
+            package.display()
+        ),
+    }
+}
+
+/// The version to publish next: the one of the manifest while it is newer than each of `published`,
+/// and else the one after the newest. After a prerelease comes its release.
+fn next_version(current: &str, published: &[Version]) -> String {
+    let newest = published.iter().max();
+    let now = Version::parse(current).ok();
+    match (newest, now) {
+        (None, Some(_)) => current.into(),
+        (Some(newest), Some(now)) if now.cmp_precedence(newest).is_gt() => current.into(),
+        (Some(newest), _) => {
+            let patch = match newest.pre.is_empty() {
+                true => newest.patch.saturating_add(1),
+                false => newest.patch,
+            };
+            format!("{}.{}.{patch}", newest.major, newest.minor)
+        }
+        (None, None) => "0.1.0".into(),
+    }
+}
+
+/// A file of the library that Kubiq writes. One that is not there is empty.
+fn stored<T: DeserializeOwned + Default>(file: &Path) -> Result2<T> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(e) => refuse!("Cannot read {}: {e}", file.display()),
+    };
+    serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("{} is damaged: {e}", file.display()))
 }
 
 fn real(path: &Path) -> Option<PathBuf> {
@@ -201,6 +269,12 @@ impl Shop<'_> {
             }
             WorkOp::Check { path } => WorkReply::Checked(check(&self.find(&path)?.root)),
             WorkOp::Pack { path } => self.pack(&path)?,
+            WorkOp::Next { path } => self.next(&path)?,
+            WorkOp::Publish {
+                path,
+                version,
+                agreed,
+            } => self.publish(&path, &version, agreed.as_deref())?,
         })
     }
 
@@ -241,6 +315,8 @@ impl Shop<'_> {
         if let Some(project) = self.project {
             // A repository can be one space.
             if let Some(root) = real(project).filter(|p| p.join(manifest::FILE).is_file()) {
+                // One of the library that is open as a project is on the list once.
+                out.retain(|k| k.kind != Kind::Mine || k.root != root);
                 out.push(Known {
                     root,
                     kind: Kind::Project,
@@ -293,14 +369,7 @@ impl Shop<'_> {
     }
 
     fn added(&self) -> Result2<Vec<PathBuf>> {
-        let file = self.list_file();
-        let text = match std::fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => refuse!("Cannot read {}: {e}", file.display()),
-        };
-        serde_json::from_str(&text)
-            .map_err(|e| anyhow::anyhow!("{} is damaged: {e}", file.display()))
+        stored(&self.list_file())
     }
 
     fn change_added(&self, change: impl FnOnce(&mut Vec<PathBuf>)) -> Result2<()> {
@@ -366,15 +435,26 @@ impl Shop<'_> {
         if name.is_empty() {
             refuse!("Give the space a name.");
         }
-        let _lock = library_lock();
-        let (home, kind) = match place {
+        let lock = library_lock();
+        let (home, kind) = match &place {
             Place::Library => (self.config.library.clone(), Kind::Mine),
+            Place::Folder(folder) => {
+                let folder = PathBuf::from(folder);
+                if !folder.is_absolute() || !folder.is_dir() {
+                    refuse!("`{}` is not a folder of this machine.", folder.display());
+                }
+                // Before the work, because a damaged list cannot take the space.
+                self.added()?;
+                (folder, Kind::Added)
+            }
             Place::Project => match self.project {
                 Some(project) => (project.join(IN_PROJECT), Kind::Project),
-                None => refuse!("Open a project first, or make the space in your library."),
+                None => refuse!("Open a project first, or choose a folder."),
             },
         };
-        std::fs::create_dir_all(&home)?;
+        if !matches!(place, Place::Folder(_)) {
+            std::fs::create_dir_all(&home)?;
+        }
         let library = home.canonicalize()?;
         // A link in a repository must not lead the new files out of the project.
         if let Some(project) = self.project.filter(|_| place == Place::Project)
@@ -392,9 +472,10 @@ impl Shop<'_> {
                 .find(|(s, _)| !taken(s))
                 .unwrap_or_default(),
         };
+        let id = new_id(&folder)?;
         let work = library.join(format!(".{folder}.{}.new", std::process::id()));
         std::fs::create_dir(&work)?;
-        let done = fill(&work, &name, &format!("local.{folder}"));
+        let done = fill(&work, &name, &id);
         let root = library.join(&folder);
         let done = done.and_then(|left_out| {
             std::fs::rename(&work, &root)?;
@@ -404,14 +485,17 @@ impl Shop<'_> {
             // Only what this call wrote is in it.
             let _ = std::fs::remove_dir_all(&work);
         }
-        Ok(WorkReply::Space {
-            left_out: done?,
-            space: listed(&Known {
+        let left_out = done?;
+        drop(lock);
+        let space = match kind {
+            Kind::Added => self.put_on_list(&root)?,
+            _ => listed(&Known {
                 root,
                 kind,
                 forgettable: false,
             }),
-        })
+        };
+        Ok(WorkReply::Space { left_out, space })
     }
 
     fn new_space(&self, name: &str, template: &str, place: Place) -> Result2<WorkReply> {
@@ -435,7 +519,7 @@ impl Shop<'_> {
             for (rel, data) in &files {
                 if rel == manifest::FILE {
                     let text = std::str::from_utf8(data)?;
-                    let renamed = renamed(text, id, name)?;
+                    let renamed = respelled(text, &[("id", id), ("name", name)])?;
                     if Manifest::parse(text).is_ok() {
                         Manifest::parse(&renamed).map_err(anyhow::Error::msg)?;
                     }
@@ -456,7 +540,15 @@ impl Shop<'_> {
         // Before the work, because a damaged list cannot take the package.
         self.added()?;
         let manifest = Bundle::folder(&from.root)?.manifest()?;
-        let (id, version) = (&manifest.space.id, &manifest.space.version);
+        let out = self.package_of(&manifest.space.id, &manifest.space.version)?;
+        let _lock = registry_lock();
+        free(&out, &manifest.space.version)?;
+        let packed = package::pack(&from.root, Some(&out))?;
+        self.packed(&out, packed)
+    }
+
+    /// Where the registry has this version.
+    fn package_of(&self, id: &str, version: &str) -> Result2<PathBuf> {
         // A version is any text, and this is a file name.
         let plain = |c: char| match c.is_ascii_alphanumeric() || ".-_+".contains(c) {
             true => c,
@@ -465,20 +557,183 @@ impl Shop<'_> {
         let version: String = version.chars().map(plain).collect();
         let packages = self.config.library.join(PACKAGES);
         std::fs::create_dir_all(&packages)?;
-        let out = packages
+        Ok(packages
             .canonicalize()?
-            .join(format!("{id}-{version}.{EXTENSION}"));
-        let packed = package::pack_with(&from.root, Some(&out), None)?;
+            .join(format!("{id}-{version}.{EXTENSION}")))
+    }
+
+    /// Put a package of the registry on the list.
+    fn packed(&self, out: &Path, packed: package::Packed) -> Result2<WorkReply> {
         // From the disk and as a reader does it, so that what is given away is known to open.
-        package::open(&out)?;
-        self.put_on_list(&out)?;
+        let manifest = package::open(out)?.manifest()?;
+        self.put_on_list(out)?;
         Ok(WorkReply::Packed(Packed {
-            path: text_of(&out),
+            path: text_of(out),
             name: manifest.space.name,
+            version: manifest.space.version,
             bytes: packed.size,
             files: packed.files,
             sha256: packed.sha256,
+            signer: packed.signer.map(|s| s.fingerprint()),
         }))
+    }
+
+    /// The published versions of an id. The files count and not the list, because a package that
+    /// the user took off the list keeps its version. One that does not open counts by its name.
+    fn versions(&self, id: &str) -> Vec<Version> {
+        let start = format!("{id}-");
+        let files = std::fs::read_dir(self.config.library.join(PACKAGES));
+        files
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| is_package(p))
+            .filter_map(|p| {
+                let named = leaf(&p);
+                let named = named.strip_prefix(&start)?;
+                let read = Bundle::open(&p).and_then(|b| Ok((b.signer().is_some(), b.manifest()?)));
+                let version = match &read {
+                    Ok((signed, m)) if *signed && m.space.id == id => &m.space.version,
+                    Ok(_) => return None,
+                    Err(_) => named.strip_suffix(EXTENSION)?.strip_suffix('.')?,
+                };
+                Version::parse(version).ok()
+            })
+            .collect()
+    }
+
+    fn next(&self, path: &str) -> Result2<WorkReply> {
+        let root = self.find(path)?.root;
+        let space = Bundle::open(&root)?.manifest()?.space;
+        Ok(WorkReply::Next {
+            version: next_version(&space.version, &self.versions(&space.id)),
+            taken: self.taken(&space.id, &root)?,
+        })
+    }
+
+    fn publishers(&self) -> Result2<BTreeMap<String, PathBuf>> {
+        stored(&self.config.library.join(PUBLISHERS))
+    }
+
+    /// Did another folder than this one publish the id?
+    fn taken(&self, id: &str, root: &Path) -> Result2<Option<Taken>> {
+        let folder = self.publishers()?.remove(id);
+        let other = match &folder {
+            Some(folder) => folder != root,
+            None => !self.versions(id).is_empty(),
+        };
+        Ok(other.then(|| Taken {
+            id: id.into(),
+            folder: folder.map(|f| text_of(&f)),
+        }))
+    }
+
+    /// Remember which folder published the id. The caller holds the lock of the registry.
+    fn note_publisher(&self, id: &str, root: &Path) -> Result2<()> {
+        let mut all = self.publishers()?;
+        if all.insert(id.into(), root.into()).as_deref() != Some(root) {
+            let text = serde_json::to_string_pretty(&all)?;
+            crate::powers::write_atomic(&self.config.library.join(PUBLISHERS), text.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    /// The gate of the registry: a version that nobody has, no problem, no failed test, and only
+    /// then the signature. The package has the files that were tested, or there is none.
+    fn publish(&self, path: &str, version: &str, agreed: Option<&str>) -> Result2<WorkReply> {
+        let from = self.find(path)?;
+        if !from.kind.editable() {
+            refuse!("A package and an example are read-only. Clone it to publish it.");
+        }
+        let version = version.trim();
+        package::ordered(version)?;
+        self.added()?;
+        let (text, manifest) = {
+            let bundle = Bundle::folder(&from.root)?;
+            (read(&bundle, manifest::FILE)?, bundle.manifest()?)
+        };
+        let out = self.package_of(&manifest.space.id, version)?;
+        let id = &manifest.space.id;
+        let allowed = || {
+            free(&out, version)?;
+            // An agent can write any id into a manifest, so the user decides about this one.
+            if agreed != Some(id.as_str()) && self.taken(id, &from.root)?.is_some() {
+                refuse!(
+                    "Another folder published the id `{id}`. Close this dialog and publish again to see which one."
+                );
+            }
+            Ok(())
+        };
+        allowed()?;
+        let (mut tested_files, _) = package::collect(&from.root)?;
+        let problems = check(&from.root).errors();
+        if problems > 0 {
+            refuse!("The check found {problems} errors.");
+        }
+        let tested =
+            crate::testing::run(&from.root, None, self.setup).map_err(anyhow::Error::msg)?;
+        if let Some(case) = tested.cases.iter().find(|c| !c.failures.is_empty()) {
+            refuse!(
+                "{} of {} tests failed. {}: {}",
+                tested.failed(),
+                tested.cases.len(),
+                case.name,
+                case.failures[0]
+            );
+        }
+        // Before the key, so that two first publishes make one.
+        let _lock = registry_lock();
+        allowed()?;
+        let key = match self.config.key.exists() {
+            true => SecretKey::load(&self.config.key)?,
+            false => SecretKey::create(&self.config.key)?,
+        };
+        let mut toml = text.text.clone();
+        let mut written = None;
+        if manifest.space.version != version {
+            toml = respelled(&text.text, &[("version", version)])?;
+            written = Some(write(&from, manifest::FILE, &toml, Some(&text.hash))?);
+        }
+        tested_files.insert(manifest::FILE.into(), toml.into_bytes());
+        let done = self.sign(&from.root, &out, &key, &tested_files);
+        if let (Err(_), Some(hash)) = (&done, written) {
+            // The version was not published, so the manifest does not say so.
+            let _ = write(&from, manifest::FILE, &text.text, Some(&hash));
+        }
+        if done.is_ok() {
+            // The package is good without the note. Then the next publish asks the user.
+            let _ = self.note_publisher(id, &from.root);
+        }
+        done
+    }
+
+    /// Sign a folder that still has these files, and put the package into the registry. When it
+    /// fails, the registry has nothing new.
+    fn sign(
+        &self,
+        root: &Path,
+        out: &Path,
+        key: &SecretKey,
+        files: &package::Files,
+    ) -> Result2<WorkReply> {
+        let made = out.with_file_name(format!(".{}.{}.new", leaf(out), std::process::id()));
+        let done = package::pack_with(root, Some(&made), Some(key)).and_then(|packed| {
+            let Bundle::Package { files: signed, .. } = package::open(&made)? else {
+                refuse!("The package did not open.");
+            };
+            let same = signed.len() == files.len()
+                && signed.iter().zip(files).all(|(a, b)| a.0 == b.0 && **a.1 == *b.1);
+            if !same {
+                refuse!("The files changed while the tests ran. Nothing was published. Publish it again.");
+            }
+            std::fs::rename(&made, out)?;
+            self.packed(out, packed)
+                .inspect_err(|_| drop(std::fs::remove_file(out)))
+        });
+        // It is there only when something failed before the rename.
+        let _ = std::fs::remove_file(&made);
+        done
     }
 }
 
@@ -582,23 +837,22 @@ fn contents(bundle: &Bundle) -> Result2<Contents> {
     Ok((files, left_out))
 }
 
-/// The manifest with another id and another name. Everything else stays as it is written.
-fn renamed(text: &str, id: &str, name: &str) -> Result2<String> {
+/// The manifest with other values for these keys of `[space]`. Everything else stays as it is
+/// written.
+fn respelled(text: &str, values: &[(&str, &str)]) -> Result2<String> {
     #[derive(Deserialize)]
     struct Head {
-        space: Names,
-    }
-    #[derive(Deserialize)]
-    struct Names {
-        id: toml::Spanned<String>,
-        name: toml::Spanned<String>,
+        space: BTreeMap<String, toml::Spanned<toml::Value>>,
     }
     let head: Head =
         toml::from_str(text).map_err(|e| anyhow::anyhow!("{}: {}", manifest::FILE, e.message()))?;
-    let mut edits = [
-        (head.space.id.span(), template::quoted(id)),
-        (head.space.name.span(), template::quoted(name)),
-    ];
+    let mut edits = Vec::new();
+    for (key, value) in values {
+        let Some(old) = head.space.get(*key) else {
+            refuse!("{} has no `space.{key}`.", manifest::FILE);
+        };
+        edits.push((old.span(), template::quoted(value)));
+    }
     // From the end, so the places before it stay right.
     edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
     let mut out = text.to_string();
@@ -932,4 +1186,28 @@ fn check(root: &Path) -> Report {
         })
         .collect();
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_next_version_is_one_that_nobody_has() {
+        let next = |now: &str, had: &[&str]| {
+            let had: Vec<_> = had.iter().map(|v| Version::parse(v).unwrap()).collect();
+            next_version(now, &had)
+        };
+        assert_eq!(next("0.1.0", &[]), "0.1.0");
+        assert_eq!(next("0.1.0", &["0.1.0"]), "0.1.1");
+        assert_eq!(next("0.1.0", &["0.1.9", "0.1.10"]), "0.1.11");
+        assert_eq!(next("1.0.0", &["0.1.10"]), "1.0.0");
+        assert_eq!(next("soon", &[]), "0.1.0");
+        assert_eq!(next("soon", &["2.0.0"]), "2.0.1");
+        // A prerelease is lower than its release.
+        assert_eq!(next("1.0.0", &["1.0.0-rc.1"]), "1.0.0");
+        assert_eq!(next("1.0.0-rc.1", &["1.0.0-rc.1"]), "1.0.0");
+        assert_eq!(next("1.0.0-rc.10", &["1.0.0-rc.9"]), "1.0.0-rc.10");
+        assert_eq!(next("1.0.0-rc.2", &["1.0.0-rc.1", "1.0.0"]), "1.0.1");
+    }
 }

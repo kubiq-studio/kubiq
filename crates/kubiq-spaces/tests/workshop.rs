@@ -4,13 +4,17 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use common::{manifest, space, write};
+use kubiq_spaces::host::House;
 use kubiq_spaces::package;
 use kubiq_spaces::proto::{Event, Request};
+use kubiq_spaces::scopes::Effective;
 use kubiq_spaces::testing::Setup;
 use kubiq_spaces::workshop::{
-    self, Config, FileInfo, Kind, Listed, Place, Problem, Report, Severity, WorkOp, WorkReply,
+    self, Config, FileInfo, Kind, Listed, Place, Problem, Report, Severity, Taken, WorkOp,
+    WorkReply,
 };
 
 struct Shop {
@@ -25,6 +29,7 @@ fn shop() -> Shop {
     let config = Config {
         library: dir.path().join("library"),
         examples: dir.path().join("examples"),
+        key: dir.path().join("author.key"),
     };
     write(
         &config.examples,
@@ -139,8 +144,11 @@ fn a_copy_has_an_id_of_its_own_and_keeps_the_rest_of_the_manifest() {
     let root = Path::new(&copy.path);
     assert_eq!(root.file_name().unwrap(), "my-demo");
     let toml = std::fs::read_to_string(root.join("space.toml")).unwrap();
+    let id = copy.id.as_str();
+    let tail = id.strip_prefix("local.my-demo-").expect(id);
+    assert!(tail.len() == 8 && tail.chars().all(|c| c.is_ascii_hexdigit()));
     let wanted = COMMENTED
-        .replace("\"studio.demo\"", "\"local.my-demo\"")
+        .replace("\"studio.demo\"", &format!("\"{id}\""))
         .replace("'Demo'", "'My \"demo\"'");
     assert_eq!(toml, wanted);
     assert!(!root.join(".env").exists() && !root.join("node_modules").exists());
@@ -403,7 +411,8 @@ fn a_package_goes_into_the_library_opens_and_can_be_copied() {
     let (copy, _) = shop.copy(&packed.path, "From a package");
     let toml = std::fs::read_to_string(Path::new(&copy.path).join("space.toml")).unwrap();
     assert!(
-        toml.contains("id = \"local.from-a-package\" # the data"),
+        toml.contains(&format!("id = \"{}\" # the data", copy.id))
+            && copy.id.starts_with("local.from-a-package-"),
         "{toml}"
     );
     assert_eq!(shop.check(&copy.path).errors(), 0);
@@ -497,6 +506,7 @@ fn the_showcases_pass() {
     let config = Config {
         library: dir.path().join("library"),
         examples,
+        key: dir.path().join("author.key"),
     };
     let shop = Shop {
         _dir: dir,
@@ -675,4 +685,324 @@ fn a_library_gets_its_hash_and_the_manifest_keeps_its_comments() {
     let hash = kubiq_spaces::grants::sha256_hex(b"export const a = 1;\n");
     assert!(text.contains(&hash), "{text}");
     assert!(text.contains("# why") && text.contains("# who it is"));
+}
+
+/// The way from a folder of the user into the registry.
+#[test]
+fn a_space_of_a_normal_folder_is_published_signed_and_a_version_never_changes() {
+    let mut shop = shop();
+    let work = tempfile::tempdir().unwrap();
+    let make = |at: &str| WorkOp::New {
+        name: "Board".into(),
+        template: "a2ui".into(),
+        place: Place::Folder(at.into()),
+    };
+    assert!(shop.run(make("work")).unwrap_err().contains("not a folder"));
+    let (made, _) = shop.space(make(&text(work.path())));
+    let root = work.path().canonicalize().unwrap().join("board");
+    assert_eq!(
+        (made.path.as_str(), made.kind),
+        (text(&root).as_str(), Kind::Added)
+    );
+    // It is a project of its own, and it is on the list once.
+    shop.setup.project = Some(root.clone());
+    shop.setup.worker = common::worker();
+    let here: Vec<_> = shop
+        .list()
+        .into_iter()
+        .filter(|s| s.path == made.path)
+        .collect();
+    assert_eq!(here.len(), 1);
+    assert_eq!(here[0].kind, Kind::Project);
+
+    let publish = |shop: &Shop, version: &str| -> Result<workshop::Packed, String> {
+        let op = WorkOp::Publish {
+            path: made.path.clone(),
+            version: version.into(),
+            agreed: None,
+        };
+        match shop.run(op)? {
+            WorkReply::Packed(packed) => Ok(packed),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(publish(&shop, "soon").is_err());
+    let first = publish(&shop, "0.1.0").unwrap();
+    assert!(first.signer.is_some());
+    let bytes = std::fs::read(&first.path).unwrap();
+    assert!(
+        publish(&shop, "0.1.0")
+            .unwrap_err()
+            .contains("never changes")
+    );
+    // What an agent packs has no signature, and it does not take the place of one that has.
+    let pack = WorkOp::Pack {
+        path: made.path.clone(),
+    };
+    assert!(shop.run(pack).unwrap_err().contains("published"));
+    assert_eq!(std::fs::read(&first.path).unwrap(), bytes);
+
+    // The next one has the same author, and the manifest has its version.
+    let second = publish(&shop, "0.2.0").unwrap();
+    assert_eq!(second.signer, first.signer);
+    let toml = std::fs::read_to_string(root.join("space.toml")).unwrap();
+    assert!(toml.contains("version = \"0.2.0\""), "{toml}");
+    let packages = shop.list().into_iter().filter(|s| s.kind == Kind::Package);
+    assert_eq!(packages.count(), 2, "the older version stays");
+
+    // What does not pass is not published, and nothing changes.
+    write(&root, &[("src/broken.ts", "const = ;")]);
+    let main = std::fs::read_to_string(root.join("src/main.tsx")).unwrap();
+    write(
+        &root,
+        &[("src/main.tsx", &format!("import \"./broken\";\n{main}"))],
+    );
+    assert!(publish(&shop, "0.3.0").unwrap_err().contains("errors"));
+    let toml = std::fs::read_to_string(root.join("space.toml")).unwrap();
+    assert!(toml.contains("version = \"0.2.0\""), "{toml}");
+}
+
+#[test]
+fn a_space_of_the_library_that_is_the_project_is_on_the_list_once() {
+    let mut shop = shop();
+    let own = shop.own();
+    shop.setup.project = Some(own.clone());
+    let here: Vec<_> = shop
+        .list()
+        .into_iter()
+        .filter(|s| s.path == text(&own))
+        .collect();
+    assert_eq!(here.len(), 1);
+    assert_eq!(here[0].kind, Kind::Project);
+}
+
+/// A space in a folder of its own, that is the project, ready to publish.
+fn own_space(shop: &mut Shop, home: &Path) -> (String, String) {
+    let (made, _) = shop.space(WorkOp::New {
+        name: "Board".into(),
+        template: "a2ui".into(),
+        place: Place::Folder(text(home)),
+    });
+    shop.setup.project = Some(PathBuf::from(&made.path));
+    shop.setup.worker = common::worker();
+    (made.path, made.id)
+}
+
+fn publish(shop: &Shop, path: &str, version: &str) -> Result<workshop::Packed, String> {
+    publish_as(shop, path, version, None)
+}
+
+fn publish_as(
+    shop: &Shop,
+    path: &str,
+    version: &str,
+    agreed: Option<&str>,
+) -> Result<workshop::Packed, String> {
+    let op = WorkOp::Publish {
+        path: path.into(),
+        version: version.into(),
+        agreed: agreed.map(Into::into),
+    };
+    match shop.run(op)? {
+        WorkReply::Packed(packed) => Ok(packed),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn next(shop: &Shop, path: &str) -> String {
+    asked(shop, path).0
+}
+
+fn asked(shop: &Shop, path: &str) -> (String, Option<Taken>) {
+    match shop.run(WorkOp::Next { path: path.into() }).unwrap() {
+        WorkReply::Next { version, taken } => (version, taken),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What the registry has on the disk, also what is hidden.
+fn registry(shop: &Shop) -> Vec<String> {
+    let files = std::fs::read_dir(shop.config.library.join("packages"));
+    let mut names: Vec<String> = files
+        .into_iter()
+        .flatten()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The identity of a published space is the key and the id, so a shared id shares the data.
+#[test]
+fn two_spaces_with_one_name_have_two_ids() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut shop = shop();
+    let (_, first) = own_space(&mut shop, a.path());
+    let (_, second) = own_space(&mut shop, b.path());
+    assert!(first.starts_with("local.board-") && second.starts_with("local.board-"));
+    assert_ne!(first, second);
+}
+
+#[test]
+fn a_package_of_an_agent_does_not_take_a_version_from_the_user() {
+    let home = tempfile::tempdir().unwrap();
+    let mut shop = shop();
+    let (path, _) = own_space(&mut shop, home.path());
+    let packed = shop.pack(&path);
+    assert!(packed.signer.is_none());
+    assert_eq!(next(&shop, &path), "0.1.0");
+    let signed = publish(&shop, &path, "0.1.0").unwrap();
+    assert_eq!(signed.path, packed.path);
+    assert!(signed.signer.is_some());
+    assert_eq!(registry(&shop).len(), 1);
+
+    // Off the list it is still published.
+    shop.run(WorkOp::Forget { path: signed.path }).unwrap();
+    assert_eq!(next(&shop, &path), "0.1.1");
+}
+
+/// Rules that allow everything. A test asks for them when it starts, so this does its act then.
+struct AtTest<F>(F);
+
+impl<F: Fn() + Send + Sync> House for AtTest<F> {
+    fn rules(&self, _: &str, _: Option<&str>) -> Effective {
+        self.0();
+        Effective::default()
+    }
+    fn folder(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+}
+
+fn at_test(shop: &mut Shop, act: impl Fn() + Send + Sync + 'static) {
+    shop.setup.house = Some((Arc::new(AtTest(act)), None));
+}
+
+fn has_first_version(path: &str) -> bool {
+    let toml = std::fs::read_to_string(Path::new(path).join("space.toml")).unwrap();
+    toml.contains("version = \"0.1.0\"")
+}
+
+#[test]
+fn a_publish_that_fails_at_the_end_leaves_the_version_free() {
+    let home = tempfile::tempdir().unwrap();
+    let mut shop = shop();
+    let (path, _) = own_space(&mut shop, home.path());
+    let list = shop.config.library.join("added.json");
+    let held = std::fs::read(&list).unwrap();
+    // A damaged list does not take the package, which is signed by then.
+    at_test(&mut shop, {
+        let list = list.clone();
+        move || std::fs::write(&list, "broken").unwrap()
+    });
+    let why = publish(&shop, &path, "0.2.0").unwrap_err();
+    assert!(why.contains("damaged"), "{why}");
+    assert!(registry(&shop).is_empty(), "{:?}", registry(&shop));
+    assert!(has_first_version(&path));
+
+    shop.setup.house = None;
+    std::fs::write(&list, held).unwrap();
+    publish(&shop, &path, "0.2.0").unwrap();
+}
+
+#[test]
+fn a_file_that_changes_during_the_tests_is_not_signed() {
+    let home = tempfile::tempdir().unwrap();
+    let mut shop = shop();
+    let (path, _) = own_space(&mut shop, home.path());
+    let root = PathBuf::from(&path);
+    at_test(&mut shop, move || {
+        write(&root, &[("src/late.ts", "export {};\n")])
+    });
+    let why = publish(&shop, &path, "0.2.0").unwrap_err();
+    assert!(why.contains("changed while the tests ran"), "{why}");
+    assert!(registry(&shop).is_empty(), "{:?}", registry(&shop));
+    assert!(has_first_version(&path));
+    // The file is there before the tests now.
+    publish(&shop, &path, "0.2.0").unwrap();
+}
+
+#[test]
+fn a_damaged_package_keeps_its_version() {
+    let home = tempfile::tempdir().unwrap();
+    let mut shop = shop();
+    let (path, _) = own_space(&mut shop, home.path());
+    let first = publish(&shop, &path, "1.0.0").unwrap();
+    std::fs::write(&first.path, "broken").unwrap();
+    assert_eq!(next(&shop, &path), "1.0.1");
+    let why = publish(&shop, &path, "1.0.0").unwrap_err();
+    assert!(why.contains("does not open"), "{why}");
+    let pack = WorkOp::Pack { path: path.clone() };
+    assert!(shop.run(pack).unwrap_err().contains("does not open"));
+    assert_eq!(std::fs::read(&first.path).unwrap(), b"broken");
+    publish(&shop, &path, "1.0.1").unwrap();
+}
+
+/// An agent can write the id of another space into a manifest, and the id opens its data.
+#[test]
+fn the_id_of_another_folder_is_published_only_when_the_user_agrees() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut shop = shop();
+    let (mail, id) = own_space(&mut shop, a.path());
+    publish(&shop, &mail, "1.0.0").unwrap();
+    assert_eq!(asked(&shop, &mail).1, None);
+
+    let (other, own) = own_space(&mut shop, b.path());
+    assert_eq!(asked(&shop, &other).1, None);
+    let file = Path::new(&other).join("space.toml");
+    let toml = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, toml.replace(&own, &id)).unwrap();
+    let taken = |folder: Option<&str>| {
+        Some(Taken {
+            id: id.clone(),
+            folder: folder.map(Into::into),
+        })
+    };
+    assert_eq!(asked(&shop, &other).1, taken(Some(&mail)));
+    // The user agreed to nothing, or to another id than the one that is there now.
+    for agreed in [None, Some(own.as_str())] {
+        let why = publish_as(&shop, &other, "1.0.1", agreed).unwrap_err();
+        assert!(why.contains("Another folder published"), "{why}");
+    }
+    assert_eq!(registry(&shop).len(), 1);
+    publish_as(&shop, &other, "1.0.1", Some(&id)).unwrap();
+    assert_eq!(asked(&shop, &other).1, None);
+
+    // With no note of the folder, the packages still say that somebody published the id.
+    std::fs::remove_file(shop.config.library.join("publishers.json")).unwrap();
+    assert_eq!(asked(&shop, &other).1, taken(None));
+}
+
+#[test]
+fn two_first_publishes_at_once_make_one_key() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut shop = shop();
+    let (one, _) = own_space(&mut shop, a.path());
+    let (two, _) = own_space(&mut shop, b.path());
+    let barrier = std::sync::Barrier::new(2);
+    let packed: Vec<_> = std::thread::scope(|s| {
+        let run = |path: &str| {
+            let path = path.to_string();
+            let (config, setup, barrier) = (&shop.config, &shop.setup, &barrier);
+            s.spawn(move || {
+                barrier.wait();
+                let op = WorkOp::Publish {
+                    path,
+                    version: "0.1.0".into(),
+                    agreed: None,
+                };
+                workshop::run(config, setup, &[], op)
+            })
+        };
+        let threads = [run(&one), run(&two)];
+        threads.map(|t| t.join().unwrap()).into()
+    });
+    let signers: Vec<_> = packed
+        .into_iter()
+        .map(|reply| match reply.unwrap() {
+            WorkReply::Packed(packed) => packed.signer.expect("a signature"),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(signers[0], signers[1]);
 }

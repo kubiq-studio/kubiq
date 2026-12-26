@@ -309,6 +309,8 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let HandedOffProject { open, shown } = handed;
+        // Its preferences came with it, so no answer from the host takes this mark away.
+        self.spaces.arriving.take_if(|p| *p == project);
         // Before the first keystroke or resize can reach the host from the emulators below: until
         // the host has re-homed the panes, everything this window says about them is somebody
         // else's pane and is dropped.

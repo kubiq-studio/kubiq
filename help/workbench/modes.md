@@ -7,7 +7,7 @@ context: [rail.ide, rail.explorer]
 targets: [ui.rail.mode.explorer, ui.rail.mode.ide, ui.rail.mode.tasks, ui.rail.mode.control]
 order: 10
 status: current
-related: [workbench-rail, workbench-panels, workbench-control, git-overview, kb-overview, db-overview, agents-starting, tasks-overview, teams-overview, workbench-spaces, workbench-space-ide]
+related: [workbench-rail, workbench-panels, workbench-control, git-overview, kb-overview, db-overview, agents-starting, tasks-overview, teams-overview, workbench-spaces]
 ---
 
 A mode is a destination on the [rail](workbench-rail). Picking one changes what fills the centre of
@@ -28,8 +28,7 @@ back to a mode finds it as you left it.
 | **Tasks** | A board of cards, one column per status; see [Tasks](tasks-overview) |
 | **Dashboard** | What Kubiq is doing and what your agents have spent, across every project; see [The Dashboard](workbench-control) |
 | **All Teams** | Every open project's agents on one canvas, with the same screen as **Teams** |
-| **Spaces** | Small applications that run in the window; see [Spaces](workbench-spaces) |
-| **Space IDE** | The source of a space beside the running space; see [Space IDE](workbench-space-ide) |
+| **Spaces** | Small applications that run in the window, and their source; see [Spaces](workbench-spaces) |
 
 **Explorer** is the mode a new project opens in. **Explorer**, **IDE**, **KB** and **DB** share one
 arrangement of panels and tabs. Each one only shows part of it: IDE shows files, KB shows documents,
@@ -43,7 +42,7 @@ its kind, and the project's git state.
 **Tasks** opens its right region on the selected task, so a card's report or form sits beside the
 board. Its status bar counts cards per column, finished sub-tasks and blocked cards.
 
-**Dashboard**, **All Teams**, **Spaces** and **Space IDE** work with no project open. The others need one, and show a page saying
+**Dashboard**, **All Teams** and **Spaces** work with no project open. The others need one, and show a page saying
 so until you open a folder.
 
 ## What you can do here

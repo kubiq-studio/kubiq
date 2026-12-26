@@ -645,6 +645,14 @@ impl Remote {
                 if size <= STATE_CAP && self.state.lock().unwrap().apply(op.clone()).is_ok() {
                     return Some(op);
                 }
+                // The worker counted its own copy. The store also has the keys of the others.
+                if let StateOp::Set(key, _) = &op {
+                    self.note(format!(
+                        "`{}` was not saved. All instances of this space store {} KiB together, and there is no room for it.",
+                        cut(key, 100),
+                        STATE_CAP >> 10
+                    ));
+                }
             }
             ToHost::HtmlEmit {
                 surface,

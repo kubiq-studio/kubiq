@@ -212,9 +212,6 @@ categories:
       goal: small applications that the user and the agents make — three blocks in place and one
         that comes in
       keywords: [spaces, blocks, apps, mini apps, extensions, interface]
-    mode-space-ide:
-      goal: the workshop of a space — a block with the angle brackets of its source
-      keywords: [spaces, ide, workshop, code, source, preview, test, package]
     mode-tasks:
       goal: work items that leave the board once done — a square whose corner is open and a tick
         on its way out through it

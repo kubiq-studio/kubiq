@@ -46,6 +46,8 @@ See [Harnesses](concepts-harnesses).
 
 **Region** — the centre, left, right or bottom of the window.
 
+**Registry** — the signed versions of [spaces](workbench-spaces) that you published on this computer.
+
 **Skill** — packaged instructions given to a harness for a run.
 
 **Space** — a small application that runs inside the window. See [Spaces](workbench-spaces).

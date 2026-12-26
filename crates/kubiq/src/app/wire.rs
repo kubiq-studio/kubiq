@@ -844,6 +844,14 @@ impl AppState {
                 }
                 self.note_definition_scope(&project.record);
                 cx.global_mut::<WindowRegistry>().apply(project);
+                // The folder of a space, that this window asked for.
+                if host == HostRef::Local
+                    && let Some(editing) = self.editing_at(&root)
+                {
+                    self.arrive_at_space(editing, id, cx);
+                    cx.notify();
+                    return None;
+                }
                 // There is no clone-success message: a finished clone is a registered project, so
                 // this is where the modal learns it worked and gets out of the way.
                 if self.clone_in_flight() {
@@ -942,6 +950,7 @@ impl AppState {
                 }
                 self.workbench.project_error = Some(error);
                 self.adding = false;
+                self.spaces.editing = None;
                 self.workbench.open_menu = Some(MenuId::Project);
                 cx.notify();
             }

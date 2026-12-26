@@ -178,3 +178,53 @@ fn a_crashed_instance_loads_again_on_reload() {
     h.line("second try");
     h.ready(1);
 }
+
+/// A space can run under two projects at once. Both have one file for their state.
+#[test]
+fn two_that_run_from_one_folder_do_not_lose_the_state_of_each_other() {
+    let dir = space(&[(
+        "src/main.ts",
+        "import { state } from 'kubiq';\n(globalThis as any).put = (k: string) => state.set(k, 1);\n",
+    )]);
+    let data = tempfile::tempdir().unwrap();
+    let root = data.path().to_path_buf();
+    let mut h = Harness::with(Policy::AllowAll, |o| {
+        o.data_root = root;
+        o.watch = false;
+    });
+    for id in [1, 2] {
+        h.run(id, dir.path());
+    }
+    h.eval(1, "put('one')");
+    h.eval(2, "put('two')");
+    for instance in [1, 2] {
+        h.send(Request::Close { instance });
+        h.wait(|e| matches!(e, Event::Closed { instance: i } if *i == instance));
+    }
+    let stored: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(data_of(data.path(), "test.space", dir.path()).join("state.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(stored, json!({"one": 1, "two": 1}));
+}
+
+/// Each worker counts its own copy, so only the store sees that two do not fit.
+#[test]
+fn a_write_that_the_shared_state_has_no_room_for_is_said() {
+    let dir = space(&[(
+        "src/main.ts",
+        "import { state } from 'kubiq';\n(globalThis as any).put = (k: string) => state.set(k, 'x'.repeat(600 * 1024));\n",
+    )]);
+    let mut h = Harness::new(Policy::AllowAll);
+    for id in [1, 2] {
+        h.run(id, dir.path());
+    }
+    h.eval(1, "put('one')");
+    h.send(Request::Eval {
+        instance: 2,
+        source: "put('two')".into(),
+    });
+    h.wait(|e| {
+        matches!(e, Event::Console { instance: 2, line } if line.text.contains("`two` was not saved"))
+    });
+}

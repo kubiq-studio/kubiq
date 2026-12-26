@@ -111,7 +111,8 @@ Owned by [Spaces](../features/workbench-spaces.md).
 - **Run spaces.** Open small applications of the project, of your library or of the examples, side by side.
 - **Consent.** See what a space asks for before it runs, and allow or refuse each row.
 - **Switches.** Turn spaces, one space, or one part of the space API off, for the application or for a project.
-- **Space IDE.** Write a space beside its running copy, with a manifest form, problems, tests and packages.
+- **Write a space as a project.** A space in a folder of its own opens as a normal project, with its source beside its running copy, a manifest form, problems and tests.
+- **Local registry.** Publish a checked, tested and signed version of a space. Older versions stay.
 - **Agents build spaces.** An agent reads the guide, makes a space, tests it and runs it in your window.
 
 ## Object storage

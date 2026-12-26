@@ -269,18 +269,18 @@ fn project_section(s: &mut AppState, id: SlotId, cx: &mut Context<AppState>) {
     s.set_sink_project_nav(ProjectNav(id), cx);
 }
 
-/// Open the example space with this id, in Spaces or in the Space IDE, and then do `then` with its
-/// view. A step after it finds the space running.
+/// Open the example space with this id, with its code beside it or not, and then do `then`
+/// with its view. A step after it finds the space running.
 fn example(
     s: &mut AppState,
     id: &'static str,
-    ide: bool,
+    beside: bool,
     window: &mut Window,
     cx: &mut Context<AppState>,
     then: impl FnOnce(&mut AppState, u64, &mut Window, &mut Context<AppState>) + 'static,
 ) {
     use kubiq_spaces::work::{WorkOp, WorkReply};
-    s.set_rail_mode([RailMode::SPACES, RailMode::SPACE_IDE][ide as usize], cx);
+    s.set_rail_mode(RailMode::SPACES, cx);
     let shell = s.spaces_shell(window, cx);
     let (hub, code) = (s.spaces_hub(window, cx), shell.read(cx).code.clone());
     let project = s.project(cx);
@@ -293,7 +293,7 @@ fn example(
             let Some(space) = spaces.into_iter().find(|s| s.id == id) else {
                 return tracing::error!("tour: no space {id}");
             };
-            code.update(cx, |code, cx| code.open(space.path, ide, window, cx));
+            code.update(cx, |code, cx| code.open(space.path, beside, window, cx));
             let front = code.read(cx).hub.read(cx).active;
             let _ = app.update(cx, |s, cx| {
                 if let Some(instance) = front {
@@ -304,7 +304,7 @@ fn example(
     });
 }
 
-/// The spaces: the card, a space that runs, and the Space IDE around it. In order, because each one
+/// The spaces: the card, a space that runs, and its code beside it. In order, because each one
 /// uses what the last one started.
 fn spaces() -> Vec<Step> {
     use crate::ui::spaces::editor::SourceEditor;
@@ -347,7 +347,7 @@ fn spaces() -> Vec<Step> {
                 |_, _, _, _| {},
             );
         }),
-        step("space-ide-code", |s, window, cx| {
+        step("spaces-source-code", |s, window, cx| {
             example(
                 s,
                 "studio.kubiq.release-form",
@@ -361,7 +361,7 @@ fn spaces() -> Vec<Step> {
                 },
             );
         }),
-        step("space-ide-files", |s, window, cx| {
+        step("spaces-source-files", |s, window, cx| {
             example(
                 s,
                 "studio.kubiq.docker-live",
@@ -371,7 +371,7 @@ fn spaces() -> Vec<Step> {
                 |_, _, _, _| {},
             );
         }),
-        step("space-ide-manifest", |s, window, cx| {
+        step("spaces-source-manifest", |s, window, cx| {
             example(
                 s,
                 "studio.kubiq.docker-live",
@@ -386,7 +386,7 @@ fn spaces() -> Vec<Step> {
                 },
             );
         }),
-        step("space-ide-tests-run", |s, window, cx| {
+        step("spaces-source-tests-run", |s, window, cx| {
             example(
                 s,
                 "studio.kubiq.release-form",
@@ -398,7 +398,7 @@ fn spaces() -> Vec<Step> {
                 },
             );
         }),
-        step("space-ide-tests", |s, window, cx| {
+        step("spaces-source-tests", |s, window, cx| {
             example(
                 s,
                 "studio.kubiq.release-form",

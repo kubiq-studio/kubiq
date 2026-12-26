@@ -27,7 +27,7 @@ pub enum WorkOp {
     Forget {
         path: String,
     },
-    /// Copy a folder or a package to a new folder of the library, with an id of its own.
+    /// Copy a folder or a package to a new folder, with an id of its own.
     Clone {
         path: String,
         name: String,
@@ -82,19 +82,58 @@ pub enum WorkOp {
     Check {
         path: String,
     },
-    /// Write the package of a folder into the library, verify it and put it on the list.
+    /// Write the package of a folder into the registry with no signature, and put it on the list.
     Pack {
         path: String,
     },
+    /// The version to publish next, from what the registry has.
+    Next {
+        path: String,
+    },
+    /// Check and test a folder, give it this version, and write its package into the registry,
+    /// signed with the key of the user. Only the user asks for this. A published version never
+    /// changes. It takes no turn of the other operations.
+    Publish {
+        path: String,
+        version: String,
+        /// The id of the [`Taken`] that the user saw and agreed to.
+        #[serde(default)]
+        agreed: Option<String>,
+    },
+}
+
+/// Where a project keeps its spaces, in its folder.
+pub const IN_PROJECT: &str = "spaces";
+
+/// Is the folder at this path in a project a space of the project: the project itself, or a folder
+/// in its `spaces/`? Only there do the tools of an agent accept a space.
+pub fn of_project(rel: &str) -> bool {
+    let inside = rel
+        .strip_prefix(IN_PROJECT)
+        .and_then(|r| r.strip_prefix('/'));
+    rel.is_empty() || inside.is_some_and(|name| !name.is_empty() && !name.contains('/'))
+}
+
+/// An id that another folder published. Its data and its permissions go by the id, so whatever is
+/// published under it gets them.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Taken {
+    pub id: String,
+    /// The folder that published it last. `None` when nothing says which one.
+    pub folder: Option<String>,
 }
 
 /// Where a new space goes.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Place {
-    /// The library of the user.
+    /// The library of the user. The interface makes no space there, because an agent of a project
+    /// cannot write into it.
     #[default]
     Library,
+    /// A new folder in this folder of the machine. It is a project of its own.
+    Folder(String),
     /// `spaces/` in the folder of the project, so that it is in version control with the project.
     Project,
 }
@@ -111,6 +150,13 @@ pub enum WorkReply {
         left_out: Vec<String>,
     },
     Forgotten,
+    /// A version that nobody has.
+    Next {
+        version: String,
+        /// Another folder published the id of this space.
+        #[serde(default)]
+        taken: Option<Taken>,
+    },
     Files(Files),
     Text(Text),
     Written {
@@ -246,6 +292,9 @@ pub struct Packed {
     pub bytes: u64,
     pub files: usize,
     pub sha256: String,
+    pub version: String,
+    /// The fingerprint of the key that signed it.
+    pub signer: Option<String>,
 }
 
 /// What the tests of a space said.
@@ -272,4 +321,26 @@ pub struct TestCase {
     pub failures: Vec<String>,
     /// The console of the run.
     pub console: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_space_of_a_project_is_the_project_or_a_folder_in_spaces() {
+        for rel in ["", "spaces/board"] {
+            assert!(of_project(rel), "{rel}");
+        }
+        for rel in [
+            "board",
+            "spaces",
+            "spaces/",
+            "spaces/a/b",
+            "spacesx/a",
+            "a/spaces/b",
+        ] {
+            assert!(!of_project(rel), "{rel}");
+        }
+    }
 }

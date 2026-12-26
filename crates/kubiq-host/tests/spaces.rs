@@ -447,8 +447,15 @@ fn an_agent_makes_tests_and_uses_a_space() {
     }
 
     // The same space of the library runs in one project, and an agent of another does not see it.
-    let shared = json!({ "name": "Shared", "place": "library" });
-    let shared = json!({ "path": call("space_new", shared).unwrap()["path"] });
+    let new = WorkOp::New {
+        name: "Shared".into(),
+        template: "a2ui".into(),
+        place: kubiq_proto::spaces::Place::Library,
+    };
+    let WorkReply::Space { space, .. } = spaces.work(None, new).unwrap() else {
+        panic!("a space");
+    };
+    let shared = json!({ "path": space.path });
     assert_eq!(
         call("space_run", shared.clone()).unwrap()["status"],
         "ready"

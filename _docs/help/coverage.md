@@ -5,7 +5,7 @@ kind: help
 status: draft
 summary: The living table of every interface area, the help page that covers it, its context key and its state.
 read_when: you are choosing which help page to write next, or recording that one is written
-updated: 2026-12-22
+updated: 2026-12-26
 verified: 2026-12-15
 code_anchors: [help/manifest.toml, _tools/helpbundle.py, crates/kubiq/src/state/ui_id.rs]
 depends_on: [wip-help]
@@ -38,7 +38,6 @@ This table is also the screenshot-rot index: when an interface area changes, its
 | editor.file | §4.1 (instance) | workbench/editor | panel.kubiq.item.file | done | — |
 | viewer.runbook | added | workbench/runbooks | — (shares panel.kubiq.item.file with workbench/editor) | done | — |
 | mode.spaces | added | workbench/spaces | rail.spaces | done | — |
-| mode.space-ide | added | workbench/space-ide | rail.space-ide | done | — |
 | settings.spaces | added | settings/spaces | — | done | — |
 | spaces.agent | added | how-to/build-a-space-with-an-agent | — | done | — |
 | viewer.diff | §4.1 | git/diff | panel.kubiq.git.diff | done | guides/review-and-commit |

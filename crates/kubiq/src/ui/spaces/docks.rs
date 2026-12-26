@@ -161,7 +161,7 @@ impl Docks {
             let app = app.read(cx);
             (app.project(cx), app.workbench.rail_mode)
         };
-        let here = mode == RailMode::SPACES || mode == RailMode::SPACE_IDE;
+        let here = mode == RailMode::SPACES;
         let wanted = match (&front, project) {
             (Some(space), Some(_)) => wanted(&space.read(cx).layout),
             _ => Vec::new(),
