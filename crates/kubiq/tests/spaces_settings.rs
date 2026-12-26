@@ -158,6 +158,12 @@ impl Fixture {
         });
         let answer = move |op: &WorkOp| a_folder(op, text, editable);
         self.serve(cx, answer);
+        // The code is in view only when the user asks for it.
+        self.act(cx, |app, window, cx| {
+            let code = app.spaces_shell(window, cx).read(cx).code.clone();
+            code.update(cx, |code, cx| code.open(PATH.into(), true, window, cx));
+        });
+        self.serve(cx, answer);
         let editor = self.act(cx, |app, window, cx| {
             let shell = app.spaces_shell(window, cx).read(cx);
             let id = app.spaces.hub().unwrap().read(cx).active.unwrap();
