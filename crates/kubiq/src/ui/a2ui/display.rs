@@ -440,10 +440,12 @@ pub(super) fn code(ext: &ExtCtx) -> AnyElement {
         .text_color(theme::text())
         .child(
             // The space is in the list, so a line scrolls through it and is not cut before the edge.
-            uniform_list(ext.eid("code"), count, rows)
-                .py_2()
-                .flex_1()
-                .min_h(px(0.)),
+            crate::ui::kit::scroll_area(
+                uniform_list(ext.eid("code"), count, rows)
+                    .py_2()
+                    .flex_1()
+                    .min_h(px(0.)),
+            ),
         )
         .into_any_element()
 }
@@ -606,13 +608,13 @@ pub(super) fn log(ext: &ExtCtx) -> AnyElement {
         .text_size(theme::font(Family::Chrome, Role::Label))
         .child(measure(ext))
         .child(div().flex_none().h(px(left)))
-        .child(
+        .child(crate::ui::kit::scroll_area_with(
+            &tail.handle,
             uniform_list(ext.eid("log"), count, rows)
-                .track_scroll(&tail.handle)
                 .py_2()
                 .flex_1()
                 .min_h(px(0.)),
-        )
+        ))
         .into_any_element()
 }
 

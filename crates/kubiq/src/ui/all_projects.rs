@@ -91,7 +91,8 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                         ),
                 ),
         )
-        .child(
+        .child(crate::ui::kit::scroll_area_with(
+            &scroll,
             div()
                 .id("all-projects-list")
                 .flex()
@@ -99,7 +100,6 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .flex_1()
                 .min_h(px(0.))
                 .overflow_y_scroll()
-                .track_scroll(&scroll)
                 .children(projects.iter().map(|entry| {
                     let selected = cursor == Some(entry.record.id);
                     let confirming = confirm == Some(entry.record.id);
@@ -120,7 +120,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                         .child("No projects match.")
                         .into_any_element()
                 })),
-        )
+        ))
         .into_any_element();
     let body = crate::ui::project_menu::keyed(
         div().flex().flex_col().flex_1().min_h(px(0.)).child(body),

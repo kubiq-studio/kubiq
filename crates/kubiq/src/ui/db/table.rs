@@ -294,17 +294,19 @@ pub fn render(
         });
 
     let note_strip = tab.note.as_ref().map(|note| {
-        strip(
-            "db-tbl-note",
-            if note.error {
-                theme::danger()
-            } else {
-                theme::text_muted()
-            },
-            note.text.clone(),
+        crate::ui::kit::scroll_area(
+            strip(
+                "db-tbl-note",
+                if note.error {
+                    theme::danger()
+                } else {
+                    theme::text_muted()
+                },
+                note.text.clone(),
+            )
+            .max_h(px(theme::scaled(NOTE_MAX_HEIGHT)))
+            .overflow_y_scroll(),
         )
-        .max_h(px(theme::scaled(NOTE_MAX_HEIGHT)))
-        .overflow_y_scroll()
     });
 
     root.child(filter_bar)
@@ -857,7 +859,7 @@ fn row_form(view: &View, cx: &mut Context<AppState>) -> Div {
         .when_some(refused, |this, message| {
             this.child(strip("db-tbl-row-error", theme::danger(), message))
         })
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id(eid("db-tbl-form", key))
                 .flex()
@@ -868,7 +870,7 @@ fn row_form(view: &View, cx: &mut Context<AppState>) -> Div {
                 .gap_2()
                 .p_2()
                 .children(fields),
-        )
+        ))
 }
 
 /// The SQL the pending edits would run: each as a statement, or the reason it has none. Copy SQL
@@ -887,53 +889,55 @@ fn preview(view: &View, cx: &mut Context<AppState>) -> impl IntoElement {
             })
             .collect()
     };
-    div()
-        .id(eid("db-tbl-preview", view.key))
-        .flex()
-        .flex_col()
-        .flex_none()
-        .h(px(theme::scaled(PREVIEW_HEIGHT)))
-        .overflow_y_scroll()
-        .px_2()
-        .py_1()
-        .bg(theme::surface_raised())
-        .border_t(px(theme::hairline()))
-        .border_color(theme::border())
-        .font_family(theme::MONO_FONT)
-        .text_size(theme::font(Family::Content, Role::Body))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_1()
-                .child(div().flex_1().child(section_label("SQL preview")))
-                .child(icon_button_if(
-                    eid("db-tbl-preview-copy", view.key),
-                    IconName::Copy,
-                    "Copy SQL",
-                    has_edits,
-                    click(cx, view.key, |this, key, _, cx| {
-                        this.db_table_copy_preview(key, cx)
-                    }),
-                ))
-                .child(icon_button_if(
-                    eid("db-tbl-preview-open", view.key),
-                    IconName::ExternalLink,
-                    "Open in SQL editor, to run there on its own",
-                    has_edits,
-                    click(cx, view.key, |this, key, _, cx| {
-                        this.db_table_preview_to_sql(key, cx)
-                    }),
-                )),
-        )
-        .children(lines.into_iter().map(|(text, error)| {
-            div()
-                .text_color(if error {
-                    theme::danger()
-                } else {
-                    theme::text()
-                })
-                .child(SharedString::from(text))
-        }))
+    crate::ui::kit::scroll_area(
+        div()
+            .id(eid("db-tbl-preview", view.key))
+            .flex()
+            .flex_col()
+            .flex_none()
+            .h(px(theme::scaled(PREVIEW_HEIGHT)))
+            .overflow_y_scroll()
+            .px_2()
+            .py_1()
+            .bg(theme::surface_raised())
+            .border_t(px(theme::hairline()))
+            .border_color(theme::border())
+            .font_family(theme::MONO_FONT)
+            .text_size(theme::font(Family::Content, Role::Body))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(div().flex_1().child(section_label("SQL preview")))
+                    .child(icon_button_if(
+                        eid("db-tbl-preview-copy", view.key),
+                        IconName::Copy,
+                        "Copy SQL",
+                        has_edits,
+                        click(cx, view.key, |this, key, _, cx| {
+                            this.db_table_copy_preview(key, cx)
+                        }),
+                    ))
+                    .child(icon_button_if(
+                        eid("db-tbl-preview-open", view.key),
+                        IconName::ExternalLink,
+                        "Open in SQL editor, to run there on its own",
+                        has_edits,
+                        click(cx, view.key, |this, key, _, cx| {
+                            this.db_table_preview_to_sql(key, cx)
+                        }),
+                    )),
+            )
+            .children(lines.into_iter().map(|(text, error)| {
+                div()
+                    .text_color(if error {
+                        theme::danger()
+                    } else {
+                        theme::text()
+                    })
+                    .child(SharedString::from(text))
+            })),
+    )
 }

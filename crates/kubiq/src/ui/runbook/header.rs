@@ -385,7 +385,7 @@ pub(super) fn header(
                             },
                         )),
                 )
-                .child(
+                .child(kit::scroll_area(
                     div()
                         .id(eid("rb-report", &key.1))
                         .max_h(px(260.))
@@ -394,7 +394,7 @@ pub(super) fn header(
                             format!("rb-report-md-{}", key.1),
                             report,
                         )),
-                ),
+                )),
         );
     }
     col.into_any_element()

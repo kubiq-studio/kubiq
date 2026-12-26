@@ -699,15 +699,17 @@ fn cells_list(key: &Key, window: &mut Window, cx: &mut Context<AppState>) -> Any
             ))
             .into_any_element(),
     );
-    div()
-        .id(eid("nb-cells", &key.1))
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .children(rows)
-        .into_any_element()
+    kit::scroll_area(
+        div()
+            .id(eid("nb-cells", &key.1))
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .children(rows),
+    )
+    .into_any_element()
 }
 
 fn cell_row(

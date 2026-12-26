@@ -455,7 +455,7 @@ fn lines(
                 .w_full()
                 .max_w_full(),
         )
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id("draft-tool-lines")
                 .flex()
@@ -463,7 +463,7 @@ fn lines(
                 .max_h(px(220.))
                 .overflow_y_scroll()
                 .children(rows),
-        )
+        ))
         .into_any_element()
 }
 

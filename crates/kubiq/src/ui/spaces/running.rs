@@ -385,51 +385,53 @@ impl Render for Running {
             n => format!("{n} spaces"),
         };
         let head = self.head(narrow, cx);
-        div()
-            .id("running-page")
-            .size_full()
-            .overflow_y_scroll()
-            .map(|this| if narrow { this.p_3() } else { this.p_6() })
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_size(theme::font_display())
-                            .text_color(theme::text())
-                            .child("Running spaces"),
-                    )
-                    .child(
-                        div()
-                            .text_size(theme::font(Family::Chrome, Role::Body))
-                            .text_color(theme::text_faint())
-                            .child(SharedString::from(count)),
-                    ),
-            )
-            .child(match rows.is_empty() {
-                true => div()
-                    .text_size(theme::font(Family::Chrome, Role::Body))
-                    .text_color(theme::text_muted())
-                    .child("No space runs.")
-                    .into_any_element(),
-                false => div()
-                    .id("running-list")
-                    .flex()
-                    .flex_col()
-                    .bg(theme::pane_bg())
-                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                        this.held = over.then(|| this.order(cx));
-                        cx.notify();
-                    }))
-                    .child(head)
-                    .children(rows)
-                    .children(browser.as_ref().map(|b| self.browser(b, narrow)))
-                    .into_any_element(),
-            })
+        crate::ui::kit::scroll_area(
+            div()
+                .id("running-page")
+                .size_full()
+                .overflow_y_scroll()
+                .map(|this| if narrow { this.p_3() } else { this.p_6() })
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_size(theme::font_display())
+                                .text_color(theme::text())
+                                .child("Running spaces"),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme::font(Family::Chrome, Role::Body))
+                                .text_color(theme::text_faint())
+                                .child(SharedString::from(count)),
+                        ),
+                )
+                .child(match rows.is_empty() {
+                    true => div()
+                        .text_size(theme::font(Family::Chrome, Role::Body))
+                        .text_color(theme::text_muted())
+                        .child("No space runs.")
+                        .into_any_element(),
+                    false => div()
+                        .id("running-list")
+                        .flex()
+                        .flex_col()
+                        .bg(theme::pane_bg())
+                        .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                            this.held = over.then(|| this.order(cx));
+                            cx.notify();
+                        }))
+                        .child(head)
+                        .children(rows)
+                        .children(browser.as_ref().map(|b| self.browser(b, narrow)))
+                        .into_any_element(),
+                }),
+        )
     }
 }

@@ -79,13 +79,15 @@ pub fn form(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     }
     body = body.child(change_later());
 
-    div()
-        .id("onboarding-agent-setup")
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .child(body)
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id("onboarding-agent-setup")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .child(body),
+    )
+    .into_any_element()
 }
 
 fn models(setup: &AgentSetup, cx: &mut Context<AppState>) -> AnyElement {

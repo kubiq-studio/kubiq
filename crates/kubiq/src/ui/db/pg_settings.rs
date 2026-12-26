@@ -95,24 +95,26 @@ pub fn render(app: &AppState, key: &str, cx: &mut Context<AppState>) -> AnyEleme
                     rows.extend(settings.into_iter().map(|s| row(s, key)));
                 }
             }
-            div()
-                .id(eid("db-settings-list", key))
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.))
-                .overflow_y_scroll()
-                .children(rows)
-                .when(empty, |this| {
-                    this.child(
-                        div()
-                            .p_3()
-                            .text_size(theme::font(Family::Chrome, Role::Label))
-                            .text_color(theme::text_faint())
-                            .child("No setting matches."),
-                    )
-                })
-                .into_any_element()
+            crate::ui::kit::scroll_area(
+                div()
+                    .id(eid("db-settings-list", key))
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .when(empty, |this| {
+                        this.child(
+                            div()
+                                .p_3()
+                                .text_size(theme::font(Family::Chrome, Role::Label))
+                                .text_color(theme::text_faint())
+                                .child("No setting matches."),
+                        )
+                    }),
+            )
+            .into_any_element()
         }
         Some(Err(error)) if !tab.loading() => {
             strip("db-settings-error", theme::danger(), error.clone()).into_any_element()

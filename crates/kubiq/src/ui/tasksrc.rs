@@ -940,7 +940,7 @@ pub fn import_dialog(
                 .text_color(theme::danger())
                 .child(SharedString::from(error.clone()))
         }))
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id("tasksrc-import-list")
                 .flex()
@@ -948,7 +948,7 @@ pub fn import_dialog(
                 .max_h(px(360.))
                 .overflow_y_scroll()
                 .children(rows),
-        )
+        ))
         .into_any_element();
 
     let picked = dialog.picked.len();

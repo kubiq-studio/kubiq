@@ -34,5 +34,7 @@ divergence from upstream is:
 - `src/input.rs` + `src/view.rs` — a keystroke that writes bytes to the harness, committed text
   and the text paste scroll a scrolled-back viewport to the bottom first (`snaps_to_bottom`,
   `TerminalView::scroll_to_bottom`). A platform-modifier chord does not.
+- `src/view.rs` — `Scrollback` and `TerminalView::scrollback`: the history size, the viewport's
+  offset and a way to set it, which is what Kubiq draws a scrollbar from.
 
 Keep that list accurate: it is what a future rebase onto upstream has to reapply.

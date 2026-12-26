@@ -83,33 +83,35 @@ pub(super) fn form(
                 .child("Do not verify the server's certificate."),
         );
 
-    div()
-        .id("api-environment-form")
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .child(table)
-        .child(
-            parts::bar()
-                .px_2p5()
-                .gap_2()
-                .child(section_label("On this machine"))
-                .child(quiet(
-                    "These settings and the third column stay here. The file does not hold them.",
-                )),
-        )
-        .child(parts::line().px_2p5().child(protect))
-        .child(parts::line().px_2p5().child(verify))
-        .child(field(
-            "api-ca-file",
-            "CA file",
-            &widgets.ca_file,
-            window,
-            cx,
-        ))
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id("api-environment-form")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .child(table)
+            .child(
+                parts::bar()
+                    .px_2p5()
+                    .gap_2()
+                    .child(section_label("On this machine"))
+                    .child(quiet(
+                        "These settings and the third column stay here. The file does not hold them.",
+                    )),
+            )
+            .child(parts::line().px_2p5().child(protect))
+            .child(parts::line().px_2p5().child(verify))
+            .child(field(
+                "api-ca-file",
+                "CA file",
+                &widgets.ca_file,
+                window,
+                cx,
+            )),
+    )
+    .into_any_element()
 }
 
 fn line(

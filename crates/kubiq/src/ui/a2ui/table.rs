@@ -294,27 +294,29 @@ pub(super) fn draw(ext: &ExtCtx) -> AnyElement {
         }
         _ => {
             let (table, key) = (table.clone(), SharedString::from(ext.key.to_string()));
-            uniform_list(
-                ext.eid("rows"),
-                count,
-                move |range: Range<usize>, _: &mut Window, _: &mut App| {
-                    range
-                        .map(|at| {
-                            row(
-                                &key,
-                                &table,
-                                at,
-                                selected.as_deref(),
-                                &actions,
-                                &pressed,
-                                row_height,
-                            )
-                        })
-                        .collect()
-                },
+            crate::ui::kit::scroll_area(
+                uniform_list(
+                    ext.eid("rows"),
+                    count,
+                    move |range: Range<usize>, _: &mut Window, _: &mut App| {
+                        range
+                            .map(|at| {
+                                row(
+                                    &key,
+                                    &table,
+                                    at,
+                                    selected.as_deref(),
+                                    &actions,
+                                    &pressed,
+                                    row_height,
+                                )
+                            })
+                            .collect()
+                    },
+                )
+                .flex_1()
+                .min_h(px(0.)),
             )
-            .flex_1()
-            .min_h(px(0.))
             .into_any_element()
         }
     };

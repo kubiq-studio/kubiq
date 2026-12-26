@@ -140,58 +140,62 @@ impl Render for Library {
         let shown: Vec<AnyElement> = shown
             .map(|(title, cards)| group(title, cards, examples))
             .collect();
-        div()
-            .id("spaces-home-page")
-            .size_full()
-            .overflow_y_scroll()
-            .p_6()
-            .flex()
-            .flex_col()
-            .gap_5()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(theme::font_display())
-                            .text_color(theme::text())
-                            .child("Spaces"),
-                    )
-                    .child(ghost_button(
-                        "add-folder",
-                        Some(IconName::FolderOpen),
-                        "Add folder\u{2026}",
-                        cx.listener(|this, _, window, cx| this.choose(true, window, cx)),
-                    ))
-                    .child(kit::text_button(
-                        "open-package",
-                        kit::ButtonStyle::Ghost,
-                        tone::icon("package"),
-                        "Open package\u{2026}",
-                        cx.listener(|this, _, window, cx| this.choose(false, window, cx)),
-                    ))
-                    .child(kit::primary_button(
-                        "new-space",
-                        Some(IconName::Plus),
-                        "New space\u{2026}",
-                        move |_, window, cx| new.update(cx, |code, cx| code.ask_new(window, cx)),
-                    ))
-                    .child(icon_button(
-                        "list-again",
-                        IconName::RotateCw,
-                        "Read the list again",
-                        false,
-                        cx.listener(|this, _, _, cx| this.list(cx)),
-                    )),
-            )
-            .when(!self.listed, |this| {
-                this.child(kit::loading("spaces-listing", Some("Looking for spaces")))
-            })
-            .children(shown)
+        crate::ui::kit::scroll_area(
+            div()
+                .id("spaces-home-page")
+                .size_full()
+                .overflow_y_scroll()
+                .p_6()
+                .flex()
+                .flex_col()
+                .gap_5()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(theme::font_display())
+                                .text_color(theme::text())
+                                .child("Spaces"),
+                        )
+                        .child(ghost_button(
+                            "add-folder",
+                            Some(IconName::FolderOpen),
+                            "Add folder\u{2026}",
+                            cx.listener(|this, _, window, cx| this.choose(true, window, cx)),
+                        ))
+                        .child(kit::text_button(
+                            "open-package",
+                            kit::ButtonStyle::Ghost,
+                            tone::icon("package"),
+                            "Open package\u{2026}",
+                            cx.listener(|this, _, window, cx| this.choose(false, window, cx)),
+                        ))
+                        .child(kit::primary_button(
+                            "new-space",
+                            Some(IconName::Plus),
+                            "New space\u{2026}",
+                            move |_, window, cx| {
+                                new.update(cx, |code, cx| code.ask_new(window, cx))
+                            },
+                        ))
+                        .child(icon_button(
+                            "list-again",
+                            IconName::RotateCw,
+                            "Read the list again",
+                            false,
+                            cx.listener(|this, _, _, cx| this.list(cx)),
+                        )),
+                )
+                .when(!self.listed, |this| {
+                    this.child(kit::loading("spaces-listing", Some("Looking for spaces")))
+                })
+                .children(shown),
+        )
     }
 }
 

@@ -210,7 +210,7 @@ pub fn render(
                 cx.listener(move |this, _, _, cx| this.resume_agent(id, cx)),
             )));
         }
-        root = root.child(strip);
+        root = root.child(crate::ui::kit::scroll_area(strip));
     }
     // One rule, above both. The footer and the composer are one block at the bottom of the view
     // — not two boxes — so the separator belongs to the block rather than to either half.
@@ -1774,7 +1774,18 @@ fn transcript(
         // The find bar is a strip over the list, not an overlay: it hides no line of the
         // transcript.
         .children(find::bar(app, view, cx))
-        .child(div().flex().flex_col().flex_1().min_h(px(0.)).child(list));
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .child(list)
+                .children(scroll.map(|scroll| {
+                    crate::ui::kit::scrollbar(view.eid("transcript-bar"), &*scroll.handle)
+                })),
+        );
     if scroll.is_some_and(TranscriptScroll::away) {
         framed = framed.child(to_tail_button(view, cx));
     }
@@ -2757,12 +2768,16 @@ fn permission(
                     .max_h(theme::font(theme::Family::Conversation, theme::Role::Label) * 6.5)
                     .overflow_hidden()
                     .children(detail)
+                    .into_any_element()
             } else {
                 // The old safety net: a few very long wrapped lines are still capped and scroll.
-                region
-                    .max_h(px(theme::permission_detail_max_h()))
-                    .overflow_y_scroll()
-                    .children(detail)
+                crate::ui::kit::scroll_area(
+                    region
+                        .max_h(px(theme::permission_detail_max_h()))
+                        .overflow_y_scroll()
+                        .children(detail),
+                )
+                .into_any_element()
             })
         })
         // A request that offered no option at all is still worth drawing: it says the turn is

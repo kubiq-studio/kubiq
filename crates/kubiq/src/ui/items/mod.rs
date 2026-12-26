@@ -194,13 +194,15 @@ fn no_provider(cx: &mut Context<AppState>) -> AnyElement {
 }
 
 /// A scrolling column that takes the room that is left.
-pub(crate) fn scroll(id: &'static str) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(SharedString::from(id))
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .min_w(px(0.))
-        .overflow_y_scroll()
+pub(crate) fn scroll(id: &'static str) -> crate::ui::kit::ScrollArea<gpui::Stateful<gpui::Div>> {
+    crate::ui::kit::scroll_area(
+        div()
+            .id(SharedString::from(id))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .min_w(px(0.))
+            .overflow_y_scroll(),
+    )
 }

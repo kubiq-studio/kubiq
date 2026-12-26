@@ -165,7 +165,7 @@ pub fn overlay(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_run_tool_menu(cx)))
         .child(field)
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id("run-tool-list")
                 .flex()
@@ -173,7 +173,7 @@ pub fn overlay(
                 .max_h(px(LIST_MAX))
                 .overflow_y_scroll()
                 .children(children),
-        );
+        ));
 
     deferred(
         anchored()

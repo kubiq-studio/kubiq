@@ -23,47 +23,49 @@ pub fn empty_page(
 ) -> impl IntoElement {
     // The outer box scrolls when the section is short. The inner box centres, and grows past the
     // outer one rather than clipping its top.
-    div()
-        .id("empty-page")
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w(px(0.))
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .bg(theme::app_bg())
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w(px(0.))
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .p_4()
-                .child(
-                    Icon::new(icon)
-                        .with_size(Size::Large)
-                        .text_color(theme::text_faint()),
-                )
-                .child(
-                    div()
-                        .text_size(theme::font(theme::Family::Chrome, theme::Role::Title))
-                        .text_color(theme::text())
-                        .text_center()
-                        .child(SharedString::from(title.to_string())),
-                )
-                .child(
-                    div()
-                        .max_w(px(320.))
-                        .text_center()
-                        .text_size(theme::font(theme::Family::Chrome, theme::Role::Body))
-                        .text_color(theme::text_muted())
-                        .child(SharedString::from(note.to_string())),
-                )
-                .children(footer),
-        )
+    crate::ui::kit::scroll_area(
+        div()
+            .id("empty-page")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .bg(theme::app_bg())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .p_4()
+                    .child(
+                        Icon::new(icon)
+                            .with_size(Size::Large)
+                            .text_color(theme::text_faint()),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme::font(theme::Family::Chrome, theme::Role::Title))
+                            .text_color(theme::text())
+                            .text_center()
+                            .child(SharedString::from(title.to_string())),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(320.))
+                            .text_center()
+                            .text_size(theme::font(theme::Family::Chrome, theme::Role::Body))
+                            .text_color(theme::text_muted())
+                            .child(SharedString::from(note.to_string())),
+                    )
+                    .children(footer),
+            ),
+    )
 }
 
 /// The footer a rail mode with no screen behind it carries.

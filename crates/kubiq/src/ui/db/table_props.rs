@@ -215,16 +215,18 @@ pub(super) struct Edit<'a> {
 
 /// A view that scrolls as one column.
 pub(super) fn scroller(key: &str, body: Div) -> AnyElement {
-    div()
-        .id(eid("db-tbl-props-body", key))
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .p_4()
-        .child(body)
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id(eid("db-tbl-props-body", key))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .p_4()
+            .child(body),
+    )
+    .into_any_element()
 }
 
 /// A row's action that calls `f` with the tab's key and `name`.
@@ -599,7 +601,7 @@ pub(super) fn grid(
         .flex_1()
         .min_h(px(0.))
         .children(add.map(|add| bar().child(add)))
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id(eid(id, key))
                 .flex()
@@ -610,7 +612,7 @@ pub(super) fn grid(
                 .child(header)
                 .children(body)
                 .when(empty, |this| this.child(note("None", theme::text_faint()))),
-        )
+        ))
         .into_any_element()
 }
 
@@ -1143,7 +1145,7 @@ fn privileges(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> An
                     .to_string(),
             ))
         })
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id(eid("db-tbl-privileges", edit.key))
                 .flex()
@@ -1154,7 +1156,7 @@ fn privileges(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> An
                 .child(header)
                 .children(body)
                 .when(empty, |this| this.child(note("None", theme::text_faint()))),
-        )
+        ))
         .into_any_element()
 }
 

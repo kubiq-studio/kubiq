@@ -37,27 +37,38 @@ pub fn render(at: &PullRef, held: &PullView, cx: &mut Context<AppState>) -> AnyE
     let page = f32::from(held.list.viewport_bounds().size.width);
     let width = patch_width(held.widest).max(page);
     let rows = held.rows.clone();
+    // The bar stays at the panel's edge while the patch moves sideways under it.
     div()
-        .id("pull-files")
+        .relative()
+        .pr(crate::ui::kit::list_gutter(&held.list, cx))
         .flex()
         .flex_1()
         .min_h(px(0.))
         .min_w(px(0.))
-        .overflow_x_scroll()
         .child(
-            div().h_full().min_w_full().w(px(width)).flex().child(
-                list(held.list.clone(), move |ix, window, cx| {
-                    if page == 0. {
-                        window.request_animation_frame();
-                    }
-                    let Some(row) = rows.get(ix) else {
-                        return div().into_any_element();
-                    };
-                    draw(row, ix, &at, width, &view, window, cx)
-                })
-                .size_full(),
-            ),
+            div()
+                .id("pull-files")
+                .flex()
+                .flex_1()
+                .min_h(px(0.))
+                .min_w(px(0.))
+                .overflow_x_scroll()
+                .child(
+                    div().h_full().min_w_full().w(px(width)).flex().child(
+                        list(held.list.clone(), move |ix, window, cx| {
+                            if page == 0. {
+                                window.request_animation_frame();
+                            }
+                            let Some(row) = rows.get(ix) else {
+                                return div().into_any_element();
+                            };
+                            draw(row, ix, &at, width, &view, window, cx)
+                        })
+                        .size_full(),
+                    ),
+                ),
         )
+        .child(crate::ui::kit::list_scrollbar("pull-files-bar", &held.list))
         .into_any_element()
 }
 

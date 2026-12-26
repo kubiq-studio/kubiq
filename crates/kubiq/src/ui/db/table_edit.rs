@@ -143,7 +143,7 @@ pub(super) fn pending(
             .when_some(tab.batch_error.clone(), |this, error| {
                 this.child(strip("db-props-error", theme::danger(), error))
             })
-            .child(
+            .child(crate::ui::kit::scroll_area(
                 div()
                     .id(eid("db-props-pending", key))
                     .flex()
@@ -157,7 +157,7 @@ pub(super) fn pending(
                     .font_family(theme::MONO_FONT)
                     .text_size(theme::font(Family::Content, Role::Body))
                     .children(blocks),
-            )
+            ))
             .into_any_element(),
     )
 }

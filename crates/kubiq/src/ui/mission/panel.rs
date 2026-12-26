@@ -131,7 +131,7 @@ pub fn render(
         .child(phase_line(app, task_id, mission, cx))
         .children(review_handoff(app, task_id, mission, cx))
         .child(progress(work, task_id, mission, cx))
-        .child(sections)
+        .child(crate::ui::kit::scroll_area(sections))
         .child(guidance(app, task_id, view.guidance_to_running, window, cx))
         .children(super::menu::overlay(app, task_id, cx))
         .into_any_element()

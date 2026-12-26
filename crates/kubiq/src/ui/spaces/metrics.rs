@@ -895,13 +895,13 @@ impl Render for Metrics {
             .flex_col()
             .gap_2();
         let Some(now) = self.last() else {
-            return match phase {
+            return crate::ui::kit::scroll_area(match phase {
                 Phase::Ready | Phase::Loading => page.p_3().child(kit::loading(
                     "stats-wait",
                     Some("Waiting for the first numbers"),
                 )),
                 _ => page.p_3().child(quiet("The space does not run.")),
-            };
+            });
         };
         let stopped = matches!(phase, Phase::Crashed(_) | Phase::Closed);
         let column = |all: Vec<AnyElement>| {
@@ -920,32 +920,34 @@ impl Render for Metrics {
             self.drawing(now),
         ];
         let right: Vec<AnyElement> = right.into_iter().flatten().collect();
-        page.when(stopped, |this| {
-            this.child(small(
-                "The space stopped. These are its last numbers.",
-                theme::warning(),
-            ))
-        })
-        .child(self.overview(now))
-        .child(
-            small(
-                "The space reports busy time, timers, steps, handlers and heap about itself. \
+        crate::ui::kit::scroll_area(
+            page.when(stopped, |this| {
+                this.child(small(
+                    "The space stopped. These are its last numbers.",
+                    theme::warning(),
+                ))
+            })
+            .child(self.overview(now))
+            .child(
+                small(
+                    "The space reports busy time, timers, steps, handlers and heap about itself. \
                  Kubiq measures the rest.",
-                theme::text_faint(),
+                    theme::text_faint(),
+                )
+                .px_1(),
             )
-            .px_1(),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_start()
-                .gap_2()
-                .child(column(vec![
-                    self.event_loop(now, step_limit),
-                    self.memory(now),
-                ]))
-                .when(!right.is_empty(), |this| this.child(column(right))),
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap_2()
+                    .child(column(vec![
+                        self.event_loop(now, step_limit),
+                        self.memory(now),
+                    ]))
+                    .when(!right.is_empty(), |this| this.child(column(right))),
+            ),
         )
     }
 }

@@ -1262,21 +1262,23 @@ fn tree(this: &SourceEditor, cx: &mut Context<SourceEditor>) -> AnyElement {
     });
     let lines: Vec<AnyElement> = lines.map(|l| l.into_any_element()).collect();
     let more = this.files.as_ref().is_some_and(|f| f.more);
-    div()
-        .id("source-files")
-        .w(px(TREE))
-        .flex_none()
-        .h_full()
-        .py_1()
-        .overflow_y_scroll()
-        .bg(theme::pane_bg())
-        .border_r_1()
-        .border_color(theme::border())
-        .children(lines)
-        .when(more, |this| {
-            this.child(quiet("There are more files than this list holds.".into()))
-        })
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id("source-files")
+            .w(px(TREE))
+            .flex_none()
+            .h_full()
+            .py_1()
+            .overflow_y_scroll()
+            .bg(theme::pane_bg())
+            .border_r_1()
+            .border_color(theme::border())
+            .children(lines)
+            .when(more, |this| {
+                this.child(quiet("There are more files than this list holds.".into()))
+            }),
+    )
+    .into_any_element()
 }
 
 /// The mark of a change that is not saved.
@@ -1545,14 +1547,14 @@ fn strip(this: &SourceEditor, cx: &mut Context<SourceEditor>) -> AnyElement {
                 })),
         )
         .when(open, |this| {
-            this.child(
+            this.child(crate::ui::kit::scroll_area(
                 div()
                     .id("source-problems")
                     .max_h(px(PROBLEMS))
                     .pb_1()
                     .overflow_y_scroll()
                     .children(list),
-            )
+            ))
         })
         .into_any_element()
 }

@@ -94,7 +94,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                     .into_any_element(),
             ),
         ))
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id("stats-page")
                 .flex_1()
@@ -111,7 +111,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                         .gap_6()
                         .child(page),
                 ),
-        )
+        ))
         .into_any_element()
 }
 

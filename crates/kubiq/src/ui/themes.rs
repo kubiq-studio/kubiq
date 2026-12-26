@@ -273,7 +273,7 @@ fn token_list(app: &AppState, editor: &ThemeEditor, cx: &mut Context<AppState>) 
         }
     }
 
-    list.into_any_element()
+    crate::ui::kit::scroll_area(list).into_any_element()
 }
 
 /// The picker, the contrast warning, and the one control that takes a token back.
@@ -354,15 +354,17 @@ fn contrast_warning(token: &str) -> Option<String> {
 /// The live specimen: every token the palette resolves to, drawn by the style reference's own
 /// renderer so what an author sees is what the window is actually painting.
 fn specimen() -> AnyElement {
-    div()
-        .id("theme-editor-specimen")
-        .flex_none()
-        .h(px(theme::theme_specimen_height()))
-        .overflow_y_scroll()
-        .border_t_1()
-        .border_color(theme::border())
-        .child(crate::ui::sink::style::tokens())
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id("theme-editor-specimen")
+            .flex_none()
+            .h(px(theme::theme_specimen_height()))
+            .overflow_y_scroll()
+            .border_t_1()
+            .border_color(theme::border())
+            .child(crate::ui::sink::style::tokens()),
+    )
+    .into_any_element()
 }
 
 /// The name prompt **New theme…** raises. The editor renames a theme on its own page

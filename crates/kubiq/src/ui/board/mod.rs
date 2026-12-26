@@ -491,9 +491,10 @@ fn toolbar(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> impl 
                 } else {
                     IconName::Search
                 };
-                let press: ClickAction = Rc::new(
-                    cx.listener(move |this, _, window, cx| this.browse_items(purpose, window, cx)),
-                );
+                let press: ClickAction =
+                    Rc::new(cx.listener(move |this, _, window, cx| {
+                        this.browse_items(purpose, window, cx)
+                    }));
                 actions = actions.item(
                     StripItem::element(
                         id,
@@ -716,12 +717,14 @@ fn column(app: &AppState, status: Status, cx: &mut Context<AppState>) -> AnyElem
             .into_any_element()
     } else {
         div()
+            .relative()
             .id(("board-column-body", key))
             .flex()
             .flex_col()
             .flex_1()
             .min_h(px(0.))
             .p_2()
+            .pr(crate::ui::kit::list_gutter(&list_state, cx).max(px(8.)))
             .on_scroll_wheel(cx.listener(|_, _: &ScrollWheelEvent, _, cx| cx.stop_propagation()))
             // `gpui::list` sizes itself to its rows' measured height, not the flex space it is
             // given (`T-108`'s change, see `column_tail`), so on a lane shorter than its column
@@ -743,7 +746,7 @@ fn column(app: &AppState, status: Status, cx: &mut Context<AppState>) -> AnyElem
                 this.drop_task(status, None, cx);
             }))
             .child(
-                list(list_state, move |ix, window, cx| {
+                list(list_state.clone(), move |ix, window, cx| {
                     // Rows are drawn lazily, after the tab's own draw has ended.
                     crate::state::board::with_view_board(row_board.clone(), || {
                         render_row(&rows, ix, status, &view, window, cx)
@@ -752,6 +755,10 @@ fn column(app: &AppState, status: Status, cx: &mut Context<AppState>) -> AnyElem
                 .flex_1()
                 .min_h(px(0.)),
             )
+            .child(crate::ui::kit::list_scrollbar(
+                ("board-column-bar", key),
+                &list_state,
+            ))
             .into_any_element()
     };
 

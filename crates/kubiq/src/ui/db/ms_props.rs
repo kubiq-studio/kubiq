@@ -841,7 +841,7 @@ fn permissions(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> A
         .flex_1()
         .min_h(px(0.))
         .children(add.map(|add| bar().child(add)))
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id(eid("db-ms-permissions", edit.key))
                 .flex()
@@ -872,7 +872,7 @@ fn permissions(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> A
                         None,
                     ))
                 }),
-        )
+        ))
         .into_any_element()
 }
 

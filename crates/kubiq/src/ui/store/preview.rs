@@ -213,7 +213,7 @@ fn body(preview: &StorePreview) -> AnyElement {
                         .child("Only the first part is shown. Use Open for the whole file."),
                 );
             }
-            scroll.into_any_element()
+            crate::ui::kit::scroll_area(scroll).into_any_element()
         }
     }
 }

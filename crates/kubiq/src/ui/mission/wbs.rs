@@ -443,20 +443,22 @@ fn table(
         .map(|task| row(work, tasks, task, arranged, view, marks, cx))
         .collect();
 
-    div()
-        .id("mission-wbs-table")
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w(px(0.))
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .child(head())
-        .when(body.is_empty(), |body| {
-            body.child(nothing("No tasks in this state."))
-        })
-        .children(body)
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id("mission-wbs-table")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .child(head())
+            .when(body.is_empty(), |body| {
+                body.child(nothing("No tasks in this state."))
+            })
+            .children(body),
+    )
+    .into_any_element()
 }
 
 fn head() -> AnyElement {

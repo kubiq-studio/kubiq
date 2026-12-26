@@ -275,7 +275,7 @@ fn summary(
         .iter()
         .map(|section| section_card(section, cx))
         .collect::<Vec<_>>();
-    root.child(
+    root.child(crate::ui::kit::scroll_area(
         div()
             .id("discovery-summary")
             .flex()
@@ -287,7 +287,7 @@ fn summary(
             .py_3()
             .pr_3()
             .children(cards),
-    )
+    ))
     .into_any_element()
 }
 

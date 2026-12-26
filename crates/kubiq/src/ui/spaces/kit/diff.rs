@@ -304,11 +304,11 @@ pub fn draw(ext: &ExtCtx) -> AnyElement {
             })
             .collect::<Vec<_>>()
     };
-    root.child(
+    root.child(crate::ui::kit::scroll_area(
         uniform_list(ext.eid("diff"), count, rows)
             .flex_1()
             .min_h(px(0.)),
-    )
+    ))
     .into_any_element()
 }
 

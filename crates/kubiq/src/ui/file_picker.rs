@@ -164,7 +164,8 @@ pub fn render(
             .child(header(picker, cx))
             .children(host_browse_banner(app, cx))
             .child(field(app, picker, window, cx))
-            .child(
+            .child(crate::ui::kit::scroll_area_with(
+                &app.picker_scroll,
                 div()
                     .id("file-picker-rows")
                     .flex()
@@ -172,10 +173,9 @@ pub fn render(
                     .flex_1()
                     .min_h(px(0.))
                     .overflow_y_scroll()
-                    .track_scroll(&app.picker_scroll)
                     .children(nothing.then(|| empty_panel("Nothing matches")))
                     .children(rows),
-            )
+            ))
             .child(footer(app, picker, cx))
             .child(grip(cx))
             // A picker that does not hold the window goes away when attention leaves it. A modal one

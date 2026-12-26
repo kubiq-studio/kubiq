@@ -418,88 +418,90 @@ fn tree(
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let rows = flatten(&state.plan.root, &state.collapsed);
-    div()
-        .id(crate::ui::eid2("db-plan-scroll", session, result))
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .children(rows.into_iter().enumerate().map(|(ix, row)| {
-            let has_children = !row.node.children.is_empty();
-            let hot = state.hot.as_ref() == Some(&row.path);
-            let glyph = match (has_children, row.collapsed) {
-                (false, _) => " ",
-                (true, true) => "▸",
-                (true, false) => "▾",
-            };
-            let mut line = div()
-                .id(crate::ui::eid2(
-                    "db-plan-row",
-                    session,
-                    format!("{result}-{ix}"),
-                ))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .pl(px(theme::scaled(8.0 + 16.0 * row.depth as f32)))
-                .pr_2()
-                .py_0p5()
-                .text_size(theme::font(Family::Content, Role::Body))
-                .when(hot, |this| this.bg(theme::db_plan_hot()))
-                .when(!hot, |this| this.hover(|s| s.bg(theme::hover())))
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(theme::scaled(12.0)))
-                        .text_color(theme::text_faint())
-                        .child(glyph),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text())
-                        .child(SharedString::from(row.node.label.clone())),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(theme::font(Family::Content, Role::Meta))
-                        .text_color(theme::text_muted())
-                        .child(SharedString::from(
-                            row.node.detail.clone().unwrap_or_default(),
-                        )),
-                )
-                .when(hot, |this| {
-                    this.child(mono(
-                        match state.metric {
-                            Some(Metric::Ms) => "slowest",
-                            _ => "costliest",
-                        },
-                        theme::danger(),
+    crate::ui::kit::scroll_area(
+        div()
+            .id(crate::ui::eid2("db-plan-scroll", session, result))
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .children(rows.into_iter().enumerate().map(|(ix, row)| {
+                let has_children = !row.node.children.is_empty();
+                let hot = state.hot.as_ref() == Some(&row.path);
+                let glyph = match (has_children, row.collapsed) {
+                    (false, _) => " ",
+                    (true, true) => "▸",
+                    (true, false) => "▾",
+                };
+                let mut line = div()
+                    .id(crate::ui::eid2(
+                        "db-plan-row",
+                        session,
+                        format!("{result}-{ix}"),
                     ))
-                })
-                .when_some(estimate_text(row.node), |this, text| {
-                    this.child(mono(text, theme::text_faint()))
-                })
-                .when_some(actual_text(row.node), |this, text| {
-                    this.child(mono(text, theme::accent()))
-                });
-            if has_children {
-                line = line.cursor_pointer().on_click(click(
-                    cx,
-                    session,
-                    result,
-                    PlanAction::Toggle(row.path.clone()),
-                ));
-            }
-            line
-        }))
-        .into_any_element()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .pl(px(theme::scaled(8.0 + 16.0 * row.depth as f32)))
+                    .pr_2()
+                    .py_0p5()
+                    .text_size(theme::font(Family::Content, Role::Body))
+                    .when(hot, |this| this.bg(theme::db_plan_hot()))
+                    .when(!hot, |this| this.hover(|s| s.bg(theme::hover())))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(theme::scaled(12.0)))
+                            .text_color(theme::text_faint())
+                            .child(glyph),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(SharedString::from(row.node.label.clone())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(theme::font(Family::Content, Role::Meta))
+                            .text_color(theme::text_muted())
+                            .child(SharedString::from(
+                                row.node.detail.clone().unwrap_or_default(),
+                            )),
+                    )
+                    .when(hot, |this| {
+                        this.child(mono(
+                            match state.metric {
+                                Some(Metric::Ms) => "slowest",
+                                _ => "costliest",
+                            },
+                            theme::danger(),
+                        ))
+                    })
+                    .when_some(estimate_text(row.node), |this, text| {
+                        this.child(mono(text, theme::text_faint()))
+                    })
+                    .when_some(actual_text(row.node), |this, text| {
+                        this.child(mono(text, theme::accent()))
+                    });
+                if has_children {
+                    line = line.cursor_pointer().on_click(click(
+                        cx,
+                        session,
+                        result,
+                        PlanAction::Toggle(row.path.clone()),
+                    ));
+                }
+                line
+            })),
+    )
+    .into_any_element()
 }
 
 #[cfg(test)]

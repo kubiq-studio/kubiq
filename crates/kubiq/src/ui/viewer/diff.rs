@@ -104,7 +104,7 @@ pub fn render(diff: &FileDiff, layout: ViewLayout) -> AnyElement {
     let count = rows.flat.len();
     let width = content_width(rows.max_chars, side_by_side);
 
-    let mut body = super::surface().child(
+    let mut body = super::surface().child(crate::ui::kit::scroll_area(
         uniform_list("diff-body", count, move |range, _window, _cx| {
             range
                 .filter_map(|index| rows.flat.get(index).map(|row| draw(row, width)))
@@ -115,7 +115,7 @@ pub fn render(diff: &FileDiff, layout: ViewLayout) -> AnyElement {
         .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
         .flex_1()
         .min_h(px(0.)),
-    );
+    ));
 
     if diff.truncated {
         body = body.child(div().flex().flex_none().child(super::note(

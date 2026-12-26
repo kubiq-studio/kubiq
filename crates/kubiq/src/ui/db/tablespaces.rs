@@ -184,7 +184,7 @@ fn list(
         .border_r(px(theme::hairline()))
         .border_color(theme::border())
         .child(toolbar)
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id(eid("db-spaces-list", key))
                 .flex()
@@ -202,7 +202,7 @@ fn list(
                             .child("No tablespace matches."),
                     )
                 }),
-        )
+        ))
         .into_any_element()
 }
 
@@ -556,7 +556,10 @@ fn detail(
                 .child(form_group("Tablespace", rows))
                 .children(notes),
         );
-    frame.child(head).child(body).into_any_element()
+    frame
+        .child(head)
+        .child(crate::ui::kit::scroll_area(body))
+        .into_any_element()
 }
 
 // ── The pending strip, the dialog and the confirm ───────────────────
@@ -658,7 +661,7 @@ fn pending(
             .when_some(tab.batch_error.clone(), |this, error| {
                 this.child(strip("db-spaces-batch-error", theme::danger(), error))
             })
-            .child(
+            .child(crate::ui::kit::scroll_area(
                 div()
                     .id(eid("db-spaces-pending", key))
                     .flex()
@@ -672,7 +675,7 @@ fn pending(
                     .font_family(theme::MONO_FONT)
                     .text_size(theme::font(Family::Content, Role::Body))
                     .children(blocks),
-            )
+            ))
             .into_any_element(),
     )
 }

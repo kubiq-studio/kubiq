@@ -383,7 +383,7 @@ fn quick_list(
         .border_r_1()
         .border_color(theme::border())
         .child(filter_field(app, window, cx))
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id("quick-open")
                 .flex()
@@ -393,7 +393,7 @@ fn quick_list(
                 .overflow_y_scroll()
                 .children(nothing.then(|| empty_panel("Nothing matches")))
                 .children(rows),
-        )
+        ))
         .into_any_element()
 }
 
@@ -531,7 +531,7 @@ fn workspace_section(
             }),
         ));
     }
-    body.into_any_element()
+    crate::ui::kit::scroll_area(body).into_any_element()
 }
 
 /// One row of another workspace's section: the twisty, the icon, the name and the git badge.
@@ -1016,7 +1016,8 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
         ))
         .children(bookmarks_section(app, cx))
         .child(filter_field(app, window, cx))
-        .child(
+        .child(crate::ui::kit::scroll_area_with(
+            &app.explorer_scroll,
             div()
                 .id("explorer-tree")
                 // The tree is a focus of its own, separate from the filter above it. Every key the
@@ -1027,7 +1028,6 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 .flex_1()
                 .min_h(px(0.))
                 .overflow_y_scroll()
-                .track_scroll(&app.explorer_scroll)
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -1086,7 +1086,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 }))
                 .children(filtered_out.then(|| empty_panel("Nothing matches")))
                 .children(rows),
-        );
+        ));
 
     if menu_open && let Some(menu) = menu {
         let epoch = menu.epoch;
@@ -1541,7 +1541,7 @@ fn bookmarks_section(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyEl
                 cx.listener(|this, _, _, cx| this.toggle_bookmarks_section(cx)),
             ))
             .when(open, |this| {
-                this.child(
+                this.child(crate::ui::kit::scroll_area(
                     div()
                         .id("explorer-bookmark-rows")
                         .flex()
@@ -1550,7 +1550,7 @@ fn bookmarks_section(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyEl
                         .max_h(px(180.))
                         .overflow_y_scroll()
                         .children(rows),
-                )
+                ))
             })
             .into_any_element(),
     )

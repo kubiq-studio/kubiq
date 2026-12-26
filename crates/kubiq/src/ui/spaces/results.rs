@@ -123,14 +123,14 @@ pub fn panel(this: &SourceEditor, cx: &mut Context<SourceEditor>) -> Option<AnyE
                     }),
             )
             .when(!rows.is_empty(), |panel| {
-                panel.child(
+                panel.child(crate::ui::kit::scroll_area(
                     div()
                         .id("space-tests")
                         .max_h(px(HEIGHT))
                         .pb_1()
                         .overflow_y_scroll()
                         .children(rows),
-                )
+                ))
             })
             .into_any_element(),
     )

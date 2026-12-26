@@ -64,7 +64,7 @@ fn preview(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     ctx.show_bindings = true;
     let fills = ctx.fills();
 
-    div()
+    let page = div()
         .id("a2ui-preview")
         .flex()
         .flex_col()
@@ -92,8 +92,11 @@ fn preview(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                 .text_size(theme::font(Family::Chrome, Role::Meta))
                 .into_any_element()
         }))
-        .child(crate::ui::a2ui::render(&ctx))
-        .into_any_element()
+        .child(crate::ui::a2ui::render(&ctx));
+    match fills {
+        true => page.into_any_element(),
+        false => crate::ui::kit::scroll_area(page).into_any_element(),
+    }
 }
 
 /// The payload the reader edits, over the two things the surface drawn from it produces.
@@ -249,7 +252,7 @@ fn lower(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                     }),
                 ),
         )
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id("a2ui-lower")
                 .flex_1()
@@ -257,7 +260,7 @@ fn lower(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                 .p_2()
                 .overflow_y_scroll()
                 .child(body),
-        )
+        ))
         .into_any_element()
 }
 

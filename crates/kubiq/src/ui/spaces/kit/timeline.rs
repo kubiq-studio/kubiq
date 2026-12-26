@@ -115,7 +115,17 @@ pub fn draw(ext: &ExtCtx) -> AnyElement {
             entry(&key, &entries, index, index + 1 == count, &press)
         };
         return root
-            .child(list(state, rows).flex_1().min_h(px(0.)).w_full().py_2())
+            .relative()
+            // Room for the bar, so it covers no end of a line.
+            .pr_3p5()
+            .child(
+                list(state.clone(), rows)
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
+                    .py_2(),
+            )
+            .child(crate::ui::kit::list_scrollbar(ext.eid("bar"), &state))
             .into_any_element();
     }
     let over = count.saturating_sub(DRAWN);

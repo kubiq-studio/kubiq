@@ -117,22 +117,24 @@ pub(crate) fn scene_body(
 
 /// Blocks at a width that a person can read, with a scroll of their own.
 pub(crate) fn blocks_body(key: &str, blocks: &crate::state::a2ui::Parsed) -> AnyElement {
-    div()
-        .id(crate::ui::eid("blocks", key))
-        .size_full()
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .bg(theme::app_bg())
-        .p_4()
-        .child(
-            div()
-                .w_full()
-                .max_w(px(theme::FIGURE_BLOCKS_WIDTH))
-                .mx_auto()
-                .child(crate::ui::a2ui::still(blocks)),
-        )
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id(crate::ui::eid("blocks", key))
+            .size_full()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .bg(theme::app_bg())
+            .p_4()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(theme::FIGURE_BLOCKS_WIDTH))
+                    .mx_auto()
+                    .child(crate::ui::a2ui::still(blocks)),
+            ),
+    )
+    .into_any_element()
 }
 
 /// The caller's own controls, Close and Copy, plus the reminder of how to get back to fitted. The

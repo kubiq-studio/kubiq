@@ -362,5 +362,6 @@ pub use render::TerminalRenderer;
 pub use terminal::TerminalState;
 pub use view::{
     BellCallback, ClipboardLoadCallback, ClipboardStoreCallback, ExitCallback, KEY_CONTEXT,
-    KeyHandler, ResizeCallback, TerminalConfig, TerminalView, TitleCallback, install_key_bindings,
+    KeyHandler, ResizeCallback, Scrollback, TerminalConfig, TerminalView, TitleCallback,
+    install_key_bindings,
 };

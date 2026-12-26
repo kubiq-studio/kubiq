@@ -274,10 +274,10 @@ pub fn explorer(app: &AppState, window: &mut Window, cx: &mut Context<AppState>)
             })
             .collect::<Vec<AnyElement>>()
     })
-    .track_scroll(&app.tests_scroll)
     .flex_1()
     .min_h(px(0.));
-    root.child(list).into_any_element()
+    root.child(crate::ui::kit::scroll_area_with(&app.tests_scroll, list))
+        .into_any_element()
 }
 
 /// The toolbar: run all, rerun failed, run the ticked nodes, cancel, discover.
@@ -509,7 +509,7 @@ pub fn results(app: &AppState, _window: &mut Window, cx: &mut Context<AppState>)
         None => empty_panel("Select a test to see its result.").into_any_element(),
     };
     panel()
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id("tests-results")
                 .flex()
@@ -518,7 +518,7 @@ pub fn results(app: &AppState, _window: &mut Window, cx: &mut Context<AppState>)
                 .min_h(px(0.))
                 .overflow_y_scroll()
                 .child(body),
-        )
+        ))
         .into_any_element()
 }
 

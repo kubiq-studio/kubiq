@@ -427,13 +427,13 @@ fn console(s: &SpaceView, window: &mut Window, cx: &mut Context<SpaceView>) -> A
                     }),
                 )),
         )
-        .child(
+        .child(crate::ui::kit::scroll_area_with(
+            &s.dev.scroll,
             div()
                 .id("console-lines")
                 .flex_1()
                 .min_h(px(0.))
                 .overflow_y_scroll()
-                .track_scroll(&s.dev.scroll)
                 .border_t_1()
                 .border_color(theme::border())
                 .when(hidden > 0, |this| {
@@ -443,7 +443,7 @@ fn console(s: &SpaceView, window: &mut Window, cx: &mut Context<SpaceView>) -> A
                 })
                 .when(rows.is_empty(), |this| this.child(quiet("No lines.")))
                 .children(rows),
-        )
+        ))
         .child(
             div()
                 .flex_none()
@@ -627,7 +627,7 @@ fn inspector(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                     .text_color(theme::text_faint())
                     .child(title.to_string()),
             )
-            .child(
+            .child(crate::ui::kit::scroll_area(
                 div()
                     .id(id)
                     .flex_1()
@@ -635,7 +635,7 @@ fn inspector(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                     .overflow_y_scroll()
                     .pb_2()
                     .children(body),
-            )
+            ))
     };
     let mut detail = Vec::new();
     if let Some(id) = &picked {
@@ -670,7 +670,7 @@ fn inspector(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
     div()
         .size_full()
         .flex()
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id("inspect-list")
                 .w(px(220.))
@@ -679,7 +679,7 @@ fn inspector(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                 .overflow_y_scroll()
                 .when(list.is_empty(), |this| this.child(quiet("No surfaces.")))
                 .children(list),
-        )
+        ))
         .children(detail)
         .into_any_element()
 }
@@ -956,7 +956,7 @@ fn messages(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                 .flex()
                 .border_t_1()
                 .border_color(theme::border())
-                .child(
+                .child(crate::ui::kit::scroll_area(
                     div()
                         .id("messages")
                         .flex_1()
@@ -964,21 +964,23 @@ fn messages(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                         .h_full()
                         .overflow_y_scroll()
                         .children(rows),
-                )
+                ))
                 .children(picked.map(|m| {
                     let pretty = serde_json::from_str::<Value>(&m.body)
                         .and_then(|v| serde_json::to_string_pretty(&v))
                         .unwrap_or_else(|_| m.body.clone());
-                    div()
-                        .id("message-body")
-                        .flex_1()
-                        .min_w(px(0.))
-                        .h_full()
-                        .overflow_y_scroll()
-                        .p_3()
-                        .border_l_1()
-                        .border_color(theme::border())
-                        .child(mono(pretty, theme::text_muted()).text_size(meta()))
+                    crate::ui::kit::scroll_area(
+                        div()
+                            .id("message-body")
+                            .flex_1()
+                            .min_w(px(0.))
+                            .h_full()
+                            .overflow_y_scroll()
+                            .p_3()
+                            .border_l_1()
+                            .border_color(theme::border())
+                            .child(mono(pretty, theme::text_muted()).text_size(meta())),
+                    )
                 })),
         )
         .into_any_element()

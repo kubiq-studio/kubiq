@@ -40,28 +40,30 @@ use crate::ui::kit::{KubiqIcon, Slider};
 use crate::ui::{handler, hsv, indexed};
 
 pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
-    div()
-        .id("sink-style")
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w(px(0.))
-        .min_h(px(0.))
-        .bg(theme::app_bg())
-        .overflow_y_scroll()
-        .child(tokens())
-        .child(typography())
-        .child(surfaces(cx))
-        .child(controls(app, cx))
-        .child(ribbons())
-        .child(files(app, cx))
-        .child(colour(app, window, cx))
-        .child(fields(app, window, cx))
-        .child(settings_primitives(app, window, cx))
-        .child(settings_kit(app, window, cx))
-        .child(modals(cx))
-        .child(notifications(cx))
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id("sink-style")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .bg(theme::app_bg())
+            .overflow_y_scroll()
+            .child(tokens())
+            .child(typography())
+            .child(surfaces(cx))
+            .child(controls(app, cx))
+            .child(ribbons())
+            .child(files(app, cx))
+            .child(colour(app, window, cx))
+            .child(fields(app, window, cx))
+            .child(settings_primitives(app, window, cx))
+            .child(settings_kit(app, window, cx))
+            .child(modals(cx))
+            .child(notifications(cx)),
+    )
+    .into_any_element()
 }
 
 // ── Tokens ──────────────────────────────────────────────────────────
@@ -883,6 +885,29 @@ fn controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                         .leading(KubiqIcon::SizeInterfaceSmall)
                         .trailing(KubiqIcon::SizeInterfaceLarge),
                 )
+                .into_any_element(),
+        ),
+        labelled(
+            "scroll_area",
+            div()
+                .w(px(200.))
+                .h(px(80.))
+                .flex()
+                .flex_col()
+                .border_1()
+                .border_color(theme::border())
+                .child(crate::ui::kit::scroll_area(
+                    div()
+                        .id("sink-scroll")
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .overflow_y_scroll()
+                        .children(
+                            (1..=12).map(|n| div().px_2().flex_none().child(format!("Row {n}"))),
+                        ),
+                ))
                 .into_any_element(),
         ),
         labelled(

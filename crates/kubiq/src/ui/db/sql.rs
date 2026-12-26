@@ -717,7 +717,7 @@ fn results_area(tab: &DbSqlTab, cx: &mut Context<AppState>) -> AnyElement {
             )
         })
         .when_some(line, |this, (error, text)| {
-            this.child(
+            this.child(crate::ui::kit::scroll_area(
                 div()
                     .id(crate::ui::eid("db-sql-note", session))
                     .flex_none()
@@ -734,7 +734,7 @@ fn results_area(tab: &DbSqlTab, cx: &mut Context<AppState>) -> AnyElement {
                         theme::text_muted()
                     })
                     .child(text),
-            )
+            ))
         })
         .child(div().flex_1().min_h(px(0.)).child(body))
         .into_any_element()

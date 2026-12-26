@@ -999,17 +999,19 @@ impl Render for ManifestForm {
         self.fields.retain(|_, field| field.frame == frame);
 
         let column = div().max_w(px(760.)).flex().flex_col().gap_4();
-        div()
-            .id("space-manifest-form")
-            .size_full()
-            .overflow_y_scroll()
-            .p_4()
-            .on_action(cx.listener(|this, _: &SaveSource, window, cx| {
-                // What the field holds is saved too. The editor takes the key after this.
-                this.commit_all(window, cx);
-                cx.propagate();
-            }))
-            .child(column.children(body))
+        crate::ui::kit::scroll_area(
+            div()
+                .id("space-manifest-form")
+                .size_full()
+                .overflow_y_scroll()
+                .p_4()
+                .on_action(cx.listener(|this, _: &SaveSource, window, cx| {
+                    // What the field holds is saved too. The editor takes the key after this.
+                    this.commit_all(window, cx);
+                    cx.propagate();
+                }))
+                .child(column.children(body)),
+        )
     }
 }
 

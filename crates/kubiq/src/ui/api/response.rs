@@ -232,13 +232,15 @@ fn actions(
 }
 
 fn scroll(content: impl IntoElement) -> AnyElement {
-    div()
-        .id("api-answer")
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .child(content)
-        .into_any_element()
+    crate::ui::kit::scroll_area(
+        div()
+            .id("api-answer")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .child(content),
+    )
+    .into_any_element()
 }
 
 /// Says that an old exchange is on screen, and goes back to the last answer.
@@ -400,25 +402,27 @@ fn json(tab: &ApiTab, tree: &Arc<JsonTree>, key: &str, cx: &mut Context<AppState
     let (tree, selected) = (tree.clone(), tab.json_selected);
     let (view, key) = (cx.entity(), key.to_string());
     let font = f32::from(theme::font(Family::Content, Role::Dense));
-    uniform_list("api-json", rows.len(), move |range, _: &mut Window, _| {
-        range
-            .filter_map(|ix| {
-                let at = *rows.get(ix)?;
-                Some(json_line(
-                    &tree,
-                    at,
-                    // The first child of an open node is the next row.
-                    rows.get(ix + 1) == Some(&(at + 1)),
-                    selected == Some(at),
-                    font,
-                    &view,
-                    &key,
-                ))
-            })
-            .collect::<Vec<AnyElement>>()
-    })
-    .flex_1()
-    .min_h(px(0.))
+    crate::ui::kit::scroll_area(
+        uniform_list("api-json", rows.len(), move |range, _: &mut Window, _| {
+            range
+                .filter_map(|ix| {
+                    let at = *rows.get(ix)?;
+                    Some(json_line(
+                        &tree,
+                        at,
+                        // The first child of an open node is the next row.
+                        rows.get(ix + 1) == Some(&(at + 1)),
+                        selected == Some(at),
+                        font,
+                        &view,
+                        &key,
+                    ))
+                })
+                .collect::<Vec<AnyElement>>()
+        })
+        .flex_1()
+        .min_h(px(0.)),
+    )
     .into_any_element()
 }
 

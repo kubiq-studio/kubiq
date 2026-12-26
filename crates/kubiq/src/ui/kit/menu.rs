@@ -668,13 +668,13 @@ fn menu_panel(
                         .occlude()
                         .children(search_field)
                         // The search field stays in place while the rows scroll.
-                        .child(
+                        .child(crate::ui::kit::scroll_area(
                             div()
                                 .id("menu-rows")
                                 .max_h(px(MENU_MAX_H))
                                 .overflow_y_scroll()
                                 .children(rows),
-                        )
+                        ))
                         // The list is painted above whatever it hangs from — a modal's own body
                         // included, per `ui/kit/overlay.rs` — so a click on a row sits at the same
                         // screen point as a control underneath. Stopping it here is what keeps it

@@ -191,14 +191,14 @@ pub fn explore_dialog(app: &AppState, window: &Window, cx: &mut Context<AppState
                 ),
         )
         .child(strip)
-        .child(
+        .child(crate::ui::kit::scroll_area(
             div()
                 .id("providers-explore-list")
                 .flex_1()
                 .min_h(px(0.))
                 .overflow_y_scroll()
                 .child(list),
-        )
+        ))
         .into_any_element();
     let footer = div()
         .w_full()

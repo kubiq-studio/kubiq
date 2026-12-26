@@ -6100,21 +6100,23 @@ fn running(
             theme::text_muted(),
         ));
         body.push(
-            div()
-                .id("app-settings-login-links")
-                .flex_none()
-                .max_h(px(140.))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .children(
-                    links
-                        .iter()
-                        .enumerate()
-                        .map(|(index, url)| login_link_row(index, url.clone(), cx)),
-                )
-                .into_any_element(),
+            crate::ui::kit::scroll_area(
+                div()
+                    .id("app-settings-login-links")
+                    .flex_none()
+                    .max_h(px(140.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(
+                        links
+                            .iter()
+                            .enumerate()
+                            .map(|(index, url)| login_link_row(index, url.clone(), cx)),
+                    ),
+            )
+            .into_any_element(),
         );
     }
     body
