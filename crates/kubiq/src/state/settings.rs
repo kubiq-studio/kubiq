@@ -437,7 +437,10 @@ pub struct UiSettings {
     /// The `Availability::Always` rail modes the user has switched off, for every project and
     /// window. App-wide: a common mode is the application's, so a project's own
     /// `ViewPrefs::hidden_modes` is never read for one. Empty by default.
-    #[serde(default)]
+    #[serde(
+        default,
+        deserialize_with = "crate::state::prefs::hidden_without_retired"
+    )]
     pub hidden_modes: Vec<crate::state::workbench::RailMode>,
     /// The layout a new markdown tab opens in.
     #[serde(default)]

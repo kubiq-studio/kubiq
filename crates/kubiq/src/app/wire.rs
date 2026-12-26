@@ -844,6 +844,14 @@ impl AppState {
                 }
                 self.note_definition_scope(&project.record);
                 cx.global_mut::<WindowRegistry>().apply(project);
+                // The folder of a space, that this window asked for.
+                if host == HostRef::Local
+                    && let Some(editing) = self.editing_at(&root)
+                {
+                    self.arrive_at_space(editing, id, cx);
+                    cx.notify();
+                    return None;
+                }
                 // There is no clone-success message: a finished clone is a registered project, so
                 // this is where the modal learns it worked and gets out of the way.
                 if self.clone_in_flight() {
@@ -855,10 +863,7 @@ impl AppState {
                 // Whoever asked for it is the window that opens it.
                 if self.adding {
                     self.adding = false;
-                    match self.spaces.editing.take() {
-                        Some(editing) => self.arrive_at_space(editing, id, cx),
-                        None => self.take_project(id, cx),
-                    }
+                    self.take_project(id, cx);
                     // The rail the creation dialog chose belongs to this project alone.
                     if let Some((hidden, opted_in)) = self.adding_modes.take()
                         && let Some(open) = self.projects.get_mut(&id)

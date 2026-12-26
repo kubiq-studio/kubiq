@@ -86,6 +86,10 @@ pub enum WorkOp {
     Pack {
         path: String,
     },
+    /// The version to publish next, from what the registry has.
+    Next {
+        path: String,
+    },
     /// Check and test a folder, give it this version, and write its package into the registry,
     /// signed with the key of the user. Only the user asks for this. A published version never
     /// changes. It takes no turn of the other operations.
@@ -142,6 +146,10 @@ pub enum WorkReply {
         left_out: Vec<String>,
     },
     Forgotten,
+    /// A version that nobody has.
+    Next {
+        version: String,
+    },
     Files(Files),
     Text(Text),
     Written {

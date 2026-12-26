@@ -325,6 +325,16 @@ fn a_blob_naming_the_space_ide_restores_as_spaces_and_hides_nothing() {
     assert_eq!(view.hidden_modes, [RailMode::KB]);
 }
 
+/// Spaces is a mode of the application, so the list that hides it is the one of all projects.
+#[test]
+fn a_hidden_space_ide_does_not_hide_spaces_for_the_application() {
+    use kubiq::state::settings::UiSettings;
+    let mut blob = serde_json::to_value(UiSettings::default()).expect("a blob");
+    blob["hidden_modes"] = serde_json::json!(["kubiq.rail.space-ide", "kubiq.rail.sink"]);
+    let ui: UiSettings = serde_json::from_value(blob).expect("the settings");
+    assert_eq!(ui.hidden_modes, [RailMode::SINK]);
+}
+
 /// The decoder aliases. A blob written at schema 5 names the ten old variants, and every one of
 /// them still lands on the mode it always meant.
 #[test]

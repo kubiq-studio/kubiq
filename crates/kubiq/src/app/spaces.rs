@@ -93,18 +93,13 @@ impl AppState {
     /// Open the folder of a space as a project, with the space and its code in front (`D314`). An
     /// agent that starts there works in the folder, so its sandbox lets it write the files.
     pub fn edit_space(&mut self, name: String, path: String, ask: bool, cx: &mut Context<Self>) {
-        let known = WindowRegistry::read(cx).all().find(|p| {
-            let root = Path::new(&path);
-            relative_to_root(root, &p.record.path).as_deref() == Some("")
-                && self.bus.host_of_project(p.record.id) == HostRef::Local
-                && !self.bus.is_pinned(p.record.id)
-        });
-        let known = known.map(|p| p.record.id);
+        let known = self.project_around(&path, cx);
         let editing = Editing { name, path, ask };
-        if let Some(id) = known {
+        if let Some((id, rel)) = known
+            && rel.is_empty()
+        {
             return self.arrive_at_space(editing, id, cx);
         }
-        self.adding = true;
         let add = Message::AddProject {
             path: editing.path.clone(),
             name: Some(editing.name.clone()),
@@ -118,6 +113,28 @@ impl AppState {
         // Spaces are on this machine, whichever host serves the project in front.
         self.bus.send_to(HostRef::Local, add);
         cx.notify();
+    }
+
+    /// The innermost project of this machine that holds this path, and the path in it.
+    fn project_around(&self, path: &str, cx: &App) -> Option<(ProjectId, String)> {
+        WindowRegistry::read(cx)
+            .all()
+            .filter(|p| {
+                self.bus.host_of_project(p.record.id) == HostRef::Local
+                    && !self.bus.is_pinned(p.record.id)
+            })
+            .filter_map(|p| {
+                let rel = relative_to_root(Path::new(path), &p.record.path)?;
+                Some((p.record.id, rel))
+            })
+            .min_by_key(|(_, rel)| rel.len())
+    }
+
+    /// The project that `edit_space` asked for, when this new one is it.
+    pub(super) fn editing_at(&mut self, root: &str) -> Option<Editing> {
+        self.spaces.editing.take_if(|editing| {
+            relative_to_root(Path::new(&editing.path), root).as_deref() == Some("")
+        })
     }
 
     /// The project of a space is in the catalogue: go there, and show the space with its code.
@@ -148,8 +165,8 @@ impl AppState {
         });
     }
 
-    /// Start an agent on a space. One that is not in the project in front opens as its own project
-    /// first, because an agent may write only in the project that it starts in.
+    /// Start an agent on a space. An agent may write only in the project that it starts in, so a
+    /// space of another project is shown there first, and one of no project becomes its own.
     pub fn ask_space_agent(
         &mut self,
         name: String,
@@ -165,7 +182,13 @@ impl AppState {
             root.is_some_and(|p| relative_to_root(Path::new(&path), &p.record.path).is_some());
         match inside {
             true => agent::ask(self, &name, &path, window, cx),
-            false => self.edit_space(name, path, true, cx),
+            false => match self.project_around(&path, cx) {
+                Some((project, _)) => {
+                    let ask = true;
+                    self.arrive_at_space(Editing { name, path, ask }, project, cx)
+                }
+                None => self.edit_space(name, path, true, cx),
+            },
         }
     }
 

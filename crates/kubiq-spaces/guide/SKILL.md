@@ -99,7 +99,8 @@ browser and a bridge. Use one for the single view that needs it, and keep its co
 6. **Ask the user to look** in dark and light, in a wide and a narrow window, before and after real
    clicks. A check does not find a cut label, an empty panel or a wrong colour.
 7. **Ask for permissions last**, and for the least that works: [permissions.md](reference/permissions.md).
-8. **Pack it** with `space_pack {path}`: [package.md](reference/package.md).
+8. **Tell the user that it is ready to publish.** Pack it with `space_pack {path}` only when the user asks for
+   a package: [package.md](reference/package.md).
 
 ## Rules
 

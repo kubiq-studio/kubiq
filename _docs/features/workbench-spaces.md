@@ -78,14 +78,21 @@ space under test is the one that the user uses, so each save shows at once.
   order of the file. Problems show at their field and at their line, by the check that the engine uses.
 - **Tests** are `tests/*.json` in the space. Each one runs without a window, in a data folder of its own.
   So a test never meets the state of the running space. A space with no test gets one check: that it starts.
-- **Publish** puts a version into the registry. Kubiq refuses a version that the registry has, a space with
-  an error and a space with a failed test. Then it writes the version into the manifest and signs the
-  package. When the package cannot be written, the manifest gets its old version back.
+- **Publish** puts a version into the registry. Kubiq refuses a version that the registry has signed, a space
+  with an error and a space with a failed test. Then it writes the version into the manifest and signs the
+  package. The package has the files that the tests saw: a file that changed since then stops the publish.
+  When a publish fails, the registry has nothing new and the manifest gets its old version back.
+- **A publish does not stop.** Its dialog stays until the answer comes.
+- **The dialog proposes the next version** from the files of the registry. A package that is off the list
+  counts, and one with no signature does not. A publish replaces a package with no signature.
 - **All signed versions of a space share data and answers**, because the key and the id are the same. Kubiq
-  asks before it runs an older version than the last one.
+  asks before it runs an older version than the last one. A new space and a copy get an id with a random end,
+  so two spaces with one name do not share.
+- **A space can run under two projects at once.** All that run from one source write one state. A save of one
+  keeps the keys that another wrote. Each reads the values of the others when it starts again.
 - **Ask an agent** opens the new-agent dialog with the tools of `kubiq-spaces` and a first message that names
-  the space. The user starts it. A space that is not in the project in front opens as a project first, because
-  the sandbox of an agent gives it only the folder of its project.
+  the space. The user starts it. The sandbox of an agent gives it only the folder of its project. So Kubiq
+  goes to the project that holds the space first. A space that no project holds opens as its own project.
 
 ### The agent
 

@@ -7387,6 +7387,8 @@ registry, where its published versions are.
   other one. So it can write the space, and Kubiq opens no hole in the sandbox for it.
 - **The registry is a folder of packages.** A publish checks the space, runs its tests, writes the version
   into the manifest and signs the package. A version never changes, so an older one stays to go back to.
+- **The id of a new space has a random end.** The key and the id are the identity of a published space. Two
+  spaces with one name must not share data and answers.
 - **An agent never signs.** A signature gives the data and the answers of the last version to the next one.
   `space_pack` writes a package with no signature.
 

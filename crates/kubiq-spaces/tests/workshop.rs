@@ -4,10 +4,13 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use common::{manifest, space, write};
+use kubiq_spaces::host::House;
 use kubiq_spaces::package;
 use kubiq_spaces::proto::{Event, Request};
+use kubiq_spaces::scopes::Effective;
 use kubiq_spaces::testing::Setup;
 use kubiq_spaces::workshop::{
     self, Config, FileInfo, Kind, Listed, Place, Problem, Report, Severity, WorkOp, WorkReply,
@@ -140,8 +143,11 @@ fn a_copy_has_an_id_of_its_own_and_keeps_the_rest_of_the_manifest() {
     let root = Path::new(&copy.path);
     assert_eq!(root.file_name().unwrap(), "my-demo");
     let toml = std::fs::read_to_string(root.join("space.toml")).unwrap();
+    let id = copy.id.as_str();
+    let tail = id.strip_prefix("local.my-demo-").expect(id);
+    assert!(tail.len() == 8 && tail.chars().all(|c| c.is_ascii_hexdigit()));
     let wanted = COMMENTED
-        .replace("\"studio.demo\"", "\"local.my-demo\"")
+        .replace("\"studio.demo\"", &format!("\"{id}\""))
         .replace("'Demo'", "'My \"demo\"'");
     assert_eq!(toml, wanted);
     assert!(!root.join(".env").exists() && !root.join("node_modules").exists());
@@ -404,7 +410,8 @@ fn a_package_goes_into_the_library_opens_and_can_be_copied() {
     let (copy, _) = shop.copy(&packed.path, "From a package");
     let toml = std::fs::read_to_string(Path::new(&copy.path).join("space.toml")).unwrap();
     assert!(
-        toml.contains("id = \"local.from-a-package\" # the data"),
+        toml.contains(&format!("id = \"{}\" # the data", copy.id))
+            && copy.id.starts_with("local.from-a-package-"),
         "{toml}"
     );
     assert_eq!(shop.check(&copy.path).errors(), 0);
@@ -765,4 +772,133 @@ fn a_space_of_the_library_that_is_the_project_is_on_the_list_once() {
         .collect();
     assert_eq!(here.len(), 1);
     assert_eq!(here[0].kind, Kind::Project);
+}
+
+/// A space in a folder of its own, that is the project, ready to publish.
+fn own_space(shop: &mut Shop, home: &Path) -> (String, String) {
+    let (made, _) = shop.space(WorkOp::New {
+        name: "Board".into(),
+        template: "a2ui".into(),
+        place: Place::Folder(text(home)),
+    });
+    shop.setup.project = Some(PathBuf::from(&made.path));
+    shop.setup.worker = common::worker();
+    (made.path, made.id)
+}
+
+fn publish(shop: &Shop, path: &str, version: &str) -> Result<workshop::Packed, String> {
+    let (path, version) = (path.into(), version.into());
+    match shop.run(WorkOp::Publish { path, version })? {
+        WorkReply::Packed(packed) => Ok(packed),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn next(shop: &Shop, path: &str) -> String {
+    match shop.run(WorkOp::Next { path: path.into() }).unwrap() {
+        WorkReply::Next { version } => version,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What the registry has on the disk, also what is hidden.
+fn registry(shop: &Shop) -> Vec<String> {
+    let files = std::fs::read_dir(shop.config.library.join("packages"));
+    let mut names: Vec<String> = files
+        .into_iter()
+        .flatten()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The identity of a published space is the key and the id, so a shared id shares the data.
+#[test]
+fn two_spaces_with_one_name_have_two_ids() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut shop = shop();
+    let (_, first) = own_space(&mut shop, a.path());
+    let (_, second) = own_space(&mut shop, b.path());
+    assert!(first.starts_with("local.board-") && second.starts_with("local.board-"));
+    assert_ne!(first, second);
+}
+
+#[test]
+fn a_package_of_an_agent_does_not_take_a_version_from_the_user() {
+    let home = tempfile::tempdir().unwrap();
+    let mut shop = shop();
+    let (path, _) = own_space(&mut shop, home.path());
+    let packed = shop.pack(&path);
+    assert!(packed.signer.is_none());
+    assert_eq!(next(&shop, &path), "0.1.0");
+    let signed = publish(&shop, &path, "0.1.0").unwrap();
+    assert_eq!(signed.path, packed.path);
+    assert!(signed.signer.is_some());
+    assert_eq!(registry(&shop).len(), 1);
+
+    // Off the list it is still published.
+    shop.run(WorkOp::Forget { path: signed.path }).unwrap();
+    assert_eq!(next(&shop, &path), "0.1.1");
+}
+
+/// Rules that allow everything. A test asks for them when it starts, so this does its act then.
+struct AtTest<F>(F);
+
+impl<F: Fn() + Send + Sync> House for AtTest<F> {
+    fn rules(&self, _: &str, _: Option<&str>) -> Effective {
+        self.0();
+        Effective::default()
+    }
+    fn folder(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+}
+
+fn at_test(shop: &mut Shop, act: impl Fn() + Send + Sync + 'static) {
+    shop.setup.house = Some((Arc::new(AtTest(act)), None));
+}
+
+fn has_first_version(path: &str) -> bool {
+    let toml = std::fs::read_to_string(Path::new(path).join("space.toml")).unwrap();
+    toml.contains("version = \"0.1.0\"")
+}
+
+#[test]
+fn a_publish_that_fails_at_the_end_leaves_the_version_free() {
+    let home = tempfile::tempdir().unwrap();
+    let mut shop = shop();
+    let (path, _) = own_space(&mut shop, home.path());
+    let list = shop.config.library.join("added.json");
+    let held = std::fs::read(&list).unwrap();
+    // A damaged list does not take the package, which is signed by then.
+    at_test(&mut shop, {
+        let list = list.clone();
+        move || std::fs::write(&list, "broken").unwrap()
+    });
+    let why = publish(&shop, &path, "0.2.0").unwrap_err();
+    assert!(why.contains("damaged"), "{why}");
+    assert!(registry(&shop).is_empty(), "{:?}", registry(&shop));
+    assert!(has_first_version(&path));
+
+    shop.setup.house = None;
+    std::fs::write(&list, held).unwrap();
+    publish(&shop, &path, "0.2.0").unwrap();
+}
+
+#[test]
+fn a_file_that_changes_during_the_tests_is_not_signed() {
+    let home = tempfile::tempdir().unwrap();
+    let mut shop = shop();
+    let (path, _) = own_space(&mut shop, home.path());
+    let root = PathBuf::from(&path);
+    at_test(&mut shop, move || {
+        write(&root, &[("src/late.ts", "export {};\n")])
+    });
+    let why = publish(&shop, &path, "0.2.0").unwrap_err();
+    assert!(why.contains("changed while the tests ran"), "{why}");
+    assert!(registry(&shop).is_empty(), "{:?}", registry(&shop));
+    assert!(has_first_version(&path));
+    // The file is there before the tests now.
+    publish(&shop, &path, "0.2.0").unwrap();
 }

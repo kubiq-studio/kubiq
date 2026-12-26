@@ -603,9 +603,9 @@ fn modes_without_retired<'de, D: serde::Deserializer<'de>>(
         .collect())
 }
 
-/// Read `ViewPrefs::hidden_modes` without the retired ids. To hide a mode that is gone does not hide
+/// Read a list of hidden modes without the retired ids. To hide a mode that is gone does not hide
 /// the one that took its place.
-fn hidden_without_retired<'de, D: serde::Deserializer<'de>>(
+pub(crate) fn hidden_without_retired<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Vec<RailMode>, D::Error> {
     let raw = <Vec<String> as serde::Deserialize>::deserialize(d)?;

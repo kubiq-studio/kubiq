@@ -102,8 +102,8 @@ until you close its tab or the window.
 - **A space stopped.** The card shows why. Press **Reload**, or **Open the console**.
 - **The new version did not load.** The last good one still runs. Press **Show** to read the error.
 - **Off in the settings.** Turn it on in [Spaces settings](settings-spaces).
-- **Kubiq did not publish.** The dialog says why: a problem, a failed test, or a version that is in the
-  registry already. A library with no hash is one cause: press **Pin libraries**.
+- **Kubiq did not publish.** The dialog says why: a problem, a failed test, a file that changed during the
+  tests, or a version that is in the registry already. A library with no hash is one cause: press **Pin libraries**.
 - **A package or a built-in example.** Both are read-only: press **Clone to edit**.
 - **A file changed on disk too.** Press **Overwrite**, or **Take the file from disk**.
 - **The space waits for permission in a test.** Run the space, answer its card, then run the tests again.

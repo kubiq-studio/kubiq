@@ -25,7 +25,7 @@ use kubiq_proto::ids::ProjectId;
 use kubiq_spaces::permissions::short;
 use kubiq_spaces::proto::InstanceId;
 use kubiq_spaces::template::TEMPLATES;
-use kubiq_spaces::work::{Kind, Packed, Place, WorkOp, WorkReply, next_version};
+use kubiq_spaces::work::{Kind, Packed, Place, WorkOp, WorkReply};
 
 use crate::ui::spaces::editor::{After, SourceEditor, colour_tsx};
 use crate::ui::spaces::hub::Hub;
@@ -312,6 +312,9 @@ impl Code {
     }
 
     fn begin(&mut self, dialog: Dialog, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.waits() {
+            return;
+        }
         let hint = match dialog {
             Dialog::File { .. } | Dialog::Rename { .. } => "src/view.tsx",
             Dialog::Publish { .. } => "0.1.0",
@@ -396,22 +399,15 @@ impl Code {
         project: Option<ProjectId>,
         cx: &mut Context<Self>,
     ) {
+        let op = WorkOp::Next { path: path.clone() };
         ask(
             &self.hub.clone(),
             project,
-            WorkOp::List,
+            op,
             cx,
             move |this, result, window, cx| match result {
-                Ok(WorkReply::List { spaces }) => {
-                    let Some(space) = spaces.iter().find(|s| s.path == path) else {
-                        return this.fail("The space is not on the list any more.".into(), cx);
-                    };
-                    let versions = spaces
-                        .iter()
-                        .filter(|s| s.kind == Kind::Package && s.id == space.id);
-                    let versions: Vec<_> = versions.map(|s| s.version.clone()).collect();
-                    let next = next_version(&space.version, &versions);
-                    this.begin(Dialog::Publish { path, project }, &next, window, cx);
+                Ok(WorkReply::Next { version }) => {
+                    this.begin(Dialog::Publish { path, project }, &version, window, cx);
                 }
                 Ok(_) => this.fail(odd(), cx),
                 Err(why) => this.fail(why, cx),
@@ -448,6 +444,9 @@ impl Code {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.waits() {
+            return;
+        }
         self.dialog = Some(Dialog::Delete { instance, file });
         self.focus.focus(window, cx);
         cx.notify();
@@ -460,12 +459,42 @@ impl Code {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.waits() {
+            return;
+        }
         self.dialog = Some(Dialog::Leave { instance, file });
         self.focus.focus(window, cx);
         cx.notify();
     }
 
-    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+    /// The host does what the dialog in front asked for. Nothing takes that back, so the dialog
+    /// stays until the answer comes.
+    fn waits(&self) -> bool {
+        self.busy
+            && matches!(
+                self.dialog,
+                Some(Dialog::New { .. } | Dialog::Clone { .. } | Dialog::Publish { .. })
+            )
+    }
+
+    /// The user leaves the dialog. The question about a space that closes is over the one that
+    /// waits.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        match self.waits() {
+            true => self.hub.update(cx, |hub, cx| {
+                hub.closing = None;
+                cx.notify();
+            }),
+            false => self.dismiss(cx),
+        }
+    }
+
+    /// Is a dialog in front?
+    pub fn asks(&self) -> bool {
+        self.dialog.is_some()
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
         (self.dialog, self.refused, self.busy) = (None, None, false);
         self.hub.update(cx, |hub, cx| {
             hub.closing = None;
@@ -474,7 +503,8 @@ impl Code {
         cx.notify();
     }
 
-    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Do what the dialog in front asks for.
+    pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().trim().to_string();
         if self.busy || name.is_empty() {
             return;
@@ -758,7 +788,7 @@ pub fn overlay(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option
             .inset_0()
             .key_context("SpaceDialog")
             .track_focus(&focus)
-            .on_action(move |_: &CloseDialog, _, cx| this.update(cx, |code, cx| code.dismiss(cx)))
+            .on_action(move |_: &CloseDialog, _, cx| this.update(cx, |code, cx| code.cancel(cx)))
             .child(dialog)
             .into_any_element(),
     )
@@ -787,7 +817,7 @@ fn dialog(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option<AnyE
         confirm.update(cx, |code, cx| code.confirm(window, cx))
     };
     let dismiss =
-        move |_: &mut Window, cx: &mut App| dismiss.update(cx, |code, cx| code.dismiss(cx));
+        move |_: &mut Window, cx: &mut App| dismiss.update(cx, |code, cx| code.cancel(cx));
     let ready = !this.busy && !this.name.read(cx).value().trim().is_empty();
     let refused = this.refused.clone();
     let note = |text: &str| Some(refused.clone().unwrap_or_else(|| text.to_string()));
@@ -832,7 +862,7 @@ fn dialog(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option<AnyE
             "space-publish",
             "Publish the space",
             note(match this.busy {
-                true => "The check and the tests run\u{2026}",
+                true => "The check and the tests run. The dialog closes when the package is in the registry\u{2026}",
                 false => "Kubiq checks and tests the space, writes the version into its manifest, and puts a signed package into your registry. A published version never changes.",
             })
             .as_deref(),
@@ -1064,7 +1094,7 @@ fn unsaved(
             "unsaved-cancel",
             None,
             "Cancel",
-            move |_, _, cx| cancel.update(cx, |code, cx| code.dismiss(cx)),
+            move |_, _, cx| cancel.update(cx, |code, cx| code.cancel(cx)),
         ))
         .child(kit::text_button(
             "unsaved-discard",
@@ -1072,7 +1102,7 @@ fn unsaved(
             None,
             "Discard",
             move |_, window, cx| {
-                after.update(cx, |code, cx| code.dismiss(cx));
+                after.update(cx, |code, cx| code.cancel(cx));
                 discard(window, cx)
             },
         ))
@@ -1081,7 +1111,7 @@ fn unsaved(
             None,
             "Save",
             move |_, window, cx| {
-                after_save.update(cx, |code, cx| code.dismiss(cx));
+                after_save.update(cx, |code, cx| code.cancel(cx));
                 save(window, cx)
             },
         ))
@@ -1095,7 +1125,7 @@ fn unsaved(
             .child(kit::modal_note(&text))
             .into_any_element(),
         footer,
-        move |_, cx| dismiss.update(cx, |code, cx| code.dismiss(cx)),
+        move |_, cx| dismiss.update(cx, |code, cx| code.cancel(cx)),
         window,
     )
 }

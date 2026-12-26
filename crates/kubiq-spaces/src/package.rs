@@ -43,7 +43,7 @@ pub struct Packed {
 }
 
 /// File bytes by plain path.
-type Files = BTreeMap<String, Vec<u8>>;
+pub(crate) type Files = BTreeMap<String, Vec<u8>>;
 
 fn no_key(name: &str, data: &[u8]) -> anyhow::Result<()> {
     if signing::holds_a_key(data) {
@@ -55,7 +55,7 @@ fn no_key(name: &str, data: &[u8]) -> anyhow::Result<()> {
 }
 
 /// The files of a folder that belong in a package, by plain path. A link is an error.
-fn collect(root: &Path) -> anyhow::Result<(Files, Vec<String>)> {
+pub(crate) fn collect(root: &Path) -> anyhow::Result<(Files, Vec<String>)> {
     let mut files = BTreeMap::new();
     let mut skipped = Vec::new();
     let mut total = 0u64;

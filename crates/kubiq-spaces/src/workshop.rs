@@ -145,6 +145,27 @@ fn library_lock() -> MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Held while a package goes into the registry, so that two do not take one version. A holder may
+/// take the lock of the library, and nobody takes them the other way round.
+fn registry_lock() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// An id for a new space. The end is random, because a package of the user has its data and its
+/// permissions by the id, and two spaces can have one name.
+pub fn new_id(slug: &str) -> Result2<String> {
+    let mut tail = [0u8; 4];
+    getrandom::fill(&mut tail)
+        .map_err(|e| anyhow::anyhow!("The system gives no randomness: {e}"))?;
+    Ok(format!("local.{slug}-{:08x}", u32::from_be_bytes(tail)))
+}
+
+/// A version of an author. One without a signature can go, because nobody published it.
+fn published(package: &Path) -> bool {
+    Bundle::open(package).is_ok_and(|b| b.signer().is_some())
+}
+
 fn real(path: &Path) -> Option<PathBuf> {
     path.canonicalize().ok()
 }
@@ -204,6 +225,9 @@ impl Shop<'_> {
             }
             WorkOp::Check { path } => WorkReply::Checked(check(&self.find(&path)?.root)),
             WorkOp::Pack { path } => self.pack(&path)?,
+            WorkOp::Next { path } => WorkReply::Next {
+                version: self.next(&path)?,
+            },
             WorkOp::Publish { path, version } => self.publish(&path, &version)?,
         })
     }
@@ -409,9 +433,10 @@ impl Shop<'_> {
                 .find(|(s, _)| !taken(s))
                 .unwrap_or_default(),
         };
+        let id = new_id(&folder)?;
         let work = library.join(format!(".{folder}.{}.new", std::process::id()));
         std::fs::create_dir(&work)?;
-        let done = fill(&work, &name, &format!("local.{folder}"));
+        let done = fill(&work, &name, &id);
         let root = library.join(&folder);
         let done = done.and_then(|left_out| {
             std::fs::rename(&work, &root)?;
@@ -477,14 +502,16 @@ impl Shop<'_> {
         self.added()?;
         let manifest = Bundle::folder(&from.root)?.manifest()?;
         let out = self.package_of(&manifest.space.id, &manifest.space.version)?;
-        if Bundle::open(&out).is_ok_and(|b| b.signer().is_some()) {
+        let _lock = registry_lock();
+        if published(&out) {
             refuse!(
                 "{} {} is published. Give the space another version to pack it.",
                 manifest.space.name,
                 manifest.space.version
             );
         }
-        self.write_package(&from.root, &out, None)
+        let packed = package::pack(&from.root, Some(&out))?;
+        self.packed(&out, packed)
     }
 
     /// Where the registry has this version.
@@ -502,13 +529,8 @@ impl Shop<'_> {
             .join(format!("{id}-{version}.{EXTENSION}")))
     }
 
-    fn write_package(
-        &self,
-        root: &Path,
-        out: &Path,
-        key: Option<&SecretKey>,
-    ) -> Result2<WorkReply> {
-        let packed = package::pack_with(root, Some(out), key)?;
+    /// Put a package of the registry on the list.
+    fn packed(&self, out: &Path, packed: package::Packed) -> Result2<WorkReply> {
         // From the disk and as a reader does it, so that what is given away is known to open.
         let manifest = package::open(out)?.manifest()?;
         self.put_on_list(out)?;
@@ -523,8 +545,29 @@ impl Shop<'_> {
         }))
     }
 
+    /// The version to publish next. The files count and not the list, because a package that the
+    /// user took off the list keeps its version.
+    fn next(&self, path: &str) -> Result2<String> {
+        let space = Bundle::open(&self.find(path)?.root)?.manifest()?.space;
+        let start = format!("{}-", space.id);
+        let files = std::fs::read_dir(self.config.library.join(PACKAGES));
+        let versions: Vec<String> = files
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| is_package(p) && leaf(p).starts_with(&start))
+            .filter_map(|p| Bundle::open(&p).ok())
+            .filter(|b| b.signer().is_some())
+            .filter_map(|b| b.manifest().ok())
+            .filter(|m| m.space.id == space.id)
+            .map(|m| m.space.version)
+            .collect();
+        Ok(next_version(&space.version, &versions))
+    }
+
     /// The gate of the registry: a version that nobody has, no problem, no failed test, and only
-    /// then the signature.
+    /// then the signature. The package has the files that were tested, or there is none.
     fn publish(&self, path: &str, version: &str) -> Result2<WorkReply> {
         let from = self.find(path)?;
         if !from.kind.editable() {
@@ -538,11 +581,14 @@ impl Shop<'_> {
             (read(&bundle, manifest::FILE)?, bundle.manifest()?)
         };
         let out = self.package_of(&manifest.space.id, version)?;
-        if out.exists() {
-            refuse!(
+        let free = || match published(&out) {
+            true => Err(anyhow::anyhow!(
                 "Version {version} is in the registry, and a version never changes. Pick a higher one."
-            );
-        }
+            )),
+            false => Ok(()),
+        };
+        free()?;
+        let (mut tested_files, _) = package::collect(&from.root)?;
         let problems = check(&from.root).errors();
         if problems > 0 {
             refuse!("The check found {problems} errors.");
@@ -562,19 +608,48 @@ impl Shop<'_> {
             true => SecretKey::load(&self.config.key)?,
             false => SecretKey::create(&self.config.key)?,
         };
-        let changed = manifest.space.version != version;
-        let written = match changed {
-            true => {
-                let new = respelled(&text.text, &[("version", version)])?;
-                Some(write(&from, manifest::FILE, &new, Some(&text.hash))?)
-            }
-            false => None,
-        };
-        let done = self.write_package(&from.root, &out, Some(&key));
+        let _lock = registry_lock();
+        free()?;
+        let mut toml = text.text.clone();
+        let mut written = None;
+        if manifest.space.version != version {
+            toml = respelled(&text.text, &[("version", version)])?;
+            written = Some(write(&from, manifest::FILE, &toml, Some(&text.hash))?);
+        }
+        tested_files.insert(manifest::FILE.into(), toml.into_bytes());
+        let done = self.sign(&from.root, &out, &key, &tested_files);
         if let (Err(_), Some(hash)) = (&done, written) {
             // The version was not published, so the manifest does not say so.
             let _ = write(&from, manifest::FILE, &text.text, Some(&hash));
         }
+        done
+    }
+
+    /// Sign a folder that still has these files, and put the package into the registry. When it
+    /// fails, the registry has nothing new.
+    fn sign(
+        &self,
+        root: &Path,
+        out: &Path,
+        key: &SecretKey,
+        files: &package::Files,
+    ) -> Result2<WorkReply> {
+        let made = out.with_file_name(format!(".{}.{}.new", leaf(out), std::process::id()));
+        let done = package::pack_with(root, Some(&made), Some(key)).and_then(|packed| {
+            let Bundle::Package { files: signed, .. } = package::open(&made)? else {
+                refuse!("The package did not open.");
+            };
+            let same = signed.len() == files.len()
+                && signed.iter().zip(files).all(|(a, b)| a.0 == b.0 && **a.1 == *b.1);
+            if !same {
+                refuse!("The files changed while the tests ran. Nothing was published. Publish it again.");
+            }
+            std::fs::rename(&made, out)?;
+            self.packed(out, packed)
+                .inspect_err(|_| drop(std::fs::remove_file(out)))
+        });
+        // It is there only when something failed before the rename.
+        let _ = std::fs::remove_file(&made);
         done
     }
 }

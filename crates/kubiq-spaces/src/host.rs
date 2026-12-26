@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -429,6 +429,21 @@ fn route(common: &Arc<Common>, table: &Table, request: Request) {
     let _ = handle.inbox.send(Msg::Ui(request));
 }
 
+/// The state in a data folder. All that run from one source at the same time hold the same one, also
+/// in two windows, so that no save of one takes away what another wrote.
+fn shared_state(dir: &Path) -> Arc<Mutex<StateStore>> {
+    static HELD: Mutex<BTreeMap<PathBuf, Weak<Mutex<StateStore>>>> = Mutex::new(BTreeMap::new());
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(state) = held.get(dir).and_then(Weak::upgrade) {
+        return state;
+    }
+    held.retain(|_, state| state.strong_count() > 0);
+    let text = std::fs::read_to_string(dir.join("state.json")).unwrap_or_default();
+    let state = Arc::new(Mutex::new(StateStore::from_json(&text)));
+    held.insert(dir.to_path_buf(), Arc::downgrade(&state));
+    state
+}
+
 /// Where one source of code keeps what it stores. A reload of a changed package is another source.
 #[derive(Clone)]
 struct Home {
@@ -765,11 +780,10 @@ impl Instance {
                 if !dir.exists() && others.is_some_and(|mut o| o.next().is_some()) {
                     self.say(Level::System, "Other code with this space id has data on this machine. This code starts with none of it and asks for its own permissions.");
                 }
-                let text = std::fs::read_to_string(dir.join("state.json")).unwrap_or_default();
                 Home {
+                    state: shared_state(&dir),
                     dir,
                     signer: bundle.signer().map(|s| s.fingerprint()),
-                    state: Arc::new(Mutex::new(StateStore::from_json(&text))),
                 }
             }
         };
@@ -1190,17 +1204,18 @@ impl Instance {
         let Some(Home { dir, state, .. }) = &self.home else {
             return;
         };
-        let text = {
+        let saved = {
+            // Through the write, so that an older text of another instance is not the last one.
             let mut state = state.lock().unwrap();
             if !state.dirty {
                 return;
             }
             state.dirty = false;
-            state.to_json()
+            let text = state.to_json();
+            std::fs::create_dir_all(dir)
+                .and_then(|_| powers::write_atomic(&dir.join("state.json"), text.as_bytes()))
         };
         self.saved_at = Instant::now();
-        let saved = std::fs::create_dir_all(dir)
-            .and_then(|_| powers::write_atomic(&dir.join("state.json"), text.as_bytes()));
         if let Err(e) = saved {
             self.say(Level::System, format!("The state was not saved: {e}"));
         }

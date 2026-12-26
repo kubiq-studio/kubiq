@@ -595,6 +595,97 @@ fn an_agent_for_a_space_starts_in_a_project_that_holds_it(cx: &mut TestAppContex
     };
     assert!(asks(PATH, cx).is_empty());
     assert_eq!(asks(OWN, cx), [OWN]);
+
+    // One of a project that is not in front is written there, and not as a project in a project.
+    assert!(asks("/tmp/other/spaces/list", cx).is_empty());
+    let now = f.state.read_with(cx, |app, cx| app.project(cx));
+    assert_eq!(now, Some(f.other));
+    let path = "/tmp/other/spaces/list".to_string();
+    assert_eq!(in_front(&f, cx), (path, Some(f.other), true));
+}
+
+/// The host says each new project to every window.
+#[gpui::test]
+fn only_its_own_folder_answers_a_space_that_is_to_be_edited(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.mode(RailMode::SPACES, cx);
+    edit(&f, Kind::Mine, OWN, cx);
+    let come = |project: ProjectSnapshot, cx: &mut TestAppContext| {
+        f.host.send(To::Everyone, Message::ProjectAdded { project });
+        cx.run_until_parked();
+        f.state.read_with(cx, |app, cx| app.project(cx))
+    };
+    assert_eq!(come(a_project("foreign"), cx), Some(f.front));
+    assert_eq!(f.open_count(cx), 0);
+    let own = a_project("pong-play");
+    let id = own.record.id;
+    assert_eq!(come(own, cx), Some(id));
+    assert_eq!(in_front(&f, cx), (OWN.to_string(), Some(id), true));
+}
+
+/// The host does not stop a publish, so the dialog does not say that it did.
+#[gpui::test]
+fn the_dialog_of_a_publish_stays_until_the_answer(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.mode(RailMode::SPACES, cx);
+    f.serve(cx, a_folder);
+    let front = f.front;
+    f.act(cx, |app, window, cx| {
+        let code = app.spaces_shell(window, cx).read(cx).code.clone();
+        code.update(cx, |code, cx| {
+            code.ask_publish(PATH.into(), Some(front), cx)
+        });
+    });
+    f.serve(cx, |op| match op {
+        WorkOp::Next { .. } => Some(WorkReply::Next {
+            version: "0.3.0".into(),
+        }),
+        op => a_folder(op),
+    });
+    let asks = |cx: &mut TestAppContext| {
+        f.state.read_with(cx, |app, cx| {
+            let shell = app.spaces.shell().expect("the mode").read(cx);
+            shell.code.read(cx).asks()
+        })
+    };
+    assert!(asks(cx));
+    f.act(cx, |app, window, cx| {
+        let code = app.spaces_shell(window, cx).read(cx).code.clone();
+        code.update(cx, |code, cx| code.confirm(window, cx));
+    });
+    let (asked, _) = f.said(cx);
+    let ticket = asked.iter().find_map(|r| match r {
+        Request::Work {
+            ticket,
+            op: WorkOp::Publish { version, .. },
+            ..
+        } => Some((*ticket, version.clone())),
+        _ => None,
+    });
+    let (ticket, version) = ticket.expect("a publish");
+    assert_eq!(version, "0.3.0");
+
+    let leave = |cx: &mut TestAppContext| {
+        f.act(cx, |app, window, cx| {
+            let code = app.spaces_shell(window, cx).read(cx).code.clone();
+            code.update(cx, |code, cx| {
+                code.cancel(cx);
+                code.ask_new(window, cx);
+            });
+        })
+    };
+    leave(cx);
+    let result = Err("2 of 3 tests failed.".into());
+    f.engine(Event::Work { ticket, result }, cx);
+    assert!(
+        asks(cx),
+        "it is still the dialog of the publish, with the reason"
+    );
+    f.act(cx, |app, window, cx| {
+        let code = app.spaces_shell(window, cx).read(cx).code.clone();
+        code.update(cx, |code, cx| code.cancel(cx));
+    });
+    assert!(!asks(cx));
 }
 
 fn a_project(name: &str) -> ProjectSnapshot {
