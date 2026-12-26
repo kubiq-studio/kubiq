@@ -30,11 +30,11 @@ use crate::state::sink::{CHOICES, FACETS, MENU_ITEMS, SinkModal};
 use crate::theme;
 use crate::ui::kit::{
     ContextItem, MultiPicker, Picker, PickerStyle, RIBBON_SIZE, RibbonCorner, RowAction, Tab,
-    badge, card, check_box, check_label, choice_pill, colour_picker, context_panel, disclosure,
-    file_row, filter_bar, ghost_button, hint_row, icon_button, keycap, kind_icon, label_hint,
-    meter, mono, panel_header, pill, primary_button, progress_ring, progress_ring_pair, quota_ring,
-    removable_tag, ribbon, row_action, row_font, secondary_button, section_label, slab, spark,
-    state_chip, status_dot, stepper, tab_strip, tag, toggle_pill, view_switch,
+    badge, bar_tab, card, check_box, check_label, choice_pill, colour_picker, context_panel,
+    disclosure, file_row, filter_bar, ghost_button, hint_row, icon_button, keycap, kind_icon,
+    label_hint, meter, mono, panel_header, pill, primary_button, progress_ring, progress_ring_pair,
+    quota_ring, removable_tag, ribbon, row_action, row_font, secondary_button, section_label, slab,
+    spark, state_chip, status_dot, stepper, tab_strip, tag, toggle_pill, view_switch,
 };
 use crate::ui::kit::{KubiqIcon, Slider};
 use crate::ui::{handler, hsv, indexed};
@@ -371,6 +371,33 @@ fn surfaces(cx: &mut Context<AppState>) -> AnyElement {
                     .into_any_element(),
             ),
         ))
+        // Tabs that share their bar with other controls.
+        .child(
+            div()
+                .h(px(theme::titlebar_height()))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .bg(theme::pane_bg())
+                .border_b_1()
+                .border_color(theme::border())
+                .child(bar_tab(
+                    "sink-bar-tab-agents",
+                    Icon::new(KubiqIcon::ModeAgents),
+                    "Agents",
+                    true,
+                    |_, _, _| {},
+                ))
+                .child(bar_tab(
+                    "sink-bar-tab-teams",
+                    Icon::new(KubiqIcon::ModeTeams),
+                    "Teams",
+                    false,
+                    |_, _, _| {},
+                ))
+                .child(mono("the bar's own controls", theme::text_faint())),
+        )
         .child(
             div()
                 .p_3()

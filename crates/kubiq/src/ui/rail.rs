@@ -22,7 +22,7 @@ use crate::state::ui_id;
 use crate::state::{RailMode, WindowRegistry};
 use crate::theme;
 use crate::ui::ident::Identified as _;
-use crate::ui::kit::{KubiqIcon, section_label};
+use crate::ui::kit::{KubiqIcon, bar_tab, section_label};
 use crate::ui::project_face::project_face;
 use kubiq_proto::ids::ProjectId;
 
@@ -97,6 +97,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             // The one screen that has to ask for what it draws, and only while it is up.
             on_enter: Some(|app, cx| app.poll_stats(cx)),
             lens: None,
+            tab_of: None,
         },
     );
     register(
@@ -125,6 +126,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             side_furniture: None,
             on_enter: None,
             lens: None,
+            tab_of: None,
         },
     );
     register(
@@ -150,6 +152,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             side_furniture: None,
             on_enter: None,
             lens: None,
+            tab_of: None,
         },
     );
     register(
@@ -178,6 +181,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             side_furniture: None,
             on_enter: None,
             lens: None,
+            tab_of: None,
         },
     );
 
@@ -210,6 +214,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             // Explorer draws the sections of the other lenses too, so it asks for what they list.
             on_enter: Some(AppState::ask_sections_on_arrival),
             lens: Some(lens::explorer()),
+            tab_of: None,
         },
     );
     register(
@@ -245,6 +250,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
                 }
             }),
             lens: Some(lens::ide()),
+            tab_of: None,
         },
     );
     register(
@@ -275,6 +281,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             }),
             on_enter: None,
             lens: None,
+            tab_of: None,
         },
     );
     // Directly after Git: registration order is rail order. Opt-in — a project draws it only
@@ -302,6 +309,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             // The saved connections are asked for on arrival rather than on every frame.
             on_enter: Some(AppState::ask_db_connections_on_arrival),
             lens: Some(lens::db()),
+            tab_of: None,
         },
     );
     // Directly after DB, and opt-in under the same rule.
@@ -327,6 +335,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
             on_enter: Some(AppState::ask_store_on_arrival),
             lens: Some(lens::storage()),
+            tab_of: None,
         },
     );
     // Directly after Storage, and opt-in under the same rule.
@@ -352,6 +361,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
             on_enter: Some(AppState::ask_api_on_arrival),
             lens: Some(lens::api()),
+            tab_of: None,
         },
     );
     register(
@@ -386,6 +396,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             }),
             on_enter: None,
             lens: None,
+            tab_of: None,
         },
     );
     register(
@@ -414,6 +425,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             side_furniture: None,
             on_enter: None,
             lens: None,
+            tab_of: Some(ids::RAIL_AGENTS),
         },
     );
     register(
@@ -440,6 +452,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             // every frame.
             on_enter: Some(AppState::ask_kb_sources_on_arrival),
             lens: Some(lens::kb()),
+            tab_of: None,
         },
     );
     register(
@@ -471,6 +484,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             side_furniture: Some(|region| (region == Region::Right).then_some(PanelKind::Task)),
             on_enter: None,
             lens: None,
+            tab_of: None,
         },
     );
 }
@@ -539,10 +553,16 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
     for (label, modes) in RailMode::groups() {
         let mut items = Vec::new();
         for mode in modes {
-            if !app.mode_enabled(mode, cx) {
+            if !app.on_rail(mode, cx) {
                 continue;
             }
-            items.push(rail_item(mode, mode == active, cx));
+            // An entry with one mode left behind it wears that mode's own face, so a project that
+            // hides Agents still reads Teams on its rail.
+            let face = match app.rail_tabs(mode, cx).as_slice() {
+                [only] => *only,
+                _ => mode,
+            };
+            items.push(rail_item(mode, face, mode == active.entry(), cx));
         }
         // A group whose every mode is hidden takes its heading with it.
         if items.is_empty() {
@@ -612,7 +632,7 @@ fn project_badge_capacity(app: &AppState, window: &Window, cx: &App) -> usize {
         .map(|(_, modes)| {
             modes
                 .into_iter()
-                .filter(|mode| app.mode_enabled(*mode, cx))
+                .filter(|mode| app.on_rail(*mode, cx))
                 .count()
         })
         .filter(|count| *count > 0)
@@ -741,7 +761,41 @@ fn project_badges(app: &AppState, window: &Window, cx: &mut Context<AppState>) -
         .collect()
 }
 
-fn rail_item(mode: RailMode, active: bool, cx: &mut Context<AppState>) -> AnyElement {
+/// The tabs of the rail entry the window is in, for the head of a screen's own bar — or `None`
+/// where the entry has one mode, which is most of them (`D316`).
+///
+/// The entry's own tab carries no [`ui_id`] mark, because the rail button already carries that
+/// name. Another tab has no rail button, so its mode's name is marked here.
+pub fn mode_tabs(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
+    let current = app.workbench.rail_mode;
+    let tabs = app.rail_tabs(current, cx);
+    if tabs.len() < 2 {
+        return None;
+    }
+    let mut row = div().h_full().flex().flex_none();
+    for mode in tabs {
+        let tab = bar_tab(
+            ElementId::Name(format!("mode-tab-{}", mode.slug()).into()),
+            mode_icon(mode),
+            mode.label(),
+            mode == current,
+            cx.listener(move |this, _, _, cx| this.set_rail_mode(mode, cx)),
+        );
+        row = row.child(match mode.entry() == mode {
+            true => tab,
+            false => tab.ui_id(ui_id::rail_mode(mode)),
+        });
+    }
+    Some(row.into_any_element())
+}
+
+/// One rail entry. `face` is the mode whose icon, label and name it wears.
+fn rail_item(
+    entry: RailMode,
+    face: RailMode,
+    active: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let (fg, bg) = if active {
         (theme::accent(), theme::accent_soft())
     } else {
@@ -750,7 +804,7 @@ fn rail_item(mode: RailMode, active: bool, cx: &mut Context<AppState>) -> AnyEle
 
     div()
         .id(ElementId::Name(
-            format!("rail-{}", mode.label().to_lowercase()).into(),
+            format!("rail-{}", face.label().to_lowercase()).into(),
         ))
         .w(px(item_width()))
         .h(px(ITEM_HEIGHT))
@@ -765,7 +819,7 @@ fn rail_item(mode: RailMode, active: bool, cx: &mut Context<AppState>) -> AnyEle
         .cursor_pointer()
         .hover(|this| this.bg(theme::hover()))
         .child(
-            Icon::new(mode_icon(mode))
+            Icon::new(mode_icon(face))
                 .with_size(Size::Medium)
                 .text_color(fg),
         )
@@ -773,10 +827,10 @@ fn rail_item(mode: RailMode, active: bool, cx: &mut Context<AppState>) -> AnyEle
             div()
                 .text_size(theme::font(theme::Family::Chrome, theme::Role::Micro))
                 .text_color(fg)
-                .child(SharedString::from(mode.label())),
+                .child(SharedString::from(face.label())),
         )
-        .on_click(cx.listener(move |this, _, _, cx| this.set_rail_mode(mode, cx)))
-        .ui_id(ui_id::rail_mode(mode))
+        .on_click(cx.listener(move |this, _, _, cx| this.open_rail_entry(entry, cx)))
+        .ui_id(ui_id::rail_mode(face))
         .into_any_element()
 }
 

@@ -9,7 +9,7 @@ status: current
 related: [teams-inspector, agents-starting, tasks-overview]
 ---
 
-**Teams** on the rail draws the agents running in the open project as cards on a canvas, with a
+**Teams** is a tab beside **Agents**: pick **Agents** on the rail, then **Teams** at the top. It draws the agents running in the open project as cards on a canvas, with a
 dashed outline around the cards that serve the same task. **All Teams** is the same screen over every
 project the window holds, each project's cards and outlines in its own colour. Use it to see who is
 doing what, and to hand an agent to another task by moving its card. Only agents that are running

@@ -5,8 +5,8 @@ kind: feature
 status: draft
 summary: The rail's graph mode — `Teams`, over a project or the whole window, drawing its cards' conversations in the dock — the five arrangements the canvas computes for itself, the hexagonal status mark, the filters, the drag model and the tasks drawer.
 read_when: you are changing the Teams screen — its graph, how it arranges itself, a card or a delegate row, the span, the filters or the tasks drawer
-updated: 2026-12-24
-verified: 2026-12-12
+updated: 2026-12-26
+verified: 2026-12-26
 code_anchors: [crates/kubiq/src/app/teams.rs, crates/kubiq/src/app/teams_span.rs, crates/kubiq/src/state/teams.rs, crates/kubiq/src/ui/teams/mod.rs, crates/kubiq/src/ui/teams/graph.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/teams/tasks.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/tests/teams.rs, crates/kubiq/tests/teams_view.rs, crates/kubiq/src/state/layout.rs, crates/kubiq/src/state/shapes.rs, crates/kubiq/src/ui/sink/teamsim.rs, crates/kubiq/src/state/teamsim.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly
@@ -18,8 +18,8 @@ review_cycle: monthly
 
 The graph mode is where the user *arranges* the agents rather than talks to them: a canvas of
 cards on a dotted ground, one per agent, fenced into the task each serves, with a tasks drawer
-underneath. It has two rail entries, `Teams` and `All Teams`, which are the same screen over two
-spans. The columns that hold the conversations are [Agents mode](./workbench-agents.md).
+underneath. `Teams` and `All Teams` are the same screen over two spans. `Teams` is a tab of the `Agents` rail
+entry (`D316`), and `All Teams` has an entry of its own. The columns that hold the conversations are [Agents mode](./workbench-agents.md).
 
 ## Behaviour
 
@@ -33,9 +33,9 @@ intact rather than rewriting the one that was up. The earlier graph screen, `[Te
 (`RailMode::TeamsOld`), is gone (`D205`): a saved preference standing in it opens on `Teams`.
 
 **The `Teams` screen is scoped by a span, and the span is the window's own fact** — like the zoom,
-read off the rail, persisted nowhere and sent nowhere. The arrangement is not: see below.
-`state::teams::TeamsSpan` is `Project` or `Window`: the Teams rail entry is `Project` and a second
-rail entry (`RailMode::TeamsAll`) is `Window`. The toolbar has no span control; its first filter is
+read off the rail mode, persisted nowhere and sent nowhere. The arrangement is not: see below.
+`state::teams::TeamsSpan` is `Project` or `Window`: the `Teams` mode is `Project` and the
+`All Teams` mode (`RailMode::TEAMS_ALL`) is `Window`. The toolbar has no span control; its first filter is
 the Session picker under the project span and the Projects picker under the window span. Under `Project` the canvas is the active project's
 live work and nothing else. Under `Window` it is every project the window holds, in the window's
 own project order — picker order, which never moves — with each project's live work concatenated

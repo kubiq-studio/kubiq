@@ -5,8 +5,8 @@ kind: feature
 status: draft
 summary: The rail's Agents mode — a row of parallel columns, each a transcript and a composer over one live conversation, tabs that group agents into a column, the bench of agents no column is showing, the sidebar that lists every conversation the window holds, the three-dots menu over a live agent, and the New agent form all three surfaces raise.
 read_when: you are changing the agents screen — its columns, its tabs, what a tab drag means, the bench, the sidebar, a column's composer or footer, or the New agent form
-updated: 2026-12-22
-verified: 2026-12-22
+updated: 2026-12-26
+verified: 2026-12-26
 code_anchors: [crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/state/new_agent.rs, crates/kubiq/src/app/new_agent.rs, crates/kubiq/src/ui/new_agent.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/tests/conversation.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/agents/sidebar.rs, crates/kubiq/src/ui/agents/column.rs, crates/kubiq/src/state/status.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/tests/agents.rs, crates/kubiq/src/app/mission.rs]
 depends_on: [feat-workbench, tech-ui, feat-chat]
 review_cycle: monthly
@@ -22,6 +22,11 @@ once without switching anything. It is the counterpart of the graph screens, whi
 same agents rather than converse with them ([the Teams graphs](./workbench-teams.md)).
 
 ## Behaviour
+
+**Agents is the first of two tabs behind one rail entry; the second is `Teams` (`D316`).** The tabs stand at the
+head of the strip over the columns, before the counts. The list of agents at the left goes when the user
+switches to `Teams` and comes back on the return. A chat open at the right in `Teams` is not drawn here,
+because the columns are the conversations. [The workbench](./workbench.md) owns the rule for tabs.
 
 **The hexagonal status mark is on every tab, and nowhere else (T-99/T-102).** It used to also sit
 beside the column's own title, a line above the lifecycle strip's own reading of the same fact —

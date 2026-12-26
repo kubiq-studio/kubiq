@@ -19,19 +19,19 @@ are looking at. Exactly one mode is active at a time, drawn in the accent colour
 |---|---|
 | The mark | The Kubiq logo above the rail, in the open project's colour; it tells you which project the window is on |
 | **APP** modes | **Dashboard**, **All Teams** and [Spaces](workbench-spaces); they answer for the whole window and work with no project open |
-| **PROJECT** modes | **IDE**, **DB**, **Git**, **Agents**, **Teams**, **KB** and **Tasks**; each needs a project, and says so until one is open |
+| **PROJECT** modes | **IDE**, **DB**, **Git**, **Agents**, **KB** and **Tasks**; each needs a project, and says so until one is open |
 | Project badges | One badge per project in this window, at the foot of the rail; click one to switch to that project |
 
 Each mode is one button, an icon over its label. The modes are described in
 [Rail modes](workbench-modes); the project's own pages are [Git](git-overview),
-[Agents](agents-starting), [KB](kb-overview), [DB](db-overview), [Teams](teams-overview) and
-[Tasks](tasks-overview).
+[Agents](agents-starting), [KB](kb-overview), [DB](db-overview) and [Tasks](tasks-overview).
+**Agents** holds two tabs, **Agents** and [Teams](teams-overview), and opens on the one you left.
 
 Project badges show a project's initial, or the letters its settings give it, in its colour. The
 current project is the filled square, the others are rings, and a badge's tooltip is the project's
 name. Badges appear only when the window holds more than one project, newest last, and only as many
 as fit under the modes. **⌘1** to **⌘9** jump to the nth badge; **⌃1** / **Ctrl+1** to **⌃9** / **Ctrl+9** jump to the nth
-project mode that is switched on, counting from **IDE**. The **APP** modes have no digit.
+project mode that is switched on, counting from **Explorer**. Press the digit of **Agents** again to go to its other tab. The **APP** modes have no digit.
 
 ## What you can do here
 

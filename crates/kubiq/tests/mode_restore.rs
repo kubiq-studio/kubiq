@@ -2074,3 +2074,86 @@ fn a_presentation_ends_with_what_it_shows(cx: &mut TestAppContext) {
     fixture.close_tab(&page, cx);
     ended("the tab closed", cx);
 }
+
+/// Agents and Teams are two tabs of one rail entry (`D316`). The list of agents belongs to the
+/// first and a chat at the right to the second: each goes with its tab and comes back with it.
+#[gpui::test]
+fn the_agents_tabs_each_keep_their_own_side_panel(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.switch_to(RailMode::AGENTS, cx);
+    assert!(fixture.sees(&PanelKind::AgentsExplorer, cx));
+
+    // The first visit to Teams, and then each switch between two saved arrangements.
+    for round in 0..3 {
+        fixture.switch_to(RailMode::TEAMS, cx);
+        assert!(
+            !fixture.regions_open(cx).0 && !fixture.sees(&PanelKind::AgentsExplorer, cx),
+            "round {round}: Teams hides the list of agents"
+        );
+        if round == 0 {
+            fixture.gesture(cx, |state, _, cx| state.open_teams_new_agent_panel(cx));
+        }
+        assert!(
+            fixture.regions_open(cx).2 && fixture.holds("kubiq.chat", cx),
+            "round {round}: Teams has its chat"
+        );
+
+        fixture.switch_to(RailMode::AGENTS, cx);
+        assert!(
+            fixture.regions_open(cx).0 && fixture.sees(&PanelKind::AgentsExplorer, cx),
+            "round {round}: Agents shows the list again"
+        );
+        assert!(
+            !fixture.regions_open(cx).2,
+            "round {round}: Agents closes the chat at the right"
+        );
+    }
+}
+
+/// The rail entry opens the tab it was left on, and its digit goes to the next tab.
+#[gpui::test]
+fn the_agents_entry_remembers_its_tab(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let open = |cx: &mut TestAppContext| {
+        fixture.gesture(cx, |state, _, cx| {
+            state.open_rail_entry(RailMode::AGENTS, cx)
+        })
+    };
+    open(cx);
+    assert_eq!(fixture.mode(cx), RailMode::AGENTS, "the first tab");
+    fixture.switch_to(RailMode::TEAMS, cx);
+    open(cx);
+    assert_eq!(fixture.mode(cx), RailMode::TEAMS, "already in the entry");
+    fixture.switch_to(RailMode::IDE, cx);
+    open(cx);
+    assert_eq!(fixture.mode(cx), RailMode::TEAMS, "the tab it was left on");
+
+    let digit = fixture.state.read_with(cx, |state, cx| {
+        RailMode::project_modes()
+            .filter(|mode| state.on_rail(*mode, cx))
+            .position(|mode| mode == RailMode::AGENTS)
+            .expect("Agents is on the rail") as u8
+            + 1
+    });
+    for expected in [RailMode::AGENTS, RailMode::TEAMS] {
+        fixture.gesture(cx, move |state, _, cx| {
+            state.activate_rail_mode_slot(digit, cx)
+        });
+        assert_eq!(fixture.mode(cx), expected);
+    }
+
+    // With one of the two hidden there are no tabs, and the entry opens the other.
+    fixture.gesture(cx, |state, _, cx| {
+        state.toggle_mode(RailMode::TEAMS, cx);
+        assert_eq!(state.rail_tabs(RailMode::AGENTS, cx), [RailMode::AGENTS]);
+    });
+    fixture.switch_to(RailMode::IDE, cx);
+    open(cx);
+    assert_eq!(fixture.mode(cx), RailMode::AGENTS);
+    fixture.gesture(cx, |state, _, cx| {
+        state.toggle_mode(RailMode::AGENTS, cx);
+        assert!(!state.on_rail(RailMode::AGENTS, cx));
+        state.toggle_mode(RailMode::TEAMS, cx);
+        assert!(state.on_rail(RailMode::AGENTS, cx));
+    });
+}

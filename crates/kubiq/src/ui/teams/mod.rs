@@ -36,6 +36,7 @@ pub mod graph;
 pub mod status;
 pub mod tasks;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Rgba,
     StatefulInteractiveElement, Styled, Window, div, point, px,
@@ -330,9 +331,13 @@ fn toolbar(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
             .label("Open the agent panel"),
         );
 
+    // The tabs sit flush with the bar's left edge, so the bar pads there only without them.
+    let tabs = crate::ui::rail::mode_tabs(app, cx);
+
     div()
         .h(px(theme::titlebar_height()))
-        .px_3()
+        .pr_3()
+        .when(tabs.is_none(), |this| this.pl_3())
         .flex()
         .flex_none()
         .items_center()
@@ -340,6 +345,7 @@ fn toolbar(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
         .bg(theme::pane_bg())
         .border_b_1()
         .border_color(theme::border())
+        .children(tabs)
         .child(filters)
         .child(div().flex_1().min_w(px(0.)))
         .child(actions)

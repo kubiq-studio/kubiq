@@ -772,8 +772,8 @@ fn the_rail_and_titlebar_mark_every_name_phase_3a_claims(cx: &mut gpui::TestAppC
         ui_id::rail_mode(RailMode::CONTROL),
         ui_id::rail_mode(RailMode::IDE),
         ui_id::rail_mode(RailMode::GIT),
+        // Not `RailMode::TEAMS`: it is a tab of Agents, marked on that screen's bar (`D316`).
         ui_id::rail_mode(RailMode::AGENTS),
-        ui_id::rail_mode(RailMode::TEAMS),
         ui_id::rail_mode(RailMode::TEAMS_ALL),
         ui_id::rail_mode(RailMode::KB),
         ui_id::rail_mode(RailMode::TASKS),

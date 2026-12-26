@@ -13,13 +13,14 @@ related: [agents-columns, agents-new-agent, panes, sessions]
 **Agents** ![Agents](../img/ui/mode-agents.png) is a rail mode for talking to your agents. It fills the centre with
 a row of columns side by side, each one a transcript and a composer over one conversation, so you can
 follow several agents at once without switching tabs. The [sidebar](agents-columns) on the left lists
-every conversation in the project.
+every conversation in the project. The [Teams](teams-overview) tab at the top shows the same agents as a
+graph; the sidebar closes there and comes back when you return.
 
 ## The parts
 
 | Part | What it does |
 |---|---|
-| The strip over the columns | Counts the columns, the agents they hold and how many are grouped; holds **New agent** and **Close all** |
+| The strip over the columns | Holds the **Agents** and **Teams** tabs; counts the columns, the agents they hold and how many are grouped; holds **New agent** and **Close all** |
 | A column | One conversation: a tab strip, its own **+**, the transcript, and the composer at the foot |
 | **New agent** | Opens the [new agent dialog](agents-new-agent); a second row, **Attach existing agent**, picks a conversation the project already has |
 | **Close all** | Takes every agent off the screen without ending it; it appears only while something is on screen |

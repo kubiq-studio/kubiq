@@ -45,6 +45,7 @@ fn a_blob_survives_the_round_trip() {
         expanded: Vec::new(),
         hidden_modes: Vec::new(),
         opted_in_modes: Vec::new(),
+        rail_tabs: [(RailMode::AGENTS, RailMode::TEAMS)].into(),
         explorer_sections: [(kubiq::state::node::RootKind::Kb, true)].into(),
         browser_private: false,
         browser_persist: true,
