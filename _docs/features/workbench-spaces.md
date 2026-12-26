@@ -7,7 +7,7 @@ summary: Spaces, the small TypeScript applications that run inside Kubiq — the
 read_when: you are changing how a space runs, what it may do, the Spaces mode, how a space is edited or published, the settings of spaces, the manifest editor, the space API, a space test or the `kubiq-spaces` tools
 updated: 2026-12-26
 verified: 2026-12-26
-code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs]
+code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs]
 depends_on: [tech-transport, tech-architecture, feat-workbench]
 review_cycle: monthly
 ---
@@ -26,7 +26,8 @@ test it while it runs. No mode is only for writing spaces (`D314`).
 ### Where spaces come from
 
 The list has five kinds: the spaces of the project in front, the library of the user, added folders,
-packages and the examples of the build. The library and the settings show the examples only while
+packages and the examples of the build. The interface makes no new space in the library. One that is there
+opens as a project. The library and the settings show the examples only while
 *Enable dev settings* is on (`Tier::Dev`). An open example keeps running when it goes off. A project keeps its spaces in `spaces/<name>`, so they are in
 version control with it. A project whose own folder has a `space.toml` is a space too.
 
@@ -73,7 +74,6 @@ space under test is the one that the user uses, so each save shows at once.
 - **Edit as a project** opens the folder of a space as a project. Kubiq adds it to the catalogue the first
   time. A space that is in the project in front opens there, and its button is *Edit code*. An example and a
   package open read-only in the project in front.
-
 - **The manifest** opens as a form or as text. Both are the same buffer. The form keeps comments and the
   order of the file. Problems show at their field and at their line, by the check that the engine uses.
 - **Tests** are `tests/*.json` in the space. Each one runs without a window, in a data folder of its own.
@@ -115,8 +115,8 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
 - **Settings.** `HostSettings::spaces`: the rules of the application and of each project, by the id of the
   owner project.
 - **Files.** `spaces/` under the config root: `library/`, `examples/<hash>/`, `data/<id>/<source>/` and
-  `author.key`. The registry is `library/packages/<id>-<version>.kubiqspace`. The first publish makes the key,
-  and only the user can read the file.
+  `author.key`. The registry is `library/packages/<id>-<version>.kubiqspace`. The first publish makes the key.
+  On macOS and Linux only the user can read the file.
 - **The space API** has a version of its own. Its rules, the package
   format, the pages and the safe mode have notes in the folder `docs` of `crates/kubiq-spaces`.
 

@@ -5,7 +5,7 @@ kind: product
 status: current
 summary: Plain definitions of the recurring terms — harness, agent type, session, workspace, panel, pane, dock, coordinator, bus, catalog — for anyone reading the rest of this documentation.
 read_when: you met a term in another document and are not certain what it names here
-updated: 2026-12-24
+updated: 2026-12-26
 verified: 2026-09-01
 review_cycle: quarterly
 ---
@@ -167,6 +167,7 @@ instead of a literal colour anywhere in the UI. Owned by
 
 A small application in TypeScript that runs inside a Kubiq window. It is a folder with a `space.toml`, or
 one `.kubiqspace` file. A **scope** is one part of what a space may use, and the settings can turn it off.
+The **registry** is the list of packages on this machine, with each version that the user published.
 
 ### Kitchen sink
 

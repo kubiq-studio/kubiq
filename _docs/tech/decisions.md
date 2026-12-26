@@ -7394,7 +7394,7 @@ registry, where its published versions are.
 the library. A project also has the files, the Git mode and the tasks, which a second editor would copy.
 
 **Cost:** a space that is written takes a place in the list of projects. The author key is a file on the
-machine (`G658`).
+machine (`G658`). The sandbox of an agent keeps it out of reach. An agent that runs with no sandbox can read it.
 
 ## Related docs
 
