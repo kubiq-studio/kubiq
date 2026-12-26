@@ -16,7 +16,8 @@ This guide is for an agent that writes spaces. Read this page, then only the pag
 ## The loop
 
 1. `space_list {}` to see what exists. `space_new {name, template}` makes a space. The template is `a2ui`,
-   `canvas` or `html`. The place is `project` (default) or `library`.
+   `canvas` or `html`. It goes into `spaces/` of the project. When the project has a `space.toml` of its
+   own, the project is the space: its path is `.`, and you make no other.
 2. Write the code.
 3. `space_check {path}`: problems with file and line.
 4. `space_test {path}`: the tests in `tests/`, with no window.

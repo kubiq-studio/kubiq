@@ -330,17 +330,15 @@ fn favourites_keep_their_order() {
 /// either has nowhere to be seen — and starting one moves the window to the IDE.
 #[test]
 fn only_the_project_modes_hold_a_pane_region() {
-    // Control and Sink are *base* application modes with no pane region, and so are the two modes
-    // of spaces, which run spaces and no pane; the kitchen
+    // Control and Sink are *base* application modes with no pane region, and so is Spaces,
+    // which runs spaces and no pane; the kitchen
     // sink's own demo mode (M4, `X11`) is a third — it is about the extension mechanism, not
     // about a project's folder, for the same reason Sink is not.
     for mode in RailMode::every() {
         assert_eq!(
             mode.has_pane_region(),
-            !matches!(
-                mode,
-                RailMode::CONTROL | RailMode::SINK | RailMode::SPACES | RailMode::SPACE_IDE
-            ) && mode.0 != ids::EXT_DEMO_RAIL,
+            !matches!(mode, RailMode::CONTROL | RailMode::SINK | RailMode::SPACES)
+                && mode.0 != ids::EXT_DEMO_RAIL,
             "{mode:?} answered the wrong thing about its pane region"
         );
     }

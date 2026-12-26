@@ -1,7 +1,5 @@
-//! What the two rail modes of spaces draw: the list of spaces, the open ones as tabs, and the space
-//! in front. In the Space IDE its source stands beside it.
-//!
-//! Both modes draw one [`Shell`], so a switch between them keeps what is open and what is in front.
+//! What the rail mode of spaces draws: the list of spaces, the open ones as tabs, and the space in
+//! front, with its source beside it when the user wants it.
 
 use std::rc::Rc;
 
@@ -14,20 +12,19 @@ use gpui_component::{Icon, IconName, Sizable as _};
 use kubiq_spaces::proto::InstanceId;
 
 use crate::app::AppState;
-use crate::state::RailMode;
 use crate::state::windows::WindowRegistry;
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::icon_button;
-use crate::ui::spaces::code::{self, Code, Did};
+use crate::ui::spaces::code::{self, Code, Did, own_project};
 use crate::ui::spaces::docks::Docks;
 use crate::ui::spaces::editor::dot;
 use crate::ui::spaces::hub::Hub;
-use crate::ui::spaces::library::Library;
+use crate::ui::spaces::library::{self, Library};
 use crate::ui::spaces::running::Running;
+use crate::ui::spaces::tone;
 use crate::ui::spaces::view::{Phase, SpaceView};
-use crate::ui::spaces::{agent, tone};
 
-/// The centre of both modes. [`AppState::settle_spaces`] makes the shell before the frame.
+/// The centre of the mode. [`AppState::settle_spaces`] makes the shell before the frame.
 pub fn centre(app: &AppState, _: &mut Window, _: &mut Context<AppState>) -> AnyElement {
     div()
         .size_full()
@@ -40,13 +37,13 @@ pub struct Shell {
     hub: Entity<Hub>,
     /// Keeps the panels of the space in front in the docks of the window.
     _docks: Entity<Docks>,
-    /// The space in front, with its source beside it in the Space IDE.
+    /// The space in front, with its source beside it.
     pub code: Entity<Code>,
     pub library: Entity<Library>,
     running: Entity<Running>,
     place: Place,
-    /// The Space IDE is on the screen, and not Spaces.
-    ide: bool,
+    /// The mode is on the screen.
+    shown: bool,
 }
 
 /// What is in front.
@@ -84,16 +81,16 @@ impl Shell {
         let code = cx.new(|cx| Code::new(hub.clone(), window, cx));
         cx.observe(&code, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&code, window, |shell, _, did, window, cx| match did {
-            Did::Opened { code } => {
-                shell.to_space(cx);
-                if *code {
-                    shell.go(RailMode::SPACE_IDE, cx);
-                }
-            }
+            Did::Opened => shell.to_space(cx),
             Did::Listed => {}
+            Did::Project { name, path } => {
+                let _ = shell.app.update(cx, |app, cx| {
+                    app.edit_space(name.clone(), path.clone(), false, cx)
+                });
+            }
             Did::Agent { name, path } => {
                 let _ = shell.app.update(cx, |app, cx| {
-                    agent::ask(app, name, path, window, cx);
+                    app.ask_space_agent(name.clone(), path.clone(), window, cx)
                 });
             }
         })
@@ -107,7 +104,7 @@ impl Shell {
             library,
             running,
             place: Place::Home,
-            ide: false,
+            shown: false,
         }
     }
 
@@ -115,12 +112,10 @@ impl Shell {
         self.place
     }
 
-    /// One of the two modes is on the screen.
-    pub fn enter(&mut self, ide: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.ide, ide) != ide {
-            self.code
-                .update(cx, |code, cx| code.set_ide(ide, window, cx));
-            cx.notify();
+    /// The mode is on the screen, or not.
+    pub fn enter(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.shown, shown) != shown && shown {
+            self.code.update(cx, |code, cx| code.look_again(window, cx));
         }
     }
 
@@ -139,34 +134,31 @@ impl Shell {
         self.to_space(cx);
     }
 
-    fn go(&self, mode: RailMode, cx: &mut Context<Self>) {
-        let _ = self.app.update(cx, |app, cx| app.set_rail_mode(mode, cx));
-    }
-
     /// The buttons at the end of the tabs, for the space in front.
     fn tools(&self, view: &Entity<SpaceView>, cx: &mut Context<Self>) -> AnyElement {
         let id = view.read(cx).instance;
         let shown = self.code.read(cx).shows(id);
         let unsaved = !shown && self.hub.read(cx).unsaved(id) > 0;
-        let button = match self.ide {
-            true => icon_button(
-                "space-code",
-                tone::icon("code").unwrap_or_else(|| Icon::new(IconName::File)),
-                "Code",
-                shown,
-                cx.listener(move |this, _, window, cx| {
-                    this.code
-                        .update(cx, |code, cx| code.show(id, !shown, window, cx))
-                }),
-            ),
-            false => icon_button(
-                "space-edit",
-                tone::icon("pencil").unwrap_or_else(|| Icon::new(IconName::File)),
-                "Edit in the Space IDE",
-                false,
-                cx.listener(|this, _, _, cx| this.go(RailMode::SPACE_IDE, cx)),
-            ),
-        };
+        let (path, name) = (view.read(cx).path.clone(), view.read(cx).name());
+        // The code of a space with a folder of its own is in the project of that folder.
+        let kind = self.library.read(cx).kind(&path);
+        let away = kind.filter(|kind| own_project(*kind) && !shown);
+        let button = icon_button(
+            "space-code",
+            tone::icon("code").unwrap_or_else(|| Icon::new(IconName::File)),
+            match away {
+                Some(_) => "Edit as a project",
+                None => "Code",
+            },
+            shown,
+            cx.listener(move |this, _, window, cx| {
+                let (name, path) = (name.clone(), path.clone());
+                this.code.update(cx, |code, cx| match away {
+                    Some(kind) => code.edit(kind, name, path, window, cx),
+                    None => code.show(id, !shown, window, cx),
+                })
+            }),
+        );
         div()
             .flex_none()
             .px_1()
@@ -193,7 +185,9 @@ impl Render for Shell {
             .iter()
             .map(|(id, view)| {
                 let of = elsewhere(view.read(cx), project, cx);
-                tab(*id, view, of, front.as_ref() == Some(view), cx)
+                let kind = self.library.read(cx).kind(&view.read(cx).path);
+                let dev = kind.is_some_and(library::is_dev);
+                tab(*id, view, of, dev, front.as_ref() == Some(view), cx)
             })
             .collect();
         let tools = front.as_ref().map(|view| self.tools(view, cx));
@@ -276,6 +270,7 @@ fn tab(
     id: InstanceId,
     view: &Entity<SpaceView>,
     project: Option<String>,
+    dev: bool,
     front: bool,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
@@ -313,6 +308,7 @@ fn tab(
                 })
                 .child(name),
         )
+        .when(dev, |this| this.child(library::dev_badge()))
         .children(project.map(|project| {
             div()
                 .text_size(theme::font(Family::Chrome, Role::Meta))

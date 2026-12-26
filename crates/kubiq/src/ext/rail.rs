@@ -302,7 +302,11 @@ const LEGACY_NAMES: &[(&str, SlotId)] = &[
 /// Ids this build retired, read back as the mode that replaced them. Same rule as
 /// [`LEGACY_NAMES`]: the one transformation, so a saved arrangement never strands the window on a
 /// mode nothing draws.
-const RETIRED_IDS: &[(&str, SlotId)] = &[("kubiq.rail.teams-old", ids::RAIL_TEAMS)];
+const RETIRED_IDS: &[(&str, SlotId)] = &[
+    ("kubiq.rail.teams-old", ids::RAIL_TEAMS),
+    // A space is written in a project of its own (`D314`).
+    ("kubiq.rail.space-ide", ids::RAIL_SPACES),
+];
 
 /// Ids this build renamed, read back as the mode that carries the new name. Unlike a retired id, a
 /// renamed one describes the same screen, so a per-mode arrangement saved under it still applies.

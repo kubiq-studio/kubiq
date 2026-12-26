@@ -11,7 +11,7 @@ use gpui_component::{Icon, IconName, Sizable as _};
 use kubiq_proto::ids::ProjectId;
 use kubiq_spaces::work::{Kind, Listed, WorkOp, WorkReply};
 
-use crate::ui::spaces::code::{Code, Did, ask, odd};
+use crate::ui::spaces::code::{Code, Did, ask, odd, own_project};
 use crate::ui::spaces::tone;
 
 pub struct Library {
@@ -32,7 +32,7 @@ fn groups(spaces: &[Listed], examples: bool) -> [(&'static str, Vec<&Listed>); 4
     [
         ("This project", of(&[Kind::Project])),
         ("Yours", of(&[Kind::Mine, Kind::Added])),
-        ("Packages", of(&[Kind::Package])),
+        ("Registry", of(&[Kind::Package])),
         (
             "Examples",
             of(if examples { &[Kind::Example] } else { &[] }),
@@ -67,6 +67,12 @@ impl Library {
         };
         this.list(cx);
         this
+    }
+
+    /// Where the space of this path is from, as far as the list says.
+    pub fn kind(&self, path: &str) -> Option<Kind> {
+        let space = self.spaces.iter().find(|s| s.path == path)?;
+        Some(space.kind)
     }
 
     pub fn list(&mut self, cx: &mut Context<Self>) {
@@ -207,8 +213,8 @@ fn group(title: &'static str, cards: Vec<AnyElement>, examples: bool) -> AnyElem
                     .text_size(theme::font(Family::Chrome, Role::Body))
                     .text_color(theme::text_faint())
                     .child(match examples {
-                        true => "Nothing yet. Create a space, clone an example, or add a folder.",
-                        false => "Nothing yet. Create a space, or add a folder.",
+                        true => "Nothing yet. Create a space in a folder of its own, clone an example, or add a folder.",
+                        false => "Nothing yet. Create a space in a folder of its own, or add a folder.",
                     }),
             )
         })
@@ -223,6 +229,15 @@ const OFF: &str = "Off in the settings";
 /// and not from a package.
 pub fn opens(s: &Listed, off: bool) -> bool {
     !off && (s.error.is_none() || s.editable)
+}
+
+/// Does this space run from the folder in which it is written? A published one never changes.
+pub fn is_dev(kind: Kind) -> bool {
+    matches!(kind, Kind::Project | Kind::Mine | Kind::Added)
+}
+
+pub fn dev_badge() -> impl IntoElement {
+    kit::badge("dev", theme::warning())
 }
 
 fn space_card(code: &Entity<Code>, s: &Listed, off: bool) -> AnyElement {
@@ -242,7 +257,9 @@ fn space_card(code: &Entity<Code>, s: &Listed, off: bool) -> AnyElement {
     }
     let named = |name: &str| tone::icon(name).unwrap_or_else(|| Icon::new(IconName::File));
     let path = s.path.clone();
-    let (open, broken) = (code.clone(), s.error.is_some());
+    let (open, broken, kind) = (code.clone(), s.error.is_some(), s.kind);
+    let name = s.name.clone();
+    let own = own_project(kind);
     let reads = !broken || s.editable;
     let opens = opens(s, off);
     let ink = |colour| if off { theme::text_faint() } else { colour };
@@ -276,7 +293,8 @@ fn space_card(code: &Entity<Code>, s: &Listed, off: bool) -> AnyElement {
                         .text_size(theme::font(Family::Chrome, Role::Title))
                         .text_color(ink(theme::text()))
                         .child(s.name.clone()),
-                ),
+                )
+                .when(is_dev(kind), |row| row.child(dev_badge())),
         )
         .child(
             div()
@@ -315,22 +333,23 @@ fn space_card(code: &Entity<Code>, s: &Listed, off: bool) -> AnyElement {
                     } else {
                         "The package does not read"
                     },
-                    act(code, s, move |code, path, _, window, cx| {
-                        code.open(path, broken, window, cx)
+                    act(code, s, move |code, path, name, window, cx| match broken {
+                        true => code.edit(kind, name.into(), path, window, cx),
+                        false => code.open(path, false, window, cx),
                     }),
                 ))
                 .when(reads, |row| {
                     row.child(icon_button(
                         id("code"),
                         named("code"),
-                        if s.editable {
-                            "Edit code"
-                        } else {
-                            "See the code"
+                        match (own, s.editable) {
+                            (true, _) => "Edit as a project",
+                            (false, true) => "Edit code",
+                            (false, false) => "See the code",
                         },
                         false,
-                        act(code, s, |code, path, _, window, cx| {
-                            code.open(path, true, window, cx)
+                        act(code, s, move |code, path, name, window, cx| {
+                            code.edit(kind, name.into(), path, window, cx)
                         }),
                     ))
                     .child(icon_button(
@@ -346,13 +365,13 @@ fn space_card(code: &Entity<Code>, s: &Listed, off: bool) -> AnyElement {
                 })
                 .when(s.editable && !broken, |row| {
                     row.child(icon_button(
-                        id("package"),
+                        id("publish"),
                         named("package"),
-                        "Package",
+                        "Publish\u{2026}",
                         false,
                         act(code, s, |code, path, _, _, cx| {
                             let project = code.hub.read(cx).project();
-                            code.pack(path, project, cx)
+                            code.ask_publish(path, project, cx)
                         }),
                     ))
                 })
@@ -368,7 +387,10 @@ fn space_card(code: &Entity<Code>, s: &Listed, off: bool) -> AnyElement {
         )
         .on_click(move |_, window, cx| {
             if opens {
-                open.update(cx, |code, cx| code.open(path.clone(), broken, window, cx));
+                open.update(cx, |code, cx| match broken {
+                    true => code.edit(kind, name.clone(), path.clone(), window, cx),
+                    false => code.open(path.clone(), false, window, cx),
+                });
             }
         })
         .into_any_element()
@@ -411,7 +433,7 @@ mod tests {
         let expected = [
             ("This project", 1),
             ("Yours", 2),
-            ("Packages", 1),
+            ("Registry", 1),
             ("Examples", 1),
         ];
         assert_eq!(sizes, expected);

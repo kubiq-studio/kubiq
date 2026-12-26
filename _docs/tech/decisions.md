@@ -7376,6 +7376,26 @@ The switches of spaces are in `HostSettings::spaces`, for the application and fo
 
 **Cost:** a project can turn on again what the application turned off. The user of both is the same person.
 
+### D314 — A space is written in its own project, and only the user publishes it
+
+There is no mode for writing spaces. A space has two places: a folder, where it is written, and the local
+registry, where its published versions are.
+
+- **The folder of a space is a project.** *Edit as a project* puts the folder in the catalogue and opens it,
+  with the source beside the running space. The folder can be anywhere, and can be a Git repository.
+- **An agent starts in the project of the space.** Its sandbox gives it the folder of its project and no
+  other one. So it can write the space, and Kubiq opens no hole in the sandbox for it.
+- **The registry is a folder of packages.** A publish checks the space, runs its tests, writes the version
+  into the manifest and signs the package. A version never changes, so an older one stays to go back to.
+- **An agent never signs.** A signature gives the data and the answers of the last version to the next one.
+  `space_pack` writes a package with no signature.
+
+**Why:** an agent in a mode of its own started in the project in front, and its sandbox refused each file of
+the library. A project also has the files, the Git mode and the tasks, which a second editor would copy.
+
+**Cost:** a space that is written takes a place in the list of projects. The author key is a file on the
+machine (`G658`).
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

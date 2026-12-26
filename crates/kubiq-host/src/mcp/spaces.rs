@@ -8,6 +8,9 @@
 //! **A tool never answers the consent card.** `space_run` says that the space waits for the user,
 //! and a test gets only what the user has allowed for that space before
 //! (`kubiq_spaces::testing::Setup::saved`).
+//!
+//! **No tool signs.** `space_pack` writes a package with no signature. A signed version keeps the
+//! answers and the data of the one before, so only the user publishes (`WorkOp::Publish`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -84,13 +87,8 @@ pub fn call(
             let op = WorkOp::New {
                 name: need(args, "name")?.into(),
                 template: text(args, "template").unwrap_or("a2ui").into(),
-                place: match text(args, "place") {
-                    None | Some("project") => Home::Project,
-                    Some("library") => Home::Library,
-                    Some(other) => {
-                        return Err(format!("`place` is `project` or `library`, not `{other}`"));
-                    }
-                },
+                // The one place that the agent can write into.
+                place: Home::Project,
             };
             match work(op)? {
                 WorkReply::Space { space, .. } => Ok(json!({ "path": space.path, "id": space.id })),
@@ -218,7 +216,7 @@ fn find(spaces: &Spaces, place: &Place, path: &str) -> Result<Listed, String> {
     let all = listed(spaces, place)?;
     all.into_iter()
         .find(|s| real.iter().any(|r| r == Path::new(&s.path)))
-        .ok_or_else(|| format!("`{path}` is no space. A space of the project is a folder in `spaces/` with a space.toml. space_list has them all."))
+        .ok_or_else(|| format!("`{path}` is no space. A space of the project is a folder in `spaces/` with a space.toml, or the project itself, which is `.`. space_list has them all."))
 }
 
 /// What a caller needs to know after a start.

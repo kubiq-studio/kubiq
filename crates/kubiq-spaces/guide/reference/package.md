@@ -99,8 +99,10 @@ no `api`. Everything else in the folder ships, so keep notes, keys and real cust
 ## Sign what you ship
 
 A signature proves that two versions have one author. Without it, an update loses the data of the user.
-`space_pack` takes no key. To sign, use the command line: see "Outside Kubiq" in [verify.md](verify.md).
-Use the same key for every version of every space.
+`space_pack` never signs. The user signs with **Publish**: it checks and tests the space, sets the version
+and writes the package into the registry of the user. A published version never changes. When the space is
+ready, tell the user to publish it. Outside Kubiq, sign with the command line: see "Outside Kubiq" in
+[verify.md](verify.md). Use the same key for every version of every space.
 
 * Keep the key outside every space, and keep a copy in a safe place. `pack` refuses a folder that holds it.
 * **A lost key cannot be replaced.** A new key counts as a new author. Who has your key can publish

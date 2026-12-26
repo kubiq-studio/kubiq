@@ -48,6 +48,8 @@ pub enum After {
     Test,
     /// Write the hashes of the libraries into the manifest.
     Pin,
+    /// Ask for the version to publish.
+    Publish,
 }
 
 /// One open file.
@@ -648,6 +650,12 @@ impl SourceEditor {
             After::Restart => self.hub.update(cx, |hub, cx| hub.restart(instance, cx)),
             After::Test => self.run_tests(cx),
             After::Pin => self.pin(cx),
+            After::Publish => {
+                let (path, project) = (self.path.clone(), self.project);
+                let _ = self
+                    .code
+                    .update(cx, |code, cx| code.ask_publish(path, project, cx));
+            }
             After::Close => self.hub.update(cx, |hub, cx| hub.close_now(instance, cx)),
         }
     }
@@ -1015,18 +1023,18 @@ fn toolbar(this: &SourceEditor, cx: &mut Context<SourceEditor>) -> AnyElement {
             false,
             cx.listener(|this, _, window, cx| this.save_all(After::Restart, window, cx)),
         ))
-        .item(StripItem::button(
-            "source-agent",
-            IconName::Bot,
-            "Ask an agent\u{2026}",
-            false,
-            act(|code, this, _, cx| {
-                code.ask_agent(this.space.read(cx).name(), this.path.clone(), cx)
-            }),
-        ))
         .item(StripItem::rule());
     if editable {
         strip = strip
+            .item(StripItem::button(
+                "source-agent",
+                IconName::Bot,
+                "Ask an agent\u{2026}",
+                false,
+                act(|code, this, _, cx| {
+                    code.ask_agent(this.space.read(cx).name(), this.path.clone(), cx)
+                }),
+            ))
             .item(StripItem::button(
                 "source-new",
                 icon("file-plus"),
@@ -1093,11 +1101,15 @@ fn toolbar(this: &SourceEditor, cx: &mut Context<SourceEditor>) -> AnyElement {
     ));
     if editable {
         strip = strip.item(StripItem::button(
-            "source-package",
+            "source-publish",
             icon("package"),
-            "Package",
+            if dirty {
+                "Save and publish\u{2026}"
+            } else {
+                "Publish\u{2026}"
+            },
             false,
-            act(|code, this, _, cx| code.pack(this.path.clone(), this.project, cx)),
+            cx.listener(|this, _, window, cx| this.save_all(After::Publish, window, cx)),
         ));
     }
     div()

@@ -28,7 +28,7 @@ New to Kubiq? Read [Getting started](getting-started): it takes you from the fir
   - [The rail](workbench-rail) and [The title bar](workbench-titlebar): the window itself, its panels, the editor and search.
   - [The Git screen](git-overview), [The knowledge base](kb-overview) and [Databases](db-overview): a project's repository, documents and databases.
   - [The Tasks board](tasks-overview) and [The Teams screen](teams-overview): planning work and watching agents do it.
-  - [Spaces](workbench-spaces) and [Space IDE](workbench-space-ide): small applications that you run and make.
+  - [Spaces](workbench-spaces): small applications that you run and make.
   - [Remote hosts](remote-overview) and [Settings](settings): other machines, and every setting.
 - **FAQ** — [Agent questions](faq-agents), [Workbench questions](faq-workbench), [Account questions](faq-accounts) and [Troubleshooting questions](faq-troubleshooting): short answers to what people ask most.
 - **Troubleshooting** — [Troubleshooting](troubleshooting): a symptom, its cause and the way out.

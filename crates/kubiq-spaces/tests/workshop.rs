@@ -25,6 +25,7 @@ fn shop() -> Shop {
     let config = Config {
         library: dir.path().join("library"),
         examples: dir.path().join("examples"),
+        key: dir.path().join("author.key"),
     };
     write(
         &config.examples,
@@ -497,6 +498,7 @@ fn the_showcases_pass() {
     let config = Config {
         library: dir.path().join("library"),
         examples,
+        key: dir.path().join("author.key"),
     };
     let shop = Shop {
         _dir: dir,
@@ -675,4 +677,92 @@ fn a_library_gets_its_hash_and_the_manifest_keeps_its_comments() {
     let hash = kubiq_spaces::grants::sha256_hex(b"export const a = 1;\n");
     assert!(text.contains(&hash), "{text}");
     assert!(text.contains("# why") && text.contains("# who it is"));
+}
+
+/// The way from a folder of the user into the registry.
+#[test]
+fn a_space_of_a_normal_folder_is_published_signed_and_a_version_never_changes() {
+    let mut shop = shop();
+    let work = tempfile::tempdir().unwrap();
+    let make = |at: &str| WorkOp::New {
+        name: "Board".into(),
+        template: "a2ui".into(),
+        place: Place::Folder(at.into()),
+    };
+    assert!(shop.run(make("work")).unwrap_err().contains("not a folder"));
+    let (made, _) = shop.space(make(&text(work.path())));
+    let root = work.path().canonicalize().unwrap().join("board");
+    assert_eq!(
+        (made.path.as_str(), made.kind),
+        (text(&root).as_str(), Kind::Added)
+    );
+    // It is a project of its own, and it is on the list once.
+    shop.setup.project = Some(root.clone());
+    shop.setup.worker = common::worker();
+    let here: Vec<_> = shop
+        .list()
+        .into_iter()
+        .filter(|s| s.path == made.path)
+        .collect();
+    assert_eq!(here.len(), 1);
+    assert_eq!(here[0].kind, Kind::Project);
+
+    let publish = |shop: &Shop, version: &str| -> Result<workshop::Packed, String> {
+        let op = WorkOp::Publish {
+            path: made.path.clone(),
+            version: version.into(),
+        };
+        match shop.run(op)? {
+            WorkReply::Packed(packed) => Ok(packed),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(publish(&shop, "soon").is_err());
+    let first = publish(&shop, "0.1.0").unwrap();
+    assert!(first.signer.is_some());
+    let bytes = std::fs::read(&first.path).unwrap();
+    assert!(
+        publish(&shop, "0.1.0")
+            .unwrap_err()
+            .contains("never changes")
+    );
+    // What an agent packs has no signature, and it does not take the place of one that has.
+    let pack = WorkOp::Pack {
+        path: made.path.clone(),
+    };
+    assert!(shop.run(pack).unwrap_err().contains("published"));
+    assert_eq!(std::fs::read(&first.path).unwrap(), bytes);
+
+    // The next one has the same author, and the manifest has its version.
+    let second = publish(&shop, "0.2.0").unwrap();
+    assert_eq!(second.signer, first.signer);
+    let toml = std::fs::read_to_string(root.join("space.toml")).unwrap();
+    assert!(toml.contains("version = \"0.2.0\""), "{toml}");
+    let packages = shop.list().into_iter().filter(|s| s.kind == Kind::Package);
+    assert_eq!(packages.count(), 2, "the older version stays");
+
+    // What does not pass is not published, and nothing changes.
+    write(&root, &[("src/broken.ts", "const = ;")]);
+    let main = std::fs::read_to_string(root.join("src/main.tsx")).unwrap();
+    write(
+        &root,
+        &[("src/main.tsx", &format!("import \"./broken\";\n{main}"))],
+    );
+    assert!(publish(&shop, "0.3.0").unwrap_err().contains("errors"));
+    let toml = std::fs::read_to_string(root.join("space.toml")).unwrap();
+    assert!(toml.contains("version = \"0.2.0\""), "{toml}");
+}
+
+#[test]
+fn a_space_of_the_library_that_is_the_project_is_on_the_list_once() {
+    let mut shop = shop();
+    let own = shop.own();
+    shop.setup.project = Some(own.clone());
+    let here: Vec<_> = shop
+        .list()
+        .into_iter()
+        .filter(|s| s.path == text(&own))
+        .collect();
+    assert_eq!(here.len(), 1);
+    assert_eq!(here[0].kind, Kind::Project);
 }

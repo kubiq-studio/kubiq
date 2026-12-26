@@ -855,7 +855,10 @@ impl AppState {
                 // Whoever asked for it is the window that opens it.
                 if self.adding {
                     self.adding = false;
-                    self.take_project(id, cx);
+                    match self.spaces.editing.take() {
+                        Some(editing) => self.arrive_at_space(editing, id, cx),
+                        None => self.take_project(id, cx),
+                    }
                     // The rail the creation dialog chose belongs to this project alone.
                     if let Some((hidden, opted_in)) = self.adding_modes.take()
                         && let Some(open) = self.projects.get_mut(&id)
@@ -942,6 +945,7 @@ impl AppState {
                 }
                 self.workbench.project_error = Some(error);
                 self.adding = false;
+                self.spaces.editing = None;
                 self.workbench.open_menu = Some(MenuId::Project);
                 cx.notify();
             }

@@ -35,7 +35,6 @@ fn the_rail_draws_the_same_ten_modes_in_the_same_order() {
             "Dashboard",
             "All Teams",
             "Spaces",
-            "Space IDE",
             "Sink",
             "Extensions demo",
             // PROJECT — the Explorer lens leads it (`inbox-unified-explorer` §5)
@@ -66,7 +65,6 @@ fn the_two_groups_hold_what_they_always_held() {
             "Dashboard",
             "All Teams",
             "Spaces",
-            "Space IDE",
             "Sink",
             "Extensions demo"
         ]
@@ -92,22 +90,8 @@ fn every_slug_is_the_one_a_help_page_already_claims() {
     assert_eq!(
         slugs,
         [
-            "control",
-            "teamsall",
-            "spaces",
-            "space-ide",
-            "sink",
-            "ext-demo",
-            "explorer",
-            "ide",
-            "git",
-            "db",
-            "storage",
-            "api",
-            "agents",
-            "teams",
-            "kb",
-            "tasks",
+            "control", "teamsall", "spaces", "sink", "ext-demo", "explorer", "ide", "git", "db",
+            "storage", "api", "agents", "teams", "kb", "tasks",
         ]
     );
 }
@@ -137,7 +121,6 @@ fn a_first_visit_opens_the_same_regions() {
         RailMode::TEAMS,
         RailMode::TEAMS_ALL,
         RailMode::SPACES,
-        RailMode::SPACE_IDE,
         RailMode::SINK,
     ] {
         assert_eq!(regions(mode), (false, false, false), "{}", mode.as_str());
@@ -150,7 +133,7 @@ fn a_first_visit_opens_the_same_regions() {
     );
 }
 
-/// Dashboard, the two modes of spaces and Sink are the *base* modes that report on the application rather than on a
+/// Dashboard, Spaces and Sink are the *base* modes that report on the application rather than on a
 /// project's folder, so a pane started from either has nowhere to be seen and the window moves to
 /// the IDE first. The kitchen sink's own demo mode (M4) answers the same way, for the same reason
 /// — it is about the extension mechanism, not about a project's folder either.
@@ -161,21 +144,12 @@ fn only_the_application_modes_have_no_pane_region() {
         .filter(|spec| !spec.has_pane_region)
         .map(|spec| spec.label)
         .collect();
-    assert_eq!(
-        without,
-        [
-            "Dashboard",
-            "Spaces",
-            "Space IDE",
-            "Sink",
-            "Extensions demo"
-        ]
-    );
+    assert_eq!(without, ["Dashboard", "Spaces", "Sink", "Extensions demo"]);
 }
 
 /// The sink is a mode that is not a place: there is no project behind it to address.
-/// The demo mode beside it answers the same way — it is not a place either. The two modes of spaces
-/// have none, because an open space ends with its window.
+/// The demo mode beside it answers the same way — it is not a place either. Spaces
+/// has none, because an open space ends with its window.
 #[test]
 fn the_spaces_the_sink_and_the_demo_mode_are_not_a_destination() {
     let placeless: Vec<&str> = rail::modes()
@@ -183,10 +157,7 @@ fn the_spaces_the_sink_and_the_demo_mode_are_not_a_destination() {
         .filter(|spec| spec.destination.is_none())
         .map(|spec| spec.label)
         .collect();
-    assert_eq!(
-        placeless,
-        ["Spaces", "Space IDE", "Sink", "Extensions demo"]
-    );
+    assert_eq!(placeless, ["Spaces", "Sink", "Extensions demo"]);
 }
 
 /// All ten of the base's modes are built, and so is the kitchen sink's own demo (M4), so the
@@ -338,6 +309,22 @@ fn a_blob_naming_the_old_all_lens_restores_as_the_explorer_lens() {
     assert_eq!(view.hidden_modes, [RailMode::EXPLORER]);
 }
 
+/// The Space IDE is gone: a space is written in a project of its own (`D314`). A window left in it
+/// comes back in Spaces, and one that hid only the Space IDE still has Spaces.
+#[test]
+fn a_blob_naming_the_space_ide_restores_as_spaces_and_hides_nothing() {
+    let blob = r#"{
+        "schema": 6,
+        "rail_mode": "kubiq.rail.space-ide",
+        "modes": {"kubiq.rail.space-ide": {"show_left": true, "show_bottom": true, "show_right": true}},
+        "hidden_modes": ["kubiq.rail.space-ide", "kubiq.rail.kb"]
+    }"#;
+    let view: ViewPrefs = serde_json::from_str(blob).expect("a blob");
+    assert_eq!(view.rail_mode, RailMode::SPACES);
+    assert!(view.modes.is_empty());
+    assert_eq!(view.hidden_modes, [RailMode::KB]);
+}
+
 /// The decoder aliases. A blob written at schema 5 names the ten old variants, and every one of
 /// them still lands on the mode it always meant.
 #[test]
@@ -371,7 +358,6 @@ fn a_schema_five_blob_reads_its_modes_under_the_old_names() {
             || spec.id == ids::RAIL_API
             || spec.id == ids::RAIL_EXPLORER
             || spec.id == ids::RAIL_SPACES
-            || spec.id == ids::RAIL_SPACE_IDE
         {
             continue;
         }

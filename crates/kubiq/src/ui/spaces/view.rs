@@ -1,7 +1,7 @@
 //! One open space: its surfaces, its layout, its console, and what it waits for.
 //!
 //! It is fed with [`Event`]s and emits [`Request`]s. It knows neither the workbench nor the host, so
-//! both rail modes and a test draw the same thing.
+//! the rail mode and a test draw the same thing.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};

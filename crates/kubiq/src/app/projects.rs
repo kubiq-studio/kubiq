@@ -1704,6 +1704,11 @@ impl AppState {
         value: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        // Taken with every answer, so that a later visit goes where the project was left.
+        let arriving = match scope {
+            Scope::Project(id) => self.spaces.arriving.take_if(|p| *p == id).is_some(),
+            _ => false,
+        };
         let Some(blob) = value else {
             // Nothing stored is an answer too — a first run's — and onboarding waits for one.
             if matches!(scope, Scope::Interface) {
@@ -1759,9 +1764,13 @@ impl AppState {
                 }
             }
             Scope::Project(id) => {
-                let Some(view) = prefs::decode::<prefs::ViewPrefs>(&blob) else {
+                let Some(mut view) = prefs::decode::<prefs::ViewPrefs>(&blob) else {
                     return;
                 };
+                // The project opened to show its space, and not where it was left.
+                if arriving {
+                    view.rail_mode = RailMode::SPACES;
+                }
                 // The one awkward step of the `4 → 5` migration: the content size was written
                 // once per project and is becoming a single interface value, so the upgrade has
                 // to pick one. It takes the most recently opened project's — the first answer to

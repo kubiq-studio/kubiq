@@ -39,6 +39,9 @@ pub struct Hub {
     pub active: Option<InstanceId>,
     /// The project in front. For a linked workspace it is the project that owns it.
     project: Option<ProjectId>,
+    /// The folder that holds the project in front, when it is on this machine. A new space goes
+    /// beside the project until the user picks another place.
+    pub beside: Option<String>,
     /// The switches of the settings.
     rules: SpaceSettings,
     /// Does the library show the built-in examples?
@@ -59,6 +62,7 @@ impl Hub {
             open: Vec::new(),
             active: None,
             project: None,
+            beside: None,
             rules: SpaceSettings::default(),
             examples: false,
             next: 1,

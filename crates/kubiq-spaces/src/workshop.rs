@@ -21,6 +21,7 @@ use crate::paths;
 use crate::permissions::Risk;
 use crate::proto::{Event, Source};
 use crate::runtime::loader;
+use crate::signing::SecretKey;
 use crate::template;
 use crate::testing::Setup;
 use crate::work::CONFLICT;
@@ -42,6 +43,8 @@ pub struct Config {
     pub library: PathBuf,
     /// The built-in showcases, one folder or package each.
     pub examples: PathBuf,
+    /// The private key that signs what the user publishes. The first publish makes it.
+    pub key: PathBuf,
 }
 
 /// The worker of one host. The operations run in the order in which they were asked.
@@ -91,7 +94,7 @@ impl Workshop {
     pub fn ask(&self, ticket: u64, setup: Setup, op: WorkOp, open: Vec<PathBuf>) {
         let _ = self.queue.send(Job {
             ticket,
-            slow: matches!(op, WorkOp::Test { .. }),
+            slow: matches!(op, WorkOp::Test { .. } | WorkOp::Publish { .. }),
             op,
             setup,
             open,
@@ -201,6 +204,7 @@ impl Shop<'_> {
             }
             WorkOp::Check { path } => WorkReply::Checked(check(&self.find(&path)?.root)),
             WorkOp::Pack { path } => self.pack(&path)?,
+            WorkOp::Publish { path, version } => self.publish(&path, &version)?,
         })
     }
 
@@ -241,6 +245,8 @@ impl Shop<'_> {
         if let Some(project) = self.project {
             // A repository can be one space.
             if let Some(root) = real(project).filter(|p| p.join(manifest::FILE).is_file()) {
+                // One of the library that is open as a project is on the list once.
+                out.retain(|k| k.kind != Kind::Mine || k.root != root);
                 out.push(Known {
                     root,
                     kind: Kind::Project,
@@ -366,15 +372,26 @@ impl Shop<'_> {
         if name.is_empty() {
             refuse!("Give the space a name.");
         }
-        let _lock = library_lock();
-        let (home, kind) = match place {
+        let lock = library_lock();
+        let (home, kind) = match &place {
             Place::Library => (self.config.library.clone(), Kind::Mine),
+            Place::Folder(folder) => {
+                let folder = PathBuf::from(folder);
+                if !folder.is_absolute() || !folder.is_dir() {
+                    refuse!("`{}` is not a folder of this machine.", folder.display());
+                }
+                // Before the work, because a damaged list cannot take the space.
+                self.added()?;
+                (folder, Kind::Added)
+            }
             Place::Project => match self.project {
                 Some(project) => (project.join(IN_PROJECT), Kind::Project),
-                None => refuse!("Open a project first, or make the space in your library."),
+                None => refuse!("Open a project first, or choose a folder."),
             },
         };
-        std::fs::create_dir_all(&home)?;
+        if !matches!(place, Place::Folder(_)) {
+            std::fs::create_dir_all(&home)?;
+        }
         let library = home.canonicalize()?;
         // A link in a repository must not lead the new files out of the project.
         if let Some(project) = self.project.filter(|_| place == Place::Project)
@@ -404,14 +421,17 @@ impl Shop<'_> {
             // Only what this call wrote is in it.
             let _ = std::fs::remove_dir_all(&work);
         }
-        Ok(WorkReply::Space {
-            left_out: done?,
-            space: listed(&Known {
+        let left_out = done?;
+        drop(lock);
+        let space = match kind {
+            Kind::Added => self.put_on_list(&root)?,
+            _ => listed(&Known {
                 root,
                 kind,
                 forgettable: false,
             }),
-        })
+        };
+        Ok(WorkReply::Space { left_out, space })
     }
 
     fn new_space(&self, name: &str, template: &str, place: Place) -> Result2<WorkReply> {
@@ -435,7 +455,7 @@ impl Shop<'_> {
             for (rel, data) in &files {
                 if rel == manifest::FILE {
                     let text = std::str::from_utf8(data)?;
-                    let renamed = renamed(text, id, name)?;
+                    let renamed = respelled(text, &[("id", id), ("name", name)])?;
                     if Manifest::parse(text).is_ok() {
                         Manifest::parse(&renamed).map_err(anyhow::Error::msg)?;
                     }
@@ -456,7 +476,19 @@ impl Shop<'_> {
         // Before the work, because a damaged list cannot take the package.
         self.added()?;
         let manifest = Bundle::folder(&from.root)?.manifest()?;
-        let (id, version) = (&manifest.space.id, &manifest.space.version);
+        let out = self.package_of(&manifest.space.id, &manifest.space.version)?;
+        if Bundle::open(&out).is_ok_and(|b| b.signer().is_some()) {
+            refuse!(
+                "{} {} is published. Give the space another version to pack it.",
+                manifest.space.name,
+                manifest.space.version
+            );
+        }
+        self.write_package(&from.root, &out, None)
+    }
+
+    /// Where the registry has this version.
+    fn package_of(&self, id: &str, version: &str) -> Result2<PathBuf> {
         // A version is any text, and this is a file name.
         let plain = |c: char| match c.is_ascii_alphanumeric() || ".-_+".contains(c) {
             true => c,
@@ -465,20 +497,85 @@ impl Shop<'_> {
         let version: String = version.chars().map(plain).collect();
         let packages = self.config.library.join(PACKAGES);
         std::fs::create_dir_all(&packages)?;
-        let out = packages
+        Ok(packages
             .canonicalize()?
-            .join(format!("{id}-{version}.{EXTENSION}"));
-        let packed = package::pack_with(&from.root, Some(&out), None)?;
+            .join(format!("{id}-{version}.{EXTENSION}")))
+    }
+
+    fn write_package(
+        &self,
+        root: &Path,
+        out: &Path,
+        key: Option<&SecretKey>,
+    ) -> Result2<WorkReply> {
+        let packed = package::pack_with(root, Some(out), key)?;
         // From the disk and as a reader does it, so that what is given away is known to open.
-        package::open(&out)?;
-        self.put_on_list(&out)?;
+        let manifest = package::open(out)?.manifest()?;
+        self.put_on_list(out)?;
         Ok(WorkReply::Packed(Packed {
-            path: text_of(&out),
+            path: text_of(out),
             name: manifest.space.name,
+            version: manifest.space.version,
             bytes: packed.size,
             files: packed.files,
             sha256: packed.sha256,
+            signer: packed.signer.map(|s| s.fingerprint()),
         }))
+    }
+
+    /// The gate of the registry: a version that nobody has, no problem, no failed test, and only
+    /// then the signature.
+    fn publish(&self, path: &str, version: &str) -> Result2<WorkReply> {
+        let from = self.find(path)?;
+        if !from.kind.editable() {
+            refuse!("A package and an example are read-only. Clone it to publish it.");
+        }
+        let version = version.trim();
+        package::ordered(version)?;
+        self.added()?;
+        let (text, manifest) = {
+            let bundle = Bundle::folder(&from.root)?;
+            (read(&bundle, manifest::FILE)?, bundle.manifest()?)
+        };
+        let out = self.package_of(&manifest.space.id, version)?;
+        if out.exists() {
+            refuse!(
+                "Version {version} is in the registry, and a version never changes. Pick a higher one."
+            );
+        }
+        let problems = check(&from.root).errors();
+        if problems > 0 {
+            refuse!("The check found {problems} errors.");
+        }
+        let tested =
+            crate::testing::run(&from.root, None, self.setup).map_err(anyhow::Error::msg)?;
+        if let Some(case) = tested.cases.iter().find(|c| !c.failures.is_empty()) {
+            refuse!(
+                "{} of {} tests failed. {}: {}",
+                tested.failed(),
+                tested.cases.len(),
+                case.name,
+                case.failures[0]
+            );
+        }
+        let key = match self.config.key.exists() {
+            true => SecretKey::load(&self.config.key)?,
+            false => SecretKey::create(&self.config.key)?,
+        };
+        let changed = manifest.space.version != version;
+        let written = match changed {
+            true => {
+                let new = respelled(&text.text, &[("version", version)])?;
+                Some(write(&from, manifest::FILE, &new, Some(&text.hash))?)
+            }
+            false => None,
+        };
+        let done = self.write_package(&from.root, &out, Some(&key));
+        if let (Err(_), Some(hash)) = (&done, written) {
+            // The version was not published, so the manifest does not say so.
+            let _ = write(&from, manifest::FILE, &text.text, Some(&hash));
+        }
+        done
     }
 }
 
@@ -582,23 +679,22 @@ fn contents(bundle: &Bundle) -> Result2<Contents> {
     Ok((files, left_out))
 }
 
-/// The manifest with another id and another name. Everything else stays as it is written.
-fn renamed(text: &str, id: &str, name: &str) -> Result2<String> {
+/// The manifest with other values for these keys of `[space]`. Everything else stays as it is
+/// written.
+fn respelled(text: &str, values: &[(&str, &str)]) -> Result2<String> {
     #[derive(Deserialize)]
     struct Head {
-        space: Names,
-    }
-    #[derive(Deserialize)]
-    struct Names {
-        id: toml::Spanned<String>,
-        name: toml::Spanned<String>,
+        space: BTreeMap<String, toml::Spanned<toml::Value>>,
     }
     let head: Head =
         toml::from_str(text).map_err(|e| anyhow::anyhow!("{}: {}", manifest::FILE, e.message()))?;
-    let mut edits = [
-        (head.space.id.span(), template::quoted(id)),
-        (head.space.name.span(), template::quoted(name)),
-    ];
+    let mut edits = Vec::new();
+    for (key, value) in values {
+        let Some(old) = head.space.get(*key) else {
+            refuse!("{} has no `space.{key}`.", manifest::FILE);
+        };
+        edits.push((old.span(), template::quoted(value)));
+    }
     // From the end, so the places before it stay right.
     edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
     let mut out = text.to_string();

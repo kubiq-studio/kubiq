@@ -430,7 +430,7 @@ pub struct ViewPrefs {
     pub editor_wrap: Option<bool>,
     /// The rail modes this project hides. Empty is every mode on screen; the last enabled mode
     /// cannot be turned off, so the rail is never empty.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hidden_without_retired")]
     pub hidden_modes: Vec<RailMode>,
     /// The rail modes this project has **asked for** — the allow-list half of `D184`'s
     /// [`Availability`](crate::ext::rail::Availability). A mode registered as `OptIn` is not on
@@ -600,6 +600,19 @@ fn modes_without_retired<'de, D: serde::Deserializer<'de>>(
         .into_iter()
         .filter(|(key, _)| !crate::ext::rail::is_retired(key))
         .map(|(key, layout)| (RailMode(crate::ext::rail::decode_id(&key)), layout))
+        .collect())
+}
+
+/// Read `ViewPrefs::hidden_modes` without the retired ids. To hide a mode that is gone does not hide
+/// the one that took its place.
+fn hidden_without_retired<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<RailMode>, D::Error> {
+    let raw = <Vec<String> as serde::Deserialize>::deserialize(d)?;
+    Ok(raw
+        .iter()
+        .filter(|key| !crate::ext::rail::is_retired(key))
+        .map(|key| RailMode(crate::ext::rail::decode_id(key)))
         .collect())
 }
 

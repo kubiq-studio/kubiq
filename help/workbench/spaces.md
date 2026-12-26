@@ -1,34 +1,36 @@
 ---
 id: workbench-spaces
 title: Spaces
-summary: Run the small applications that you and your agents make, answer what each one asks for, and see what they cost.
-keywords: [space, mini app, dashboard, board, form, canvas, package, kubiqspace, permission, consent, reload, processor, memory]
+summary: Run the small applications that you and your agents make, write them as projects, and publish signed versions.
+keywords: [space, mini app, dashboard, board, form, canvas, package, kubiqspace, permission, consent, reload, processor, memory, registry, publish, sign, version, editor, manifest, space.toml, problems, tests, devtools, console, inspector]
 context: [rail.spaces]
 targets: [ui.rail.mode.spaces]
 order: 170
 status: draft
-related: [workbench-space-ide, settings-spaces, how-to-build-a-space-with-an-agent, workbench-modes]
+related: [settings-spaces, how-to-build-a-space-with-an-agent, workbench-modes]
 ---
 
 A *space* is a small application that runs inside the window: a board, a form, a dashboard or a canvas.
-Pick **Spaces** ![Spaces](../img/ui/mode-spaces.png) on the rail to run one. It works with no project open. To write or change one, use the
-[Space IDE](workbench-space-ide).
+Pick **Spaces** ![Spaces](../img/ui/mode-spaces.png) on the rail to run one. It works with no project open.
 
-A space is a folder with a `space.toml` file, or one package file that ends in `.kubiqspace`.
+A space is a folder with a `space.toml` file, or one package file that ends in `.kubiqspace`. You write a
+space in its folder, which opens as a normal project. You publish its versions to your *registry*, which
+is a list of signed packages on this computer.
 
 ## The parts
 
 | Part | What it does |
 |---|---|
-| **This project**, **Yours**, **Packages**, **Examples** | The list: the project's `spaces/` folder (or the project folder, when it has a `space.toml`), your library and added folders, packages, and the built-in examples. The examples show only while **Enable dev settings** is on in **Settings › Experimental** |
+| **This project**, **Yours**, **Registry**, **Examples** | The list: the project's `spaces/` folder (or the project folder, when it has a `space.toml`), your own and added folders, packages, and the built-in examples. The examples show only while **Enable dev settings** is on in **Settings › Experimental** |
 | **New space…**, **Add folder…**, **Open package…** | Makes a space, or puts a folder or package of this computer on the list |
 | **Read the list again** | Reads the list from disk |
-| A card | **Open** runs it; **Edit code** or **See the code** opens the Space IDE; **Clone…** and **Package** copy or pack it; **Take it off the list** deletes no file |
+| A card | **Open** runs it; **Edit as a project**, **Edit code** or **See the code** shows its source; **Clone…** copies it; **Publish…** makes a version; **Take it off the list** deletes no file |
+| **dev** | The space runs from its folder, and not from a published package |
 | Tabs | The open spaces, with a dot for the state; **All spaces** shows the list, **Running spaces** shows the costs, and **×** closes a space |
 | **Commands**, **Permissions** | The commands of the space, and its consent card with your answers |
 | **Reload the space** | Loads the space again |
-| **Developer tools** | The console and other tools; see [Space IDE](workbench-space-ide) |
-| **Edit in the Space IDE** | Opens the source of the space in front |
+| **Developer tools** | **Console**, **Inspector**, **Messages** and **Stats** of the running space |
+| **Code** | Puts the source beside the space, or puts it away. For a space of another folder it is **Edit as a project** |
 
 ### The consent card
 
@@ -41,11 +43,53 @@ The card also says **Signed with key …** or **Not signed**. A key shows that t
 author. It does not show who that is. Kubiq asks again when the request, the source of the code or the
 project changes. Only you answer this card. An agent cannot.
 
+### The source of a space
+
+Each save shows at once in the running space.
+
+| Part | What it does |
+|---|---|
+| **Files** | The file list; **New file…**, **Rename the file…** and **Delete the file…** change it |
+| **Save** | Saves the file in front, also with **⌘S** / **Ctrl+S** |
+| **Check** | Looks for problems; the line under the editor counts them, and a click on one goes to its place |
+| **Run tests**, **Restart** | Runs the tests, or starts the space again; both save first |
+| **Ask an agent…** | Opens the new agent dialog, set up for this space |
+| **Pin libraries** | Writes the hash of each library into the manifest |
+| **Clone the space…**, **Publish…** | Copies the space, or puts a signed version into your registry |
+
+Open `space.toml` and pick **Form** or **Text**. Both edit the same text, and the form keeps your
+comments. **What the user will be asked** shows the rows of the consent card before you run the space.
+
+### Tests
+
+A test is a file `tests/*.json` in the space. It runs with no window, with its own data folder.
+
+```json
+{
+  "name": "Counts and resets",
+  "steps": [
+    { "expect": { "text": "Count: 0" } },
+    { "click": "Add one" },
+    { "expect": { "text": "Count: 1" } }
+  ]
+}
+```
+
+A space with no test gets one check: that it starts. A test gets a permission only when the file has it
+in `allow` and you allowed the same request for this space before.
+
 ## What you can do here
 
 - Run a space: press **Open** on its card. It opens in the project in front and stays in that project.
-- Change your answers: press **Permissions**. The space starts again.
+- Make a space: press **New space…**. **Its own folder** makes a project that you can keep in Git.
+  **This project** puts it in the `spaces/` folder.
+- Change a space: press **Edit as a project**. Its folder opens as a project, and the space runs from there.
 - Make one with an agent: [Build a space with an agent](how-to-build-a-space-with-an-agent).
+- Publish a version: press **Publish…**, check the **Version** and press **Publish**. Kubiq checks and tests
+  the space, then signs the package. You can keep the published version open beside the **dev** one. Each has
+  its own data and permissions. A new published version keeps the data and permissions of the last one.
+- Go back to an older version: press **Open** on its card in **Registry**. Kubiq asks before it runs.
+- Change your answers: press **Permissions**. The space starts again.
 - Turn spaces, or parts of what they may use, off: [Spaces settings](settings-spaces).
 - See the costs: **Running spaces** shows **Processor**, **Real memory**, **Busy**, **Pages** and
   **Drawing** for each. **Stop** ends a space and closes its tab. All pages share one **Browser** line.
@@ -58,9 +102,17 @@ until you close its tab or the window.
 - **A space stopped.** The card shows why. Press **Reload**, or **Open the console**.
 - **The new version did not load.** The last good one still runs. Press **Show** to read the error.
 - **Off in the settings.** Turn it on in [Spaces settings](settings-spaces).
+- **Kubiq did not publish.** The dialog says why: a problem, a failed test, or a version that is in the
+  registry already. A library with no hash is one cause: press **Pin libraries**.
+- **A package or a built-in example.** Both are read-only: press **Clone to edit**.
+- **A file changed on disk too.** Press **Overwrite**, or **Take the file from disk**.
+- **The space waits for permission in a test.** Run the space, answer its card, then run the tests again.
+- **A narrow window** shows the code alone. Widen it to see the space beside the code.
 - **A project on another machine.** Spaces run on this computer only. They do not run on a remote
   host, and they cannot use the folder of a remote project.
 - **What a space cannot do.** It cannot use a file, a host or a program that its file does not name
   and you did not allow. It cannot read the clipboard, delete tasks or read a conversation.
 - **The lock on the process.** The process of a space is fully locked in on Linux only. On macOS and
   Windows, run only spaces that you trust.
+- **Your key.** The file `spaces/author.key` in the Kubiq configuration folder signs your versions. Keep a
+  copy in a safe place. A version signed with another key starts with no data and asks for permission again.

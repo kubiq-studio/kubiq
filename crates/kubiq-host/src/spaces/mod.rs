@@ -361,6 +361,7 @@ impl Spaces {
         workshop::Config {
             library: home.join("library"),
             examples,
+            key: home.join("author.key"),
         }
     }
 

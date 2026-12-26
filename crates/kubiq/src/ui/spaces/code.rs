@@ -2,8 +2,11 @@
 //! that name a space, the copy, the package, and the split of a space with its code.
 //!
 //! The shell draws a [`Code`] in the place of the space in front, and puts [`overlay`] over
-//! everything. Only the Space IDE has the code in view. In Spaces the editors stay, with what is not
-//! saved in them.
+//! everything. A space has its code in view when the user asks for it. One that is put away stays,
+//! with what is not saved in it.
+//!
+//! A space with a folder of its own is written as a project ([`Did::Project`]), so that an agent
+//! works in the folder and may write into it.
 
 use std::collections::HashMap;
 
@@ -12,16 +15,17 @@ use crate::ui::kit::{self, ButtonStyle, Width, ghost_button, icon_button, mono};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    InteractiveElement, IntoElement, KeyBinding, ParentElement, Pixels, Render, Styled,
-    Subscription, Window, actions, canvas, div, px,
+    InteractiveElement, IntoElement, KeyBinding, ParentElement, PathPromptOptions, Pixels, Render,
+    Styled, Subscription, Window, actions, canvas, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_component::{Icon, IconName, Sizable as _};
 use kubiq_proto::ids::ProjectId;
+use kubiq_spaces::permissions::short;
 use kubiq_spaces::proto::InstanceId;
 use kubiq_spaces::template::TEMPLATES;
-use kubiq_spaces::work::{Packed, Place, WorkOp, WorkReply};
+use kubiq_spaces::work::{Kind, Packed, Place, WorkOp, WorkReply, next_version};
 
 use crate::ui::spaces::editor::{After, SourceEditor, colour_tsx};
 use crate::ui::spaces::hub::Hub;
@@ -35,10 +39,12 @@ const NARROW: f32 = 760.;
 
 /// What whoever holds a [`Code`] has to hear.
 pub enum Did {
-    /// A space came to the front, for its code or to run.
-    Opened { code: bool },
+    /// A space came to the front.
+    Opened,
     /// The list of spaces is another one.
     Listed,
+    /// The folder of this space opens as a project, with its code beside it.
+    Project { name: String, path: String },
     /// The user wants an agent to work on this space.
     Agent { name: String, path: String },
 }
@@ -56,6 +62,12 @@ enum Dialog {
         place: Place,
     },
     Clone {
+        path: String,
+        project: Option<ProjectId>,
+        place: Place,
+    },
+    /// The name is the version.
+    Publish {
         path: String,
         project: Option<ProjectId>,
     },
@@ -83,8 +95,8 @@ pub struct Code {
     editors: HashMap<InstanceId, Entity<SourceEditor>>,
     /// The spaces whose code the user put away.
     hidden: Vec<InstanceId>,
-    /// The Space IDE is on the screen.
-    ide: bool,
+    /// The folder that the user picked last for a new space.
+    folder: Option<String>,
     split: Entity<ResizableState>,
     /// The width that the last frame had. The docks of the window take some of it.
     width: Pixels,
@@ -125,6 +137,12 @@ pub fn ask<T: 'static>(
     });
 }
 
+/// Is a space of this kind written as a project of its own? One of the project in front, an example
+/// and a package show their code where they are.
+pub fn own_project(kind: Kind) -> bool {
+    matches!(kind, Kind::Mine | Kind::Added)
+}
+
 /// An answer of another kind than the question has. The two halves are one build, so it is a fault.
 pub fn odd() -> String {
     "The host gave an answer of another kind.".into()
@@ -144,7 +162,6 @@ impl Code {
             if closing.is_some() && !this.focus.is_focused(window) {
                 this.focus.focus(window, cx);
             }
-            this.attend(window, cx);
             cx.notify();
         })
         .detach();
@@ -161,7 +178,7 @@ impl Code {
             hub,
             editors: HashMap::new(),
             hidden: Vec::new(),
-            ide: false,
+            folder: None,
             split: cx.new(|_| ResizableState::default()),
             width: window.viewport_size().width,
             notice: None,
@@ -175,31 +192,18 @@ impl Code {
     }
 
     pub fn shows(&self, instance: InstanceId) -> bool {
-        self.ide && self.editors.contains_key(&instance) && !self.hidden.contains(&instance)
+        self.editors.contains_key(&instance) && !self.hidden.contains(&instance)
     }
 
-    /// The source editor of an open space. It is made when the Space IDE first shows the space.
+    /// The source editor of an open space. It is made when the code first comes into view.
     pub fn editor(&self, instance: InstanceId) -> Option<&Entity<SourceEditor>> {
         self.editors.get(&instance)
     }
 
-    /// The Space IDE came on the screen, or left it.
-    pub fn set_ide(&mut self, ide: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.ide = ide;
+    /// The mode came on the screen. The files may have changed while nobody looked.
+    pub fn look_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let front = self.hub.read(cx).active;
         if let Some(id) = front.filter(|id| self.shows(*id)) {
-            // The files may have changed while nobody looked.
-            self.show(id, true, window, cx);
-        }
-        self.attend(window, cx);
-        cx.notify();
-    }
-
-    /// In the Space IDE the space in front has its code beside it, until the user puts it away.
-    fn attend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let front = self.hub.read(cx).active.filter(|_| self.ide);
-        let new = |id: &InstanceId| !self.editors.contains_key(id) && !self.hidden.contains(id);
-        if let Some(id) = front.filter(new) {
             self.show(id, true, window, cx);
         }
     }
@@ -233,19 +237,32 @@ impl Code {
         cx.notify();
     }
 
-    /// Open a space under the project in front and bring it forward. `code` takes the window to the
-    /// Space IDE.
+    /// Open a space under the project in front and bring it forward. `code` puts its code beside it.
     pub fn open(&mut self, path: String, code: bool, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.hub.update(cx, |hub, cx| {
             let project = hub.project();
             hub.open(path, project, window, cx).read(cx).instance
         });
         if code {
-            self.hidden.retain(|hidden| *hidden != id);
+            self.show(id, true, window, cx);
         }
-        self.attend(window, cx);
-        cx.emit(Did::Opened { code });
+        cx.emit(Did::Opened);
         cx.notify();
+    }
+
+    /// Show the code of a space where it is written: in its own project, or here.
+    pub fn edit(
+        &mut self,
+        kind: Kind,
+        name: String,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match own_project(kind) {
+            true => cx.emit(Did::Project { name, path }),
+            false => self.open(path, true, window, cx),
+        }
     }
 
     /// Put a folder or a package of this machine on the list, and open it.
@@ -284,25 +301,6 @@ impl Code {
         cx.emit(Did::Agent { name, path });
     }
 
-    pub fn pack(&mut self, path: String, project: Option<ProjectId>, cx: &mut Context<Self>) {
-        self.say("Making the package\u{2026}".into(), cx);
-        ask(
-            &self.hub.clone(),
-            project,
-            WorkOp::Pack { path },
-            cx,
-            |this, result, _, cx| match result {
-                Ok(WorkReply::Packed(packed)) => {
-                    this.notice = Some(Notice::Packed(packed));
-                    cx.emit(Did::Listed);
-                    cx.notify();
-                }
-                Ok(_) => this.fail(odd(), cx),
-                Err(why) => this.fail(format!("There is no package. {why}"), cx),
-            },
-        );
-    }
-
     pub fn say(&mut self, text: String, cx: &mut Context<Self>) {
         self.notice = Some(Notice::Note(text));
         cx.notify();
@@ -316,6 +314,7 @@ impl Code {
     fn begin(&mut self, dialog: Dialog, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let hint = match dialog {
             Dialog::File { .. } | Dialog::Rename { .. } => "src/view.tsx",
+            Dialog::Publish { .. } => "0.1.0",
             _ => "My space",
         };
         (self.dialog, self.refused, self.busy) = (Some(dialog), None, false);
@@ -330,7 +329,7 @@ impl Code {
     pub fn ask_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let new = Dialog::New {
             template: 0,
-            place: Place::Library,
+            place: self.own_folder(cx),
         };
         self.begin(new, "", window, cx);
     }
@@ -344,7 +343,80 @@ impl Code {
         cx: &mut Context<Self>,
     ) {
         let name = format!("{name} copy");
-        self.begin(Dialog::Clone { path, project }, &name, window, cx);
+        let place = self.own_folder(cx);
+        let clone = Dialog::Clone {
+            path,
+            project,
+            place,
+        };
+        self.begin(clone, &name, window, cx);
+    }
+
+    /// Where a space with a folder of its own goes. The text is empty until there is a folder.
+    fn own_folder(&self, cx: &App) -> Place {
+        let beside = || self.hub.read(cx).beside.clone();
+        Place::Folder(self.folder.clone().or_else(beside).unwrap_or_default())
+    }
+
+    /// Change where the new space of the dialog goes.
+    fn put(&mut self, to: Place, cx: &mut Context<Self>) {
+        if let Some(Dialog::New { place, .. } | Dialog::Clone { place, .. }) = &mut self.dialog {
+            *place = to;
+            self.refused = None;
+            cx.notify();
+        }
+    }
+
+    fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(path) = paths.first() {
+                    let path = path.to_string_lossy().into_owned();
+                    this.folder = Some(path.clone());
+                    this.put(Place::Folder(path), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Ask for the version to publish. The one that is there fits the registry.
+    pub fn ask_publish(
+        &mut self,
+        path: String,
+        project: Option<ProjectId>,
+        cx: &mut Context<Self>,
+    ) {
+        ask(
+            &self.hub.clone(),
+            project,
+            WorkOp::List,
+            cx,
+            move |this, result, window, cx| match result {
+                Ok(WorkReply::List { spaces }) => {
+                    let Some(space) = spaces.iter().find(|s| s.path == path) else {
+                        return this.fail("The space is not on the list any more.".into(), cx);
+                    };
+                    let versions = spaces
+                        .iter()
+                        .filter(|s| s.kind == Kind::Package && s.id == space.id);
+                    let versions: Vec<_> = versions.map(|s| s.version.clone()).collect();
+                    let next = next_version(&space.version, &versions);
+                    this.begin(Dialog::Publish { path, project }, &next, window, cx);
+                }
+                Ok(_) => this.fail(odd(), cx),
+                Err(why) => this.fail(why, cx),
+            },
+        );
     }
 
     /// Ask for the name of a new file, in the folder of the file that is open.
@@ -410,18 +482,36 @@ impl Code {
         let front = self.hub.read(cx).project();
         let (project, op) = match &self.dialog {
             Some(Dialog::New { template, place }) => {
+                if *place == Place::Folder(String::new()) {
+                    return self.refuse_no_folder(cx);
+                }
                 let op = WorkOp::New {
                     name,
                     template: TEMPLATES[*template].into(),
-                    place: *place,
+                    place: place.clone(),
                 };
                 (front, op)
             }
-            Some(Dialog::Clone { path, project }) => {
+            Some(Dialog::Clone {
+                path,
+                project,
+                place,
+            }) => {
+                if *place == Place::Folder(String::new()) {
+                    return self.refuse_no_folder(cx);
+                }
                 let op = WorkOp::Clone {
                     path: path.clone(),
                     name,
-                    place: Place::Library,
+                    place: place.clone(),
+                };
+                // Into the project in front, and not the one that has the original.
+                (front.or(*project), op)
+            }
+            Some(Dialog::Publish { path, project }) => {
+                let op = WorkOp::Publish {
+                    path: path.clone(),
+                    version: name,
                 };
                 (*project, op)
             }
@@ -461,7 +551,18 @@ impl Code {
                         ))
                     });
                         cx.emit(Did::Listed);
-                        this.open(space.path, true, window, cx);
+                        match own_project(space.kind) {
+                            true => cx.emit(Did::Project {
+                                name: space.name,
+                                path: space.path,
+                            }),
+                            false => this.open(space.path, true, window, cx),
+                        }
+                    }
+                    Ok(WorkReply::Packed(packed)) => {
+                        this.dismiss(cx);
+                        this.notice = Some(Notice::Packed(packed));
+                        cx.emit(Did::Listed);
                     }
                     Ok(_) => this.refused = Some(odd()),
                     Err(why) => this.refused = Some(why),
@@ -469,6 +570,11 @@ impl Code {
                 cx.notify();
             },
         );
+    }
+
+    fn refuse_no_folder(&mut self, cx: &mut Context<Self>) {
+        self.refused = Some("Choose the folder that the space goes into.".into());
+        cx.notify();
     }
 
     /// The file was made or renamed, or why not.
@@ -576,12 +682,22 @@ pub fn notice(code: &Entity<Code>, cx: &App) -> Option<AnyElement> {
                         .min_w(px(0.))
                         .flex()
                         .flex_col()
-                        .child(div().text_size(body).text_color(theme::text()).child(format!(
-                            "{} is a package of {} files and {}. It opens and its hashes agree.",
-                            packed.name,
-                            packed.files,
-                            bytes(packed.bytes)
-                        )))
+                        .child(
+                            div()
+                                .text_size(body)
+                                .text_color(theme::text())
+                                .child(format!(
+                                    "{} {} is in the registry: {} files and {}, {}.",
+                                    packed.name,
+                                    packed.version,
+                                    packed.files,
+                                    bytes(packed.bytes),
+                                    match &packed.signer {
+                                        Some(key) => format!("signed with key {}", short(key)),
+                                        None => "not signed".into(),
+                                    }
+                                )),
+                        )
                         .child(kit::elided_middle(
                             "packed-path",
                             packed.path.clone(),
@@ -609,9 +725,7 @@ pub fn notice(code: &Entity<Code>, cx: &App) -> Option<AnyElement> {
                     "packed-copy",
                     Some(IconName::Copy),
                     "Copy path",
-                    move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
-                    },
+                    move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(path.clone())),
                 ))
         }
     };
@@ -692,13 +806,39 @@ fn dialog(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option<AnyE
                 window,
             ))
         }
-        Dialog::Clone { .. } => Some(kit::prompt_modal(
-            "space-clone",
-            "Clone the space",
-            note("The copy goes into your library. It has an id of its own, so it shares no data and no permissions with this one.").as_deref(),
-            "Name",
+        Dialog::Clone { place, .. } => {
+            let place = place.clone();
+            let body = div()
+                .pt_3()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(kit::modal_note(note("The copy has an id of its own, so it shares no data and no permissions with this one.").as_deref().unwrap_or_default()))
+                .child(name_field(&this.name, window, cx))
+                .child(place_field(code, &place, cx))
+                .into_any_element();
+            let footer = footer("Clone", ready, confirm, dismiss.clone());
+            Some(kit::modal(
+                "space-clone",
+                theme::accent(),
+                "Clone the space",
+                body,
+                footer,
+                dismiss,
+                window,
+            ))
+        }
+        Dialog::Publish { .. } => Some(kit::prompt_modal(
+            "space-publish",
+            "Publish the space",
+            note(match this.busy {
+                true => "The check and the tests run\u{2026}",
+                false => "Kubiq checks and tests the space, writes the version into its manifest, and puts a signed package into your registry. A published version never changes.",
+            })
+            .as_deref(),
+            "Version",
             &this.name,
-            "Clone",
+            "Publish",
             ready,
             confirm,
             dismiss,
@@ -750,109 +890,40 @@ fn dialog(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option<AnyE
             ))
         }
         Dialog::New { template, place } => {
-            let (template, place) = (*template, *place);
-            let in_project = this.hub.read(cx).project().is_some();
-            let label = |text: &'static str| {
-                div()
-                    .text_size(theme::font(Family::Chrome, Role::Label))
-                    .text_color(theme::text_muted())
-                    .child(text)
-            };
-            let (pick, put) = (code.clone(), code.clone());
+            let (template, place) = (*template, place.clone());
+            let pick = code.clone();
             let body = div()
                 .pt_3()
                 .flex()
                 .flex_col()
                 .gap_3()
                 .children(refused.as_deref().map(kit::modal_note))
-                .child(
-                    div().flex().flex_col().gap_2().child(label("Name")).child(kit::text_field(
-                        "space-new-name",
-                        &this.name,
-                        Width::Fill,
-                        window,
-                        cx,
-                    )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(label("Starts as"))
-                        .child(kit::choice_group(
-                            "space-new-template",
-                            // In the order of `TEMPLATES`.
-                            &[
-                                ("Form", Some("Kubiq draws A2UI components")),
-                                ("Canvas", Some("Nodes and edges that the user moves")),
-                                ("Page", Some("HTML, CSS and a script of the page")),
-                            ],
-                            template,
-                            true,
-                            move |ix, _, cx| {
-                                pick.update(cx, |code, cx| {
-                                    code.dialog = Some(Dialog::New {
-                                        template: ix,
-                                        place,
-                                    });
+                .child(name_field(&this.name, window, cx))
+                .child(field(
+                    "Starts as",
+                    kit::choice_group(
+                        "space-new-template",
+                        // In the order of `TEMPLATES`.
+                        &[
+                            ("Form", Some("Kubiq draws A2UI components")),
+                            ("Canvas", Some("Nodes and edges that the user moves")),
+                            ("Page", Some("HTML, CSS and a script of the page")),
+                        ],
+                        template,
+                        true,
+                        move |ix, _, cx| {
+                            pick.update(cx, |code, cx| {
+                                if let Some(Dialog::New { template, .. }) = &mut code.dialog {
+                                    *template = ix;
                                     cx.notify();
-                                })
-                            },
-                        )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(label("Goes into"))
-                        .child(kit::choice_group(
-                            "space-new-place",
-                            &[
-                                ("Your library", Some("Only on this machine")),
-                                (
-                                    "This project",
-                                    Some(match in_project {
-                                        true => "The folder `spaces/` of the project",
-                                        false => "No project is open",
-                                    }),
-                                ),
-                            ],
-                            usize::from(place == Place::Project),
-                            in_project,
-                            move |ix, _, cx| {
-                                put.update(cx, |code, cx| {
-                                    code.dialog = Some(Dialog::New {
-                                        template,
-                                        place: match ix {
-                                            0 => Place::Library,
-                                            _ => Place::Project,
-                                        },
-                                    });
-                                    cx.notify();
-                                })
-                            },
-                        )),
-                )
-                .into_any_element();
-            let cancel = dismiss.clone();
-            let footer = div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(ghost_button("space-new-cancel", None, "Cancel", move |_, window, cx| {
-                    cancel(window, cx)
-                }))
-                .child(kit::primary_button_if(
-                    "space-new-create",
-                    None,
-                    "Create",
-                    ready,
-                    "Give the space a name",
-                    move |_, window, cx| confirm(window, cx),
+                                }
+                            })
+                        },
+                    ),
                 ))
+                .child(place_field(code, &place, cx))
                 .into_any_element();
+            let footer = footer("Create", ready, confirm, dismiss.clone());
             Some(kit::modal(
                 "space-new",
                 theme::accent(),
@@ -864,6 +935,114 @@ fn dialog(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option<AnyE
             ))
         }
     }
+}
+
+/// A row of a dialog: what it is, over its control.
+fn field(label: &'static str, control: impl IntoElement) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .text_size(theme::font(Family::Chrome, Role::Label))
+                .text_color(theme::text_muted())
+                .child(label),
+        )
+        .child(control)
+}
+
+fn name_field(name: &Entity<InputState>, window: &Window, cx: &App) -> gpui::Div {
+    let input = kit::text_field("space-new-name", name, Width::Fill, window, cx);
+    field("Name", input)
+}
+
+/// Where a new space goes: into a folder of its own that opens as a project, or into the project in
+/// front.
+fn place_field(code: &Entity<Code>, place: &Place, cx: &App) -> gpui::Div {
+    let in_project = code.read(cx).hub.read(cx).project().is_some();
+    let (put, choose) = (code.clone(), code.clone());
+    let group = kit::choice_group(
+        "space-new-place",
+        &[
+            (
+                "Its own folder",
+                Some("A project of its own, that you can keep in Git"),
+            ),
+            (
+                "This project",
+                Some(match in_project {
+                    true => "The folder `spaces/` of the project",
+                    false => "No project is open",
+                }),
+            ),
+        ],
+        usize::from(*place == Place::Project),
+        in_project,
+        move |ix, _, cx| {
+            put.update(cx, |code, cx| {
+                let place = match ix {
+                    0 => code.own_folder(cx),
+                    _ => Place::Project,
+                };
+                code.put(place, cx);
+            })
+        },
+    );
+    let row = match place {
+        Place::Folder(folder) => Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w(px(0.)).child(kit::elided_middle(
+                    "space-new-folder",
+                    match folder.is_empty() {
+                        true => "No folder yet".to_string(),
+                        false => format!("In {folder}"),
+                    },
+                    theme::text_muted(),
+                    theme::font(Family::Content, Role::Meta),
+                )))
+                .child(ghost_button(
+                    "space-new-choose",
+                    Some(IconName::FolderOpen),
+                    "Choose\u{2026}",
+                    move |_, window, cx| {
+                        choose.update(cx, |code, cx| code.choose_folder(window, cx))
+                    },
+                )),
+        ),
+        _ => None,
+    };
+    field("Goes into", group).children(row)
+}
+
+fn footer(
+    label: &'static str,
+    ready: bool,
+    confirm: impl Fn(&mut Window, &mut App) + 'static,
+    cancel: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(ghost_button(
+            "space-new-cancel",
+            None,
+            "Cancel",
+            move |_, window, cx| cancel(window, cx),
+        ))
+        .child(kit::primary_button_if(
+            "space-new-create",
+            None,
+            label,
+            ready,
+            "Give the space a name",
+            move |_, window, cx| confirm(window, cx),
+        ))
+        .into_any_element()
 }
 
 /// Changes would be lost: save them, throw them away, or stay.

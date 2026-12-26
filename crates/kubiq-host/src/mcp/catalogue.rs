@@ -2178,8 +2178,8 @@ pub const SERVERS: &[ServerSpec] = &[
             },
             ToolSpec {
                 name: "space_new",
-                description: "Make a new space from a template, with a manifest, a script and a test. Answers its path. Then write its files with your own tools.",
-                schema: r#"{"type": "object", "properties": {"name": {"type": "string"}, "template": {"type": "string", "enum": ["a2ui", "canvas", "html"], "default": "a2ui"}, "place": {"type": "string", "enum": ["project", "library"], "default": "project", "description": "project: spaces/ in this project, so that it is in version control."}}, "required": ["name"], "additionalProperties": false}"#,
+                description: "Make a new space in spaces/ of this project, from a template, with a manifest, a script and a test. When the project is a space itself (it has a space.toml), work on that one and make no other. Answers its path. Then write its files with your own tools.",
+                schema: r#"{"type": "object", "properties": {"name": {"type": "string"}, "template": {"type": "string", "enum": ["a2ui", "canvas", "html"], "default": "a2ui"}}, "required": ["name"], "additionalProperties": false}"#,
             },
             ToolSpec {
                 name: "space_validate",
@@ -2189,37 +2189,37 @@ pub const SERVERS: &[ServerSpec] = &[
             ToolSpec {
                 name: "space_check",
                 description: "Check a space without a run: the manifest, the types of the files, each import, the hash of each library. Answers the problems with file and line.",
-                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project, or its name in spaces/."}}, "required": ["path"], "additionalProperties": false}"#,
+                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project (. when the project is the space), or its name in spaces/."}}, "required": ["path"], "additionalProperties": false}"#,
             },
             ToolSpec {
                 name: "space_test",
                 description: "Run the tests of a space (tests/*.json) without a window, each with data of its own. It does not touch the space that the user has open. A test gets a permission only when the user has allowed it for this space before, except for projects, tasks and agents, which the test makes up.",
-                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project, or its name in spaces/."}, "file": {"type": "string", "description": "One test, for example count.json. Omit for all."}}, "required": ["path"], "additionalProperties": false}"#,
+                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project (. when the project is the space), or its name in spaces/."}, "file": {"type": "string", "description": "One test, for example count.json. Omit for all."}}, "required": ["path"], "additionalProperties": false}"#,
             },
             ToolSpec {
                 name: "space_run",
                 description: "Run a space in the window of the user, or start it again there, and answer how it went: ready, stopped with a reason, or waits for the user, who must answer what it may do. You cannot answer for the user. A running space takes each saved file by itself, so call this only to start it or after a stop.",
-                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project, or its name in spaces/."}}, "required": ["path"], "additionalProperties": false}"#,
+                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project (. when the project is the space), or its name in spaces/."}}, "required": ["path"], "additionalProperties": false}"#,
             },
             ToolSpec {
                 name: "space_state",
                 description: "What the running space holds now, as the user sees it: its surfaces with their components and data, its layout and commands, its console.",
-                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project, or its name in spaces/."}, "part": {"type": "string", "enum": ["surfaces", "layout", "console", "all"], "default": "all"}}, "required": ["path"], "additionalProperties": false}"#,
+                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project (. when the project is the space), or its name in spaces/."}, "part": {"type": "string", "enum": ["surfaces", "layout", "console", "all"], "default": "all"}}, "required": ["path"], "additionalProperties": false}"#,
             },
             ToolSpec {
                 name: "space_act",
                 description: "Use the running space as a person does, with the steps of a test: {\"click\": \"Add\"}, {\"fill\": {\"text\": \"Name\", \"value\": \"Ada\"}}, {\"expect\": {\"text\": \"Ada\"}}, {\"wait\": 200}, {\"command\": \"reset\"}, {\"eval\": \"state.get(\\\"n\\\")\"}. The user sees it happen. Stops at the first step that fails.",
-                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project, or its name in spaces/."}, "steps": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 50}}, "required": ["path", "steps"], "additionalProperties": false}"#,
+                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project (. when the project is the space), or its name in spaces/."}, "steps": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 50}}, "required": ["path", "steps"], "additionalProperties": false}"#,
             },
             ToolSpec {
                 name: "space_pin_libs",
                 description: "Write the sha256 of each [libs] entry into space.toml. Do it after each change of a file in vendor/.",
-                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project, or its name in spaces/."}}, "required": ["path"], "additionalProperties": false}"#,
+                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project (. when the project is the space), or its name in spaces/."}}, "required": ["path"], "additionalProperties": false}"#,
             },
             ToolSpec {
                 name: "space_pack",
-                description: "Check the space and write its package (.kubiqspace) into the library of the user. Answers the path, the size and the hash.",
-                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project, or its name in spaces/."}}, "required": ["path"], "additionalProperties": false}"#,
+                description: "Check the space and write its package (.kubiqspace) into the registry of the user, with no signature. Answers the path, the size and the hash. You cannot publish: only the user signs a version, with Publish.",
+                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project (. when the project is the space), or its name in spaces/."}}, "required": ["path"], "additionalProperties": false}"#,
             },
         ],
     },

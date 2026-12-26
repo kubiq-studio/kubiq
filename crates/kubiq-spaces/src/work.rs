@@ -27,7 +27,7 @@ pub enum WorkOp {
     Forget {
         path: String,
     },
-    /// Copy a folder or a package to a new folder of the library, with an id of its own.
+    /// Copy a folder or a package to a new folder, with an id of its own.
     Clone {
         path: String,
         name: String,
@@ -82,19 +82,50 @@ pub enum WorkOp {
     Check {
         path: String,
     },
-    /// Write the package of a folder into the library, verify it and put it on the list.
+    /// Write the package of a folder into the registry with no signature, and put it on the list.
     Pack {
         path: String,
     },
+    /// Check and test a folder, give it this version, and write its package into the registry,
+    /// signed with the key of the user. Only the user asks for this. A published version never
+    /// changes. It takes no turn of the other operations.
+    Publish {
+        path: String,
+        version: String,
+    },
+}
+
+/// The version to publish next: the one of the manifest while nobody has it, and else the one after
+/// the newest of `published`.
+pub fn next_version(current: &str, published: &[String]) -> String {
+    let parts = |text: &str| -> Option<[u64; 3]> {
+        let mut out = [0; 3];
+        let mut parts = text.split(['-', '+']).next()?.split('.');
+        for part in &mut out {
+            *part = parts.next()?.parse().ok()?;
+        }
+        parts.next().is_none().then_some(out)
+    };
+    let newest = published.iter().filter_map(|v| parts(v)).max();
+    let now = parts(current);
+    match (newest, now) {
+        (None, Some(_)) => current.into(),
+        (Some(newest), Some(now)) if now > newest => current.into(),
+        (Some([major, minor, patch]), _) => format!("{major}.{minor}.{}", patch.saturating_add(1)),
+        (None, None) => "0.1.0".into(),
+    }
 }
 
 /// Where a new space goes.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Place {
-    /// The library of the user.
+    /// The library of the user. The interface makes no space there, because an agent of a project
+    /// cannot write into it.
     #[default]
     Library,
+    /// A new folder in this folder of the machine. It is a project of its own.
+    Folder(String),
     /// `spaces/` in the folder of the project, so that it is in version control with the project.
     Project,
 }
@@ -246,6 +277,9 @@ pub struct Packed {
     pub bytes: u64,
     pub files: usize,
     pub sha256: String,
+    pub version: String,
+    /// The fingerprint of the key that signed it.
+    pub signer: Option<String>,
 }
 
 /// What the tests of a space said.
@@ -272,4 +306,23 @@ pub struct TestCase {
     pub failures: Vec<String>,
     /// The console of the run.
     pub console: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_next_version_is_one_that_nobody_has() {
+        let next = |now: &str, had: &[&str]| {
+            let had: Vec<String> = had.iter().map(|v| v.to_string()).collect();
+            next_version(now, &had)
+        };
+        assert_eq!(next("0.1.0", &[]), "0.1.0");
+        assert_eq!(next("0.1.0", &["0.1.0"]), "0.1.1");
+        assert_eq!(next("0.1.0", &["0.1.9", "0.1.10"]), "0.1.11");
+        assert_eq!(next("1.0.0", &["0.1.10"]), "1.0.0");
+        assert_eq!(next("soon", &[]), "0.1.0");
+        assert_eq!(next("soon", &["2.0.0"]), "2.0.1");
+    }
 }
