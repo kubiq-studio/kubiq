@@ -267,10 +267,6 @@ must always offer a way out — the onboarding dialog is the one caller.
 - **The arrow keys' row**: `ContextItem::cursor(on)` draws a row as the one the keys are on. The menu
   takes no focus, so its owner answers the keys: `AppState::api_menu_key` is the one caller.
 
-- **`bar_tab(id, icon, label, active, on_click)`** (`panel.rs`) is one tab at the head of a chrome bar that
-  holds other controls too. `tab_strip` is a row of its own. First caller: `ui::rail::mode_tabs`, the Agents
-  and Teams tabs.
-
 ### `popover.rs` — the anchored panel that is not a list
 
 `popover(id, min_width, debug, on_dismiss, children)` — the same chrome `context_panel` draws

@@ -20,7 +20,7 @@ graph; the sidebar closes there and comes back when you return.
 
 | Part | What it does |
 |---|---|
-| The strip over the columns | Holds the **Agents** and **Teams** tabs; counts the columns, the agents they hold and how many are grouped; holds **New agent** and **Close all** |
+| The strip over the columns | Counts the columns, the agents they hold and how many are grouped; holds **New agent** and **Close all** |
 | A column | One conversation: a tab strip, its own **+**, the transcript, and the composer at the foot |
 | **New agent** | Opens the [new agent dialog](agents-new-agent); a second row, **Attach existing agent**, picks a conversation the project already has |
 | **Close all** | Takes every agent off the screen without ending it; it appears only while something is on screen |

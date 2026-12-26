@@ -23,8 +23,8 @@ same agents rather than converse with them ([the Teams graphs](./workbench-teams
 
 ## Behaviour
 
-**Agents is the first of two tabs behind one rail entry; the second is `Teams` (`D316`).** The tabs stand at the
-head of the strip over the columns, before the counts. The list of agents at the left goes when the user
+**Agents is the first of two tabs behind one rail entry; the second is `Teams` (`D316`).** The tabs stand
+in the dock's tab strip, over the strip with the counts. The list of agents at the left goes when the user
 switches to `Teams` and comes back on the return. A chat open at the right in `Teams` is not drawn here,
 because the columns are the conversations. [The workbench](./workbench.md) owns the rule for tabs.
 

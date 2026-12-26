@@ -34,7 +34,6 @@
 pub mod column;
 pub mod sidebar;
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Focusable as _, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, point, px,
@@ -108,13 +107,10 @@ fn header(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let Some(agents) = app.agents(cx) else {
         return div().into_any_element();
     };
-    // The tabs sit flush with the bar's left edge, so the bar pads there only without them.
-    let tabs = crate::ui::rail::mode_tabs(app, cx);
 
     div()
         .h(px(theme::titlebar_height()))
-        .pr_2()
-        .when(tabs.is_none(), |this| this.pl_2())
+        .px_2()
         .flex()
         .flex_none()
         .items_center()
@@ -122,7 +118,6 @@ fn header(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .bg(theme::pane_bg())
         .border_b_1()
         .border_color(theme::border())
-        .children(tabs)
         .child(mono(
             format!(
                 "{} columns \u{b7} {} agents \u{b7} {} grouped",

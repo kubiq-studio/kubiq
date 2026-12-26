@@ -7421,6 +7421,8 @@ name another mode of its group there.
 
 - **Each tab keeps its own arrangement.** The list of agents belongs to `Agents`. A chat at the right belongs
   to `Teams`. A switch hides the one and shows the other, with the per-mode layout that was there before.
+- **The tabs are the dock's tabs.** They take the place of the centre panel's one tab. A second row of tabs
+  under it said the same name twice.
 - **The entry opens the tab it was left on**, for each project (`ViewPrefs::rail_tabs`).
 - **The two tiles in the Modes setting stay.** With one mode hidden there are no tabs. With both hidden there
   is no entry. No saved preference changes its meaning.

@@ -22,7 +22,7 @@ use crate::state::ui_id;
 use crate::state::{RailMode, WindowRegistry};
 use crate::theme;
 use crate::ui::ident::Identified as _;
-use crate::ui::kit::{KubiqIcon, bar_tab, section_label};
+use crate::ui::kit::{KubiqIcon, section_label};
 use crate::ui::project_face::project_face;
 use kubiq_proto::ids::ProjectId;
 
@@ -759,34 +759,6 @@ fn project_badges(app: &AppState, window: &Window, cx: &mut Context<AppState>) -
                 .into_any_element()
         })
         .collect()
-}
-
-/// The tabs of the rail entry the window is in, for the head of a screen's own bar — or `None`
-/// where the entry has one mode, which is most of them (`D316`).
-///
-/// The entry's own tab carries no [`ui_id`] mark, because the rail button already carries that
-/// name. Another tab has no rail button, so its mode's name is marked here.
-pub fn mode_tabs(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
-    let current = app.workbench.rail_mode;
-    let tabs = app.rail_tabs(current, cx);
-    if tabs.len() < 2 {
-        return None;
-    }
-    let mut row = div().h_full().flex().flex_none();
-    for mode in tabs {
-        let tab = bar_tab(
-            ElementId::Name(format!("mode-tab-{}", mode.slug()).into()),
-            mode_icon(mode),
-            mode.label(),
-            mode == current,
-            cx.listener(move |this, _, _, cx| this.set_rail_mode(mode, cx)),
-        );
-        row = row.child(match mode.entry() == mode {
-            true => tab,
-            false => tab.ui_id(ui_id::rail_mode(mode)),
-        });
-    }
-    Some(row.into_any_element())
 }
 
 /// One rail entry. `face` is the mode whose icon, label and name it wears.

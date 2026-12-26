@@ -2110,6 +2110,48 @@ fn the_agents_tabs_each_keep_their_own_side_panel(cx: &mut TestAppContext) {
     }
 }
 
+/// The two tabs stand in the dock's own strip, side by side, and a click on the other changes mode.
+#[gpui::test]
+fn the_agents_tabs_are_tabs_of_the_dock(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let tabs = |cx: &mut TestAppContext| {
+        let centre = fixture.panel(&PanelKind::Centre, cx).expect("the centre");
+        cx.read(|cx| centre.read(cx).tab(cx).mode_tabs)
+    };
+    let both = vec![RailMode::AGENTS, RailMode::TEAMS];
+
+    fixture.switch_to(RailMode::AGENTS, cx);
+    assert_eq!(tabs(cx), Some((RailMode::AGENTS, both.clone())));
+
+    let mut window = gpui::VisualTestContext::from_window(fixture.window.into(), cx);
+    window.update(|window, _| window.refresh());
+    window.run_until_parked();
+    let teams = window
+        .update(|window, _| kubiq::ui::ident::recorded(window))
+        .into_iter()
+        .find(|mark| mark.id == kubiq::state::ui_id::rail_mode(RailMode::TEAMS))
+        .expect("the strip draws the Teams tab")
+        .rect;
+    window.simulate_click(
+        gpui::point(
+            gpui::px(teams.x + teams.width / 2.),
+            gpui::px(teams.y + teams.height / 2.),
+        ),
+        gpui::Modifiers::none(),
+    );
+    window.run_until_parked();
+    assert_eq!(fixture.mode(cx), RailMode::TEAMS);
+    assert_eq!(tabs(cx), Some((RailMode::TEAMS, both)));
+    assert!(fixture.sees(&PanelKind::Centre, cx));
+
+    // A mode that shares its entry with no other keeps its one tab.
+    fixture.switch_to(RailMode::TASKS, cx);
+    let alone = fixture
+        .state
+        .read_with(cx, |state, cx| state.rail_tabs(RailMode::TASKS, cx).len());
+    assert_eq!(alone, 1);
+}
+
 /// The rail entry opens the tab it was left on, and its digit goes to the next tab.
 #[gpui::test]
 fn the_agents_entry_remembers_its_tab(cx: &mut TestAppContext) {

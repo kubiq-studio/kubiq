@@ -68,8 +68,9 @@ accident; it counts how many are actually enabled instead (`D186`).
 
 **One rail entry can hold two modes, as tabs** (`D316`). `RailModeSpec::tab_of` names the mode whose entry a
 mode is reached through. The base uses it once: `Teams` is a tab of `Agents`. The rail draws one entry, lit
-for both. Each of the two screens draws the tabs at the head of its own bar (`ui::rail::mode_tabs`), each tab
-with its mode's icon. A click on the entry opens the tab the project was last left on
+for both. The tabs stand in the dock's own tab strip, where the centre panel's one tab was: the panel names the
+modes (`TabInfo::mode_tabs`) and the skin draws a tab with an icon for each. A press on the other tab changes
+mode. That tab holds no panel, so it cannot be dragged and has no menu. A click on the entry opens the tab the project was last left on
 (`ViewPrefs::rail_tabs`). Each tab is still a mode: it keeps its own arrangement, links, help page and tile in
 the Modes setting. With one of the two hidden there are no tabs, and the entry wears the face of the other.
 **Each tab keeps its own side panel.** The list of agents belongs to `Agents` and a chat at the right belongs

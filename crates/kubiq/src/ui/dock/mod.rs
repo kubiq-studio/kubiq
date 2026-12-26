@@ -348,6 +348,9 @@ impl WorkbenchPanel {
             }
             PanelKind::Centre => TabInfo {
                 label: centre_title(app.workbench.rail_mode).into(),
+                mode_tabs: Some(app.rail_tabs(app.workbench.rail_mode, cx))
+                    .filter(|tabs| tabs.len() > 1)
+                    .map(|tabs| (app.workbench.rail_mode, tabs)),
                 ..TabInfo::default()
             },
             // A file's tab is the file's own report — its name, what it is looking at and whether
@@ -402,6 +405,7 @@ impl WorkbenchPanel {
                             bookmarks: app.bookmark_count(key, cx),
                             pinned: file.pinned,
                             icon: None,
+                            mode_tabs: None,
                         }
                     }
                     // The tab of a file this window no longer holds. It is hidden rather than drawn,
@@ -591,6 +595,10 @@ pub struct TabInfo {
     pub pinned: bool,
     /// A glyph drawn before the label. `None` for every kind but the browser's.
     pub icon: Option<gpui_component::IconName>,
+    /// The mode on screen and every tab of its rail entry, in order (`D316`). The strip draws one
+    /// tab for each: this panel's own for the mode on screen, and a press on another goes to that
+    /// mode. `None` for every kind but the centre, and for a mode that shares its entry with none.
+    pub mode_tabs: Option<(RailMode, Vec<RailMode>)>,
 }
 
 impl Default for TabInfo {
@@ -606,6 +614,7 @@ impl Default for TabInfo {
             bookmarks: 0,
             pinned: false,
             icon: None,
+            mode_tabs: None,
         }
     }
 }

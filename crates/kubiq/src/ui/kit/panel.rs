@@ -4,9 +4,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
-    px,
+    AnyElement, App, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Rgba, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 
@@ -172,52 +171,4 @@ pub fn tab_strip(
     }
 
     strip
-}
-
-/// One tab at the head of a chrome bar: an icon and a label, the full height of the bar, with a
-/// rule at its right edge. The active one is marked on its bottom edge, as in [`tab_strip`].
-///
-/// [`tab_strip`] is a row of its own. This is for a bar that holds other controls after the tabs.
-pub fn bar_tab(
-    id: impl Into<ElementId>,
-    icon: Icon,
-    label: impl Into<SharedString>,
-    active: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let (text, mark) = if active {
-        (theme::text(), theme::accent())
-    } else {
-        (theme::text_muted(), theme::text_muted())
-    };
-    let mut tab = div()
-        .id(id)
-        .relative()
-        .h_full()
-        .px_3()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_2()
-        .border_r_1()
-        .border_color(theme::border())
-        .text_size(theme::font(Family::Chrome, Role::Body))
-        .text_color(text)
-        .cursor_pointer()
-        .hover(|this| this.bg(theme::hover()))
-        .child(icon.with_size(Size::Small).text_color(mark))
-        .child(label.into())
-        .on_click(on_click);
-    if active {
-        tab = tab.bg(theme::app_bg()).child(
-            div()
-                .absolute()
-                .left(px(0.))
-                .right(px(0.))
-                .bottom(px(0.))
-                .h(px(2.))
-                .bg(theme::accent()),
-        );
-    }
-    tab
 }

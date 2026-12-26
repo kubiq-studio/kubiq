@@ -853,6 +853,15 @@ impl AppState {
         }
     }
 
+    /// A press on another mode's tab in the dock's strip. The tab names a screen, so the screen
+    /// comes to the front even where the mode was left on another tab of its centre.
+    pub fn open_mode_tab(&mut self, mode: RailMode, cx: &mut Context<Self>) {
+        self.set_rail_mode(mode, cx);
+        self.pending_panels
+            .push(PanelEdit::Reveal(PanelKind::Centre));
+        cx.notify();
+    }
+
     /// Move the window to another rail mode, because the user asked for it — the rail, the mode
     /// menu, a `ctrl-`digit.
     pub fn set_rail_mode(&mut self, mode: RailMode, cx: &mut Context<Self>) {

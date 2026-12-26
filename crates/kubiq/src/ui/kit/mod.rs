@@ -79,7 +79,7 @@ pub use overlay::{
     confirm_modal, modal, modal_locked, modal_note, modal_sized, modal_sized_pinned, prompt_modal,
     toast, toast_layer,
 };
-pub use panel::{Tab, bar_tab, panel, panel_header, tab_strip};
+pub use panel::{Tab, panel, panel_header, tab_strip};
 pub use popover::{popover, popover_at};
 pub use quota::quota_ring;
 pub use ribbon::{RIBBON_SIZE, Ribbon, RibbonCorner, ribbon};
