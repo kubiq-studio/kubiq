@@ -5,7 +5,7 @@ kind: meta
 status: current
 summary: The index of every proposal under `inbox/`, grouped by what the tree holds — implemented, partially implemented, or proposed only — with one line on where each one stands.
 read_when: you want to know whether an idea has a proposal, how much of it is built, or which proposal to pick up next
-updated: 2026-12-24
+updated: 2026-12-26
 verified: 2026-12-24
 depends_on: [meta-librarian]
 ---
@@ -19,7 +19,7 @@ The folder states the status:
 |---|---|---|
 | `inbox/completed/` | Implemented. The shape can differ from the text | 18, and 21 finished working notes |
 | `inbox/partial/` | Partially implemented. A block at the top lists what is done and what is missing | 45 |
-| `inbox/backlog/` | Proposed only. No part is in the tree | 16 |
+| `inbox/backlog/` | Proposed only. No part is in the tree | 17 |
 
 A proposal is a record of a design. It does not own facts about the product. The features and tech
 documents own them. Open work on a proposal also has rows in [`backlog.md`](./backlog.md).
@@ -83,6 +83,7 @@ commit. Then update its row here. When the status changes, move the file and its
 |---|---|---|
 | [A block caret for vim's Normal mode, from upstream](./inbox/backlog/block-caret-proposal.md) | A block caret for vim Normal mode, added upstream in the component library. | Nothing is built. Searched the crates for `CursorShape` and `cursor_shape`. G100 is open. |
 | [A plugin system for Kubiq](./inbox/backlog/plugin-system-proposal.md) | Plugins as bus clients with grants, an embedded QuickJS interpreter, brokered credentials and declarative UI. | Nothing is built. Searched for `kubiq-plugin`, `Message::capability`, a plugin manifest and `PanelKind::Plugin`. |
+| [A public gallery for spaces](./inbox/backlog/space-gallery-proposal.md) | A public service for signed spaces: root and release keys, CI upload, a person who confirms each version, a mirror and yanks. | Nothing is built. The tree has local packages with one Ed25519 author key. `G658` is open. |
 | [A terminal interface, on ratatui](./inbox/backlog/tui/ratatui-tui-proposal.md) | A second interface on ratatui that attaches to a host as a client, with a host record so either interface can find a running host. | Nothing is built. Searched for a ratatui interface crate, a `tui` feature outside `agent-manager` and a host record. |
 | [A web interface served by the host, read-only observers first](./inbox/backlog/web-interface-proposal.md) | A browser interface served by the host, with read-only observers first. | Nothing is built. Searched for `ClientRole`, `observer_may_send`, `Watch`, `ConversationHistory`, a `/ws` route and a `web/` bundle. |
 | [Agentic multi-language debugging through DAP](./inbox/backlog/debugger-proposal.md) | A Debug Adapter Protocol client with one adapter per language, shared by a person in IDE mode and an agent through MCP. | Nothing is built. Searched for `kubiq-dap`, DAP, debug adapters, breakpoints, a `Debug` family and `kubiq-debug`. |
