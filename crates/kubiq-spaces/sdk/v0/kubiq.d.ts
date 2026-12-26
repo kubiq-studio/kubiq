@@ -188,7 +188,8 @@ declare module "kubiq" {
   interface Panel { id: string; title?: string; icon?: string; badge?: string; surface: Surface; closable?: boolean; flush?: boolean;
     /**
      * Stand in the docks of the Kubiq window, on the side of its region, beside Kubiq's own panels.
-     * The user can drag it there. With no project open it stands in the space, as without this.
+     * The user can drag it there. A panel of a side region stands there when the space has a centre
+     * and this is not `false`. One of the centre stands there only when this is `true`.
      * @since 0.3
      */
     dock?: boolean;

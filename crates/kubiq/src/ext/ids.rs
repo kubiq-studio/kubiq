@@ -186,6 +186,8 @@ pub const NOTEBOOK_VIEWER: SlotId = SlotId::new("viewer.notebook");
 pub const RUNBOOK_VIEWER: SlotId = SlotId::new("viewer.runbook");
 /// The plan document viewer (`ui::db::plan_doc`): `*.pgplan.md`, claimed over the Markdown view.
 pub const PGPLAN_VIEWER: SlotId = SlotId::new("viewer.pgplan");
+/// The form over the manifest of a space (`ui::spaces::manifest`): a file named `space.toml`.
+pub const SPACE_MANIFEST_VIEWER: SlotId = SlotId::new("viewer.space-manifest");
 
 // ── The facet container (`inbox-unified-explorer` §4) ───────────────
 
@@ -269,6 +271,13 @@ pub const SPACE_LEFT: SlotId = SlotId::new("kubiq.space-left");
 pub const SPACE_RIGHT: SlotId = SlotId::new("kubiq.space-right");
 pub const SPACE_BOTTOM: SlotId = SlotId::new("kubiq.space-bottom");
 pub const SPACE_CENTRE: SlotId = SlotId::new("kubiq.space-centre");
+/// The tab of a space that runs, one spec for each side of the window that its manifest can name.
+pub const SPACE_AREA: SlotId = SlotId::new("kubiq.space-area");
+pub const SPACE_AREA_LEFT: SlotId = SlotId::new("kubiq.space-area-left");
+pub const SPACE_AREA_RIGHT: SlotId = SlotId::new("kubiq.space-area-right");
+pub const SPACE_AREA_BOTTOM: SlotId = SlotId::new("kubiq.space-area-bottom");
+/// The developer tools of the space in front.
+pub const SPACE_TOOL: SlotId = SlotId::new("kubiq.space-tool");
 
 // ── The extension receiver container (`ext::message`, `D265`) ───────
 

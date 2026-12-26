@@ -1,14 +1,15 @@
-//! The developer tools of a space: Console, Inspector, Messages and Stats, in a drawer.
+//! The developer tools of a space: Console, Inspector, Messages and Stats. Each one is a tab in the
+//! bottom dock of the window (`docks.rs`).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::theme::{self, Family, Role};
-use crate::ui::kit::{self, Tab, Width, icon_button, mono, tab_strip};
+use crate::ui::kit::{self, Width, icon_button, mono};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Rgba, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div, px,
+    ParentElement, Rgba, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, px,
 };
 use gpui_component::IconName;
 use gpui_component::input::{InputEvent, InputState};
@@ -23,21 +24,37 @@ use crate::ui::spaces::view::SpaceView;
 const ROWS: usize = 400;
 const HISTORY: usize = 100;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum Tool {
     #[default]
     Console,
     Inspector,
     Messages,
     Stats,
+    /// The problems of the source and its tests.
+    Checks,
 }
 
-pub const TOOLS: [(Tool, &str); 4] = [
-    (Tool::Console, "Console"),
-    (Tool::Inspector, "Inspector"),
-    (Tool::Messages, "Messages"),
-    (Tool::Stats, "Stats"),
+/// In the order of their tabs.
+pub const TOOLS: [Tool; 5] = [
+    Tool::Console,
+    Tool::Inspector,
+    Tool::Messages,
+    Tool::Stats,
+    Tool::Checks,
 ];
+
+impl Tool {
+    pub fn name(self) -> &'static str {
+        match self {
+            Tool::Console => "Console",
+            Tool::Inspector => "Inspector",
+            Tool::Messages => "Messages",
+            Tool::Stats => "Stats",
+            Tool::Checks => "Checks",
+        }
+    }
+}
 
 /// What the Console shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -74,9 +91,12 @@ pub struct Message {
 
 pub struct Dev {
     pub open: bool,
+    /// The tool that the user looked at last.
     pub tool: Tool,
-    pub height: f32,
-    held: Option<(f32, f32)>,
+    /// The tools whose tab the user closed.
+    shut: HashSet<Tool>,
+    /// The tool to bring forward. The docks take it.
+    pub asked: Option<Tool>,
     pub filter: Filter,
     pub search: Entity<InputState>,
     pub prompt: Entity<InputState>,
@@ -116,8 +136,8 @@ impl Dev {
         Dev {
             open: false,
             tool: Tool::Console,
-            height: 260.0,
-            held: None,
+            shut: HashSet::new(),
+            asked: None,
             filter: Filter::All,
             search,
             prompt,
@@ -134,8 +154,29 @@ impl Dev {
     }
 
     pub fn show(&mut self, tool: Tool) {
-        (self.open, self.tool) = (true, tool);
+        (self.open, self.tool, self.asked) = (true, tool, Some(tool));
+        self.shut.remove(&tool);
         self.scroll.scroll_to_bottom();
+    }
+
+    /// Open every tool, or close them all.
+    pub fn toggle(&mut self) {
+        self.shut.clear();
+        match self.open {
+            true => self.open = false,
+            false => self.show(self.tool),
+        }
+    }
+
+    /// The user closed the tab of a tool.
+    pub fn hide(&mut self, tool: Tool) {
+        self.shut.insert(tool);
+        self.open = TOOLS.iter().any(|tool| !self.shut.contains(tool));
+    }
+
+    /// Does this tool have a tab?
+    pub fn shows(&self, tool: Tool) -> bool {
+        self.open && !self.shut.contains(&tool)
     }
 
     /// Stay with the newest line, unless the reader has scrolled up to an older one.
@@ -204,124 +245,44 @@ fn micro() -> gpui::Pixels {
     theme::font(Family::Chrome, Role::Micro)
 }
 
-pub fn drawer(s: &SpaceView, window: &mut Window, cx: &mut Context<SpaceView>) -> AnyElement {
-    let active = TOOLS
-        .iter()
-        .position(|(t, _)| *t == s.dev.tool)
-        .unwrap_or(0);
-    let tabs = TOOLS
-        .iter()
-        .map(|(tool, name)| match tool {
-            Tool::Console if s.errors > 0 => Tab::new(*name).dot(theme::danger()),
-            _ => Tab::new(*name),
-        })
-        .collect();
-    let picked = cx.entity();
-    let body = match s.dev.tool {
+/// What the tab of a tool shows. [`Tool::Checks`] is a view of its own (`checks.rs`).
+pub fn tool(
+    s: &SpaceView,
+    tool: Tool,
+    window: &mut Window,
+    cx: &mut Context<SpaceView>,
+) -> AnyElement {
+    match tool {
         Tool::Console => console(s, window, cx),
         Tool::Inspector => inspector(s, cx),
         Tool::Messages => messages(s, cx),
-        // It draws again with each reading. The drawer and the space do not have to.
-        Tool::Stats => s.metrics.clone().into_any_element(),
-    };
-    let close = icon_button(
-        "dev-close",
-        IconName::Close,
-        "Close the tools",
-        false,
-        cx.listener(|this, _, _, cx| {
-            this.dev.open = false;
-            cx.notify();
-        }),
-    );
-    let copy = (s.dev.tool == Tool::Stats).then(|| {
-        icon_button(
-            "stats-copy",
-            IconName::Copy,
-            "Copy the numbers as JSON",
-            false,
-            cx.listener(|this, _, _, cx| {
-                let text = this.metrics.read(cx).json();
-                this.copy(text, cx);
-            }),
-        )
-    });
-    let ends = div().flex().flex_none().children(copy).child(close);
-    div()
-        .h(px(s.dev.height))
-        .flex_none()
-        .relative()
-        .flex()
-        .flex_col()
-        .bg(theme::pane_bg())
-        .border_t_1()
-        .border_color(theme::border())
-        .child(tab_strip(
-            "dev-tools",
-            tabs,
-            active,
-            move |ix, _, cx| {
-                picked.update(cx, |s, cx| {
-                    s.dev.tool = TOOLS[ix].0;
-                    if s.dev.tool == Tool::Inspector {
-                        s.request(
-                            Request::Inspect {
-                                instance: s.instance,
-                            },
-                            cx,
-                        );
-                    }
-                    cx.notify();
-                })
-            },
-            None,
-            Some(ends.into_any_element()),
-        ))
-        .child(div().flex_1().min_h(px(0.)).flex().flex_col().child(body))
-        .child(grip(cx))
-        .into_any_element()
-}
-
-/// The top edge of the drawer, to size it.
-fn grip(cx: &mut Context<SpaceView>) -> impl IntoElement {
-    let space = cx.entity();
-    div()
-        .id("dev-grip")
-        .absolute()
-        .top(px(-3.))
-        .left_0()
-        .right_0()
-        .h(px(6.))
-        .cursor_row_resize()
-        .hover(|this| this.bg(theme::accent_soft()))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, e: &gpui::MouseDownEvent, _, _| {
-                this.dev.held = Some((f32::from(e.position.y), this.dev.height));
-            }),
-        )
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |_, _, window, _| {
-                    let (on_move, on_up) = (space.clone(), space.clone());
-                    window.on_mouse_event(move |e: &MouseMoveEvent, _, window, cx| {
-                        let most = f32::from(window.viewport_size().height) * 0.7;
-                        on_move.update(cx, |s, cx| {
-                            if let Some((from, height)) = s.dev.held {
-                                let to = height + from - f32::from(e.position.y);
-                                s.dev.height = to.clamp(140.0, most.max(140.0));
-                                cx.notify();
-                            }
-                        })
-                    });
-                    window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
-                        on_up.update(cx, |s, _| s.dev.held = None)
-                    });
-                },
+        // It draws again with each reading. The space does not have to.
+        Tool::Stats => div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_none()
+                    .px_3()
+                    .py_1()
+                    .flex()
+                    .justify_end()
+                    .child(icon_button(
+                        "stats-copy",
+                        IconName::Copy,
+                        "Copy the numbers as JSON",
+                        false,
+                        cx.listener(|this, _, _, cx| {
+                            let text = this.metrics.read(cx).json();
+                            this.copy(text, cx);
+                        }),
+                    )),
             )
-            .size_full(),
-        )
+            .child(div().flex_1().min_h(px(0.)).child(s.metrics.clone()))
+            .into_any_element(),
+        Tool::Checks => div().into_any_element(),
+    }
 }
 
 fn shows(filter: Filter, line: &ConsoleLine) -> bool {

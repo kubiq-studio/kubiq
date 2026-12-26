@@ -60,6 +60,10 @@ mod work_shots;
 #[path = "capture/a2ui.rs"]
 mod a2ui_shots;
 
+/// The list of spaces, and a space in the docks.
+#[path = "capture/spaces.rs"]
+mod spaces_shots;
+
 /// The scrollbars of the long views.
 #[path = "capture/scrollbars.rs"]
 mod scrollbar_shots;

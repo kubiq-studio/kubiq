@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -156,6 +156,13 @@ pub fn step_request(step: &Value) -> Result<Option<Request>, String> {
 
 /// Run the tests of the space at `path`, one after the other. `only` is the name of one file.
 pub fn run(path: &Path, only: Option<&str>, setup: &Setup) -> Result<TestReport, String> {
+    let (bundle, names) = cases(path, only)?;
+    let never = Arc::default();
+    Ok(run_cases(path, &bundle, names, setup, &never, |_| {}))
+}
+
+/// The space and the names of its test files. No name stands for the one test that it starts.
+pub(crate) fn cases(path: &Path, only: Option<&str>) -> Result<(Bundle, Vec<String>), String> {
     let bundle = Bundle::open(path).map_err(|e| format!("{e:#}"))?;
     let mut names: Vec<String> = bundle
         .list(FOLDER)
@@ -171,6 +178,19 @@ pub fn run(path: &Path, only: Option<&str>, setup: &Setup) -> Result<TestReport,
             return Err(format!("The space has no test `{only}`."));
         }
     }
+    Ok((bundle, names))
+}
+
+/// Run what [`cases`] found. `before` hears the number of each test before it starts. Once
+/// `cancel` is set, the test that runs ends and no other starts.
+pub(crate) fn run_cases(
+    path: &Path,
+    bundle: &Bundle,
+    names: Vec<String>,
+    setup: &Setup,
+    cancel: &Arc<AtomicBool>,
+    mut before: impl FnMut(usize),
+) -> TestReport {
     let mut report = TestReport::default();
     if names.is_empty() {
         // Without a test there is still one thing to know: that it starts.
@@ -179,16 +199,21 @@ pub fn run(path: &Path, only: Option<&str>, setup: &Setup) -> Result<TestReport,
             allow: Allow::All(true),
             ..Test::default()
         };
-        report.cases.push(one(path, "", test, setup));
-        return Ok(report);
+        before(0);
+        report.cases.push(one(path, "", test, setup, cancel));
+        return report;
     }
-    for file in names {
+    for (i, file) in names.into_iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        before(i);
         let test = bundle
             .read_text(&file)
             .map_err(|e| e.to_string())
             .and_then(|text| serde_json::from_str::<Test>(&text).map_err(|e| e.to_string()));
         report.cases.push(match test {
-            Ok(test) => one(path, &file, test, setup),
+            Ok(test) => one(path, &file, test, setup, cancel),
             Err(why) => TestCase {
                 name: file.clone(),
                 file,
@@ -197,7 +222,7 @@ pub fn run(path: &Path, only: Option<&str>, setup: &Setup) -> Result<TestReport,
             },
         });
     }
-    Ok(report)
+    report
 }
 
 /// A folder that goes away with the test.
@@ -218,7 +243,7 @@ impl Drop for Scratch {
     }
 }
 
-fn one(path: &Path, file: &str, test: Test, setup: &Setup) -> TestCase {
+fn one(path: &Path, file: &str, test: Test, setup: &Setup, cancel: &Arc<AtomicBool>) -> TestCase {
     let began = Instant::now();
     let scratch = Scratch::new();
     let mut out = TestCase {
@@ -275,6 +300,7 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup) -> TestCase {
         refused: Vec::new(),
         closed: false,
         end: began + TEST_LIMIT,
+        cancel: cancel.clone(),
     };
     run.send(Request::Open {
         instance: 1,
@@ -294,7 +320,7 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup) -> TestCase {
                     out.failures.push(format!("Step {}: {why}", i + 1));
                     break;
                 }
-                if run.mirror.crashed.is_some() {
+                if run.mirror.crashed.is_some() || run.cancelled() {
                     break;
                 }
                 if Instant::now() >= run.end {
@@ -325,6 +351,8 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup) -> TestCase {
     }
     run.send(Request::Close { instance: 1 });
     run.end = Instant::now() + Duration::from_secs(5);
+    // The space still gets its time to close.
+    run.cancel = Arc::default();
     run.until(Duration::from_secs(5), |r| r.closed);
     out.passed = out.failures.is_empty();
     out.ms = began.elapsed().as_millis() as u64;
@@ -340,6 +368,7 @@ struct Run {
     refused: Vec<String>,
     closed: bool,
     end: Instant,
+    cancel: Arc<AtomicBool>,
 }
 
 impl Run {
@@ -379,18 +408,31 @@ impl Run {
     fn until(&mut self, limit: Duration, done: impl Fn(&Run) -> bool) -> bool {
         let end = (Instant::now() + limit).min(self.end);
         while !done(self) {
-            match self.client.rx.recv_deadline(end) {
+            if self.cancelled() || Instant::now() >= end {
+                return done(self);
+            }
+            // In short turns, so that a cancel is seen while nothing comes.
+            match self
+                .client
+                .rx
+                .recv_deadline(end.min(Instant::now() + QUIET))
+            {
                 Ok(event) => self.take(event),
-                Err(_) => return done(self),
+                Err(flume::RecvTimeoutError::Timeout) => {}
+                Err(flume::RecvTimeoutError::Disconnected) => return done(self),
             }
         }
         true
     }
 
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
     /// Take events until none comes for a short time.
     fn settle(&mut self) {
         let end = (Instant::now() + Duration::from_secs(10)).min(self.end);
-        while Instant::now() < end && !self.closed {
+        while Instant::now() < end && !self.closed && !self.cancelled() {
             match self.client.rx.recv_timeout(QUIET) {
                 Ok(event) => self.take(event),
                 Err(_) => return,
@@ -436,7 +478,7 @@ impl Run {
                 Ok(found) => return Ok(found),
                 Err(why) => why,
             };
-            if Instant::now() >= end || self.mirror.crashed.is_some() {
+            if Instant::now() >= end || self.mirror.crashed.is_some() || self.cancelled() {
                 return Err(why);
             }
             if let Ok(event) = self.client.rx.recv_timeout(QUIET) {

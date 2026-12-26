@@ -15,7 +15,7 @@ use kubiq_spaces::proto::Dialog;
 use serde_json::Value;
 
 use crate::ui::spaces::tone;
-use crate::ui::spaces::view::{Phase, SpaceView};
+use crate::ui::spaces::view::{Phase, SpaceView, Wish};
 
 /// A reload failed: say it over the interface that still runs.
 pub fn banner(s: &SpaceView, cx: &mut Context<SpaceView>) -> Option<AnyElement> {
@@ -476,42 +476,65 @@ fn dialog(s: &SpaceView, window: &mut Window, cx: &mut Context<SpaceView>) -> Op
 
 /// The commands of the space, under their button.
 fn menu(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
+    let row = |id: String, icon: Option<&str>, title: String| {
+        div()
+            .id(SharedString::from(id))
+            .h(px(28.))
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .cursor_pointer()
+            .hover(|this| this.bg(theme::hover()))
+            .child(div().size(theme::icon_md()).flex_none().children(
+                icon.and_then(tone::icon).map(|i| {
+                    i.with_size(theme::icon_md())
+                        .text_color(theme::text_muted())
+                }),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_size(theme::font(Family::Chrome, Role::Body))
+                    .text_color(theme::text())
+                    .child(title),
+            )
+    };
+    // What the user can do with the space itself, under the commands of its script.
+    let wishes = [
+        (Wish::Edit, "code", "Edit code"),
+        (Wish::Publish, "package", "Publish\u{2026}"),
+        (Wish::Agent, "bot", "Ask an agent\u{2026}"),
+    ];
+    let own: Vec<AnyElement> = wishes
+        .into_iter()
+        .filter(|_| s.editable)
+        .map(|(wish, icon, title)| {
+            row(format!("wish-{icon}"), Some(icon), title.into())
+                .on_click(cx.listener(move |this, _, _, cx| this.wish(wish, cx)))
+                .into_any_element()
+        })
+        .collect();
+    let split = !own.is_empty() && !s.commands.is_empty();
     let rows: Vec<AnyElement> = s
         .commands
         .iter()
         .map(|c| {
             let id = c.id.clone();
-            div()
-                .id(SharedString::from(format!("command-{}", c.id)))
-                .h(px(28.))
-                .px_3()
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_pointer()
-                .hover(|this| this.bg(theme::hover()))
-                .child(div().size(theme::icon_md()).flex_none().children(
-                    c.icon.as_deref().and_then(tone::icon).map(|i| {
-                        i.with_size(theme::icon_md())
-                            .text_color(theme::text_muted())
-                    }),
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .truncate()
-                        .text_size(theme::font(Family::Chrome, Role::Body))
-                        .text_color(theme::text())
-                        .child(c.title.clone()),
-                )
-                .children(c.key.as_deref().map(|k| {
-                    mono(k.to_string(), theme::text_faint())
-                        .flex_none()
-                        .text_size(theme::font(Family::Chrome, Role::Micro))
-                }))
-                .on_click(cx.listener(move |this, _, _, cx| this.run_command(id.clone(), cx)))
-                .into_any_element()
+            row(
+                format!("command-{}", c.id),
+                c.icon.as_deref(),
+                c.title.clone(),
+            )
+            .children(c.key.as_deref().map(|k| {
+                mono(k.to_string(), theme::text_faint())
+                    .flex_none()
+                    .text_size(theme::font(Family::Chrome, Role::Micro))
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| this.run_command(id.clone(), cx)))
+            .into_any_element()
         })
         .collect();
     deferred(crate::ui::kit::scroll_area(
@@ -529,10 +552,11 @@ fn menu(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
             .border_1()
             .border_color(theme::border())
             .shadow_lg()
-            .when(rows.is_empty(), |this| {
-                this.child(words("No commands.").p_3())
-            })
             .children(rows)
+            .when(split, |this| {
+                this.child(div().h(px(1.)).my_1().bg(theme::border()))
+            })
+            .children(own)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.menu = false;
                 cx.notify();

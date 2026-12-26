@@ -68,7 +68,7 @@ for (const wrong of [{ split: "up" }, { near: "a", split: "x" }]) {
     let first = layout_at(&mut h, "first").centre.unwrap();
     assert_eq!(first.direction, Direction::Column);
     assert_eq!(first.groups[0].share, Some(0.7));
-    assert!(first.groups[1].panels[0].dock);
+    assert_eq!(first.groups[1].panels[0].dock, Some(true));
     assert_eq!(ids(&first), [["a"], ["b"]]);
 
     // The new stack stands beside `a`, in the place where `a` alone was.

@@ -13,11 +13,12 @@ use crate::state::a2ui::live::{Host, Live};
 use crate::theme;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable,
+    App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, ParentElement, Render, Rgba, StyleRefinement, Styled,
     WeakEntity, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::{Icon, IconName};
 use kubiq_proto::ids::ProjectId;
 use kubiq_spaces::canvas::{CanvasEvent, Op, Tone};
 use kubiq_spaces::grants;
@@ -36,7 +37,7 @@ use crate::ui::spaces::html::Page;
 use crate::ui::spaces::limits::{self, Size};
 use crate::ui::spaces::metrics::Metrics;
 use crate::ui::spaces::stats::{Meter, SurfaceSize, SurfaceStats};
-use crate::ui::spaces::{dev, overlay, panels};
+use crate::ui::spaces::{overlay, panels, tone};
 
 /// One frame of a moving mark or a pulse.
 const FRAME: Duration = Duration::from_millis(33);
@@ -186,6 +187,8 @@ pub struct SpaceView {
     pub load_error: Option<String>,
     pub reloading: bool,
     pub dev: Dev,
+    /// The files are the user's to change. The list of spaces says it.
+    pub editable: bool,
     pub menu: bool,
     /// The hairline that the pointer holds.
     pub held: Option<panels::Held>,
@@ -202,6 +205,16 @@ pub struct SpaceView {
     ticking: bool,
     next_toast: u64,
 }
+
+/// What the user asks for in the menu of a space, for whoever holds the space.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Wish {
+    Edit,
+    Publish,
+    Agent,
+}
+
+impl EventEmitter<Wish> for SpaceView {}
 
 /// How the view owns the live A2UI surface `id`.
 pub fn host_of(id: &str) -> Host<SpaceView> {
@@ -308,6 +321,7 @@ impl SpaceView {
             load_error: None,
             reloading: false,
             dev,
+            editable: false,
             menu: false,
             held: None,
             shares: HashMap::new(),
@@ -331,6 +345,22 @@ impl SpaceView {
                 .unwrap_or("Space")
                 .to_string(),
         }
+    }
+
+    /// The icon that the manifest names.
+    pub fn icon_name(&self) -> Option<String> {
+        self.manifest.as_ref()?.space.icon.clone()
+    }
+
+    pub fn icon(&self) -> Icon {
+        let own = self.icon_name().and_then(|name| tone::icon(&name));
+        own.unwrap_or_else(|| Icon::new(IconName::Frame))
+    }
+
+    pub fn wish(&mut self, wish: Wish, cx: &mut Context<Self>) {
+        self.menu = false;
+        cx.emit(wish);
+        cx.notify();
     }
 
     pub fn seconds(&self, cx: &App) -> f32 {
@@ -609,7 +639,7 @@ impl SpaceView {
                 self.push_line(line);
                 self.dev.follow();
             }
-            Event::Stats { .. } | Event::Work { .. } => {}
+            Event::Stats { .. } | Event::Work { .. } | Event::WorkProgress { .. } => {}
             Event::Inspect { value, .. } => self.inspected = Some(value),
             Event::Crashed { reason, .. } => {
                 self.dialogs.clear();
@@ -1120,7 +1150,6 @@ impl Render for SpaceView {
                     ),
                 }
             }))
-            .children(self.dev.open.then(|| dev::drawer(self, window, cx)))
             .child(panels::status_line(self, cx))
             .children(overlay::layers(self, window, cx))
     }

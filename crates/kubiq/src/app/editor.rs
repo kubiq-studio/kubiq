@@ -433,12 +433,10 @@ impl AppState {
                 DiagramEntry::Ready(picture) => picture,
                 _ => return,
             },
-            (None, Some(dialog)) => {
-                match self.figure_picture(&dialog.record, dialog.revision) {
-                    Picture::Image(picture) => picture,
-                    _ => return,
-                }
-            }
+            (None, Some(dialog)) => match self.figure_picture(&dialog.record, dialog.revision) {
+                Picture::Image(picture) => picture,
+                _ => return,
+            },
             (None, None) => return,
         };
         if picture.image.id() == shown {
@@ -737,7 +735,7 @@ impl AppState {
 
     /// An absolute path, followed: into the editor of the project this window holds it under,
     /// or as a guest tab when no project does. `locus` is where the caret lands.
-    fn open_path_at(
+    pub(super) fn open_path_at(
         &mut self,
         abs: &std::path::Path,
         locus: Option<crate::state::nav::Locus>,
@@ -1021,6 +1019,7 @@ impl AppState {
         // window may still be on screen; nothing it posts is read from here on.
         self.close_web_session(key);
         crate::state::db::analyzer::plan_docs(cx).forget(project, key);
+        ui::spaces::manifest::forget(project, key, cx);
         // The tab and its panel go together, and the panel leaves through a `Window` this does not
         // have — so it queues, like every other edit to the dock.
         self.pending_panels
@@ -1095,6 +1094,7 @@ impl AppState {
         self.drop_code_nav_if(|_, of| of == key);
         self.close_web_session(key);
         crate::state::db::analyzer::plan_docs(cx).forget(project, key);
+        ui::spaces::manifest::forget(project, key, cx);
         self.panels.remove(&PanelKind::item(key.to_string()));
         self.remember(project, cx);
         cx.notify();
@@ -2597,8 +2597,10 @@ impl AppState {
         // A rename can make a markdown file of what was not one.
         attach_md_view(file, config, cx);
         let fresh = file.key();
-        // A plan document's tab is keyed by the old file key: the viewer builds it again.
+        // A plan document's tab and the form of a space manifest are keyed by the old file key: the
+        // viewer builds them again.
         crate::state::db::analyzer::plan_docs(cx).forget(project, key);
+        ui::spaces::manifest::forget(project, key, cx);
         self.pending_panels
             .push(PanelEdit::Close(PanelKind::item(key.to_string())));
         self.pending_panels

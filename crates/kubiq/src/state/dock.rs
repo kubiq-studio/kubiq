@@ -761,8 +761,9 @@ impl PanelKind {
             PanelKind::MissionView(_) => at.has_project,
             PanelKind::Help => true,
             // A panel an edition draws: only in the project and the mode it was opened in
-            // (`file_open` carries that, from `AppState::ext_open_here`).
-            PanelKind::Extension(_) => at.has_project && at.file_open,
+            // (`file_open` carries that, from `AppState::ext_open_here`). The panel of a space can be
+            // open with no project.
+            PanelKind::Extension(_) => at.file_open,
         }
     }
 

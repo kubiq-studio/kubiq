@@ -263,6 +263,9 @@ impl WorkbenchPanel {
                 label: "Help".into(),
                 ..TabInfo::default()
             },
+            PanelKind::Extension(key) if crate::ui::spaces::docks::is_space(key) => {
+                crate::ui::spaces::docks::tab(app, key, cx)
+            }
             // An edition's panel names itself; a key with no spec shows the key.
             PanelKind::Extension(key) => TabInfo {
                 label: crate::ext::panel::spec(key)
@@ -589,8 +592,8 @@ pub struct TabInfo {
     /// Protected from close. Drawn as a small glyph before the label; `false` for every kind that
     /// offers no pin at all.
     pub pinned: bool,
-    /// A glyph drawn before the label. `None` for every kind but the browser's.
-    pub icon: Option<gpui_component::IconName>,
+    /// A glyph drawn before the label. Only the browser's tab and the tab of a space have one.
+    pub icon: Option<gpui_component::Icon>,
 }
 
 impl Default for TabInfo {
@@ -625,11 +628,12 @@ impl BasePanel for WorkbenchPanel {
     /// Pinned is what suppresses a tab's × — the pin is read through the weak `app` handle, the
     /// way an overridden label is, since it is a fact this panel does not keep itself.
     fn closable(&self, cx: &App) -> bool {
-        let pinned = self
-            .app
-            .upgrade()
-            .is_some_and(|app| app.read(cx).tab_pinned(&self.kind, cx));
-        self.kind.closable() && !pinned
+        let held = self.app.upgrade().is_some_and(|app| {
+            let app = app.read(cx);
+            let fixed = |key: &str| !crate::ui::spaces::docks::closable(app, key, cx);
+            app.tab_pinned(&self.kind, cx) || self.kind.ext_key().is_some_and(fixed)
+        });
+        self.kind.closable() && !held
     }
 
     /// The dock is where focus is decided, and `AppState` learns it from here rather than the other
@@ -918,8 +922,9 @@ fn body(
         PanelKind::StorePreview(key) => crate::ui::store::preview::render(app, key, cx),
         PanelKind::ApiRequest(key) => crate::ui::api::tab::render(app, key, window, cx),
         PanelKind::Browser(key) => browser::render(app, key, window, cx),
-        PanelKind::Task => crate::ui::items::side(app, window, cx)
-            .unwrap_or_else(|| board::panel(app, window, cx)),
+        PanelKind::Task => {
+            crate::ui::items::side(app, window, cx).unwrap_or_else(|| board::panel(app, window, cx))
+        }
         PanelKind::Work(key) => crate::ui::items::render(app, key, window, cx),
         PanelKind::Board(_) => drop_target(centre(app, window, cx), cx),
         PanelKind::AgentsExplorer => agents::sidebar::render(app, cx).into_any_element(),

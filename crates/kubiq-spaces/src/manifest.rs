@@ -51,7 +51,33 @@ pub struct Space {
     /// version or a later compatible one. See `api.rs`.
     #[serde(default)]
     pub api: Option<String>,
+    /// Words to find the space by. The list of spaces shows them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// Where the window first shows the space. The user can drag it from there.
+    #[serde(default, skip_serializing_if = "Pane::is_centre")]
+    pub pane: Pane,
 }
+
+/// A side of the window. A space in a side dock is a companion of what is in the centre.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Pane {
+    #[default]
+    Centre,
+    Left,
+    Right,
+    Bottom,
+}
+
+impl Pane {
+    pub fn is_centre(&self) -> bool {
+        *self == Pane::Centre
+    }
+}
+
+/// The tags that one space may have.
+pub const TAGS_CAP: usize = 12;
 
 fn entry() -> String {
     "src/main.ts".into()
@@ -340,6 +366,15 @@ impl Manifest {
         for author in &space.authors {
             texts.push(("space.authors".into(), author, NAME_CHARS));
         }
+        for tag in &space.tags {
+            texts.push(("space.tags".into(), tag, NAME_CHARS));
+        }
+        if space.tags.len() > TAGS_CAP {
+            out.push(format!("space.tags has more than {TAGS_CAP} tags."));
+        }
+        if space.tags.iter().any(|tag| tag.trim().is_empty()) {
+            out.push("space.tags has an empty tag.".into());
+        }
         for (name, lib) in &self.libs {
             texts.push(("libs".into(), name, ASK_CHARS));
             texts.push((format!("libs.{name}.path"), &lib.path, ASK_CHARS));
@@ -618,6 +653,25 @@ fn web_origin(origin: &str, schemes: &[&str]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::web_origin;
+
+    #[test]
+    fn a_space_has_a_few_tags_and_one_side_to_open_on() {
+        let head = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\n";
+        let read = |more: &str| Manifest::parse(&format!("{head}{more}"));
+        let plain = read("").unwrap();
+        assert!(plain.space.pane.is_centre() && plain.space.tags.is_empty());
+        // A key that is not set changes no text, so the answers of the user stay.
+        let text = serde_json::to_string(&plain).unwrap();
+        assert!(!text.contains("tags") && !text.contains("pane"));
+
+        let full = read("tags = [\"docker\", \"logs\"]\npane = \"right\"").unwrap();
+        assert_eq!(full.space.tags, ["docker", "logs"]);
+        assert_eq!(full.space.pane, Pane::Right);
+        assert!(read("pane = \"top\"").is_err());
+        assert!(read("tags = [\" \"]").is_err());
+        let many = vec!["\"t\""; TAGS_CAP + 1].join(", ");
+        assert!(read(&format!("tags = [{many}]")).is_err());
+    }
 
     #[test]
     fn a_web_entry_is_one_exact_origin() {

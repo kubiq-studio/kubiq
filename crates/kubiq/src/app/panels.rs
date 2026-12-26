@@ -989,9 +989,11 @@ impl AppState {
                     }
                     // A browser tab nobody asked to see joins its group behind the tab on display,
                     // and the saved layout does not take the addition as the user's. A tab of the
-                    // project providers does the same.
+                    // project providers does the same, and so does the tab of a space.
                     let kind = panel.read(cx).kind();
-                    let behind = (kind.browser_key().is_some() || kind.work_key().is_some())
+                    let behind = (kind.browser_key().is_some()
+                        || kind.work_key().is_some()
+                        || kind.ext_key().is_some())
                         && !asked.contains(panel.read(cx).kind());
                     if behind {
                         let written = self.is_settled_echo(cx);
@@ -1470,9 +1472,9 @@ impl AppState {
                         .ext_key()
                         .is_some_and(|key| self.ext_open_here(key, cx)),
                     None if kind.board_key().is_some() => board_enabled,
-                    None if kind.work_key().is_some() => {
-                        kind.work_key().is_some_and(|key| work.iter().any(|one| one == key))
-                    }
+                    None if kind.work_key().is_some() => kind
+                        .work_key()
+                        .is_some_and(|key| work.iter().any(|one| one == key)),
                     None if kind.store_key().is_some() => kind.store_key().is_some_and(|key| {
                         self.open_project(cx)
                             .is_some_and(|open| open.store.holds_tab(key))
@@ -1495,21 +1497,25 @@ impl AppState {
             };
             each.push((kind.clone(), at, key.map(str::to_string)));
         }
-        // In a lens the centre steps aside for the open tabs the lens admits, and for no other.
-        // Outside one, any open file is enough.
+        // In a lens the centre steps aside for the open tabs the lens admits, and for the tab of a
+        // space that stands in the centre. Outside one, any open file is enough.
         let any_file_open = match lens {
             Some(lens) => each.iter().any(|(kind, at, _)| {
                 at.file_open && kind.is_lens_governed() && (lens.admits)(kind)
             }),
             None => !files.is_empty(),
         };
+        let space_open = each.iter().any(|(kind, at, _)| {
+            let area = crate::ui::spaces::docks::is_centre_area;
+            at.file_open && kind.ext_key().is_some_and(area)
+        });
 
         let mut changed = false;
         for (kind, mut at, key) in each {
             let Some(panel) = self.panels.get(&kind) else {
                 continue;
             };
-            at.any_file_open = any_file_open;
+            at.any_file_open = any_file_open || (space_open && kind == PanelKind::Centre);
             let drawn = kind.is_drawn(at);
             let key = key.as_deref();
             let layout = key

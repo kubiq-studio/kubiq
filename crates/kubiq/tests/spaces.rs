@@ -9,7 +9,9 @@ use chrono::Utc;
 use gpui::{AppContext as _, Entity, TestAppContext, Window, WindowHandle};
 use gpui_component::Root;
 use kubiq::app::{AppState, BusHub};
-use kubiq::state::{RailMode, WindowRegistry};
+use kubiq::state::{PanelKind, RailMode, WindowRegistry};
+use kubiq::ui::spaces::code::Code;
+use kubiq::ui::spaces::dev::Tool;
 use kubiq::ui::spaces::library::opens;
 use kubiq::ui::spaces::shell::Place;
 use kubiq_proto::bus::{self, FromClient, To};
@@ -19,8 +21,10 @@ use kubiq_proto::projects::{ProjectHealth, ProjectRecord, ProjectSnapshot};
 use kubiq_proto::spaces::{
     Event, Listed, Look, Request, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
+use kubiq_spaces::manifest::Manifest;
+use kubiq_spaces::proto::Source;
 use kubiq_spaces::proto::{Layout, Panel, Region};
-use kubiq_spaces::work::{FileInfo, Files, Kind, Taken, TestCase, TestReport, Text};
+use kubiq_spaces::work::{FileInfo, Files, Kind, Progress, Step, Taken};
 
 const PATH: &str = "/tmp/front/spaces/board";
 
@@ -154,6 +158,56 @@ impl Fixture {
         );
     }
 
+    /// The host read the manifest of an open space. `more` is what it has under `[space]`.
+    fn read(&self, instance: u64, more: &str, cx: &mut TestAppContext) {
+        let text = format!(
+            "manifest = 1\n[space]\nid = \"a.b\"\nname = \"Board\"\nversion = \"1\"\n{more}\n"
+        );
+        let manifest: Manifest = Manifest::parse(&text).expect("a manifest");
+        self.engine(
+            Event::Opened {
+                instance,
+                manifest: Box::new(manifest),
+                source: Source::Folder,
+                signer: None,
+            },
+            cx,
+        );
+    }
+
+    /// The kinds of the panels that spaces have in the docks now: the key up to the first `/`.
+    fn panels(&self, cx: &mut TestAppContext) -> Vec<String> {
+        cx.run_until_parked();
+        let keys = self.state.read_with(cx, |app, cx| app.space_panels(cx));
+        let kind = |key: String| {
+            let key = key.trim_start_matches("kubiq.");
+            match key.starts_with("space-tool/") {
+                true => key.to_string(),
+                false => key.split('/').next().unwrap_or_default().to_string(),
+            }
+        };
+        let mut kinds: Vec<String> = keys.into_iter().map(kind).collect();
+        kinds.sort();
+        kinds
+    }
+
+    fn active(&self, cx: &mut TestAppContext) -> u64 {
+        self.state.read_with(cx, |app, cx| {
+            app.spaces.hub().unwrap().read(cx).active.expect("a space")
+        })
+    }
+
+    fn code<R>(
+        &self,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&mut Code, &mut Window, &mut gpui::Context<Code>) -> R,
+    ) -> R {
+        self.act(cx, |app, window, cx| {
+            let code = app.spaces_shell(window, cx).read(cx).code.clone();
+            code.update(cx, |code, cx| f(code, window, cx))
+        })
+    }
+
     fn rail_mode(&self, cx: &mut TestAppContext) -> RailMode {
         self.state.read_with(cx, |app, _| app.workbench.rail_mode)
     }
@@ -191,19 +245,6 @@ fn a_folder(op: &WorkOp) -> Option<WorkReply> {
             files: vec![file("main.ts"), file("space.toml")],
             more: false,
         }),
-        WorkOp::Read { file, .. } => WorkReply::Text(Text {
-            text: format!("# {file}"),
-            hash: "h1".into(),
-        }),
-        WorkOp::Check { .. } => WorkReply::Checked(Default::default()),
-        WorkOp::Delete { .. } | WorkOp::Rename { .. } => WorkReply::Done,
-        WorkOp::Test { .. } => WorkReply::Tested(TestReport {
-            cases: vec![TestCase {
-                name: "counts".into(),
-                failures: vec!["1 is not 2".into()],
-                ..TestCase::default()
-            }],
-        }),
         _ => return None,
     })
 }
@@ -239,10 +280,9 @@ fn a_space_opens_under_the_project_in_front(cx: &mut TestAppContext) {
     f.mode(RailMode::SPACES, cx);
     f.said(cx);
     let open = |f: &Fixture, cx: &mut TestAppContext| {
-        f.act(cx, |app, window, cx| {
-            let shell = app.spaces_shell(window, cx);
-            let code = shell.read(cx).code.clone();
-            code.update(cx, |code, cx| code.open(PATH.into(), false, window, cx));
+        let front = Some(f.front);
+        f.code(cx, |code, window, cx| {
+            code.open(PATH.into(), front, window, cx)
         })
     };
     open(&f, cx);
@@ -267,15 +307,10 @@ fn an_agent_shows_a_space_that_runs(cx: &mut TestAppContext) {
     assert_eq!(f.rail_mode(cx), RailMode::SPACES);
     let front = Some(f.front.to_string());
     assert_eq!(opened(&f.said(cx).0), [(PATH.to_string(), front)]);
-    f.state.read_with(cx, |app, cx| {
-        let shell = app.spaces.shell().expect("the mode is drawn").read(cx);
-        assert_eq!(shell.place(), Place::Space);
-        let id = app.spaces.hub().unwrap().read(cx).active.unwrap();
-        assert!(
-            !shell.code.read(cx).shows(id),
-            "its source waits for the user"
-        );
-    });
+    assert!(f.panels(cx).is_empty(), "nobody knows yet where it stands");
+    let id = f.active(cx);
+    f.read(id, "", cx);
+    assert_eq!(f.panels(cx), ["space-area"]);
     // The second time it only comes forward.
     f.mode(RailMode::IDE, cx);
     f.show(f.front, cx);
@@ -351,108 +386,183 @@ fn a_space_that_is_off_in_the_settings_does_not_open(cx: &mut TestAppContext) {
     });
 }
 
+/// A panel of a side region stands in the docks beside its space, and in the IDE inside of it.
 #[gpui::test]
-fn the_editor_edits_the_manifest_deletes_a_file_and_shows_a_failed_test(cx: &mut TestAppContext) {
+fn a_side_panel_goes_and_comes_with_the_mode(cx: &mut TestAppContext) {
     let f = Fixture::open(cx);
     f.show(f.front, cx);
-    f.act(cx, |app, window, cx| {
-        let code = app.spaces_shell(window, cx).read(cx).code.clone();
-        code.update(cx, |code, cx| code.open(PATH.into(), true, window, cx));
-    });
-    f.serve(cx, a_folder);
-    let editor = f.act(cx, |app, window, cx| {
-        let shell = app.spaces_shell(window, cx).read(cx);
-        let id = app.spaces.hub().unwrap().read(cx).active.unwrap();
-        shell.code.read(cx).editor(id).expect("an editor").clone()
-    });
-    editor.update(cx, |editor, cx| editor.open("space.toml".into(), cx));
-    f.serve(cx, a_folder);
-
-    // The form and the text are one buffer, and a write of the form is not saved yet.
-    f.act(cx, |app, window, cx| {
-        editor.update(cx, |editor, cx| {
-            assert_eq!(editor.manifest_text(cx).as_deref(), Some("# space.toml"));
-            editor.set_manifest_text("[space]".into(), window, cx);
-            assert_eq!(editor.manifest_text(cx).as_deref(), Some("[space]"));
-        });
-        let hub = app.spaces.hub().unwrap().read(cx);
-        assert_eq!(hub.unsaved(hub.active.unwrap()), 1);
-    });
-    editor.update(cx, |editor, cx| editor.show_form(true, cx));
-    cx.run_until_parked();
-
-    editor.update(cx, |editor, cx| editor.delete("main.ts".into(), cx));
-    let heard = f.serve(cx, a_folder);
-    assert!(
-        heard
-            .iter()
-            .any(|op| matches!(op, WorkOp::Delete { file, .. } if file == "main.ts"))
-    );
-    editor.read_with(cx, |editor, cx| {
-        assert_eq!(editor.text("main.ts", cx), None);
-    });
-
-    editor.update(cx, |editor, cx| editor.run_tests(cx));
-    let heard = f.serve(cx, a_folder);
-    assert!(heard.iter().any(|op| matches!(op, WorkOp::Test { .. })));
-    editor.read_with(cx, |editor, _| {
-        assert_eq!(editor.test_report().map(TestReport::failed), Some(1));
-    });
-}
-
-/// A panel is open in a rail mode, so it comes back with the mode.
-#[gpui::test]
-fn a_docked_panel_goes_and_comes_with_the_mode(cx: &mut TestAppContext) {
-    let f = Fixture::open(cx);
-    f.show(f.front, cx);
-    let instance = f.state.read_with(cx, |app, cx| {
-        app.spaces.hub().unwrap().read(cx).active.expect("a space")
-    });
-    let panel = Panel {
-        id: "side".into(),
-        title: "Side".into(),
-        surface: "side".into(),
-        dock: true,
-        ..Panel::default()
-    };
-    let layout = Layout {
-        right: Some(Region {
+    let instance = f.active(cx);
+    f.read(instance, "", cx);
+    let region = |id: &str| {
+        let panel = Panel {
+            id: id.into(),
+            title: id.into(),
+            surface: id.into(),
+            ..Panel::default()
+        };
+        Some(Region {
             panels: vec![panel],
             ..Region::default()
-        }),
+        })
+    };
+    let layout = Layout {
+        centre: region("map"),
+        right: region("side"),
         ..Layout::default()
     };
     f.engine(Event::Layout { instance, layout }, cx);
-    let shown = |f: &Fixture, cx: &mut TestAppContext| {
+    let inside = |cx: &mut TestAppContext| {
         f.state.read_with(cx, |app, cx| {
-            app.space_panels(cx)
-                .iter()
-                .any(|key| key.starts_with("kubiq.space-right/"))
+            let hub = app.spaces.hub().unwrap().read(cx);
+            hub.front().unwrap().read(cx).docked.is_empty()
         })
     };
-    assert!(shown(&f, cx));
+    assert_eq!(f.panels(cx), ["space-area", "space-right"]);
+    assert!(!inside(cx));
     f.mode(RailMode::IDE, cx);
-    assert!(!shown(&f, cx));
+    assert_eq!(f.panels(cx), ["space-area"]);
+    assert!(inside(cx));
     f.mode(RailMode::SPACES, cx);
-    assert!(shown(&f, cx));
+    assert_eq!(f.panels(cx), ["space-area", "space-right"]);
+}
+
+/// A space says on which side it opens. The one that is written here is in the main view of the IDE.
+#[gpui::test]
+fn a_companion_stands_at_its_side(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.show(f.front, cx);
+    let first = f.active(cx);
+    f.read(first, "pane = \"right\"", cx);
+    assert_eq!(f.panels(cx), ["space-area-right"]);
+    f.mode(RailMode::IDE, cx);
+    assert_eq!(f.panels(cx), ["space-area"]);
+
+    // With a second one, each has the side that it asks for.
+    let front = Some(f.front);
+    f.code(cx, |code, window, cx| {
+        code.open("/tmp/front/spaces/list".into(), front, window, cx)
+    });
+    let second = f.active(cx);
+    f.read(second, "pane = \"bottom\"", cx);
+    assert_eq!(f.panels(cx), ["space-area-bottom", "space-area-right"]);
+
+    // One of another project has no tab in the IDE of this one.
+    f.show(f.other, cx);
+    f.state.read_with(cx, |app, cx| {
+        assert_eq!(app.spaces.hub().unwrap().read(cx).open.len(), 3);
+    });
+    assert_eq!(f.panels(cx).len(), 2);
+}
+
+/// A package that runs as a companion is not what the user writes, so it keeps its side.
+#[gpui::test]
+fn a_package_keeps_its_side_in_the_ide(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.mode(RailMode::SPACES, cx);
+    let front = Some(f.front);
+    f.code(cx, |code, window, cx| {
+        code.open("/registry/pods.kspace".into(), front, window, cx)
+    });
+    let id = f.active(cx);
+    f.read(id, "pane = \"left\"", cx);
+    f.mode(RailMode::IDE, cx);
+    assert_eq!(f.panels(cx), ["space-area-left"]);
 }
 
 #[gpui::test]
-fn a_window_and_a_project_say_what_the_editor_did_not_save(cx: &mut TestAppContext) {
+fn the_tools_are_tabs_of_the_bottom_dock(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.show(f.front, cx);
+    let id = f.active(cx);
+    f.read(id, "", cx);
+    let view = f.state.read_with(cx, |app, cx| {
+        let hub = app.spaces.hub().unwrap().read(cx);
+        hub.front().unwrap().clone()
+    });
+    let change = |f: fn(&mut kubiq::ui::spaces::dev::Dev), cx: &mut TestAppContext| {
+        view.update(cx, |view, cx| {
+            f(&mut view.dev);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    change(|dev| dev.toggle(), cx);
+    let all = [
+        "space-area",
+        "space-tool/Checks",
+        "space-tool/Console",
+        "space-tool/Inspector",
+        "space-tool/Messages",
+        "space-tool/Stats",
+    ];
+    assert_eq!(f.panels(cx), all);
+    f.mode(RailMode::IDE, cx);
+    assert_eq!(f.panels(cx), all);
+
+    // The × takes one tool away, and the button brings them all back.
+    let kind = PanelKind::Extension("kubiq.space-tool/Stats".into());
+    f.state.update(cx, |app, cx| app.close_ext_panel(kind, cx));
+    cx.run_until_parked();
+    assert_eq!(f.panels(cx).len(), all.len() - 1);
+    view.read_with(cx, |view, _| assert!(!view.dev.shows(Tool::Stats)));
+    change(|dev| dev.toggle(), cx);
+    assert_eq!(f.panels(cx), ["space-area"]);
+    change(|dev| dev.toggle(), cx);
+    assert_eq!(f.panels(cx), all);
+}
+
+/// The list of the running spaces had no way out when the last one closed.
+#[gpui::test]
+fn the_last_space_that_closes_leads_back_to_the_list(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.show(f.front, cx);
+    let id = f.active(cx);
+    f.read(id, "", cx);
+    let place = |cx: &mut TestAppContext| {
+        f.state
+            .read_with(cx, |app, cx| app.spaces.shell().unwrap().read(cx).place())
+    };
+    f.act(cx, |app, window, cx| {
+        let shell = app.spaces_shell(window, cx);
+        shell.update(cx, |shell, cx| shell.go(Place::Running, cx));
+    });
+    assert_eq!(place(cx), Place::Running);
+
+    // The × of its tab closes the space.
+    let key = f
+        .state
+        .read_with(cx, |app, cx| app.space_panels(cx)[0].clone());
+    f.state.update(cx, |app, cx| {
+        app.close_ext_panel(PanelKind::Extension(key), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(f.open_count(cx), 0);
+    assert!(f.panels(cx).is_empty());
+    assert_eq!(place(cx), Place::Home);
+}
+
+/// A space needs no project, so its tab does not need one.
+#[gpui::test]
+fn a_space_has_a_tab_in_a_window_with_no_project(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let front = f.front;
+    f.act(cx, |app, _, cx| app.close_project(front, true, cx));
+    f.mode(RailMode::SPACES, cx);
+    f.state
+        .read_with(cx, |app, cx| assert_eq!(app.project(cx), None));
+    f.code(cx, |code, window, cx| {
+        code.open("/registry/pods.kspace".into(), None, window, cx)
+    });
+    let id = f.active(cx);
+    f.read(id, "", cx);
+    assert_eq!(f.panels(cx), ["space-area"]);
+}
+
+#[gpui::test]
+fn the_spaces_of_a_project_end_when_it_leaves(cx: &mut TestAppContext) {
     let f = Fixture::open(cx);
     f.show(f.front, cx);
     f.show(f.other, cx);
-    f.act(cx, |app, _, cx| {
-        let hub = app.spaces.hub().expect("the hub").clone();
-        hub.update(cx, |hub, cx| {
-            let ids: Vec<_> = hub.open.iter().map(|(id, _)| *id).collect();
-            hub.set_unsaved(ids[0], 2, cx);
-            hub.set_unsaved(ids[1], 1, cx);
-        });
-    });
-    let rows = f.state.read_with(cx, |app, cx| app.unsaved_summary(cx));
-    assert_eq!(rows, ["front — 2 unsaved files", "Spaces — 1 unsaved file"]);
-    // The spaces of a project end when the project leaves the window, and no other does.
     let front = f.front;
     f.act(cx, |app, _, cx| app.close_project(front, true, cx));
     assert_eq!(f.open_count(cx), 1);
@@ -506,23 +616,27 @@ fn added(f: &Fixture, cx: &mut TestAppContext) -> Vec<String> {
     out
 }
 
-fn edit(f: &Fixture, kind: Kind, path: &'static str, cx: &mut TestAppContext) {
-    f.act(cx, |app, window, cx| {
-        let code = app.spaces_shell(window, cx).read(cx).code.clone();
-        code.update(cx, |code, cx| {
-            code.edit(kind, "Pong".into(), path.into(), window, cx)
-        });
-    });
+fn edit(f: &Fixture, path: &'static str, cx: &mut TestAppContext) {
+    f.code(cx, |code, _, cx| code.edit("Pong".into(), path.into(), cx));
 }
 
-/// The space in front, its project and whether its code is in view.
-fn in_front(f: &Fixture, cx: &mut TestAppContext) -> (String, Option<ProjectId>, bool) {
+/// The space in front, and its project.
+fn in_front(f: &Fixture, cx: &mut TestAppContext) -> (String, Option<ProjectId>) {
     f.state.read_with(cx, |app, cx| {
         let hub = app.spaces.hub().expect("a hub").read(cx);
         let view = hub.front().expect("a space").read(cx);
-        let code = &app.spaces.shell().expect("the mode").read(cx).code;
-        let shown = code.read(cx).shows(view.instance);
-        (view.path.clone(), view.project, shown)
+        (view.path.clone(), view.project)
+    })
+}
+
+/// The file of the project in front that the editor of the window shows.
+fn edited(f: &Fixture, cx: &mut TestAppContext) -> Option<String> {
+    f.state.read_with(cx, |app, cx| {
+        let open = app.open_project(cx)?;
+        open.editor
+            .open
+            .get(open.editor.active)
+            .map(|file| file.path.clone())
     })
 }
 
@@ -533,7 +647,7 @@ fn a_space_with_a_folder_of_its_own_is_edited_as_a_project(cx: &mut TestAppConte
     let f = Fixture::open(cx);
     f.mode(RailMode::SPACES, cx);
     added(&f, cx);
-    edit(&f, Kind::Mine, OWN, cx);
+    edit(&f, OWN, cx);
     assert_eq!(added(&f, cx), [OWN]);
     assert_eq!(
         f.open_count(cx),
@@ -547,8 +661,12 @@ fn a_space_with_a_folder_of_its_own_is_edited_as_a_project(cx: &mut TestAppConte
     cx.run_until_parked();
     let now = f.state.read_with(cx, |app, cx| app.project(cx));
     assert_eq!(now, Some(id));
-    assert_eq!(f.rail_mode(cx), RailMode::SPACES);
-    assert_eq!(in_front(&f, cx), (OWN.to_string(), Some(id), true));
+    assert_eq!(f.rail_mode(cx), RailMode::IDE);
+    assert_eq!(in_front(&f, cx), (OWN.to_string(), Some(id)));
+
+    // The IDE has the module that the space starts with in its editor.
+    f.serve(cx, a_folder);
+    assert_eq!(edited(&f, cx).as_deref(), Some("main.ts"));
 
     // What the project remembers comes later, and does not take the space off the screen.
     let view = kubiq::state::prefs::ViewPrefs {
@@ -561,25 +679,24 @@ fn a_space_with_a_folder_of_its_own_is_edited_as_a_project(cx: &mut TestAppConte
     };
     f.host.send(To::Everyone, prefs(&view));
     cx.run_until_parked();
-    assert_eq!(f.rail_mode(cx), RailMode::SPACES);
+    assert_eq!(f.rail_mode(cx), RailMode::IDE);
 
     // The second time the project is known, so the window only goes there.
     let front = f.front;
     f.act(cx, |app, _, cx| app.activate_project(front, cx));
-    edit(&f, Kind::Mine, OWN, cx);
+    edit(&f, OWN, cx);
     assert!(added(&f, cx).is_empty());
     assert_eq!(in_front(&f, cx).1, Some(id));
 }
 
 #[gpui::test]
-fn a_space_of_the_project_and_an_example_show_their_code_where_they_are(cx: &mut TestAppContext) {
+fn a_space_of_the_project_is_edited_in_that_project(cx: &mut TestAppContext) {
     let f = Fixture::open(cx);
     f.mode(RailMode::SPACES, cx);
-    for (kind, path) in [(Kind::Project, PATH), (Kind::Example, "/examples/kanban")] {
-        edit(&f, kind, path, cx);
-        assert!(added(&f, cx).is_empty());
-        assert_eq!(in_front(&f, cx), (path.to_string(), Some(f.front), true));
-    }
+    edit(&f, PATH, cx);
+    assert!(added(&f, cx).is_empty());
+    assert_eq!(f.rail_mode(cx), RailMode::IDE);
+    assert_eq!(in_front(&f, cx), (PATH.to_string(), Some(f.front)));
 }
 
 #[gpui::test]
@@ -601,7 +718,7 @@ fn an_agent_for_a_space_starts_in_a_project_that_holds_it(cx: &mut TestAppContex
     let now = f.state.read_with(cx, |app, cx| app.project(cx));
     assert_eq!(now, Some(f.other));
     let path = "/tmp/other/spaces/list".to_string();
-    assert_eq!(in_front(&f, cx), (path, Some(f.other), true));
+    assert_eq!(in_front(&f, cx), (path, Some(f.other)));
 
     // The tools of an agent refuse one that is elsewhere in a project, so it is its own project.
     for path in ["/tmp/other/board", "/tmp/front/tools/spaces/board"] {
@@ -619,10 +736,10 @@ fn a_project_from_another_window_opens_where_it_was_left_the_next_time(cx: &mut 
         .send(To::Everyone, Message::ProjectAdded { project: own });
     cx.run_until_parked();
     f.act(cx, |_, _, cx| kubiq::app::open_project_window(Some(id), cx));
-    edit(&f, Kind::Mine, OWN, cx);
+    edit(&f, OWN, cx);
     let now = f.state.read_with(cx, |app, cx| app.project(cx));
     assert_eq!(now, Some(id), "it moved to this window");
-    assert_eq!(in_front(&f, cx), (OWN.to_string(), Some(id), true));
+    assert_eq!(in_front(&f, cx), (OWN.to_string(), Some(id)));
 
     f.act(cx, |app, _, cx| app.close_project(id, true, cx));
     f.act(cx, |app, _, cx| app.take_project(id, cx));
@@ -665,7 +782,7 @@ fn a_late_version_does_not_replace_the_dialog_that_the_user_opened(cx: &mut Test
         let code = app.spaces_shell(window, cx).read(cx).code.clone();
         code.update(cx, |code, cx| {
             assert!(code.asks());
-            code.confirm(window, cx);
+            code.confirm(cx);
         });
     });
     let (asked, _) = f.said(cx);
@@ -675,28 +792,24 @@ fn a_late_version_does_not_replace_the_dialog_that_the_user_opened(cx: &mut Test
 }
 
 #[gpui::test]
-fn a_card_does_not_publish_past_an_editor_that_did_not_save(cx: &mut TestAppContext) {
+fn a_publish_waits_for_files_that_are_not_saved(cx: &mut TestAppContext) {
     let f = Fixture::open(cx);
-    f.show(f.front, cx);
+    f.mode(RailMode::SPACES, cx);
     f.serve(cx, a_folder);
-    let asks = |unsaved: usize, cx: &mut TestAppContext| {
-        f.act(cx, |app, window, cx| {
-            let code = app.spaces_shell(window, cx).read(cx).code.clone();
-            code.update(cx, |code, cx| {
-                code.hub.update(cx, |hub, cx| {
-                    let id = hub.active.expect("a space");
-                    hub.set_unsaved(id, unsaved, cx);
-                });
-                code.publish_card("Board", PATH.into(), cx);
-            });
+    let asks = |file: &'static str, cx: &mut TestAppContext| {
+        let front = Some(f.front);
+        f.code(cx, |code, _, cx| {
+            code.hub
+                .update(cx, |hub, _| hub.unsaved = [file.into()].into());
+            code.publish("Board", PATH.into(), front, cx);
         });
         let (asked, _) = f.said(cx);
         asked
             .iter()
             .any(|r| matches!(r, Request::Work { op, .. } if matches!(op, WorkOp::Next { .. })))
     };
-    assert!(!asks(1, cx));
-    assert!(asks(0, cx));
+    assert!(!asks("/tmp/front/spaces/board/main.ts", cx));
+    assert!(asks("/tmp/front/spaces/boards/main.ts", cx));
 }
 
 /// The host says each new project to every window.
@@ -704,7 +817,7 @@ fn a_card_does_not_publish_past_an_editor_that_did_not_save(cx: &mut TestAppCont
 fn only_its_own_folder_answers_a_space_that_is_to_be_edited(cx: &mut TestAppContext) {
     let f = Fixture::open(cx);
     f.mode(RailMode::SPACES, cx);
-    edit(&f, Kind::Mine, OWN, cx);
+    edit(&f, OWN, cx);
     let come = |project: ProjectSnapshot, cx: &mut TestAppContext| {
         f.host.send(To::Everyone, Message::ProjectAdded { project });
         cx.run_until_parked();
@@ -715,12 +828,11 @@ fn only_its_own_folder_answers_a_space_that_is_to_be_edited(cx: &mut TestAppCont
     let own = a_project("pong-play");
     let id = own.record.id;
     assert_eq!(come(own, cx), Some(id));
-    assert_eq!(in_front(&f, cx), (OWN.to_string(), Some(id), true));
+    assert_eq!(in_front(&f, cx), (OWN.to_string(), Some(id)));
 }
 
-/// The host does not stop a publish, so the dialog does not say that it did.
 #[gpui::test]
-fn the_dialog_of_a_publish_stays_until_the_answer(cx: &mut TestAppContext) {
+fn a_publish_shows_how_far_it_is_and_can_be_cancelled(cx: &mut TestAppContext) {
     let f = Fixture::open(cx);
     f.mode(RailMode::SPACES, cx);
     f.serve(cx, a_folder);
@@ -750,7 +862,7 @@ fn the_dialog_of_a_publish_stays_until_the_answer(cx: &mut TestAppContext) {
     assert!(asks(cx));
     f.act(cx, |app, window, cx| {
         let code = app.spaces_shell(window, cx).read(cx).code.clone();
-        code.update(cx, |code, cx| code.confirm(window, cx));
+        code.update(cx, |code, cx| code.confirm(cx));
     });
     let (asked, _) = f.said(cx);
     let ticket = asked.iter().find_map(|r| match r {
@@ -768,27 +880,29 @@ fn the_dialog_of_a_publish_stays_until_the_answer(cx: &mut TestAppContext) {
     // The dialog said whose id it is.
     assert_eq!(agreed.as_deref(), Some("local.board"));
 
-    let leave = |cx: &mut TestAppContext| {
-        f.act(cx, |app, window, cx| {
-            let code = app.spaces_shell(window, cx).read(cx).code.clone();
-            code.update(cx, |code, cx| {
-                code.cancel(cx);
-                code.ask_new(window, cx);
-            });
-        })
+    let part = |cx: &mut TestAppContext| f.code(cx, |code, _, _| code.published());
+    assert_eq!(part(cx), Some(0.0));
+    let progress = Progress {
+        step: Step::Test,
+        done: 2,
+        total: 8,
     };
-    leave(cx);
-    let result = Err("2 of 3 tests failed.".into());
-    f.engine(Event::Work { ticket, result }, cx);
-    assert!(
-        asks(cx),
-        "it is still the dialog of the publish, with the reason"
-    );
-    f.act(cx, |app, window, cx| {
-        let code = app.spaces_shell(window, cx).read(cx).code.clone();
-        code.update(cx, |code, cx| code.cancel(cx));
+    f.engine(Event::WorkProgress { ticket, progress }, cx);
+    assert_eq!(part(cx), Some(0.25));
+
+    // A cancel goes to the host once, and the dialog waits for its answer.
+    f.code(cx, |code, _, cx| {
+        code.cancel(cx);
+        code.cancel(cx);
     });
+    let (asked, _) = f.said(cx);
+    let stops = |r: &&Request| matches!(r, Request::CancelWork { ticket: t } if *t == ticket);
+    assert_eq!(asked.iter().filter(stops).count(), 1);
+    assert!(asks(cx));
+    let result = Ok(WorkReply::Cancelled);
+    f.engine(Event::Work { ticket, result }, cx);
     assert!(!asks(cx));
+    assert_eq!(part(cx), None);
 }
 
 fn a_project(name: &str) -> ProjectSnapshot {

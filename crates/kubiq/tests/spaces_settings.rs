@@ -10,15 +10,17 @@ use gpui::{
     ScrollWheelEvent, TestAppContext, VisualTestContext, Window, WindowHandle, point, px, size,
 };
 use gpui_component::Root;
-use gpui_component::input::InputEvent;
-use kubiq::app::{AppState, BusHub};
+use gpui_component::input::{EditorState, InputEvent};
+use kubiq::app::{AppState, BusHub, SaveFile};
 use kubiq::ext::settings::{SectionCtx, spec};
+use kubiq::ext::viewer::Claim;
 use kubiq::ext::{SlotId, ids};
-use kubiq::state::WindowRegistry;
+use kubiq::state::editor::{ViewLayout, ViewerKind};
+use kubiq::state::{RailMode, WindowRegistry};
 use kubiq::ui::sink::project::Form;
-use kubiq::ui::spaces::editor::SourceEditor;
-use kubiq::ui::spaces::manifest::ManifestForm;
+use kubiq::ui::spaces::manifest::{ManifestForm, claims, form_of};
 use kubiq_proto::bus::{self, FromClient, To};
+use kubiq_proto::files::{FileContents, FileVersion};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::messages::Message;
 use kubiq_proto::projects::{ProjectHealth, ProjectRecord, ProjectSnapshot};
@@ -27,9 +29,11 @@ use kubiq_proto::spaces::{
     Event, Listed, Request, SpaceSettings, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
     manifest_edit::diagnose, scopes::wanted,
 };
-use kubiq_spaces::work::{FileInfo, Files, Kind, Text};
+use kubiq_spaces::work::Kind;
 
 const PATH: &str = "/tmp/front/spaces/board";
+/// The manifest of that space, as a tab of the project.
+const TAB: &str = "spaces/board/space.toml";
 const TOML: &str = r#"manifest = 1
 
 [space]
@@ -150,59 +154,78 @@ impl Fixture {
         }
     }
 
-    /// The editor of an open space, with its manifest in front.
-    fn editor(&self, text: &'static str, editable: bool, cx: &mut TestAppContext) -> Editing {
-        let (path, project) = (PATH.to_string(), self.front);
-        self.act(cx, |app, window, cx| {
-            app.show_space(path, project, window, cx)
-        });
-        let answer = move |op: &WorkOp| a_folder(op, text, editable);
-        self.serve(cx, answer);
-        // The code is in view only when the user asks for it.
-        self.act(cx, |app, window, cx| {
-            let code = app.spaces_shell(window, cx).read(cx).code.clone();
-            code.update(cx, |code, cx| code.open(PATH.into(), true, window, cx));
-        });
-        self.serve(cx, answer);
-        let editor = self.act(cx, |app, window, cx| {
-            let shell = app.spaces_shell(window, cx).read(cx);
-            let id = app.spaces.hub().unwrap().read(cx).active.unwrap();
-            shell.code.read(cx).editor(id).expect("an editor").clone()
-        });
-        editor.update(cx, |editor, cx| {
-            editor.open("space.toml".into(), cx);
-            editor.show_form(true, cx);
-        });
-        self.serve(cx, answer);
-        // A window of its own shows the same form, so the test has it in hand.
-        let of = editor.clone();
-        let held: Rc<RefCell<Option<Entity<ManifestForm>>>> = Rc::default();
-        let taken = held.clone();
-        let window = cx.add_window(move |window, cx| {
-            let form = cx.new(|cx| ManifestForm::new(&of, cx));
-            *taken.borrow_mut() = Some(form.clone());
-            Root::new(form, window, cx)
-        });
+    /// The bytes of the manifest come from the host.
+    fn arrive(&self, text: &str, whole: bool, cx: &mut TestAppContext) {
+        let contents = FileContents {
+            bytes: text.as_bytes().to_vec(),
+            len: text.len() as u64,
+            truncated: !whole,
+            is_binary: false,
+            version: Some(FileVersion {
+                len: text.len() as u64,
+                modified: None,
+            }),
+        };
+        let message = Message::ProjectFileContents {
+            project_id: self.front,
+            rel_path: TAB.into(),
+            contents,
+        };
+        self.host.send(To::Everyone, message);
         cx.run_until_parked();
-        let form = held.borrow_mut().take().expect("a form");
+    }
+
+    /// The manifest in a tab of the IDE. The editor cannot save a file that it did not read whole.
+    fn editor(&self, text: &str, editable: bool, cx: &mut TestAppContext) -> Editing {
+        self.act(cx, |app, _, cx| {
+            app.set_rail_mode(RailMode::IDE, cx);
+            app.select_file(TAB.into(), cx);
+        });
+        self.arrive(text, editable, cx);
+        let form = cx.read(|cx| form_of(self.front, TAB, cx));
         Editing {
-            editor,
-            form,
-            window,
+            app: self.state.clone(),
+            form: form.expect("the tab opens in the form"),
+            window: self.window,
         }
     }
 }
 
 struct Editing {
-    editor: Entity<SourceEditor>,
+    app: Entity<AppState>,
     form: Entity<ManifestForm>,
     window: WindowHandle<Root>,
 }
 
 impl Editing {
+    fn buffer(&self, cx: &mut TestAppContext) -> Entity<EditorState> {
+        let of = |app: &AppState, cx: &gpui::App| app.file(TAB, cx)?.buffer().cloned();
+        self.app.read_with(cx, of).expect("the manifest is open")
+    }
+
     fn text(&self, cx: &mut TestAppContext) -> String {
-        let text = self.editor.read_with(cx, |e, cx| e.manifest_text(cx));
-        text.expect("the manifest is open")
+        let buffer = self.buffer(cx);
+        buffer.read_with(cx, |b, _| b.value().to_string())
+    }
+
+    /// The user types another text into the source.
+    fn retype(&self, text: &str, cx: &mut TestAppContext) {
+        let buffer = self.buffer(cx);
+        let done = self.window.update(cx, |_, window, cx| {
+            buffer.update(cx, |b, cx| b.replace_all(text.to_string(), window, cx))
+        });
+        done.expect("the window is there");
+        cx.run_until_parked();
+    }
+
+    fn dirty(&self, cx: &mut TestAppContext) -> bool {
+        self.app
+            .read_with(cx, |app, cx| app.file(TAB, cx).expect("a tab").dirty())
+    }
+
+    fn layout(&self, cx: &mut TestAppContext) -> ViewLayout {
+        self.app
+            .read_with(cx, |app, cx| app.file(TAB, cx).expect("a tab").layout)
     }
 
     /// Put a text into a field, without the commit.
@@ -230,38 +253,6 @@ impl Editing {
         self.fill(key, text, cx);
         self.leave(key, cx);
     }
-}
-
-fn a_folder(op: &WorkOp, manifest: &str, editable: bool) -> Option<WorkReply> {
-    let file = |path: &str| FileInfo {
-        path: path.into(),
-        dir: false,
-        size: 1,
-        text: true,
-    };
-    Some(match op {
-        WorkOp::List => WorkReply::List { spaces: Vec::new() },
-        WorkOp::Files { .. } => WorkReply::Files(Files {
-            kind: if editable {
-                Kind::Project
-            } else {
-                Kind::Package
-            },
-            editable,
-            entry: Some("main.ts".into()),
-            files: vec![file("main.ts"), file("space.toml")],
-            more: false,
-        }),
-        WorkOp::Read { file, .. } => WorkReply::Text(Text {
-            text: match file.as_str() {
-                "space.toml" => manifest.into(),
-                _ => String::new(),
-            },
-            hash: "h1".into(),
-        }),
-        WorkOp::Check { .. } => WorkReply::Checked(Default::default()),
-        _ => return None,
-    })
 }
 
 /// A space of the list, with the manifest [`TOML`].
@@ -577,21 +568,11 @@ fn what_the_user_will_be_asked_follows_the_text(cx: &mut TestAppContext) {
     assert!(before > 0);
 
     let text = format!("{TOML}\n[[permissions.fs]]\nroot = \"$project\"\n");
-    let done = edit.window.update(cx, |_, window, cx| {
-        let editor = edit.editor.clone();
-        editor.update(cx, |e, cx| e.set_manifest_text(text, window, cx))
-    });
-    done.expect("the window is there");
-    cx.run_until_parked();
+    edit.retype(&text, cx);
     assert!(asks(cx).len() > before);
 
     // A text that does not read leaves the form as it was, to look at.
-    let done = edit.window.update(cx, |_, window, cx| {
-        let editor = edit.editor.clone();
-        editor.update(cx, |e, cx| e.set_manifest_text("[space".into(), window, cx))
-    });
-    done.expect("the window is there");
-    cx.run_until_parked();
+    edit.retype("[space", cx);
     edit.form.read_with(cx, |form, _| {
         assert!(!form.is_live());
         assert!(!form.problems().is_empty());
@@ -600,10 +581,105 @@ fn what_the_user_will_be_asked_follows_the_text(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_manifest_of_a_package_is_read_only(cx: &mut TestAppContext) {
+fn a_manifest_that_the_editor_cannot_save_is_read_only(cx: &mut TestAppContext) {
     let f = Fixture::open(cx);
     let edit = f.editor(TOML, false, cx);
     assert!(!edit.form.read_with(cx, |form, _| form.is_live()));
     edit.enter("space/name", "Mine", cx);
     assert_eq!(edit.text(cx), TOML);
+    assert!(!edit.dirty(cx));
+}
+
+#[test]
+fn only_a_file_with_the_name_of_a_manifest_opens_in_the_form() {
+    let form = ViewerKind::Contributed(ids::SPACE_MANIFEST_VIEWER);
+    assert_eq!(ViewerKind::of("space.toml"), form);
+    assert_eq!(ViewerKind::of(TAB), form);
+    assert_eq!(form.layouts(), [ViewLayout::Preview, ViewLayout::Source]);
+    for path in [
+        "Cargo.toml",
+        "my-space.toml",
+        "space.toml.bak",
+        "space.toml/a",
+    ] {
+        assert_eq!(claims(path, None), Claim::No, "{path}");
+    }
+}
+
+#[gpui::test]
+fn a_save_writes_what_a_field_holds(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let edit = f.editor(TOML, true, cx);
+    assert!(!edit.dirty(cx));
+    edit.enter("space/version", "0.2.0", cx);
+    assert!(edit.dirty(cx), "the tab has a change of the form");
+
+    // The user types a name, and saves with the keyboard still in the field.
+    let input = edit
+        .form
+        .read_with(cx, |f, _| f.input("space/name").cloned());
+    let input = input.expect("a field");
+    edit.fill("space/name", "The board", cx);
+    f.act(cx, |_, window, cx| {
+        input.update(cx, |input, cx| input.focus(window, cx))
+    });
+    f.said(cx);
+    f.act(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(SaveFile), cx)
+    });
+    let sent = f.said(cx).into_iter().find_map(|message| match message {
+        Message::WriteProjectFile {
+            rel_path, bytes, ..
+        } => Some((rel_path, String::from_utf8(bytes).expect("text"))),
+        _ => None,
+    });
+    let text = TOML
+        .replace("\"Board\"", "\"The board\"")
+        .replace("0.1.0", "0.2.0");
+    assert_eq!(sent, Some((TAB.to_string(), text)));
+}
+
+#[gpui::test]
+fn the_form_lives_as_long_as_its_tab(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let edit = f.editor(TOML, true, cx);
+
+    // Another text on the disk makes a new buffer, and the form stays with what the user types.
+    edit.fill("space/name", "Mine", cx);
+    f.act(cx, |app, _, cx| {
+        assert!(app.reload_file_if_clean(TAB, cx));
+    });
+    f.arrive(&TOML.replace("0.1.0", "0.3.0"), true, cx);
+    let value = |key: &str, cx: &mut TestAppContext| {
+        let form = cx.read(|cx| form_of(f.front, TAB, cx)).expect("a form");
+        let input = form.read_with(cx, |f, _| f.input(key).cloned());
+        input.unwrap().read_with(cx, |i, _| i.value().to_string())
+    };
+    assert_eq!(value("space/version", cx), "0.3.0");
+    assert_eq!(value("space/name", cx), "Mine");
+    edit.leave("space/name", cx);
+    assert!(edit.text(cx).contains("\"Mine\""));
+
+    f.act(cx, |app, _, cx| app.closed_file_panel(TAB, cx));
+    assert!(cx.read(|cx| form_of(f.front, TAB, cx)).is_some(), "it asks");
+    edit.retype(&TOML.replace("0.1.0", "0.3.0"), cx);
+    assert!(!edit.dirty(cx));
+    f.act(cx, |app, _, cx| app.closed_file_panel(TAB, cx));
+    assert!(cx.read(|cx| form_of(f.front, TAB, cx)).is_none());
+}
+
+#[gpui::test]
+fn a_problem_goes_to_its_line_in_the_text(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let edit = f.editor(TOML, true, cx);
+    assert_eq!(edit.layout(cx), ViewLayout::Preview);
+    let done = edit.window.update(cx, |_, window, cx| {
+        edit.form
+            .update(cx, |form, cx| form.show_text(4, 1, window, cx))
+    });
+    done.expect("the window is there");
+    cx.run_until_parked();
+    assert_eq!(edit.layout(cx), ViewLayout::Source);
+    let at = edit.buffer(cx).read_with(cx, |b, _| b.cursor_position());
+    assert_eq!((at.line, at.character), (3, 0));
 }

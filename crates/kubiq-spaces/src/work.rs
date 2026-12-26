@@ -92,7 +92,8 @@ pub enum WorkOp {
     },
     /// Check and test a folder, give it this version, and write its package into the registry,
     /// signed with the key of the user. Only the user asks for this. A published version never
-    /// changes. It takes no turn of the other operations.
+    /// changes. It takes no turn of the other operations. `Event::WorkProgress` says how far it is,
+    /// and `Request::CancelWork` stops it.
     Publish {
         path: String,
         version: String,
@@ -167,6 +168,29 @@ pub enum WorkReply {
     Tested(TestReport),
     Checked(Report),
     Packed(Packed),
+    /// The publish was cancelled. The registry has nothing new.
+    Cancelled,
+}
+
+/// How far a publish is. `done` of `total` parts of the whole publish are done, and `step` is the
+/// one that runs now.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub step: Step,
+    pub done: u32,
+    pub total: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Step {
+    Check,
+    /// One test. The message comes again for each one.
+    Test,
+    Pack,
+    /// Also the end: the last message has `done` equal to `total`.
+    Sign,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

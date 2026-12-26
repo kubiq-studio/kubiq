@@ -836,7 +836,8 @@ pub struct AppState {
     /// The places each extension panel was opened in, by panel key. The panel is restored and
     /// drawn only there. A key with no entry was not opened in this process, or was closed: a
     /// saved layout that names it does not bring it back ([`Self::belongs_here`]).
-    ext_places: HashMap<String, HashSet<place::Place>>,
+    /// The panel of a space alone can have a place with no project.
+    ext_places: HashMap<String, HashSet<extension::ExtPlace>>,
     /// How the user left each place, for the return to it (`app/place.rs`).
     places: HashMap<place::Place, place::PlaceMemory>,
     /// The place the last frame drew.
@@ -1854,6 +1855,7 @@ fn describe(error: &FileError) -> String {
 /// the window. The context is what keeps the binding from meaning "save" outside a workbench.
 pub fn install_key_bindings(cx: &mut App) {
     crate::ui::spaces::code::bind_keys(cx);
+    crate::ui::spaces::tsx::colour_tsx();
     cx.bind_keys([
         gpui::KeyBinding::new("cmd-s", SaveFile, Some("Workbench")),
         gpui::KeyBinding::new("cmd-n", NewFile, Some("Workbench")),

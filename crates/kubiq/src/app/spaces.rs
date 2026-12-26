@@ -4,22 +4,24 @@
 //! Spaces run on this machine, so everything here goes to the local host, whichever host serves the
 //! project in front.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Context, Entity, Window};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::messages::Message;
 use kubiq_proto::spaces::{Event, InstanceId, Look, LookAgent, SpacesEvent, SpacesRequest};
-use kubiq_spaces::work::of_project;
+use kubiq_spaces::work::{WorkOp, WorkReply, of_project};
 
 use super::explorer::relative_to_root;
 use super::{AppState, HostRef};
 use crate::state::RailMode;
+use crate::state::nav::Locus;
 use crate::state::settings::{Status, Tier};
 use crate::state::windows::WindowRegistry;
 use crate::ui::spaces::agent;
+use crate::ui::spaces::checks::{Checks, Go};
 use crate::ui::spaces::docks::Docked;
 use crate::ui::spaces::hub::Hub;
 use crate::ui::spaces::shell::Shell;
@@ -33,6 +35,10 @@ pub struct SpacesState {
     shell: Option<Entity<Shell>>,
     /// The panels of spaces in the docks of the window, by the key of the panel.
     pub(crate) docked: HashMap<String, Docked>,
+    /// The problems and the tests of each space that has its Checks tab open.
+    pub(crate) checks: HashMap<InstanceId, Entity<Checks>>,
+    /// A dialog of the spaces is in front.
+    pub(crate) asking: bool,
     /// The space whose folder is on its way into the catalogue, to be written there as a project.
     pub(super) editing: Option<Editing>,
     /// A project that opens for its space. What it remembers says another mode, and comes later.
@@ -91,14 +97,13 @@ impl AppState {
         shell
     }
 
-    /// Open the folder of a space as a project, with the space and its code in front (`D314`). An
-    /// agent that starts there works in the folder, so its sandbox lets it write the files.
+    /// Show the files of a space in the IDE, in the project that holds them. A space that is in no
+    /// project becomes one (`D314`). An agent that starts there works in the folder, so its sandbox
+    /// lets it write the files.
     pub fn edit_space(&mut self, name: String, path: String, ask: bool, cx: &mut Context<Self>) {
         let known = self.project_around(&path, cx);
         let editing = Editing { name, path, ask };
-        if let Some((id, rel)) = known
-            && rel.is_empty()
-        {
+        if let Some((id, _)) = known {
             return self.arrive_at_space(editing, id, cx);
         }
         let add = Message::AddProject {
@@ -121,10 +126,7 @@ impl AppState {
     fn project_around(&self, path: &str, cx: &App) -> Option<(ProjectId, String)> {
         WindowRegistry::read(cx)
             .all()
-            .filter(|p| {
-                self.bus.host_of_project(p.record.id) == HostRef::Local
-                    && !self.bus.is_pinned(p.record.id)
-            })
+            .filter(|p| self.is_local(p.record.id))
             .filter_map(|p| {
                 let rel = relative_to_root(Path::new(path), &p.record.path)?;
                 of_project(&rel).then_some((p.record.id, rel))
@@ -139,7 +141,8 @@ impl AppState {
         })
     }
 
-    /// The project of a space is in the catalogue: go there, and show the space with its code.
+    /// The project of a space is in the catalogue: go there, and show the code of the space in the
+    /// IDE. The space runs in a tab beside it.
     pub(super) fn arrive_at_space(
         &mut self,
         editing: Editing,
@@ -155,16 +158,57 @@ impl AppState {
             return;
         }
         self.with_window(cx, move |app, window, cx| {
-            app.set_rail_mode(RailMode::SPACES, cx);
-            let shell = app.spaces_shell(window, cx);
+            app.set_rail_mode(RailMode::IDE, cx);
+            app.spaces_shell(window, cx);
             app.tell_spaces(cx);
-            let code = shell.read(cx).code.clone();
-            let path = editing.path.clone();
-            code.update(cx, |code, cx| code.open(path, true, window, cx));
+            app.open_space_code(editing.path.clone(), window, cx);
             if editing.ask {
                 agent::ask(app, &editing.name, &editing.path, window, cx);
             }
         });
+    }
+
+    /// Run the space at `path` under the project in front, behind the module that it starts with.
+    fn open_space_code(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let hub = self.spaces_hub(window, cx);
+        let app = cx.weak_entity();
+        hub.update(cx, |hub, cx| {
+            let project = hub.project();
+            hub.open(path.clone(), project, window, cx);
+            // The user asked for the code.
+            hub.raise = None;
+            let op = WorkOp::Files { path: path.clone() };
+            hub.ask(project, op, move |answer, _, cx| {
+                let entry = match answer {
+                    Ok(WorkReply::Files(files)) => files.entry,
+                    _ => None,
+                };
+                let file = Path::new(&path).join(entry.as_deref().unwrap_or("space.toml"));
+                let _ = app.update(cx, |app, cx| app.open_path_at(&file, None, cx));
+            });
+        });
+    }
+
+    /// Is this the folder of a space that is written in the project in front?
+    pub(crate) fn writes_space(&self, path: &str, cx: &App) -> bool {
+        let root = self.project(cx).filter(|id| self.is_local(*id));
+        let root = root.and_then(|id| WindowRegistry::read(cx).project(id));
+        root.is_some_and(|p| {
+            relative_to_root(Path::new(path), &p.record.path).is_some_and(|rel| of_project(&rel))
+        })
+    }
+
+    /// Are the files of this project on this machine, where the spaces run?
+    fn is_local(&self, project: ProjectId) -> bool {
+        self.bus.host_of_project(project) == HostRef::Local && !self.bus.is_pinned(project)
+    }
+
+    /// Escape on a dialog of the spaces.
+    pub(super) fn cancel_space_dialog(&mut self, cx: &mut Context<Self>) {
+        if let Some(shell) = &self.spaces.shell {
+            let code = shell.read(cx).code.clone();
+            code.update(cx, |code, cx| code.cancel(cx));
+        }
     }
 
     /// Start an agent on a space. An agent may write only in the project that it starts in, so a
@@ -176,14 +220,7 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let root = self.project(cx).filter(|id| {
-            self.bus.host_of_project(*id) == HostRef::Local && !self.bus.is_pinned(*id)
-        });
-        let root = root.and_then(|id| WindowRegistry::read(cx).project(id));
-        let inside = root.is_some_and(|p| {
-            relative_to_root(Path::new(&path), &p.record.path).is_some_and(|rel| of_project(&rel))
-        });
-        match inside {
+        match self.writes_space(&path, cx) {
             true => agent::ask(self, &name, &path, window, cx),
             false => match self.project_around(&path, cx) {
                 Some((project, _)) => {
@@ -225,7 +262,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let hub = self.spaces_hub(window, cx);
-        let shell = self.spaces_shell(window, cx);
+        self.spaces_shell(window, cx);
         let front = hub.read(cx).project();
         let owner = WindowRegistry::read(cx).project_of(project);
         // The window may have opened it under the project that owns this workspace.
@@ -235,7 +272,6 @@ impl AppState {
         let under = Some(known.unwrap_or(project));
         if front == Some(owner) {
             hub.update(cx, |hub, cx| hub.open(path, under, window, cx));
-            shell.update(cx, |shell, cx| shell.to_space(cx));
             // The user may have hidden the mode.
             if self.mode_enabled(RailMode::SPACES, cx) {
                 self.set_rail_mode(RailMode::SPACES, cx);
@@ -247,6 +283,7 @@ impl AppState {
             let view = hub.open(path, under, window, cx);
             // The user looks at another project, so the space in front stays.
             hub.active = before.or(hub.active);
+            hub.raise = None;
             view.read(cx).name()
         });
         let of = WindowRegistry::read(cx)
@@ -278,22 +315,12 @@ impl AppState {
             .collect()
     }
 
-    /// The files of spaces with changes that closing this project loses.
-    pub(super) fn unsaved_space_files(&self, project: Option<ProjectId>, cx: &App) -> usize {
-        let Some(hub) = &self.spaces.hub else {
-            return 0;
-        };
-        let hub = hub.read(cx);
-        let open = self.spaces_of(project, cx).into_iter();
-        open.map(|id| hub.unsaved(id)).sum()
-    }
-
     /// The project leaves the window, and its spaces end with their programs.
     pub(super) fn close_spaces_of(&mut self, project: ProjectId, cx: &mut Context<Self>) {
         let open = self.spaces_of(Some(project), cx);
         if let Some(hub) = &self.spaces.hub {
             hub.update(cx, |hub, cx| {
-                open.into_iter().for_each(|id| hub.close_now(id, cx));
+                open.into_iter().for_each(|id| hub.close(id, cx));
             });
         }
     }
@@ -333,9 +360,55 @@ impl AppState {
             self.spaces_shell(window, cx);
         }
         if let Some(shell) = self.spaces.shell.clone() {
-            shell.update(cx, |shell, cx| shell.enter(shown, window, cx));
+            shell.update(cx, |shell, cx| shell.enter(shown, cx));
+            self.spaces.asking = shell.read(cx).code.read(cx).asks();
         }
+        self.settle_checks(window, cx);
         self.tell_spaces(cx);
+    }
+
+    /// Make what a Checks tab shows, and let it go with its space.
+    fn settle_checks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(hub) = self.spaces.hub.clone() else {
+            return;
+        };
+        let open: Vec<InstanceId> = hub.read(cx).open.iter().map(|(id, _)| *id).collect();
+        self.spaces.checks.retain(|id, _| open.contains(id));
+        let shown = self.spaces.docked.values();
+        let wanted: Vec<_> = shown.filter_map(|docked| docked.checks(cx)).collect();
+        for space in wanted {
+            let id = space.read(cx).instance;
+            if self.spaces.checks.contains_key(&id) {
+                continue;
+            }
+            let checks = cx.new(|cx| Checks::new(hub.clone(), space, window, cx));
+            cx.subscribe(&checks, |app, checks, go: &Go, cx| {
+                let folder = checks.read(cx).space().read(cx).path.clone();
+                let line = Locus::Line { line: go.line };
+                app.open_path_at(&Path::new(&folder).join(&go.path), Some(line), cx);
+            })
+            .detach();
+            self.spaces.checks.insert(id, checks);
+        }
+    }
+
+    /// The spaces of a window work on these: its projects of this machine with their folders, and
+    /// the files that its editors did not save.
+    fn space_files(&self, cx: &App) -> (Vec<(ProjectId, String)>, BTreeSet<PathBuf>) {
+        let registry = WindowRegistry::read(cx);
+        let mut folders = Vec::new();
+        let mut unsaved = BTreeSet::new();
+        for (id, open) in &self.projects {
+            let known = registry.project(*id).filter(|_| self.is_local(*id));
+            let Some(folder) = known.map(|p| p.record.path.clone()) else {
+                continue;
+            };
+            let dirty = open.editor.open.iter().filter(|file| file.dirty());
+            unsaved.extend(dirty.map(|file| Path::new(&folder).join(&file.path)));
+            folders.push((*id, folder));
+        }
+        folders.sort_by(|a, b| a.1.cmp(&b.1));
+        (folders, unsaved)
     }
 
     /// Tell the hub and the host what the window shows, when it is not what they know.
@@ -366,14 +439,18 @@ impl AppState {
         let examples = self.offers(Tier::Dev);
         let beside = look
             .project
-            .filter(|id| {
-                self.bus.host_of_project(*id) == HostRef::Local && !self.bus.is_pinned(*id)
-            })
+            .filter(|id| self.is_local(*id))
             .and_then(|id| WindowRegistry::read(cx).project(id))
             .and_then(|p| Path::new(&p.record.path).parent())
             .map(|folder| folder.to_string_lossy().into_owned());
+        let (folders, unsaved) = self.space_files(cx);
         hub.update(cx, |hub, cx| {
             hub.beside = beside;
+            hub.unsaved = unsaved;
+            if hub.projects != folders {
+                hub.projects = folders;
+                cx.notify();
+            }
             hub.follow(look.project, rules, examples, cx)
         });
         if self.spaces.look.as_ref() != Some(&look) {

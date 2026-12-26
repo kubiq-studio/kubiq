@@ -28,7 +28,7 @@ const board = ui.canvas("board", { controls: true });
 board.node({ id: "a", x: 0, y: 0, w: 160, h: 60, title: "A box" });
 
 layout.set({
-  left: { panels: [{ ...form("tree", "In the left dock of the window"), dock: true }] },
+  left: form("tree", "In the left dock of the window"),
   centre: {
     direction: "column",
     groups: [
@@ -51,9 +51,12 @@ api = "0.4"
 ```
 
 * `share` is a weight against the other groups. Groups stand 3 deep and 8 wide at most.
-* `dock: true` puts a panel into the docks of the Kubiq window, on the side of its region. At most 4 panels
-  stand there. With no project open the panel stands in the space, so the space must also work without docks.
-* A panel in a dock has a × even when it is not `closable`. Listen to `layout.on("close", …)`.
+* The panels of `left`, `right` and `bottom` stand in the docks of the Kubiq window when the space has a
+  `centre`, at most 8 of them. `dock: false` keeps a panel in the space, and `dock: true` puts a panel of
+  the centre into the tabs of the window.
+* In the IDE, and when the space itself is in a side dock (`pane` in `space.toml`), every panel stands in
+  the space. So the space must also work without docks.
+* A panel in a dock has a × only when it is `closable`. Listen to `layout.on("close", …)`.
 * Under 760 pixels of width the side regions and the groups become tabs of the centre.
 
 ## A live form in a canvas box

@@ -7,14 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use common::{manifest, space, write};
-use kubiq_spaces::host::House;
+use kubiq_spaces::host::{self, Client, House};
 use kubiq_spaces::package;
 use kubiq_spaces::proto::{Event, Request};
 use kubiq_spaces::scopes::Effective;
 use kubiq_spaces::testing::Setup;
 use kubiq_spaces::workshop::{
-    self, Config, FileInfo, Kind, Listed, Place, Problem, Report, Severity, Taken, WorkOp,
-    WorkReply,
+    self, Config, FileInfo, Kind, Listed, Place, Problem, Progress, Report, Severity, Step, Taken,
+    WorkOp, WorkReply,
 };
 
 struct Shop {
@@ -1005,4 +1005,126 @@ fn two_first_publishes_at_once_make_one_key() {
         })
         .collect();
     assert_eq!(signers[0], signers[1]);
+}
+
+/// A host with the library of the shop, as a window has it.
+fn engine(shop: &Shop) -> Client {
+    let mut options = host::HostOptions::new(shop.config.library.join("data"));
+    options.workshop = Some(shop.config.clone());
+    options.worker = common::worker();
+    host::spawn(options)
+}
+
+fn send_publish(client: &Client, ticket: u64, path: &str, version: &str) {
+    let op = WorkOp::Publish {
+        path: path.into(),
+        version: version.into(),
+        agreed: None,
+    };
+    let request = Request::Work {
+        ticket,
+        op,
+        project: None,
+    };
+    client.tx.send(request).unwrap();
+}
+
+fn cancel(client: &Client, ticket: u64) {
+    client.tx.send(Request::CancelWork { ticket }).unwrap();
+}
+
+/// The progress of a ticket up to its answer. Nothing of another ticket comes between.
+fn until_answer(
+    client: &Client,
+    ticket: u64,
+    mut on: impl FnMut(&Progress),
+) -> (Vec<Progress>, Result<WorkReply, String>) {
+    let mut seen = Vec::new();
+    loop {
+        match client.rx.recv_timeout(common::WAIT).unwrap() {
+            Event::WorkProgress {
+                ticket: of,
+                progress,
+            } => {
+                assert_eq!(of, ticket);
+                on(&progress);
+                seen.push(progress);
+            }
+            Event::Work { ticket: of, result } => {
+                assert_eq!(of, ticket);
+                return (seen, result);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_publish_says_how_far_it_is_and_a_cancel_after_the_end_does_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let mut shop = shop();
+    let (path, _) = own_space(&mut shop, home.path());
+    write(
+        Path::new(&path),
+        &[("tests/z_more.json", r#"{"name": "More", "steps": []}"#)],
+    );
+    let client = engine(&shop);
+    send_publish(&client, 1, &path, "0.1.0");
+    let (seen, result) = until_answer(&client, 1, |_| {});
+    assert!(matches!(result, Ok(WorkReply::Packed(_))), "{result:?}");
+
+    let total = seen[0].total;
+    let tests = total - 3;
+    assert!(tests >= 2, "{seen:?}");
+    assert!(seen.iter().all(|p| p.total == total), "{seen:?}");
+    let parts: Vec<_> = seen.iter().map(|p| (p.step, p.done)).collect();
+    let mut want = vec![(Step::Check, 0)];
+    want.extend((0..tests).map(|i| (Step::Test, 1 + i)));
+    want.extend([
+        (Step::Pack, total - 2),
+        (Step::Sign, total - 1),
+        (Step::Sign, total),
+    ]);
+    assert_eq!(parts, want);
+
+    cancel(&client, 1);
+    cancel(&client, 7);
+    send_publish(&client, 2, &path, "0.2.0");
+    let (_, result) = until_answer(&client, 2, |_| {});
+    assert!(matches!(result, Ok(WorkReply::Packed(_))), "{result:?}");
+    assert_eq!(registry(&shop).len(), 2);
+}
+
+#[test]
+fn a_cancelled_publish_leaves_the_registry_and_the_manifest() {
+    let home = tempfile::tempdir().unwrap();
+    let mut shop = shop();
+    let (path, _) = own_space(&mut shop, home.path());
+    // It waits far longer than the answer may take, so the cancel has to end it.
+    let slow = r#"{"name": "Slow", "steps": [{"wait": 50000}]}"#;
+    write(Path::new(&path), &[("tests/a_slow.json", slow)]);
+    let client = engine(&shop);
+
+    // Right after the request, and then while the first test runs.
+    send_publish(&client, 1, &path, "0.2.0");
+    cancel(&client, 1);
+    let (_, result) = until_answer(&client, 1, |_| {});
+    assert_eq!(result, Ok(WorkReply::Cancelled));
+    send_publish(&client, 2, &path, "0.2.0");
+    let (seen, result) = until_answer(&client, 2, |p| {
+        if p.step == Step::Test {
+            cancel(&client, 2);
+        }
+    });
+    assert_eq!(result, Ok(WorkReply::Cancelled));
+    assert_eq!(seen.last().map(|p| (p.step, p.done)), Some((Step::Test, 1)));
+    assert!(registry(&shop).is_empty(), "{:?}", registry(&shop));
+    assert!(has_first_version(&path));
+
+    // The next answer is the one of the next publish, so each had one only.
+    std::fs::remove_file(Path::new(&path).join("tests/a_slow.json")).unwrap();
+    send_publish(&client, 3, &path, "0.2.0");
+    let (_, result) = until_answer(&client, 3, |_| {});
+    assert!(matches!(result, Ok(WorkReply::Packed(_))), "{result:?}");
+    assert_eq!(registry(&shop).len(), 1);
 }

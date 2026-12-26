@@ -191,11 +191,11 @@ let layoutSet = false;
 const layoutListeners = { activate: new Set<Function>(), close: new Set<Function>() };
 
 function panel(p: any): any {
-  if (isSurface(p)) return { id: p.id, title: p.id, icon: null, badge: null, surface: p.id, closable: false, flush: false, dock: false };
+  if (isSurface(p)) return { id: p.id, title: p.id, icon: null, badge: null, surface: p.id, closable: false, flush: false, dock: null };
   if (!p || typeof p !== "object" || p.surface === undefined) throw new TypeError("A panel needs a surface.");
   const surface = surfaceId(p.surface);
   const id = typeof p.id === "string" && p.id ? p.id : surface;
-  return { id, title: p.title ?? id, icon: p.icon ?? null, badge: p.badge ?? null, surface, closable: !!p.closable, flush: !!p.flush, dock: !!p.dock };
+  return { id, title: p.title ?? id, icon: p.icon ?? null, badge: p.badge ?? null, surface, closable: !!p.closable, flush: !!p.flush, dock: p.dock ?? null };
 }
 
 function region(r: any): any {

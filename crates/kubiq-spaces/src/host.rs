@@ -247,6 +247,9 @@ pub fn spawn(options: HostOptions) -> Client {
                 route(&common, &table, request);
             }
             // The interface is gone. Stop every step and every loop.
+            if let Some(workshop) = &common.workshop {
+                workshop.cancel_all();
+            }
             for (_, handle) in table.lock().unwrap().drain() {
                 handle.kill.store(true, Ordering::Relaxed);
                 let _ = handle.inbox.send(Msg::Stop);
@@ -273,7 +276,10 @@ fn instance_of(request: &Request) -> Option<InstanceId> {
         | Request::HtmlInput { instance, .. }
         | Request::Inspect { instance }
         | Request::Watch { instance, .. } => *instance,
-        Request::Theme { .. } | Request::Rules | Request::Work { .. } => return None,
+        Request::Theme { .. }
+        | Request::Rules
+        | Request::Work { .. }
+        | Request::CancelWork { .. } => return None,
     })
 }
 
@@ -339,6 +345,13 @@ fn route(common: &Arc<Common>, table: &Table, request: Request) {
                     let result = Err("This host has no library of spaces.".into());
                     let _ = common.events.send(Event::Work { ticket, result });
                 }
+            }
+            return;
+        }
+        // A host is of one window, so the ticket is one of the window that asks.
+        Request::CancelWork { ticket } => {
+            if let Some(workshop) = &common.workshop {
+                workshop.cancel(*ticket);
             }
             return;
         }

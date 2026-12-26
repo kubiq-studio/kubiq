@@ -12,7 +12,7 @@ use crate::canvas;
 use crate::html_stats::HtmlStats;
 use crate::manifest::Manifest;
 use crate::permissions::{Grant, PermissionRow};
-use crate::work::{WorkOp, WorkReply};
+use crate::work::{Progress, WorkOp, WorkReply};
 
 pub type InstanceId = u64;
 
@@ -132,6 +132,11 @@ pub enum Request {
         #[serde(default)]
         project: Option<String>,
         op: WorkOp,
+    },
+    /// Stop the publish of this ticket. Its `Event::Work` answers `WorkReply::Cancelled`, unless
+    /// the package is on its way into the registry. A ticket that does not run does nothing.
+    CancelWork {
+        ticket: u64,
     },
 }
 
@@ -254,6 +259,11 @@ pub enum Event {
         ticket: u64,
         result: Result<WorkReply, String>,
     },
+    /// How far the publish of this ticket is. Each one comes before its `Event::Work`.
+    WorkProgress {
+        ticket: u64,
+        progress: Progress,
+    },
 }
 
 impl Request {
@@ -276,7 +286,10 @@ impl Request {
             | Request::HtmlInput { instance, .. }
             | Request::Inspect { instance, .. }
             | Request::Watch { instance, .. } => *instance = id,
-            Request::Rules | Request::Theme { .. } | Request::Work { .. } => {}
+            Request::Rules
+            | Request::Theme { .. }
+            | Request::Work { .. }
+            | Request::CancelWork { .. } => {}
         }
     }
 
@@ -312,6 +325,7 @@ impl Request {
             Request::Inspect { .. } => "Inspect",
             Request::Watch { .. } => "Watch",
             Request::Work { .. } => "Work",
+            Request::CancelWork { .. } => "CancelWork",
         }
     }
 }
@@ -339,7 +353,7 @@ impl Event {
             | Event::Inspect { instance, .. }
             | Event::Crashed { instance, .. }
             | Event::Closed { instance, .. } => Some(*instance),
-            Event::Work { .. } => None,
+            Event::Work { .. } | Event::WorkProgress { .. } => None,
         }
     }
 
@@ -366,6 +380,7 @@ impl Event {
             Event::Crashed { .. } => "Crashed",
             Event::Closed { .. } => "Closed",
             Event::Work { .. } => "Work",
+            Event::WorkProgress { .. } => "WorkProgress",
         }
     }
 }
@@ -463,7 +478,9 @@ pub struct Panel {
     /// Padding round an A2UI surface. A canvas and a page never have any.
     pub flush: bool,
     /// It stands in the docks of the Kubiq window, on the side of its region, and not in the space.
-    pub dock: bool,
+    /// `None` is for a script that does not say: a panel of a side region does, when the space has a
+    /// centre, and one of the centre does not.
+    pub dock: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
