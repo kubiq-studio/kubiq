@@ -7,31 +7,66 @@
 use super::*;
 use kubiq_proto::ext::ExtMessage;
 
+/// Where an extension panel is open: a project, or none, in a rail mode.
+pub(crate) type ExtPlace = (Option<ProjectId>, RailMode);
+
 impl AppState {
     /// Open the extension panel named `key` in the centre, or bring it forward when it is open.
-    /// A key whose spec this build lacks opens nothing, and neither does a window with no project.
+    /// A key whose spec this build lacks opens nothing. In a window with no project only the panel
+    /// of a space opens, because a space needs no project.
     ///
     /// The panel belongs to the project and the rail mode on screen: it comes back there, and
     /// nowhere else, until it is closed or the process ends. Opening the same key in a second
     /// place adds that place.
     pub fn open_ext_panel(&mut self, key: impl Into<String>, cx: &mut Context<Self>) {
-        let key = key.into();
+        // `Reveal` alone: it adds a panel the dock does not hold. The window can have the panel of
+        // a key and no place for it in the tree, after a switch took it out.
+        self.place_ext_panel(key.into(), PanelEdit::Reveal, cx);
+    }
+
+    /// Add the extension panel named `key` to the place on screen, behind the tab on display.
+    /// For a panel that nobody asked to see now.
+    pub(crate) fn add_ext_panel(&mut self, key: String, cx: &mut Context<Self>) {
+        self.place_ext_panel(key, PanelEdit::Open, cx);
+    }
+
+    fn place_ext_panel(
+        &mut self,
+        key: String,
+        edit: fn(PanelKind) -> PanelEdit,
+        cx: &mut Context<Self>,
+    ) {
         if crate::ext::panel::spec(&key).is_none() {
             tracing::warn!("no extension panel is registered for {key}");
             return;
         }
-        let Some(place) = self.place(cx) else {
+        let place = self.ext_place(cx);
+        if place.0.is_none() && !crate::ui::spaces::docks::is_space(&key) {
             return;
-        };
-        self.ext_places
-            .entry(key.clone())
-            .or_default()
-            .insert(place);
-        // `Reveal` alone: it adds a panel the dock does not hold. The window can have the panel of
-        // a key and no place for it in the tree, after a switch took it out.
-        self.pending_panels
-            .push(PanelEdit::Reveal(PanelKind::Extension(key)));
+        }
+        let places = self.ext_places.entry(key.clone()).or_default();
+        places.insert(place);
+        self.pending_panels.push(edit(PanelKind::Extension(key)));
         cx.notify();
+    }
+
+    /// The extension panel named `key` is no longer open in the place on screen. It stays open in
+    /// its other places, and its spec is not told.
+    pub(crate) fn leave_ext_panel(&mut self, key: &str, cx: &mut Context<Self>) {
+        let place = self.ext_place(cx);
+        if let Some(places) = self.ext_places.get_mut(key) {
+            places.remove(&place);
+            cx.notify();
+        }
+    }
+
+    /// Whether the extension panel named `key` is open in a place, on screen or not.
+    pub(crate) fn ext_open(&self, key: &str) -> bool {
+        self.ext_places.get(key).is_some_and(|p| !p.is_empty())
+    }
+
+    pub(crate) fn ext_place(&self, cx: &App) -> ExtPlace {
+        (self.project(cx), self.workbench.rail_mode)
     }
 
     /// Whether the dock may hold this panel in the place on screen. `false` for an extension panel
@@ -49,9 +84,7 @@ impl AppState {
         let Some(key) = kind.ext_key() else {
             return true;
         };
-        let Some((root, mode)) = self.place(cx) else {
-            return false;
-        };
+        let (root, mode) = self.ext_place(cx);
         self.ext_places.get(key).is_some_and(|places| {
             places
                 .iter()
@@ -61,12 +94,10 @@ impl AppState {
 
     /// Whether the extension panel named `key` was opened in the project and the rail mode on
     /// screen.
-    pub(super) fn ext_open_here(&self, key: &str, cx: &App) -> bool {
-        self.place(cx).is_some_and(|place| {
-            self.ext_places
-                .get(key)
-                .is_some_and(|places| places.contains(&place))
-        })
+    pub(crate) fn ext_open_here(&self, key: &str, cx: &App) -> bool {
+        let place = self.ext_place(cx);
+        let places = self.ext_places.get(key);
+        places.is_some_and(|places| places.contains(&place))
     }
 
     /// The user closed an extension panel: its spec is told, and the window forgets the panel in
@@ -89,7 +120,7 @@ impl AppState {
     pub(super) fn close_ext_panels_of(&mut self, root: ProjectId, cx: &mut Context<Self>) {
         let mut closed = Vec::new();
         self.ext_places.retain(|key, places| {
-            places.retain(|(id, _)| *id != root);
+            places.retain(|(id, _)| *id != Some(root));
             if places.is_empty() {
                 closed.push(key.clone());
             }

@@ -5,9 +5,10 @@
 //! each one but [`WorkOp::Add`] is refused for a path that is neither on the list nor open. A file
 //! is named by its path in the space, and it never leaves it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use semver::Version;
 use serde::Deserialize;
@@ -52,6 +53,33 @@ pub struct Config {
 /// The worker of one host. The operations run in the order in which they were asked.
 pub(crate) struct Workshop {
     queue: flume::Sender<Job>,
+    events: flume::Sender<Event>,
+    /// The word that stops each publish that has no answer yet, by its ticket.
+    publishing: Publishing,
+}
+
+type Publishing = Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>;
+
+/// What a publish says while it runs, and the word that stops it.
+#[derive(Default)]
+struct Watch {
+    cancel: Arc<AtomicBool>,
+    /// The ticket and who hears it. `None` for a caller that hears nothing.
+    events: Option<(u64, flume::Sender<Event>)>,
+}
+
+impl Watch {
+    fn tell(&self, step: Step, done: u32, total: u32) {
+        if let Some((ticket, events)) = &self.events {
+            let progress = Progress { step, done, total };
+            let ticket = *ticket;
+            let _ = events.send(Event::WorkProgress { ticket, progress });
+        }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
 }
 
 struct Job {
@@ -62,23 +90,29 @@ struct Job {
     setup: Setup,
     /// The paths of the open instances.
     open: Vec<PathBuf>,
+    watch: Watch,
 }
 
 impl Workshop {
     pub fn start(config: Config, events: flume::Sender<Event>) -> Workshop {
         let (queue, jobs) = flume::unbounded::<Job>();
+        let publishing = Publishing::default();
+        let (to, held) = (events.clone(), publishing.clone());
         let _ = std::thread::Builder::new()
             .name("spaces-workshop".into())
             .spawn(move || {
                 for job in jobs.iter() {
                     let ticket = job.ticket;
-                    let (config, events) = (config.clone(), events.clone());
+                    let (config, events, held) = (config.clone(), events.clone(), held.clone());
                     let answer = move || {
                         let work = std::panic::AssertUnwindSafe(|| {
-                            run(&config, &job.setup, &job.open, job.op)
+                            run_watched(&config, &job.setup, &job.open, job.op, &job.watch)
                         });
                         let result = std::panic::catch_unwind(work)
                             .unwrap_or_else(|_| Err("The host failed inside this request.".into()));
+                        held.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&ticket);
                         let _ = events.send(Event::Work { ticket, result });
                     };
                     // A test runs for seconds, and a save must not wait for it.
@@ -90,17 +124,46 @@ impl Workshop {
                     }
                 }
             });
-        Workshop { queue }
+        Workshop {
+            queue,
+            events: to,
+            publishing,
+        }
     }
 
     pub fn ask(&self, ticket: u64, setup: Setup, op: WorkOp, open: Vec<PathBuf>) {
+        let mut watch = Watch::default();
+        if matches!(op, WorkOp::Publish { .. }) {
+            // Before the queue, so that a cancel right after finds it.
+            watch.events = Some((ticket, self.events.clone()));
+            self.held().insert(ticket, watch.cancel.clone());
+        }
         let _ = self.queue.send(Job {
             ticket,
             slow: matches!(op, WorkOp::Test { .. } | WorkOp::Publish { .. }),
             op,
             setup,
             open,
+            watch,
         });
+    }
+
+    /// Stop the publish of this ticket, if one runs.
+    pub fn cancel(&self, ticket: u64) {
+        if let Some(cancel) = self.held().get(&ticket) {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The window is gone, so nobody waits for its publishes.
+    pub fn cancel_all(&self) {
+        for cancel in self.held().values() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn held(&self) -> MutexGuard<'_, HashMap<u64, Arc<AtomicBool>>> {
+        self.publishing.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -112,11 +175,22 @@ pub fn run(
     open: &[PathBuf],
     op: WorkOp,
 ) -> Result<WorkReply, String> {
+    run_watched(config, setup, open, op, &Watch::default())
+}
+
+fn run_watched(
+    config: &Config,
+    setup: &Setup,
+    open: &[PathBuf],
+    op: WorkOp,
+    watch: &Watch,
+) -> Result<WorkReply, String> {
     let shop = Shop {
         config,
         setup,
         project: setup.project.as_deref(),
         open,
+        watch,
     };
     shop.run(op).map_err(|e| format!("{e:#}"))
 }
@@ -132,6 +206,7 @@ struct Shop<'a> {
     setup: &'a Setup,
     project: Option<&'a Path>,
     open: &'a [PathBuf],
+    watch: &'a Watch,
 }
 
 /// A space that a request may name.
@@ -667,12 +742,32 @@ impl Shop<'_> {
         };
         allowed()?;
         let (mut tested_files, _) = package::collect(&from.root)?;
+        // The names now, so that the number of parts is known before the first of them.
+        let (bundle, names) =
+            crate::testing::cases(&from.root, None).map_err(anyhow::Error::msg)?;
+        // The check, each test, the package and the signature.
+        let tests = names.len().max(1) as u32;
+        let total = tests + 3;
+        let watch = self.watch;
+        watch.tell(Step::Check, 0, total);
+        if watch.cancelled() {
+            return Ok(WorkReply::Cancelled);
+        }
         let problems = check(&from.root).errors();
         if problems > 0 {
             refuse!("The check found {problems} errors.");
         }
+        if watch.cancelled() {
+            return Ok(WorkReply::Cancelled);
+        }
         let tested =
-            crate::testing::run(&from.root, None, self.setup).map_err(anyhow::Error::msg)?;
+            crate::testing::run_cases(&from.root, &bundle, names, self.setup, &watch.cancel, |i| {
+                watch.tell(Step::Test, 1 + i as u32, total)
+            });
+        // Before the failures, because a test that was cut short can fail.
+        if watch.cancelled() {
+            return Ok(WorkReply::Cancelled);
+        }
         if let Some(case) = tested.cases.iter().find(|c| !c.failures.is_empty()) {
             refuse!(
                 "{} of {} tests failed. {}: {}",
@@ -685,6 +780,10 @@ impl Shop<'_> {
         // Before the key, so that two first publishes make one.
         let _lock = registry_lock();
         allowed()?;
+        if watch.cancelled() {
+            return Ok(WorkReply::Cancelled);
+        }
+        watch.tell(Step::Pack, total - 2, total);
         let key = match self.config.key.exists() {
             true => SecretKey::load(&self.config.key)?,
             false => SecretKey::create(&self.config.key)?,
@@ -696,12 +795,14 @@ impl Shop<'_> {
             written = Some(write(&from, manifest::FILE, &toml, Some(&text.hash))?);
         }
         tested_files.insert(manifest::FILE.into(), toml.into_bytes());
-        let done = self.sign(&from.root, &out, &key, &tested_files);
-        if let (Err(_), Some(hash)) = (&done, written) {
+        let done = self.sign(&from.root, &out, &key, &tested_files, total);
+        let published = matches!(done, Ok(WorkReply::Packed(_)));
+        if let (false, Some(hash)) = (published, written) {
             // The version was not published, so the manifest does not say so.
             let _ = write(&from, manifest::FILE, &text.text, Some(&hash));
         }
-        if done.is_ok() {
+        if published {
+            watch.tell(Step::Sign, total, total);
             // The package is good without the note. Then the next publish asks the user.
             let _ = self.note_publisher(id, &from.root);
         }
@@ -709,16 +810,18 @@ impl Shop<'_> {
     }
 
     /// Sign a folder that still has these files, and put the package into the registry. When it
-    /// fails, the registry has nothing new.
+    /// fails or is cancelled, the registry has nothing new.
     fn sign(
         &self,
         root: &Path,
         out: &Path,
         key: &SecretKey,
         files: &package::Files,
+        total: u32,
     ) -> Result2<WorkReply> {
         let made = out.with_file_name(format!(".{}.{}.new", leaf(out), std::process::id()));
         let done = package::pack_with(root, Some(&made), Some(key)).and_then(|packed| {
+            self.watch.tell(Step::Sign, total - 1, total);
             let Bundle::Package { files: signed, .. } = package::open(&made)? else {
                 refuse!("The package did not open.");
             };
@@ -726,6 +829,10 @@ impl Shop<'_> {
                 && signed.iter().zip(files).all(|(a, b)| a.0 == b.0 && **a.1 == *b.1);
             if !same {
                 refuse!("The files changed while the tests ran. Nothing was published. Publish it again.");
+            }
+            // The last moment for a cancel. From here on the publish completes.
+            if self.watch.cancelled() {
+                return Ok(WorkReply::Cancelled);
             }
             std::fs::rename(&made, out)?;
             self.packed(out, packed)

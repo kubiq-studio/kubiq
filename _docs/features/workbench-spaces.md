@@ -7,7 +7,7 @@ summary: Spaces, the small TypeScript applications that run inside Kubiq — the
 read_when: you are changing how a space runs, what it may do, the Spaces mode, how a space is edited or published, the settings of spaces, the manifest editor, the space API, a space test or the `kubiq-spaces` tools
 updated: 2026-12-26
 verified: 2026-12-26
-code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs]
+code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs]
 depends_on: [tech-transport, tech-architecture, feat-workbench]
 review_cycle: monthly
 ---
@@ -25,9 +25,10 @@ test it while it runs. No mode is only for writing spaces (`D314`).
 
 ### Where spaces come from
 
-The list has five kinds: the spaces of the project in front, the library of the user, added folders,
-packages and the examples of the build. The interface makes no new space in the library. One that is there
-opens as a project. The library and the settings show the examples only while
+The page of the mode has three groups. **Current projects** has the spaces of the projects that are open in
+the window. It is not there when no open project has a space. **Registry** has the packages, and **Examples**
+the examples of the build. A group with nothing in it is not drawn. *Open folder* and *Open package* run a
+space that is in no group. The page and the settings show the examples only while
 *Enable dev settings* is on (`Tier::Dev`). An open example keeps running when it goes off. A project keeps its spaces in `spaces/<name>`, so they are in
 version control with it. A project whose own folder has a `space.toml` is a space too.
 
@@ -37,13 +38,34 @@ Both can be open at the same time. They have separate data and separate answers.
 
 ### Running one
 
-- A space opens in the project in front and stays in that project. `$project` in its manifest is that
-  folder.
+- A space opens in the project that holds it, or else in the project in front, and stays in that project.
+  `$project` in its manifest is that folder.
 - Before the script runs, the **consent card** shows each power that the manifest asks for. A row with no
   answer is a no. Kubiq asks again when the ask, the code source or the project changes.
 - A folder reloads on each save. The old runtime runs until the new one has loaded, and the state stays.
 - A space that stops keeps its last picture and shows the reason.
 - Spaces run on the machine of the window. They do not run on a drone.
+
+### Where a space stands
+
+A space that runs is a tab of the window, with its icon and a mark for its state. Under the tab there is one
+row, with the name of the space, its commands and its buttons.
+
+- **The manifest names the side.** `pane` is `centre`, `left`, `right` or `bottom`. A space in a side dock is a
+  companion of what is in the main view. A space whose manifest is not read yet has no tab.
+- **The tab is in the Spaces, IDE and Explorer modes.** The Spaces mode shows each space that runs. The other
+  two show the spaces of the project in front. A project with one space of its own that runs has it in the
+  main view there, beside the files.
+- **The side panels of a space are panels of the docks**, 8 at most, while the space is in the main view of the
+  Spaces mode. In the other modes, and for a companion, they stand inside the tab of the space. `dock: false`
+  keeps a panel there always.
+- **The developer tools are tabs of the bottom dock**: Console, Inspector and Checks. The
+  Inspector has three tabs of its own: Inspector, Messages and Stats. One
+  button of the space shows and hides them. The × of a tool hides that tool.
+- **The × of a space closes it.** The files that are written stay.
+- **The list of running spaces** shows what each one uses. When the last one closes, the page of spaces comes
+  back.
+- `tags` in the manifest are words that the card of the space shows, 12 at most.
 
 ### Switches and scopes
 
@@ -65,16 +87,16 @@ A scope never gives a power. It only takes one away, so the consent card stays n
 
 ### Making one
 
-The source of a space opens in the Spaces mode: the files, the editor and the running space beside them,
-with problems and tests. Each space also has developer tools: Console, Inspector, Messages and Stats. The
-space under test is the one that the user uses, so each save shows at once.
+A space is a project as any other one. Its files are in the explorer and in the editor of the IDE, and the
+running space is a tab beside them. The Checks tool has the problems and the tests, and a click on one opens
+the file at its line. The space under test is the one that the user uses, so each save shows at once.
 
 - **New space** makes a folder of its own, at a place that the user chooses, or a folder in `spaces/` of the
   project. A space in its own folder opens as a project. The dialog proposes the folder beside the project.
-- **Edit as a project** opens the folder of a space as a project. Kubiq adds it to the catalogue the first
-  time. A space that is in the project in front opens there, and its button is *Edit code*. An example and a
-  package open read-only in the project in front.
-- **The manifest** opens as a form or as text. Both are the same buffer. The form keeps comments and the
+- **Edit code** goes to the project that holds the space, in the IDE, and opens the module that runs first.
+  Kubiq adds the folder to the catalogue when no project holds it. An example and a package have no such
+  button. *Clone* makes a copy that the user can change.
+- **The manifest** opens as a form or as text, in the editor of the IDE. Both are the same buffer. The form keeps comments and the
   order of the file. Problems show at their field and at their line, by the check that the engine uses.
 - **Tests** are `tests/*.json` in the space. Each one runs without a window, in a data folder of its own.
   So a test never meets the state of the running space. A space with no test gets one check: that it starts.
@@ -82,8 +104,12 @@ space under test is the one that the user uses, so each save shows at once.
   with an error and a space with a failed test. Then it writes the version into the manifest and signs the
   package. The package has the files that the tests saw: a file that changed since then stops the publish.
   When a publish fails, the registry has nothing new and the manifest gets its old version back.
-- **A card does not publish past an open editor** that has changes. It says to save them first.
-- **A publish does not stop.** Its dialog stays until the answer comes.
+- **A publish waits for the open editors.** It does not start while a file of the space has changes that are
+  not saved. It says to save them first.
+- **A publish shows its progress and can be cancelled.** Its dialog has a progress bar over the check, each
+  test, the package and the signature, and a *Cancel* button. A cancel ends the test that runs. The registry
+  gets nothing and the manifest keeps its old version. Once the package is on its way into the registry, it is
+  too late, and the publish completes.
 - **The dialog proposes the next version** from the files of the registry. A package that is off the list
   counts, and one with no signature does not. After a prerelease it proposes the release. A publish replaces
   a package with no signature. It never replaces one that does not open, because that can be a published one.
@@ -147,6 +173,8 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
   and drive the space through it.
 - **Editing.** `AppState::edit_space()` sends `AddProject` to the local host and opens the project that comes
   back. `workshop.rs` does the publish.
+- **Docks.** `ui/spaces/docks.rs` says which tabs and panels the spaces have in the mode that is in front, and
+  `sync()` makes the docks of the window agree. The editor of a manifest is a viewer of `space.toml`.
 - **Interface.** `AppState::spaces_hub()` makes the `Hub` of the window. It takes events in batches, so a fast
   script costs one draw a frame. `ui/spaces/` draws the surfaces.
 
@@ -164,7 +192,7 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
 ## Related docs
 
 - [Transport contract](../tech/transport-contract.md) — the message rows
-- [Decisions](../tech/decisions.md) — `D312`, `D313` and `D314`
+- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314` and `D317`
 - [Workbench](./workbench.md) — the modes and the panels
 
 ## Next steps

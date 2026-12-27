@@ -615,7 +615,8 @@ crates/kubiq/src/
 │   │   ├── slider.rs
 │   │   ├── quota.rs
 │   │   ├── tree.rs
-│   │   └── strip.rs
+│   │   ├── strip.rs
+│   │   └── scroll.rs
 │   ├── editor.rs
 │   ├── empty.rs
 │   ├── explorer.rs
@@ -923,7 +924,6 @@ crates/kubiq/src/
 │       ├── code.rs
 │       ├── dev.rs
 │       ├── docks.rs
-│       ├── editor.rs
 │       ├── element.rs
 │       ├── html.rs
 │       ├── hub.rs
@@ -941,7 +941,9 @@ crates/kubiq/src/
 │       ├── stats.rs
 │       ├── surface.rs
 │       ├── tone.rs
-│       └── view.rs
+│       ├── view.rs
+│       ├── checks.rs
+│       └── tsx.rs
 ├── lib.rs
 ├── theme.rs
 ├── web_export/
@@ -1949,6 +1951,7 @@ the documents in its row.
 | `crates/kubiq/src/ui/sink/teamsim.rs` | [`features/workbench-sink.md`](../features/workbench-sink.md), [`features/workbench-teams.md`](../features/workbench-teams.md), [`inbox/completed/teams-layout-spike.md`](../inbox/completed/teams-layout-spike.md) |
 | `crates/kubiq/src/ui/size.rs` | [`features/workbench.md`](../features/workbench.md), [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/spaces/code.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq/src/ui/spaces/docks.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/hub.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/manifest.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/settings.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
@@ -2247,6 +2250,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/ui/kit/icons.rs` |
 | `crates/kubiq/src/ui/kit/panel.rs` |
 | `crates/kubiq/src/ui/kit/quota.rs` |
+| `crates/kubiq/src/ui/kit/scroll.rs` |
 | `crates/kubiq/src/ui/kit/slider.rs` |
 | `crates/kubiq/src/ui/mdview/events.rs` |
 | `crates/kubiq/src/ui/mdview/fences.rs` |
@@ -2269,9 +2273,8 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/ui/spaces/canvas/edges.rs` |
 | `crates/kubiq/src/ui/spaces/canvas/mod.rs` |
 | `crates/kubiq/src/ui/spaces/canvas/node.rs` |
+| `crates/kubiq/src/ui/spaces/checks.rs` |
 | `crates/kubiq/src/ui/spaces/dev.rs` |
-| `crates/kubiq/src/ui/spaces/docks.rs` |
-| `crates/kubiq/src/ui/spaces/editor.rs` |
 | `crates/kubiq/src/ui/spaces/element.rs` |
 | `crates/kubiq/src/ui/spaces/html.rs` |
 | `crates/kubiq/src/ui/spaces/kit/cards.rs` |
@@ -2294,6 +2297,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/ui/spaces/stats.rs` |
 | `crates/kubiq/src/ui/spaces/surface.rs` |
 | `crates/kubiq/src/ui/spaces/tone.rs` |
+| `crates/kubiq/src/ui/spaces/tsx.rs` |
 | `crates/kubiq/src/ui/spaces/view.rs` |
 | `crates/kubiq/src/ui/store/conn_form.rs` |
 | `crates/kubiq/src/ui/store/explorer.rs` |

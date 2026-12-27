@@ -1,41 +1,73 @@
-//! The home page: every space that can be opened, by where it is.
+//! The home page: the spaces of the open projects, the packages of the registry and the examples.
 
+use std::path::Path;
+
+use crate::app::relative_to_root;
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{self, card, ghost_button, icon_button, mono};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
     PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _};
 use kubiq_proto::ids::ProjectId;
-use kubiq_spaces::work::{Kind, Listed, WorkOp, WorkReply};
+use kubiq_spaces::work::{Kind, Listed, WorkOp, WorkReply, of_project};
 
-use crate::ui::spaces::code::{Code, Did, ask, odd, own_project};
+use crate::ui::spaces::code::{Code, Did, ask, odd};
 use crate::ui::spaces::tone;
+
+/// The user wants the list of the spaces that run.
+pub struct ToRunning;
+
+impl EventEmitter<ToRunning> for Library {}
+
+/// The projects that the window has open, with their folders.
+type Projects = Vec<(ProjectId, String)>;
 
 pub struct Library {
     code: Entity<Code>,
-    spaces: Vec<Listed>,
+    /// What the host said, by the project that it was asked for. `None` is for no project.
+    lists: Vec<(Option<ProjectId>, Vec<Listed>)>,
     listed: bool,
-    /// The project whose own spaces are on the list.
-    project: Option<ProjectId>,
+    /// The projects of the lists.
+    projects: Projects,
 }
 
-/// The groups of the page, in their order. An added folder is one of the user's. The built-in
-/// examples are there only when `examples` says so.
-fn groups(spaces: &[Listed], examples: bool) -> [(&'static str, Vec<&Listed>); 4] {
-    let of = |kinds: &[Kind]| {
-        let spaces = spaces.iter();
-        spaces.filter(|s| kinds.contains(&s.kind)).collect()
+/// The open project that has this space as its own.
+fn holder(path: &str, projects: &Projects) -> Option<ProjectId> {
+    let within = |(id, root): &(ProjectId, String)| {
+        let rel = relative_to_root(Path::new(path), root)?;
+        of_project(&rel).then_some((*id, rel.len()))
     };
+    let all = projects.iter().filter_map(within);
+    all.min_by_key(|(_, depth)| *depth).map(|(id, _)| id)
+}
+
+/// The groups of the page, in their order: the spaces of the projects that are open, the packages,
+/// and the built-in examples when `examples` says so. A space of a project that is not open is not
+/// on the page.
+fn groups<'a>(
+    spaces: &[&'a Listed],
+    projects: &Projects,
+    examples: bool,
+) -> [(&'static str, Vec<&'a Listed>); 3] {
+    let of = |kind: Kind| {
+        let spaces = spaces.iter().copied();
+        spaces.filter(|s| s.kind == kind).collect::<Vec<_>>()
+    };
+    let current = spaces.iter().copied();
+    let current = current.filter(|s| is_dev(s.kind) && holder(&s.path, projects).is_some());
     [
-        ("This project", of(&[Kind::Project])),
-        ("Yours", of(&[Kind::Mine, Kind::Added])),
-        ("Registry", of(&[Kind::Package])),
+        ("Current projects", current.collect()),
+        ("Registry", of(Kind::Package)),
         (
             "Examples",
-            of(if examples { &[Kind::Example] } else { &[] }),
+            if examples {
+                of(Kind::Example)
+            } else {
+                Vec::new()
+            },
         ),
     ]
 }
@@ -49,10 +81,10 @@ impl Library {
         })
         .detach();
         let hub = code.read(cx).hub.clone();
-        let project = hub.read(cx).project();
+        let projects = hub.read(cx).projects.clone();
         cx.observe(&hub, |this, hub, cx| {
-            let project = hub.read(cx).project();
-            if std::mem::replace(&mut this.project, project) != project {
+            if this.projects != hub.read(cx).projects {
+                this.projects = hub.read(cx).projects.clone();
                 this.list(cx);
             }
             // The switches of the settings are in the hub too.
@@ -61,42 +93,69 @@ impl Library {
         .detach();
         let mut this = Library {
             code,
-            spaces: Vec::new(),
+            lists: Vec::new(),
             listed: false,
-            project,
+            projects,
         };
         this.list(cx);
         this
     }
 
-    /// Where the space of this path is from, as far as the list says.
-    pub fn kind(&self, path: &str) -> Option<Kind> {
-        let space = self.spaces.iter().find(|s| s.path == path)?;
-        Some(space.kind)
+    /// Each space once, whichever project it was listed for.
+    fn spaces(&self) -> Vec<&Listed> {
+        let mut out: Vec<&Listed> = Vec::new();
+        for space in self.lists.iter().flat_map(|(_, spaces)| spaces) {
+            if out.iter().all(|s| s.path != space.path) {
+                out.push(space);
+            }
+        }
+        out
+    }
+
+    /// Are the files of the space at this path the user's to change?
+    pub fn edits(&self, path: &str) -> bool {
+        self.spaces().iter().any(|s| s.path == path && s.editable)
+    }
+
+    /// Is the space at this path on the list?
+    pub fn has(&self, path: &str) -> bool {
+        self.spaces().iter().any(|s| s.path == path)
+    }
+
+    /// Read the list again, unless the first answer is still on its way.
+    pub fn list_again(&mut self, cx: &mut Context<Self>) {
+        if self.listed {
+            self.list(cx);
+        }
     }
 
     pub fn list(&mut self, cx: &mut Context<Self>) {
         let hub = self.code.read(cx).hub.clone();
-        let project = self.project;
-        ask(
-            &hub,
-            project,
-            WorkOp::List,
-            cx,
-            move |this, result, _, cx| {
-                // The window went to another project, and the answer for that one comes.
-                if this.project != project {
+        let mut asked: Vec<_> = self.projects.iter().map(|(id, _)| Some(*id)).collect();
+        if asked.is_empty() {
+            asked.push(None);
+        }
+        self.lists.retain(|(project, _)| asked.contains(project));
+        for project in asked {
+            let then = move |this: &mut Self, result, _: &mut Window, cx: &mut Context<Self>| {
+                let known = this.projects.iter().any(|(id, _)| Some(*id) == project);
+                // The project left the window, and the answers for the others come.
+                if !known && !(project.is_none() && this.projects.is_empty()) {
                     return;
                 }
                 this.listed = true;
                 match result {
-                    Ok(WorkReply::List { spaces }) => this.spaces = spaces,
+                    Ok(WorkReply::List { spaces }) => {
+                        this.lists.retain(|(id, _)| *id != project);
+                        this.lists.push((project, spaces));
+                    }
                     Ok(_) => this.code.update(cx, |code, cx| code.fail(odd(), cx)),
                     Err(why) => this.code.update(cx, |code, cx| code.fail(why, cx)),
                 }
                 cx.notify();
-            },
-        );
+            };
+            ask(&hub, project, WorkOp::List, cx, then);
+        }
     }
 
     fn choose(&mut self, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -104,7 +163,7 @@ impl Library {
             files: !folder,
             directories: folder,
             multiple: false,
-            prompt: Some(if folder { "Add" } else { "Open" }.into()),
+            prompt: Some("Open".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else {
@@ -125,21 +184,20 @@ impl Render for Library {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hub = self.code.read(cx).hub.clone();
         let examples = hub.read(cx).examples();
-        let groups = groups(&self.spaces, examples).map(|(title, spaces)| {
+        let runs = !hub.read(cx).open.is_empty();
+        let groups = groups(&self.spaces(), &self.projects, examples).map(|(title, spaces)| {
             let cards = spaces.iter().map(|s| {
                 let off = !hub.read(cx).allows(&s.id);
-                space_card(&self.code, s, off)
+                // A space of an open project runs under it, and any other one under the one in front.
+                let project = holder(&s.path, &self.projects);
+                space_card(&self.code, s, off, project.or(hub.read(cx).project()))
             });
             let cards: Vec<AnyElement> = cards.collect();
             (title, cards)
         });
         let new = self.code.clone();
-        let shown = groups
-            .into_iter()
-            .filter(|(title, cards)| !cards.is_empty() || (*title == "Yours" && self.listed));
-        let shown: Vec<AnyElement> = shown
-            .map(|(title, cards)| group(title, cards, examples))
-            .collect();
+        let shown = groups.into_iter().filter(|(_, cards)| !cards.is_empty());
+        let shown: Vec<AnyElement> = shown.map(|(title, cards)| group(title, cards)).collect();
         crate::ui::kit::scroll_area(
             div()
                 .id("spaces-home-page")
@@ -162,10 +220,19 @@ impl Render for Library {
                                 .text_color(theme::text())
                                 .child("Spaces"),
                         )
+                        .when(runs, |row| {
+                            row.child(icon_button(
+                                "spaces-running",
+                                tone::icon("activity").unwrap_or_else(|| Icon::new(IconName::Cpu)),
+                                "Running spaces",
+                                false,
+                                cx.listener(|_, _, _, cx| cx.emit(ToRunning)),
+                            ))
+                        })
                         .child(ghost_button(
                             "add-folder",
                             Some(IconName::FolderOpen),
-                            "Add folder\u{2026}",
+                            "Open folder\u{2026}",
                             cx.listener(|this, _, window, cx| this.choose(true, window, cx)),
                         ))
                         .child(kit::text_button(
@@ -199,8 +266,7 @@ impl Render for Library {
     }
 }
 
-fn group(title: &'static str, cards: Vec<AnyElement>, examples: bool) -> AnyElement {
-    let none = cards.is_empty();
+fn group(title: &'static str, cards: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -211,17 +277,6 @@ fn group(title: &'static str, cards: Vec<AnyElement>, examples: bool) -> AnyElem
                 .text_color(theme::text_muted())
                 .child(title),
         )
-        .when(none, |this| {
-            this.child(
-                div()
-                    .text_size(theme::font(Family::Chrome, Role::Body))
-                    .text_color(theme::text_faint())
-                    .child(match examples {
-                        true => "Nothing yet. Create a space in a folder of its own, clone an example, or add a folder.",
-                        false => "Nothing yet. Create a space in a folder of its own, or add a folder.",
-                    }),
-            )
-        })
         .child(div().flex().flex_wrap().gap_3().children(cards))
         .into_any_element()
 }
@@ -229,7 +284,7 @@ fn group(title: &'static str, cards: Vec<AnyElement>, examples: bool) -> AnyElem
 /// Why a space does not open: the switches of the settings say so.
 const OFF: &str = "Off in the settings";
 
-/// Does the Open button of a space work? One that does not read can still be mended in the editor,
+/// Does the play button of a space work? One that does not read can still be mended in the editor,
 /// and not from a package.
 pub fn opens(s: &Listed, off: bool) -> bool {
     !off && (s.error.is_none() || s.editable)
@@ -240,11 +295,16 @@ pub fn is_dev(kind: Kind) -> bool {
     matches!(kind, Kind::Project | Kind::Mine | Kind::Added)
 }
 
-pub fn dev_badge() -> impl IntoElement {
+fn dev_badge() -> impl IntoElement {
     kit::badge("dev", theme::warning())
 }
 
-fn space_card(code: &Entity<Code>, s: &Listed, off: bool) -> AnyElement {
+fn space_card(
+    code: &Entity<Code>,
+    s: &Listed,
+    off: bool,
+    project: Option<ProjectId>,
+) -> AnyElement {
     let id = |what: &str| SharedString::from(format!("space-{what}-{}", s.path));
     let icon = s.icon.as_deref().and_then(tone::icon);
     let icon = icon.unwrap_or_else(|| Icon::new(IconName::Frame));
@@ -263,7 +323,8 @@ fn space_card(code: &Entity<Code>, s: &Listed, off: bool) -> AnyElement {
     let path = s.path.clone();
     let (open, broken, kind) = (code.clone(), s.error.is_some(), s.kind);
     let name = s.name.clone();
-    let own = own_project(kind);
+    let tags = s.manifest.as_ref().map(|m| m.space.tags.join(" \u{b7} "));
+    let tags = tags.filter(|tags| !tags.is_empty());
     let reads = !broken || s.editable;
     let opens = opens(s, off);
     let ink = |colour| if off { theme::text_faint() } else { colour };
@@ -309,10 +370,17 @@ fn space_card(code: &Entity<Code>, s: &Listed, off: bool) -> AnyElement {
                     true => theme::danger(),
                     false => ink(theme::text_muted()),
                 })
-                .line_clamp(2)
+                .line_clamp(if tags.is_some() { 1 } else { 2 })
                 .text_ellipsis()
                 .child(s.error.clone().unwrap_or_else(|| s.description.clone())),
         )
+        .children(tags.map(|tags| {
+            div()
+                .truncate()
+                .text_size(theme::font(Family::Chrome, Role::Meta))
+                .text_color(theme::text_faint())
+                .child(tags)
+        }))
         .child(
             div()
                 .flex()
@@ -327,35 +395,45 @@ fn space_card(code: &Entity<Code>, s: &Listed, off: bool) -> AnyElement {
                     .truncate()
                     .text_size(theme::font(Family::Content, Role::Meta)),
                 )
-                .child(kit::ghost_button_if(
-                    id("open"),
-                    None,
-                    "Open",
-                    opens,
-                    if off {
-                        OFF
-                    } else {
-                        "The package does not read"
-                    },
-                    act(code, s, move |code, path, name, window, cx| match broken {
-                        true => code.edit(kind, name.into(), path, window, cx),
-                        false => code.open(path, false, window, cx),
-                    }),
-                ))
-                .when(reads, |row| {
-                    row.child(icon_button(
-                        id("code"),
-                        named("code"),
-                        match (own, s.editable) {
-                            (true, _) => "Edit as a project",
-                            (false, true) => "Edit code",
-                            (false, false) => "See the code",
-                        },
+                .child(if opens {
+                    icon_button(
+                        id("open"),
+                        IconName::Play,
+                        "Open",
                         false,
-                        act(code, s, move |code, path, name, window, cx| {
-                            code.edit(kind, name.into(), path, window, cx)
+                        act(code, s, move |code, path, name, window, cx| match broken {
+                            true => code.edit(name.into(), path, cx),
+                            false => code.open(path, project, window, cx),
                         }),
-                    ))
+                    )
+                    .into_any_element()
+                } else {
+                    kit::ghost_button_if(
+                        id("open"),
+                        Some(IconName::Play),
+                        "",
+                        false,
+                        if off {
+                            OFF
+                        } else {
+                            "The package does not read"
+                        },
+                        |_, _, _| {},
+                    )
+                    .into_any_element()
+                })
+                .when(reads, |row| {
+                    row.when(s.editable, |row| {
+                        row.child(icon_button(
+                            id("code"),
+                            named("code"),
+                            "Edit code",
+                            false,
+                            act(code, s, |code, path, name, _, cx| {
+                                code.edit(name.into(), path, cx)
+                            }),
+                        ))
+                    })
                     .child(icon_button(
                         id("clone"),
                         named("copy-plus"),
@@ -373,8 +451,8 @@ fn space_card(code: &Entity<Code>, s: &Listed, off: bool) -> AnyElement {
                         named("package"),
                         "Publish\u{2026}",
                         false,
-                        act(code, s, |code, path, name, _, cx| {
-                            code.publish_card(name, path, cx)
+                        act(code, s, move |code, path, name, _, cx| {
+                            code.publish(name, path, project, cx)
                         }),
                     ))
                 })
@@ -391,8 +469,8 @@ fn space_card(code: &Entity<Code>, s: &Listed, off: bool) -> AnyElement {
         .on_click(move |_, window, cx| {
             if opens {
                 open.update(cx, |code, cx| match broken {
-                    true => code.edit(kind, name.clone(), path.clone(), window, cx),
-                    false => code.open(path.clone(), false, window, cx),
+                    true => code.edit(name.clone(), path.clone(), cx),
+                    false => code.open(path.clone(), project, window, cx),
                 });
             }
         })
@@ -423,30 +501,39 @@ mod tests {
     }
 
     #[test]
-    fn each_space_is_in_one_group() {
+    fn the_page_has_the_spaces_of_the_open_projects_and_no_other() {
+        let at = |path: &str, kind| Listed {
+            path: path.into(),
+            ..listed(kind)
+        };
+        let project = |path: &str| (ProjectId::generate(), path.to_string());
+        let (site, own) = (project("/work/site"), project("/work/pong"));
         let all = [
-            Kind::Example,
-            Kind::Mine,
-            Kind::Project,
-            Kind::Added,
-            Kind::Package,
-        ]
-        .map(listed);
-        let sizes = groups(&all, true).map(|(title, spaces)| (title, spaces.len()));
-        let expected = [
-            ("This project", 1),
-            ("Yours", 2),
-            ("Registry", 1),
-            ("Examples", 1),
+            at("/work/site/spaces/board", Kind::Project),
+            at("/work/pong", Kind::Added),
+            at("/work/closed", Kind::Added),
+            at("/library/old", Kind::Mine),
+            at("/registry/a", Kind::Package),
+            at("/examples/b", Kind::Example),
         ];
-        assert_eq!(sizes, expected);
-    }
-
-    #[test]
-    fn the_examples_are_there_only_when_asked_for() {
-        let all = [listed(Kind::Mine), listed(Kind::Example)];
-        let sizes = |examples| groups(&all, examples).map(|(_, spaces)| spaces.len());
-        assert_eq!(sizes(false), [0, 1, 0, 0]);
-        assert_eq!(sizes(true), [0, 1, 0, 1]);
+        let all: Vec<&Listed> = all.iter().collect();
+        let paths = |projects: &Projects, examples| {
+            groups(&all, projects, examples).map(|(_, spaces)| {
+                let paths = spaces.iter().map(|s| s.path.as_str());
+                paths.collect::<Vec<_>>().join(" ")
+            })
+        };
+        assert_eq!(paths(&vec![], false), ["", "/registry/a", ""]);
+        let both = vec![site.clone(), own.clone()];
+        assert_eq!(
+            paths(&both, true),
+            [
+                "/work/site/spaces/board /work/pong",
+                "/registry/a",
+                "/examples/b"
+            ]
+        );
+        assert_eq!(holder("/work/pong", &both), Some(own.0));
+        assert_eq!(holder("/work/site/spaces/board", &both), Some(site.0));
     }
 }

@@ -154,6 +154,7 @@ pub fn base_registry() -> Registry<ViewerSpec> {
     crate::ui::notebook::register(&mut reg);
     crate::ui::runbook::register(&mut reg);
     crate::ui::db::plan_doc::register(&mut reg);
+    crate::ui::spaces::manifest::register(&mut reg);
     reg
 }
 

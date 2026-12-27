@@ -1,49 +1,36 @@
-//! What the home page and the source editors share: which space has its code in view, the dialogs
-//! that name a space, the copy, the package, and the split of a space with its code.
+//! What the home page and the tabs of the spaces share: the dialogs that name a space, the copy, the
+//! package, and what the last action has to say.
 //!
-//! The shell draws a [`Code`] in the place of the space in front, and puts [`overlay`] over
-//! everything. A space has its code in view when the user asks for it. One that is put away stays,
-//! with what is not saved in it.
-//!
-//! A space with a folder of its own is written as a project ([`Did::Project`]), so that an agent
-//! works in the folder and may write into it.
-
-use std::collections::HashMap;
+//! The window draws [`overlay`] over everything. The files of a space are written in the IDE, as the
+//! files of any other project ([`Did::Project`]).
 
 use crate::theme::{self, Family, Role};
-use crate::ui::kit::{self, ButtonStyle, Width, ghost_button, icon_button, mono};
-use gpui::prelude::FluentBuilder as _;
+use crate::ui::kit::{self, Width, ghost_button, icon_button, mono};
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    InteractiveElement, IntoElement, KeyBinding, ParentElement, PathPromptOptions, Pixels, Render,
-    Styled, Subscription, Window, actions, canvas, div, px,
+    InteractiveElement, IntoElement, KeyBinding, ParentElement, PathPromptOptions, Styled,
+    Subscription, Window, actions, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_component::{Icon, IconName, Sizable as _};
 use kubiq_proto::ids::ProjectId;
 use kubiq_spaces::permissions::short;
 use kubiq_spaces::proto::InstanceId;
 use kubiq_spaces::template::TEMPLATES;
-use kubiq_spaces::work::{Kind, Packed, Place, Taken, WorkOp, WorkReply};
+use kubiq_spaces::work::{Kind, Packed, Place, Progress, Step, Taken, WorkOp, WorkReply};
 
-use crate::ui::spaces::editor::{After, SourceEditor, colour_tsx};
 use crate::ui::spaces::hub::Hub;
 use crate::ui::spaces::metrics::bytes;
 use crate::ui::spaces::tone;
+use crate::ui::spaces::view::Wish;
 
-actions!(space_code, [SaveSource, CloseDialog]);
-
-/// With less width than this the code stands alone, and the space behind it.
-const NARROW: f32 = 760.;
+actions!(space_code, [CloseDialog]);
 
 /// What whoever holds a [`Code`] has to hear.
 pub enum Did {
-    /// A space came to the front.
-    Opened,
     /// The list of spaces is another one.
     Listed,
-    /// The folder of this space opens as a project, with its code beside it.
+    /// The files of this space open in the IDE, in the project that holds them.
     Project { name: String, path: String },
     /// The user wants an agent to work on this space.
     Agent { name: String, path: String },
@@ -73,40 +60,28 @@ enum Dialog {
         /// The dialog says it, so a publish from there agrees to it.
         taken: Option<Taken>,
     },
-    File {
-        instance: InstanceId,
-    },
-    Rename {
-        instance: InstanceId,
-        file: String,
-    },
-    Delete {
-        instance: InstanceId,
-        file: String,
-    },
-    /// A tab with changes is to close.
-    Leave {
-        instance: InstanceId,
-        file: String,
-    },
+}
+
+/// A publish that the host works on.
+struct Run {
+    ticket: u64,
+    progress: Option<Progress>,
+    /// The user cancelled it, and the answer has not come yet.
+    stopping: bool,
 }
 
 pub struct Code {
     pub hub: Entity<Hub>,
-    /// The spaces with their code in view.
-    editors: HashMap<InstanceId, Entity<SourceEditor>>,
-    /// The spaces whose code the user put away.
-    hidden: Vec<InstanceId>,
+    /// The menu of each open space asks through these.
+    wishes: Vec<(InstanceId, Subscription)>,
     /// The folder that the user picked last for a new space.
     folder: Option<String>,
-    split: Entity<ResizableState>,
-    /// The width that the last frame had. The docks of the window take some of it.
-    width: Pixels,
     notice: Option<Notice>,
     dialog: Option<Dialog>,
     /// Why the dialog did not do it.
     refused: Option<String>,
     busy: bool,
+    run: Option<Run>,
     name: Entity<InputState>,
     focus: FocusHandle,
     _typed: Subscription,
@@ -114,10 +89,9 @@ pub struct Code {
 
 impl EventEmitter<Did> for Code {}
 
-/// The keys of the source editor and of the dialogs.
+/// The keys of the dialogs.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("secondary-s", SaveSource, Some("SpaceCode")),
         KeyBinding::new("escape", CloseDialog, Some("SpaceDialog")),
         KeyBinding::new("escape", CloseDialog, Some("SpaceDialog > Input")),
     ]);
@@ -130,19 +104,13 @@ pub fn ask<T: 'static>(
     op: WorkOp,
     cx: &mut Context<T>,
     then: impl FnOnce(&mut T, Result<WorkReply, String>, &mut Window, &mut Context<T>) + 'static,
-) {
+) -> u64 {
     let this = cx.weak_entity();
     hub.update(cx, |hub, _| {
         hub.ask(project, op, move |result, window, cx| {
             let _ = this.update(cx, |this, cx| then(this, result, window, cx));
         })
-    });
-}
-
-/// Is a space of this kind written as a project of its own? One of the project in front, an example
-/// and a package show their code where they are.
-pub fn own_project(kind: Kind) -> bool {
-    matches!(kind, Kind::Mine | Kind::Added)
+    })
 }
 
 /// An answer of another kind than the question has. The two halves are one build, so it is a fault.
@@ -152,24 +120,14 @@ pub fn odd() -> String {
 
 impl Code {
     pub fn new(hub: Entity<Hub>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        colour_tsx();
-        cx.observe_in(&hub, window, |this, hub, window, cx| {
-            let (open, closing) = {
-                let hub = hub.read(cx);
-                let open: Vec<InstanceId> = hub.open.iter().map(|(id, _)| *id).collect();
-                (open, hub.closing)
-            };
-            this.editors.retain(|id, _| open.contains(id));
-            this.hidden.retain(|id| open.contains(id));
-            if closing.is_some() && !this.focus.is_focused(window) {
-                this.focus.focus(window, cx);
-            }
+        cx.observe(&hub, |this, hub, cx| {
+            this.listen(&hub, cx);
             cx.notify();
         })
         .detach();
         let name = cx.new(|cx| InputState::new(window, cx));
-        let typed = cx.subscribe_in(&name, window, |this, _, event, window, cx| match event {
-            InputEvent::PressEnter { .. } => this.confirm(window, cx),
+        let typed = cx.subscribe_in(&name, window, |this, _, event, _, cx| match event {
+            InputEvent::PressEnter { .. } => this.confirm(cx),
             InputEvent::Change => {
                 this.refused = None;
                 cx.notify();
@@ -178,96 +136,64 @@ impl Code {
         });
         Code {
             hub,
-            editors: HashMap::new(),
-            hidden: Vec::new(),
+            wishes: Vec::new(),
             folder: None,
-            split: cx.new(|_| ResizableState::default()),
-            width: window.viewport_size().width,
             notice: None,
             dialog: None,
             refused: None,
             busy: false,
+            run: None,
             name,
             focus: cx.focus_handle(),
             _typed: typed,
         }
     }
 
-    pub fn shows(&self, instance: InstanceId) -> bool {
-        self.editors.contains_key(&instance) && !self.hidden.contains(&instance)
-    }
-
-    /// The source editor of an open space. It is made when the code first comes into view.
-    pub fn editor(&self, instance: InstanceId) -> Option<&Entity<SourceEditor>> {
-        self.editors.get(&instance)
-    }
-
-    /// The mode came on the screen. The files may have changed while nobody looked.
-    pub fn look_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let front = self.hub.read(cx).active;
-        if let Some(id) = front.filter(|id| self.shows(*id)) {
-            self.show(id, true, window, cx);
-        }
-    }
-
-    /// Put the code of an open space beside it, or away. A hidden editor keeps its changes.
-    pub fn show(
-        &mut self,
-        instance: InstanceId,
-        shown: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.hidden.retain(|id| *id != instance);
-        if !shown {
-            self.hidden.push(instance);
-        } else if let Some(editor) = self.editors.get(&instance) {
-            editor.update(cx, |editor, cx| editor.refresh(cx));
-        } else {
-            let view = self
-                .hub
-                .read(cx)
-                .open
-                .iter()
-                .find(|(id, _)| *id == instance);
-            if let Some((_, view)) = view.cloned() {
-                let (hub, code) = (self.hub.clone(), cx.weak_entity());
-                let editor = cx.new(|cx| SourceEditor::new(hub, code, view, window, cx));
-                self.editors.insert(instance, editor);
+    /// Do what the menu of an open space asks for.
+    fn listen(&mut self, hub: &Entity<Hub>, cx: &mut Context<Self>) {
+        let open = hub.read(cx).open.clone();
+        self.wishes
+            .retain(|(id, _)| open.iter().any(|(o, _)| o == id));
+        for (id, view) in open {
+            if self.wishes.iter().any(|(w, _)| *w == id) {
+                continue;
             }
+            let heard = cx.subscribe(&view, |this, view, wish: &Wish, cx| {
+                let (name, path) = (view.read(cx).name(), view.read(cx).path.clone());
+                match wish {
+                    Wish::Edit => this.edit(name, path, cx),
+                    Wish::Agent => this.ask_agent(name, path, cx),
+                    Wish::Publish => {
+                        let project = view.read(cx).project;
+                        this.publish(&name, path, project, cx)
+                    }
+                }
+            });
+            self.wishes.push((id, heard));
         }
-        cx.notify();
     }
 
-    /// Open a space under the project in front and bring it forward. `code` puts its code beside it.
-    pub fn open(&mut self, path: String, code: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.hub.update(cx, |hub, cx| {
-            let project = hub.project();
-            hub.open(path, project, window, cx).read(cx).instance
-        });
-        if code {
-            self.show(id, true, window, cx);
-        }
-        cx.emit(Did::Opened);
-        cx.notify();
-    }
-
-    /// Show the code of a space where it is written: in its own project, or here.
-    pub fn edit(
+    /// Open a space under a project and bring it forward.
+    pub fn open(
         &mut self,
-        kind: Kind,
-        name: String,
         path: String,
+        project: Option<ProjectId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match own_project(kind) {
-            true => cx.emit(Did::Project { name, path }),
-            false => self.open(path, true, window, cx),
-        }
+        self.hub.update(cx, |hub, cx| {
+            hub.open(path, project, window, cx);
+        });
+        cx.notify();
     }
 
-    /// Put a folder or a package of this machine on the list, and open it.
+    /// Show the files of a space in the IDE.
+    pub fn edit(&mut self, name: String, path: String, cx: &mut Context<Self>) {
+        cx.emit(Did::Project { name, path });
+    }
+
+    /// Put a folder or a package of this machine on the list, and open it. A folder opens as a
+    /// project.
     pub fn add(&mut self, path: String, cx: &mut Context<Self>) {
         ask(
             &self.hub.clone(),
@@ -278,7 +204,13 @@ impl Code {
                 Ok(WorkReply::Space { space, .. }) => {
                     this.notice = None;
                     cx.emit(Did::Listed);
-                    this.open(space.path, false, window, cx);
+                    match space.kind {
+                        Kind::Package => {
+                            let project = this.hub.read(cx).project();
+                            this.open(space.path, project, window, cx)
+                        }
+                        _ => this.edit(space.name, space.path, cx),
+                    }
                 }
                 Ok(_) => this.fail(odd(), cx),
                 Err(why) => this.fail(why, cx),
@@ -318,11 +250,11 @@ impl Code {
             return;
         }
         let hint = match dialog {
-            Dialog::File { .. } | Dialog::Rename { .. } => "src/view.tsx",
             Dialog::Publish { .. } => "0.1.0",
             _ => "My space",
         };
         (self.dialog, self.refused, self.busy) = (Some(dialog), None, false);
+        self.run = None;
         self.name.update(cx, |input, cx| {
             input.set_placeholder(hint, window, cx);
             input.set_value(name.to_string(), window, cx);
@@ -394,18 +326,23 @@ impl Code {
         .detach();
     }
 
-    /// Publish from the list. The package has the files of the disk, so an open editor with changes
-    /// stops it.
-    pub fn publish_card(&mut self, name: &str, path: String, cx: &mut Context<Self>) {
-        let hub = self.hub.read(cx);
-        let mut of_path = hub.open.iter().filter(|(_, s)| s.read(cx).path == path);
-        if of_path.any(|(id, _)| hub.unsaved(*id) > 0) {
+    /// Publish the folder of a space. The package has the files of the disk, so an editor with
+    /// changes stops it.
+    pub fn publish(
+        &mut self,
+        name: &str,
+        path: String,
+        project: Option<ProjectId>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hub.read(cx).has_unsaved(&path) {
             return self.fail(
-                format!("The editor of {name} has changes that are not saved. Save them, then publish it."),
+                format!(
+                    "{name} has files with changes that are not saved. Save them, then publish it."
+                ),
                 cx,
             );
         }
-        let project = hub.project();
         self.ask_publish(path, project, cx)
     }
 
@@ -424,7 +361,7 @@ impl Code {
             cx,
             move |this, result, window, cx| match result {
                 // The user opened another dialog in the meantime, and it stays.
-                Ok(_) | Err(_) if this.asks() || this.hub.read(cx).closing.is_some() => {}
+                Ok(_) | Err(_) if this.asks() => {}
                 Ok(WorkReply::Next { version, taken }) => {
                     let publish = Dialog::Publish {
                         path,
@@ -439,77 +376,22 @@ impl Code {
         );
     }
 
-    /// Ask for the name of a new file, in the folder of the file that is open.
-    pub fn ask_file(
-        &mut self,
-        instance: InstanceId,
-        folder: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.begin(Dialog::File { instance }, folder, window, cx);
-    }
-
-    pub fn ask_rename(
-        &mut self,
-        instance: InstanceId,
-        file: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let name = file.clone();
-        self.begin(Dialog::Rename { instance, file }, &name, window, cx);
-    }
-
-    pub fn ask_delete(
-        &mut self,
-        instance: InstanceId,
-        file: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.waits() {
-            return;
-        }
-        self.dialog = Some(Dialog::Delete { instance, file });
-        self.focus.focus(window, cx);
-        cx.notify();
-    }
-
-    pub fn ask_leave(
-        &mut self,
-        instance: InstanceId,
-        file: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.waits() {
-            return;
-        }
-        self.dialog = Some(Dialog::Leave { instance, file });
-        self.focus.focus(window, cx);
-        cx.notify();
-    }
-
-    /// The host does what the dialog in front asked for. Nothing takes that back, so the dialog
-    /// stays until the answer comes.
+    /// The host does what the dialog in front asked for, so the dialog stays until the answer comes.
     fn waits(&self) -> bool {
-        self.busy
-            && matches!(
-                self.dialog,
-                Some(Dialog::New { .. } | Dialog::Clone { .. } | Dialog::Publish { .. })
-            )
+        self.busy && self.dialog.is_some()
     }
 
-    /// The user leaves the dialog. The question about a space that closes is over the one that
-    /// waits.
+    /// The user leaves the dialog. A publish that runs is stopped, and the dialog goes with the
+    /// answer. The host makes a new space at once, and nothing takes that back.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
-        match self.waits() {
-            true => self.hub.update(cx, |hub, cx| {
-                hub.closing = None;
-                cx.notify();
-            }),
-            false => self.dismiss(cx),
+        if !self.waits() {
+            return self.dismiss(cx);
+        }
+        if let Some(run) = self.run.as_mut().filter(|run| !run.stopping) {
+            run.stopping = true;
+            let ticket = run.ticket;
+            self.hub.update(cx, |hub, _| hub.stop(ticket));
+            cx.notify();
         }
     }
 
@@ -520,15 +402,12 @@ impl Code {
 
     fn dismiss(&mut self, cx: &mut Context<Self>) {
         (self.dialog, self.refused, self.busy) = (None, None, false);
-        self.hub.update(cx, |hub, cx| {
-            hub.closing = None;
-            cx.notify();
-        });
+        self.run = None;
         cx.notify();
     }
 
     /// Do what the dialog in front asks for.
-    pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn confirm(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().trim().to_string();
         if self.busy || name.is_empty() {
             return;
@@ -574,125 +453,69 @@ impl Code {
                 };
                 (*project, op)
             }
-            Some(Dialog::Rename { instance, file }) => {
-                if let Some(editor) = self.editors.get(instance).cloned() {
-                    self.busy = true;
-                    let file = file.clone();
-                    editor.update(cx, |editor, cx| editor.rename(file, name, cx));
-                }
-                return;
-            }
-            Some(Dialog::File { instance }) => {
-                if let Some(editor) = self.editors.get(instance).cloned() {
-                    self.busy = true;
-                    editor.update(cx, |editor, cx| editor.create(name, window, cx));
-                }
-                return;
-            }
-            _ => return,
+            None => return,
         };
-        self.busy = true;
+        let publishes = matches!(self.dialog, Some(Dialog::Publish { .. }));
+        (self.busy, self.refused) = (true, None);
         cx.notify();
-        ask(
-            &self.hub.clone(),
-            project,
-            op,
-            cx,
-            |this, result, window, cx| {
-                this.busy = false;
-                match result {
-                    Ok(WorkReply::Space { space, left_out }) => {
-                        this.dismiss(cx);
-                        this.notice = (!left_out.is_empty()).then(|| {
+        let ticket = ask(&self.hub.clone(), project, op, cx, |this, result, _, cx| {
+            (this.busy, this.run) = (false, None);
+            match result {
+                Ok(WorkReply::Space { space, left_out }) => {
+                    this.dismiss(cx);
+                    this.notice = (!left_out.is_empty()).then(|| {
                         Notice::Note(format!(
                             "The copy has no {}. These are links that lead out of the space, or to a folder.",
                             left_out.join(", ")
                         ))
                     });
-                        cx.emit(Did::Listed);
-                        match own_project(space.kind) {
-                            true => cx.emit(Did::Project {
-                                name: space.name,
-                                path: space.path,
-                            }),
-                            false => this.open(space.path, true, window, cx),
-                        }
-                    }
-                    Ok(WorkReply::Packed(packed)) => {
-                        this.dismiss(cx);
-                        this.notice = Some(Notice::Packed(packed));
-                        cx.emit(Did::Listed);
-                    }
-                    Ok(_) => this.refused = Some(odd()),
-                    Err(why) => this.refused = Some(why),
+                    cx.emit(Did::Listed);
+                    this.edit(space.name, space.path, cx);
                 }
-                cx.notify();
-            },
-        );
+                Ok(WorkReply::Packed(packed)) => {
+                    this.dismiss(cx);
+                    this.notice = Some(Notice::Packed(packed));
+                    cx.emit(Did::Listed);
+                }
+                Ok(WorkReply::Cancelled) => this.dismiss(cx),
+                Ok(_) => this.refused = Some(odd()),
+                Err(why) => this.refused = Some(why),
+            }
+            cx.notify();
+        });
+        if publishes {
+            self.run = Some(Run {
+                ticket,
+                progress: None,
+                stopping: false,
+            });
+            let this = cx.weak_entity();
+            let heard = move |progress, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(run) = this.run.as_mut().filter(|run| run.ticket == ticket) {
+                        run.progress = Some(progress);
+                        cx.notify();
+                    }
+                });
+            };
+            self.hub.update(cx, |hub, _| hub.hear(ticket, heard));
+        }
+    }
+
+    /// How far the publish is that runs now: the part that is done, from 0 to 1.
+    pub fn published(&self) -> Option<f32> {
+        let run = self.run.as_ref()?;
+        let part = |p: &Progress| p.done as f32 / p.total.max(1) as f32;
+        Some(run.progress.as_ref().map(part).unwrap_or_default())
     }
 
     fn refuse_no_folder(&mut self, cx: &mut Context<Self>) {
         self.refused = Some("Choose the folder that the space goes into.".into());
         cx.notify();
     }
-
-    /// The file was made or renamed, or why not.
-    pub fn made(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
-        match result {
-            Ok(()) => self.dismiss(cx),
-            Err(why) => (self.busy, self.refused) = (false, Some(why)),
-        }
-        cx.notify();
-    }
 }
 
-impl Render for Code {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let front = self.hub.read(cx).front().cloned();
-        let id = self.hub.read(cx).active;
-        let editor = id
-            .filter(|id| self.shows(*id))
-            .and_then(|id| self.editors.get(&id));
-        let (width, this) = (self.width, cx.weak_entity());
-        let measure = canvas(
-            move |bounds, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    let width = bounds.size.width;
-                    if std::mem::replace(&mut this.width, width) != width {
-                        cx.notify();
-                    }
-                });
-            },
-            |_, _, _, _| {},
-        );
-        let measure = measure.absolute().size_full();
-        div()
-            .relative()
-            .size_full()
-            .child(measure)
-            .map(|this| match (front, editor.cloned()) {
-                (Some(_), Some(editor)) if width < px(NARROW) => this.child(editor),
-                (Some(front), Some(editor)) => this.child(
-                    h_resizable("space-split")
-                        .with_state(&self.split)
-                        .child(
-                            resizable_panel()
-                                .size(width * 0.5)
-                                .size_range(px(340.)..px(4000.))
-                                .child(editor),
-                        )
-                        .child(
-                            resizable_panel()
-                                .size_range(px(280.)..px(4000.))
-                                .child(front),
-                        ),
-                ),
-                (front, _) => this.children(front),
-            })
-    }
-}
-
-/// The strip under the tabs with what the last action did.
+/// The strip over a page with what the last action did.
 pub fn notice(code: &Entity<Code>, cx: &App) -> Option<AnyElement> {
     let notice = code.read(cx).notice.as_ref()?;
     let (edge, fill, icon) = match notice {
@@ -776,7 +599,8 @@ pub fn notice(code: &Entity<Code>, cx: &App) -> Option<AnyElement> {
                     move |_, window, cx| {
                         opener.update(cx, |code, cx| {
                             code.notice = None;
-                            code.open(open.clone(), false, window, cx)
+                            let project = code.hub.read(cx).project();
+                            code.open(open.clone(), project, window, cx)
                         })
                     },
                 ))
@@ -807,7 +631,7 @@ pub fn notice(code: &Entity<Code>, cx: &App) -> Option<AnyElement> {
     )
 }
 
-/// The dialog in front, over the whole of the mode. Escape closes it.
+/// The dialog in front, over the whole of the window. Escape closes it.
 pub fn overlay(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let dialog = dialog(code, window, cx)?;
     let (this, focus) = (code.clone(), code.read(cx).focus.clone());
@@ -842,46 +666,15 @@ fn same_space(taken: &Taken) -> String {
 
 fn dialog(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let this = code.read(cx);
-    if let Some(instance) = this.hub.read(cx).closing {
-        let editor = this.editors.get(&instance)?.clone();
-        let count = this.hub.read(cx).unsaved(instance);
-        let hub = this.hub.clone();
-        return Some(unsaved(
-            code,
-            "Close the space?",
-            match count {
-                1 => "One file has changes that are not saved.".into(),
-                n => format!("{n} files have changes that are not saved."),
-            },
-            move |window, cx| editor.update(cx, |e, cx| e.save_all(After::Close, window, cx)),
-            move |_, cx| hub.update(cx, |hub, cx| hub.close_now(instance, cx)),
-            window,
-        ));
-    }
     let (confirm, dismiss) = (code.clone(), code.clone());
-    let confirm = move |window: &mut Window, cx: &mut App| {
-        confirm.update(cx, |code, cx| code.confirm(window, cx))
-    };
+    let confirm =
+        move |_: &mut Window, cx: &mut App| confirm.update(cx, |code, cx| code.confirm(cx));
     let dismiss =
         move |_: &mut Window, cx: &mut App| dismiss.update(cx, |code, cx| code.cancel(cx));
     let ready = !this.busy && !this.name.read(cx).value().trim().is_empty();
     let refused = this.refused.clone();
     let note = |text: &str| Some(refused.clone().unwrap_or_else(|| text.to_string()));
     match this.dialog.as_ref()? {
-        Dialog::Leave { instance, file } => {
-            let editor = this.editors.get(instance)?.clone();
-            let (discarding, saved, gone) = (editor.clone(), file.clone(), file.clone());
-            Some(unsaved(
-                code,
-                "Close the file?",
-                format!("`{file}` has changes that are not saved."),
-                move |window, cx| {
-                    editor.update(cx, |e, cx| e.save_and_leave(&saved, window, cx));
-                },
-                move |_, cx| discarding.update(cx, |e, cx| e.leave(&gone, cx)),
-                window,
-            ))
-        }
         Dialog::Clone { place, .. } => {
             let place = place.clone();
             let body = div()
@@ -904,13 +697,24 @@ fn dialog(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option<AnyE
                 window,
             ))
         }
+        Dialog::Publish { .. } if this.run.is_some() => {
+            let run = this.run.as_ref()?;
+            Some(kit::modal(
+                "space-publish",
+                theme::accent(),
+                "Publish the space",
+                publish_progress(run),
+                stop_button(run.stopping, dismiss.clone()),
+                dismiss,
+                window,
+            ))
+        }
         Dialog::Publish { taken, .. } => Some(kit::prompt_modal(
             "space-publish",
             "Publish the space",
-            note(&match (this.busy, taken) {
-                (true, _) => "The check and the tests run. The dialog closes when the package is in the registry\u{2026}".into(),
-                (false, Some(taken)) => same_space(taken),
-                (false, None) => "Kubiq checks and tests the space, writes the version into its manifest, and puts a signed package into your registry. A published version never changes.".to_string(),
+            note(&match taken {
+                Some(taken) => same_space(taken),
+                None => "Kubiq checks and tests the space, writes the version into its manifest, and puts a signed package into your registry. A published version never changes.".to_string(),
             })
             .as_deref(),
             "Version",
@@ -925,50 +729,6 @@ fn dialog(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option<AnyE
             window,
             cx,
         )),
-        Dialog::File { .. } => Some(kit::prompt_modal(
-            "space-file",
-            "New file",
-            note("The path starts at the folder of the space. Folders that are not there are made.").as_deref(),
-            "Path",
-            &this.name,
-            "Create",
-            ready,
-            confirm,
-            dismiss,
-            window,
-            cx,
-        )),
-        Dialog::Rename { file, .. } => Some(kit::prompt_modal(
-            "space-rename",
-            "Rename the file",
-            note(&format!("`{file}` gets this path. Other files that import it do not change."))
-                .as_deref(),
-            "Path",
-            &this.name,
-            "Rename",
-            ready,
-            confirm,
-            dismiss,
-            window,
-            cx,
-        )),
-        Dialog::Delete { instance, file } => {
-            let editor = this.editors.get(instance)?.clone();
-            let (code, gone) = (code.clone(), file.clone());
-            Some(kit::confirm_modal(
-                "space-delete",
-                "Delete the file?",
-                &format!("`{file}` is deleted from the disk."),
-                "Delete",
-                true,
-                move |_, cx| {
-                    code.update(cx, |code, cx| code.dismiss(cx));
-                    editor.update(cx, |editor, cx| editor.delete(gone.clone(), cx));
-                },
-                dismiss,
-                window,
-            ))
-        }
         Dialog::New { template, place } => {
             let (template, place) = (*template, place.clone());
             let pick = code.clone();
@@ -1125,57 +885,51 @@ fn footer(
         .into_any_element()
 }
 
-/// Changes would be lost: save them, throw them away, or stay.
-fn unsaved(
-    code: &Entity<Code>,
-    title: &str,
-    text: String,
-    save: impl Fn(&mut Window, &mut App) + 'static,
-    discard: impl Fn(&mut Window, &mut App) + 'static,
-    window: &Window,
-) -> AnyElement {
-    let (cancel, dismiss, after_save, after) =
-        (code.clone(), code.clone(), code.clone(), code.clone());
-    let footer = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(ghost_button(
-            "unsaved-cancel",
-            None,
-            "Cancel",
-            move |_, _, cx| cancel.update(cx, |code, cx| code.cancel(cx)),
-        ))
-        .child(kit::text_button(
-            "unsaved-discard",
-            ButtonStyle::Danger,
-            None,
-            "Discard",
-            move |_, window, cx| {
-                after.update(cx, |code, cx| code.cancel(cx));
-                discard(window, cx)
-            },
-        ))
-        .child(kit::primary_button(
-            "unsaved-save",
-            None,
-            "Save",
-            move |_, window, cx| {
-                after_save.update(cx, |code, cx| code.cancel(cx));
-                save(window, cx)
-            },
-        ))
-        .into_any_element();
-    kit::modal(
-        "space-unsaved",
-        theme::warning(),
-        title,
+/// What the host does now for a publish, over a bar of the whole.
+fn publish_progress(run: &Run) -> AnyElement {
+    let words = match run.progress.as_ref().map(|p| p.step) {
+        _ if run.stopping => "Stopping\u{2026}",
+        None | Some(Step::Check) => "Checking the space\u{2026}",
+        Some(Step::Test) => "Running the tests\u{2026}",
+        Some(Step::Pack) => "Making the package\u{2026}",
+        Some(Step::Sign) => "Signing the package\u{2026}",
+    };
+    let (done, total) = run.progress.as_ref().map_or((0, 0), |p| (p.done, p.total));
+    let line = |ink, text: String| {
         div()
-            .pt_3()
-            .child(kit::modal_note(&text))
-            .into_any_element(),
-        footer,
-        move |_, cx| dismiss.update(cx, |code, cx| code.cancel(cx)),
-        window,
+            .text_size(theme::font(Family::Chrome, Role::Body))
+            .text_color(ink)
+            .child(text)
+    };
+    div()
+        .pt_3()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .child(line(theme::text(), words.into()))
+                .children(
+                    (total > 0).then(|| line(theme::text_faint(), format!("{done} of {total}"))),
+                ),
+        )
+        .child(kit::meter(
+            done as f32 / total.max(1) as f32,
+            theme::accent(),
+        ))
+        .into_any_element()
+}
+
+fn stop_button(stopping: bool, stop: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+    kit::ghost_button_if(
+        "space-publish-stop",
+        None,
+        "Cancel",
+        !stopping,
+        "The publish stops",
+        move |_, window, cx| stop(window, cx),
     )
+    .into_any_element()
 }

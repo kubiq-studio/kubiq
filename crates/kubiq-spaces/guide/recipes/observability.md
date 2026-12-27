@@ -167,7 +167,7 @@ Run the `pause` command first: `space_act` with `[{"command":"pause"}]`.
 4. Scroll to the end. Each table is full or says why it is empty.
 
 Then run without the pause. Read `space_state` two times, 15 s apart. The labels of the time charts move
-on. The Stats tab of the developer drawer shows the longest step.
+on. The Stats tab of the Inspector tool shows the longest step.
 
 ## Change the subject
 

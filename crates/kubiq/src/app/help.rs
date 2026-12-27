@@ -293,6 +293,9 @@ impl AppState {
         if let Some(key) = kind.tab_key() {
             self.activate_file(key, cx);
         }
+        if let Some(key) = kind.ext_key() {
+            crate::ui::spaces::docks::displayed(self, key, cx);
+        }
         // A document panel moves the documents explorer's highlight onto it.
         if let Some(key) = kind.kb_key() {
             self.activate_kb_doc(key, cx);

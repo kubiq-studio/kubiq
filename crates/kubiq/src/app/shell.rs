@@ -1233,6 +1233,7 @@ impl AppState {
                 Layer::Workspace,
                 w.new_workspace.is_some() || w.remove_workspace.is_some(),
             ),
+            (Layer::SpaceDialog, self.spaces.asking),
             (Layer::TaskImport, self.tasksrc.import.is_some()),
             (Layer::ProviderAdd, self.providers.adding.is_some()),
             (Layer::ProviderExplore, self.providers.explore.is_some()),
@@ -1557,6 +1558,8 @@ impl AppState {
             self.close_add_provider(cx);
         } else if self.tasksrc.import.is_some() {
             self.close_task_import(cx);
+        } else if self.spaces.asking {
+            self.cancel_space_dialog(cx);
         } else if self.workbench.remove_workspace.is_some() {
             self.close_remove_workspace(cx);
         } else if self.workbench.new_workspace.is_some() {

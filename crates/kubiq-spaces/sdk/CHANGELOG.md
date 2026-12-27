@@ -9,7 +9,11 @@ A section names each thing that changed or went away, with the before and the af
   has. The user can turn a scope off in the settings of Kubiq, for all spaces, for a project or for one
   space. A call under such a scope rejects with the code `denied`, as after a "no" on the card.
 
-Nothing changed and nothing went away, so a space moves from 0.3 with one edit: `api = "0.4"`.
+- **The manifest.** `[space]` can have `tags`, and `pane` for the side of the window where the space opens.
+- **Docks.** The panels of the side regions stand in the docks of the window when the space has a centre.
+  `dock: false` keeps a panel in the space.
+
+No name changed and nothing went away, so a space moves from 0.3 with one edit: `api = "0.4"`.
 
 ## 0.3.0
 

@@ -47,7 +47,7 @@ pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
         dot_colour,
         dot_pulse,
         tooltip: Some(tab.file.path.clone().into()),
-        icon: tab.is_environment().then_some(IconName::Globe),
+        icon: tab.is_environment().then_some(IconName::Globe.into()),
         ..TabInfo::default()
     }
 }

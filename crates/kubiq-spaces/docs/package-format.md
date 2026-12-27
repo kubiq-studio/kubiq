@@ -34,6 +34,8 @@ name = "Demo"
 version = "0.1.0"
 entry = "src/main.tsx"        # default src/main.ts
 api = "0.4"                   # MAJOR.MINOR, see api-versioning.md
+tags = ["demo"]               # optional, 12 at most. The list of spaces shows them
+pane = "centre"               # optional: centre, left, right or bottom, where the space opens first
 
 [libs]                        # import name -> one ES module
 dagre = { path = "vendor/dagre.mjs", version = "3.1.5", license = "MIT", sha256 = "<64 hex>" }

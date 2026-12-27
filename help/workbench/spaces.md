@@ -21,16 +21,26 @@ is a list of signed packages on this computer.
 
 | Part | What it does |
 |---|---|
-| **This project**, **Yours**, **Registry**, **Examples** | The list: the project's `spaces/` folder (or the project folder, when it has a `space.toml`), your own and added folders, packages, and the built-in examples. The examples show only while **Enable dev settings** is on in **Settings › Experimental** |
-| **New space…**, **Add folder…**, **Open package…** | Makes a space, or puts a folder or package of this computer on the list |
+| **Current projects**, **Registry**, **Examples** | The list: the spaces of the projects that are open now, your packages, and the built-in examples. A group with nothing in it is not there. The examples show only while **Enable dev settings** is on in **Settings › Experimental** |
+| **New space…**, **Open folder…**, **Open package…** | Makes a space, or runs a folder or package of this computer |
 | **Read the list again** | Reads the list from disk |
-| A card | **Open** runs it; **Edit as a project**, **Edit code** or **See the code** shows its source; **Clone…** copies it; **Publish…** makes a version; **Take it off the list** deletes no file |
+| A card | **Open** (the triangle) runs it; **Edit code** shows its files in the IDE; **Clone…** copies it; **Publish…** makes a version; **Take it off the list** deletes no file |
 | **dev** | The space runs from its folder, and not from a published package |
-| Tabs | The open spaces, with a dot for the state; **All spaces** shows the list, **Running spaces** shows the costs, and **×** closes a space |
-| **Commands**, **Permissions** | The commands of the space, and its consent card with your answers |
+| **Running spaces**, **All spaces** | Shows the costs of the spaces that run, or goes back to the list |
+
+### A space that runs
+
+Each space that runs is a tab of the window, with its icon and a mark for its state. You see the same tab in
+**Spaces**, **IDE** and **Explorer**. **×** closes the space. You can drag the tab to a side of the window.
+
+| Part | What it does |
+|---|---|
+| The three dots | The commands of the space, and **Edit code**, **Publish…** and **Ask an agent…** for a space that you write |
+| **Permissions** | Its consent card, with your answers |
 | **Reload the space** | Loads the space again |
-| **Developer tools** | **Console**, **Inspector**, **Messages** and **Stats** of the running space |
-| **Code** | Puts the source beside the space, or puts it away. For a space of another folder it is **Edit as a project** |
+| **Developer tools** | Shows or hides **Console**, **Inspector** and **Checks** in the bottom dock. **Inspector** has the tabs **Inspector**, **Messages** and **Stats** |
+
+A space can have panels in the side docks. They work as the other panels there.
 
 ### The consent card
 
@@ -43,22 +53,18 @@ The card also says **Signed with key …** or **Not signed**. A key shows that t
 author. It does not show who that is. Kubiq asks again when the request, the source of the code or the
 project changes. Only you answer this card. An agent cannot.
 
-### The source of a space
+### The files of a space
 
-Each save shows at once in the running space.
+A space is a normal project. Press **Edit code**: its files are in the explorer and the editor of the
+[IDE](workbench-modes), and the running space is a tab beside them. Each save shows at once in the space.
 
-| Part | What it does |
-|---|---|
-| **Files** | The file list; **New file…**, **Rename the file…** and **Delete the file…** change it |
-| **Save** | Saves the file in front, also with **⌘S** / **Ctrl+S** |
-| **Check** | Looks for problems; the line under the editor counts them, and a click on one goes to its place |
-| **Run tests**, **Restart** | Runs the tests, or starts the space again; both save first |
-| **Ask an agent…** | Opens the new agent dialog, set up for this space |
-| **Pin libraries** | Writes the hash of each library into the manifest |
-| **Clone the space…**, **Publish…** | Copies the space, or puts a signed version into your registry |
+The **Checks** tool looks for problems, runs the tests and pins the libraries. A click on a problem opens the
+file at its line.
 
-Open `space.toml` and pick **Form** or **Text**. Both edit the same text, and the form keeps your
+Open `space.toml` to edit the manifest as a form or as text. Both edit the same text, and the form keeps your
 comments. **What the user will be asked** shows the rows of the consent card before you run the space.
+**Opens in** sets where the tab of the space goes first: the main view, or a side dock for a space that
+goes with your other work. **Tags** are words that its card shows.
 
 ### Tests
 
@@ -83,11 +89,12 @@ in `allow` and you allowed the same request for this space before.
 - Run a space: press **Open** on its card. It opens in the project in front and stays in that project.
 - Make a space: press **New space…**. **Its own folder** makes a project that you can keep in Git.
   **This project** puts it in the `spaces/` folder.
-- Change a space: press **Edit as a project**. Its folder opens as a project, and the space runs from there.
+- Change a space: press **Edit code**. Its project opens in the IDE, and the space runs beside the files.
 - Make one with an agent: [Build a space with an agent](how-to-build-a-space-with-an-agent).
 - Publish a version: press **Publish…**, check the **Version** and press **Publish**. Kubiq checks and tests
   the space, then signs the package. You can keep the published version open beside the **dev** one. Each has
   its own data and permissions. A new published version keeps the data and permissions of the last one.
+  A bar shows the progress, and **Cancel** stops the publish and changes nothing.
   When the dialog says that another folder published the same id, go on only when it is the same space.
 - Go back to an older version: press **Open** on its card in **Registry**. Kubiq asks before it runs.
 - Change your answers: press **Permissions**. The space starts again.
@@ -105,11 +112,9 @@ until you close its tab or the window.
 - **Off in the settings.** Turn it on in [Spaces settings](settings-spaces).
 - **Kubiq did not publish.** The dialog says why: a problem, a failed test, a file that changed during the
   tests, or a version that is in the registry already. A library with no hash is one cause: press **Pin libraries**.
-  From a card, save the changes of the open editor first.
-- **A package or a built-in example.** Both are read-only: press **Clone to edit**.
-- **A file changed on disk too.** Press **Overwrite**, or **Take the file from disk**.
+  Save the changes of the open files first.
+- **A package or a built-in example.** Both are read-only: press **Clone…** and edit the copy.
 - **The space waits for permission in a test.** Run the space, answer its card, then run the tests again.
-- **A narrow window** shows the code alone. Widen it to see the space beside the code.
 - **A project on another machine.** Spaces run on this computer only. They do not run on a remote
   host, and they cannot use the folder of a remote project.
 - **What a space cannot do.** It cannot use a file, a host or a program that its file does not name

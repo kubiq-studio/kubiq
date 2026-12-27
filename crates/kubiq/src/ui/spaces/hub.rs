@@ -3,7 +3,9 @@
 //! One loop takes every event and gives it to the space it names. Whoever makes the hub gives the
 //! two ends of the channel, so a test can feed it by hand.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::theme;
@@ -12,7 +14,7 @@ use kubiq_proto::ids::ProjectId;
 use kubiq_proto::spaces::SpaceSettings;
 use kubiq_spaces::proto::{Event, InstanceId, Request};
 use kubiq_spaces::scopes::Effective;
-use kubiq_spaces::work::{WorkOp, WorkReply};
+use kubiq_spaces::work::{Progress, WorkOp, WorkReply};
 
 use crate::ui::spaces::view::{Phase, Send, SpaceView};
 
@@ -25,15 +27,20 @@ const BATCH: Duration = Duration::from_millis(8);
 /// What to do with the answer to a [`WorkOp`]. The error is a sentence for the user.
 type Then = Box<dyn FnOnce(Result<WorkReply, String>, &mut Window, &mut App)>;
 
+/// Whoever waits for a long work hears how far it is.
+type Heard = Rc<dyn Fn(Progress, &mut App)>;
+
 pub struct Hub {
     send: Send,
     /// Who waits for which answer.
     asked: HashMap<u64, Then>,
     tickets: u64,
-    /// The files with changes that are not saved, by space. The editor counts them.
-    unsaved: HashMap<InstanceId, usize>,
-    /// A close waits for the user, because changes would be lost.
-    pub closing: Option<InstanceId>,
+    /// Who hears how far a long work is.
+    heard: HashMap<u64, Heard>,
+    /// The files with changes that the editors of the window did not save, by their full path.
+    pub unsaved: BTreeSet<PathBuf>,
+    /// The space whose tab comes forward. The docks take it.
+    pub raise: Option<InstanceId>,
     /// In the order of their tabs.
     pub open: Vec<(InstanceId, Entity<SpaceView>)>,
     pub active: Option<InstanceId>,
@@ -42,6 +49,8 @@ pub struct Hub {
     /// The folder that holds the project in front, when it is on this machine. A new space goes
     /// beside the project until the user picks another place.
     pub beside: Option<String>,
+    /// The projects of this machine that the window has open, with their folders.
+    pub projects: Vec<(ProjectId, String)>,
     /// The switches of the settings.
     rules: SpaceSettings,
     /// Does the library show the built-in examples?
@@ -57,12 +66,14 @@ impl Hub {
             send,
             asked: HashMap::new(),
             tickets: 0,
-            unsaved: HashMap::new(),
-            closing: None,
+            heard: HashMap::new(),
+            unsaved: BTreeSet::new(),
+            raise: None,
             open: Vec::new(),
             active: None,
             project: None,
             beside: None,
+            projects: Vec::new(),
             rules: SpaceSettings::default(),
             examples: false,
             next: 1,
@@ -179,8 +190,7 @@ impl Hub {
         cx: &mut Context<Self>,
     ) -> Entity<SpaceView> {
         if let Some((id, view)) = self.find(&path, project, cx) {
-            self.active = Some(id);
-            cx.notify();
+            self.show(id, cx);
             return view;
         }
         self.tell_theme();
@@ -189,14 +199,19 @@ impl Hub {
         let send = self.send.clone();
         let view = cx.new(|cx| SpaceView::new(instance, path.clone(), project, send, window, cx));
         self.open.push((instance, view.clone()));
-        self.active = Some(instance);
+        self.show(instance, cx);
         (self.send)(Request::Open {
             instance,
             path,
             project: project.map(|id| id.to_string()),
         });
-        cx.notify();
         view
+    }
+
+    /// Bring a space that is open to the front.
+    pub fn show(&mut self, instance: InstanceId, cx: &mut Context<Self>) {
+        (self.active, self.raise) = (Some(instance), Some(instance));
+        cx.notify();
     }
 
     /// Ask the host about files. The own spaces of `project` are on its list too. `then` runs after
@@ -206,7 +221,7 @@ impl Hub {
         project: Option<ProjectId>,
         op: WorkOp,
         then: impl FnOnce(Result<WorkReply, String>, &mut Window, &mut App) + 'static,
-    ) {
+    ) -> u64 {
         self.tickets += 1;
         self.asked.insert(self.tickets, Box::new(then));
         (self.send)(Request::Work {
@@ -214,6 +229,17 @@ impl Hub {
             project: project.map(|id| id.to_string()),
             op,
         });
+        self.tickets
+    }
+
+    /// Hear how far the work of a ticket is, until its answer comes.
+    pub fn hear(&mut self, ticket: u64, heard: impl Fn(Progress, &mut App) + 'static) {
+        self.heard.insert(ticket, Rc::new(heard));
+    }
+
+    /// Ask the host to stop a work. Its answer still comes.
+    pub fn stop(&mut self, ticket: u64) {
+        (self.send)(Request::CancelWork { ticket });
     }
 
     /// Run the source of an open space again, also when its instance has ended.
@@ -240,30 +266,13 @@ impl Hub {
         });
     }
 
-    pub fn unsaved(&self, instance: InstanceId) -> usize {
-        self.unsaved.get(&instance).copied().unwrap_or_default()
+    /// Has an editor changes in a file of this folder that it did not save?
+    pub fn has_unsaved(&self, folder: &str) -> bool {
+        let within = |file: &PathBuf| crate::app::relative_to_root(file, folder).is_some();
+        self.unsaved.iter().any(within)
     }
 
-    pub fn set_unsaved(&mut self, instance: InstanceId, files: usize, cx: &mut Context<Self>) {
-        if self.unsaved(instance) != files {
-            self.unsaved.insert(instance, files);
-            cx.notify();
-        }
-    }
-
-    /// Close a space. When its source has changes that are not saved, the user is asked first.
     pub fn close(&mut self, instance: InstanceId, cx: &mut Context<Self>) {
-        if self.unsaved(instance) > 0 {
-            self.closing = Some(instance);
-            cx.notify();
-        } else {
-            self.close_now(instance, cx);
-        }
-    }
-
-    pub fn close_now(&mut self, instance: InstanceId, cx: &mut Context<Self>) {
-        self.unsaved.remove(&instance);
-        self.closing = self.closing.filter(|id| *id != instance);
         let Some(at) = self.open.iter().position(|(id, _)| *id == instance) else {
             return;
         };
@@ -317,7 +326,15 @@ impl Hub {
         let mut i = 0;
         while let Some(event) = events.pop_front() {
             let event = match event {
+                Event::WorkProgress { ticket, progress } => {
+                    if let Some(heard) = self.heard.get(&ticket).cloned() {
+                        window.defer(cx, move |_, cx| heard(progress, cx));
+                    }
+                    i += 1;
+                    continue;
+                }
                 Event::Work { ticket, result } => {
+                    self.heard.remove(&ticket);
                     if let Some(then) = self.asked.remove(&ticket) {
                         window.defer(cx, move |window, cx| then(result, window, cx));
                     }

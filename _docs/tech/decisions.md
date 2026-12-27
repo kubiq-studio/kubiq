@@ -7395,7 +7395,8 @@ registry, where its published versions are.
   `space_pack` writes a package with no signature.
 
 **Why:** an agent in a mode of its own started in the project in front, and its sandbox refused each file of
-the library. A project also has the files, the Git mode and the tasks, which a second editor would copy.
+the library. A project also has the files, the Git mode and the tasks, which a second editor would copy. `D317`
+takes away the editor that the Spaces mode still had.
 
 **Cost:** a space that is written takes a place in the list of projects. The author key is a file on the
 machine (`G658`). The sandbox of an agent keeps it out of reach. An agent that runs with no sandbox can read it.
@@ -7435,6 +7436,22 @@ and each rule that asks for `RailMode::AGENTS` must then ask for the tab too.
 **Cost:** the `ctrl-` digits count entries, so each mode after `Teams` has a digit one lower. The digit of the
 entry goes to the next tab on a second press. The tabs stand to the right of the list of agents, so they move
 to the left when the list goes.
+
+### D317 — A running space is a panel of the window, and its code is in the IDE
+
+The Spaces mode has no tab row, no file tree, no editor and no drawer of its own.
+
+- **A space that runs is a dock tab**, as a file or a terminal is. The same tab is in the Spaces, IDE and
+  Explorer modes. Its manifest names the side where it opens (`pane`).
+- **Its side panels and the developer tools are dock panels** too.
+- **Its code is in the explorer and the editor of the IDE.** Only the form of the manifest and the Checks tool
+  are special.
+
+**Why:** the mode had three rows above a space, and a second editor that did less than the one of the IDE. A
+user had to learn both.
+
+**Cost:** the code of a package or an example has no view. The user clones it to read it. In the IDE the side
+panels of a space stay inside its tab, because the docks there belong to the project.
 
 ## Related docs
 

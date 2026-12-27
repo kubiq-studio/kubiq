@@ -61,6 +61,9 @@ pub enum Layer {
     /// The New workspace and Remove workspace dialogs (D249). One rung: only one of
     /// the two is up at a time.
     Workspace,
+    /// The dialogs of the spaces: a new space, a copy, a publish. Raised from the list of spaces and
+    /// from the menu of a space that runs.
+    SpaceDialog,
     /// The task-import dialog: what the binding's filter currently offers, to tick. Above the
     /// project settings page because the copy settings raise it, and raisable from the board
     /// as well, which is why it is a rung of its own rather than a part of that page.

@@ -135,7 +135,7 @@ pub fn tab(app: &AppState, key: &str, cx: &gpui::App) -> TabInfo {
     let Some(tab) = tab_of(app, key, cx) else {
         return TabInfo {
             label: "Browser".into(),
-            icon: Some(IconName::Globe),
+            icon: Some(IconName::Globe.into()),
             ..TabInfo::default()
         };
     };
@@ -150,7 +150,7 @@ pub fn tab(app: &AppState, key: &str, cx: &gpui::App) -> TabInfo {
     TabInfo {
         label: short.into(),
         tooltip: Some(tab.url.clone().into()).filter(|url: &gpui::SharedString| !url.is_empty()),
-        icon: Some(IconName::Globe),
+        icon: Some(IconName::Globe.into()),
         ..TabInfo::default()
     }
 }

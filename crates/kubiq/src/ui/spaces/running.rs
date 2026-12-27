@@ -6,8 +6,9 @@ use crate::theme::{self, Family, Role};
 use crate::ui::kit::{self, mono};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
+    div, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _};
 use kubiq_spaces::html_stats::BrowserStats;
@@ -25,6 +26,11 @@ pub enum Sort {
 }
 
 pub type Open = Rc<dyn Fn(InstanceId, &mut Window, &mut App)>;
+
+/// The user goes back to the list of spaces.
+pub struct ToHome;
+
+impl EventEmitter<ToHome> for Running {}
 
 pub struct Running {
     hub: Entity<Hub>,
@@ -410,7 +416,15 @@ impl Render for Running {
                                 .text_size(theme::font(Family::Chrome, Role::Body))
                                 .text_color(theme::text_faint())
                                 .child(SharedString::from(count)),
-                        ),
+                        )
+                        .child(div().flex_1())
+                        .child(kit::icon_button(
+                            "spaces-home",
+                            IconName::LayoutDashboard,
+                            "All spaces",
+                            false,
+                            cx.listener(|_, _, _, cx| cx.emit(ToHome)),
+                        )),
                 )
                 .child(match rows.is_empty() {
                     true => div()

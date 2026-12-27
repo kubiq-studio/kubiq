@@ -1,4 +1,4 @@
-//! What the tests of a space said, under its source.
+//! What the tests of a space said, under its problems.
 
 use std::collections::HashSet;
 
@@ -12,10 +12,7 @@ use kubiq_spaces::work::{TestCase, TestReport};
 
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{self, Status, icon_button, mono};
-use crate::ui::spaces::editor::SourceEditor;
-
-/// The panel takes this much at most. The rest scrolls.
-const HEIGHT: f32 = 240.;
+use crate::ui::spaces::checks::Checks;
 
 /// The last run of the tests.
 #[derive(Default)]
@@ -65,7 +62,12 @@ pub fn summary(report: &TestReport) -> String {
     }
 }
 
-pub fn panel(this: &SourceEditor, cx: &mut Context<SourceEditor>) -> Option<AnyElement> {
+/// Without a `tests` folder the host runs one case of its own, which only starts the space.
+fn only_starts(report: &TestReport) -> bool {
+    !report.cases.is_empty() && report.cases.iter().all(|c| c.file.is_empty())
+}
+
+pub fn panel(this: &Checks, cx: &mut Context<Checks>) -> Option<AnyElement> {
     let tests = &this.tests;
     let head = match &tests.state {
         State::None => return None,
@@ -97,7 +99,6 @@ pub fn panel(this: &SourceEditor, cx: &mut Context<SourceEditor>) -> Option<AnyE
             .flex_none()
             .flex()
             .flex_col()
-            .bg(theme::pane_bg())
             .border_t_1()
             .border_color(theme::border())
             .child(
@@ -122,21 +123,38 @@ pub fn panel(this: &SourceEditor, cx: &mut Context<SourceEditor>) -> Option<AnyE
                         ))
                     }),
             )
+            .when(this.test_report().is_some_and(only_starts), |panel| {
+                let words = "The space has no `tests` folder. The run only started the space.";
+                panel.child(div().px_3().pb_1().child(kit::section_note(words)))
+            })
             .when(!rows.is_empty(), |panel| {
-                panel.child(crate::ui::kit::scroll_area(
-                    div()
-                        .id("space-tests")
-                        .max_h(px(HEIGHT))
-                        .pb_1()
-                        .overflow_y_scroll()
-                        .children(rows),
-                ))
+                panel.child(div().pb_1().children(rows))
             })
             .into_any_element(),
     )
 }
 
-fn row(ix: usize, case: &TestCase, turned: bool, cx: &mut Context<SourceEditor>) -> AnyElement {
+/// The file of a case. That of a failed one opens on a click.
+fn file(ix: usize, case: &TestCase, cx: &mut Context<Checks>) -> AnyElement {
+    let words =
+        |ink| mono(case.file.clone(), ink).text_size(theme::font(Family::Content, Role::Meta));
+    if case.passed || case.file.is_empty() {
+        return words(theme::text_faint()).flex_none().into_any_element();
+    }
+    let path = case.file.clone();
+    words(theme::accent())
+        .id(("space-test-file", ix))
+        .flex_none()
+        .cursor_pointer()
+        .hover(|this| this.underline())
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.go(&path, 1, 1, cx);
+        }))
+        .into_any_element()
+}
+
+fn row(ix: usize, case: &TestCase, turned: bool, cx: &mut Context<Checks>) -> AnyElement {
     let more = !case.failures.is_empty() || !case.console.is_empty();
     let open = more && starts_open(case) != turned;
     let meta = theme::font(Family::Content, Role::Meta);
@@ -169,7 +187,7 @@ fn row(ix: usize, case: &TestCase, turned: bool, cx: &mut Context<SourceEditor>)
                         .text_color(theme::text())
                         .child(case.name.clone()),
                 )
-                .child(line(&case.file, theme::text_faint()).flex_none())
+                .child(file(ix, case, cx))
                 .child(line(&format!("{} ms", case.ms), theme::text_muted()).flex_none())
                 .when(more, |row| {
                     row.cursor_pointer()

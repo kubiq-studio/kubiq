@@ -296,6 +296,13 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .as_ref()
                 .map(|_| crate::ui::workspace::remove_dialog(app, window, cx)),
         )
+        // The dialogs of the spaces. The mode of spaces raises them, and so does the menu of a space
+        // in the IDE.
+        .children({
+            let shell = app.spaces.shell().filter(|_| app.spaces.asking);
+            let code = shell.map(|shell| shell.read(cx).code.clone());
+            code.and_then(|code| crate::ui::spaces::code::overlay(&code, window, cx))
+        })
         // The task-import dialog, over the project settings page that raises it and over the board
         // that raises it too.
         .children(

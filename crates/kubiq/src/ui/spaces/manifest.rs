@@ -1,21 +1,27 @@
-//! The form over `space.toml`. It edits the text buffer of the source editor, so the form and the
-//! text are two views of one file.
+//! The form over `space.toml`: a contributed viewer (`D204`) of the IDE editor. It edits the buffer of
+//! the tab, so the form and the text are two views of one file, and the tab saves both.
 //!
 //! The text is the only truth. The form reads it with [`diagnose`], and each edit changes one key of
 //! it with [`manifest_edit::set`], so the comments and the order of the file stay. A text field
-//! commits on Enter and when it loses the keyboard. A choice commits at once.
+//! commits on Enter, when it loses the keyboard, and before a save. A choice commits at once.
+//!
+//! The form of a tab is in the [`Forms`] global, by the project and the key of the tab. It outlives
+//! the buffer, because a read of a changed file makes a new one. The editor drops the form when the
+//! tab closes or takes another path ([`forget`]).
 
 use std::collections::HashMap;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    WeakEntity, Window, div, px, relative,
+    AnyElement, App, AppContext as _, Context, Entity, Global, InteractiveElement, IntoElement,
+    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, WeakEntity, Window, div, px, relative,
 };
 use gpui_component::IconName;
-use gpui_component::input::{InputEvent, InputState};
-use kubiq_spaces::manifest::{Access, Limits, Manifest, Proc, Scope};
+use gpui_component::input::{EditorState, InputEvent, InputState, Position};
+use kubiq_proto::ids::ProjectId;
+use kubiq_proto::spaces::SpaceSettings;
+use kubiq_spaces::manifest::{Access, Limits, Manifest, Pane, Proc, Scope};
 use kubiq_spaces::manifest_edit::{self, Diagnosis, diagnose, entry};
 use kubiq_spaces::permissions::PermissionRow;
 use kubiq_spaces::scopes::{Effective, wanted};
@@ -23,15 +29,96 @@ use kubiq_spaces::work::{Problem, Severity};
 use kubiq_spaces::{api, manifest};
 use serde_json::{Value, json};
 
+use crate::app::{AppState, SaveFile};
+use crate::ext::viewer::{self, Claim, ViewerCtx, ViewerSpec};
+use crate::ext::{Registry, ids};
+use crate::state::WindowRegistry;
+use crate::state::editor::ViewLayout;
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{
     self, Status, Width, check_box_if, choice_group, form_group, ghost_button, icon_button,
     label_block, mono, pill_row, section_label, section_note, state_chip, status_line,
     text_field_with, type_tag,
 };
-use crate::ui::spaces::code::SaveSource;
-use crate::ui::spaces::editor::{After, MANIFEST, SourceEditor};
 use crate::ui::spaces::settings::ask_line;
+use crate::ui::viewer::surface;
+
+/// The form first, then the text. The base draws the text, which is the buffer of the tab.
+const LAYOUTS: &[ViewLayout] = &[ViewLayout::Preview, ViewLayout::Source];
+
+pub fn register(reg: &mut Registry<ViewerSpec>) {
+    viewer::register(
+        reg,
+        ViewerSpec {
+            id: ids::SPACE_MANIFEST_VIEWER,
+            label: "Space manifest",
+            claims,
+            layouts: LAYOUTS,
+            default_layout: ViewLayout::Preview,
+            language: None,
+            live_reload: true,
+            render,
+            menu: None,
+            header_left: None,
+            header_right: None,
+        },
+    );
+}
+
+/// A file with exactly the name of a manifest, in any folder. No built-in viewer names `.toml`, so a
+/// default is enough.
+pub fn claims(path: &str, _head: Option<&str>) -> Claim {
+    match path.rsplit('/').next() {
+        Some(manifest::FILE) => Claim::Default,
+        _ => Claim::No,
+    }
+}
+
+/// The forms of the open tabs, by the project and the key of the tab.
+#[derive(Default)]
+struct Forms(HashMap<(ProjectId, String), Entity<ManifestForm>>);
+
+impl Global for Forms {}
+
+/// The form of an open tab, when the tab has drawn it.
+pub fn form_of(project: ProjectId, tab: &str, cx: &App) -> Option<Entity<ManifestForm>> {
+    let forms = &cx.try_global::<Forms>()?.0;
+    forms.get(&(project, tab.to_string())).cloned()
+}
+
+/// Drop the form of a tab: the tab closed, or it has another path.
+pub fn forget(project: ProjectId, tab: &str, cx: &mut App) {
+    if cx.has_global::<Forms>() {
+        cx.global_mut::<Forms>()
+            .0
+            .remove(&(project, tab.to_string()));
+    }
+}
+
+fn render(ctx: &ViewerCtx<'_>, _: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+    let Some(project) = ctx.app.project(cx) else {
+        return div().into_any_element();
+    };
+    let tab = ctx.file.key();
+    let form = form_of(project, &tab, cx).unwrap_or_else(|| {
+        let app = cx.weak_entity();
+        let form = cx.new(|_| ManifestForm::new(app, tab.clone()));
+        // A project that left the window took its tabs with it, and nobody said so here.
+        let mut forms = std::mem::take(&mut cx.default_global::<Forms>().0);
+        forms.retain(|_, form| form.read(cx).buffer.upgrade().is_some());
+        forms.insert((project, tab), form.clone());
+        cx.default_global::<Forms>().0 = forms;
+        form
+    });
+    // The rules are those of the project that owns a linked workspace.
+    let project = WindowRegistry::read(cx).project_of(project);
+    let rules = &ctx.app.workbench.settings.host.spaces;
+    let editable = ctx.file.save_refusal().is_none();
+    form.update(cx, |form, cx| {
+        form.follow(ctx.buffer, editable, project, rules, cx)
+    });
+    surface().child(form).into_any_element()
+}
 
 /// What the text of a field becomes in the file.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,13 +151,24 @@ struct Field {
 
 /// The state of the form of one open `space.toml`.
 pub struct ManifestForm {
-    editor: WeakEntity<SourceEditor>,
+    app: WeakEntity<AppState>,
+    /// The key of its tab.
+    tab: String,
+    /// The buffer of the tab. The tab owns it.
+    buffer: WeakEntity<EditorState>,
+    _watched: Option<Subscription>,
+    /// The editor can save the file.
+    editable: bool,
+    /// The project that the tab is in, and the switches of the settings.
+    project: Option<ProjectId>,
+    rules: SpaceSettings,
+    scroll: ScrollHandle,
     /// The text that was read last, and what it says.
     text: Option<String>,
     seen: Diagnosis,
     /// The last manifest that read. The form shows it while the text does not read.
     good: Option<Manifest>,
-    /// The form can write: the space is a folder, and its manifest reads.
+    /// The form can write: the editor can save the file, and its text reads.
     live: bool,
     fields: HashMap<String, Field>,
     frame: u64,
@@ -78,18 +176,16 @@ pub struct ManifestForm {
     failed: Option<String>,
 }
 
-/// What stands in the place of the text while the user has the form in view. The form lives as long
-/// as the editor, in [`SourceEditor::form`].
-pub fn manifest_editor(
-    editor: &mut SourceEditor,
-    _: &mut Window,
-    cx: &mut Context<SourceEditor>,
-) -> AnyElement {
-    let this = cx.entity();
-    let form = editor
-        .form
-        .get_or_insert_with(|| cx.new(|cx| ManifestForm::new(&this, cx)));
-    form.clone().into_any_element()
+/// Replace the text of a buffer, and keep the place of the cursor and of the page. The user can undo
+/// it, and the tab hears it, as after typing. `set_value` does neither.
+fn put(state: &Entity<EditorState>, text: String, window: &mut Window, cx: &mut App) {
+    state.update(cx, |state, cx| {
+        let (at, scroll) = (state.selected_range(), state.scroll_offset());
+        state.replace_all(text, window, cx);
+        let end = state.text().len();
+        state.set_selected_range(at.start.min(end)..at.end.min(end), cx);
+        state.set_scroll_offset(scroll, cx);
+    });
 }
 
 fn owned(path: &[&str]) -> Vec<String> {
@@ -177,10 +273,16 @@ fn boxed(rows: Vec<AnyElement>) -> AnyElement {
 }
 
 impl ManifestForm {
-    pub fn new(editor: &Entity<SourceEditor>, cx: &mut Context<Self>) -> Self {
-        cx.observe(editor, |_, _, cx| cx.notify()).detach();
+    fn new(app: WeakEntity<AppState>, tab: String) -> Self {
         ManifestForm {
-            editor: editor.downgrade(),
+            app,
+            tab,
+            buffer: WeakEntity::new_invalid(),
+            _watched: None,
+            editable: false,
+            project: None,
+            rules: SpaceSettings::default(),
+            scroll: ScrollHandle::new(),
             text: None,
             seen: Diagnosis::default(),
             good: None,
@@ -188,6 +290,25 @@ impl ManifestForm {
             fields: HashMap::new(),
             frame: 0,
             failed: None,
+        }
+    }
+
+    /// Take what the tab has now, before the form draws.
+    fn follow(
+        &mut self,
+        buffer: &Entity<EditorState>,
+        editable: bool,
+        project: ProjectId,
+        rules: &SpaceSettings,
+        cx: &mut Context<Self>,
+    ) {
+        if self.buffer.entity_id() != buffer.entity_id() {
+            self.buffer = buffer.downgrade();
+            self._watched = Some(cx.observe(buffer, |_, _, cx| cx.notify()));
+        }
+        (self.editable, self.project) = (editable, Some(project));
+        if self.rules != *rules {
+            self.rules = rules.clone();
         }
     }
 
@@ -227,7 +348,7 @@ impl ManifestForm {
         manifest_edit::has(self.text.as_deref().unwrap_or_default(), path)
     }
 
-    /// Write one key into the text of the editor.
+    /// Write one key into the text of the tab.
     fn write(
         &mut self,
         path: &[String],
@@ -235,18 +356,16 @@ impl ManifestForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(editor) = self.editor.upgrade().filter(|_| self.live) else {
+        let Some(buffer) = self.buffer.upgrade().filter(|_| self.live) else {
             return;
         };
-        let Some(text) = editor.read(cx).manifest_text(cx) else {
-            return;
-        };
+        let text = buffer.read(cx).value().to_string();
         let path: Vec<&str> = path.iter().map(String::as_str).collect();
         match manifest_edit::set(&text, &path, value) {
             Ok(new) => {
                 self.failed = None;
                 if new != text {
-                    editor.update(cx, |editor, cx| editor.set_manifest_text(new, window, cx));
+                    put(&buffer, new, window, cx);
                 }
             }
             Err(why) => self.failed = Some(why),
@@ -558,7 +677,29 @@ impl ManifestForm {
                 self.faults(&format!("space.{key}"), &[]),
             )
         });
-        rows.into()
+        let mut rows: Vec<AnyElement> = rows.into();
+        let path = owned(&["space", "tags"]);
+        let tags = self.list(&path, &s.tags, "monitoring", window, cx);
+        let note = "Words that the list of spaces shows.";
+        rows.push(line("Tags", note, tags, self.faults("space.tags", &[])));
+        rows.push(self.pane(s.pane, cx));
+        rows
+    }
+
+    /// Where the tab of the space opens first.
+    fn pane(&self, pane: Pane, cx: &mut Context<Self>) -> AnyElement {
+        let path = owned(&["space", "pane"]);
+        let sides = [
+            (Pane::Centre, "Main view", Value::Null),
+            (Pane::Left, "Left dock", json!("left")),
+            (Pane::Right, "Right dock", json!("right")),
+            (Pane::Bottom, "Bottom dock", json!("bottom")),
+        ];
+        let selected = sides.iter().position(|(side, ..)| *side == pane);
+        let options = sides.map(|(_, label, value)| (label, path.clone(), value));
+        let choice = self.choice("manifest-pane", options.into(), selected.unwrap_or(0), cx);
+        let note = "A space in a side dock is a companion of what is in the main view.";
+        line("Opens in", note, choice, self.faults("space.pane", &[]))
     }
 
     fn entry_module(
@@ -821,16 +962,8 @@ impl ManifestForm {
             out.push(section_note("None."));
         }
         if self.live && !m.libs.is_empty() {
-            let pin = cx.listener(|this, _, window, cx| {
-                this.commit_all(window, cx);
-                let _ = this.editor.update(cx, |editor, cx| {
-                    editor.save_all(After::Pin, window, cx);
-                });
-            });
-            let pin = ghost_button("manifest-pin", None, "Pin", pin);
-            let pin = div().flex().child(pin).into_any_element();
-            let note = "Saves every file, and writes the hash of each library.";
-            out.push(line("Pin the libraries", note, pin, Vec::new()));
+            let words = "The Checks panel pins the libraries: it writes the hash of each one here.";
+            out.push(section_note(words));
         }
         out
     }
@@ -902,6 +1035,18 @@ impl ManifestForm {
         out
     }
 
+    /// Put the text of the tab in view, with the cursor at a place.
+    pub fn show_text(&mut self, line: u32, col: u32, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self.tab.clone();
+        let _ = self.app.update(cx, |app, cx| {
+            app.set_view_layout(&tab, ViewLayout::Source, cx)
+        });
+        if let Some(buffer) = self.buffer.upgrade() {
+            let at = Position::new(line.saturating_sub(1), col.saturating_sub(1));
+            buffer.update(cx, |state, cx| state.set_cursor_position(at, window, cx));
+        }
+    }
+
     /// Every problem. A click goes to its line in the text.
     fn problem_list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rows = self.seen.problems.iter().enumerate().map(|(ix, p)| {
@@ -911,10 +1056,7 @@ impl ManifestForm {
                 at => format!("Line {at}: {}", p.text),
             };
             let go = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                let _ = this.editor.update(cx, |editor, cx| {
-                    editor.show_form(false, cx);
-                    editor.go(MANIFEST.into(), at, col, window, cx);
-                });
+                this.show_text(at, col, window, cx)
             });
             div()
                 .id(("manifest-problem", ix))
@@ -953,35 +1095,27 @@ impl ManifestForm {
     }
 }
 
-/// What the settings say about the space that is edited, under the project that it runs in.
-fn rules(editor: &SourceEditor, id: &str, cx: &App) -> Effective {
-    let hub = editor.hub.read(cx);
-    let project = match hub.front() {
-        Some(space) => space.read(cx).project,
-        None => hub.project(),
-    };
-    hub.effective(project, id)
-}
-
 impl Render for ManifestForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let editor = self.editor.upgrade();
-        let text = editor.as_ref().and_then(|e| e.read(cx).manifest_text(cx));
-        self.read(text.unwrap_or_default());
+        if let Some(buffer) = self.buffer.upgrade() {
+            let same = |text: &String| crate::ui::runbook::holds(&buffer, text, cx);
+            if !self.text.as_ref().is_some_and(same) {
+                self.read(buffer.read(cx).value().to_string());
+            }
+        }
         self.frame += 1;
-        let editable = editor.as_ref().is_some_and(|e| e.read(cx).is_editable());
         let reads = self.seen.manifest.is_some();
-        self.live = editable && reads;
+        self.live = self.editable && reads;
 
         let mut body: Vec<AnyElement> = Vec::new();
-        if !editable {
+        if !self.editable {
             let words = "This manifest is read-only.";
             body.push(status_line(Status::Pending, words));
         }
         if !reads {
             let words = match self.good {
                 Some(_) => "The text does not read. The form shows the last text that did.",
-                None => "The text does not read. Correct it in the text view.",
+                None => "The text does not read. Correct it in Source.",
             };
             body.push(kit::banner("manifest-broken", Status::Error, words, None));
         }
@@ -990,8 +1124,8 @@ impl Render for ManifestForm {
             body.push(status_line(Status::Error, &words));
         }
         body.extend(self.problem_list(cx));
-        if let (Some(m), Some(editor)) = (self.good.clone(), editor) {
-            let rules = rules(editor.read(cx), &m.space.id, cx);
+        if let Some(m) = self.good.clone() {
+            let rules = self.rules.effective(self.project, &m.space.id);
             body.extend(self.sections(&m, &rules, window, cx));
         }
         // The fields of a row that went go with it.
@@ -999,14 +1133,15 @@ impl Render for ManifestForm {
         self.fields.retain(|_, field| field.frame == frame);
 
         let column = div().max_w(px(760.)).flex().flex_col().gap_4();
-        crate::ui::kit::scroll_area(
+        crate::ui::kit::scroll_area_with(
+            &self.scroll,
             div()
                 .id("space-manifest-form")
                 .size_full()
                 .overflow_y_scroll()
                 .p_4()
-                .on_action(cx.listener(|this, _: &SaveSource, window, cx| {
-                    // What the field holds is saved too. The editor takes the key after this.
+                .on_action(cx.listener(|this, _: &SaveFile, window, cx| {
+                    // What the field holds is saved too. The window saves the tab after this.
                     this.commit_all(window, cx);
                     cx.propagate();
                 }))

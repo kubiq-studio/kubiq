@@ -492,7 +492,8 @@ impl TabGroupRenderer for Skin {
         _window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let active_ix = group.active_ix();
+        // The panel on the screen. It is the first visible one when the selected one is hidden.
+        let front = group.active_panel().map(|panel| panel.view().entity_id());
         let mut active_tab_ix = 0usize;
         let mut next_tab_ix = 0usize;
         let tabs: Vec<_> = group
@@ -503,7 +504,7 @@ impl TabGroupRenderer for Skin {
             // it undrawn.
             .filter(|(_, panel)| panel.visible(cx))
             .flat_map(|(ix, panel)| {
-                let active = ix == active_ix;
+                let active = Some(panel.view().entity_id()) == front;
                 let info = tab_of(panel, cx);
                 // The other modes of the centre's rail entry are tabs beside its own, so the strip
                 // reads as one row of screens (`D316`).
@@ -568,8 +569,7 @@ impl TabGroupRenderer for Skin {
 
                 if let Some(icon) = info.icon.clone() {
                     tab = tab.child(
-                        Icon::new(icon)
-                            .with_size(Size::Size(theme::icon_sm()))
+                        icon.with_size(Size::Size(theme::icon_sm()))
                             .text_color(info.title_colour),
                     );
                 }

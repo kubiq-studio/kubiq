@@ -46,7 +46,7 @@ const said = (word: string) => new Promise<void>((done) => setTimeout(() => { co
 layout.set({
   centre: { direction: "column", groups: [
     { share: 0.7, panels: [{ id: "a", surface: a }] },
-    { share: 0.3, panels: [{ id: "b", surface: b, dock: true }] },
+    { share: 0.3, panels: [{ id: "b", surface: b, dock: 1 as any }] },
   ] },
 });
 await said("first");
@@ -68,7 +68,7 @@ for (const wrong of [{ split: "up" }, { near: "a", split: "x" }]) {
     let first = layout_at(&mut h, "first").centre.unwrap();
     assert_eq!(first.direction, Direction::Column);
     assert_eq!(first.groups[0].share, Some(0.7));
-    assert!(first.groups[1].panels[0].dock);
+    assert_eq!(first.groups[1].panels[0].dock, Some(true));
     assert_eq!(ids(&first), [["a"], ["b"]]);
 
     // The new stack stands beside `a`, in the place where `a` alone was.

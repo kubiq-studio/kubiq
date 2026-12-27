@@ -36,6 +36,8 @@ description = "Pods of a cluster, with logs."
 icon = "layout-dashboard"
 authors = ["Example"]
 license = "MIT"
+tags = ["kubernetes", "logs"] # words that the list of spaces shows, 12 at most
+pane = "right"                # where the space opens: centre (default), left, right or bottom
 
 [libs]                        # see "Libraries" below
 dagre = { path = "vendor/dagre.mjs", version = "3.1.5", license = "MIT", sha256 = "<64 hex digits>" }

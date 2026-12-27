@@ -100,12 +100,7 @@ pub fn commit(layout: &mut Layout, change: &LayoutChange) {
 
 /// Name, version, state, the pinned commands, and the tools of whoever writes the space.
 pub fn title_row(s: &SpaceView, cx: &mut Context<SpaceView>) -> impl IntoElement + use<> {
-    let icon = s
-        .manifest
-        .as_ref()
-        .and_then(|m| m.space.icon.as_deref())
-        .and_then(tone::icon)
-        .unwrap_or_else(|| Icon::new(IconName::Frame));
+    let icon = s.icon();
     let version = s
         .manifest
         .as_ref()
@@ -203,10 +198,10 @@ pub fn title_row(s: &SpaceView, cx: &mut Context<SpaceView>) -> impl IntoElement
         .when(has_pinned, |this| {
             this.child(div().w(px(1.)).h(px(18.)).mx_1().bg(theme::border()))
         })
-        .when(!s.commands.is_empty(), |this| {
+        .when(!s.commands.is_empty() || s.editable, |this| {
             this.child(icon_button(
                 "commands",
-                IconName::SquareTerminal,
+                IconName::EllipsisVertical,
                 "Commands",
                 s.menu,
                 cx.listener(|this, _, _, cx| {
@@ -237,7 +232,7 @@ pub fn title_row(s: &SpaceView, cx: &mut Context<SpaceView>) -> impl IntoElement
             "Developer tools",
             s.dev.open,
             cx.listener(|this, _, _, cx| {
-                this.dev.open = !this.dev.open;
+                this.dev.toggle();
                 cx.notify();
             }),
         ))
@@ -314,6 +309,14 @@ pub fn body(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                 .clone()
                 .filter(|t| centre.panels.iter().any(|p| p.id == *t))
                 .or(front);
+        }
+        // The row of the space has its name already, so one panel alone needs no title of its own.
+        let alone = left.is_none() && right.is_none() && bottom.is_none();
+        if let ([only], [], true) = (&mut centre.panels[..], &centre.groups[..], alone)
+            && !only.closable
+            && only.badge.is_none()
+        {
+            only.title.clear();
         }
         let meter = s.meter.clone();
         let split = |name, size: Option<f32>| size.map(|size| splitter(&space, name, size));

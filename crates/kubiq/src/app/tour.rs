@@ -28,6 +28,8 @@ use crate::state::about::AboutTab;
 use crate::state::new_agent::NewAgentOpen;
 use crate::state::settings::SettingsSection;
 use crate::state::sink::ProjectNav;
+use crate::ui::spaces::dev::Tool;
+use crate::ui::spaces::view::SpaceView;
 
 /// The file the capture in flight writes to. A static, because [`AppState::shoot_window`] takes a
 /// plain function pointer.
@@ -269,20 +271,16 @@ fn project_section(s: &mut AppState, id: SlotId, cx: &mut Context<AppState>) {
     s.set_sink_project_nav(ProjectNav(id), cx);
 }
 
-/// Open the example space with this id, with its code beside it or not, and then do `then`
-/// with its view. A step after it finds the space running.
+/// Find the example space with this id and do `then` with its folder.
 fn example(
     s: &mut AppState,
     id: &'static str,
-    beside: bool,
     window: &mut Window,
     cx: &mut Context<AppState>,
-    then: impl FnOnce(&mut AppState, u64, &mut Window, &mut Context<AppState>) + 'static,
+    then: impl FnOnce(&mut AppState, String, &mut Window, &mut Context<AppState>) + 'static,
 ) {
     use kubiq_spaces::work::{WorkOp, WorkReply};
-    s.set_rail_mode(RailMode::SPACES, cx);
-    let shell = s.spaces_shell(window, cx);
-    let (hub, code) = (s.spaces_hub(window, cx), shell.read(cx).code.clone());
+    let hub = s.spaces_hub(window, cx);
     let project = s.project(cx);
     let app = cx.weak_entity();
     hub.update(cx, |hub, _| {
@@ -293,119 +291,65 @@ fn example(
             let Some(space) = spaces.into_iter().find(|s| s.id == id) else {
                 return tracing::error!("tour: no space {id}");
             };
-            code.update(cx, |code, cx| code.open(space.path, beside, window, cx));
-            let front = code.read(cx).hub.read(cx).active;
-            let _ = app.update(cx, |s, cx| {
-                if let Some(instance) = front {
-                    then(s, instance, window, cx);
-                }
-            });
-        })
+            let _ = app.update(cx, |s, cx| then(s, space.path, window, cx));
+        });
     });
 }
 
-/// The spaces: the card, a space that runs, and its code beside it. In order, because each one
+/// Run an example in the mode of spaces. A step after it finds the space running.
+fn run_example(
+    s: &mut AppState,
+    id: &'static str,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+    then: impl FnOnce(&mut SpaceView) + 'static,
+) {
+    s.set_rail_mode(RailMode::SPACES, cx);
+    s.spaces_shell(window, cx);
+    example(s, id, window, cx, |s, path, window, cx| {
+        let hub = s.spaces_hub(window, cx);
+        let view = hub.update(cx, |hub, cx| {
+            let project = hub.project();
+            hub.open(path, project, window, cx)
+        });
+        view.update(cx, |view, cx| {
+            then(view);
+            cx.notify();
+        });
+    });
+}
+
+/// The spaces: the card, a space that runs, its tools and its manifest. In order, because each one
 /// uses what the last one started.
 fn spaces() -> Vec<Step> {
-    use crate::ui::spaces::editor::SourceEditor;
-    fn editor(
-        s: &AppState,
-        instance: u64,
-        cx: &mut Context<AppState>,
-        f: impl FnOnce(&mut SourceEditor, &mut Context<SourceEditor>),
-    ) {
-        let code = s.spaces.shell().map(|shell| shell.read(cx).code.clone());
-        let editor = code.and_then(|code| code.read(cx).editor(instance).cloned());
-        if let Some(editor) = editor {
-            editor.update(cx, f);
-        }
-    }
     vec![
         step("spaces-consent", |s, window, cx| {
-            example(
-                s,
-                "studio.kubiq.docker-live",
-                false,
-                window,
-                cx,
-                |_, _, _, _| {},
-            );
+            run_example(s, "studio.kubiq.docker-live", window, cx, |_| {});
         }),
         step("spaces-start", |s, window, cx| {
-            example(s, "studio.kubiq.kanban", false, window, cx, |_, _, _, _| {});
+            run_example(s, "studio.kubiq.kanban", window, cx, |_| {});
         }),
         step("spaces-canvas", |s, window, cx| {
-            example(s, "studio.kubiq.kanban", false, window, cx, |_, _, _, _| {});
+            run_example(s, "studio.kubiq.kanban", window, cx, |_| {});
         }),
         step("spaces-forms", |s, window, cx| {
-            example(
-                s,
-                "studio.kubiq.release-form",
-                false,
-                window,
-                cx,
-                |_, _, _, _| {},
-            );
+            run_example(s, "studio.kubiq.release-form", window, cx, |_| {});
         }),
-        step("spaces-source-code", |s, window, cx| {
-            example(
-                s,
-                "studio.kubiq.release-form",
-                true,
-                window,
-                cx,
-                |s, id, _, cx| {
-                    editor(s, id, cx, |editor, cx| {
-                        editor.open("src/main.tsx".into(), cx)
-                    });
-                },
-            );
+        step("spaces-tools", |s, window, cx| {
+            run_example(s, "studio.kubiq.release-form", window, cx, |view| {
+                view.dev.show(Tool::Checks)
+            });
         }),
-        step("spaces-source-files", |s, window, cx| {
+        step("spaces-manifest", |s, window, cx| {
             example(
                 s,
                 "studio.kubiq.docker-live",
-                true,
                 window,
                 cx,
-                |_, _, _, _| {},
-            );
-        }),
-        step("spaces-source-manifest", |s, window, cx| {
-            example(
-                s,
-                "studio.kubiq.docker-live",
-                true,
-                window,
-                cx,
-                |s, id, _, cx| {
-                    editor(s, id, cx, |editor, cx| {
-                        editor.open("space.toml".into(), cx);
-                        editor.show_form(true, cx);
-                    });
+                |s, path, _, cx| {
+                    let file = std::path::Path::new(&path).join("space.toml");
+                    s.open_path_at(&file, None, cx);
                 },
-            );
-        }),
-        step("spaces-source-tests-run", |s, window, cx| {
-            example(
-                s,
-                "studio.kubiq.release-form",
-                true,
-                window,
-                cx,
-                |s, id, _, cx| {
-                    editor(s, id, cx, |editor, cx| editor.run_tests(cx));
-                },
-            );
-        }),
-        step("spaces-source-tests", |s, window, cx| {
-            example(
-                s,
-                "studio.kubiq.release-form",
-                true,
-                window,
-                cx,
-                |_, _, _, _| {},
             );
         }),
     ]
