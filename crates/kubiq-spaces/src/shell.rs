@@ -4,10 +4,12 @@
 use serde_json::Value;
 
 use crate::grants::shell_key;
-use crate::manifest::{Shell, arg_pattern};
-use crate::powers::{CallError, Env, text};
+use crate::manifest::{Proc, Shell, arg_pattern};
+use crate::powers::{self, CallError, Env, text};
 use crate::programs::Ready;
-use crate::services;
+
+/// By its full path, so nothing in `PATH` can stand in its place.
+const SH: &str = "/bin/sh";
 
 /// The variables of the shell, each with its value.
 pub(crate) type Variables = Vec<(String, String)>;
@@ -87,11 +89,41 @@ pub(crate) fn row<'a>(
     Ok((spec, variables))
 }
 
+/// The shell with the line of the manifest, ready to start as a program of `proc` does: the same clean
+/// environment, folder and group. The values are in its variables only.
+fn prepare(env: &Env, spec: &Shell, variables: Variables) -> Result<Ready, CallError> {
+    if cfg!(not(unix)) {
+        return Err(CallError::fail(
+            "shell: the lines of the shell are not on Windows yet.",
+        ));
+    }
+    let row = Proc {
+        name: spec.name.clone(),
+        program: SH.into(),
+        env: spec.env.clone(),
+        ..Proc::default()
+    };
+    let mut command = powers::proc_command(env, &row, &["-c".into(), spec.command.clone()]);
+    command.envs(variables);
+    Ok(Ready {
+        name: row.name,
+        program: row.program,
+        command,
+    })
+}
+
 pub(crate) fn run(env: &Env, op: &str, args: &Value) -> Result<Value, CallError> {
     match op {
         "shell.run" => {
-            let (_spec, _variables) = row(env, args, false)?;
-            Err(services::not_built(op))
+            let (spec, variables) = row(env, args, false)?;
+            let ready = prepare(env, spec, variables)?;
+            powers::run_to_end(ready, spec.timeout_ms, args).map_err(|mut e| {
+                // The runner is the one of `proc`, and the author looks for `shell`.
+                if let Some(rest) = e.message.strip_prefix("proc:") {
+                    e.message = format!("shell:{rest}");
+                }
+                e
+            })
         }
         _ => Err(CallError::fail(format!("unknown call `{op}`"))),
     }
@@ -99,6 +131,6 @@ pub(crate) fn run(env: &Env, op: &str, args: &Value) -> Result<Value, CallError>
 
 /// The program of `shell.spawn`. `programs.rs` runs it as it runs one of `proc.spawn`.
 pub(crate) fn ready(env: &Env, args: &Value) -> Result<Ready, CallError> {
-    let (_spec, _variables) = row(env, args, true)?;
-    Err(services::not_built("shell.spawn"))
+    let (spec, variables) = row(env, args, true)?;
+    prepare(env, spec, variables)
 }

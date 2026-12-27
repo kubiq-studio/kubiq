@@ -1553,6 +1553,9 @@ impl Coordinator {
             tracing::warn!("Kubiq's own MCP servers are not available: {error:#}");
         })
         .ok();
+        if let Some(mcp) = &mcp {
+            spaces.serve_tools(mcp.desk());
+        }
 
         // A run directory outlives its pane only when Kubiq did not get to close it, and no pane
         // from a previous process is still running, so the sweep happens once here.
@@ -11419,6 +11422,9 @@ impl Coordinator {
                         folder: (record.runs_on.is_none()).then(|| PathBuf::from(&record.path)),
                     });
                     let _ = answer.send(place);
+                }
+                SpacesAsk::Facts { project, answer } => {
+                    let _ = answer.send(self.project_facts(project));
                 }
                 SpacesAsk::Show {
                     key,

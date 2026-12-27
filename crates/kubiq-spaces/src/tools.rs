@@ -3,13 +3,236 @@
 //! The table [`READS`] is plain data, because the card and the settings need it too. The rest is
 //! for the host.
 
-/// The tools that only read. One that is not here can change something.
-pub const READS: &[(&str, &[&str])] = &[];
+type Table = &'static [(&'static str, &'static [&'static str])];
 
-pub fn reads(server: &str, tool: &str) -> bool {
-    READS
+/// The tools that only read. One that is not here can change something. A test of the host compares
+/// this, [`WRITES`] and [`REFUSED`] with the catalogue, so a new tool of Kubiq needs a decision.
+pub const READS: Table = &[
+    ("project-info", &["project_info", "list_workspaces"]),
+    (
+        "manage-kubiq-tasks",
+        &["overview", "search_tasks", "list_tags", "get_task"],
+    ),
+    (
+        "kubiq-doc",
+        &[
+            "list_annotated_docs",
+            "list_my_docs",
+            "read_doc",
+            "doc_changes",
+        ],
+    ),
+    (
+        "kubiq-kb",
+        &["list_kb_sources", "list_kb_documents", "read_kb_document"],
+    ),
+    (
+        "kubiq-archify",
+        &[
+            "archify_schema",
+            "archify_guide",
+            "archify_validate",
+            "archify_layout",
+        ],
+    ),
+    (
+        "kubiq-help",
+        &[
+            "list_help_pages",
+            "read_help_page",
+            "search_help",
+            "help_for_context",
+        ],
+    ),
+    (
+        "kubiq-nav",
+        &["find_definition", "find_references", "project_symbols"],
+    ),
+    (
+        "kubiq-runbook",
+        &[
+            "runbook_guide",
+            "read_runbook",
+            "ready_steps",
+            "runbook_changes",
+            "read_output",
+            "list_runs",
+        ],
+    ),
+    ("kubiq-notebook", &["list_notebooks", "read_notebook"]),
+    ("kubiq-tests", &["tests_config_get", "tests_results"]),
+    ("kubiq-items", &["my_item", "my_pull_request"]),
+    (
+        "kubiq-sql-read",
+        &[
+            "list_connections",
+            "list_objects",
+            "describe_table",
+            "table_properties",
+            "object_properties",
+            "object_ddl",
+            "list_roles",
+            "list_tablespaces",
+            "list_settings",
+            "list_activity",
+            "preview_changes",
+            "export_dbml",
+            "query",
+            "collections",
+            "find",
+            "aggregate",
+            "sample_schema",
+            "get_blob",
+            "explain",
+            "analyze_plan",
+            "read_plan",
+            "compare_plans",
+            "try_index",
+        ],
+    ),
+    (
+        "kubiq-store-read",
+        &["connections", "roots", "list", "stat", "read_text"],
+    ),
+];
+
+/// The tools that a space may call and that change something: a file, the board, a view of the
+/// window. A tool of an edition is in no table and counts as one of these.
+pub const WRITES: Table = &[
+    (
+        "manage-kubiq-tasks",
+        &[
+            "create_tag",
+            "create_task",
+            "update_task",
+            "delete_task",
+            "add_todo",
+            "update_todo",
+            "delete_todo",
+        ],
+    ),
+    // `list_annotations` can write the file beside a document that has none.
+    (
+        "kubiq-doc",
+        &[
+            "write_doc",
+            "list_annotations",
+            "annotate_doc",
+            "reply_annotation",
+            "resolve_annotation",
+        ],
+    ),
+    (
+        "kubiq-kb",
+        &[
+            "write_kb_document",
+            "create_kb_entry",
+            "rename_kb_entry",
+            "delete_kb_entry",
+            "sync_kb_source",
+        ],
+    ),
+    ("kubiq-archify", &["archify_render", "archify_new"]),
+    (
+        "kubiq-runbook",
+        &[
+            "write_runbook",
+            "move_cell",
+            "delete_cell",
+            "rename_cell",
+            "edit_cell",
+            "insert_cell",
+        ],
+    ),
+    (
+        "kubiq-notebook",
+        &["edit_cell", "insert_cell", "delete_cell", "move_cell"],
+    ),
+    ("kubiq-tests", RUN_CODE),
+    (
+        "kubiq-items",
+        &["propose_line_comment", "propose_reply", "propose_summary"],
+    ),
+    (
+        "kubiq-sql-read",
+        &[
+            "open_editor",
+            "read_editor",
+            "edit_editor",
+            "run_editor",
+            "save_plan",
+            "show_plan",
+            "annotate_plan",
+            "propose",
+            "export_table",
+        ],
+    ),
+    ("kubiq-store-read", &["download"]),
+];
+
+/// The tools of `kubiq-tests` that start a program of the project. The card says so.
+const RUN_CODE: &[&str] = &["tests_list", "tests_run"];
+
+/// Single tools that no space may call, with the reason. `manifest::NO_TOOLS` has whole servers.
+pub const REFUSED: &[(&str, &[&str], &str)] = &[
+    ("project-info", &["whoami"], "a space is not an agent"),
+    (
+        "project-info",
+        &["create_workspace"],
+        "only the definition of an agent can allow it",
+    ),
+    (
+        "manage-kubiq-tasks",
+        &["add_comment"],
+        "the comment would carry the name of an agent. `tasks.comment` carries the name of the space",
+    ),
+    (
+        "kubiq-runbook",
+        &["request_run", "request_check"],
+        "the user answers it in the conversation of an agent",
+    ),
+    (
+        "kubiq-notebook",
+        &["run_cells", "kernel"],
+        "a cell can start any program, and no line of the manifest shows it",
+    ),
+    (
+        "kubiq-tests",
+        &["tests_cancel"],
+        "it can stop a run of another project",
+    ),
+    (
+        "kubiq-items",
+        &["comment_on_item", "set_item_state", "open_pull_request"],
+        "it acts with the account of the user. Use `connections`",
+    ),
+];
+
+fn has(table: Table, server: &str, tool: &str) -> bool {
+    table
         .iter()
         .any(|(s, tools)| *s == server && tools.contains(&tool))
+}
+
+pub fn reads(server: &str, tool: &str) -> bool {
+    has(READS, server, tool)
+}
+
+/// Is the tool in one of the two tables of what a space may call?
+pub fn known(server: &str, tool: &str) -> bool {
+    reads(server, tool) || has(WRITES, server, tool)
+}
+
+/// Why no space may call this tool, when that is so.
+pub fn refused(server: &str, tool: &str) -> Option<&'static str> {
+    let mut rows = REFUSED.iter();
+    rows.find(|(s, tools, _)| *s == server && tools.contains(&tool))
+        .map(|(_, _, why)| *why)
+}
+
+/// Does the tool start a program of the project?
+pub fn runs_code(server: &str, tool: &str) -> bool {
+    server == "kubiq-tests" && RUN_CODE.contains(&tool)
 }
 
 #[cfg(feature = "engine")]
@@ -17,12 +240,14 @@ pub use engine::*;
 
 #[cfg(feature = "engine")]
 mod engine {
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
     use serde::{Deserialize, Serialize};
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
-    use super::reads;
+    use super::{reads, refused};
     use crate::grants::tools_key;
     use crate::powers::{CallError, Code, Env, text};
     use crate::services::{self, Caller};
@@ -33,17 +258,20 @@ mod engine {
     pub const ANSWER_CAP: usize = 1 << 20;
     /// Calls of one space at the same time.
     pub const AT_ONCE: usize = 4;
+    /// The script waits this long for one answer.
+    pub const WAIT: Duration = Duration::from_secs(120);
 
     /// The calls of one space that run now.
     #[derive(Debug, Default)]
-    pub struct Gate(AtomicUsize);
+    pub struct Gate(Arc<AtomicUsize>);
 
-    /// One call that runs. Its place is free again when this goes.
-    pub(crate) struct Place<'a>(&'a Gate);
+    /// One call that runs. Its place is free again when this goes. The thread of the handler holds it,
+    /// so a call that ran out of time still counts until its handler ends.
+    pub(crate) struct Place(Arc<AtomicUsize>);
 
     impl Gate {
-        pub(crate) fn enter(&self) -> Result<Place<'_>, CallError> {
-            let place = Place(self);
+        pub(crate) fn enter(&self) -> Result<Place, CallError> {
+            let place = Place(self.0.clone());
             match self.0.fetch_add(1, Ordering::SeqCst) < AT_ONCE {
                 true => Ok(place),
                 false => Err(CallError::fail(format!(
@@ -53,9 +281,9 @@ mod engine {
         }
     }
 
-    impl Drop for Place<'_> {
+    impl Drop for Place {
         fn drop(&mut self) {
-            self.0.0.fetch_sub(1, Ordering::SeqCst);
+            self.0.fetch_sub(1, Ordering::SeqCst);
         }
     }
 
@@ -89,7 +317,8 @@ mod engine {
     fn may_call(env: &Env, server: &str, tool: &str) -> Result<(), CallError> {
         let mut rows = env.manifest.permissions.tools.iter();
         let named = rows.any(|r| r.server == server && r.tools.iter().any(|t| t == tool));
-        if !named || crate::manifest::NO_TOOLS.contains(&server) {
+        let never = crate::manifest::NO_TOOLS.contains(&server) || refused(server, tool).is_some();
+        if !named || never {
             let cut = |text| crate::runtime::cut(text, 64);
             return Err(CallError::not_granted(
                 "tools",
@@ -112,29 +341,97 @@ mod engine {
     pub(crate) fn run(env: &Env, op: &str, args: &Value) -> Result<Value, CallError> {
         match op {
             "tools.list" => {
-                let _host = services::of(&env.services.tools, "tools")?;
-                Err(services::not_built(op))
+                let host = services::of(&env.services.tools, "tools")?;
+                let rows = env.manifest.permissions.tools.iter();
+                let named = rows.flat_map(|r| r.tools.iter().map(|tool| (&r.server, tool)));
+                let list = named
+                    .filter(|(server, tool)| may_call(env, server, tool).is_ok())
+                    .filter_map(|(server, tool)| host.describe(server, tool))
+                    .map(|t| {
+                        json!({
+                            "server": t.server,
+                            "name": t.name,
+                            "description": t.description,
+                            "schema": t.schema,
+                            "reads": reads(&t.server, &t.name),
+                        })
+                    });
+                Ok(Value::Array(list.collect()))
             }
             "tools.call" => {
                 let (server, tool) = (text(args, "server")?, text(args, "tool")?);
                 may_call(env, &server, &tool)?;
-                match args.get("args") {
-                    None | Some(Value::Null | Value::Object(_)) => {}
+                let given = match args.get("args") {
+                    None | Some(Value::Null) => json!({}),
+                    Some(given @ Value::Object(_)) => given.clone(),
                     Some(_) => return Err(CallError::fail("tools: `args` must be an object.")),
-                }
-                if args["args"].to_string().len() > ARGS_CAP {
+                };
+                if given.to_string().len() > ARGS_CAP {
                     return Err(CallError::new(
                         Code::TooLarge,
                         format!("tools: `args` is larger than {} KiB.", ARGS_CAP >> 10),
                     ));
                 }
-                let _project = workbench::project_for(env, args)?;
-                let _host = services::of(&env.services.tools, "tools")?;
-                let _place = env.live.gate.enter()?;
-                Err(services::not_built(op))
+                let project = workbench::project_for(env, args)?;
+                let host = services::of(&env.services.tools, "tools")?.clone();
+                if host.describe(&server, &tool).is_none() {
+                    return Err(CallError::new(
+                        Code::NotFound,
+                        format!("tools: this Kubiq has no tool `{tool}` of `{server}`."),
+                    ));
+                }
+                let place = env.live.gate.enter()?;
+                let caller = Caller::of(env);
+                let name = tool.clone();
+                let answer = in_time(place, WAIT, &name, move || {
+                    host.call(&caller, project.as_deref(), &server, &tool, &given)
+                })?;
+                if answer.to_string().len() > ANSWER_CAP {
+                    return Err(CallError::new(
+                        Code::TooLarge,
+                        format!(
+                            "tools: the answer of `{name}` is larger than {} MiB. Ask for less.",
+                            ANSWER_CAP >> 20
+                        ),
+                    ));
+                }
+                Ok(answer)
             }
             _ => Err(CallError::fail(format!("unknown call `{op}`"))),
         }
+    }
+
+    /// Run a handler on a thread of its own and wait for it. Nothing can stop a handler, so one that
+    /// is too slow ends by itself, and keeps its place until then.
+    fn in_time(
+        place: Place,
+        wait: Duration,
+        tool: &str,
+        handler: impl FnOnce() -> Result<Value, CallError> + Send + 'static,
+    ) -> Result<Value, CallError> {
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("space-tool".into())
+            .spawn(move || {
+                let answer = handler();
+                drop(place);
+                let _ = tell.send(answer);
+            })
+            .map_err(|_| CallError::fail("The host cannot start a worker thread."))?;
+        told.recv_timeout(wait).unwrap_or_else(|e| {
+            Err(match e {
+                std::sync::mpsc::RecvTimeoutError::Timeout => CallError::new(
+                    Code::Timeout,
+                    format!(
+                        "tools: `{tool}` gave no answer in {} s. What it started can still run.",
+                        wait.as_secs()
+                    ),
+                ),
+                std::sync::mpsc::RecvTimeoutError::Disconnected => {
+                    CallError::fail("The call failed inside the host.")
+                }
+            })
+        })
     }
 
     /// `tools` of the scene of a test.
@@ -142,6 +439,8 @@ mod engine {
     #[serde(default, deny_unknown_fields)]
     pub struct Scene {
         pub list: Vec<Tool>,
+        /// What each tool answers, by `server/tool`. `{"error": "…"}` alone is a failure.
+        pub answers: std::collections::BTreeMap<String, Value>,
     }
 
     impl ToolHost for Fake {
@@ -155,11 +454,22 @@ mod engine {
             &self,
             _: &Caller,
             _: Option<&str>,
-            _: &str,
-            _: &str,
+            server: &str,
+            tool: &str,
             _: &Value,
         ) -> Result<Value, CallError> {
-            Err(services::not_built("tools.call"))
+            let key = format!("{server}/{tool}");
+            let answer = self.scene(|s| s.tools.answers.get(&key).cloned());
+            let answer = answer.ok_or_else(|| {
+                CallError::fail(format!("tools: the scene has no answer for `{key}`."))
+            })?;
+            match answer.as_object() {
+                Some(only) if only.len() == 1 && only.contains_key("error") => {
+                    let why = only["error"].as_str().unwrap_or("The tool failed.");
+                    Err(CallError::fail(format!("tools: {why}")))
+                }
+                _ => Ok(answer),
+            }
         }
     }
 
@@ -171,5 +481,36 @@ mod engine {
         assert!(gate.enter().is_err());
         inside.pop();
         assert!(gate.enter().is_ok());
+    }
+
+    /// The script goes on, and the slow handler still has its place.
+    #[test]
+    fn a_slow_handler_keeps_its_place_after_the_time_is_up() {
+        let gate = Gate::default();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let slow = in_time(
+            gate.enter().unwrap(),
+            Duration::from_millis(20),
+            "slow",
+            move || {
+                let _ = wait.recv();
+                Ok(Value::Null)
+            },
+        );
+        assert_eq!(slow.unwrap_err().code, Code::Timeout);
+        assert_eq!(gate.0.load(Ordering::SeqCst), 1);
+        let empty = || {
+            let end = std::time::Instant::now() + Duration::from_secs(5);
+            while gate.0.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            gate.0.load(Ordering::SeqCst) == 0
+        };
+        go.send(()).unwrap();
+        assert!(empty());
+        // A handler that panics gives an error, and its place is free again.
+        let e = in_time(gate.enter().unwrap(), WAIT, "bad", || panic!("on purpose"));
+        assert_eq!(e.unwrap_err().code, Code::Failed);
+        assert!(empty());
     }
 }

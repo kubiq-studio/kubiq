@@ -612,9 +612,16 @@ fn asks_0_5(
                 tools_key(&row.server, read),
                 "tools",
                 format!(
-                    "{text} `{}`: {}.{}",
+                    "{text} `{}`: {}.{}{}",
                     row.server,
                     listed(&tools),
+                    match tools
+                        .iter()
+                        .any(|t| crate::tools::runs_code(&row.server, t))
+                    {
+                        true => " They run code of the project on this computer.",
+                        false => "",
+                    },
                     outlets.leak("what they answer")
                 ),
                 risk,

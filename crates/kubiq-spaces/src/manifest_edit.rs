@@ -72,6 +72,18 @@ pub fn diagnose(text: &str) -> Diagnosis {
                         Severity::Warning,
                     ));
                 }
+                if !shell.params.is_empty()
+                    && let Some(what) = manifest::shell_reads_again(&shell.command)
+                {
+                    problems.push(problem(
+                        &format!(
+                            "permissions.shell.{}: `{what}` can read a value as code, also inside double quotes. Only the expressions of `params` protect the line then.",
+                            shell.name
+                        ),
+                        key_place(text, "permissions.shell"),
+                        Severity::Warning,
+                    ));
+                }
             }
             Diagnosis {
                 asks: grants::asks(&manifest, &Asker::default()),

@@ -15,8 +15,8 @@ mod tools;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use kubiq_proto::bus::{ClientId, Mailbox, Voice};
@@ -40,6 +40,7 @@ pub use kubiq_spaces::worker::main_if_worker;
 
 use crate::connectors::store::Store;
 use crate::mcp::WorkAccess;
+use crate::mcp::server::Desk;
 use crate::settings::Settings;
 
 /// How long a question to the run loop may wait.
@@ -73,6 +74,11 @@ pub enum SpacesAsk {
         cwd: Option<String>,
         answer: flume::Sender<Option<Place>>,
     },
+    /// What a tool of an agent in `project` would know about it.
+    Facts {
+        project: ProjectId,
+        answer: flume::Sender<crate::mcp::ProjectFacts>,
+    },
     /// Say [`SpacesEvent::Show`] to the window that owns the agent with this key. `false` when none
     /// does.
     Show {
@@ -93,6 +99,8 @@ pub struct Shared {
     wake: Voice,
     work: WorkAccess,
     missions: crate::mission::Handle,
+    /// The tools of the agents. The listener starts after the spaces, and owns them.
+    desk: OnceLock<Weak<Desk>>,
 }
 
 impl Shared {
@@ -266,6 +274,7 @@ impl Spaces {
             wake,
             work,
             missions,
+            desk: OnceLock::new(),
         };
         Spaces {
             shared: Arc::new(shared),
@@ -273,6 +282,11 @@ impl Spaces {
             pictures: Arc::default(),
             tickets: Arc::default(),
         }
+    }
+
+    /// Give the power `tools` the handlers of the listener.
+    pub fn serve_tools(&self, desk: Weak<Desk>) {
+        let _ = self.shared.desk.set(desk);
     }
 
     pub fn shared(&self) -> &Arc<Shared> {

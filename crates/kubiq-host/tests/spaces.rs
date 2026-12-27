@@ -11,7 +11,8 @@ use agent_manager::credentials::MemorySecretStore;
 use kubiq_host::config::{ConfigRoot, RootSource};
 use kubiq_host::connectors::store::{Store, Token};
 use kubiq_host::coordinator;
-use kubiq_host::mcp::{AgentFacts, ProjectFacts, WorkAccess, spaces_reach};
+use kubiq_host::mcp::catalogue::{ServerSpec, ToolSpec};
+use kubiq_host::mcp::{AgentFacts, ProjectFacts, WorkAccess, ext, spaces_reach};
 use kubiq_host::projects::Projects;
 use kubiq_host::settings::Settings;
 use kubiq_host::spaces::{Place, Spaces, SpacesAsk};
@@ -21,12 +22,13 @@ use kubiq_host::store::memory::{
 use kubiq_host::work::Work;
 use kubiq_proto::bus::{self, Client, ClientId, Hub, To};
 use kubiq_proto::connectors::ProviderId;
-use kubiq_proto::ids::{ConnectionId, ProjectId};
-use kubiq_proto::messages::Message;
+use kubiq_proto::ids::{ConnectionId, PaneId, ProjectId};
+use kubiq_proto::messages::{Message, TaskField};
 use kubiq_proto::settings::{HostSettings, SettingsLayer};
 use kubiq_proto::spaces::{
     Event, Look, Picture, Request, SpaceScope, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
+use kubiq_proto::work::{AgentId, Level};
 use kubiq_spaces::proto::Chosen;
 use serde_json::{Value, json};
 
@@ -34,7 +36,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 fn main() {
     kubiq_host::spaces::main_if_worker();
-    let tests: [(&str, fn()); 5] = [
+    let tests: [(&str, fn()); 6] = [
         (
             "a_window_runs_a_space_of_its_project",
             a_window_runs_a_space_of_its_project,
@@ -42,6 +44,10 @@ fn main() {
         (
             "the_settings_end_a_space_and_a_scope",
             the_settings_end_a_space_and_a_scope,
+        ),
+        (
+            "a_space_calls_the_tools_of_the_agents",
+            a_space_calls_the_tools_of_the_agents,
         ),
         (
             "an_agent_makes_tests_and_uses_a_space",
@@ -101,6 +107,31 @@ fn write(root: &Path, files: &[(&str, &str)]) {
     }
 }
 
+/// The MCP server of an edition, registered as an edition does it. It says who calls.
+fn edition() -> ext::Registry {
+    static SERVER: ServerSpec = ServerSpec {
+        name: "of-an-edition",
+        title: "",
+        description: "",
+        tools: &[ToolSpec {
+            name: "who",
+            description: "Say who calls.",
+            schema: r#"{"type": "object"}"#,
+        }],
+    };
+    let mut registry = ext::Registry::new();
+    registry.register(ext::ExtServer {
+        spec: &SERVER,
+        call: Arc::new(|ctx, _, _| {
+            let facts = ctx.facts;
+            let agent = facts.key.parse::<AgentId>().is_ok() || facts.key.parse::<PaneId>().is_ok();
+            let text = format!("{} {} {agent} {}", facts.key, facts.name, facts.cwd);
+            Ok(Value::String(text))
+        }),
+    });
+    registry
+}
+
 struct Window {
     ui: Client,
     _hub: Hub,
@@ -122,7 +153,7 @@ impl Window {
             Box::new(MemoryProjectStore::new()),
             Box::new(MemoryPreferenceStore::new()),
         );
-        coordinator::start(
+        coordinator::start_with(
             host,
             config,
             projects,
@@ -132,6 +163,14 @@ impl Window {
             kubiq_host::runners::Registry::with_defaults(),
             pending,
             kubiq_host::drone_modes::DroneModes::new(None, Default::default()),
+            kubiq_host::runbook::Registry::new(),
+            kubiq_host::ext::Registry::new(),
+            edition(),
+            kubiq_test::adapter::Registry::with_defaults(),
+            kubiq_host::discovery::Registry::with_defaults(),
+            kubiq_host::data::Registry::with_defaults(),
+            kubiq_host::figures::Registry::with_defaults(),
+            false,
         );
         let ui = hub.connect();
         let folder = tempfile::tempdir().unwrap();
@@ -300,6 +339,177 @@ fn the_settings_end_a_space_and_a_scope() {
     window.line("proc hi granted");
 }
 
+const TOOLS_TOML: &str = r#"manifest = 1
+[space]
+id = "test.board"
+name = "Board"
+version = "1.0.0"
+api = "0.5"
+[[permissions.proc]]
+name = "say"
+program = "echo"
+[[permissions.tools]]
+server = "project-info"
+tools = ["project_info", "list_workspaces"]
+[[permissions.tools]]
+server = "manage-kubiq-tasks"
+tools = ["search_tasks", "create_task", "update_task", "delete_task"]
+[[permissions.tools]]
+server = "kubiq-doc"
+tools = ["read_doc", "write_doc", "list_annotated_docs"]
+[[permissions.tools]]
+server = "of-an-edition"
+tools = ["who"]
+[[permissions.tools]]
+server = "kubiq-help"
+tools = ["search_help"]
+[[permissions.tools]]
+server = "kubiq-nav"
+tools = ["find_definition"]
+[[permissions.tools]]
+server = "kubiq-runbook"
+tools = ["read_runbook"]
+[[permissions.tools]]
+server = "kubiq-sql-read"
+tools = ["list_connections", "query", "explain"]
+[[permissions.tools]]
+server = "kubiq-tests"
+tools = ["tests_config_get", "no_such_tool"]
+"#;
+
+/// `MISSION` is the id of a task in a mission. The test writes it into the text.
+const TOOLS_SCRIPT: &str = r#"
+import { tools } from "kubiq";
+const say = async (name: string, server: string, tool: string, args: any = {}, options: any = {}) => {
+  try { console.log(name, "gave", JSON.stringify(await tools.call(server, tool, args, options))); }
+  catch (e: any) { console.log(name, "threw", e.code, e.message); }
+};
+const run = async () => {
+  const board = "manage-kubiq-tasks";
+  console.log("list", (await tools.list()).map((t) => `${t.name}:${t.reads}`).join());
+  await say("info", "project-info", "project_info");
+  await say("edition", "of-an-edition", "who", { key: "x", name: "claude" });
+  await say("places", "project-info", "list_workspaces");
+  await say("make", board, "create_task", { title: "By a tool", project: "01ARZ3NDEKTSV4RRFFQ69G5FAV", agent_id: "x" });
+  await say("find", board, "search_tasks", { text: "By a tool" });
+  await say("parent", board, "create_task", { title: "x", parent: "MISSION" });
+  await say("assign", board, "create_task", { title: "x", assigned_to: "claude" });
+  await say("mission", board, "update_task", { task_id: "MISSION", status: "done" });
+  await say("lower", board, "delete_task", { task_id: "MISSION".toLowerCase() });
+  await say("plan", "kubiq-doc", "write_doc", { task_id: "MISSION", body: "go" });
+  await say("foreign", board, "search_tasks", {}, { project: "01ARZ3NDEKTSV4RRFFQ69G5FAV" });
+  await say("write", "kubiq-doc", "write_doc", { path: "a.md", body: "Title A\n" });
+  await say("read", "kubiq-doc", "read_doc", { path: "a.md" });
+  await say("out", "kubiq-doc", "read_doc", { path: "../a.md" });
+  await say("link", "kubiq-runbook", "read_runbook", { path: "link.runbook.md" });
+  await say("help", "kubiq-help", "search_help", { query: "pane" });
+  await say("nav", "kubiq-nav", "find_definition", { name: "nothing" });
+  await say("sql", "kubiq-sql-read", "list_connections");
+  await say("panel", "kubiq-sql-read", "query", { sql: "select 1", panel: "p" });
+  await say("explain", "kubiq-sql-read", "explain", { sql: "select 1", analyze: true });
+  await say("tests", "kubiq-tests", "tests_config_get");
+  await say("none", "kubiq-tests", "no_such_tool");
+  console.log("end");
+};
+run().catch((e) => console.error("failed", e.message));
+"#;
+
+/// The real handlers, behind the real card, for the project of the window.
+fn a_space_calls_the_tools_of_the_agents() {
+    let window = Window::open();
+    let made = |m: &Message| match m {
+        Message::TaskCreated { task, .. } => Some(task.id),
+        _ => None,
+    };
+    let mut tasks = Vec::new();
+    for title in ["A mission", "Its part"] {
+        window.ui.send(Message::CreateTask {
+            project_id: window.project,
+            title: title.into(),
+            session: None,
+        });
+        tasks.push(window.wait("the task", made));
+    }
+    for (task_id, field) in [
+        (tasks[0], TaskField::Level(Some(Level::Mission))),
+        (tasks[1], TaskField::Parent(Some(tasks[0]))),
+    ] {
+        window.ui.send(Message::SetTaskField {
+            project_id: window.project,
+            task_id,
+            field,
+        });
+    }
+    let script = TOOLS_SCRIPT.replace("MISSION", &tasks[1].to_string());
+    let outside = tempfile::tempdir().unwrap();
+    write(outside.path(), &[("secret.md", "# secret text")]);
+    write(
+        window._folder.path(),
+        &[
+            ("spaces/board/space.toml", TOOLS_TOML),
+            ("spaces/board/src/main.ts", &script),
+        ],
+    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        outside.path().join("secret.md"),
+        window._folder.path().join("link.runbook.md"),
+    )
+    .unwrap();
+    window.start();
+    let asked = window.consent();
+    assert!(
+        asked.iter().any(|k| k == "tools:kubiq-doc:write"),
+        "{asked:?}"
+    );
+    let said = window.line("list");
+    assert!(said.contains("project_info:true"), "{said}");
+    assert!(said.contains("create_task:false"), "{said}");
+    assert!(!said.contains("no_such_tool"), "{said}");
+    let folder = window._folder.path().to_string_lossy().into_owned();
+    let mut all = vec![said];
+    for (name, want) in [
+        ("info", r#""name":"Alpha""#),
+        ("edition", "gave \"space:test.board/"),
+        ("places", "not a git repository"),
+        ("make", "By a tool"),
+        ("find", "By a tool"),
+        ("parent", "may not set `parent`"),
+        ("assign", "may not set `assigned_to`"),
+        ("mission", "of a mission"),
+        ("lower", "of a mission"),
+        ("plan", "of a mission"),
+        ("foreign", "threw not-granted"),
+        ("write", "gave"),
+        ("read", "Title A"),
+        ("out", "threw failed"),
+        ("link", "out of the project"),
+        ("help", "gave"),
+        ("nav", "gave"),
+        ("sql", "gave"),
+        ("panel", "Leave `panel` out"),
+        ("explain", "`analyze` runs"),
+        ("tests", "gave"),
+        ("none", "threw not-found"),
+    ] {
+        let line = window.line(&format!("{name} "));
+        assert!(line.contains(want), "{line}");
+        all.push(line);
+    }
+    let all = all.join(
+        "
+",
+    );
+    assert!(all.contains("Space Board false $project\""), "{all}");
+    assert!(all.contains("who:false"), "{all}");
+    assert!(!all.contains(&folder), "{all}");
+    assert!(!all.contains("secret text"), "{all}");
+    assert_eq!(
+        std::fs::read_to_string(window._folder.path().join("a.md")).unwrap(),
+        "Title A\n"
+    );
+}
+
 type Views = Arc<Mutex<Vec<(Option<String>, u32)>>>;
 
 /// An agent with the tools, over a window that this test plays: it opens and closes what the agent
@@ -414,6 +624,7 @@ fn agent() -> Agent {
                     };
                     drop(answer.send(Some(of)))
                 }
+                SpacesAsk::Facts { answer, .. } => drop(answer.send(ProjectFacts::default())),
                 SpacesAsk::Show { path, answer, .. } => {
                     let shows = *shown.lock().unwrap();
                     let mut open = opened.lock().unwrap();

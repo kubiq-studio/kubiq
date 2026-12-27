@@ -300,8 +300,9 @@ pub const NO_MCPS: [&str; 4] = [
 ];
 
 /// Servers that a space may not call. They make no sense without a conversation, or they give more
-/// than the card can say.
-pub const NO_TOOLS: [&str; 8] = [
+/// than the card can say: a browser with the sign-ins of the user, or a write that a conversation has
+/// to confirm. `crate::tools::REFUSED` has the single tools of the other servers.
+pub const NO_TOOLS: [&str; 12] = [
     "kubiq-spaces",
     "kubiq-ask",
     "kubiq-mission",
@@ -310,6 +311,10 @@ pub const NO_TOOLS: [&str; 8] = [
     "kubiq-remote",
     "kubiq-figure",
     "kubiq-canvas",
+    "use-task",
+    "kubiq-browser",
+    "kubiq-sql-write",
+    "kubiq-store-write",
 ];
 
 /// A plain name: the parts of a consent key and of a mark are made of it.
@@ -333,11 +338,14 @@ fn param_name(name: &str) -> bool {
 }
 
 /// The variables in lower case that a shell line names, and if each one is inside double quotes.
-/// A text in single quotes names none.
+/// A text in single quotes names none. The text of `$(…)` and of backticks is a line of its own, so
+/// the quotes around it do not count.
 pub(crate) fn shell_names(command: &str) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     let mut chars = command.chars().peekable();
     let (mut single, mut double) = (false, false);
+    // What was open around each `(` and each backtick, with the character that ends it.
+    let mut around: Vec<(char, bool)> = Vec::new();
     while let Some(c) = chars.next() {
         match c {
             '\'' if !double => single = !single,
@@ -345,6 +353,14 @@ pub(crate) fn shell_names(command: &str) -> Vec<(String, bool)> {
             '"' => double = !double,
             '\\' => {
                 chars.next();
+            }
+            ')' | '`' if !double && around.last().is_some_and(|(end, _)| *end == c) => {
+                double = around.pop().is_some_and(|(_, double)| double);
+            }
+            '`' => around.push(('`', std::mem::take(&mut double))),
+            '(' if !double => around.push((')', false)),
+            '$' if chars.next_if_eq(&'(').is_some() => {
+                around.push((')', std::mem::take(&mut double)));
             }
             '$' => {
                 if chars.peek() == Some(&'{') {
@@ -365,6 +381,31 @@ pub(crate) fn shell_names(command: &str) -> Vec<(String, bool)> {
         }
     }
     out
+}
+
+/// Where a shell line reads a value as code again, also inside double quotes: `eval`, a second shell,
+/// and arithmetic, in which some shells run what an index holds.
+pub(crate) fn shell_reads_again(command: &str) -> Option<&'static str> {
+    if command.contains("$((") {
+        return Some("$((");
+    }
+    let mut words = command
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '`' | '"'))
+        .filter(|w| !w.is_empty())
+        .peekable();
+    while let Some(word) = words.next() {
+        let shell = matches!(
+            word.rsplit('/').next(),
+            Some("sh" | "bash" | "dash" | "zsh" | "ksh")
+        );
+        if word == "eval" {
+            return Some("eval");
+        }
+        if shell && words.peek().is_some_and(|next| *next == "-c") {
+            return Some("sh -c");
+        }
+    }
+    None
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -937,6 +978,12 @@ impl Manifest {
             }
             for tool in &row.tools {
                 name(&format!("tools.{server}"), tool, out);
+                if let Some(why) = crate::tools::refused(&row.server, tool) {
+                    out.push(format!(
+                        "permissions.tools: a space may not use `{}` of `{server}`: {why}.",
+                        shown(tool)
+                    ));
+                }
             }
         }
     }

@@ -738,8 +738,8 @@ fn the_stubs_check_before_they_answer() {
     h.run(1, dir.path());
     for (call, want) in [
         (
-            "k.shell.run('count', {file: 'a.txt'})",
-            "failed - shell.run is not built yet",
+            "k.shell.run('count', {file: 'a.txt'}, {stdin: 'x'.repeat(5 << 20)})",
+            "too-large - shell: `stdin` is larger",
         ),
         (
             "k.shell.run('count')",
@@ -761,7 +761,7 @@ fn the_stubs_check_before_they_answer() {
         ),
         (
             "k.tools.call('manage-kubiq-tasks', 'list_tags')",
-            "failed - tools.call is not built yet",
+            "not-found - tools: this Kubiq has no tool `list_tags`",
         ),
         (
             "k.tools.call('manage-kubiq-tasks', 'delete_task')",
