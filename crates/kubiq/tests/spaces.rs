@@ -15,7 +15,7 @@ use kubiq::ui::spaces::code::Code;
 use kubiq::ui::spaces::dev::Tool;
 use kubiq::ui::spaces::library::opens;
 use kubiq::ui::spaces::shell::Place;
-use kubiq::ui::spaces::view::SpaceView;
+use kubiq::ui::spaces::view::{Phase, SpaceView};
 use kubiq_proto::bus::{self, FromClient, To};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::messages::Message;
@@ -25,6 +25,7 @@ use kubiq_proto::spaces::{
 };
 use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
 use kubiq_spaces::manifest::Manifest;
+use kubiq_spaces::permissions::{PermissionRow, Risk};
 use kubiq_spaces::proto::Source;
 use kubiq_spaces::proto::{
     Candidate, Dialog, Held, PickAsk, PickWhat, Quoted, Setup, SetupAsk, SetupDefinition,
@@ -854,6 +855,398 @@ fn a_dialog_takes_a_yes_only_from_a_click_of_its_own(cx: &mut TestAppContext) {
     space.update(cx, |s, _| s.marked = Some("t1".into()));
     press(cx);
     assert_eq!(answers(cx), [(6, 1, false)]);
+}
+
+/// Two spaces side by side, each as the docks draw it.
+struct Both([Entity<SpaceView>; 2]);
+
+impl gpui::Render for Both {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement as _, Styled as _};
+        let half = |space: &Entity<SpaceView>| gpui::div().flex_1().h_full().child(space.clone());
+        gpui::div()
+            .size_full()
+            .flex()
+            .children(self.0.iter().map(half))
+    }
+}
+
+type Heard = std::sync::Arc<std::sync::Mutex<Vec<(u64, Request)>>>;
+
+struct Pair {
+    window: WindowHandle<Root>,
+    both: [Entity<SpaceView>; 2],
+    heard: Heard,
+}
+
+impl Pair {
+    fn open(cx: &mut TestAppContext) -> Self {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            kubiq::theme::set_mode(kubiq::app::boot_theme(), cx);
+        });
+        let heard = Heard::default();
+        let held: Rc<RefCell<Option<[Entity<SpaceView>; 2]>>> = Rc::default();
+        let (taken, all) = (held.clone(), heard.clone());
+        let window = cx.add_window(move |window, cx| {
+            let both = [0u64, 1].map(|id| {
+                let all = all.clone();
+                let send = Rc::new(move |r: Request| all.lock().unwrap().push((id, r)));
+                cx.new(|cx| SpaceView::new(id, "/x".into(), None, send, window, cx))
+            });
+            *taken.borrow_mut() = Some(both.clone());
+            let root = cx.new(|_| Both(both));
+            Root::new(root, window, cx)
+        });
+        cx.run_until_parked();
+        let both = held.borrow_mut().take().unwrap();
+        Self {
+            window,
+            both,
+            heard,
+        }
+    }
+
+    fn act<R>(
+        &self,
+        at: usize,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&mut SpaceView, &mut gpui::Window, &mut gpui::Context<SpaceView>) -> R,
+    ) -> R {
+        let space = self.both[at].clone();
+        let window = self.window.into();
+        let done = cx
+            .update_window(window, |_, window, cx| {
+                space.update(cx, |s, cx| f(s, window, cx))
+            })
+            .unwrap();
+        cx.run_until_parked();
+        done
+    }
+
+    fn take(&self, at: usize, event: Event, cx: &mut TestAppContext) {
+        self.act(at, cx, |s, window, cx| s.take(event, window, cx));
+    }
+
+    /// Open the dialog of a site.
+    fn ask(&self, at: usize, pick: u64, cx: &mut TestAppContext) {
+        let what = PickWhat::Site {
+            origin: "https://example.com".into(),
+        };
+        let ask = Box::new(PickAsk {
+            what,
+            gives: String::new(),
+            reason: None,
+            candidates: Vec::new(),
+        });
+        let instance = at as u64;
+        self.take(
+            at,
+            Event::Pick {
+                instance,
+                pick,
+                ask,
+            },
+            cx,
+        );
+    }
+
+    fn press(&self, at: usize, cx: &mut TestAppContext) {
+        let space = self.both[at].clone();
+        cx.update_window(self.window.into(), |_, window, cx| {
+            kubiq::ui::spaces::pick::confirm(&space, window, cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    /// The dialogs that got a yes, by space.
+    fn yes(&self) -> Vec<(u64, u64)> {
+        let all = std::mem::take(&mut *self.heard.lock().unwrap());
+        let yes = all.into_iter().filter_map(|(id, r)| match r {
+            Request::Picked { pick, chosen, .. } if !chosen.0.is_empty() => Some((id, pick)),
+            _ => None,
+        });
+        yes.collect()
+    }
+
+    /// How many layers a space draws over its panels.
+    fn layers(&self, at: usize, cx: &mut TestAppContext) -> usize {
+        self.act(at, cx, |s, window, cx| {
+            kubiq::ui::spaces::overlay::layers(s, window, cx).len()
+        })
+    }
+}
+
+fn later(cx: &mut TestAppContext, ms: u64) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.run_until_parked();
+}
+
+/// A script brings a toast, a menu and a dialog of its own at the moment of a dialog of Kubiq. None of
+/// them is drawn with it, and the toasts get their whole time after it.
+#[gpui::test]
+fn nothing_of_a_script_is_over_a_dialog_of_kubiq(cx: &mut TestAppContext) {
+    let p = Pair::open(cx);
+    let toast = |text: &str| Event::Toast {
+        instance: 0,
+        tone: Default::default(),
+        text: text.into(),
+        id: None,
+    };
+    let texts = |cx: &mut TestAppContext| -> Vec<String> {
+        p.act(0, cx, |s, _, _| {
+            s.toasts.iter().map(|t| t.text.clone()).collect()
+        })
+    };
+    let card = || Event::Consent {
+        instance: 0,
+        rows: Vec::new(),
+        proxy: false,
+        held: Vec::new(),
+    };
+    for by_card in [false, true] {
+        p.take(0, toast("before"), cx);
+        p.act(0, cx, |s, _, cx| {
+            s.menu = true;
+            cx.notify();
+        });
+        assert_eq!(p.layers(0, cx), 2, "the menu and the toast");
+        later(cx, 3000);
+        match by_card {
+            true => p.take(0, card(), cx),
+            false => p.ask(0, 1, cx),
+        }
+        let own = Dialog::Confirm {
+            title: "Go".into(),
+            text: String::new(),
+            ok: None,
+            danger: false,
+        };
+        p.take(
+            0,
+            Event::Dialog {
+                instance: 0,
+                dialog: 5,
+                spec: own,
+            },
+            cx,
+        );
+        for n in 0..4 {
+            p.take(0, toast(&format!("{n}")), cx);
+        }
+        // What stands under the dialog, and the dialog.
+        assert_eq!(p.layers(0, cx), 2);
+        assert!(!p.act(0, cx, |s, _, _| s.menu));
+        later(cx, 60_000);
+        assert_eq!(texts(cx), ["1", "2", "3"]);
+        p.act(0, cx, |s, window, cx| match by_card {
+            true => s.answer_consent(cx),
+            false => s.choose(Vec::new(), window, cx),
+        });
+        assert_eq!(
+            p.layers(0, cx),
+            2,
+            "the dialog of the script and the toasts"
+        );
+        later(cx, 3400);
+        assert_eq!(texts(cx).len(), 3);
+        later(cx, 200);
+        assert!(texts(cx).is_empty());
+        p.act(0, cx, |s, window, cx| s.answer(None, window, cx));
+    }
+}
+
+/// A dialog takes a yes only when the user had it on screen for a moment: not the one under a card,
+/// and not the one of a space that waits for the dialog of another space.
+#[gpui::test]
+fn the_time_of_a_dialog_starts_when_it_is_on_screen(cx: &mut TestAppContext) {
+    let p = Pair::open(cx);
+    // Under the card of the same space.
+    let card = Event::Consent {
+        instance: 0,
+        rows: Vec::new(),
+        proxy: false,
+        held: Vec::new(),
+    };
+    p.take(0, card, cx);
+    p.ask(0, 1, cx);
+    later(cx, 10_000);
+    p.press(0, cx);
+    assert_eq!(p.yes(), []);
+    p.act(0, cx, |s, _, cx| s.answer_consent(cx));
+    p.press(0, cx);
+    assert_eq!(p.yes(), [], "it is on screen only now");
+    later(cx, 600);
+    p.press(0, cx);
+    assert_eq!(p.yes(), [(0, 1)]);
+
+    // Two spaces: one dialog at a time.
+    for (first, second) in [(0, 1), (1, 0)] {
+        p.ask(first, 2, cx);
+        p.ask(second, 3, cx);
+        later(cx, 10_000);
+        assert_eq!((p.layers(first, cx), p.layers(second, cx)), (2, 0));
+        p.press(second, cx);
+        assert_eq!(p.yes(), []);
+        p.press(first, cx);
+        // A double click meets the other dialog.
+        p.press(second, cx);
+        assert_eq!(p.yes(), [(first as u64, 2)]);
+        assert_eq!(p.layers(second, cx), 2, "it came by itself");
+        later(cx, 600);
+        p.press(second, cx);
+        assert_eq!(p.yes(), [(second as u64, 3)]);
+    }
+
+    // A dialog that was away for a frame starts again.
+    p.ask(0, 4, cx);
+    later(cx, 600);
+    let hide = |shown: bool, cx: &mut TestAppContext| {
+        p.act(0, cx, |s, _, cx| {
+            s.phase = match shown {
+                true => Phase::Ready,
+                false => Phase::Consent,
+            };
+            cx.notify();
+        })
+    };
+    hide(false, cx);
+    hide(true, cx);
+    p.press(0, cx);
+    assert_eq!(p.yes(), []);
+    later(cx, 600);
+    p.press(0, cx);
+    assert_eq!(p.yes(), [(0, 4)]);
+}
+
+/// The card of the permissions: a click at once is not for it, and a row that is new or that changed
+/// does not come with a yes.
+#[gpui::test]
+fn a_card_that_comes_again_starts_its_new_rows_with_a_no(cx: &mut TestAppContext) {
+    let p = Pair::open(cx);
+    let row = |key: &str, hash: &str, risk: Risk| PermissionRow {
+        key: key.into(),
+        namespace: "http".into(),
+        text: key.into(),
+        description: None,
+        risk,
+        scopes: Vec::new(),
+        program: None,
+        hash: hash.into(),
+        answered: None,
+        again: false,
+    };
+    let show = |rows: Vec<PermissionRow>, cx: &mut TestAppContext| {
+        let event = Event::Consent {
+            instance: 0,
+            rows,
+            proxy: false,
+            held: Vec::new(),
+        };
+        p.take(0, event, cx)
+    };
+    let denied = |cx: &mut TestAppContext| -> Vec<String> {
+        let mut all: Vec<_> = p.act(0, cx, |s, _, _| s.denied.iter().cloned().collect());
+        all.sort();
+        all
+    };
+    let answered = |p: &Pair| {
+        let all = std::mem::take(&mut *p.heard.lock().unwrap());
+        all.iter()
+            .any(|(_, r)| matches!(r, Request::Consent { .. }))
+    };
+    let (low, high) = (Risk::Low, Risk::High);
+    show(vec![row("a", "1", low), row("b", "1", high)], cx);
+    assert_eq!(denied(cx), ["b"]);
+    p.act(0, cx, |s, _, cx| {
+        s.set_grant("b", true, cx);
+        s.press_consent(cx);
+    });
+    assert!(!answered(&p));
+    assert_eq!(denied(cx), ["b"]);
+    later(cx, 600);
+    p.act(0, cx, |s, _, cx| s.set_grant("b", true, cx));
+    assert!(denied(cx).is_empty());
+
+    // The manifest changes under the hand of the user.
+    show(
+        vec![row("a", "2", low), row("b", "1", high), row("c", "1", low)],
+        cx,
+    );
+    assert_eq!(denied(cx), ["a", "c"]);
+    p.act(0, cx, |s, _, cx| s.press_consent(cx));
+    assert!(!answered(&p), "the click was for the card before");
+    later(cx, 600);
+    p.act(0, cx, |s, _, cx| s.press_consent(cx));
+    assert!(answered(&p));
+
+    // The next version, in the same view and in a new one.
+    show(vec![row("a", "2", low), row("d", "1", low)], cx);
+    assert_eq!(denied(cx), ["a", "d"]);
+    let again = PermissionRow {
+        again: true,
+        ..row("d", "2", low)
+    };
+    p.take(
+        1,
+        Event::Consent {
+            instance: 1,
+            rows: vec![row("a", "2", low), again],
+            proxy: false,
+            held: Vec::new(),
+        },
+        cx,
+    );
+    let other = p.act(1, cx, |s, _, _| {
+        s.denied.iter().cloned().collect::<Vec<_>>()
+    });
+    assert_eq!(other, ["d"]);
+}
+
+/// The dialog of a start says that there is more below, as long as its end is not on screen.
+#[gpui::test]
+fn a_dialog_that_goes_on_below_says_it(cx: &mut TestAppContext) {
+    let p = Pair::open(cx);
+    let start = |servers: usize| Event::Pick {
+        instance: 0,
+        pick: 1,
+        ask: Box::new(PickAsk {
+            what: PickWhat::Setup {
+                start: Box::new(SetupAsk {
+                    prompt: Quoted("Say hi".into()),
+                    first: Setup {
+                        mcps: (0..servers).map(|n| format!("server-{n}")).collect(),
+                        ..Setup::default()
+                    },
+                    ..SetupAsk::default()
+                }),
+            },
+            gives: String::new(),
+            reason: None,
+            candidates: Vec::new(),
+        }),
+    };
+    let more = |cx: &mut TestAppContext| {
+        later(cx, 50);
+        p.act(0, cx, |s, _, _| {
+            (s.more_below(), s.step.as_ref().unwrap().seen())
+        })
+    };
+    p.take(0, start(60), cx);
+    assert_eq!(more(cx), (true, true));
+    let mut keys = gpui::VisualTestContext::from_window(p.window.into(), cx);
+    let size = keys.update(|window, _| window.viewport_size());
+    keys.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(size.width / 2., size.height / 2.),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-9000.))),
+        ..Default::default()
+    });
+    assert_eq!(more(cx), (false, true));
 }
 
 /// The dialog of a start answers with what is on screen, and offers nothing that the host refused.

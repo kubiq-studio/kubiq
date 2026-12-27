@@ -814,6 +814,9 @@ impl Remote {
         );
         let args: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if op == "ui.dialog" {
+            if let Err(e) = self.env.dialogs.may_open_own() {
+                return (self.answers)(id, Err(e));
+            }
             let spec = runtime::frame_ok("dialog", &args).and_then(|_| {
                 serde_json::from_value::<proto::Dialog>(args).map_err(|e| e.to_string())
             });
@@ -1026,8 +1029,12 @@ impl Remote {
 
     /// The answer to `ui.dialog`. It reaches no other call: the answer of a power is the host's own.
     pub fn answer_dialog(&mut self, dialog: u64, value: Value) -> bool {
-        let asked = self.calls.get(&dialog);
-        asked.is_some_and(|c| c.dialog) && self.answer(dialog, Ok(value))
+        if !self.calls.get(&dialog).is_some_and(|c| c.dialog) {
+            return false;
+        }
+        let yes = !matches!(value, Value::Null | Value::Bool(false));
+        self.env.dialogs.answered_own(yes);
+        self.answer(dialog, Ok(value))
     }
 
     /// The answer of a power call or of a dialog. False when this runtime did not ask.

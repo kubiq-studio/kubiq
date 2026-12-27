@@ -199,6 +199,7 @@ mod tests {
             cwd: PathBuf::from("/tmp/project"),
             account: None,
             definition: None,
+            bare: false,
             model: None,
             thinking: None,
             mode: None,

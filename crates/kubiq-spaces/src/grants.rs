@@ -276,6 +276,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             program: None,
             hash: sha256_hex(all.to_string().as_bytes())[..32].to_string(),
             answered: None,
+            again: false,
         }
     };
     let mut out: Vec<PermissionRow> = Vec::new();
@@ -785,7 +786,7 @@ impl Grants {
                     .ok()
                     .and_then(|b| serde_json::from_slice(&b).ok())
                     .unwrap_or_default();
-                for a in &grants.asks {
+                for a in &mut grants.asks {
                     match stored.get(&a.key) {
                         Some(s) if s.hash == a.hash && s.allow => {
                             grants.allowed.insert(a.key.clone());
@@ -793,7 +794,7 @@ impl Grants {
                         Some(s) if s.hash == a.hash => {
                             grants.denied.insert(a.key.clone());
                         }
-                        _ => {}
+                        _ => a.again = !stored.is_empty(),
                     }
                 }
             }
@@ -1090,6 +1091,7 @@ mod tests {
             g.open().iter().map(|r| r.key.as_str()).collect::<Vec<_>>(),
             vec!["proc:get"]
         );
+        assert!(g.open()[0].again, "the card does not see that it changed");
         assert!(!g.allowed("proc:get"));
     }
 
@@ -1105,6 +1107,7 @@ mod tests {
         assert!(g.allowed("proc:get") && !g.allowed("http:api.example.com") && g.open().is_empty());
         let again = Grants::load(&m, dir.path(), Policy::Ask, &me);
         assert_eq!(again.open().len(), 2);
+        assert!(again.open().iter().all(|r| !r.again), "nothing was kept");
     }
 
     fn rows(more: &str) -> Vec<PermissionRow> {

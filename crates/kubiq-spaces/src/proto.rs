@@ -723,6 +723,8 @@ pub struct SetupAsk {
     pub first: Setup,
     pub definitions: Vec<SetupDefinition>,
     pub harnesses: Vec<SetupHarness>,
+    /// The MCP servers that each agent in Kubiq has. Nobody can take them away.
+    pub always: Vec<String>,
 }
 
 /// A saved agent of the user.
@@ -736,6 +738,8 @@ pub struct SetupDefinition {
     pub own: Setup,
     /// No account is an answer too: the sign-in of the harness itself.
     pub bare: bool,
+    /// What it allows with no question beyond its mode, each in a few words. They can hold a path.
+    pub allows: Vec<Quoted>,
     /// Why it cannot start for a space.
     pub refused: Option<String>,
 }

@@ -80,6 +80,8 @@ pub struct Offer {
     pub harnesses: Vec<SetupHarness>,
     /// [`AgentHost::mark`] of each definition by its id, and of a start with none under an empty id.
     pub marks: BTreeMap<String, String>,
+    /// The MCP servers that each agent in Kubiq has.
+    pub always: Vec<String>,
 }
 
 /// One thing that an own agent did, with a number that only grows.
@@ -304,7 +306,8 @@ fn count(
     Ok(())
 }
 
-fn count_start(dir: &Path, more: usize) -> Result<(), CallError> {
+/// Count a start. One that fails counts too, because it cost the host as much.
+pub(crate) fn count_start(dir: &Path, more: usize) -> Result<(), CallError> {
     let hour = Duration::from_secs(3600);
     count(
         dir,
@@ -314,7 +317,7 @@ fn count_start(dir: &Path, more: usize) -> Result<(), CallError> {
         hour,
         || {
             format!(
-                "agents: {STARTS_PER_HOUR} agents started in one hour, which is the limit. Try it later."
+                "agents: {STARTS_PER_HOUR} agents started or failed to start in one hour, which is the limit. Try it later."
             )
         },
     )
@@ -478,14 +481,13 @@ pub(crate) fn run(env: &Env, op: &str, args: &Value) -> Result<Value, CallError>
             let start = checked(env, args)?;
             let host = host()?;
             let agent = env.live.runs.start(&**host, || {
-                // Nobody answers a dialog for a start that the hour has no place for.
+                // Nobody answers a dialog for a start that the hour has no place for. `setup` counts it.
                 count_start(dir, 0)?;
                 let (setup, mark) = picks::setup(env, &**host, &caller, &start)?;
                 // The dialog can be open for long, so the permission and the project count again.
                 let mut now = args.clone();
                 now["project"] = json!(start.project);
                 checked(env, &now)?;
-                count_start(dir, 1)?;
                 Ok(Own {
                     agent: host.start(&caller, &start, &setup, &mark)?,
                     project: start.project.clone().unwrap_or_default(),
@@ -571,6 +573,10 @@ pub struct Scene {
     gone: Vec<String>,
     /// The agents that ended.
     ended: Vec<String>,
+    /// How often the dialog of a start was filled.
+    offers: usize,
+    /// Nothing fits what the script wants.
+    no_offer: bool,
 }
 
 impl Fake {
@@ -583,6 +589,11 @@ impl Fake {
         self.scene(|s| s.runs.did.clone())
     }
 
+    /// How often the host filled the dialog of a start.
+    pub fn agents_offers(&self) -> usize {
+        self.scene(|s| s.runs.offers)
+    }
+
     /// How the space started each agent.
     pub fn agents_setups(&self) -> Vec<Setup> {
         self.scene(|s| s.runs.setups.clone())
@@ -593,6 +604,14 @@ impl Fake {
 /// names is always there.
 impl AgentHost for Fake {
     fn offer(&self, _: &Caller, start: &Start) -> Result<Offer, CallError> {
+        if self.scene(|s| {
+            s.runs.offers += 1;
+            s.runs.no_offer
+        }) {
+            return Err(CallError::fail(
+                "agents: the requested agent cannot start here.",
+            ));
+        }
         let id = start.harness.as_deref().unwrap_or("claude-code");
         let own = Setup {
             harness: Some(id.into()),
@@ -636,6 +655,7 @@ impl AgentHost for Fake {
             definitions: definitions.collect(),
             harnesses: vec![harness, open],
             marks: named.map(|id| (id, mark.clone())).collect(),
+            always: Vec::new(),
         })
     }
     fn mark(&self, _: &Caller, _: &Start, setup: &Setup) -> Result<String, CallError> {

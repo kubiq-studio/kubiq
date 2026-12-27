@@ -679,6 +679,8 @@ struct PendingConversation {
     /// `resolve` at launch. Its model and mode are *also* copied into the `chosen_*` fields
     /// below, because those outrank a definition inside `resolve`.
     definition: Option<String>,
+    /// As [`ConverseOptions::bare`].
+    bare: bool,
     cwd: PathBuf,
     /// Set by a `SetAgentConfig{config_id: "model", ..}` before launch. `None`, or an empty
     /// string, both mean "whatever this harness defaults to" — no `--model` flag at all.
@@ -1739,6 +1741,7 @@ impl Coordinator {
                         agent_type: row.agent_type,
                         account: row.account,
                         definition: row.definition,
+                        bare: row.bare,
                         cwd: row.cwd,
                         chosen_model: row.model,
                         chosen_thinking: row.thinking,
@@ -6531,6 +6534,8 @@ impl Coordinator {
                 agent_type: agent_type.clone(),
                 account,
                 definition,
+                // `start_space_agent` and a revive set it.
+                bare: false,
                 cwd,
                 chosen_model,
                 chosen_thinking,
@@ -6771,6 +6776,7 @@ impl Coordinator {
                 thinking: thinking.clone(),
                 mode,
                 definition: pending.definition.clone(),
+                bare: pending.bare,
                 // Which definitions this run can even see: the project's own, over the global
                 // ones. A conversation always belongs to a project, so this is never absent.
                 project: Some(pending.project_id),
@@ -7582,6 +7588,11 @@ impl Coordinator {
             return;
         };
 
+        let bare = match self.pending_conversations.get(&source) {
+            Some(pending) => pending.bare,
+            None => conversation_record::load(&self.sessions(), source).is_some_and(|row| row.bare),
+        };
+
         let forking = source != agent_id;
         if forking {
             if !self.agents.forkable(&agent_type) {
@@ -7746,6 +7757,7 @@ impl Coordinator {
             // id would put both conversations on one thread. A harness whose store *is* the
             // directory ignores it.
             pending.fork = forking;
+            pending.bare = bare;
             // A revived conversation's window holds no transcript, re-attach or fork: the history
             // a bridge replays on loading the session is what draws it.
             pending.redraw = true;
@@ -8345,6 +8357,7 @@ impl Coordinator {
             cwd: pending.cwd.clone(),
             account: pending.account.clone(),
             definition: pending.definition.clone(),
+            bare: pending.bare,
             model: pending.chosen_model.clone(),
             thinking: pending.chosen_thinking.clone(),
             mode: pending.chosen_mode.clone(),
@@ -11446,7 +11459,9 @@ impl Coordinator {
                 } => {
                     let owner = self.projects.project_of(project);
                     let root = match cwd {
-                        Some(cwd) => self.projects.root_holding(owner, std::path::Path::new(&cwd)),
+                        Some(cwd) => self
+                            .projects
+                            .root_holding(owner, std::path::Path::new(&cwd)),
                         None => project,
                     };
                     let place = self.projects.record(root).map(|record| Place {
@@ -11562,6 +11577,7 @@ impl Coordinator {
         }
         let root = self.space_root(new.project, &new.open)?;
         let run = self.space_run(new.project, &new.start, &new.setup)?;
+        let bare = new.setup.definition.is_none();
         if run.mark != new.mark {
             return Err("the agent definition changed.".into());
         }
@@ -11599,9 +11615,12 @@ impl Coordinator {
         );
         // `reap_space_agents` cleans up after a start that failed.
         let failed = "the agent did not start. Kubiq shows why.";
-        if !self.pending_conversations.contains_key(&agent_id) {
+        let Some(pending) = self.pending_conversations.get_mut(&agent_id) else {
             return Err(failed.into());
-        }
+        };
+        // The user saw no definition, so none adds something.
+        pending.bare = bare;
+        self.remember_conversation(agent_id);
         self.rename_conversation(client, agent_id, new.title);
         let text = new.text;
         self.dispatch(client, Message::PromptAgent { agent_id, text });
@@ -11785,6 +11804,7 @@ impl Coordinator {
             thinking: picks.thinking,
             mode: picks.mode,
             definition: picks.definition,
+            bare: false,
             // A terminal pane runs in a project's folder, so a definition scoped to that project
             // resolves here exactly as it does for a conversation. A linked workspace's pane
             // reads its project's definitions, and its grants resolve against its own folder.
@@ -13666,6 +13686,7 @@ mod tests {
                 agent_type: "not-a-real-harness".to_string(),
                 account: None,
                 definition: None,
+                bare: false,
                 cwd: std::path::PathBuf::from("."),
                 chosen_model: None,
                 chosen_thinking: None,

@@ -576,6 +576,37 @@ fn a_reload_and_a_new_window_do_not_reset_the_hour() {
     assert_eq!(started(&r.fake), 20);
 }
 
+/// A script in a loop does not make the host fill a dialog that never opens, and a start that fails
+/// takes a place of the hour.
+#[test]
+fn a_loop_of_starts_that_fail_costs_the_host_little() {
+    let mut r = rig(MAY, json!([]));
+    r.h.starts = false;
+    let once = "k.agents.start({prompt: 'x'})";
+    for _ in 0..3 {
+        r.run(&format!("say('it', {once})"));
+        let (pick, _) = r.asked();
+        r.give(pick, None, false);
+        r.h.line("it threw denied dialog");
+    }
+    assert_eq!(r.fake.agents_offers(), 3);
+    for _ in 0..30 {
+        r.says(once, "threw denied dialog Several dialogs cancelled.");
+    }
+    assert_eq!(r.fake.agents_offers(), 3);
+
+    let mut r = rig(MAY, json!([]));
+    r.fake.set(&json!({"runs": {"no_offer": true}})).unwrap();
+    for _ in 0..20 {
+        r.says(once, "threw failed - agents: the requested agent cannot");
+    }
+    for _ in 0..5 {
+        r.says(once, "threw failed - agents: 20 agents started or failed");
+    }
+    assert_eq!(r.fake.agents_offers(), 20);
+    assert_eq!(r.opened(), 0);
+}
+
 fn started(fake: &Fake) -> usize {
     let did = fake.agents_did();
     did.iter().filter(|d| d.starts_with("start ")).count()

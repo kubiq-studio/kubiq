@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::agent_runs::{self, AgentHost, Offer, RunKind, Start};
+use crate::agent_runs::{self, AgentHost, Offer, RunKind, Start, count_start};
 use crate::dialogs::{Confirm, Reply, Turn, Way};
 use crate::grants::{self, Grants};
 use crate::instances::{self, InstanceKind};
@@ -495,21 +495,26 @@ pub(crate) fn setup(
         let kept = all.find(|k| k.kind == Kind::Setup && k.row == row && k.id == id)?;
         let KeptSetup { setup, mark } = kept.setup?;
         // The account can be gone, and the definition can be another one now.
-        let now = host.mark(caller, start, &setup).ok()?;
-        (now == mark).then_some((setup, mark))
+        let now = host.mark(caller, start, &setup).ok();
+        // This cost the host work, so it counts also when it gives nothing.
+        let counted = count_start(env.live.picks.dir(), 1);
+        (now.as_ref() == Some(&mark)).then(|| counted.map(|()| (setup, mark)))
     };
     if let Some(found) = held() {
-        return Ok(found);
+        return found;
     }
     // With no key, so that no two starts share one answer.
     let turn = env.dialogs.claim("", Way::Needed)?;
     let mut given = None;
     turn.run(|turn| {
         // The dialog before this one can have given it.
-        given = held();
+        given = held().transpose()?;
         if given.is_some() {
             return Ok(Value::Null);
         }
+        // To fill the dialog costs the host much, so a script in a loop stops before it.
+        turn.may_show()?;
+        count_start(env.live.picks.dir(), 1)?;
         let offer = host.offer(caller, start)?;
         let projects = env.desk.projects()?;
         let project = projects.iter().find(|p| Some(&p.id) == start.project.as_ref());
@@ -525,6 +530,7 @@ pub(crate) fn setup(
                     first: offer.first.clone(),
                     definitions: offer.definitions.clone(),
                     harnesses: offer.harnesses.clone(),
+                    always: offer.always.clone(),
                 }),
             },
             gives: match headless {

@@ -267,15 +267,21 @@ impl Turn {
         result
     }
 
+    /// Does the calm rule let this dialog open now? [`Turn::show`] checks it too, so this is for a
+    /// call whose dialog costs work to fill.
+    pub fn may_show(&self) -> Result<(), CallError> {
+        let needed = self.way == Way::Needed;
+        let own = Some(self.key.as_str()).filter(|key| needed && !key.is_empty());
+        calm(&self.dialogs.dir, |calm, now| calm.check(own, now))
+    }
+
     /// Open the dialog and wait for the user. `None` is a cancel.
     pub fn show(&self, ask: PickAsk) -> Result<Option<Reply>, CallError> {
         let dialogs = &self.dialogs;
         let (Some(ticket), Some(notice)) = (self.ticket, &dialogs.notice) else {
             return Err(CallError::fail("This host has no window to ask the user."));
         };
-        let needed = self.way == Way::Needed;
-        let own = Some(self.key.as_str()).filter(|key| needed && !key.is_empty());
-        calm(&dialogs.dir, |calm, now| calm.check(own, now))?;
+        self.may_show()?;
         {
             let mut state = dialogs.lock();
             state.shown = Some(ticket);
@@ -283,7 +289,8 @@ impl Turn {
             state.out.push(Show::Open(ticket, Box::new(ask)));
         }
         notice();
-        let reply = dialogs.wait(needed.then_some(WAIT), |state| state.reply.take());
+        let limit = (self.way == Way::Needed).then_some(WAIT);
+        let reply = dialogs.wait(limit, |state| state.reply.take());
         if let Err(e) = reply {
             let mut state = dialogs.lock();
             // A runtime that goes says it itself, for the dialog that is still on the screen.
@@ -353,6 +360,24 @@ impl Calm {
             self.in_a_row.clear();
             self.until = Some(now + CALM);
         }
+    }
+}
+
+/// The folder of the source of `dir` for the dialogs that the script itself writes (`ui.confirm`,
+/// `ui.prompt`). They have a count of their own, so a no to one of them stops no dialog of Kubiq.
+fn own_dir(dir: &Path) -> PathBuf {
+    dir.join("ui.dialog")
+}
+
+impl Dialogs {
+    /// May the script open a dialog of its own now?
+    pub(crate) fn may_open_own(&self) -> Result<(), CallError> {
+        calm(&own_dir(&self.dir), |calm, now| calm.check(None, now))
+    }
+
+    /// The user answered a dialog of the script.
+    pub(crate) fn answered_own(&self, yes: bool) {
+        calm(&own_dir(&self.dir), |calm, now| calm.answer("", yes, now));
     }
 }
 

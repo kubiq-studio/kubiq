@@ -32,6 +32,10 @@ pub struct PermissionRow {
     /// The answer that counts now, when a person opens the card again to change it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered: Option<bool>,
+    /// The person answered the asks of this space before, and exactly this one is not among them. The
+    /// card starts it with a no.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 impl PermissionRow {

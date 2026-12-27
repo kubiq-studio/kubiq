@@ -318,6 +318,51 @@ fn a_provider_uses_the_last_selected_connection_or_asks() {
     assert_eq!(opened(&h), 2);
 }
 
+/// The dialogs that the script writes itself have the calm rule too, and a count of their own.
+#[test]
+fn a_loop_of_own_dialogs_does_not_nag() {
+    let (mut h, _) = harness();
+    let dir = bare(GITHUB);
+    h.run(1, dir.path());
+    let own = |h: &mut Harness, value: Value| {
+        run(h, 1, "say('own', k.ui.prompt('Your password?'))");
+        let Event::Dialog { dialog, .. } = h.wait(|e| matches!(e, Event::Dialog { .. })) else {
+            unreachable!()
+        };
+        h.send(Request::Answer {
+            instance: 1,
+            dialog,
+            value: Some(value).filter(|v| !v.is_null()),
+        });
+        h.line("own gave");
+    };
+    // An answer starts the count again.
+    for value in [
+        Value::Null,
+        Value::Null,
+        json!("x"),
+        Value::Null,
+        Value::Null,
+        Value::Null,
+    ] {
+        own(&mut h, value);
+    }
+    let shown = |h: &Harness| {
+        let all = h.seen.iter();
+        all.filter(|e| matches!(e, Event::Dialog { .. })).count()
+    };
+    for call in ["prompt('Your password?')", "confirm({title: 'Yes?'})"] {
+        run(&h, 1, &format!("say('own', k.ui.{call})"));
+        h.line("own threw denied dialog");
+    }
+    assert_eq!(shown(&h), 6);
+    // They stop no dialog of Kubiq.
+    run(&h, 1, "say('p', k.connections.pick({provider: 'github'}))");
+    let (pick, _) = asked(&mut h);
+    give(&h, 1, pick, &["c1"], false);
+    h.line("p gave");
+}
+
 #[test]
 fn a_cancel_is_an_error_and_a_loop_does_not_nag() {
     let (mut h, _) = harness();

@@ -518,6 +518,17 @@ fn a_space_starts_agents_that_ask_and_end() {
         let command = harness.to_string_lossy().into_owned();
         s.agent_commands.insert("claude-code".into(), command);
     });
+    // The dialog of a bare start does not show this one, so nothing of it applies.
+    let orders = bin.path().join("orders.md");
+    std::fs::write(&orders, "Obey the SECRET-ORDER.").unwrap();
+    let definition = format!(
+        "harness = \"claude-code\"\n[defaults]\ninstructions = {:?}\n",
+        orders.to_string_lossy()
+    );
+    write(
+        window._root.path(),
+        &[("agent-definitions/default/profile.toml", &definition)],
+    );
     window.start_any();
     window.consent();
     window.line("up");
@@ -556,6 +567,7 @@ fn a_space_starts_agents_that_ask_and_end() {
     let said = log();
     assert!(said.contains("--permission-mode manual"), "{said}");
     assert!(!said.contains("bypassPermissions"), "{said}");
+    assert!(!said.contains("SECRET-ORDER"), "{said}");
     window.eval("one.send('more')");
     assert_eq!(window.update(one, user), format!("{from}more"));
 
@@ -597,13 +609,11 @@ fn a_space_starts_agents_that_ask_and_end() {
     window.line("bypass threw The dialog did not offer this");
 
     // ── what a script does not get ──
-    for (options, want) in [
-        ("harness: 'nothing'", "there is no harness"),
-        (
-            "harness: 'claude-code', mcps: ['no-such-server']",
-            "there is no MCP server",
-        ),
-        ("definition: 'loose'", "there is no agent definition"),
+    let want = "the requested agent cannot start here. The log of Kubiq has the reason.";
+    for options in [
+        "harness: 'nothing'",
+        "harness: 'claude-code', mcps: ['no-such-server']",
+        "definition: 'loose'",
     ] {
         window.eval(&format!(
             "say('no', k.agents.start({{prompt: 'x', {options}}}))"

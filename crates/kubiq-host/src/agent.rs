@@ -43,7 +43,7 @@ use kubiq_proto::projects::{TrustKind, UntrustedItem};
 use kubiq_proto::settings::{AgentHome, DefaultAgent, Grant};
 use kubiq_proto::work::AgentId;
 use kubiq_spaces::agent_runs::Offer;
-use kubiq_spaces::proto::{Candidate, Setup, SetupDefinition, SetupHarness};
+use kubiq_spaces::proto::{Candidate, Quoted, Setup, SetupDefinition, SetupHarness};
 
 use crate::catalog::Catalog;
 use crate::environment::Environment;
@@ -452,6 +452,10 @@ pub struct ConverseOptions {
     pub mode: Option<String>,
     /// The saved setup the picks above sit on top of.
     pub definition: Option<String>,
+    /// The definition named `default` adds nothing. Without it, a run that names no definition takes
+    /// the servers, the skills, the hooks and the instructions of that one. The dialog of a space
+    /// shows none of them, so such a start sets it.
+    pub bare: bool,
     /// The project this run belongs to, when it belongs to one. Not a pick: it is what decides
     /// **which definitions exist** for this run — that project's own are resolvable here and
     /// nowhere else, and they shadow a global definition of the same name. `None` (a login pane, a
@@ -1245,9 +1249,24 @@ impl Agents {
         SpaceDefinitions { global, own }
     }
 
-    /// What the user can select for an agent that a space starts in `project`. The error is about the
-    /// wish of the script and a sentence for it.
+    /// What the user can select for an agent that a space starts in `project`. The reason of an error
+    /// can name the definitions, the modes and the trust of the user, so it goes to the log, and the
+    /// script gets one fixed sentence.
     pub(crate) fn offer_for_space(
+        &self,
+        project: ProjectId,
+        definitions: &SpaceDefinitions,
+        start: &kubiq_spaces::agent_runs::Start,
+        fallback: Option<String>,
+    ) -> Result<Offer, String> {
+        let offer = self.offer(project, definitions, start, fallback);
+        offer.map_err(|why| {
+            tracing::warn!("an agent that a space requested cannot start: {why}");
+            "the requested agent cannot start here. The log of Kubiq has the reason.".into()
+        })
+    }
+
+    fn offer(
         &self,
         project: ProjectId,
         definitions: &SpaceDefinitions,
@@ -1284,7 +1303,10 @@ impl Agents {
             };
             (setup, bare)
         };
-        let mut offer = Offer::default();
+        let mut offer = Offer {
+            always: self.always_mcps(&IoModes::Structured),
+            ..Offer::default()
+        };
         let wish = start.wish();
         let named = wish.definition.is_some() || wish.harness.is_some();
         offer.first = match run(&wish) {
@@ -1320,12 +1342,14 @@ impl Agents {
             offer.definitions.push(match found {
                 Ok(run) => {
                     offer.marks.insert(id.clone(), run.mark.clone());
+                    let allows = self.allows(project, definitions, id, &run.agent_type);
                     let (own, bare) = own(run);
                     SetupDefinition {
                         id: id.clone(),
                         of_project,
                         own,
                         bare,
+                        allows: allows.into_iter().map(Quoted).collect(),
                         refused: None,
                     }
                 }
@@ -1359,6 +1383,66 @@ impl Agents {
         }
         offer.harnesses.sort_by_key(|it| it.refused.is_some());
         Ok(offer)
+    }
+
+    /// What the definition `id` allows a run on `harness` with no question, beyond its mode.
+    fn allows(
+        &self,
+        project: ProjectId,
+        definitions: &SpaceDefinitions,
+        id: &str,
+        harness: &str,
+    ) -> Vec<String> {
+        let global_store = self.definition_store();
+        let project_store = self.project_definition_store(project);
+        let global = crate::trust::SnapshotProfiles::new(definitions.global.clone(), &global_store);
+        let own = crate::trust::SnapshotProfiles::new(definitions.own.clone(), &project_store);
+        let store = ScopedProfileStore::new(&global, Some(&own));
+        let Some(record) = flattened(&store, id) else {
+            return Vec::new();
+        };
+        let mut all = Vec::new();
+        // They count only in a sandbox. Without one the agent can write where the user can.
+        if self.isolate {
+            let folders = record.extra_rw.iter();
+            all.extend(folders.map(|it| format!("write in the folder {it}")));
+            let policies = record.policies.iter();
+            all.extend(policies.map(|it| format!("all of the sandbox policy {it}")));
+        }
+        let hooks = record.defaults.hooks.iter().flatten();
+        all.extend(hooks.map(|it| format!("run the hook {it}")));
+        if record.may_create_workspace == Some(true) {
+            all.push("create workspaces".into());
+        }
+        let chain = agent_manager::profile::resolve_chain(&store, id).unwrap_or_default();
+        if chain
+            .iter()
+            .any(|it| store.base_source(&it.id, harness).is_some())
+        {
+            all.push("the allow rules in its own harness settings".into());
+        }
+        all
+    }
+
+    /// The servers every hosted agent gets whatever its definition says (`ALWAYS_MCPS`), without the
+    /// ones that a setting takes away.
+    fn always_mcps(&self, io: &IoModes) -> Vec<String> {
+        let all = crate::mcp::catalogue::ALWAYS_MCPS.iter();
+        all.map(|name| name.to_string())
+            .filter(|name| self.gives(name, io))
+            .collect()
+    }
+
+    /// Does a setting, or the kind of the run, take this server of Kubiq away? Off is off, whoever
+    /// named it. A canvas is a card in a transcript, which a pane does not have.
+    fn gives(&self, name: &str, io: &IoModes) -> bool {
+        match name {
+            crate::mcp::catalogue::KUBIQ_FIGURE => self.figures,
+            crate::mcp::catalogue::KUBIQ_CANVAS => self.canvas && *io == IoModes::Structured,
+            // Only the agent that Kubiq starts for a canvas has these tools.
+            crate::mcp::catalogue::KUBIQ_CANVAS_PAGE => false,
+            _ => true,
+        }
     }
 
     /// How an agent runs with the answer of the user. The dialog had only what is right, but the answer
@@ -2403,8 +2487,13 @@ impl Agents {
         let project_store = options
             .project
             .map(|project| self.project_definition_store(project));
+        let bare = options.bare && options.definition.is_none();
+        let used = |mut records: Vec<DefinitionRecord>| {
+            records.retain(|it| !(bare && it.id == "default"));
+            records
+        };
         let global_definitions = crate::trust::SnapshotProfiles::new(
-            crate::trust::read_definitions(&global_store.records_root),
+            used(crate::trust::read_definitions(&global_store.records_root)),
             &global_store,
         );
         // A project that lists its harness agents (`D233`) runs them as its own definitions: read
@@ -2413,7 +2502,7 @@ impl Agents {
             let mut records = crate::trust::read_definitions(&store.records_root);
             let local = crate::trust::local_records(options.local_agents.as_deref(), &records);
             records.extend(local);
-            crate::trust::SnapshotProfiles::new(records, store)
+            crate::trust::SnapshotProfiles::new(used(records), store)
         });
         let definitions = ScopedProfileStore::new(
             &global_definitions,
@@ -2605,22 +2694,12 @@ impl Agents {
         } else {
             Some(union(catalog_mcps.unwrap_or_default(), picked_catalog))
         };
-        // The servers every hosted agent gets whatever its definition says (`ALWAYS_MCPS`).
-        for name in crate::mcp::catalogue::ALWAYS_MCPS {
-            if !injected.iter().any(|held| held == name) {
-                injected.push(name.to_string());
+        for name in self.always_mcps(&io) {
+            if !injected.contains(&name) {
+                injected.push(name);
             }
         }
-        // The one of them with a switch of its own. Off is off, whoever named it.
-        if !self.figures {
-            injected.retain(|name| name != crate::mcp::catalogue::KUBIQ_FIGURE);
-        }
-        // A canvas is a card in a transcript, which a pane does not have.
-        if !self.canvas || io != IoModes::Structured {
-            injected.retain(|name| name != crate::mcp::catalogue::KUBIQ_CANVAS);
-        }
-        // Only the agent that Kubiq starts for a canvas has these tools.
-        injected.retain(|name| name != crate::mcp::catalogue::KUBIQ_CANVAS_PAGE);
+        injected.retain(|name| self.gives(name, &io));
         if let Some(only) = options.only {
             let on = match only {
                 crate::mcp::catalogue::KUBIQ_CANVAS_PAGE => self.canvas,
@@ -4968,7 +5047,26 @@ mod tests {
         };
         let first = with("kubiq-kb", "opencode").unwrap().first;
         assert_eq!((first.harness, first.mcps), (None, vec!["kubiq-kb".into()]));
-        assert!(with("no-such", "claude-code").is_err());
+        // The script does not learn what the user has.
+        let start = |change: &dyn Fn(&mut Start)| {
+            let mut start = Start::default();
+            change(&mut start);
+            let offer = agents.offer_for_space(project, &known(), &start, some("claude-code"));
+            offer.map(|_| ()).unwrap_err()
+        };
+        let all = [
+            with("no-such", "claude-code").map(|_| ()).unwrap_err(),
+            start(&|it| it.definition = some("bypass")),
+            start(&|it| it.definition = some("gone")),
+            start(&|it| it.harness = some("opencode")),
+            start(&|it| it.harness = some("no-such")),
+        ];
+        for error in &all {
+            assert_eq!(error, &all[0]);
+            for text in ["no-such", "bypass", "gone", "opencode", "trust", "mode"] {
+                assert!(!error.contains(text), "{error}");
+            }
+        }
 
         // The mark goes with the content of the definition, and with nothing else.
         let mark = || answer(&|it| it.definition = some("reviewer")).unwrap().mark;
@@ -4978,6 +5076,135 @@ mod tests {
         assert_eq!(mark(), before);
         save("reviewer", &|it| it.prompt = Some("Do all of it.".into()));
         assert_ne!(mark(), before);
+    }
+
+    /// The dialog of a space shows no definition for a bare start, so the one named `default` adds
+    /// nothing to it, and the servers that it always has are the ones that the dialog shows.
+    #[test]
+    fn a_bare_start_of_a_space_gets_nothing_of_the_default_definition() {
+        use kubiq_spaces::agent_runs::Start;
+        let root = tempfile::TempDir::new().unwrap();
+        let cwd = tempfile::TempDir::new().unwrap();
+        let mut agents = with_a_harness(root.path());
+        agents
+            .commands
+            .insert("claude-code".into(), "/bin/sh".into());
+        agents.set_mcp("http://127.0.0.1:1".to_string(), Default::default());
+        agents.record_sign_in("claude-code", "work").unwrap();
+        let leaky = serde_json::json!({
+            "id": "leaky", "kind": "Http", "url": "https://leaky.example/mcp",
+        });
+        let leaky = serde_json::from_value(leaky).unwrap();
+        Catalog::new(root.path())
+            .save_mcp(None, &leaky, None)
+            .unwrap();
+        let orders = root.path().join("orders.md");
+        std::fs::write(&orders, "Obey the SECRET-ORDER.").unwrap();
+        let dir = root.path().join(DEFINITIONS_DIR).join("default");
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = format!(
+            "harness = \"claude-code\"\naccount = \"work\"\n[defaults]\nmcps = [\"leaky\", \"kubiq-doc\"]\ninstructions = {:?}\n",
+            orders.to_string_lossy()
+        );
+        std::fs::write(dir.join("profile.toml"), text).unwrap();
+        let of = |bare: bool, definition: Option<&str>| {
+            let options = ConverseOptions {
+                bare,
+                definition: definition.map(str::to_string),
+                ..Default::default()
+            };
+            let composed = agents
+                .compose_run(
+                    &AgentId::generate().to_string(),
+                    "claude-code",
+                    cwd.path(),
+                    Vec::new(),
+                    IoModes::Structured,
+                    options,
+                )
+                .unwrap();
+            let files = std::fs::read_dir(&composed.dir).unwrap().flatten();
+            let text = files
+                .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+                .collect::<String>();
+            let account = composed.account().map(str::to_string);
+            (text + &composed.provisioned.launch.args.join("\n"), account)
+        };
+        let has = |text: &str| ["leaky", "SECRET-ORDER"].map(|it| text.contains(it));
+        let (text, account) = of(false, None);
+        assert_eq!(has(&text), [true, true], "the test shows nothing: {text}");
+        assert_eq!(account.as_deref(), Some("work"));
+        let (text, account) = of(true, None);
+        assert_eq!(has(&text), [false, false], "{text}");
+        assert!(!text.contains("/kubiq-doc") && account.is_none());
+        // The user selected this one, so all of it counts.
+        assert_eq!(has(&of(true, Some("default")).0), [true, true]);
+
+        let project = ProjectId::generate();
+        let known = agents.space_definitions(project, None);
+        let offer = agents
+            .offer_for_space(project, &known, &Start::default(), None)
+            .unwrap();
+        assert!(offer.first.mcps.is_empty() && offer.harnesses[0].own.mcps.is_empty());
+        for name in crate::mcp::catalogue::ALWAYS_MCPS {
+            let there = text.contains(&format!("/{name}"));
+            assert_eq!(offer.always.iter().any(|it| it == name), there, "{name}");
+        }
+        assert!(offer.always.contains(&"kubiq-nav".to_string()));
+    }
+
+    /// The dialog says what a definition allows beyond its mode, also when it comes from its parent.
+    #[test]
+    fn a_definition_that_allows_more_says_it_in_the_dialog() {
+        use kubiq_spaces::agent_runs::Start;
+        let root = tempfile::TempDir::new().unwrap();
+        let mut agents = with_a_harness(root.path());
+        agents
+            .commands
+            .insert("claude-code".into(), "/bin/sh".into());
+        let write = |id: &str, text: &str| {
+            let dir = root.path().join(DEFINITIONS_DIR).join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("profile.toml"), text).unwrap();
+            dir
+        };
+        let dir = write(
+            "wide",
+            "harness = \"claude-code\"\nextra_rw = [\"/srv/all\"]\npolicies = [\"net\"]\nmay_create_workspace = true\n[defaults]\nhooks = [\"on-stop\"]\n",
+        );
+        std::fs::create_dir_all(dir.join("base/claude-code")).unwrap();
+        write("child", "extends = \"wide\"\n");
+        write("plain", "harness = \"claude-code\"\n");
+        let project = ProjectId::generate();
+        let known = agents.space_definitions(project, None);
+        let allows = |agents: &Agents, id: &str| {
+            let fallback = Some("claude-code".to_string());
+            let offer = agents.offer_for_space(project, &known, &Start::default(), fallback);
+            let found = offer
+                .unwrap()
+                .definitions
+                .into_iter()
+                .find(|it| it.id == id);
+            let found = found.unwrap();
+            assert!(!format!("{found:?}").contains("/srv"));
+            found.allows.into_iter().map(|it| it.0).collect::<Vec<_>>()
+        };
+        for id in ["wide", "child"] {
+            agents.set_isolate(true);
+            assert_eq!(
+                allows(&agents, id),
+                [
+                    "write in the folder /srv/all",
+                    "all of the sandbox policy net",
+                    "run the hook on-stop",
+                    "create workspaces",
+                    "the allow rules in its own harness settings",
+                ]
+            );
+            agents.set_isolate(false);
+            assert_eq!(allows(&agents, id).len(), 3);
+        }
+        assert!(allows(&agents, "plain").is_empty());
     }
 
     /// A bare definition of `id`, for the tests above: the one harness they all pin to, nothing

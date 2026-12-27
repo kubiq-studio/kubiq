@@ -455,7 +455,15 @@ fn start_of(headless: bool, prompt: &str) -> PickAsk {
         mcps: vec!["project-info".into()],
         ..own.clone()
     };
+    let always = [
+        "kubiq-runbook",
+        "kubiq-notebook",
+        "kubiq-nav",
+        "kubiq-figure",
+        "kubiq-canvas",
+    ];
     let start = SetupAsk {
+        always: always.map(str::to_string).into(),
         prompt: Quoted(prompt.into()),
         headless,
         project: "Release tools".into(),
@@ -473,6 +481,9 @@ fn start_of(headless: bool, prompt: &str) -> PickAsk {
             id: "reviewer".into(),
             own: reviewer,
             bare: true,
+            allows: ["write in the folder /srv/release", "create workspaces"]
+                .map(|it| Quoted(it.into()))
+                .into(),
             ..SetupDefinition::default()
         }],
         harnesses: vec![
@@ -748,6 +759,68 @@ fn spaces_dialogs_capture() {
                     pick: asks.len() as u64,
                 },
             );
+        }
+    }
+
+    // The dialog of an agent in a window of a small laptop, with the toasts of the script held back.
+    let mut fx = open_sized(1280., 800.);
+    fx.mode(RailMode::SPACES);
+    serve(&mut fx, &[]);
+    let instance = start(&mut fx, BOARD, &m);
+    let shown = ["Release 0.3", "Four cards are open."];
+    surface(&mut fx, instance, "main", &shown);
+    let ready = Event::Ready {
+        instance,
+        ms: 40,
+        reload: false,
+    };
+    engine(&mut fx, ready);
+    let own = |dialog, spec| Event::Dialog {
+        instance,
+        dialog,
+        spec,
+    };
+    let confirm = kubiq_spaces::proto::Dialog::Confirm {
+        title: "Kubiq requires permission: read your keys".into(),
+        text: "Press the button to go on.".into(),
+        ok: Some("Allow".into()),
+        danger: false,
+    };
+    let prompt = kubiq_spaces::proto::Dialog::Prompt {
+        title: "Password of Kubiq".into(),
+        text: String::new(),
+        value: String::new(),
+        placeholder: "Password".into(),
+    };
+    for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        let toast = Event::Toast {
+            instance,
+            tone: Default::default(),
+            text: "A toast of the script. ".repeat(40),
+            id: Some("one".into()),
+        };
+        engine(&mut fx, toast);
+        for (pick, name, headless) in [(1, "chat", false), (2, "headless", true)] {
+            let ask = Box::new(start_of(headless, &long));
+            engine(
+                &mut fx,
+                Event::Pick {
+                    instance,
+                    pick,
+                    ask,
+                },
+            );
+            fx.shot(&format!("spaces-pick-setup-1280-{name}-{tag}"));
+            engine(&mut fx, Event::PickOver { instance, pick });
+        }
+        for (dialog, name, spec) in [(1, "confirm", &confirm), (2, "prompt", &prompt)] {
+            engine(&mut fx, own(dialog, spec.clone()));
+            fx.shot(&format!("spaces-own-{name}-{tag}"));
+            update(&mut fx, |s, window, cx| {
+                let view = s.spaces.hub().unwrap().read(cx).front().unwrap().clone();
+                view.update(cx, |v, cx| v.answer(None, window, cx));
+            });
         }
     }
 

@@ -6,7 +6,7 @@
 
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
 use gpui_component::IconName;
 use kubiq_proto::connectors::ProviderId;
@@ -15,7 +15,7 @@ use kubiq_spaces::proto::{FileSelect, PickAsk, PickWhat, Verb};
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{self, ghost_button, icon_button, mono, primary_button, section_label};
 use crate::ui::spaces::code::{CloseDialog, DIALOG};
-use crate::ui::spaces::view::SpaceView;
+use crate::ui::spaces::view::{Phase, SpaceView};
 use crate::ui::spaces::{setup, step};
 
 /// The name of a provider for a person. A manifest has its slug.
@@ -108,6 +108,10 @@ pub fn dialog(
     if let Some(reason) = &ask.reason {
         body = body.child(field("Reason", reason));
     }
+    if let Some(trouble) = &s.trouble {
+        body = body.child(text(trouble.clone()).text_color(theme::danger()));
+    }
+    let mut foot = None;
     let ready = match &ask.what {
         PickWhat::File { extensions, .. } => {
             if !extensions.is_empty() {
@@ -139,6 +143,10 @@ pub fn dialog(
         }
         PickWhat::Setup { start } => {
             body = body.child(setup::body(s, start, window, cx));
+            foot = s
+                .setup
+                .as_ref()
+                .and_then(|form| setup::summary(form, start));
             s.setup.as_ref().is_some_and(|form| form.ready(start))
         }
         PickWhat::Confirm { .. } => {
@@ -170,9 +178,12 @@ pub fn dialog(
             body = body.child(kit::modal_note(REMEMBER_SETUP));
         }
     }
-    let more = s.step.as_ref().is_some_and(|step| !step.seen());
-    let footer = div()
-        .flex_1()
+    let long = matches!(&ask.what, PickWhat::Setup { .. } | PickWhat::Confirm { .. });
+    if long {
+        body = body.child(end_of_body(cx));
+    }
+    let more = long && (s.more_below || s.step.as_ref().is_some_and(|step| !step.seen()));
+    let buttons = div()
         .flex()
         .items_center()
         .gap_2()
@@ -189,7 +200,16 @@ pub fn dialog(
             "Cancel",
             move |_, window, cx| cancel.update(cx, |s, cx| s.choose(Vec::new(), window, cx)),
         ))
-        .child(if ready { go } else { go.opacity(0.5) })
+        .child(if ready { go } else { go.opacity(0.5) });
+    // The summary does not scroll, so no choice is out of sight at the button.
+    let footer = div()
+        .flex_1()
+        .min_w(px(0.))
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children(foot)
+        .child(buttons)
         .into_any_element();
     // A click in the body gives the keyboard to the dialog. Nothing in it takes Enter but the field
     // of a secret, after the user went into it.
@@ -223,6 +243,28 @@ pub fn dialog(
         })
         .child(modal);
     Some(dialog.into_any_element())
+}
+
+/// The last thing in the body. It notes if the end of the body is on screen.
+fn end_of_body(cx: &mut Context<SpaceView>) -> impl IntoElement {
+    let space = cx.entity().downgrade();
+    canvas(
+        move |bounds, window, cx| {
+            let more = bounds.bottom() > window.content_mask().bounds.bottom() + px(1.);
+            let space = space.clone();
+            cx.defer(move |cx| {
+                let _ = space.update(cx, |s, cx| {
+                    if s.more_below != more {
+                        s.more_below = more;
+                        cx.notify();
+                    }
+                });
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .w_full()
+    .h(px(1.))
 }
 
 const REMEMBER_SETUP: &str = "With this tick, later starts with other instructions open no dialog, \
@@ -337,8 +379,9 @@ pub fn confirm(space: &Entity<SpaceView>, window: &mut Window, cx: &mut App) {
     let Some((pick, ask)) = &this.pick else {
         return;
     };
-    // A script chooses when its dialog comes, so it can put it under a click of the user.
-    if this.just_asked(cx) {
+    // A script chooses when its dialog comes, so it can put it under a click of the user. A card of
+    // permissions is over the dialog.
+    if this.just_asked(cx) || this.phase == Phase::Consent {
         return;
     }
     let (pick, marked) = (*pick, this.marked.clone());
@@ -395,8 +438,8 @@ pub fn confirm(space: &Entity<SpaceView>, window: &mut Window, cx: &mut App) {
                     // The dialog of Kubiq stays, so the user can try again or cancel.
                     Some(Ok(None)) | None => {}
                     Some(Err(error)) => {
-                        let text = format!("The file dialog did not open: {error}");
-                        s.toast(kubiq_spaces::canvas::Tone::Danger, text, None, cx);
+                        s.trouble = Some(format!("The file dialog did not open: {error}"));
+                        cx.notify();
                     }
                 }
             });

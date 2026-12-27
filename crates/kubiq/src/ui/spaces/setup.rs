@@ -321,6 +321,68 @@ fn value_rows(
     rows
 }
 
+/// What starts, in one text, and what the selected agent allows beyond its mode.
+fn facts(form: &Form, ask: &SetupAsk) -> Option<(String, Option<String>)> {
+    let harness = form.harness(ask)?;
+    let (own, _) = form.own(ask)?;
+    let setup = &form.setup;
+    let mode = harness
+        .modes
+        .iter()
+        .find(|it| Some(&it.id) == setup.mode.as_ref());
+    let mut servers: Vec<&str> = Vec::new();
+    for name in own.mcps.iter().chain(&setup.mcps).chain(&ask.always) {
+        if !servers.contains(&name.as_str()) {
+            servers.push(name);
+        }
+    }
+    let servers = match servers.as_slice() {
+        [] => "No MCP server".to_string(),
+        [one] => format!("1 MCP server: {one}"),
+        all => format!("{} MCP servers: {}", all.len(), all.join(", ")),
+    };
+    let parts = [
+        harness.label.clone(),
+        match &setup.account {
+            Some(account) => format!("Account {account}"),
+            None => "No named account".into(),
+        },
+        match mode {
+            Some(mode) => format!("Mode {}", mode.label),
+            None => "No mode".into(),
+        },
+        servers,
+    ];
+    let definition = match form.tab {
+        NewAgentTab::Agents => form.definition(ask),
+        _ => None,
+    };
+    let allows = definition.map(|it| it.allows.iter().map(|it| it.0.as_str()));
+    let allows = allows.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let allows = (!allows.is_empty())
+        .then(|| format!("This agent allows more without a question: {allows}."));
+    Some((parts.join(" \u{b7} "), allows))
+}
+
+/// [`facts`], for the place above the buttons that never scrolls. A long text wraps.
+pub fn summary(form: &Form, ask: &SetupAsk) -> Option<AnyElement> {
+    let (text, allows) = facts(form, ask)?;
+    let line = |text: String, ink| {
+        div()
+            .w_full()
+            .text_size(theme::font(Family::Chrome, Role::Body))
+            .text_color(ink)
+            .child(text)
+    };
+    let all = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(line(text, theme::text()))
+        .children(allows.map(|text| line(text, theme::warning())));
+    Some(all.into_any_element())
+}
+
 /// The body of the dialog. `pick::dialog` puts the frame, the tick, Cancel and Escape around it.
 pub fn body(
     s: &SpaceView,
@@ -583,6 +645,10 @@ pub fn body(
                 .children(servers),
         );
     }
+    if !ask.always.is_empty() {
+        let always = format!("Each agent in Kubiq also has: {}.", ask.always.join(", "));
+        body = body.child(div().pt_1().child(kit::modal_note(&always)));
+    }
     body.into_any_element()
 }
 
@@ -758,6 +824,40 @@ mod tests {
             it.definition = Some("bound".into());
             it.account = Some("work".into());
         }));
+    }
+
+    /// The line at the buttons names all that the start brings, also what the user cannot take away.
+    #[test]
+    fn the_summary_names_what_the_dialog_can_have_out_of_sight() {
+        let mut ask = ask();
+        ask.always = vec!["kubiq-nav".into()];
+        ask.harnesses[0].modes[0].label = "Manual".into();
+        ask.definitions[0].own.mcps = vec!["kubiq-doc".into()];
+        ask.definitions[0].allows = ["write in the folder /srv", "run the hook x"]
+            .map(|it| kubiq_spaces::proto::Quoted(it.into()))
+            .into();
+        let mut form = Form::new(ask.first.clone());
+        form.setup.mcps = vec!["kubiq-kb".into()];
+        assert_eq!(
+            facts(&form, &ask).unwrap(),
+            (
+                "Claude Code \u{b7} No named account \u{b7} Mode Manual \u{b7} 2 MCP servers: kubiq-kb, kubiq-nav".into(),
+                None
+            )
+        );
+        form.tab = NewAgentTab::Agents;
+        form.setup.definition = Some("bound".into());
+        form.setup.account = Some("work".into());
+        let (text, allows) = facts(&form, &ask).unwrap();
+        assert!(text.contains("Account work"), "{text}");
+        assert!(
+            text.ends_with("3 MCP servers: kubiq-doc, kubiq-kb, kubiq-nav"),
+            "{text}"
+        );
+        assert_eq!(
+            allows.unwrap(),
+            "This agent allows more without a question: write in the folder /srv, run the hook x."
+        );
     }
 
     /// The host would take the model of the saved agent for no model, so the row says no other thing.

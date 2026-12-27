@@ -11,6 +11,7 @@ pub mod code;
 pub mod dev;
 pub mod docks;
 pub mod element;
+pub mod front;
 pub mod html;
 pub mod hub;
 pub mod kit;
