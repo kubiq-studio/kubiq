@@ -19,7 +19,7 @@ The folder states the status:
 |---|---|---|
 | `inbox/completed/` | Implemented. The shape can differ from the text | 18, and 21 finished working notes |
 | `inbox/partial/` | Partially implemented. A block at the top lists what is done and what is missing | 45 |
-| `inbox/backlog/` | Proposed only. No part is in the tree | 16 |
+| `inbox/backlog/` | Proposed only. No part is in the tree | 17 |
 
 A proposal is a record of a design. It does not own facts about the product. The features and tech
 documents own them. Open work on a proposal also has rows in [`backlog.md`](./backlog.md).
@@ -87,6 +87,7 @@ commit. Then update its row here. When the status changes, move the file and its
 | [A web interface served by the host, read-only observers first](./inbox/backlog/web-interface-proposal.md) | A browser interface served by the host, with read-only observers first. | Nothing is built. Searched for `ClientRole`, `observer_may_send`, `Watch`, `ConversationHistory`, a `/ws` route and a `web/` bundle. |
 | [Agentic multi-language debugging through DAP](./inbox/backlog/debugger-proposal.md) | A Debug Adapter Protocol client with one adapter per language, shared by a person in IDE mode and an agent through MCP. | Nothing is built. Searched for `kubiq-dap`, DAP, debug adapters, breakpoints, a `Debug` family and `kubiq-debug`. |
 | [block future incompatibility — alternatives](./inbox/backlog/block-future-incompatibility.md) | Options to remove the `block 0.1.6` Rust future-incompatibility warning, with a small vendored patch recommended. | Nothing is built. `vendor/` has no `block` patch, and `Cargo.lock` still has `block 0.1.6`. |
+| [Cross-agent operations, and one Kubiq agent over every project](./inbox/backlog/cross-agent-operations-proposal.md) | Hosted agents start, message, inspect and stop each other, as interactive or background children, and one Kubiq-scoped agent reaches the tasks, wiki and agents of every project. | Nothing is built. `spawned_by` is on the wire and no caller sets it. Searched for `agent_spawn`, `agent_send`, `project_open` and a reach field. |
 | [Custom tests as QA checks (HTTP, SQL, script) that agents author and Kubiq executes](./inbox/backlog/qa-checks-proposal.md) | Declarative `http`, `sql` and `script` checks that agents write and Kubiq runs without a test framework. | Nothing is built. Searched for check kinds, `check_propose`, `check_run` and check files. The test worker it builds on exists. |
 | [Dynamic workspaces, a scriptable workbench](./inbox/backlog/dynamic-workspace-proposal.md) | Spaces: user or agent built dynamic workspaces with their own panels, scripts and data. | Nothing is built. Searched for a `kubiq-space` crate, `space.toml`, `.kubiqspace`, `SpaceHost` and `PanelKind::Space`. |
 | [Many interfaces on one host](./inbox/backlog/tui/multi-attach-proposal.md) | What a host owes several attached interfaces: a write lease per pane, one geometry, a first frame for a joiner and safe disconnect. | Nothing is built. Panes have one owner, and `client_gone` still stops them. |

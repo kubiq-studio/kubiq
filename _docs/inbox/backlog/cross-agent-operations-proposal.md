@@ -1,0 +1,359 @@
+---
+id: inbox-cross-agent-operations
+title: Proposal — cross-agent operations, and one Kubiq agent over every project
+kind: proposal
+status: proposal
+summary: How a hosted agent starts, messages, inspects and stops other hosted agents on any harness, whether a child is interactive or runs in the background, and how one Kubiq-scoped agent reaches the tasks, wiki, runtime state and agents of every project and opens a closed project after the user confirms.
+read_when: you are deciding how one hosted agent starts, messages or inspects another, what a background agent is, or how an agent reaches a project it was not started in
+updated: 2026-12-27
+depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-portability, inbox-hitl-dialogs, inbox-message-queue-steering, inbox-conversation-record, inbox-mission, feat-workbench-teams, tech-transport, tech-decisions]
+---
+
+# Proposal — cross-agent operations, and one Kubiq agent over every project
+
+> **Implementation status, 2026-12-27: proposed only.** No agent can list, start, message, inspect
+> or stop another. The parts this design builds on are in the tree, and §1 names them.
+
+**The proposal in five lines**
+
+1. A new built-in MCP server, `kubiq-agents`, holds six tools: list, inspect, spawn, send, report
+   and stop.
+2. Nothing blocks. A tool returns at once, and a result arrives as the next turn of the parent.
+3. A child is a real conversation with a harness of its own. It is `interactive` or `background`,
+   and the user can change that at any time.
+4. The host keeps a live digest of each conversation. Inspection reads the digest.
+5. The Kubiq agent is an ordinary agent with the reach `kubiq`. It uses the task, wiki and other
+   servers that exist today, with one more argument: `project`.
+
+## 1. What the tree holds
+
+| Need | In the tree | Missing |
+|---|---|---|
+| Know which agent calls | One loopback listener, identity in the path (`D102`), a bearer token per agent (`D246`) | — |
+| Call the run loop from a tool | `WorkspaceAsk` in `mcp/workspaces.rs`: a channel, a wake and a bounded wait | An ask for agents |
+| Start an agent on request | `MissionLaunch` to one window, answered by `MissionLaunched` (`D170`, `D217`) | A launch that belongs to no mission |
+| Record who asked | `StartConversation.spawned_by` fills `WorkAgent::parent` | A caller that sets it. The record on disk does not hold it |
+| Give an agent a turn from the host | `answer_as_turn`, `DocQueue`, the coordinator inbox (`D235`) | One general inbox |
+| Know what an agent does | The window derives it from the stream (`refresh_agent_record`) | A copy in the host |
+| Ask the user, then act | The armed dialog (`D210`), and *Apply* for database writes (`D262`) | The same for "open project" |
+| Reach a project's tasks and wiki | Each server resolves `AgentFacts::project` | A choice of another project |
+
+Four facts from the code shape the design:
+
+- **The host does not know the activity of an agent.** `start_conversation` writes
+  `Activity::Thinking` once. Only the window computes the real value. An inspection tool that reads
+  `WorkAgent` today reports each agent as thinking.
+- **`WorkAgent::parent` is not a lineage.** `Work::assign_agent` clears it. A child that takes a task
+  loses its parent.
+- **A conversation needs a window.** The pump ends when its window is gone. An agent can start only
+  in a project that a window holds.
+- **Tasks and the wiki do not need a window.** `Work::tasks` and `Kb::sources` load by project id, so
+  they can answer for a closed project.
+
+### The precedent to respect
+
+`D170` let a mission agent request a spawn, and `D217` removed that. The reason was that a model
+spent tokens on a decision that a table of prerequisites makes. That reason stays correct:
+
+- **Structured work is a mission.** Its runner is the only thing that starts its agents.
+  `agent_spawn` refuses an agent that is in a mission, and it names `start_task` in the refusal.
+- **`agent_spawn` is for work with no plan**: a second opinion from another harness, a parallel
+  investigation, a delegation to another project.
+
+## 2. The tools
+
+The server is `kubiq-agents`, a `ServiceReach`. A definition must name it. It is not in
+`ALWAYS_MCPS`.
+
+| Tool | Does |
+|---|---|
+| `agent_list` | Lists the agents in reach: handle, title, project, harness, state, parent, task. Lists the definitions that the caller may start |
+| `agent_inspect` | Answers one agent in full, by section: `runtime`, `context`, `tasks`, `transcript` (§4) |
+| `agent_spawn` | Starts a child from a definition: `definition`, `prompt`, and optionally `project`, `workspace`, `task`, `interaction`, `title` |
+| `agent_send` | Puts a message in the inbox of an agent |
+| `agent_report` | A child tells its parent `progress`, `question`, `done` or `blocked`, with a summary |
+| `agent_stop` | Cancels the turn of a descendant, or unloads it. Never deletes a conversation |
+
+An agent names another by its handle (`codex 2`), which is unique in a project. Across projects the
+form is `<project>/<handle>`. The id is also accepted.
+
+**Why MCP and not the `kubiq` CLI.** [`agent-definition-portability.md`](../partial/agent-definition-portability.md)
+§3 recommends a CLI. Since then `D246` gave each run a token, and each harness already takes the
+injected servers. MCP needs no new binary path, socket or process check. The handlers do not depend
+on the transport, so a CLI can call them later. Neither choice separates a harness's own subagent from its
+parent, because both share one identity.
+
+## 3. Messages and results
+
+**One inbox for each agent, in the host.** `agent_send` appends a message and returns. The run loop
+delivers when the recipient is between turns. All the waiting messages go as one turn.
+
+```text
+agent_send ──► inbox (on disk, beside conversation.json)
+                 │ recipient between turns?   yes ─► one turn with every message
+                 │ mid-turn                        ─► wait for the turn to end
+                 │ unloaded because it was idle    ─► resume it, then deliver
+                 │ stopped by the user             ─► hold, and show the count
+```
+
+- **No tool waits for an answer.** `ASK_PARK_SECS` is 45 seconds because harnesses end a slow tool
+  call. A child works for minutes. This is the decision of `D175` again.
+- **A message never steers a running turn.** `D234` permits it on some harnesses. Another agent must
+  not interrupt what the user asked for.
+- **The inbox is on disk.** The queue of `DocQueue` is in memory and a restart loses it. That is not
+  acceptable for a result that cost money.
+
+**A result comes back without a request.** When a child calls `agent_report`, or when its turn ends
+with no report, the host puts one line in the parent's inbox. The line holds the state, the last
+message of the child, cut at a limit, and the call that reads the rest. The host says "turn ended",
+not "done". Only the child can say `done`. The pump keeps `first_reply` today and needs a
+`last_reply` beside it.
+
+**Each delivered message names its sender.** The host writes the header, so an agent cannot forge
+it:
+
+```text
+[Kubiq] Message from agent "codex 2" (project api, your child). This is not from the user.
+```
+
+**Loops end by rule.** Each message carries a hop count. A turn from the user sets it to zero, and a
+delivery adds one. Over the limit (8) the host holds the message and asks the user. Only a
+parent-child pair reports automatically, so two peers cannot wake each other for ever.
+
+## 4. Inspection
+
+The pump sees each event. It writes an `AgentDigest` that the coordinator and the MCP threads read
+under a lock. The window keeps its own reading. `agent_inspect` answers these sections:
+
+| Section | Holds | Source today |
+|---|---|---|
+| **`runtime`: state** | `starting`, `working`, `needs_you`, `idle`, `unloaded`, `failed`. The current tool and its duration, the length of the turn, the time since the last event, open subagents, inbox count, last error | `Turns` and `Work` hold a part. The digest adds the rest |
+| **`runtime`: process** | PID, uptime, CPU, memory, child processes with their command names, exit code | Not reachable for a conversation. A pane has its PID. `sysinfo` is in `kubiq-host` |
+| **`runtime`: launch** | Harness, account id, model, thinking level, mode, isolation and policies, MCP servers, skills, the tools that the harness reports, harness session id, `run_dir` | `AgentFacts`, `PendingConversation`, `SessionStarted` |
+| **`runtime`: spend** | Tokens in and out, cost, cache share, state of the rate limit | `UsageRecord`, the usage meter, the quota cache |
+| **`context`** | Context window used and total, folder, workspace, branch, uncommitted files, definition, parent and children | The digest, `project_facts`, git |
+| **`tasks`** | The assigned task or mission, and the agent's own to-do list | `Work`, and `ConvUpdate::Plan` |
+| **`transcript`** | The last entries: messages, tool titles with their status. No tool output and no reasoning | A bounded ring in the digest |
+
+- **Process facts need one addition in `agent-manager`**: the bridge must state the PID of its
+  child. The host samples the process tree when a call asks, and not on a timer. A run under
+  isolation starts below a wrapper, so the answer reports the tree and not only the root.
+- **Command names only.** An argument list or an environment can hold a secret. Neither is returned.
+- **A value that nobody reported is absent.** It is not zero. A harness with no usage report says so.
+- **The ring is not the conversation record.** It has a fixed size and a restart empties it.
+  [`conversation-record.md`](../partial/conversation-record.md) is the durable form, and the
+  transcript section can read it when it exists.
+- **A pane** appears in the list with process and launch facts. It has no transcript, because its
+  bytes are opaque. It cannot receive a message, because text written to its terminal corrupts the
+  harness. It can call the tools.
+
+The same digest can feed an **inspector** in the interface, so a person and an agent read the same
+values.
+
+## 5. Interactive or background
+
+A child is always visible: it has a card in Teams and a row in the sidebar. `interaction` states who
+it works with.
+
+| | `interactive` | `background` |
+|---|---|---|
+| Works with | The user | Its parent |
+| Opens | A chat tab, without focus | Nothing. A click opens it |
+| Composer | On | **Take over** makes it interactive |
+| `ask_user_question` | Goes to the user | Not injected, even if the definition names it. The child calls `agent_report` with `question` |
+| Harness permission prompt | Goes to the user | **Also goes to the user**, through the bell and `needs_you` |
+| When its work is done | Stays loaded, by the normal idle rule | Unloads after the report. A new message resumes it |
+
+- **The parent never answers a permission prompt.** If it did, an agent could approve what the user
+  refused to approve for it. A background child needs a definition whose mode does not prompt. The
+  form says this when a definition does not have one.
+- **Either value can change.** `SetConversationInteraction` does it in both directions. The available
+  MCP servers are fixed at launch, so the tool that asks the user changes at the next resume. Until
+  then the host sends the question to the right reader.
+- **The definition can limit it**: `either` (the default), `interactive` or `background`. The parent
+  chooses inside the limit. With no choice, a child is `background`.
+
+This is not the illustrator of `D293`. That is a hidden helper with one tool and no record.
+
+## 6. What an agent may do
+
+Four new fields on `AgentDefinition`. Each has a default that changes nothing.
+
+| Field | Values | Meaning |
+|---|---|---|
+| `reach` | `family` (default), `project`, `kubiq` | Which agents it sees and may message, and which projects |
+| `delegates` | Definition ids, empty by default | What it may start. Empty means that it cannot spawn |
+| `max_children` | A number, default 3 | Live children at one time |
+| `interaction` | `either` (default), `interactive`, `background` | How a child from this definition may run (§5) |
+
+1. **A project definition can never have the reach `kubiq`.** Such a definition can come from a
+   cloned repository. The host reads the value from global definitions only. The other fields
+   are in the fingerprint of `D230`, so a change by an agent needs approval.
+2. **`delegates` is the permission.** A child can have a wider mode or more servers than its parent.
+   The user accepts that when they add the definition to the list. The parent cannot choose a mode, an
+   account or a server.
+3. **`accept_all` never passes to a child.**
+4. **A child's reach is never wider than its parent's.**
+5. **Transcripts are for ancestors.** Any agent in reach sees the state. Only an ancestor, or an agent
+   with the reach `kubiq`, reads the transcript.
+6. **Depth is 2**, and the host has a total limit (8) for agents that an agent started. Over a limit
+   the tool refuses, and it says which limit.
+
+A token budget is not in the first version. The spend is visible for each family, and **Stop family**
+ends it.
+
+## 7. The Kubiq agent
+
+One agent coordinates the agents of each project. It is a **global definition with the reach
+`kubiq`**, and not a new kind of agent. Kubiq ships one, disabled, with a prompt that says: delegate,
+do not edit code.
+
+### 7.1 Where it lives
+
+A conversation belongs to a project (`ProjectId` is required in the start, the owner table, the
+record and the stores).
+
+| Option | Result |
+|---|---|
+| Make the project optional | Correct in theory. It changes the contract, each store and each screen |
+| Run it in a project the user picks | No new code. Its context and tasks mix with that project's |
+| **A system project, hidden from the picker** (recommended) | A folder under the config root, and a `system` flag on `ProjectRecord`. It gets its own board, wiki and history with no more code |
+
+It is not a git repository. With isolation on, the agent cannot read the folder of another project.
+That is intended: it learns about code from the agent that works there. With isolation off, only its
+prompt keeps it out, and the settings page must say so. Its chat opens from **Control**, beside the
+overview of agents, and in **All Teams**.
+
+### 7.2 Tasks, wiki and the rest: one argument, not new servers
+
+Each built-in server takes its project from the `AgentFacts` that the listener clones for each call.
+For a caller with the reach `kubiq`, the listener does two things:
+
+1. `tools/list` adds an optional `project` argument to each tool of a permitted server.
+2. `tools/call` removes the argument, resolves it by name or id, and replaces `facts.project`. The
+   handler does not change.
+
+The coordinator publishes a snapshot of the catalogue for this, so a call does not wait for the run
+loop.
+
+| Server | From another project | Project closed |
+|---|---|---|
+| `manage-kubiq-tasks` | Read and write. No delete | Yes |
+| `kubiq-kb` (the wiki) | Read. Write where the source permits it | Yes |
+| `kubiq-doc` | Read plans and documents, reply to annotations | Yes |
+| `project-info` | Read | Yes, without live values |
+| `kubiq-tests` | Read results. Start a run | Results only |
+| `kubiq-items` | A later phase. It resolves from a workspace | — |
+| `kubiq-agents` | All tools | List only. A spawn needs an open project |
+| SQL, stores, API, browser, remote | **Not in the first version** | — |
+
+SQL and the stores stay out because their access level was a choice for the agents of one project.
+The Kubiq agent asks an agent in that project.
+
+A mission stays the way to run structured work in a project. The Kubiq agent can write its tasks. The
+user presses **Start mission**.
+
+### 7.3 Projects
+
+A second server, `kubiq-projects`, for the reach `kubiq` only:
+
+| Tool | Does |
+|---|---|
+| `project_list` | Each project: open, closed or missing, the last opening, task counts by status, live agents, agents that need the user |
+| `project_overview` | One project: the board, the mission phases, the wiki sources, the branch and its changes, the agents with their digest |
+| `project_open` | Opens a closed project, after the user confirms |
+
+**`project_open`**
+
+1. A project that is open answers at once.
+2. For a closed one, the tool arms a dialog with the name, the folder and the reason, and it returns.
+   This is the flow of a database write (`D262`).
+3. The turn ends and the user chooses **Open** or **Don't open**.
+4. The window of the Kubiq agent opens the project **behind the project on screen**. `take_project`
+   opens and also activates, so this needs a variant that does not activate.
+5. The answer arrives as the next turn, and the agent can spawn there.
+
+It never takes a project from another window. It never answers the trust prompt of `D230`. A missing
+folder, and a project on a drone, are refused in the first version. There is no tool that closes a
+project.
+
+### 7.4 One example
+
+> *User:* "Find out why the release is late, and get the API fix going."
+
+1. `project_list` shows `web`, open, with an agent in `needs_you`, and `api`, closed, with two blocked
+   tasks.
+2. `agent_inspect(web/claude)` shows a permission prompt open for 40 minutes. The Kubiq agent tells
+   the user. It cannot answer it.
+3. `project_overview(api)` and a wiki read name the blocked task and its cause.
+4. `project_open(api)` raises the dialog. The user chooses **Open**.
+5. `agent_spawn(definition: fixer, project: api, task: T-41)` starts a background child.
+6. The child reports `question`. The Kubiq agent answers from the wiki with `agent_send`.
+7. The child reports `done`. The Kubiq agent moves the task to *in review* and tells the user.
+
+## 8. How a spawn runs
+
+```text
+agent ─ agent_spawn ─► listener ─ AgentAsk ─► run loop: reach, delegates, limits, project open?
+                                                 │ AgentLaunch, To::Client(the window with the project)
+                                              window: mints the id, sends StartConversation{spawned_by}
+                                                 │ AgentLaunched
+agent ◄── handle, id ────────────────────────────┘        the child works. Its report is a later turn
+```
+
+- **The window mints the agent**, as `D170` decided. It shares its body with
+  `compose_mission_launch`.
+- **One window gets the request**, chosen as `browser_target` chooses it. This avoids `G348`, where a
+  broadcast could start two agents.
+- **The definition's own prompt must be applied.** `compose_mission_launch` sends
+  `system_prompt: None`. The New agent form resolves the prompt, so a spawn uses that path.
+- **Lineage goes on `ConversationRecord`** (`spawned_by`, `interaction`), and `WorkAgent` gets an
+  `origin` that an assignment does not clear. `parent` keeps its present meaning.
+
+| Event | Result |
+|---|---|
+| The parent is closed | Its children continue, and their reports wait. The close dialog offers **Stop its agents** |
+| The parent is stopped by the user | Its inbox holds. Nothing resumes it |
+| The child's harness fails | The parent hears `failed`, with the error |
+| The child's window closes | The child stops, as today. The parent hears it |
+| Kubiq restarts | Inboxes and lineage survive. Nothing starts by itself |
+| Two children edit one folder | Nothing prevents it. The parent creates a workspace first (`D252`) |
+
+## 9. Phases
+
+Each phase is useful alone.
+
+| # | Phase | Contents |
+|---|---|---|
+| 1 | **See** | `AgentDigest`, the PID in the bridge, `agent_list`, `agent_inspect`, the field `reach`. Read only |
+| 2 | **Talk** | The inbox, `agent_send`, hop limit, message headers, the inbox count on a card |
+| 3 | **Start** | `agent_spawn`, `agent_report`, `agent_stop`, `interaction`, `delegates`, limits, lineage, edges in Teams |
+| 4 | **Every project** | The `project` argument, `kubiq-projects`, `project_open` |
+| 5 | **The Kubiq agent** | The system project, the shipped definition, its chat in Control |
+| 6 | **Later** | SQL and stores across projects, token budgets, drone projects, the CLI |
+
+Phase 4 needs phase 1 only. If the Kubiq agent matters most, build
+1, 4 and 5 first: it then sees each project and writes tasks, and it cannot start agents.
+
+## 10. Decisions to take
+
+| # | Question | Recommendation | Other choice |
+|---|---|---|---|
+| 1 | Home of the Kubiq agent | A hidden system project | A project that the user picks |
+| 2 | Default for a child | `background` | `interactive`, which opens a tab for each child |
+| 3 | Confirm each spawn? | No. `delegates` is the permission | A dialog for each new definition in a conversation |
+| 4 | Who answers a background child's permission prompt | The user only | The parent, for read-only tools |
+| 5 | Task and wiki writes in other projects | Permitted, no delete | Read only, with a dialog for each write |
+| 6 | Peers in one project may message each other | Only with the reach `project` | Never. Only parent and child |
+
+## Related docs
+
+- [`agent-graph-final.md`](../partial/agent-graph-final.md) — §6 and §8, the project manager role and
+  the first form of these tools. This proposal replaces its pull inbox with delivery between turns
+- [`agents-definitions.md`](../partial/agents-definitions.md) — the dimensions that `reach`,
+  `delegates` and `interaction` make concrete
+- [`agent-definition-portability.md`](../partial/agent-definition-portability.md) — grants for each
+  function, which can refine `delegates` later
+- [`conversation-record.md`](../partial/conversation-record.md) — the durable transcript
+- [`../../tech/decisions.md`](../../tech/decisions.md) — `D102`, `D170`, `D175`, `D207`, `D210`,
+  `D217`, `D230`, `D234`, `D235`, `D246`, `D252`, `D262`, `D293`
