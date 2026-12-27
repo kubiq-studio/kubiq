@@ -447,7 +447,7 @@ fn spaces_dialogs_capture() {
         held(
             "Secret",
             "openai",
-            "\u{201c}OpenAI key\u{201d} \u{b7} api.openai.com",
+            "api.openai.com \u{b7} Description: OpenAI key",
         ),
         held("Secret", "old-key", "not used now \u{b7} api.example.com"),
     ];
@@ -462,12 +462,12 @@ fn spaces_dialogs_capture() {
         };
         picker(
             what,
-            "It happens one time, with this text. Kubiq asks again for the next one.",
+            "Valid one time, for this text only. The next one needs a new confirmation.",
             None,
             &[],
         )
     };
-    let read = "The space can then read with this connection. It never sees the credential.";
+    let read = "Read with the selected connection. The credential stays in Kubiq.";
     let why = "To list the pull requests of the release.";
     let asks = [
         (
@@ -491,7 +491,7 @@ fn spaces_dialogs_capture() {
                     label: Some("OpenAI key".into()),
                     hosts: vec!["api.openai.com".into()],
                 },
-                "Kubiq keeps the value and sends it to api.openai.com only. The space never sees it.",
+                "Store the value in Kubiq and send it to api.openai.com only. The script gets no value. A service that received the value can use it.",
                 Some("To write the notes of the release."),
                 &[],
             ),
@@ -504,7 +504,7 @@ fn spaces_dialogs_capture() {
                     extensions: vec!["csv".into(), "json".into()],
                     name: None,
                 },
-                "The space can then read what you select until it closes.",
+                "Read the selected files until the space closes.",
                 Some("The list of the old releases."),
                 &[],
             ),
@@ -513,14 +513,14 @@ fn spaces_dialogs_capture() {
             "database",
             picker(
                 PickWhat::Database,
-                "The space can then read from this database with its tools.",
+                "Read the selected database.",
                 Some("To count the orders."),
                 &[("Shop", "postgres \u{b7} db.example.com \u{b7} ada")],
             ),
         ),
         (
             "database-none",
-            picker(PickWhat::Database, "The space can then read.", None, &[]),
+            picker(PickWhat::Database, "Read the selected database.", None, &[]),
         ),
         (
             "site",
@@ -528,7 +528,7 @@ fn spaces_dialogs_capture() {
                 PickWhat::Site {
                     origin: "https://github.com".into(),
                 },
-                "It can read and do there what you can, with your sign-ins.",
+                "Read and act on this site as you can, with your sign-ins.",
                 None,
                 &[],
             ),

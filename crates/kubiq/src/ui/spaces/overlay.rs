@@ -233,6 +233,9 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                                 .text_color(theme::text())
                                 .child(row.text.clone()),
                         )
+                        .children(
+                            (row.description.iter()).map(|text| pick::field("Description", text)),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -303,17 +306,17 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
             .child(heading(if s.review.is_some() {
                 format!("Permissions of {}", s.name())
             } else {
-                format!("{} asks for permission", s.name())
+                format!("{} requires permission:", s.name())
             }))
             .child(signer(s))
             .child(words(if older {
-                "This version is older than the one that ran here before. It starts only when you \
+                "This version is older than the one that ran here before. It starts only after you \
                  allow that. The other permissions are optional."
             } else if empty {
-                "The space asks for nothing now."
+                "No permission required now."
             } else {
-                "The space runs without any of these. A call that you deny fails in the script, and \
-                 the console says so."
+                "All of these are optional. A denied call fails in the script, and the console \
+                 shows it."
             }))
             .children(s.proxy.then(|| {
                 words(
@@ -321,43 +324,53 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                      cannot check that a name does not lead to this machine or its network.",
                 )
             }))
-            .child(
-                crate::ui::kit::scroll_area(
-                    div()
-                        .id("grants")
-                        .flex_1()
-                        .min_h(px(0.))
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .children(rows)
-                        .children(pick::held(s, cx)),
-                ),
-            )
+            .child(crate::ui::kit::scroll_area(
+                div()
+                    .id("grants")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(rows)
+                    .children(pick::held(s, cx)),
+            ))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
                     .when(!empty, |this| {
-                        this.child(kit::check_box("remember", s.remember, cx.listener(|this, _, _, cx| {
-                            this.remember = !this.remember;
-                            cx.notify();
-                        })))
-                        .child(words("Remember for this space"))
+                        this.child(kit::check_box(
+                            "remember",
+                            s.remember,
+                            cx.listener(|this, _, _, cx| {
+                                this.remember = !this.remember;
+                                cx.notify();
+                            }),
+                        ))
+                        .child(words("Remember"))
                     })
                     .child(div().flex_1())
                     .children(s.review.is_some().then(|| {
-                        ghost_button("keep", None, "Cancel", cx.listener(|this, _, _, cx| {
-                            this.keep_permissions(cx)
-                        }))
+                        ghost_button(
+                            "keep",
+                            None,
+                            "Cancel",
+                            cx.listener(|this, _, _, cx| this.keep_permissions(cx)),
+                        )
                     }))
                     .when(!empty, |this| {
-                        this.child(ghost_button("deny-all", None, "Deny all", cx.listener(|this, _, _, cx| {
-                            this.denied = this.consent.iter().map(|r| r.key.clone()).collect();
-                            this.answer_consent(cx);
-                        })))
+                        this.child(ghost_button(
+                            "deny-all",
+                            None,
+                            "Deny all",
+                            cx.listener(|this, _, _, cx| {
+                                this.denied = this.consent.iter().map(|r| r.key.clone()).collect();
+                                this.answer_consent(cx);
+                            }),
+                        ))
                     })
                     .child(primary_button(
                         "consent-go",

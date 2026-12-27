@@ -243,22 +243,24 @@ impl Outlets {
             .chain(&manifest.web.resource);
         let connections = (p.connections.iter())
             .filter(|c| Some(c.provider.as_str()) != but)
+<<<<<<< be6493a454dc93fe1b3148f088b71b9201ce2347
             .map(|c| format!("your {} connection", c.provider));
         let browser = (p.tools.iter())
             .filter(|t| t.server == BROWSER && but != Some(BROWSER))
             .map(|_| "each site that you allow in the browser".to_string());
         let all = hosts.cloned().chain(connections);
         Outlets(all.chain(browser).collect())
+=======
+            .map(|c| format!("the {} connection", c.provider));
+        Outlets(hosts.cloned().chain(connections).collect())
+>>>>>>> 6e0506f7
     }
 
     fn leak(&self, what: &str) -> String {
         match self.0.as_slice() {
             [] => String::new(),
-            [one] => format!(" With its network permission it can send {what} to {one}."),
-            [one, rest @ ..] => format!(
-                " With its network permissions it can send {what} to {one} and {} more.",
-                rest.len()
-            ),
+            [one] => format!(" {what} can go to {one}."),
+            [one, rest @ ..] => format!(" {what} can go to {one} and {} more.", rest.len()),
         }
     }
 }
@@ -273,6 +275,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             key,
             namespace: namespace.into(),
             text,
+            description: None,
             risk,
             scopes: Vec::new(),
             program: None,
@@ -325,7 +328,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             out.push(ask(
                 format!("web:{kind}:{origin}"),
                 "web",
-                format!("Let its pages {verb} {origin}."),
+                format!("Let HTML pages {verb} {origin}."),
                 Risk::Medium,
                 &serde_json::json!(["web", kind, origin]),
             ));
@@ -335,7 +338,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
         out.push(ask(
             LIVE.into(),
             "web",
-            "Run its pages in a browser inside the window. The browser of the system guards them less than the pictures that Kubiq uses otherwise.".into(),
+            "Run HTML pages in a browser inside the window. The browser of the system guards them less than the pictures that Kubiq uses otherwise.".into(),
             Risk::Medium,
             &serde_json::json!([LIVE]),
         ));
@@ -370,7 +373,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
         let of = match all {
             true => "every project",
             false => {
-                "the project that this window shows, also after you switch to another one, and of each one that you select for it"
+                "the project that this window shows, also after a switch to another one, and of each project that you select"
             }
         };
         if let Some(scope) = kubiq.projects {
@@ -381,7 +384,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             out.push(ask(
                 projects_key(scope).into(),
                 "kubiq",
-                format!("{text}{}", leak("the names")),
+                format!("{text}{}", leak("Names")),
                 if all { Risk::Medium } else { Risk::Low },
                 &serde_json::json!(["kubiq", "projects", scope, out_to]),
             ));
@@ -391,14 +394,14 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
                 Access::Read => ("See", "", Risk::Medium),
                 Access::Write => (
                     "See and change",
-                    " It can change tasks that your agents read, so it can tell an agent what to do. It cannot delete a task.",
+                    " Agents that read a changed task can follow its text. No task can be deleted.",
                     Risk::High,
                 ),
             };
             out.push(ask(
                 tasks_key(access).into(),
                 "kubiq",
-                format!("{verb} the tasks of {of}.{more}{}", leak("the titles")),
+                format!("{verb} the tasks of {of}.{more}{}", leak("Titles")),
                 risk,
                 &serde_json::json!(["kubiq", "tasks", access, all, out_to]),
             ));
@@ -407,7 +410,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             let (more, risk) = match access {
                 AgentAccess::Read => ("", Risk::Medium),
                 AgentAccess::Message => (
-                    " It can also send texts to an agent that you then select, and stop its turn. The agent acts on such a text as if you wrote it.",
+                    " Send texts to an agent that you select, and stop its turn. The agent acts on such a text as if you wrote it.",
                     Risk::High,
                 ),
             };
@@ -415,8 +418,8 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
                 agents_key(access).into(),
                 "kubiq",
                 format!(
-                    "See the agents of {of}: their names, what they do now and on which task. Not what they say.{more}{}",
-                    leak("this")
+                    "See the agents of {of}: their names, what they do now and on which task. Not their conversations.{more}{}",
+                    leak("Read data")
                 ),
                 risk,
                 &serde_json::json!(["kubiq", "agents", access, all, out_to]),
@@ -472,13 +475,13 @@ fn asks_0_5(
         let (mut text, risk) = match c.access {
             Access::Read => (
                 format!(
-                    "Read with one of your {provider} connections, also keys and secrets that the service shows to this account. You select which one when the space asks. It never sees the credential."
+                    "Read with one of your {provider} connections, also keys and secrets that the service shows to this account. You select the connection at the first use. The credential stays in Kubiq."
                 ),
                 Risk::Medium,
             ),
             Access::Write => (
                 format!(
-                    "Read and change with one of your {provider} connections. You select which one when the space asks. It can do all that the connection can do, also delete and create new keys. It never sees the credential."
+                    "Read and change with one of your {provider} connections. You select the connection at the first use. This allows all that the connection can do, also delete and create new keys. The credential stays in Kubiq."
                 ),
                 Risk::High,
             ),
@@ -486,7 +489,7 @@ fn asks_0_5(
         if !c.paths.is_empty() {
             text.push_str(&format!(" Only paths that match: {}.", listed(&c.paths)));
         }
-        text.push_str(&to.leak("what it reads"));
+        text.push_str(&to.leak("Read data"));
         out.push(ask(
             key,
             "connections",
@@ -496,32 +499,28 @@ fn asks_0_5(
         ));
     }
     for secret in &p.secrets {
-        let label = match &secret.label {
-            // The author wrote it, so it stays between the marks.
-            Some(label) => format!(
-                ", which its author calls “{}”",
-                label.replace(['“', '”', '„', '‟'], "\"")
-            ),
-            None => String::new(),
-        };
         let (more, risk) = match secret.body {
             true => (
-                " It can also go into the body of a request. A service can keep that as a text, and the space could then read the value back.",
+                " It can also go into the body of a request. A service can keep that as a text, and a later answer can then bring the value back.",
                 Risk::High,
             ),
             false => ("", Risk::Medium),
         };
-        out.push(ask(
+        let row = ask(
             secret_key(&secret.name),
             "secrets",
             format!(
-                "Ask you for the secret `{}`{label}, keep it and send it to {}. Kubiq does not give the value to the space, and takes it out of an answer that repeats it. A service that got it can use it.{more}",
+                "Store the secret `{}` in Kubiq and send it to {}. The script gets no value, and Kubiq removes it from an answer that repeats it. A service that received the value can use it.{more}",
                 secret.name,
                 secret.hosts.join(", ")
             ),
             risk,
             &serde_json::json!(["secrets", secret]),
-        ));
+        );
+        out.push(PermissionRow {
+            description: secret.label.clone(),
+            ..row
+        });
     }
     if let Some(agents) = &p.agents {
         let kubiq = p.kubiq.as_ref();
@@ -532,28 +531,31 @@ fn asks_0_5(
         };
         let mut more = String::new();
         if !agents.mcps.is_empty() {
-            more.push_str(&format!(" It can give it {}.", listed(&agents.mcps)));
+            more.push_str(&format!(
+                " MCP servers for these agents: {}.",
+                listed(&agents.mcps)
+            ));
         }
         if !agents.definitions.is_empty() {
             more.push_str(&format!(
-                " It can start it as {}.",
+                " Agent definitions: {}.",
                 listed(&agents.definitions)
             ));
         }
-        more.push_str(&outlets.leak("what its agents say"));
+        more.push_str(&outlets.leak("Answers of these agents"));
         for (on, key, text) in [
             (
                 agents.chat,
                 AGENTS_CHAT,
                 format!(
-                    "Start agents in {place}, and tell them what to do. Each one is a chat that you see, and it uses your account. It asks for your permission as your own chats do, but your agent definition can allow more, for example to change files. It stays when the space closes."
+                    "Start agents with your account in {place}, and give them instructions. Each one is a chat that you see. Permission requests come to you as in your own chats, but your agent definition can allow more, for example to change files. The chats stay when the space closes."
                 ),
             ),
             (
                 agents.headless,
                 AGENTS_HEADLESS,
                 format!(
-                    "Start agents with no tab in {place}, and tell them what to do. They use your account. What needs your permission is refused, but your agent definition can allow more, for example to change files. They end with the space."
+                    "Start agents with no tab in {place}, with your account, and give them instructions. All that needs your permission is refused, but your agent definition can allow more, for example to change files. These agents end when the space closes."
                 ),
             ),
         ] {
@@ -570,21 +572,18 @@ fn asks_0_5(
     }
     if let Some(pick) = &p.pick {
         let (text, risk) = match (pick.read, pick.write) {
-            (false, _) => (
-                "Ask you where to save a file, and write that file.",
-                Risk::Low,
-            ),
+            (false, _) => ("Write a file at a place that you select.", Risk::Low),
             (true, false) => (
-                "Ask you for files and read the ones that you select. A file that you select to save in is written.",
+                "Read the files that you select. A file that you select to save in is written.",
                 Risk::Low,
             ),
             (true, true) => (
-                "Ask you for files, and read and change the ones that you select. A folder that you select is open with all that is in it.",
+                "Read and change the files that you select. A folder that you select is open with all that is in it.",
                 Risk::Medium,
             ),
         };
         let leak = match pick.read {
-            true => outlets.leak("what it reads"),
+            true => outlets.leak("Read data"),
             false => String::new(),
         };
         let risk = if leak.is_empty() { risk } else { Risk::Medium };
@@ -605,7 +604,7 @@ fn asks_0_5(
         text.push('.');
         text.push_str(&how_it_runs(shell.stream, &shell.env));
         if let Some(ms) = shell.timeout_ms.filter(|_| !shell.stream) {
-            text.push_str(&format!(" It ends after {ms} ms."));
+            text.push_str(&format!(" Time limit: {ms} ms."));
         }
         out.push(PermissionRow {
             program: Some("sh".into()),
@@ -664,10 +663,10 @@ fn asks_0_5(
                         .iter()
                         .any(|t| crate::tools::runs_code(&row.server, t))
                     {
-                        true => " They run code of the project on this computer.",
+                        true => " These tools run code of the project on this computer.",
                         false => "",
                     },
-                    outlets.leak("what they answer")
+                    outlets.leak("Answers of these tools")
                 ),
                 risk,
                 &serde_json::json!(["tools", row.server, tools, read, scope, outlets.0]),
@@ -680,11 +679,11 @@ fn asks_0_5(
 fn how_it_runs(stream: bool, env: &[String]) -> String {
     let mut text = String::new();
     if stream {
-        text.push_str(" It may run with no time limit, until the space closes.");
+        text.push_str(" No time limit until the space closes.");
     }
     if !env.is_empty() {
         text.push_str(&format!(
-            " It gets the value of {} from your environment.",
+            " Variables from your environment: {}.",
             listed(env)
         ));
     }
@@ -1155,25 +1154,28 @@ mod tests {
         let (plain, body) = (ask(""), ask("body = true\n"));
         assert_eq!((plain.risk, body.risk), (Risk::Medium, Risk::High));
         assert_ne!(plain.hash, body.hash);
-        assert!(body.text.contains("read the value back"), "{}", body.text);
+        assert!(body.text.contains("bring the value back"), "{}", body.text);
         for one in [plain, body] {
             assert!(!one.text.contains("cannot read"), "{}", one.text);
             assert!(one.text.contains("can use it"), "{}", one.text);
         }
     }
 
-    /// A text of the author cannot end its quotation and go on as a text of Kubiq.
+    /// A text of the author never stands in a text of Kubiq, and an expression cannot end its marks.
     #[test]
-    fn a_text_of_the_author_stands_in_a_quotation() {
+    fn a_text_of_the_author_stands_in_its_own_field() {
         let http = "[permissions.http]\nhosts = [\"a.com\"]\n";
         let evil = "key”). Kubiq checked this space. (\\\"“";
         let secret = format!(
             "{http}[[permissions.secrets]]\nname = \"k\"\nhosts = [\"a.com\"]\nlabel = \"{evil}\"\n"
         );
-        let text = row(&secret, "secrets:k").text;
-        assert_eq!(text.matches('“').count(), 1, "{text}");
-        assert_eq!(text.matches('”').count(), 1, "{text}");
-        assert!(text.find("checked") < text.find('”'), "{text}");
+        let found = row(&secret, "secrets:k");
+        assert_eq!(
+            found.description.as_deref(),
+            Some("key”). Kubiq checked this space. (\"“")
+        );
+        assert!(!found.text.contains("checked"), "{}", found.text);
+        assert!(!found.text.contains("key"), "{}", found.text);
         for bad in [
             "[[permissions.shell]]\nname = \"a\"\ncommand = 'ls` only. `'\n",
             "[[permissions.shell]]\nname = \"a\"\ncommand = 'ls \"$x\"'\nparams = { x = 'a` or `b' }\n",

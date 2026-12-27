@@ -130,7 +130,7 @@ pub const ALL: [ScopeInfo; 23] = [
         scope: SpaceScope::AgentsRead,
         id: "agents-read",
         label: "See agents",
-        note: "The names, activity and models of agents. Not what they say.",
+        note: "The names, activity and models of agents. Not their conversations.",
         api: "agents",
     },
     ScopeInfo {
@@ -144,14 +144,14 @@ pub const ALL: [ScopeInfo; 23] = [
         scope: SpaceScope::FsPick,
         id: "fs-pick",
         label: "Files that you select",
-        note: "Ask you for files in a dialog, and open the ones that you select.",
+        note: "Open the files that you select in a dialog.",
         api: "fs.pick",
     },
     ScopeInfo {
         scope: SpaceScope::Connections,
         id: "connections",
         label: "Use your connections",
-        note: "Send requests with a connection that you select. The space never sees the credential.",
+        note: "Send requests with a connection that you select. The credential stays in Kubiq.",
         api: "connections",
     },
     ScopeInfo {
@@ -179,14 +179,14 @@ pub const ALL: [ScopeInfo; 23] = [
         scope: SpaceScope::AgentsStart,
         id: "agents-start",
         label: "Start agents",
-        note: "Start an agent with a text of the space. It works with your accounts.",
+        note: "Start an agent with your accounts and give it instructions.",
         api: "agents.start",
     },
     ScopeInfo {
         scope: SpaceScope::AgentsHeadless,
         id: "agents-headless",
         label: "Start agents with no tab",
-        note: "Start an agent that has no tab. It ends with the space.",
+        note: "Start an agent that has no tab. The agent ends when the space closes.",
         api: "agents.start with kind: \"headless\"",
     },
     ScopeInfo {

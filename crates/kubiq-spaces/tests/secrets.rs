@@ -314,7 +314,7 @@ fn a_mark_in_a_wrong_place_sends_nothing() {
         ),
         (
             json!({"url": base, "headers": {"X-Key": "{{secret:nope}}"}}),
-            "no secret `nope`",
+            "not in the manifest: `nope`",
         ),
         (
             json!({"url": base, "headers": {"X-Key": "{{secret:key"}}),
@@ -423,7 +423,7 @@ fn the_user_sees_each_secret_and_removes_it() {
         .map(|h| (h.kind.as_str(), h.label.as_str(), h.detail.as_str()))
         .collect();
     let old = ("Secret", "old", "a.example");
-    let key = ("Secret", "key", "\u{201c}The key\u{201d} \u{b7} a.example");
+    let key = ("Secret", "key", "a.example \u{b7} Description: The key");
     assert_eq!(seen, [key, old]);
 
     // While the keychain waits, the loop of the space answers.

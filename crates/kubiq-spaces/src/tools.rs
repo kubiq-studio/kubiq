@@ -419,7 +419,7 @@ mod engine {
             return Err(CallError::not_granted(
                 "tools",
                 format!(
-                    "tools: this space may not call `{}` of `{}`. Add it to `[[permissions.tools]]` in space.toml.",
+                    "tools: not allowed in the manifest: `{}` of `{}`. Add it to `[[permissions.tools]]` in space.toml.",
                     cut(tool),
                     cut(server)
                 ),
@@ -429,7 +429,7 @@ mod engine {
             true => Ok(()),
             false => Err(CallError::denied(
                 "tools",
-                format!("tools: the user does not let this space call `{tool}` of `{server}`."),
+                format!("tools: denied by the user: `{tool}` of `{server}`."),
             )),
         }
     }

@@ -33,7 +33,7 @@ use crate::ui::kit::{
     list_row_marked, mono, section_bar, section_label, section_note, section_page, setting_row,
     state_chip, status_line, type_tag,
 };
-use crate::ui::spaces::tone;
+use crate::ui::spaces::{pick, tone};
 
 pub fn register(reg: &mut Registry<SettingsSectionSpec>) {
     const WORDS: &[&str] = &[
@@ -488,11 +488,11 @@ fn inspector(id: &str, space: &Listed, layer: Layer, cx: &mut Context<AppState>)
         })
         .child(div().flex().flex_col().gap_1().children(lines))
         .when(!asks.is_empty(), |this| {
-            this.child(section_label("What it asks for"))
+            this.child(section_label("Permissions in the manifest"))
                 .child(div().flex().flex_col().gap_1().children(asks))
         })
         .when(silent, |this| {
-            this.child(section_note("It asks for no permission."))
+            this.child(section_note("No permission required."))
         })
         .children(parts)
         .into_any_element()
@@ -548,6 +548,7 @@ pub fn ask_line(row: &PermissionRow, off: bool) -> AnyElement {
                 .text_color(text)
                 .child(row.text.clone()),
         )
+        .children((row.description.iter()).map(|text| pick::field("Description", text)))
         .child(
             div()
                 .flex()

@@ -312,7 +312,7 @@ fn the_answer_of_a_dialog_is_no_answer_of_the_picker() {
     );
     let line = h.line("second threw failed");
     assert!(
-        line.text.contains("a dialog of Kubiq is open"),
+        line.text.contains("another dialog of Kubiq is open"),
         "{}",
         line.text
     );

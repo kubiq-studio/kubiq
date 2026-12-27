@@ -28,7 +28,7 @@ pub(crate) fn row<'a>(
         return Err(CallError::not_granted(
             "shell",
             format!(
-                "shell: the command `{shown}` is not granted. Add `[[permissions.shell]]` with `name = \"{shown}\"` and `command` to space.toml."
+                "shell: not allowed in the manifest: the command `{shown}`. Add `[[permissions.shell]]` with `name = \"{shown}\"` and `command` to space.toml."
             ),
         ));
     };
@@ -42,7 +42,7 @@ pub(crate) fn row<'a>(
         return Err(CallError::not_granted(
             "shell",
             format!(
-                "shell: `{name}` may not run without a time limit. Add `stream = true` to its entry in space.toml, or use `shell.run`."
+                "shell: not allowed in the manifest: `{name}` with no time limit. Add `stream = true` to its entry in space.toml, or use `shell.run`."
             ),
         ));
     }

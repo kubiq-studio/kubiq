@@ -175,7 +175,7 @@ pub(crate) fn row<'a>(
         return Err(CallError::not_granted(
             "connections",
             format!(
-                "connections: this space may not use `{shown}`. Add `[[permissions.connections]]` with `provider = \"{shown}\"` to space.toml."
+                "connections: not allowed in the manifest: `{shown}`. Add `[[permissions.connections]]` with `provider = \"{shown}\"` to space.toml."
             ),
         ));
     };
@@ -183,7 +183,7 @@ pub(crate) fn row<'a>(
     if !env.grants.allowed(&key) {
         return Err(CallError::denied(
             "connections",
-            format!("connections: the user does not let this space use `{provider}`."),
+            format!("connections: denied by the user: `{provider}`."),
         ));
     }
     Ok((spec, key))
@@ -196,9 +196,11 @@ pub(crate) fn gives(spec: &manifest::Connection) -> String {
         false => format!(" Only paths that match: {}.", spec.paths.join(", ")),
     };
     match spec.access {
-        Access::Read => format!("The space can then read with this connection.{paths}"),
+        Access::Read => {
+            format!("Read with the selected connection. The credential stays in Kubiq.{paths}")
+        }
         Access::Write => format!(
-            "The space can then read and change all that this connection can reach, also delete and create new keys.{paths}"
+            "Read and change all that the selected connection can reach, also delete and create new keys. The credential stays in Kubiq.{paths}"
         ),
     }
 }
@@ -322,7 +324,7 @@ fn checked(env: &Env, args: &Value) -> Result<(Connection, Outgoing), CallError>
             let connection = connection.ok_or_else(|| {
                 CallError::not_granted(
                     "connections",
-                    "connections: the user did not select this connection for the space. Call `connections.pick`, or give the name of a provider.",
+                    "connections: this connection is not selected. Call `connections.pick`, or give the name of a provider.",
                 )
             })?;
             (connection.provider.clone(), Some(connection))
@@ -354,7 +356,7 @@ fn checked(env: &Env, args: &Value) -> Result<(Connection, Outgoing), CallError>
     if acts_as_another(&spec.provider, &path, parts.body.as_deref()) {
         return Err(CallError::not_granted(
             "connections",
-            "connections: `sudo` acts as another user, and a space cannot do that.",
+            "connections: `sudo` acts as another user, and that is never allowed.",
         ));
     }
     let request = Outgoing::new(
@@ -433,7 +435,7 @@ fn may_list(env: &Env) -> Result<(), CallError> {
     Err(last.unwrap_or_else(|| {
         CallError::not_granted(
             "connections",
-            "connections: this space may use none. Add `[[permissions.connections]]` to space.toml.",
+            "connections: not allowed in the manifest. Add `[[permissions.connections]]` to space.toml.",
         )
     }))
 }

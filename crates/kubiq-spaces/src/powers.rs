@@ -197,7 +197,7 @@ pub fn explain(env: &Env, op: &str, mut error: CallError) -> CallError {
     };
     if let Some(off) = needs.iter().find(|s| env.grants.is_off(**s)) {
         error.message = format!(
-            "{op}: the scope `{}` is off for this space in the settings of Kubiq.",
+            "{op}: the scope `{}` is off in the settings of this space or of all spaces.",
             off.id()
         );
     }
@@ -296,21 +296,18 @@ enum Root {
 }
 
 fn fs_denied(env: &Env, real: &Path, path: &str, write: bool) -> CallError {
-    let mode = if write { "write to" } else { "read" };
+    let mode = if write { "write" } else { "read" };
     if roots(env, false)
         .iter()
         .any(|(root, w)| real.starts_with(root) && (*w || !write))
     {
-        return CallError::denied(
-            "fs",
-            format!("fs: the user does not let this space {mode} `{path}`."),
-        );
+        return CallError::denied("fs", format!("fs: denied by the user: {mode} `{path}`."));
     }
     let line = if write { ", write = true" } else { "" };
     CallError::not_granted(
         "fs",
         format!(
-            "fs: this space may not {mode} `{path}`. Add `[[permissions.fs]]` with `root = \"<a folder that holds it>\"{line}` to space.toml."
+            "fs: not allowed in the manifest: {mode} `{path}`. Add `[[permissions.fs]]` with `root = \"<a folder that holds it>\"{line}` to space.toml."
         ),
     )
 }
@@ -346,7 +343,7 @@ fn place(env: &Env, path: &str) -> Result<Place, CallError> {
     match root {
         "$bundle" => crate::paths::normalize(rest)
             .map(Place::Bundle)
-            .ok_or_else(|| CallError::fail(format!("fs: `{path}` leaves the space."))),
+            .ok_or_else(|| CallError::fail(format!("fs: `{path}` is outside the bundle."))),
         "$data" => disk(&env.data, rest, Root::Data),
         "$project" => match &env.project {
             Some(p) => disk(p, rest, Root::Granted),
@@ -443,7 +440,7 @@ fn covered(env: &Env, real: &Path, root: &Root, write: bool, shown: &str) -> Res
             _ if !write && !pick.read => Err(CallError::not_granted(
                 "pick",
                 format!(
-                    "fs: this space may not read `{shown}`. Add `read = true` to `[permissions.pick]` in space.toml."
+                    "fs: not allowed in the manifest: read `{shown}`. Add `read = true` to `[permissions.pick]` in space.toml."
                 ),
             )),
             _ => Ok(()),
@@ -815,7 +812,7 @@ fn http_allowed(env: &Env, url: &str) -> Result<Target, CallError> {
         CallError::not_granted(
             "http",
             format!(
-                "http: the host `{shown}` is not granted. Add `hosts = [\"{shown}\"]` under `[permissions.http]` in space.toml."
+                "http: not allowed in the manifest: the host `{shown}`. Add `hosts = [\"{shown}\"]` under `[permissions.http]` in space.toml."
             ),
         )
     })
@@ -1134,7 +1131,7 @@ pub(crate) fn proc_row<'a>(
         return Err(CallError::not_granted(
             "proc",
             format!(
-                "proc: the command `{name}` is not granted. Add `[[permissions.proc]]` with `name = \"{name}\"`, `program` and `args` to space.toml."
+                "proc: not allowed in the manifest: the command `{name}`. Add `[[permissions.proc]]` with `name = \"{name}\"`, `program` and `args` to space.toml."
             ),
         ));
     };
@@ -1148,7 +1145,7 @@ pub(crate) fn proc_row<'a>(
         return Err(CallError::not_granted(
             "proc",
             format!(
-                "proc: `{name}` may not run without a time limit. Add `stream = true` to the `[[permissions.proc]]` named `{name}` in space.toml, or use `proc.exec`."
+                "proc: not allowed in the manifest: `{name}` with no time limit. Add `stream = true` to the `[[permissions.proc]]` named `{name}` in space.toml, or use `proc.exec`."
             ),
         ));
     }

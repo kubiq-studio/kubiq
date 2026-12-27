@@ -318,7 +318,10 @@ pub(crate) fn need(
         None => dialog(env, turn, op, args),
     })?;
     match found {
-        Value::Null => Err(CallError::denied("dialog", "The user selected nothing.")),
+        Value::Null => Err(CallError::denied(
+            "dialog",
+            "Dialog cancelled. Nothing is selected.",
+        )),
         found => Ok(found),
     }
 }
@@ -340,7 +343,7 @@ pub(crate) fn confirm(env: &Env, step: Confirm) -> Result<(), CallError> {
             body: Quoted(visible(&step.body)),
             verb: step.verb,
         },
-        gives: "It happens one time, with this text. Kubiq asks again for the next one.".into(),
+        gives: "Valid one time, for this text only. The next one needs a new confirmation.".into(),
         reason: None,
         candidates: Vec::new(),
     };
@@ -348,7 +351,10 @@ pub(crate) fn confirm(env: &Env, step: Confirm) -> Result<(), CallError> {
     let yes = turn.run(|turn| Ok(json!(turn.show(ask)?.is_some())))?;
     match yes == json!(true) {
         true => Ok(()),
-        false => Err(CallError::denied("dialog", "The user did not allow it.")),
+        false => Err(CallError::denied(
+            "dialog",
+            "Dialog cancelled. The step was not allowed.",
+        )),
     }
 }
 
@@ -405,7 +411,7 @@ pub(crate) fn site(env: &Env, origin: &str, name_it: bool) -> Result<(), CallErr
             what: PickWhat::Site {
                 origin: origin.into(),
             },
-            gives: "It can read and do there what you can, with your sign-ins.".into(),
+            gives: "Read and act on this site as you can, with your sign-ins.".into(),
             reason: None,
             candidates: Vec::new(),
         };
@@ -423,7 +429,7 @@ pub(crate) fn site(env: &Env, origin: &str, name_it: bool) -> Result<(), CallErr
         )),
         false => Err(CallError::denied(
             "dialog",
-            "The user does not let this space use the site.",
+            "Dialog cancelled. The site is not allowed.",
         )),
     }
 }
@@ -493,7 +499,7 @@ fn prepare(env: &Env, op: &str, args: &Value) -> Result<Asking, CallError> {
                 let detail = format!("{} · {}", project.name, agent.harness);
                 add(&agent.id, name, detail, json!(agent), &project.id);
             }
-            let gives = "The space can then send texts to this agent until it closes. The agent acts on them as if you wrote them.";
+            let gives = "Send texts to the selected agent until the space closes. The agent acts on them as if you wrote them.";
             (PickWhat::Agent, gives.into(), row.into())
         }
         "tools.pick" => {
@@ -524,10 +530,10 @@ fn prepare(env: &Env, op: &str, args: &Value) -> Result<Asking, CallError> {
                 hosts: spec.hosts.clone(),
             };
             let gives = format!(
-                "Kubiq keeps the value and sends it to {} only. It does not give the value to the space. A service that got it can use it{}.",
+                "Store the value in Kubiq and send it to {} only. The script gets no value. A service that received the value can use it{}.",
                 spec.hosts.join(", "),
                 match spec.body {
-                    true => ", and can keep it as a text that the space then reads",
+                    true => ", and can keep it as a text that a later answer brings back",
                     false => "",
                 }
             );
@@ -584,7 +590,7 @@ fn file_ask(env: &Env, args: &Value) -> Result<(PickWhat, String, String), CallE
     if select != FileSelect::Save && !pick.read {
         return Err(CallError::not_granted(
             "pick",
-            "fs: this space may only ask where to save a file. Add `read = true` to `[permissions.pick]` in space.toml.",
+            "fs: not allowed in the manifest: read a selected file. Only `kind: \"save\"` is allowed. Add `read = true` to `[permissions.pick]` in space.toml.",
         ));
     }
     let extensions = args.get("extensions").and_then(Value::as_array);
@@ -595,15 +601,15 @@ fn file_ask(env: &Env, args: &Value) -> Result<(PickWhat, String, String), CallE
     let extensions = extensions.map(|e| e.trim_start_matches('.')).filter(plain);
     let name = words(args, "name").filter(|n| !n.contains(['/', '\\']) && !n.starts_with('.'));
     let gives = match (select, pick.write) {
-        (FileSelect::Save, _) => "The space can then write this file until it closes.",
+        (FileSelect::Save, _) => "Write the selected file until the space closes.",
         (FileSelect::Folder, false) => {
-            "The space can then read all that is in this folder until it closes."
+            "Read all that is in the selected folder until the space closes."
         }
         (FileSelect::Folder, true) => {
-            "The space can then read and change all that is in this folder until it closes."
+            "Read and change all that is in the selected folder until the space closes."
         }
-        (_, false) => "The space can then read what you select until it closes.",
-        (_, true) => "The space can then read and change what you select until it closes.",
+        (_, false) => "Read the selected files until the space closes.",
+        (_, true) => "Read and change the selected files until the space closes.",
     };
     let what = PickWhat::File {
         select,
@@ -618,13 +624,13 @@ pub(crate) fn may_open(env: &Env) -> Result<&crate::manifest::Pick, CallError> {
     let Some(pick) = &env.manifest.permissions.pick else {
         return Err(CallError::not_granted(
             "pick",
-            "fs: this space may not ask for files. Add `[permissions.pick]` to space.toml.",
+            "fs: not allowed in the manifest: select files. Add `[permissions.pick]` to space.toml.",
         ));
     };
     if !env.grants.allowed(grants::PICK) {
         return Err(CallError::denied(
             "pick",
-            "fs: the user does not let this space ask for files.",
+            "fs: denied by the user: select files.",
         ));
     }
     Ok(pick)
@@ -667,7 +673,7 @@ fn accept(env: &Env, asking: &Asking, reply: Reply) -> Result<Value, CallError> 
             let found = found?;
             if session.files.len() + found.len() > FILES_CAP {
                 return Err(CallError::fail(format!(
-                    "fs: a space holds {FILES_CAP} selected files at most."
+                    "fs: {FILES_CAP} selected files is the limit for one space."
                 )));
             }
             let mut out = Vec::new();

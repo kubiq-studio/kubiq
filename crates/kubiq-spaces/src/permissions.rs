@@ -15,6 +15,9 @@ pub struct PermissionRow {
     pub namespace: String,
     /// The ask in one sentence, for a person.
     pub text: String,
+    /// What the author calls it. It is not a text of Kubiq, so the card shows it as a field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub risk: Risk,
     /// The scopes that the row needs. When one of them is off in the settings, the row is off.
     #[serde(default)]

@@ -691,7 +691,7 @@ fn a_manifest_asks_for_a_number_of_rows_that_a_person_can_read() {
     };
     assert_eq!(problems(&hosts(kubiq_spaces::manifest::MAX_ASKS)), "");
     let more = format!("{}[[permissions.fs]]\nroot = \"$project\"\n", hosts(64));
-    assert!(problems(&more).contains("asks for 65 permissions"));
+    assert!(problems(&more).contains("has 65 permissions"));
 }
 
 /// An argument must match its expression as a whole. An expression that closes the group of the
@@ -1085,8 +1085,8 @@ await t("missing", "none");
         let mut h = Harness::new(Policy::Ask);
         let rows = card_of(&mut h, dir.path());
         let text = |key: &str| rows.iter().find(|r| r.key == key).unwrap().text.clone();
-        assert!(text("proc:long").contains("no time limit"));
-        assert!(!text("proc:short").contains("no time limit"));
+        assert!(text("proc:long").contains("No time limit"));
+        assert!(!text("proc:short").contains("No time limit"));
     }
 
     fn card_of(h: &mut Harness, dir: &std::path::Path) -> Vec<PermissionRow> {

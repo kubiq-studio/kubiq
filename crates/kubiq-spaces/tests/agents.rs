@@ -286,7 +286,7 @@ fn four_run_at_one_time() {
                 if line.text.contains(" runs fake") || line.text.contains(" threw "))
         });
         let line = serde_json::to_string(&line).unwrap();
-        refused += usize::from(line.contains("4 agents of this space run"));
+        refused += usize::from(line.contains("4 own agents run"));
     }
     assert_eq!(refused, 3);
     // A reload keeps the agents, and nobody listens to them after it.
@@ -311,10 +311,10 @@ fn a_reload_and_a_new_window_do_not_reset_the_hour() {
             r.h.ready(1);
         }
     }
-    r.says(once, "threw failed - agents: this space started 20 agents");
+    r.says(once, "threw failed - agents: 20 agents started");
     r.h.close(1);
     r.h.run(1, r.dir.path());
-    r.says(once, "threw failed - agents: this space started 20 agents");
+    r.says(once, "threw failed - agents: 20 agents started");
     assert_eq!(started(&r.fake), 20);
 }
 
@@ -332,7 +332,7 @@ fn a_space_sends_twenty_texts_a_minute() {
     }
     r.says(
         "k.agents.send('a1', 'x')",
-        "threw failed - agents: this space sent 20",
+        "threw failed - agents: 20 texts sent",
     );
 }
 

@@ -42,15 +42,15 @@ impl InstanceKind {
     fn gives(self, server: &str) -> &'static str {
         match (self, server) {
             (InstanceKind::Database, "kubiq-sql-write") => {
-                "The space can then read this database. It asks you before each change."
+                "Read the selected database. Each change needs your confirmation."
             }
-            (InstanceKind::Database, _) => "The space can then read this database.",
+            (InstanceKind::Database, _) => "Read the selected database.",
             (InstanceKind::Store, "kubiq-store-write") => {
-                "The space can then read this store. It asks you before each change."
+                "Read the selected store. Each change needs your confirmation."
             }
-            (InstanceKind::Store, _) => "The space can then read this store.",
+            (InstanceKind::Store, _) => "Read the selected store.",
             (InstanceKind::Tab, _) => {
-                "The space can then read and use this tab until it closes, with your sign-ins."
+                "Read and act in the selected tab with your sign-ins, until the space closes."
             }
         }
     }
@@ -109,14 +109,11 @@ pub(crate) fn row(env: &Env, kind: InstanceKind) -> Result<(String, &'static str
         }
     }
     Err(match asked {
-        true => CallError::denied(
-            "tools",
-            "tools: the user does not let this space use these.",
-        ),
+        true => CallError::denied("tools", "tools: denied by the user: these tools."),
         false => CallError::not_granted(
             "tools",
             format!(
-                "tools: this space may not use these. Add a `[[permissions.tools]]` row for `{}` to space.toml.",
+                "tools: not allowed in the manifest: these tools. Add a `[[permissions.tools]]` row for `{}` to space.toml.",
                 kind.servers().last().unwrap_or(&"")
             ),
         ),

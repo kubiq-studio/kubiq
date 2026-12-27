@@ -1,8 +1,8 @@
 //! The picker: the dialog of Kubiq where the user selects a connection, a project, an agent or a file
 //! for a space, or types a secret. It also asks for a yes before a step of a tool.
 //!
-//! The words are Kubiq's. What the script says stands apart and under its name. The answer goes to
-//! the host alone, which takes only an entry of the list that it sent.
+//! The words are Kubiq's. A text of the author or of the script is a [`field`] with a label. The answer
+//! goes to the host alone, which takes only an entry of the list that it sent.
 
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -24,35 +24,35 @@ fn provider_name(slug: &str) -> String {
     known.map_or_else(|_| slug.to_string(), |p| p.label().to_string())
 }
 
-/// What the dialog asks, and the word of its button.
-fn asks(name: &str, what: &PickWhat) -> (String, &'static str) {
-    match what {
-        PickWhat::Connection { provider } => (
-            format!("{name} asks for a {} connection", provider_name(provider)),
-            "Give access",
-        ),
-        PickWhat::Project => (format!("{name} asks for a project"), "Give access"),
-        PickWhat::Agent => (format!("{name} asks for an agent"), "Give access"),
+/// The permission that the dialog is about, and the word of its button.
+fn heading(what: &PickWhat) -> (String, &'static str) {
+    let (text, verb) = match what {
+        PickWhat::Connection { provider } => {
+            return (
+                format!("Use a {} connection", provider_name(provider)),
+                "Allow",
+            );
+        }
+        PickWhat::Project => ("Use a project", "Allow"),
+        PickWhat::Agent => ("Send texts to an agent", "Allow"),
         PickWhat::File { select, .. } => match select {
-            FileSelect::File => (format!("{name} asks for a file"), "Choose\u{2026}"),
-            FileSelect::Files => (format!("{name} asks for files"), "Choose\u{2026}"),
-            FileSelect::Folder => (format!("{name} asks for a folder"), "Choose\u{2026}"),
-            FileSelect::Save => (
-                format!("{name} asks where to save a file"),
-                "Choose\u{2026}",
-            ),
+            FileSelect::File => ("Open a file", "Choose\u{2026}"),
+            FileSelect::Files => ("Open files", "Choose\u{2026}"),
+            FileSelect::Folder => ("Open a folder", "Choose\u{2026}"),
+            FileSelect::Save => ("Save a file", "Choose\u{2026}"),
         },
-        PickWhat::Secret { .. } => (format!("{name} asks for a secret"), "Save"),
-        PickWhat::Database => (format!("{name} asks for a database"), "Give access"),
-        PickWhat::Store => (format!("{name} asks for a store"), "Give access"),
-        PickWhat::Tab => (format!("{name} asks for a browser tab"), "Give access"),
-        PickWhat::Site { .. } => (format!("{name} wants to use a site"), "Give access"),
-        PickWhat::Setup { .. } => (format!("{name} wants to start an agent"), "Start"),
+        PickWhat::Secret { .. } => ("Store a secret", "Save"),
+        PickWhat::Database => ("Use a database", "Allow"),
+        PickWhat::Store => ("Use a store", "Allow"),
+        PickWhat::Tab => ("Use a browser tab", "Allow"),
+        PickWhat::Site { .. } => ("Use a site in the browser", "Allow"),
+        PickWhat::Setup { .. } => ("Start an agent", "Start"),
         PickWhat::Confirm { verb, .. } => match verb {
-            Verb::Run => (format!("{name} wants to run something"), "Run"),
-            Verb::Apply => (format!("{name} wants to change something"), "Apply"),
+            Verb::Run => ("Run this step", "Run"),
+            Verb::Apply => ("Apply this change", "Apply"),
         },
-    }
+    };
+    (text.into(), verb)
 }
 
 /// Why the list has nothing in it.
@@ -65,7 +65,7 @@ fn none(what: &PickWhat) -> String {
             )
         }
         PickWhat::Project => "There is no project.".into(),
-        PickWhat::Agent => "No agent runs in the projects that this space sees.".into(),
+        PickWhat::Agent => "No agent runs in the allowed projects.".into(),
         PickWhat::Database => "There is no database that agents may use.".into(),
         PickWhat::Store => "There is no store that agents may use.".into(),
         PickWhat::Tab => "No tab is open in the browser of Kubiq.".into(),
@@ -83,7 +83,8 @@ pub fn dialog(
     cx: &mut Context<SpaceView>,
 ) -> Option<AnyElement> {
     let (_, ask) = s.pick.as_ref()?;
-    let (title, verb) = asks(&s.name(), &ask.what);
+    let title = format!("{} requires permission:", s.name());
+    let (permission, verb) = heading(&ask.what);
     let text = |text: String| {
         div()
             .text_size(theme::font(Family::Chrome, Role::Body))
@@ -95,18 +96,22 @@ pub fn dialog(
         .flex()
         .flex_col()
         .gap_3()
+        .child(
+            text(permission)
+                .text_size(theme::font(Family::Chrome, Role::Title))
+                .font_weight(FontWeight::SEMIBOLD),
+        )
         .child(text(match &ask.what {
             PickWhat::Confirm { title, .. } => title.clone(),
-            PickWhat::Site { .. } => "In the browser of Kubiq, it wants to use this site:".into(),
             _ => ask.gives.clone(),
         }));
     if let Some(reason) = &ask.reason {
-        body = body.child(says("The space says", reason));
+        body = body.child(field("Reason", reason));
     }
     let ready = match &ask.what {
         PickWhat::File { extensions, .. } => {
             if !extensions.is_empty() {
-                let kinds = format!("It expects: {}.", extensions.join(", "));
+                let kinds = format!("File types: {}.", extensions.join(", "));
                 body = body.child(kit::modal_note(&kinds));
             }
             true
@@ -114,7 +119,7 @@ pub fn dialog(
         PickWhat::Secret { name, label, .. } => {
             // The label is a text of the author, so it never stands as the words of Kubiq.
             if let Some(label) = label {
-                body = body.child(says("The space calls it", label));
+                body = body.child(field("Description", label));
             }
             body = body
                 .child(kit::label_block(&format!("Value of `{name}`"), ""))
@@ -129,8 +134,7 @@ pub fn dialog(
         }
         // The title can be cut when the name of the space is long, so the origin stands here.
         PickWhat::Site { origin } => {
-            let site = mono(format!("\u{201c}{origin}\u{201d}"), theme::text());
-            body = body.child(site).child(text(ask.gives.clone()));
+            body = body.child(field("Site", origin));
             true
         }
         PickWhat::Setup { start } => {
@@ -232,22 +236,29 @@ fn remember(s: &SpaceView, cx: &mut Context<SpaceView>) -> impl IntoElement {
             div()
                 .text_size(theme::font(Family::Chrome, Role::Body))
                 .text_color(theme::text())
-                .child("Remember for this space"),
+                .child("Remember"),
         )
         .child(kit::modal_note(match s.keep {
             true => "",
-            false => "Else it holds until the space closes.",
+            false => "Otherwise valid until the space closes.",
         }))
 }
 
-/// Words of the author or of the script, in quotes and under a line that says whose they are.
-fn says(whose: &str, words: &str) -> impl IntoElement {
+/// A text that is not from Kubiq, in a block of its own under its label.
+pub fn field(label: &str, words: &str) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
         .gap_1()
-        .child(section_label(whose))
-        .child(kit::modal_note(&format!("\u{201c}{words}\u{201d}")))
+        .child(section_label(label))
+        .child(
+            div()
+                .p_2()
+                .bg(theme::pane_bg())
+                .border_1()
+                .border_color(theme::border())
+                .child(kit::modal_note(words)),
+        )
 }
 
 /// The candidates. A click marks one, and the button gives it.
@@ -382,7 +393,7 @@ pub fn held(s: &SpaceView, cx: &mut Context<SpaceView>) -> Option<AnyElement> {
         let key = held.key.clone();
         let mut detail = held.kind.clone();
         if held.until_close {
-            detail.push_str(" \u{b7} until it closes");
+            detail.push_str(" \u{b7} until the space closes");
         }
         if !held.detail.is_empty() {
             detail.push_str(&format!(" \u{b7} {}", held.detail));

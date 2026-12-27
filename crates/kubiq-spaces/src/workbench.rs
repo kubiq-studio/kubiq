@@ -285,7 +285,7 @@ impl Desk {
             *budget = Some((left, now));
             if left < 1. {
                 return Err(CallError::fail(format!(
-                    "tasks: this space made {CHANGE_BURST} changes in a short time. It may make {CHANGES_PER_SECOND} more each second."
+                    "tasks: {CHANGE_BURST} changes in a short time, which is the limit. {CHANGES_PER_SECOND} more are possible each second."
                 )));
             }
             *budget = Some((left - 1., now));
@@ -377,12 +377,12 @@ fn granted(env: &Env, key: Option<&str>, what: &str, line: &str) -> Result<(), C
         Some(key) if env.grants.allowed(key) => Ok(()),
         Some(_) => Err(CallError::denied(
             "kubiq",
-            format!("kubiq: the user does not let this space {what}."),
+            format!("kubiq: denied by the user: {what}."),
         )),
         None => Err(CallError::not_granted(
             "kubiq",
             format!(
-                "kubiq: this space may not {what}. Add `{line}` to `[permissions.kubiq]` in space.toml."
+                "kubiq: not allowed in the manifest: {what}. Add `{line}` to `[permissions.kubiq]` in space.toml."
             ),
         )),
     }
@@ -437,7 +437,7 @@ pub(crate) fn may_pick_project(env: &Env) -> Result<(String, &'static str), Call
     let asks = env.manifest.permissions.kubiq.as_ref();
     let tasks = asks.and_then(|k| k.tasks);
     let tasks = tasks.filter(|t| env.grants.allowed(tasks_key(*t)));
-    let mut gives = vec!["see its name"];
+    let mut gives = vec!["See the name of the selected project"];
     match tasks {
         Some(Access::Read) => gives.push("see its tasks"),
         Some(Access::Write) => gives.push("see and change its tasks"),
@@ -454,7 +454,7 @@ pub(crate) fn may_pick_project(env: &Env) -> Result<(String, &'static str), Call
     if tools.any(|t| on(&tools_key(&t.server, true)) || on(&tools_key(&t.server, false))) {
         gives.push("use its tools of Kubiq in it");
     }
-    let text = format!("The space can then {}.", gives.join(", "));
+    let text = format!("{}.", gives.join(", "));
     Ok((text, projects_key(scope)))
 }
 
@@ -529,7 +529,7 @@ fn in_scope(env: &Env, scope: Scope, asked: Option<&str>) -> Result<Option<Strin
         // The answer is the same for a project that exists and for one that does not.
         (Some(_), Scope::Current) => Err(CallError::not_granted(
             "kubiq",
-            "kubiq: this space sees only the project that its window shows and the ones that you selected for it, and this is another one.",
+            "kubiq: not an allowed project. Allowed are the project that the window shows and the selected ones.",
         )),
         (Some(id), Scope::All) => {
             if !env.desk.projects()?.iter().any(|p| p.id == id) {
@@ -761,7 +761,7 @@ impl Watcher {
             let mut wanted = self.shared.wanted.lock().unwrap();
             if wanted.len() >= WATCH_CAP && !wanted.contains_key(&key) {
                 return Err(CallError::fail(format!(
-                    "kubiq: a space listens to {WATCH_CAP} lists at most."
+                    "kubiq: {WATCH_CAP} lists is the limit for one space."
                 )));
             }
             // A new listener gets the list as it is now, also when an older one has it.

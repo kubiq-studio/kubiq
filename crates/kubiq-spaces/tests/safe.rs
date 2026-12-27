@@ -347,14 +347,14 @@ for (const run of [() => fs.read("/etc/hostname"), () => http.fetch("https://api
         })
         .collect();
     assert_eq!(text.len(), 4, "{text:#?}");
-    assert!(text[0].starts_with("true PermissionError fs | fs: this space may not read `/etc/hostname`. Add `[[permissions.fs]]`"), "{}", text[0]);
+    assert!(text[0].starts_with("true PermissionError fs | fs: not allowed in the manifest: read `/etc/hostname`. Add `[[permissions.fs]]`"), "{}", text[0]);
     assert!(
         text[0].contains("(src/main.ts:"),
         "the stack names the call site: {}",
         text[0]
     );
-    assert!(text[1].starts_with("true PermissionError http | http: the host `api.example.com` is not granted. Add `hosts = [\"api.example.com\"]` under `[permissions.http]`"), "{}", text[1]);
-    assert!(text[2].starts_with("true PermissionError proc | proc: the command `ls` is not granted. Add `[[permissions.proc]]`"), "{}", text[2]);
+    assert!(text[1].starts_with("true PermissionError http | http: not allowed in the manifest: the host `api.example.com`. Add `hosts = [\"api.example.com\"]` under `[permissions.http]`"), "{}", text[1]);
+    assert!(text[2].starts_with("true PermissionError proc | proc: not allowed in the manifest: the command `ls`. Add `[[permissions.proc]]`"), "{}", text[2]);
     assert!(
         text[3].starts_with("true PermissionError fs | fs: $bundle is read-only"),
         "{}",

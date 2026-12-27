@@ -57,14 +57,14 @@ pub(crate) fn row<'a>(env: &'a Env, name: &str) -> Result<&'a Secret, CallError>
         return Err(CallError::not_granted(
             "secrets",
             format!(
-                "secrets: this space has no secret `{shown}`. Add `[[permissions.secrets]]` with `name = \"{shown}\"` and `hosts` to space.toml."
+                "secrets: not in the manifest: `{shown}`. Add `[[permissions.secrets]]` with `name = \"{shown}\"` and `hosts` to space.toml."
             ),
         ));
     };
     if !env.grants.allowed(&secret_key(name)) {
         return Err(CallError::denied(
             "secrets",
-            format!("secrets: the user does not let this space keep `{name}`."),
+            format!("secrets: denied by the user: `{name}`."),
         ));
     }
     Ok(spec)
@@ -168,7 +168,7 @@ fn keep(
     all.retain(|k| k.name != row.name);
     if all.len() >= KEPT_CAP {
         return Err(format!(
-            "this space keeps {KEPT_CAP} values already. Remove one in its permissions."
+            "{KEPT_CAP} values is the limit for one space. Remove one in its permissions."
         ));
     }
     all.push(Kept {
@@ -210,12 +210,12 @@ pub(crate) fn held(dir: &Path, manifest: &Manifest) -> Vec<Held> {
             None => (kept.label, &kept.hosts),
         };
         let mut detail = hosts.join(", ");
-        // The words of the author, so they are in quotes.
-        if let Some(label) = label {
-            detail = format!("\u{201c}{label}\u{201d} \u{b7} {detail}");
-        }
         if row.is_none() {
             detail = format!("not used now \u{b7} {detail}");
+        }
+        // The words of the author, so they are the last and have the name of their field.
+        if let Some(label) = label {
+            detail = format!("{detail} \u{b7} Description: {label}");
         }
         Held {
             key: format!("{HELD_KEY}{}", kept.name),
@@ -512,7 +512,7 @@ impl Sent {
         }
         if values.len() >= VALUES_CAP {
             return Err(CallError::fail(format!(
-                "secrets: this space sent {VALUES_CAP} different values. Close it and open it again to send another one."
+                "secrets: {VALUES_CAP} different values were sent, which is the limit. Close the space and open it again to send another one."
             )));
         }
         values.insert(value.to_string());

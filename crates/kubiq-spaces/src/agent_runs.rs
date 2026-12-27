@@ -196,7 +196,7 @@ impl Runs {
             let mut held = self.held.lock().unwrap();
             if held.own.len() + held.starting >= OWN_CAP {
                 return Err(CallError::fail(format!(
-                    "agents: {OWN_CAP} agents of this space run. Stop one first."
+                    "agents: {OWN_CAP} own agents run, which is the limit. Stop one first."
                 )));
             }
             held.starting += 1;
@@ -291,13 +291,13 @@ fn reachable(env: &Env, agent: &str) -> Result<String, CallError> {
     let project = picked.ok_or_else(|| {
         CallError::not_granted(
             "agents",
-            "agents: the user did not select this agent for the space. Call `agents.pick`.",
+            "agents: this agent is not selected. Call `agents.pick`.",
         )
     })?;
     let runs = workbench::agents_to_pick(env)?;
     if !runs.iter().any(|(p, a)| p.id == project && a.id == agent) {
         return Err(CallError::fail(
-            "agents: this agent does not run in a project that the space sees.",
+            "agents: this agent does not run in an allowed project.",
         ));
     }
     Ok(project)
@@ -306,7 +306,10 @@ fn reachable(env: &Env, agent: &str) -> Result<String, CallError> {
 fn own(env: &Env, args: &Value) -> Result<Own, CallError> {
     let own = env.live.runs.own(&text(args, "agent")?);
     own.ok_or_else(|| {
-        CallError::not_granted("agents", "agents: this space did not start this agent.")
+        CallError::not_granted(
+            "agents",
+            "agents: this is not an own agent, started with `agents.start`.",
+        )
     })
 }
 
@@ -321,7 +324,7 @@ fn row(env: &Env, kind: RunKind) -> Result<(), CallError> {
     }
     Err(CallError::denied(
         "agents",
-        "agents: the user does not let this space start such an agent.",
+        "agents: denied by the user: start such an agent.",
     ))
 }
 
@@ -330,7 +333,7 @@ fn checked(env: &Env, args: &Value) -> Result<Start, CallError> {
     let Some(spec) = &env.manifest.permissions.agents else {
         return Err(CallError::not_granted(
             "agents",
-            "agents: this space may not start an agent. Add `[permissions.agents]` to space.toml.",
+            "agents: not allowed in the manifest: start an agent. Add `[permissions.agents]` to space.toml.",
         ));
     };
     let mut start: Start = serde_json::from_value(args.clone())
@@ -344,7 +347,7 @@ fn checked(env: &Env, args: &Value) -> Result<Start, CallError> {
         return Err(CallError::not_granted(
             "agents",
             format!(
-                "agents: this space may not start such an agent. Add `{line}` to `[permissions.agents]` in space.toml."
+                "agents: not allowed in the manifest: start such an agent. Add `{line}` to `[permissions.agents]` in space.toml."
             ),
         ));
     }
@@ -355,7 +358,7 @@ fn checked(env: &Env, args: &Value) -> Result<Start, CallError> {
         false => Err(CallError::not_granted(
             "agents",
             format!(
-                "agents: this space may not use `{}`. Add it to `{key}` of `[permissions.agents]` in space.toml.",
+                "agents: not allowed in the manifest: `{}`. Add it to `{key}` of `[permissions.agents]` in space.toml.",
                 crate::runtime::cut(name, 64)
             ),
         )),
@@ -416,7 +419,7 @@ pub(crate) fn run(env: &Env, op: &str, args: &Value) -> Result<Value, CallError>
             let agent = env.live.runs.start(&**host, || {
                 let hour = Duration::from_secs(3600);
                 count(dir, |r| &mut r.starts, STARTS_PER_HOUR, hour, || {
-                    format!("agents: this space started {STARTS_PER_HOUR} agents in one hour. Try it later.")
+                    format!("agents: {STARTS_PER_HOUR} agents started in one hour, which is the limit. Try it later.")
                 })?;
                 Ok(Own {
                     agent: host.start(&caller, &start)?,
@@ -442,7 +445,7 @@ pub(crate) fn run(env: &Env, op: &str, args: &Value) -> Result<Value, CallError>
                 minute,
                 || {
                     format!(
-                        "agents: this space sent {SENDS_PER_MINUTE} texts in one minute. Wait before the next one."
+                        "agents: {SENDS_PER_MINUTE} texts sent in one minute, which is the limit. Wait before the next one."
                     )
                 },
             )?;

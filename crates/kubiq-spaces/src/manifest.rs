@@ -761,7 +761,7 @@ impl Manifest {
         self.check_0_5(&mut out);
         if let Some(kubiq) = &self.permissions.kubiq {
             if kubiq.projects.is_none() {
-                out.push("permissions.kubiq: `projects` is missing. Write `projects = \"current\"` or `projects = \"all\"`. It says which projects the space sees.".into());
+                out.push("permissions.kubiq: `projects` is missing. Write `projects = \"current\"` or `projects = \"all\"`. It sets the projects that are allowed.".into());
             }
             let api = self.space.api.as_deref().and_then(crate::api::wanted);
             if let Some(api) = api.filter(|api| *api < (0, 2)) {
@@ -773,7 +773,7 @@ impl Manifest {
         }
         if rows > MAX_ASKS {
             out.push(format!(
-                "The space asks for {rows} permissions. The limit is {MAX_ASKS}."
+                "The manifest has {rows} permissions. The limit is {MAX_ASKS}."
             ));
         }
         if let Some(http) = &self.permissions.http {
@@ -928,7 +928,7 @@ impl Manifest {
                 out.push("permissions.agents: `chat` or `headless` must be true. Remove the table when the space starts no agent.".into());
             }
             if !p.kubiq.as_ref().is_some_and(|k| k.projects.is_some()) {
-                out.push("permissions.agents needs `projects` in `[permissions.kubiq]`. It says in which projects the space may start an agent.".into());
+                out.push("permissions.agents needs `projects` in `[permissions.kubiq]`. It sets the projects where an agent can start.".into());
             }
             for (key, list) in [("mcps", &agents.mcps), ("definitions", &agents.definitions)] {
                 if list.len() > NAMES_CAP {

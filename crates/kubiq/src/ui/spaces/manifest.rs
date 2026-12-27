@@ -684,7 +684,7 @@ impl ManifestForm {
                 "",
                 How::May,
                 &s.description,
-                "What the space does",
+                "What it is for",
             ),
             (
                 "icon",
@@ -775,7 +775,7 @@ impl ManifestForm {
             let write = self.tick(under(&row, "write"), fs.write, cx);
             let note = "`$project`, `$home/\u{2026}` or an absolute path.";
             let mut rows = vec![line("Folder", note, root, Vec::new())];
-            let note = "The space can also change and make files there.";
+            let note = "Also change and make files there.";
             rows.push(line("Write", note, write, Vec::new()));
             rows.extend(self.remove_all(&row, "Remove the folder", cx));
             out.push(boxed(rows));
@@ -897,8 +897,7 @@ impl ManifestForm {
             Some(Scope::All) => 2,
         };
         let projects = self.choice("manifest-kubiq-projects", projects, chosen, cx);
-        let note =
-            "The projects that the space sees. Tasks and agents are those of these projects.";
+        let note = "The allowed projects. Tasks and agents are those of these projects.";
         let mut rows = vec![line("Projects", note, projects, Vec::new())];
         if m.permissions.kubiq.is_some() {
             let tasks = vec![
@@ -924,7 +923,7 @@ impl ManifestForm {
                 Some(AgentAccess::Message) => 2,
             };
             let agents = self.choice("manifest-kubiq-agents", agents, chosen, cx);
-            let note = "Their names, activity and models. Not what they say. Message includes Read, and sends texts to an agent that the user selects.";
+            let note = "Their names, activity and models. Not their conversations. Message includes Read, and sends texts to an agent that the user selects.";
             rows.push(line("Agents", note, agents, Vec::new()));
         }
         rows.extend(self.faults("permissions.kubiq", &[]));
@@ -937,9 +936,9 @@ impl ManifestForm {
         let write = m.permissions.pick.as_ref().is_some_and(|p| p.write);
         let read = self.tick_off(under(&table, "read"), read, json!(false), cx);
         let write = self.tick(under(&table, "write"), write, cx);
-        let note = "`fs.pick` asks the user for files, also outside the project.";
+        let note = "Files that the user selects with `fs.pick`, also outside the project.";
         let mut rows = vec![line("Read", note, read, Vec::new())];
-        let note = "The space can also change what the user selects.";
+        let note = "Also change what the user selects.";
         rows.push(line("Write", note, write, Vec::new()));
         rows.extend(self.faults("permissions.pick", &[]));
         rows.extend(
@@ -1032,7 +1031,7 @@ impl ManifestForm {
                 line("Hosts", note, hosts, Vec::new()),
                 line(
                     "In the body",
-                    "It can also go into the body of a request. A service can keep that, and the space could read it back.",
+                    "The value can also go into the body of a request. A service can keep that, and a later answer can bring it back.",
                     body,
                     Vec::new(),
                 ),
@@ -1063,15 +1062,15 @@ impl ManifestForm {
         let note = "`agents.start` opens a chat that the user sees.";
         let mut rows = vec![line("Chats", note, chat, Vec::new())];
         let headless = self.tick(at("headless"), now.is_some_and(|a| a.headless), cx);
-        let note = "It can also start agents with no tab. They end with the space.";
+        let note = "Also start agents with no tab. They end when the space closes.";
         rows.push(line("Headless", note, headless, Vec::new()));
         if let Some(now) = now {
             let mcps = self.list(&at("mcps"), &now.mcps, "manage-kubiq-tasks", window, cx);
-            let note = "The MCP servers that it can give an agent.";
+            let note = "The MCP servers that a started agent can get.";
             rows.push(line("MCP servers", note, mcps, Vec::new()));
             let list = &now.definitions;
             let definitions = self.list(&at("definitions"), list, "reviewer", window, cx);
-            let note = "The agent definitions that it can start.";
+            let note = "The agent definitions that can start.";
             rows.push(line("Definitions", note, definitions, Vec::new()));
             rows.extend(self.remove_all(&table, "Remove the permission", cx));
         }
@@ -1160,7 +1159,7 @@ impl ManifestForm {
                 cx,
             );
             let tools = self.list(&at("tools"), &one.tools, "list_tags", window, cx);
-            let note = "The only tools of it that the space can call.";
+            let note = "The only tools of the server that are allowed.";
             let mut rows = vec![
                 line("Server", "An MCP server of Kubiq.", server, Vec::new()),
                 line("Tools", note, tools, Vec::new()),
@@ -1294,7 +1293,7 @@ impl ManifestForm {
             return vec![section_note(words)];
         }
         if self.seen.asks.is_empty() {
-            let words = "Nothing. The space asks for no permission.";
+            let words = "No permission required.";
             return vec![section_note(words)];
         }
         let off = |row: &PermissionRow| row.scopes.iter().any(|s| rules.off.contains(s));

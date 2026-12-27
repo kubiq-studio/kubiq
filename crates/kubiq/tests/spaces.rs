@@ -499,7 +499,7 @@ fn the_picker_gives_only_what_the_user_selects(cx: &mut TestAppContext) {
             pick,
             ask: Box::new(PickAsk {
                 what,
-                gives: "The space can then read.".into(),
+                gives: "Read the selected project.".into(),
                 reason: Some("For the list".into()),
                 candidates: candidates.collect(),
             }),
@@ -715,7 +715,7 @@ fn a_dialog_takes_a_yes_only_from_a_click_of_its_own(cx: &mut TestAppContext) {
         pick,
         ask: Box::new(PickAsk {
             what,
-            gives: "It happens one time.".into(),
+            gives: "Valid one time.".into(),
             reason: None,
             candidates: Vec::new(),
         }),

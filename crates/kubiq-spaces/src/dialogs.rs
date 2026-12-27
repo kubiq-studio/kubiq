@@ -123,7 +123,7 @@ impl fmt::Debug for Dialogs {
 }
 
 fn gone() -> CallError {
-    CallError::fail("The space closed or started again before the user answered.")
+    CallError::fail("Closed before an answer: the space closed or started again.")
 }
 
 impl Dialogs {
@@ -158,7 +158,7 @@ impl Dialogs {
         }
         if (way == Way::Asked && !state.line.is_empty()) || state.line.len() >= LINE_CAP {
             return Err(CallError::fail(
-                "a dialog of Kubiq is open for this space. Wait for its answer.",
+                "another dialog of Kubiq is open. Wait for its answer.",
             ));
         }
         state.last += 1;
@@ -225,7 +225,7 @@ impl Dialogs {
             if left.is_zero() {
                 return Err(CallError::new(
                     Code::Timeout,
-                    "The user did not answer the dialog of Kubiq in time.",
+                    "No answer to the dialog of Kubiq in time.",
                 ));
             }
             let woken = self.changed.wait_timeout(state, left);
@@ -326,15 +326,15 @@ impl Calm {
     fn check(&self, own: Option<&str>, now: Instant) -> Result<(), CallError> {
         let left = |end: Instant| end.checked_duration_since(now).filter(|d| !d.is_zero());
         let refuse = |why: &str, left: Duration| {
-            let text = format!("{why} Kubiq asks again in {} s.", left.as_secs() + 1);
+            let text = format!("{why} Next one possible in {} s.", left.as_secs() + 1);
             Err(CallError::denied("dialog", text))
         };
         if let Some(left) = self.until.and_then(left) {
-            return refuse("The user cancelled several dialogs of this space.", left);
+            return refuse("Several dialogs cancelled.", left);
         }
         let last = own.and_then(|key| self.last.get(key));
         match last.and_then(|at| left(*at + AGAIN)) {
-            Some(left) => refuse("The user cancelled this dialog.", left),
+            Some(left) => refuse("Dialog cancelled.", left),
             None => Ok(()),
         }
     }

@@ -209,7 +209,8 @@ fn a_selection_holds_until_the_space_closes() {
         let homes = std::fs::read_dir(h.data.path().join("test.space")).unwrap();
         homes.flatten().find_map(|e| find(e.path())).unwrap()
     };
-    assert!(file(&h).contains("p2") && !file(&h).contains("c1"));
+    // With the marks, because a stamp is hexadecimal.
+    assert!(file(&h).contains("\"p2\"") && !file(&h).contains("\"c1\""));
     h.send(Request::Reload { instance: 1 });
     h.ready(1);
     run(
@@ -439,7 +440,7 @@ fn one_dialog_is_open_at_a_time() {
     give(&h, 1, pick, &["c1"], false);
     let (one, _) = asked(&mut h);
     run(&h, 1, "say('p', k.connections.pick({provider: 'github'}))");
-    h.line("p threw failed - connections.pick: a dialog of Kubiq is open");
+    h.line("p threw failed - connections.pick: another dialog of Kubiq is open");
     assert_eq!(opened(&h), 2);
     give(&h, 1, one, &["yes"], false);
     let (two, _) = asked(&mut h);
