@@ -14,6 +14,12 @@ again on each call.
 | A program that answers once | `[[permissions.proc]]`, one row for each use | `proc.exec("name", args)` |
 | A program that runs on | The same row with `stream = true` | `proc.spawn("name", args)` |
 | Projects, tasks and agents of Kubiq | `[permissions.kubiq]`, from `api = "0.2"` | `projects`, `tasks`, `agents`: [kubiq.md](kubiq.md) |
+| A connection of the user | `[[permissions.connections]]`, from `api = "0.5"` | `connections`: [below](#connections) |
+| A key that Kubiq keeps | `[[permissions.secrets]]`, from `api = "0.5"` | `secrets`: [below](#secrets) |
+| Files that the user selects | `[permissions.pick]`, from `api = "0.5"` | `fs.pick`: [below](#files-that-the-user-selects) |
+| A line of the shell | `[[permissions.shell]]`, from `api = "0.5"` | `shell`: [program.md](program.md#a-line-of-the-shell) |
+| Agents that the space starts | `[permissions.agents]`, from `api = "0.5"` | `agents.start`: [kubiq.md](kubiq.md#agents) |
+| The tools of Kubiq | `[[permissions.tools]]`, from `api = "0.5"` | `tools`: [kubiq.md](kubiq.md#tools) |
 | The clipboard, write only | none, in a step of the user | `ui.clipboard.write(text)` |
 
 ## Ask for the least
@@ -39,8 +45,8 @@ program = "docker"
 args = ["stop", "[0-9a-f]{12,64}"]
 ```
 
-Each entry of `args` is a regular expression for one whole argument. There is no shell, so there is
-nothing to quote and no pipe.
+Each entry of `args` is a regular expression for one whole argument. `proc` has no shell, so there is
+nothing to quote and no pipe. For a pipe, use a [line of the shell](program.md#a-line-of-the-shell).
 
 The program gets `PATH`, `HOME`, `TMPDIR`, the time zone and the language of the user, and no other
 variable. Name up to eight more in the row: `env = ["DOCKER_HOST"]`. The card shows them, and a variable
@@ -83,6 +89,126 @@ export function follow(id: string, show: (texts: string[]) => void): () => void 
 * A space runs 8 programs at a time. A line is cut at 16 KiB. When your script does not keep up, the oldest
   lines are left out, and `dropped` counts them.
 
+## The user selects
+
+For a connection, a project, an agent or a file, the script asks and Kubiq shows a dialog of its own. The
+user's choice is the permission for that one instance. The script never sees the ones that were not
+selected, and it cannot answer the dialog. A cancel gives `null`, `[]` or `false`. One dialog is open at a
+time. An agent that drives the space cannot answer it either.
+
+Kubiq keeps a selected connection or project. It holds for this code, this project and this ask. The user
+removes it with the Permissions button, and the next call is refused. A selected agent or file lasts until
+the space closes, also after a reload.
+
+## Connections
+
+```toml
+[[permissions.connections]]
+provider = "github"     # github, gitlab, gitea, azure_devops, atlassian, google, trello, entra
+access = "read"         # or "write". The default is "read"
+paths = ["/repos/.*", "/projects/group(%2F|/)name"]   # optional
+```
+
+```ts check
+import { connections } from "kubiq";
+
+export async function repos(): Promise<string[]> {
+  const known = await connections.list();
+  const c = known.find((k) => k.provider === "github")
+    ?? (await connections.pick({ provider: "github", reason: "To list your repositories" }));
+  if (!c) return [];
+  const res = await connections.fetch(c.id, "/user/repos?per_page=20");
+  if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+  return res.json<Array<{ full_name: string }>>().map((r) => r.full_name);
+}
+```
+
+* A manifest has one row for each provider.
+* With `paths`, one expression must match the whole path, without the query, as you write it and in each
+  decoded form. So `/projects/group%2Fname` needs `(%2F|/)`.
+* A backtick is an error in an expression. Write `\x60`.
+* `sudo` of GitLab is refused.
+* `path` starts with `/` and is joined to the address of the API. It cannot leave that origin and base path.
+* With `access = "read"` only `GET` and `HEAD` go out. So a GraphQL query needs `write`.
+* The host adds the credential. A header such as `authorization` or `cookie` is an error, also `range` and
+  `accept-encoding`.
+* A redirect that leaves the API is not followed. The answer has the status 3xx, and `location` without the
+  query and the fragment.
+* An answer is 8 MiB at most.
+* A connection that uses the sign-in of a command line tool is refused.
+* Some parts of a service are on another address, so they are not reachable: see [limits.md](limits.md).
+
+## Secrets
+
+A space keeps a key that the user types, and sends it with `http.fetch`. It cannot read it back.
+
+```toml
+[permissions.http]
+hosts = ["api.openai.com"]     # each host of a secret is also here
+
+[[permissions.secrets]]
+name = "openai"
+hosts = ["api.openai.com"]
+label = "OpenAI API key"      # optional. The dialog shows it
+# body = true                 # only when the value must go into a body. A High row on the card
+```
+
+```ts check
+import { secrets, http } from "kubiq";
+
+export async function ask(prompt: string): Promise<string> {
+  if (!(await secrets.has("openai")) && !(await secrets.ask("openai", { reason: "To call the model" }))) return "";
+  const res = await http.fetch("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: { authorization: `Bearer ${secrets.use("openai")}`, "content-type": "application/json" },
+    body: JSON.stringify({ model: "gpt-5", input: prompt }),
+  });
+  return res.text();
+}
+```
+
+* `secrets.use(name)` gives a mark. The host puts the value in its place in header values of `http.fetch`. A
+  mark in a URL or in the name of a header is an error.
+* A mark in a body needs `body = true`. A service can keep a body as a text, and the space could then read
+  the value back. In a body with a JSON `content-type`, the mark stands inside a string.
+* The host takes each value that went out from every later answer of `http.fetch` and `connections.fetch`,
+  until the space closes. An open space sends 32 different values at most.
+* The request goes to a host of the secret, over `https` or to an address of this machine that the manifest
+  names. Each redirect is checked again.
+* A request with a secret cannot have the header `range` or `accept-encoding`.
+* `secrets.set(name, value)` keeps a value that the script has. A value is 4 characters to 16 KiB.
+* The secrets belong to this code and this id. Another author or another folder has other ones. The user can
+  see and remove them with the Permissions button.
+* A server can send the value back in a form that the host does not find. Name only hosts that you trust.
+
+## Files that the user selects
+
+```toml
+[permissions.pick]
+read = true       # the default
+write = false     # also write what was not selected to save in
+```
+
+```ts check
+import { fs } from "kubiq";
+
+export async function copyCsv(): Promise<void> {
+  const [source] = await fs.pick({ kind: "file", title: "Select a table", extensions: ["csv"] });
+  if (!source) return;
+  const text = await fs.read(source.path);
+  const [target] = await fs.pick({ kind: "save", name: "copy.csv" });
+  if (target) await fs.write(target.path, text);
+}
+```
+
+* `kind` is `file` (the default), `files`, `folder` or `save`. The file can be anywhere on the disk.
+* The answer has a `path` such as `$picked/0/data.csv`. It works in each `fs` call until the space closes.
+  It is not the path on the disk.
+* A file opens that file alone. A folder opens all that is in it.
+* `save` gives a path that the space may write. With `write = true` the space may also write the others.
+* `fs.readBytes` and `fs.writeBytes` are for files that are not text.
+* A file is 16 MiB at most. One selection has 64 files at most, and a space holds 512.
+
 ## Handle the three answers
 
 A call can work, fail, or be refused. Draw all three.
@@ -121,7 +247,7 @@ panel.render(() => {
 void load();
 ```
 
-Every error of `proc`, `http`, `fs` and the calls of [kubiq.md](kubiq.md) has a `code`. Act on it, and never on the words of the message:
+Every error of a call that needs a permission has a `code`. Act on it, and never on the words of the message:
 
 | `code` | Means | Do |
 |---|---|---|

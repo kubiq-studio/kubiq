@@ -257,7 +257,7 @@ fn line(label: &str, note: &str, control: AnyElement, faults: Vec<AnyElement>) -
         .into_any_element()
 }
 
-/// The box around one folder, one program or one library.
+/// The box around one folder, one program or one library. A field in it is darker, as in a modal.
 fn boxed(rows: Vec<AnyElement>) -> AnyElement {
     div()
         .w(relative(1.))
@@ -265,7 +265,7 @@ fn boxed(rows: Vec<AnyElement>) -> AnyElement {
         .flex()
         .flex_col()
         .gap_3()
-        .bg(theme::surface())
+        .bg(theme::surface_raised())
         .border_l(px(theme::accent_edge()))
         .border_color(theme::border_focus())
         .children(rows)
@@ -558,6 +558,23 @@ impl ManifestForm {
         })
     }
 
+    /// The button under a whole row or a whole table. It says what it removes.
+    fn remove_all(
+        &self,
+        path: &[String],
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let id = SharedString::from(format!("manifest-remove-{}", path.join("/")));
+        let path = path.to_vec();
+        self.live.then(|| {
+            let gone =
+                cx.listener(move |this, _, window, cx| this.act(&path, &Value::Null, window, cx));
+            let button = ghost_button(id, Some(IconName::Close), label, gone);
+            div().flex().child(button).into_any_element()
+        })
+    }
+
     /// The entries of a list, each in a field, and a field for one more.
     fn list(
         &mut self,
@@ -760,7 +777,7 @@ impl ManifestForm {
             let mut rows = vec![line("Folder", note, root, Vec::new())];
             let note = "The space can also change and make files there.";
             rows.push(line("Write", note, write, Vec::new()));
-            rows.extend(self.remove(&row, "Remove the folder", cx));
+            rows.extend(self.remove_all(&row, "Remove the folder", cx));
             out.push(boxed(rows));
         }
         let next = under(&base, entry(m.permissions.fs.len()));
@@ -860,7 +877,7 @@ impl ManifestForm {
         let stream = line("Long-running", note, stream, Vec::new());
         let mut rows = vec![name, program, args, extra, max, env, timeout, stream];
         rows.extend(self.faults(&format!("permissions.proc.{}", proc.name), &[]));
-        rows.extend(self.remove(row, "Remove the program", cx));
+        rows.extend(self.remove_all(row, "Remove the program", cx));
         boxed(rows)
     }
 
@@ -929,7 +946,7 @@ impl ManifestForm {
             m.permissions
                 .pick
                 .as_ref()
-                .and_then(|_| self.remove(&table, "Remove the permission", cx)),
+                .and_then(|_| self.remove_all(&table, "Remove the permission", cx)),
         );
         rows
     }
@@ -981,7 +998,7 @@ impl ManifestForm {
                     Vec::new(),
                 ),
             ];
-            rows.extend(self.remove(&row, "Remove the connection", cx));
+            rows.extend(self.remove_all(&row, "Remove the connection", cx));
             out.push(boxed(rows));
         }
         let next = under(&base, entry(m.permissions.connections.len()));
@@ -1013,7 +1030,7 @@ impl ManifestForm {
                 line("Label", "What the user reads.", label, Vec::new()),
                 line("Hosts", note, hosts, Vec::new()),
             ];
-            rows.extend(self.remove(&row, "Remove the secret", cx));
+            rows.extend(self.remove_all(&row, "Remove the secret", cx));
             out.push(boxed(rows));
         }
         let mut names = (1..).map(|n| format!("secret-{n}"));
@@ -1049,7 +1066,7 @@ impl ManifestForm {
             let definitions = self.list(&at("definitions"), list, "reviewer", window, cx);
             let note = "The agent definitions that it can start.";
             rows.push(line("Definitions", note, definitions, Vec::new()));
-            rows.extend(self.remove(&table, "Remove the permission", cx));
+            rows.extend(self.remove_all(&table, "Remove the permission", cx));
         }
         rows.extend(self.faults("permissions.agents", &[]));
         rows
@@ -1104,7 +1121,7 @@ impl ManifestForm {
                 ),
                 line("Long-running", of_stream, stream, Vec::new()),
             ];
-            rows.extend(self.remove(&row, "Remove the line", cx));
+            rows.extend(self.remove_all(&row, "Remove the line", cx));
             out.push(boxed(rows));
         }
         let mut names = (1..).map(|n| format!("line-{n}"));
@@ -1141,7 +1158,7 @@ impl ManifestForm {
                 line("Server", "An MCP server of Kubiq.", server, Vec::new()),
                 line("Tools", note, tools, Vec::new()),
             ];
-            rows.extend(self.remove(&row, "Remove the server", cx));
+            rows.extend(self.remove_all(&row, "Remove the server", cx));
             out.push(boxed(rows));
         }
         let next = under(&base, entry(m.permissions.tools.len()));
@@ -1203,7 +1220,7 @@ impl ManifestForm {
                 line("SHA-256", "", hash, Vec::new()),
             ];
             rows.extend(self.faults(&format!("libs.{name}"), &[]));
-            rows.extend(self.remove(&row, "Remove the library", cx));
+            rows.extend(self.remove_all(&row, "Remove the library", cx));
             out.push(boxed(rows));
         }
         let rows: Vec<String> = m.libs.keys().map(|name| format!("libs.{name}")).collect();
@@ -1344,7 +1361,7 @@ impl ManifestForm {
             form_group("Permissions: selected files", self.picks(m, cx)),
             form_group("Permissions: connections", self.connections(m, window, cx)),
             form_group("Permissions: secrets", self.secrets(m, window, cx)),
-            form_group("Permissions: own agents", self.agents(m, window, cx)),
+            form_group("Permissions: start agents", self.agents(m, window, cx)),
             form_group("Permissions: shell", self.shell(m, window, cx)),
             form_group("Permissions: tools", self.tools(m, window, cx)),
             form_group("Web", self.web(m, window, cx)),

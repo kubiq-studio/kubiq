@@ -27,7 +27,7 @@ use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::permissions::{PermissionRow, Risk};
 use kubiq_spaces::proto::{
     Chosen, Command, ConsoleLine, Dialog, Event, Held, InstanceId, Layout, LayoutChange, Level,
-    PickAsk, PickWhat, Region, Request, Source, StatusItem,
+    PickAsk, Region, Request, Source, StatusItem,
 };
 use serde_json::Value;
 
@@ -170,12 +170,16 @@ pub struct SpaceView {
     pub marked: Option<String>,
     /// The buffer of a secret. It is masked, and it is empty while no dialog asks for one.
     pub secret: Entity<InputState>,
-    /// What the user selected for the space before, for the card.
+    /// The keyboard of the dialog of Kubiq, so that Escape reaches it, and who had it before.
+    pub(crate) picker: FocusHandle,
+    before_pick: Option<FocusHandle>,
+    prompt_waits: bool,
+    /// What the user selected for the space before and the secrets that it has, for the card.
     pub selected: Vec<Held>,
     pub consent: Vec<PermissionRow>,
     /// The phase before a person opened the permissions again. `None` when the space itself asks.
     pub review: Option<Phase>,
-    /// Does the manifest ask for anything?
+    /// Is there something for the card: does the manifest ask for anything, or is a secret kept?
     pub asks: bool,
     pub denied: HashSet<String>,
     /// The fingerprint of the key that signed the package.
@@ -278,7 +282,10 @@ impl SpaceView {
             },
         )
         .detach();
-        let secret = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let secret = cx.new(|cx| {
+            let input = InputState::new(window, cx).masked(true);
+            input.placeholder("Click here, then type or paste the value")
+        });
         cx.subscribe_in(
             &secret,
             window,
@@ -327,6 +334,9 @@ impl SpaceView {
             pick: None,
             marked: None,
             secret,
+            picker: cx.focus_handle(),
+            before_pick: None,
+            prompt_waits: false,
             selected: Vec::new(),
             consent: Vec::new(),
             review: None,
@@ -527,10 +537,11 @@ impl SpaceView {
                 manifest,
                 source,
                 signer,
+                keeps,
                 ..
             } => {
                 self.signer = signer;
-                self.asks = !grants::asks(&manifest, &Default::default()).is_empty();
+                self.asks = keeps || !grants::asks(&manifest, &Default::default()).is_empty();
                 self.manifest = Some(manifest);
                 self.source = source;
                 self.reloading = self.phase == Phase::Ready;
@@ -548,16 +559,19 @@ impl SpaceView {
                 self.selected = held;
                 // The rows of one program stand together.
                 rows.sort_by(|a, b| b.risk.cmp(&a.risk).then_with(|| a.program.cmp(&b.program)));
-                // The strongest asks start denied, so an allow is always a choice.
-                self.denied = rows
-                    .iter()
-                    .filter(|r| match r.answered {
-                        Some(allowed) => !allowed,
-                        None => r.risk == Risk::High,
-                    })
-                    .map(|r| r.key.clone())
-                    .collect();
-                self.consent = rows;
+                // The host can send the open card again. What the user has set in it stays.
+                if self.consent != rows {
+                    // The strongest asks start denied, so an allow is always a choice.
+                    self.denied = rows
+                        .iter()
+                        .filter(|r| match r.answered {
+                            Some(allowed) => !allowed,
+                            None => r.risk == Risk::High,
+                        })
+                        .map(|r| r.key.clone())
+                        .collect();
+                    self.consent = rows;
+                }
                 self.phase = Phase::Consent;
                 self.reloading = false;
             }
@@ -656,14 +670,19 @@ impl SpaceView {
             }
             Event::Pick { pick, ask, .. } => {
                 self.close_pick(window, cx);
-                if matches!(ask.what, PickWhat::Secret { .. }) {
-                    self.secret.update(cx, |input, cx| input.focus(window, cx));
+                // The keyboard never goes into the field of a secret, because the user can be in the
+                // middle of a word for another place. It leaves the panels of the space, so that
+                // Escape closes the dialog, and it does not leave a terminal.
+                if self.has_keyboard(window, cx) {
+                    self.before_pick = window.focused(cx);
+                    self.picker.focus(window, cx);
                 }
                 self.pick = Some((pick, ask));
             }
             Event::PickOver { pick, .. } => {
                 if self.pick.as_ref().is_some_and(|(open, _)| *open == pick) {
                     self.close_pick(window, cx);
+                    self.show_waiting_prompt(window, cx);
                 }
             }
             Event::Console { line, .. } => {
@@ -999,7 +1018,19 @@ impl SpaceView {
         .detach();
     }
 
+    /// Is the keyboard in this space, or nowhere? Else a dialog of the space does not take it: what
+    /// the user types is for another place, such as a terminal.
+    fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        window.focused(cx).is_none() || self.focus.contains_focused(window, cx)
+    }
+
+    /// Fill the prompt in front. While the dialog of Kubiq is over it, it waits.
     fn seed_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.prompt_waits = self.pick.is_some();
+        if self.prompt_waits {
+            return;
+        }
+        let take = self.has_keyboard(window, cx);
         if let Some((
             _,
             Dialog::Prompt {
@@ -1011,7 +1042,9 @@ impl SpaceView {
             self.prompt.update(cx, |input, cx| {
                 input.set_placeholder(placeholder, window, cx);
                 input.set_value(value, window, cx);
-                input.focus(window, cx);
+                if take {
+                    input.focus(window, cx);
+                }
             });
         }
     }
@@ -1036,19 +1069,36 @@ impl SpaceView {
         }
     }
 
+    /// A prompt that came while the dialog of Kubiq was open has not been filled yet.
+    fn show_waiting_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prompt_waits {
+            self.seed_prompt(window, cx);
+        }
+    }
+
     fn close_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.pick, self.marked) = (None, None);
         self.secret
             .update(cx, |input, cx| input.set_value("", window, cx));
+        // The field keeps no keyboard for the next dialog.
+        let before = self.before_pick.take();
+        if self.picker.contains_focused(window, cx)
+            || self.secret.focus_handle(cx).is_focused(window)
+        {
+            before
+                .unwrap_or_else(|| self.focus.clone())
+                .focus(window, cx);
+        }
     }
 
     /// Answer the dialog of the picker. An empty list is a cancel. The Messages tab does not get the
     /// answer, because it can be a path or a secret.
     pub fn choose(&mut self, chosen: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((pick, _)) = self.pick.take() else {
+        let Some(pick) = self.pick.as_ref().map(|(pick, _)| *pick) else {
             return;
         };
         self.close_pick(window, cx);
+        self.show_waiting_prompt(window, cx);
         let instance = self.instance;
         let answer = |chosen| Request::Picked {
             instance,

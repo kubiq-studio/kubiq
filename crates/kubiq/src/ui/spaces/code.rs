@@ -89,6 +89,9 @@ pub struct Code {
 
 impl EventEmitter<Did> for Code {}
 
+/// The key context of a dialog that Escape closes.
+pub(crate) const DIALOG: &str = "SpaceDialog";
+
 /// The keys of the dialogs.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -639,7 +642,7 @@ pub fn overlay(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option
         div()
             .absolute()
             .inset_0()
-            .key_context("SpaceDialog")
+            .key_context(DIALOG)
             .track_focus(&focus)
             .on_action(move |_: &CloseDialog, _, cx| this.update(cx, |code, cx| code.cancel(cx)))
             .child(dialog)

@@ -1496,4 +1496,35 @@ fn a_space_uses_a_connection_and_a_secret() {
             }
         }
     }
+
+    // The user removes the secret on the card. It leaves the store of the platform.
+    send(Request::Permissions {
+        instance: 1,
+        open: true,
+    });
+    let held = loop {
+        match ui.from_host().recv_deadline(end) {
+            Ok(Message::SpacesEvent(SpacesEvent::Engine { event })) => match *event {
+                Event::Consent { held, .. } => break held,
+                _ => continue,
+            },
+            Ok(_) => continue,
+            Err(e) => panic!("{e}"),
+        }
+    };
+    let held = held.iter().find(|h| h.kind == "Secret").expect("a secret");
+    assert_eq!(held.label, "key");
+    let hash = std::fs::read_dir(root.path().join("spaces/data/test.keys"));
+    let hash = hash.unwrap().next().unwrap().unwrap().file_name();
+    let identity = format!("test.keys/{}", hash.to_string_lossy());
+    let kept = || store.space_secret(&identity, "key").unwrap();
+    assert_eq!(kept().as_deref(), Some(SECRET));
+    send(Request::Unpick {
+        instance: 1,
+        key: held.key.clone(),
+    });
+    while kept().is_some() {
+        assert!(Instant::now() < end, "the secret is still there");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }

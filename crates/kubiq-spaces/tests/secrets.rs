@@ -6,13 +6,15 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use common::space;
+use common::{Harness, space};
 use kubiq_spaces::api;
 use kubiq_spaces::bundle::Bundle;
 use kubiq_spaces::grants::{Asker, Grants, Policy};
 use kubiq_spaces::host::data_dir;
 use kubiq_spaces::powers::{self, CallError, Code, Env};
+use kubiq_spaces::proto::{Event, Held, Request};
 use kubiq_spaces::secrets::{VALUE_CAP, Vault};
 use kubiq_spaces::services::{Caller, Live, Services};
 use kubiq_spaces::workbench::Desk;
@@ -366,6 +368,130 @@ fn a_value_has_limits_and_a_closed_keychain_says_so() {
         let e = w.call(op, args).unwrap_err();
         assert_eq!(e.message, "secrets: the keychain is locked", "{op}");
     }
+}
+
+const TWO: &str = "[permissions.http]\nhosts = [\"a.example\"]\n[[permissions.secrets]]\nname = \"key\"\nlabel = \"The key\"\nhosts = [\"a.example\"]\n[[permissions.secrets]]\nname = \"old\"\nhosts = [\"a.example\"]\n";
+const SCRIPT: &str = r#"import { secrets } from "kubiq";
+const all = ["key", "old"].map((n) => secrets.has(n).catch(() => "none"));
+console.log("has", JSON.stringify(await Promise.all(all)));
+"#;
+
+fn card(h: &mut Harness, instance: u64) -> (usize, Vec<Held>) {
+    h.send(Request::Permissions {
+        instance,
+        open: true,
+    });
+    match h.wait(|e| matches!(e, Event::Consent { .. })) {
+        Event::Consent { rows, held, .. } => (rows.len(), held),
+        _ => unreachable!(),
+    }
+}
+
+/// The card lists what has a value, also after its row left the manifest, and removes it. The
+/// keychain can wait for a person, and the space goes on.
+#[test]
+fn the_user_sees_each_secret_and_removes_it() {
+    let vault = Arc::new(Memory::default());
+    let mut h = Harness::with(Policy::AllowAll, |options| {
+        options.services.vault = Some(vault.clone());
+    });
+    let dir = space(&[("space.toml", &manifest(TWO)), ("src/main.ts", SCRIPT)]);
+    let data = common::data_of(h.data.path(), "test.space", dir.path());
+    let env = env(dir.path(), h.data.path(), &vault, Policy::AllowAll);
+    for name in ["key", "old"] {
+        let args = json!({"name": name, "value": format!("tok-of-{name}")});
+        powers::run(&env, "secrets.set", &args).unwrap();
+    }
+    let names = std::fs::read_to_string(data.join("secrets.json")).unwrap();
+    assert!(
+        names.contains("old") && !names.contains("tok-of"),
+        "{names}"
+    );
+
+    h.run(1, dir.path());
+    let said = |h: &Harness, text: &str| {
+        let hit = |e: &Event| matches!(e, Event::Console { line, .. } if line.text.contains(text));
+        assert!(h.seen.iter().any(hit), "{}", h.dump());
+    };
+    said(&h, "has [true,true]");
+    let (_, held) = card(&mut h, 1);
+    let seen: Vec<_> = held
+        .iter()
+        .map(|h| (h.kind.as_str(), h.label.as_str(), h.detail.as_str()))
+        .collect();
+    let old = ("Secret", "old", "a.example");
+    let key = ("Secret", "key", "\u{201c}The key\u{201d} \u{b7} a.example");
+    assert_eq!(seen, [key, old]);
+
+    // While the keychain waits, the loop of the space answers.
+    let waits = vault.values.lock().unwrap();
+    h.send(Request::Unpick {
+        instance: 1,
+        key: held[0].key.clone(),
+    });
+    h.send(Request::Permissions {
+        instance: 1,
+        open: false,
+    });
+    h.send(Request::Eval {
+        instance: 1,
+        source: "console.log('still here')".into(),
+        ask: None,
+    });
+    h.line("still here");
+    drop(waits);
+    let gone = Instant::now() + Duration::from_secs(10);
+    while vault.values.lock().unwrap().len() > 1 {
+        assert!(Instant::now() < gone);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // The manifest asks for nothing now. The secret is still on the card.
+    h.close(1);
+    common::write(dir.path(), &[("space.toml", &manifest(""))]);
+    h.run(2, dir.path());
+    said(&h, "has [\"none\",\"none\"]");
+    assert!(matches!(
+        h.seen.iter().rfind(|e| matches!(e, Event::Opened { .. })),
+        Some(Event::Opened { keeps: true, .. })
+    ));
+    let (rows, held) = card(&mut h, 2);
+    assert_eq!((rows, held.len()), (0, 1));
+    assert_eq!(held[0].detail, "not used now \u{b7} a.example");
+
+    // A keychain that does not open keeps the secret, and the card says so.
+    *vault.locked.lock().unwrap() = true;
+    let key = held[0].key.clone();
+    let unpick = || Request::Unpick {
+        instance: 2,
+        key: key.clone(),
+    };
+    h.send(unpick());
+    let Event::Consent { held, .. } = h.wait(|e| matches!(e, Event::Consent { .. })) else {
+        unreachable!()
+    };
+    assert_eq!(held.len(), 1);
+    let toast = |e: &Event| matches!(e, Event::Toast { text, .. } if text.contains("not removed"));
+    assert!(h.seen.iter().any(toast));
+    *vault.locked.lock().unwrap() = false;
+    h.send(unpick());
+    let gone = Instant::now() + Duration::from_secs(10);
+    while std::fs::read_to_string(data.join("secrets.json")).unwrap() != "[]" {
+        assert!(Instant::now() < gone);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(vault.values.lock().unwrap().is_empty());
+}
+
+/// A value that the keychain did not take leaves no name.
+#[test]
+fn a_refused_value_is_not_on_the_card() {
+    let w = world(&two(1, 2));
+    *w.vault.locked.lock().unwrap() = true;
+    let args = json!({"name": "key", "value": "long enough"});
+    assert!(w.call("secrets.set", args).is_err());
+    let names = std::fs::read_to_string(w.env.live.picks.dir().join("secrets.json")).unwrap();
+    assert_eq!(names, "[]");
 }
 
 #[test]

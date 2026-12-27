@@ -1,10 +1,14 @@
 //! The mode of spaces: the list, a space that runs with its panels and tools in the docks, the same
-//! space in the IDE, the list of the running ones and the publish dialog.
+//! space in the IDE, the list of the running ones and the publish dialog. Also the trusted dialogs: the
+//! card of the permissions, the picker, and the form over the manifest.
 
-use kubiq_proto::files::EntryKind;
+use kubiq_proto::files::{EntryKind, FileContents, FileVersion};
 use kubiq_proto::spaces::{Picture, SpacesEvent, SpacesRequest};
+use kubiq_spaces::grants;
 use kubiq_spaces::manifest::Manifest;
-use kubiq_spaces::proto::{Event, Layout, Panel, Region, Request, Source};
+use kubiq_spaces::proto::{
+    Candidate, Event, FileSelect, Held, Layout, Panel, PickAsk, PickWhat, Region, Request, Source,
+};
 use kubiq_spaces::work::{Kind, Listed, Progress, Step, WorkOp, WorkReply};
 
 use super::*;
@@ -132,6 +136,7 @@ fn start(fx: &mut Fx, path: &str, m: &Manifest) -> u64 {
             manifest: Box::new(m.clone()),
             source: Source::Folder,
             signer: None,
+            keeps: false,
         },
     );
     id
@@ -363,4 +368,236 @@ fn spaces_capture() {
     };
     engine(&mut fx, Event::WorkProgress { ticket, progress });
     fx.shot("spaces-publishing");
+}
+
+/// Each kind of ask of API 0.5.
+const POWERS: &str = r#"api = "0.5"
+[permissions.http]
+hosts = ["api.openai.com"]
+[permissions.kubiq]
+projects = "current"
+agents = "message"
+[permissions.pick]
+read = true
+[permissions.agents]
+chat = true
+headless = true
+mcps = ["manage-kubiq-tasks"]
+definitions = ["reviewer"]
+[[permissions.connections]]
+provider = "github"
+paths = ["/repos/acme/.*"]
+[[permissions.connections]]
+provider = "gitlab"
+access = "write"
+[[permissions.secrets]]
+name = "openai"
+label = "OpenAI key"
+hosts = ["api.openai.com"]
+[[permissions.shell]]
+name = "log"
+command = "git log --oneline -n \"$count\" | head"
+params = { count = "[0-9]{1,4}" }
+[[permissions.tools]]
+server = "manage-kubiq-tasks"
+tools = ["list_tags", "create_tag"]
+"#;
+
+fn held(kind: &str, label: &str, detail: &str) -> Held {
+    Held {
+        key: format!("{kind}{label}"),
+        kind: kind.into(),
+        label: label.into(),
+        detail: detail.into(),
+    }
+}
+
+fn picker(what: PickWhat, gives: &str, reason: Option<&str>, rows: &[(&str, &str)]) -> PickAsk {
+    let candidates = rows
+        .iter()
+        .enumerate()
+        .map(|(n, (label, detail))| Candidate {
+            id: format!("c{n}"),
+            label: label.to_string(),
+            detail: detail.to_string(),
+        });
+    PickAsk {
+        what,
+        gives: gives.into(),
+        reason: reason.map(str::to_string),
+        candidates: candidates.collect(),
+    }
+}
+
+/// The trusted dialogs of a space in the two palettes. The window is tall, so that the whole card is
+/// in one picture, and `-short` is the card in a window of the usual height.
+#[test]
+#[ignore]
+fn spaces_dialogs_capture() {
+    let m = manifest("a.board", "Release board", "layout-dashboard", POWERS);
+    let rows = grants::asks(&m, &Default::default());
+    let mine = vec![
+        held("Connection", "Work", "github.com \u{b7} ada"),
+        held("Project", "kubiq", ""),
+        held(
+            "Secret",
+            "openai",
+            "\u{201c}OpenAI key\u{201d} \u{b7} api.openai.com",
+        ),
+        held("Secret", "old-key", "not used now \u{b7} api.example.com"),
+    ];
+    let github = || PickWhat::Connection {
+        provider: "github".into(),
+    };
+    let read = "The space can then read with this connection. It never sees the credential.";
+    let why = "To list the pull requests of the release.";
+    let asks = [
+        (
+            "connection",
+            picker(
+                github(),
+                read,
+                Some(why),
+                &[
+                    ("Work", "github.com \u{b7} ada"),
+                    ("Personal", "github.com \u{b7} ada-l"),
+                ],
+            ),
+        ),
+        ("connection-none", picker(github(), read, Some(why), &[])),
+        (
+            "secret",
+            picker(
+                PickWhat::Secret {
+                    name: "openai".into(),
+                    label: Some("OpenAI key".into()),
+                    hosts: vec!["api.openai.com".into()],
+                },
+                "Kubiq keeps the value and sends it to api.openai.com only. The space never sees it.",
+                Some("To write the notes of the release."),
+                &[],
+            ),
+        ),
+        (
+            "file",
+            picker(
+                PickWhat::File {
+                    select: FileSelect::File,
+                    extensions: vec!["csv".into(), "json".into()],
+                    name: None,
+                },
+                "The space can then read what you select until it closes.",
+                Some("The list of the old releases."),
+                &[],
+            ),
+        ),
+    ];
+    for (h, tall) in [(2000., true), (H, false)] {
+        let mut fx = open_sized(W, h);
+        fx.mode(RailMode::SPACES);
+        serve(&mut fx, &[]);
+        let instance = start(&mut fx, BOARD, &m);
+        surface(
+            &mut fx,
+            instance,
+            "main",
+            &["Release 0.3", "Four cards are open."],
+        );
+        for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+            fx.theme(theme);
+            let card = |rows, held| Event::Consent {
+                instance,
+                rows,
+                proxy: false,
+                held,
+            };
+            engine(&mut fx, card(rows.clone(), mine.clone()));
+            if !tall {
+                fx.shot(&format!("spaces-consent-short-{tag}"));
+                continue;
+            }
+            fx.shot(&format!("spaces-consent-{tag}"));
+            // The person opened the card, and the manifest asks for nothing now.
+            update(&mut fx, |s, _, cx| {
+                let view = s.spaces.hub().unwrap().read(cx).front().unwrap().clone();
+                view.update(cx, |v, _| v.review = Some(v.phase.clone()));
+            });
+            engine(&mut fx, card(Vec::new(), mine[3..].to_vec()));
+            fx.shot(&format!("spaces-consent-nothing-{tag}"));
+            let ready = Event::Ready {
+                instance,
+                ms: 40,
+                reload: false,
+            };
+            engine(&mut fx, ready);
+            for (n, (name, ask)) in asks.iter().enumerate() {
+                let (pick, ask) = (n as u64 + 1, Box::new(ask.clone()));
+                engine(
+                    &mut fx,
+                    Event::Pick {
+                        instance,
+                        pick,
+                        ask,
+                    },
+                );
+                if *name == "connection" {
+                    update(&mut fx, |s, _, cx| {
+                        let view = s.spaces.hub().unwrap().read(cx).front().unwrap().clone();
+                        view.update(cx, |v, _| v.marked = Some("c0".into()));
+                    });
+                }
+                fx.shot(&format!("spaces-pick-{name}-{tag}"));
+            }
+            engine(&mut fx, Event::PickOver { instance, pick: 4 });
+        }
+    }
+
+    // The form is longer than any window, so the picture is of a very tall one.
+    let tab = "spaces/board/space.toml";
+    let mut fx = open_sized(W, 4000.);
+    update(&mut fx, |s, _, cx| {
+        s.set_rail_mode(RailMode::IDE, cx);
+        s.select_file(tab.into(), cx);
+    });
+    let text = format!(
+        "manifest = 1\n[space]\nid = \"a.board\"\nname = \"Release board\"\nversion = \"0.2.0\"\n{POWERS}"
+    );
+    let len = text.len() as u64;
+    let project_id = fx.project;
+    fx.send(Message::ProjectFileContents {
+        project_id,
+        rel_path: tab.into(),
+        contents: FileContents {
+            bytes: text.into_bytes(),
+            len,
+            truncated: false,
+            is_binary: false,
+            version: Some(FileVersion {
+                len,
+                modified: None,
+            }),
+        },
+    });
+    for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        fx.shot(&format!("spaces-manifest-form-{tag}"));
+        let wheel = |by: f32| {
+            gpui::PlatformInput::ScrollWheel(gpui::ScrollWheelEvent {
+                position: gpui::point(px(900.), px(2000.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(by))),
+                ..Default::default()
+            })
+        };
+        let scroll = |fx: &mut Fx, by| {
+            let event = wheel(by);
+            fx.cx
+                .update_window(fx.window, |_, window, cx| {
+                    window.dispatch_event(event, cx);
+                })
+                .unwrap();
+        };
+        scroll(&mut fx, -4000.);
+        fx.shot(&format!("spaces-manifest-form-end-{tag}"));
+        scroll(&mut fx, 4000.);
+    }
 }

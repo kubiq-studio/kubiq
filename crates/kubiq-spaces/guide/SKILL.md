@@ -121,14 +121,14 @@ browser and a bridge. Use one for the single view that needs it, and keep its co
 
 | Page | Read it for |
 |---|---|
-| [program.md](reference/program.md) | State, events, refresh and binding, timers, layout, commands, files of a large space |
+| [program.md](reference/program.md) | State, events, refresh and binding, timers, layout, shell lines, commands, files of a large space |
 | [a2ui.md](reference/a2ui.md) | Which component for which job, tables, trees, charts, forms |
 | [canvas.md](reference/canvas.md) | Nodes, groups as lanes and fences, edges, drag, undo |
 | [html.md](reference/html.md) | A page, its limits, the bridge, the theme, libraries in a page |
 | [compose.md](reference/compose.md) | Surfaces inside surfaces, one selection across all of them |
-| [permissions.md](reference/permissions.md) | Files, network, processes, consent, what the safe mode blocks |
+| [permissions.md](reference/permissions.md) | Files, network, processes, connections, secrets, consent, what the safe mode blocks |
 | [scopes.md](reference/scopes.md) | What the user can turn off in the settings, and how a space degrades |
-| [kubiq.md](reference/kubiq.md) | The projects, tasks and agents of Kubiq itself |
+| [kubiq.md](reference/kubiq.md) | The projects, tasks, agents and tools of Kubiq itself |
 | [package.md](reference/package.md) | The manifest, libraries, pack and verify |
 | [versions.md](reference/versions.md) | The `api` key, what a refusal means, deprecated names, moving to a new version |
 | [verify.md](reference/verify.md) | Check, test, run, read and use the running space, debug |

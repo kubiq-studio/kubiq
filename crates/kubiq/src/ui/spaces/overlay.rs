@@ -279,7 +279,11 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
         .collect();
     let total = s.consent.len();
     let older = s.consent.iter().any(|r| r.key == grants::OLDER);
-    let go = if older && s.denied.contains(grants::OLDER) {
+    // A person opened the card for a secret that no row asks for now.
+    let empty = s.consent.is_empty();
+    let go = if empty {
+        "Restart".to_string()
+    } else if older && s.denied.contains(grants::OLDER) {
         "Do not start".to_string()
     } else if s.review.is_some() {
         format!("Restart with {allowed} of {total}")
@@ -305,6 +309,8 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
             .child(words(if older {
                 "This version is older than the one that ran here before. It starts only when you \
                  allow that. The other permissions are optional."
+            } else if empty {
+                "The space asks for nothing now."
             } else {
                 "The space runs without any of these. A call that you deny fails in the script, and \
                  the console says so."
@@ -334,21 +340,25 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(kit::check_box("remember", s.remember, cx.listener(|this, _, _, cx| {
-                        this.remember = !this.remember;
-                        cx.notify();
-                    })))
-                    .child(words("Remember for this space"))
+                    .when(!empty, |this| {
+                        this.child(kit::check_box("remember", s.remember, cx.listener(|this, _, _, cx| {
+                            this.remember = !this.remember;
+                            cx.notify();
+                        })))
+                        .child(words("Remember for this space"))
+                    })
                     .child(div().flex_1())
                     .children(s.review.is_some().then(|| {
                         ghost_button("keep", None, "Cancel", cx.listener(|this, _, _, cx| {
                             this.keep_permissions(cx)
                         }))
                     }))
-                    .child(ghost_button("deny-all", None, "Deny all", cx.listener(|this, _, _, cx| {
-                        this.denied = this.consent.iter().map(|r| r.key.clone()).collect();
-                        this.answer_consent(cx);
-                    })))
+                    .when(!empty, |this| {
+                        this.child(ghost_button("deny-all", None, "Deny all", cx.listener(|this, _, _, cx| {
+                            this.denied = this.consent.iter().map(|r| r.key.clone()).collect();
+                            this.answer_consent(cx);
+                        })))
+                    })
                     .child(primary_button(
                         "consent-go",
                         None,

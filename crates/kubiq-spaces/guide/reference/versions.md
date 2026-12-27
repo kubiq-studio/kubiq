@@ -8,10 +8,10 @@ The API of a space has one version for all of its parts: `kubiq`, `kubiq/a2ui`, 
 ```toml
 [space]
 version = "0.1.0"      # the version of your space. You choose it
-api = "0.4"            # the oldest version of the API that you tested with
+api = "0.5"            # the oldest version of the API that you tested with
 ```
 
-`api = "0.4"` means what `^0.4` means in npm: this version or a later compatible one. Write
+`api = "0.5"` means what `^0.5` means in npm: this version or a later compatible one. Write
 `MAJOR.MINOR` and nothing else. `^0.1`, `0.x`, `*` and `0.1.0` are errors. `space_new` writes the
 key with the newest version that it has.
 
@@ -28,10 +28,12 @@ Do not raise `api` because a newer version exists. Raise it when you use somethi
 number runs for more users.
 
 One Kubiq can hold more than one version, and it then runs spaces of each side by side. Today it has 0.1,
-0.2, 0.3 and 0.4. Version 0.2 added `projects`, `tasks` and `agents` ([kubiq.md](kubiq.md)). Version 0.3 added split
+0.2, 0.3, 0.4 and 0.5. Version 0.2 added `projects`, `tasks` and `agents` ([kubiq.md](kubiq.md)). Version 0.3 added split
 regions and docks ([compose.md](compose.md)), live pages ([html.md](html.md)) and seven components of Kubiq
 ([a2ui.md](a2ui.md)). Version 0.4 added
-`scopes` ([scopes.md](scopes.md)). None changed anything else.
+`scopes` ([scopes.md](scopes.md)). Version 0.5 added what the user selects, `connections`, `secrets`, `shell`,
+`tools` and agents that a space writes to and starts ([permissions.md](permissions.md), [kubiq.md](kubiq.md)).
+None changed anything else. A manifest with a table of 0.5 needs `api = "0.5"`.
 
 ## Read it in the script
 

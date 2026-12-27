@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::api::{self, Line};
 use crate::bundle::{self, Bundle};
+use crate::canvas::Tone;
 pub use crate::grants::Policy;
 use crate::grants::{Asker, Grants, sha256_hex};
 pub use crate::html::HtmlMode;
@@ -25,7 +26,8 @@ use crate::proto::{ConsoleLine, Event, Held, InstanceId, Level, Request, Source}
 use crate::remote::{Lost, Remote, RemoteOptions};
 use crate::runtime::{Entry, StateStore};
 use crate::scopes::Effective;
-use crate::services::{Live, Services};
+use crate::secrets;
+use crate::services::{Caller, Live, Services};
 use crate::testing::Setup;
 use crate::wire::ToHost;
 use crate::workbench::{Desk, Workbench};
@@ -157,6 +159,8 @@ enum Msg {
     /// A frame of the worker of one generation, or the end of its pipe, and its bytes.
     Worker(u64, usize, Result<ToHost, Lost>),
     Changed,
+    /// The keychain did not remove a secret, and why.
+    Stays(String),
     Stop,
 }
 
@@ -470,6 +474,7 @@ fn shared_state(dir: &Path) -> Arc<Mutex<StateStore>> {
 #[derive(Clone)]
 struct Home {
     dir: PathBuf,
+    caller: Caller,
     /// The fingerprint of the signer, for the inspector.
     signer: Option<String>,
     state: Arc<Mutex<StateStore>>,
@@ -784,11 +789,15 @@ impl Instance {
             Err(e) => return self.load_failed(format!("{e:#}"), reload),
         };
         let source = bundle.source();
+        let options = &self.common.options;
+        let identity = bundle.identity();
+        let dir = data_dir(&options.data_root, &manifest.space.id, &identity);
         self.emit(Event::Opened {
             instance: self.id,
             manifest: Box::new(manifest.clone()),
             source,
             signer: bundle.signer().map(|s| s.fingerprint()),
+            keeps: !secrets::held(&dir, &manifest).is_empty(),
         });
         let rules = self.rules_for(&manifest.space.id);
         self.rules = Some((manifest.space.id.clone(), rules.clone()));
@@ -802,8 +811,6 @@ impl Instance {
             return self.load_failed(why.into(), false);
         }
         let options = &self.common.options;
-        let identity = bundle.identity();
-        let dir = data_dir(&options.data_root, &manifest.space.id, &identity);
         let home = match &self.home {
             // The same code as before, or the same folder: the new runtime goes on with its state.
             Some(home) if home.dir == dir => home.clone(),
@@ -815,6 +822,7 @@ impl Instance {
                 Home {
                     state: shared_state(&dir),
                     live: Arc::new(Live::new(dir.clone())),
+                    caller: Caller::at(&manifest.space, &dir),
                     dir,
                     signer: bundle.signer().map(|s| s.fingerprint()),
                 }
@@ -834,7 +842,8 @@ impl Instance {
             .map(|(this, newest)| (this.to_string(), newest.to_string()));
         let mut grants = Grants::load(&manifest, &home.dir, self.common.options.grants, &asker);
         grants.turn_off(rules.off);
-        let held = picks::held(&home.dir, &grants);
+        let mut held = picks::held(&home.dir, &grants);
+        held.extend(secrets::held(&home.dir, &manifest));
         if review {
             grants.reopen();
         }
@@ -850,7 +859,8 @@ impl Instance {
             reload,
             began,
         };
-        if open.is_empty() {
+        // A person can also open the card to remove a secret that no row asks for now.
+        if open.is_empty() && !(review && !prepared.held.is_empty()) {
             self.launch(prepared);
         } else {
             self.awaiting = Some(prepared);
@@ -1038,21 +1048,61 @@ impl Instance {
         }
     }
 
-    /// Take back one selected instance. The check of the next call reads the file again.
+    /// Take back one selected instance or a secret. The check of the next call reads the file, or the
+    /// keychain, again.
     fn unpick(&mut self, key: &str) {
-        let dir = match (&mut self.awaiting, &self.home) {
+        let Home { dir, caller, .. } = match (&mut self.awaiting, &self.home) {
             (Some(prepared), _) => {
                 prepared.held.retain(|h| h.key != key);
-                prepared.home.dir.clone()
+                prepared.home.clone()
             }
-            (None, Some(home)) => home.dir.clone(),
+            (None, Some(home)) => home.clone(),
             _ => return,
         };
+        if let Some(name) = secrets::name_of(key) {
+            return self.forget_secret(name.to_string(), caller, dir);
+        }
         if let Err(e) = picks::forget(&dir, key) {
             self.say(
                 Level::Error,
                 format!("The selection was not removed: {}", e.kind()),
             );
+        }
+    }
+
+    /// Remove a secret on a thread, because the keychain can wait for a person.
+    fn forget_secret(&self, name: String, caller: Caller, dir: PathBuf) {
+        let Some(vault) = self.common.options.services.vault.clone() else {
+            return;
+        };
+        let inbox = self.inbox.clone();
+        let spawned = std::thread::Builder::new()
+            .name("space-secret".into())
+            .spawn(move || {
+                if let Err(why) = secrets::forget(&vault, &caller, &dir, &name) {
+                    let _ = inbox.send(Msg::Stays(why));
+                }
+            });
+        if let Err(e) = spawned {
+            let _ = self.inbox.send(Msg::Stays(e.kind().to_string()));
+        }
+    }
+
+    /// A secret that the user removed is still there. The card gets its line back.
+    fn secret_stays(&mut self, why: &str) {
+        let text = format!("The secret was not removed: {why}");
+        self.say(Level::Error, text.clone());
+        self.emit(Event::Toast {
+            instance: self.id,
+            tone: Tone::Danger,
+            text,
+            id: None,
+        });
+        if let Some(prepared) = &mut self.awaiting {
+            prepared.held.retain(|h| secrets::name_of(&h.key).is_none());
+            let secrets = secrets::held(&prepared.home.dir, &prepared.manifest);
+            prepared.held.extend(secrets);
+            self.ask();
         }
     }
 
@@ -1195,6 +1245,7 @@ impl Instance {
         match msg {
             Msg::Stop => return false,
             Msg::Ui(request) => return self.request(request),
+            Msg::Stays(why) => self.secret_stays(&why),
             Msg::Changed => self.reload_at = Some(Instant::now() + RELOAD_DEBOUNCE),
             Msg::Answer(call, result) => {
                 for slot in self.current.iter_mut().chain(self.next.iter_mut()) {

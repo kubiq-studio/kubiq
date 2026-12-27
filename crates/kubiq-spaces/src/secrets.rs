@@ -5,6 +5,8 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use base64::prelude::{BASE64_STANDARD_NO_PAD, BASE64_URL_SAFE_NO_PAD};
@@ -13,8 +15,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::grants::{HostPattern, secret_key};
-use crate::manifest::Secret;
-use crate::powers::{CallError, Code, Env, HTTP_SEND_CAP, Target, text};
+use crate::manifest::{Manifest, Secret};
+use crate::powers::{self, CallError, Code, Env, HTTP_SEND_CAP, Target, text};
+use crate::proto::Held;
 use crate::services::{self, Caller};
 use crate::workbench::Fake;
 
@@ -73,7 +76,7 @@ pub(crate) fn may_ask<'a>(env: &'a Env, name: &str) -> Result<&'a Secret, CallEr
 
 /// Keep a value. It comes from the dialog of Kubiq or from `secrets.set`.
 pub(crate) fn put(env: &Env, name: &str, value: &str) -> Result<(), CallError> {
-    row(env, name)?;
+    let row = row(env, name)?;
     if value.chars().count() < VALUE_MIN {
         return Err(CallError::fail(format!(
             "secrets: the value is shorter than {VALUE_MIN} characters."
@@ -86,9 +89,7 @@ pub(crate) fn put(env: &Env, name: &str, value: &str) -> Result<(), CallError> {
         ));
     }
     let vault = services::of(&env.services.vault, "secrets")?;
-    vault
-        .set(&Caller::of(env), name, value)
-        .map_err(vault_error)
+    keep(vault, &Caller::of(env), env.live.picks.dir(), row, value).map_err(vault_error)
 }
 
 pub(crate) fn run(env: &Env, op: &str, args: &Value) -> Result<Value, CallError> {
@@ -105,11 +106,126 @@ pub(crate) fn run(env: &Env, op: &str, args: &Value) -> Result<Value, CallError>
             Ok(json!(value.is_some()))
         }
         "secrets.delete" => {
-            vault.delete(&caller, &name).map_err(vault_error)?;
+            forget(vault, &caller, env.live.picks.dir(), &name).map_err(vault_error)?;
             Ok(Value::Null)
         }
         _ => Err(CallError::fail(format!("unknown call `{op}`"))),
     }
+}
+
+// ── what is kept ────────────────────────────────────────────────────────────────────────────────
+
+/// The names of the values that the vault holds for one source of code, beside the answers of the
+/// user. The card of the permissions reads them here, because a keychain can wait for a person. A
+/// name stays when its row leaves the manifest, so the user can still remove its value.
+pub const FILE: &str = "secrets.json";
+/// The names that one source of code keeps.
+const KEPT_CAP: usize = 200;
+/// The start of [`Held::key`] of a secret.
+const HELD_KEY: &str = "secret:";
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct Kept {
+    name: String,
+    #[serde(default)]
+    label: Option<String>,
+    hosts: Vec<String>,
+}
+
+/// One change of a value and its name at a time, also from two windows. The keychain can hold it for
+/// long, so only the thread of a call takes it.
+static CHANGING: Mutex<()> = Mutex::new(());
+
+fn load(dir: &Path) -> Vec<Kept> {
+    let bytes = std::fs::read(dir.join(FILE)).ok();
+    bytes
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save(dir: &Path, all: &[Kept]) -> Result<(), String> {
+    let text = serde_json::to_vec_pretty(all).unwrap_or_default();
+    std::fs::create_dir_all(dir)
+        .and_then(|_| powers::write_atomic(&dir.join(FILE), &text))
+        .map_err(|e| format!("the names were not saved: {}.", e.kind()))
+}
+
+/// Keep the value of `row`. Its name goes first, so no value is there that the user does not see.
+fn keep(
+    vault: &Arc<dyn Vault>,
+    caller: &Caller,
+    dir: &Path,
+    row: &Secret,
+    value: &str,
+) -> Result<(), String> {
+    let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+    let before = load(dir);
+    let mut all = before.clone();
+    all.retain(|k| k.name != row.name);
+    if all.len() >= KEPT_CAP {
+        return Err(format!(
+            "this space keeps {KEPT_CAP} values already. Remove one in its permissions."
+        ));
+    }
+    all.push(Kept {
+        name: row.name.clone(),
+        label: row.label.clone(),
+        hosts: row.hosts.clone(),
+    });
+    save(dir, &all)?;
+    vault.set(caller, &row.name, value).inspect_err(|_| {
+        let _ = save(dir, &before);
+    })
+}
+
+/// Remove a value and its name. This can wait for the keychain.
+pub(crate) fn forget(
+    vault: &Arc<dyn Vault>,
+    caller: &Caller,
+    dir: &Path,
+    name: &str,
+) -> Result<(), String> {
+    let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+    vault.delete(caller, name)?;
+    let mut all = load(dir);
+    let count = all.len();
+    all.retain(|k| k.name != name);
+    match all.len() == count {
+        true => Ok(()),
+        false => save(dir, &all),
+    }
+}
+
+/// The secrets that have a value, for the card. It reads no value and asks no keychain.
+pub(crate) fn held(dir: &Path, manifest: &Manifest) -> Vec<Held> {
+    let rows = &manifest.permissions.secrets;
+    let held = load(dir).into_iter().map(|kept| {
+        let row = rows.iter().find(|row| row.name == kept.name);
+        let (label, hosts) = match row {
+            Some(row) => (row.label.clone(), &row.hosts),
+            None => (kept.label, &kept.hosts),
+        };
+        let mut detail = hosts.join(", ");
+        // The words of the author, so they are in quotes.
+        if let Some(label) = label {
+            detail = format!("\u{201c}{label}\u{201d} \u{b7} {detail}");
+        }
+        if row.is_none() {
+            detail = format!("not used now \u{b7} {detail}");
+        }
+        Held {
+            key: format!("{HELD_KEY}{}", kept.name),
+            kind: "Secret".into(),
+            label: kept.name,
+            detail,
+        }
+    });
+    held.collect()
+}
+
+/// The name of the secret behind a [`Held::key`]. `None` when it is of another kind.
+pub(crate) fn name_of(key: &str) -> Option<&str> {
+    key.strip_prefix(HELD_KEY)
 }
 
 // ── into a request ──────────────────────────────────────────────────────────────────────────────

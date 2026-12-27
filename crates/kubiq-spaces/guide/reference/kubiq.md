@@ -1,12 +1,13 @@
 # Projects, tasks and agents of Kubiq
 
 A space can read the projects, the tasks and the agents of Kubiq, and change tasks. Needs `api = "0.2"`.
+With `api = "0.5"` it can also write to agents, start them, and use the tools of Kubiq.
 
 ```toml
 [permissions.kubiq]
 projects = "current"      # or "all". Always needed: it is the scope of the other two
 tasks = "read"            # or "write"
-agents = "read"
+agents = "read"           # or "message", from api 0.5
 ```
 
 | Call | Gives |
@@ -24,6 +25,9 @@ The types `Project`, `Task` and `Agent` are in `kubiq.d.ts`, with a comment on e
 `"current"` is the project that the window shows **now**. The user can switch at any time, and your space
 stays open. Then `projects.on("change")` tells you, and `tasks.on` and `agents.on` with no project give the
 lists of the new one. Any other project is `not-granted`, also the one of a second ago.
+
+`projects.pick()` asks the user for one more project, from `api = "0.5"`. The space then sees it beside the
+current one, and Kubiq keeps the answer. It gives `null` on a cancel.
 
 So keep the id with what you show, and give that id to each change. A change after a switch is then refused,
 and does not land in the wrong project.
@@ -79,15 +83,104 @@ error line in the console, and your function is not called.
   4,000. A task that you create starts in the backlog.
 * **A long list ends**: 1,000 projects, 2,000 tasks, 500 agents.
 
+## Agents
+
+A space writes to an agent in two ways. The user selects an agent that runs, or the space starts its own.
+
+```toml
+[permissions.kubiq]
+projects = "current"
+agents = "message"                 # pick, send, cancel
+
+[permissions.agents]               # start, stop
+chat = true                        # the default
+headless = true
+mcps = ["kubiq-kb"]                # the MCP servers that the space may give
+definitions = ["reviewer"]         # the agent definitions that the space may name
+```
+
+```ts check
+import { agents } from "kubiq";
+
+export async function tell(text: string): Promise<void> {
+  const agent = await agents.pick({ reason: "To send the review" });
+  if (agent) await agents.send(agent.id, text);
+}
+
+export async function review(): Promise<string> {
+  const run = await agents.start({ prompt: "Review the last commit.", kind: "headless", definition: "reviewer" });
+  run.on("text", (t) => console.log(t));
+  const end = await run.done;
+  return end.ok ? end.text : `Failed: ${end.reason ?? "unknown"}`;
+}
+```
+
+* `send` and `cancel` work for a selected agent and for an own one. `stop` works for an own one only.
+* The text of an agent that the space did not start never reaches the space.
+* In the transcript, each text of the space starts with a line that names the space.
+* `chat` is a tab that the user sees, answers and keeps. `headless` has no tab. Each of its requests for a
+  permission gets a no, and each of its questions is closed. It ends with the space.
+* The space cannot choose the permission mode, the account, the sandbox or the system prompt. The agent runs
+  in a mode that asks. A harness with no such mode is refused: opencode, Copilot and the ACP registry. Codex
+  starts in `read-only`.
+* A definition of the user can name a mode that edits with no question, such as `acceptEdits` or
+  `workspace-write`. A definition that skips permissions is refused, and so is one that the user does not trust.
+* An agent starts only in a project that the window holds, and not in a project on another machine.
+* `run.on("text")` gives complete messages. You get no thoughts and no tool results.
+* In a chat, the answers to the user's own texts also come to the space.
+* After a reload the script cannot listen to an earlier agent again.
+* Limits: 4 own agents at once, 20 starts in an hour, 20 texts in a minute, 32 KiB a text. A busy agent holds 8
+  texts that wait.
+
+## Tools
+
+The tools that Kubiq gives to its agents, for a space. Each one is named. There is no `*`.
+
+```toml
+[[permissions.tools]]
+server = "kubiq-kb"
+tools = ["list_kb_documents", "read_kb_document"]
+```
+
+```ts check
+import { tools } from "kubiq";
+
+export async function documents(): Promise<unknown> {
+  const granted = await tools.list();       // name, description, schema, reads
+  if (!granted.some((t) => t.name === "list_kb_documents")) return [];
+  return tools.call("kubiq-kb", "list_kb_documents", {});
+}
+```
+
+* `tools.list` gives the JSON Schema of `args`. Read it before the first call.
+* A tool runs in the current project, or in `{ project }`. The rules for agents hold: the same connections,
+  the same read-only limits.
+* A tool that can change something is a row of its own on the card, with a high risk. A tool of an edition
+  counts as one of these.
+* The answer is JSON, or a text where the tool gives a text. It is 1 MiB at most, `args` are 256 KiB at most,
+  4 calls run at a time, and a call waits 120 s.
+* A space cannot use these servers: `kubiq-spaces`, `kubiq-ask`, `kubiq-mission`, `kubiq-discovery`,
+  `kubiq-canvas-page`, `kubiq-remote`, `kubiq-figure`, `kubiq-canvas`, `use-task`, `kubiq-browser`,
+  `kubiq-sql-write` and `kubiq-store-write`. Some single tools of other servers are refused too, for
+  example `run_cells`, `request_run`, `export_table`, `download`, `propose` and the tools of the query editor
+  (`open_editor`, `read_editor`, `edit_editor`, `run_editor`). `space_check` says why.
+* Each path stays in the project. `repo_root` of `kubiq-archify` is refused.
+* A test id of `kubiq-tests` does not start with `-` or `@`, holds no control character, and names a file of
+  the project.
+* An attachment of a task is a path in the project or a `kb:` entry. The `link` of a task starts with
+  `https://` or `http://`, or is empty.
+* A folder of the user has another name in an answer: `$project` or `$home`.
+
 ## What there is not
 
-You cannot send a prompt to an agent, read what it says, answer its request, read or write a terminal, delete
-a task, or learn the folder of a project. For the files of the project ask for `$project` in
+You cannot read what a selected agent says, answer a request of an agent, read or write a terminal, delete a
+task with `tasks`, or learn the folder of a project. For the files of the project ask for `$project` in
 [permissions.md](permissions.md). Say in your screen where the user does the rest: in Kubiq.
 
 ## Test with fake data
 
-Put projects, tasks and agents in the `kubiq` field of a test ([testing.md](testing.md)).
+Put projects, tasks and agents in the `kubiq` field of a test ([testing.md](testing.md)). The same field holds
+what stands behind `connections`, `secrets`, `agents.start` and `tools`.
 
 ```json
 {

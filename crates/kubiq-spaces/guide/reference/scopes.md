@@ -18,6 +18,16 @@ permission. The manifest asks, the user answers the card, and the scopes stand a
 | `tasks-write` | Change tasks | `tasks.create`, `move`, `setTitle`, `comment` |
 | `agents-read` | See agents | `agents` |
 | `clipboard` | Write the clipboard | `ui.clipboard.write` |
+| `fs-pick` | Ask for files | `fs.pick` and `$picked` |
+| `connections` | Use connections | `connections` |
+| `connections-write` | Change through connections | The rows with `access = "write"` |
+| `secrets` | Keep secrets | `secrets`, and the marks in `http.fetch` |
+| `agents-message` | Write to agents | `agents.pick`, and `send` and `cancel` to that agent |
+| `agents-start` | Start agents | `agents.start` |
+| `agents-headless` | Start agents with no tab | `agents.start` with `kind: "headless"` |
+| `shell` | Run shell lines | `shell` |
+| `tools-read` | Read with the tools of Kubiq | `tools` that only read |
+| `tools-write` | Change with the tools of Kubiq | `tools` that can change something |
 
 ## Who turns a scope off
 

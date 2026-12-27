@@ -42,8 +42,13 @@ Read this before you promise a screen. Each row has a way that works now. The sh
 | No open socket, no server, no listening port | `http.fetch` and a timer, `proc.spawn` for a program that follows, or a socket from a page with a `[web]` row |
 | No input to a program that runs | `stdin` of `proc.exec`, for a program that reads once and ends |
 | No read of the clipboard | A multi-line field that the user pastes into |
-| No prompt to an agent, no terminal, no conversation of Kubiq | [kubiq.md](kubiq.md) has what a space can read. Read files of `$project` |
-| No store for a secret | Do not ask for a password or a token. Run a program that is signed in already, such as `az` or `kubectl` |
+| No terminal, and no conversation of an agent that the space did not start | [kubiq.md](kubiq.md) has what a space can do. Read files of `$project` |
+| No read of a secret | `secrets.use` in a header of `http.fetch`, and in the body with `body = true`. 32 different values for each open space. For a program, use one that is signed in already, such as `az` or `kubectl` |
+| A secret does not go to a program, a page or a connection | Send the request with `http.fetch` |
+| `connections` reaches one API address: not Gmail, Sheets or Docs of Google, not the GraphQL of GitHub Enterprise or of a self-hosted GitLab, not the uploads of GitHub | Say so. `http.fetch` with a secret reaches another host |
+| Azure DevOps: a path under a project is out when the connection is for an organization. `vssps` and `vsrm` are out | Use the paths of the address that the user connected |
+| Tools and agents do not work in a project on another machine | Say so |
+| No shell on Windows | `proc`, one program for each row |
 | An update of a package with no signature starts with no data | Sign every version with one key: [package.md](package.md) |
 | A signature does not prove who the author is, and a lost key cannot be replaced | Publish the short form of your key, and keep a copy of the key file |
 

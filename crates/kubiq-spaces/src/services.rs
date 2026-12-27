@@ -4,11 +4,12 @@
 //! only answers. A test gives the fakes ([`Services::fake`]) and never the real thing.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::agent_runs::{AgentHost, Runs};
 use crate::connections::Connections;
+use crate::manifest::Space;
 use crate::picks::Picks;
 use crate::powers::{CallError, Env};
 use crate::secrets::Vault;
@@ -52,11 +53,6 @@ pub(crate) fn of<'a, T: ?Sized>(
         .ok_or_else(|| CallError::fail(format!("{power}: This host has no Kubiq behind it.")))
 }
 
-/// What a stub answers until its power is there.
-pub(crate) fn not_built(op: &str) -> CallError {
-    CallError::fail(format!("{op} is not built yet."))
-}
-
 /// What one open space holds. It survives a reload of the same code, and goes when the space closes.
 #[derive(Debug, Default)]
 pub struct Live {
@@ -94,8 +90,11 @@ pub struct Caller {
 
 impl Caller {
     pub fn of(env: &Env) -> Caller {
-        let space = &env.manifest.space;
-        let dir = env.live.picks.dir();
+        Caller::at(&env.manifest.space, env.live.picks.dir())
+    }
+
+    /// The code with the data folder `dir`.
+    pub(crate) fn at(space: &Space, dir: &Path) -> Caller {
         let last = dir.file_name().unwrap_or_default().to_string_lossy();
         Caller {
             space: space.id.clone(),

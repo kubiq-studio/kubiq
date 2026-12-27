@@ -9,17 +9,25 @@ use gpui::{
     PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_component::IconName;
+use kubiq_proto::connectors::ProviderId;
 use kubiq_spaces::proto::{FileSelect, PickAsk, PickWhat};
 
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{self, ghost_button, icon_button, mono, primary_button, section_label};
+use crate::ui::spaces::code::{CloseDialog, DIALOG};
 use crate::ui::spaces::view::SpaceView;
+
+/// The name of a provider for a person. A manifest has its slug.
+fn provider_name(slug: &str) -> String {
+    let known = serde_json::from_value::<ProviderId>(slug.into());
+    known.map_or_else(|_| slug.to_string(), |p| p.label().to_string())
+}
 
 /// What the dialog asks, and the word of its button.
 fn asks(name: &str, what: &PickWhat) -> (String, &'static str) {
     match what {
         PickWhat::Connection { provider } => (
-            format!("{name} asks for a {provider} connection"),
+            format!("{name} asks for a {} connection", provider_name(provider)),
             "Give access",
         ),
         PickWhat::Project => (format!("{name} asks for a project"), "Give access"),
@@ -41,7 +49,10 @@ fn asks(name: &str, what: &PickWhat) -> (String, &'static str) {
 fn none(what: &PickWhat) -> String {
     match what {
         PickWhat::Connection { provider } => {
-            format!("There is no {provider} connection. Add one in Settings, Connections.")
+            let name = provider_name(provider);
+            format!(
+                "There is no {name} connection. Add one in Settings, Connectors, and then start this again."
+            )
         }
         PickWhat::Project => "There is no project.".into(),
         PickWhat::Agent => "No agent runs in the projects that this space sees.".into(),
@@ -69,14 +80,7 @@ pub fn dialog(
         .gap_3()
         .child(text(ask.gives.clone()));
     if let Some(reason) = &ask.reason {
-        body = body.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(section_label("The space says"))
-                .child(kit::modal_note(reason)),
-        );
+        body = body.child(says("The space says", reason));
     }
     let ready = match &ask.what {
         PickWhat::File { extensions, .. } => {
@@ -87,16 +91,19 @@ pub fn dialog(
             true
         }
         PickWhat::Secret { name, label, .. } => {
-            let label = label.as_ref().unwrap_or(name);
+            // The label is a text of the author, so it never stands as the words of Kubiq.
+            if let Some(label) = label {
+                body = body.child(says("The space calls it", label));
+            }
             body = body
-                .child(kit::label_block(label, ""))
-                .child(kit::text_field(
+                .child(kit::label_block(&format!("Value of `{name}`"), ""))
+                .child(div().flex().child(kit::text_field(
                     "space-secret",
                     &s.secret,
-                    kit::Width::Fill,
+                    kit::Width::Grow,
                     window,
                     cx,
-                ));
+                )));
             !s.secret.read(cx).value().is_empty()
         }
         what => {
@@ -107,7 +114,7 @@ pub fn dialog(
             s.marked.is_some()
         }
     };
-    let (space, gone) = (cx.entity(), cx.entity());
+    let (space, gone, escaped) = (cx.entity(), cx.entity(), cx.entity());
     let cancel = cx.entity();
     let go = primary_button("space-pick-go", None, verb, move |_, window, cx| {
         if ready {
@@ -126,15 +133,34 @@ pub fn dialog(
         ))
         .child(if ready { go } else { go.opacity(0.5) })
         .into_any_element();
-    Some(kit::modal(
+    // A click in the body gives the keyboard to the dialog. Nothing in it takes Enter but the field
+    // of a secret, after the user went into it.
+    let modal = kit::modal(
         "space-pick",
         theme::accent(),
         &title,
-        body.into_any_element(),
+        body.track_focus(&s.picker).into_any_element(),
         footer,
         move |window, cx| gone.update(cx, |s, cx| s.choose(Vec::new(), window, cx)),
         window,
-    ))
+    );
+    let dialog = div()
+        .key_context(DIALOG)
+        .on_action(move |_: &CloseDialog, window, cx| {
+            escaped.update(cx, |s, cx| s.choose(Vec::new(), window, cx))
+        })
+        .child(modal);
+    Some(dialog.into_any_element())
+}
+
+/// Words of the author or of the script, in quotes and under a line that says whose they are.
+fn says(whose: &str, words: &str) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(section_label(whose))
+        .child(kit::modal_note(&format!("\u{201c}{words}\u{201d}")))
 }
 
 /// The candidates. A click marks one, and the button gives it.
@@ -252,7 +278,8 @@ fn confirm(space: &Entity<SpaceView>, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-/// What the user selected for the space before, in the card of the permissions.
+/// What the user selected for the space before and the secrets that it has, in the card of the
+/// permissions.
 pub fn held(s: &SpaceView, cx: &mut Context<SpaceView>) -> Option<AnyElement> {
     if s.selected.is_empty() {
         return None;
@@ -302,7 +329,7 @@ pub fn held(s: &SpaceView, cx: &mut Context<SpaceView>) -> Option<AnyElement> {
             .flex()
             .flex_col()
             .gap_1()
-            .child(section_label("What you selected for this space"))
+            .child(section_label("What you gave this space"))
             .children(rows)
             .into_any_element(),
     )

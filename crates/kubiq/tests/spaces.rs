@@ -24,7 +24,7 @@ use kubiq_proto::spaces::{
 use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
 use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::proto::Source;
-use kubiq_spaces::proto::{Candidate, Held, PickAsk, PickWhat};
+use kubiq_spaces::proto::{Candidate, Dialog, Held, PickAsk, PickWhat};
 use kubiq_spaces::proto::{Layout, Panel, Region};
 use kubiq_spaces::work::{FileInfo, Files, Kind, Progress, Step, Taken};
 
@@ -200,6 +200,7 @@ impl Fixture {
                 manifest: Box::new(manifest),
                 source: Source::Folder,
                 signer: None,
+                keeps: false,
             },
             cx,
         );
@@ -580,6 +581,120 @@ fn the_picker_gives_only_what_the_user_selects(cx: &mut TestAppContext) {
     let (asked, _) = f.said(cx);
     let unpicks = |r: &Request| matches!(r, Request::Unpick { key, .. } if key == "k1");
     assert!(asked.iter().any(unpicks));
+}
+
+/// A space opens the dialog whenever it wants, so what the user types for another place must not
+/// get into it.
+#[gpui::test]
+fn the_picker_takes_no_key_that_was_for_another_place(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    cx.update(kubiq::ui::spaces::code::bind_keys);
+    f.mode(RailMode::SPACES, cx);
+    let id = a_board(&f, f.front, cx);
+    ready(&f, id, cx);
+    let space = f.state.read_with(cx, |app, cx| {
+        app.spaces.hub().unwrap().read(cx).front().unwrap().clone()
+    });
+    let ask = |pick, secret: bool| Event::Pick {
+        instance: id,
+        pick,
+        ask: Box::new(PickAsk {
+            what: match secret {
+                true => PickWhat::Secret {
+                    name: "key".into(),
+                    label: Some("Your password".into()),
+                    hosts: vec!["example.com".into()],
+                },
+                false => PickWhat::Project,
+            },
+            gives: "It is kept.".into(),
+            reason: None,
+            candidates: vec![Candidate {
+                id: "p1".into(),
+                label: "One".into(),
+                detail: String::new(),
+            }],
+        }),
+    };
+    let prompt = Event::Dialog {
+        instance: id,
+        dialog: 9,
+        spec: Dialog::Prompt {
+            title: "Name".into(),
+            text: String::new(),
+            value: String::new(),
+            placeholder: String::new(),
+        },
+    };
+    let answers = |cx: &mut TestAppContext| -> Vec<(u64, usize)> {
+        let answer = |r: Request| match r {
+            Request::Picked { pick, chosen, .. } => Some((pick, chosen.0.len())),
+            Request::Answer { dialog, value, .. } => Some((dialog, value.iter().count())),
+            _ => None,
+        };
+        f.said(cx).0.into_iter().filter_map(answer).collect()
+    };
+    let mut keys = gpui::VisualTestContext::from_window(f.window.into(), cx);
+
+    // The user types into a terminal beside the space.
+    let terminal = cx.update(|cx| cx.focus_handle());
+    f.act(cx, |_, window, cx| terminal.focus(window, cx));
+    for (pick, secret) in [(1, true), (2, false)] {
+        f.engine(ask(pick, secret), cx);
+        f.engine(prompt.clone(), cx);
+        keys.simulate_input("hunter22");
+        keys.simulate_keystrokes("enter escape");
+        assert_eq!(answers(cx), []);
+        f.act(cx, |_, window, cx| {
+            assert!(terminal.is_focused(window));
+            let s = space.read(cx);
+            assert!(s.pick.is_some() && s.marked.is_none());
+            assert_eq!(s.secret.read(cx).value().as_ref(), "");
+            assert_eq!(s.prompt.read(cx).value().as_ref(), "");
+        });
+    }
+
+    // The keyboard is in the space: the field does not take it, and Escape is a cancel.
+    let inside = space.read_with(cx, gpui::Focusable::focus_handle);
+    f.act(cx, |_, window, cx| inside.focus(window, cx));
+    f.engine(ask(3, true), cx);
+    keys.simulate_input("hunter22");
+    keys.simulate_keystrokes("enter");
+    assert_eq!(answers(cx), []);
+    keys.simulate_keystrokes("escape");
+    assert_eq!(answers(cx), [(3, 0)]);
+    // The prompt of the script was under the dialog, and gets its turn now.
+    f.act(cx, |_, window, cx| {
+        space.update(cx, |s, cx| {
+            assert!(gpui::Focusable::focus_handle(s.prompt.read(cx), cx).is_focused(window));
+            s.dialogs.clear();
+        })
+    });
+
+    // The user goes into the field.
+    f.engine(ask(4, true), cx);
+    let field = |cx: &mut TestAppContext| {
+        f.act(cx, |_, window, cx| {
+            space.update(cx, |s, cx| {
+                s.secret.update(cx, |input, cx| input.focus(window, cx))
+            })
+        })
+    };
+    field(cx);
+    keys.simulate_input("typed");
+    // The runtime closes its dialog and opens another one. The rest of the word is not for it.
+    f.engine(ask(5, true), cx);
+    keys.simulate_input("rest");
+    keys.simulate_keystrokes("enter");
+    assert_eq!(answers(cx), []);
+    field(cx);
+    keys.simulate_input("typed");
+    keys.simulate_keystrokes("enter");
+    assert_eq!(answers(cx), [(5, 1)]);
+    f.engine(ask(6, true), cx);
+    field(cx);
+    keys.simulate_keystrokes("escape");
+    assert_eq!(answers(cx), [(6, 0)]);
 }
 
 #[gpui::test]

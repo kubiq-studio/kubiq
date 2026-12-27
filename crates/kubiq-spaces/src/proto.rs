@@ -93,7 +93,7 @@ pub enum Request {
         pick: u64,
         chosen: Chosen,
     },
-    /// Take back one of the instances that the user selected for the space. `key` is
+    /// Take back one of the instances that the user selected for the space, or a secret. `key` is
     /// [`Held::key`]. The next call that uses it is refused.
     Unpick {
         instance: InstanceId,
@@ -168,6 +168,10 @@ pub enum Event {
         /// with no signature. It says that two versions have one author, not who that is.
         #[serde(default)]
         signer: Option<String>,
+        /// Kubiq keeps a secret for this code, so there is something to remove also when the
+        /// manifest asks for nothing.
+        #[serde(default)]
+        keeps: bool,
     },
     /// The space asks for permissions that nobody has answered yet.
     Consent {
@@ -177,7 +181,7 @@ pub enum Event {
         /// that a name does not lead to this machine cannot run then, and the card says so.
         #[serde(default)]
         proxy: bool,
-        /// The instances that the user selected for this space before.
+        /// The instances that the user selected for this space before, and the secrets that it has.
         #[serde(default)]
         held: Vec<Held>,
     },
@@ -658,12 +662,13 @@ pub struct Candidate {
     pub detail: String,
 }
 
-/// An instance that the user selected before, for the dialog of the permissions.
+/// An instance that the user selected before, or a secret that has a value, for the dialog of the
+/// permissions.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Held {
     pub key: String,
-    /// `Project`, `github connection`.
+    /// `Project`, `Connection` or `Secret`.
     pub kind: String,
     pub label: String,
     #[serde(default)]
