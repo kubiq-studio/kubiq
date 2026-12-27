@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Context, Entity, Window};
 use kubiq_proto::ids::ProjectId;
-use kubiq_proto::messages::Message;
+use kubiq_proto::messages::{CatalogueModel, Message};
 use kubiq_proto::spaces::{Event, InstanceId, Look, LookAgent, SpacesEvent, SpacesRequest};
 use kubiq_proto::work::AgentId;
 use kubiq_spaces::work::{WorkOp, WorkReply, of_project};
@@ -25,6 +25,7 @@ use crate::ui::spaces::agent;
 use crate::ui::spaces::checks::{Checks, Go};
 use crate::ui::spaces::docks::Docked;
 use crate::ui::spaces::hub::Hub;
+use crate::ui::spaces::setup::Probe;
 use crate::ui::spaces::shell::Shell;
 
 /// What one window holds of spaces. Empty until the window first needs them.
@@ -81,7 +82,15 @@ impl AppState {
             }))
         });
         let (tx, rx) = flume::unbounded();
+        let out = self.bus.local_sender();
+        let probe: Probe = Rc::new(move |agent_type, account| {
+            out.send(Message::ListHarnessCatalogue {
+                agent_type,
+                account,
+            })
+        });
         let hub = cx.new(|cx| Hub::connected(send, rx, window, cx));
+        hub.update(cx, |hub, _| hub.probe = Some(probe));
         self.spaces.events = Some(tx);
         self.spaces.hub = Some(hub.clone());
         self.tell_spaces(cx);
@@ -360,6 +369,23 @@ impl AppState {
             } => self.with_window(cx, move |app, window, cx| {
                 app.picture_space(ticket, instance, view, max, window, cx)
             }),
+        }
+    }
+
+    /// The models of a harness, for a space whose dialog waits for them.
+    pub(super) fn tell_spaces_models(
+        &mut self,
+        harness: &str,
+        account: Option<&str>,
+        models: &[CatalogueModel],
+        cx: &mut Context<Self>,
+    ) {
+        let hub = self.spaces.hub.as_ref();
+        let views = hub.map(|hub| hub.read(cx).open.clone()).unwrap_or_default();
+        for (_, view) in views {
+            view.update(cx, |view, cx| {
+                view.take_models(harness, account, models, cx)
+            });
         }
     }
 

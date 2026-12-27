@@ -3,12 +3,13 @@
 //! card of the permissions, the picker, and the form over the manifest.
 
 use kubiq_proto::files::{EntryKind, FileContents, FileVersion};
+use kubiq_proto::messages::CatalogueModel;
 use kubiq_proto::spaces::{Picture, SpacesEvent, SpacesRequest};
 use kubiq_spaces::grants;
 use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::proto::{
     Candidate, Event, FileSelect, Held, Layout, Panel, PickAsk, PickWhat, Quoted, Region, Request,
-    Source, Verb,
+    Setup, SetupAsk, SetupDefinition, SetupHarness, Source, Verb,
 };
 use kubiq_spaces::work::{Kind, Listed, Progress, Step, WorkOp, WorkReply};
 
@@ -414,6 +415,88 @@ fn held(kind: &str, label: &str, detail: &str) -> Held {
     }
 }
 
+fn model(id: &str) -> CatalogueModel {
+    CatalogueModel {
+        id: id.into(),
+        description: None,
+        default: id == "opus",
+        levels: Vec::new(),
+        default_level: None,
+    }
+}
+
+/// The dialog of a start, with a saved agent, two accounts and a harness that cannot ask.
+fn start_of(headless: bool, prompt: &str) -> PickAsk {
+    let some = |text: &str| Some(text.to_string());
+    let own = Setup {
+        harness: some("claude-code"),
+        mode: some("manual"),
+        ..Setup::default()
+    };
+    let mode = |id: &str, label: &str| Candidate {
+        id: id.into(),
+        label: label.into(),
+        ..Candidate::default()
+    };
+    let harness = |id: &str, label: &str, refused: Option<&str>| SetupHarness {
+        id: id.into(),
+        label: label.into(),
+        accounts: vec!["work".into(), "personal".into()],
+        bare: true,
+        modes: vec![mode("manual", "Manual"), mode("plan", "Plan")],
+        own: Setup {
+            harness: some(id),
+            ..own.clone()
+        },
+        refused: refused.map(str::to_string),
+    };
+    let reviewer = Setup {
+        model: some("sonnet"),
+        mcps: vec!["project-info".into()],
+        ..own.clone()
+    };
+    let start = SetupAsk {
+        prompt: Quoted(prompt.into()),
+        headless,
+        project: "Release tools".into(),
+        name: headless.then(|| "Summary".into()),
+        first: Setup {
+            definition: (!headless).then(|| "reviewer".into()),
+            account: some("work"),
+            mcps: vec!["manage-kubiq-tasks".into()],
+            ..match headless {
+                true => own.clone(),
+                false => reviewer.clone(),
+            }
+        },
+        definitions: vec![SetupDefinition {
+            id: "reviewer".into(),
+            own: reviewer,
+            bare: true,
+            ..SetupDefinition::default()
+        }],
+        harnesses: vec![
+            harness("claude-code", "Claude Code", None),
+            harness("codex", "Codex", None),
+            harness(
+                "opencode",
+                "opencode",
+                Some("No permission mode that asks."),
+            ),
+        ],
+    };
+    let gives = match headless {
+        false => {
+            "Start a chat with your account and these instructions. Permission requests come to you, as in your own chats. The chat stays when the space closes."
+        }
+        true => {
+            "Start an agent with no tab, with your account and these instructions. All that needs your permission is refused. The agent ends when the space closes."
+        }
+    };
+    let start = Box::new(start);
+    picker(PickWhat::Setup { start }, gives, None, &[])
+}
+
 fn picker(what: PickWhat, gives: &str, reason: Option<&str>, rows: &[(&str, &str)]) -> PickAsk {
     let candidates = rows
         .iter()
@@ -438,6 +521,9 @@ fn picker(what: PickWhat, gives: &str, reason: Option<&str>, rows: &[(&str, &str
 fn spaces_dialogs_capture() {
     let m = manifest("a.board", "Release board", "layout-dashboard", POWERS);
     let rows = grants::asks(&m, &Default::default());
+    let long: String = (1..=80)
+        .map(|n| format!("{n}. Check card {n} and write what is still open.\n"))
+        .collect();
     let mine = vec![
         held("Connection", "Work", "github.com \u{b7} ada"),
         Held {
@@ -552,16 +638,14 @@ fn spaces_dialogs_capture() {
             ),
         ),
         (
-            "setup",
-            picker(
-                PickWhat::Setup {
-                    start: Default::default(),
-                },
-                "An agent uses your account.",
-                None,
-                &[],
+            "setup-chat",
+            start_of(
+                false,
+                "Read the open cards of the board and write a summary.",
             ),
         ),
+        ("setup-headless", start_of(true, &long)),
+        ("setup-refused", start_of(false, "Read the open cards.")),
     ];
     for (h, tall) in [(2000., true), (H, false)] {
         let mut fx = open_sized(W, h);
@@ -585,6 +669,23 @@ fn spaces_dialogs_capture() {
             engine(&mut fx, card(rows.clone(), mine.clone()));
             if !tall {
                 fx.shot(&format!("spaces-consent-short-{tag}"));
+                let ready = Event::Ready {
+                    instance,
+                    ms: 40,
+                    reload: false,
+                };
+                engine(&mut fx, ready);
+                let ask = Box::new(start_of(true, &long));
+                engine(
+                    &mut fx,
+                    Event::Pick {
+                        instance,
+                        pick: 1,
+                        ask,
+                    },
+                );
+                fx.shot(&format!("spaces-pick-setup-short-{tag}"));
+                engine(&mut fx, Event::PickOver { instance, pick: 1 });
                 continue;
             }
             fx.shot(&format!("spaces-consent-{tag}"));
@@ -616,6 +717,27 @@ fn spaces_dialogs_capture() {
                         let view = s.spaces.hub().unwrap().read(cx).front().unwrap().clone();
                         view.update(cx, |v, _| v.marked = Some("c0".into()));
                     });
+                }
+                if *name == "setup-refused" {
+                    update(&mut fx, |s, _, cx| {
+                        let view = s.spaces.hub().unwrap().read(cx).front().unwrap().clone();
+                        view.update(cx, |v, cx| {
+                            v.set_setup_tab(NewAgentTab::Harness, cx);
+                            v.setup.as_mut().unwrap().open = Some(OpenList::Harness);
+                        });
+                    });
+                }
+                if name.starts_with("setup") {
+                    for account in [Some("work".to_string()), None] {
+                        fx.send(Message::HarnessCatalogue {
+                            agent_type: "claude-code".into(),
+                            account,
+                            models: ["opus", "sonnet"].map(model).into(),
+                            last_model: String::new(),
+                            last_thinking: String::new(),
+                            error: None,
+                        });
+                    }
                 }
                 fx.shot(&format!("spaces-pick-{name}-{tag}"));
             }

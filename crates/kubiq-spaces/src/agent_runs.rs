@@ -9,7 +9,7 @@
 //! A text is one complete message of the agent. Its thoughts, its tool calls and their results are
 //! never news.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -19,7 +19,9 @@ use serde_json::{Value, json};
 
 use crate::grants::{AGENTS_CHAT, AGENTS_HEADLESS};
 use crate::manifest::Agents;
+use crate::picks;
 use crate::powers::{CallError, Code, Env, text};
+use crate::proto::{Candidate, Setup, SetupDefinition, SetupHarness};
 use crate::services::{self, Caller, Services};
 use crate::workbench::{self, Activity, Fake};
 
@@ -57,6 +59,29 @@ pub struct Start {
     pub name: Option<String>,
 }
 
+impl Start {
+    /// What the script says about the setup. The user can change it in the dialog.
+    pub fn wish(&self) -> Setup {
+        Setup {
+            definition: self.definition.clone(),
+            harness: self.harness.clone(),
+            model: self.model.clone(),
+            mcps: self.mcps.clone(),
+            ..Setup::default()
+        }
+    }
+}
+
+/// What the dialog of a start offers. A name in it is of the user and never goes to the script.
+#[derive(Clone, Default)]
+pub struct Offer {
+    pub first: Setup,
+    pub definitions: Vec<SetupDefinition>,
+    pub harnesses: Vec<SetupHarness>,
+    /// [`AgentHost::mark`] of each definition by its id, and of a start with none under an empty id.
+    pub marks: BTreeMap<String, String>,
+}
+
 /// One thing that an own agent did, with a number that only grows.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -76,11 +101,23 @@ pub enum Said {
     },
 }
 
-/// The agents of the application. An implementation gives a start the defaults of the user, and
-/// refuses when the permission mode that comes out asks for nothing.
+/// The agents of the application. An error goes to the script, so it names nothing that only the user
+/// chose.
 pub trait AgentHost: Send + Sync {
-    /// Start one and answer with its id.
-    fn start(&self, caller: &Caller, start: &Start) -> Result<String, CallError>;
+    /// What the user can select for `start`. An error is for a wish of the script that nothing fits.
+    fn offer(&self, caller: &Caller, start: &Start) -> Result<Offer, CallError>;
+    /// Check `setup` as a start does, and give a mark of the definition behind it. The mark changes
+    /// with the content of the definition.
+    fn mark(&self, caller: &Caller, start: &Start, setup: &Setup) -> Result<String, CallError>;
+    /// Start one and answer with its id. It checks `setup` again, and refuses a permission mode that
+    /// asks for nothing and a definition that has no more this mark.
+    fn start(
+        &self,
+        caller: &Caller,
+        start: &Start,
+        setup: &Setup,
+        mark: &str,
+    ) -> Result<String, CallError>;
     /// `project` is the one of the agent. The transcript shows the name of the caller.
     fn send(
         &self,
@@ -241,10 +278,11 @@ struct Rate {
 
 static RATES: Mutex<Option<HashMap<PathBuf, Rate>>> = Mutex::new(None);
 
-/// Count one more, or say no.
+/// Count `more`, or say no when there is no place for one.
 fn count(
     dir: &Path,
     which: fn(&mut Rate) -> &mut VecDeque<Instant>,
+    more: usize,
     cap: usize,
     span: Duration,
     text: impl FnOnce() -> String,
@@ -262,8 +300,24 @@ fn count(
     if times.len() >= cap {
         return Err(CallError::fail(text()));
     }
-    times.push_back(now);
+    times.extend(std::iter::repeat_n(now, more));
     Ok(())
+}
+
+fn count_start(dir: &Path, more: usize) -> Result<(), CallError> {
+    let hour = Duration::from_secs(3600);
+    count(
+        dir,
+        |r| &mut r.starts,
+        more,
+        STARTS_PER_HOUR,
+        hour,
+        || {
+            format!(
+                "agents: {STARTS_PER_HOUR} agents started in one hour, which is the limit. Try it later."
+            )
+        },
+    )
 }
 
 fn sized(args: &Value, key: &str) -> Result<String, CallError> {
@@ -313,19 +367,33 @@ fn own(env: &Env, args: &Value) -> Result<Own, CallError> {
     })
 }
 
-/// The row of the card for one kind.
+impl RunKind {
+    /// The row of the card.
+    pub(crate) fn row(self) -> &'static str {
+        match self {
+            RunKind::Chat => AGENTS_CHAT,
+            RunKind::Headless => AGENTS_HEADLESS,
+        }
+    }
+}
+
 fn row(env: &Env, kind: RunKind) -> Result<(), CallError> {
-    let key = match kind {
-        RunKind::Chat => AGENTS_CHAT,
-        RunKind::Headless => AGENTS_HEADLESS,
-    };
-    if env.grants.allowed(key) {
+    if env.grants.allowed(kind.row()) {
         return Ok(());
     }
     Err(CallError::denied(
         "agents",
         "agents: denied by the user: start such an agent.",
     ))
+}
+
+/// Can this be a word of a command line, as a model is?
+pub(crate) fn word(text: &str) -> bool {
+    text.len() <= 100
+        && text.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._:/@[]-".contains(c))
 }
 
 /// Every check of `agents.start` that needs only the manifest and the answers.
@@ -383,17 +451,10 @@ fn checked(env: &Env, args: &Value) -> Result<Start, CallError> {
             ));
         }
     }
-    // They become words of a command line.
-    let word = |text: &&String| {
-        text.starts_with(|c: char| c.is_ascii_alphanumeric())
-            && text
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "._:/@[]-".contains(c))
-    };
     if ![&start.harness, &start.model]
         .into_iter()
         .flatten()
-        .all(|t| word(&t))
+        .all(|t| word(t))
     {
         return Err(CallError::fail(
             "agents: `harness` and `model` are ids, with no spaces.",
@@ -417,12 +478,16 @@ pub(crate) fn run(env: &Env, op: &str, args: &Value) -> Result<Value, CallError>
             let start = checked(env, args)?;
             let host = host()?;
             let agent = env.live.runs.start(&**host, || {
-                let hour = Duration::from_secs(3600);
-                count(dir, |r| &mut r.starts, STARTS_PER_HOUR, hour, || {
-                    format!("agents: {STARTS_PER_HOUR} agents started in one hour, which is the limit. Try it later.")
-                })?;
+                // Nobody answers a dialog for a start that the hour has no place for.
+                count_start(dir, 0)?;
+                let (setup, mark) = picks::setup(env, &**host, &caller, &start)?;
+                // The dialog can be open for long, so the permission and the project count again.
+                let mut now = args.clone();
+                now["project"] = json!(start.project);
+                checked(env, &now)?;
+                count_start(dir, 1)?;
                 Ok(Own {
-                    agent: host.start(&caller, &start)?,
+                    agent: host.start(&caller, &start, &setup, &mark)?,
                     project: start.project.clone().unwrap_or_default(),
                     kind: start.kind,
                 })
@@ -441,6 +506,7 @@ pub(crate) fn run(env: &Env, op: &str, args: &Value) -> Result<Value, CallError>
             count(
                 dir,
                 |r| &mut r.sends,
+                1,
                 SENDS_PER_MINUTE,
                 minute,
                 || {
@@ -497,6 +563,12 @@ pub struct Scene {
     pub says: Vec<Said>,
     /// What the space did, for the test to read: `start fake-1 chat: the prompt`.
     pub did: Vec<String>,
+    /// The setup of each agent that the space started.
+    setups: Vec<Setup>,
+    /// Stands for the content of the agent definitions. Another text is a change of one.
+    definitions: String,
+    /// The accounts that are gone.
+    gone: Vec<String>,
     /// The agents that ended.
     ended: Vec<String>,
 }
@@ -510,10 +582,80 @@ impl Fake {
     pub fn agents_did(&self) -> Vec<String> {
         self.scene(|s| s.runs.did.clone())
     }
+
+    /// How the space started each agent.
+    pub fn agents_setups(&self) -> Vec<Setup> {
+        self.scene(|s| s.runs.setups.clone())
+    }
 }
 
+/// One harness with an account, and one that cannot start for a space. The definition that the script
+/// names is always there.
 impl AgentHost for Fake {
-    fn start(&self, _: &Caller, start: &Start) -> Result<String, CallError> {
+    fn offer(&self, _: &Caller, start: &Start) -> Result<Offer, CallError> {
+        let id = start.harness.as_deref().unwrap_or("claude-code");
+        let own = Setup {
+            harness: Some(id.into()),
+            mode: Some("manual".into()),
+            ..Setup::default()
+        };
+        let mode = |id: &str, label: &str| Candidate {
+            id: id.into(),
+            label: label.into(),
+            ..Candidate::default()
+        };
+        let harness = SetupHarness {
+            id: id.into(),
+            label: "Claude Code".into(),
+            accounts: vec!["work".into()],
+            bare: true,
+            modes: vec![mode("manual", "Manual"), mode("plan", "Plan")],
+            own: own.clone(),
+            refused: None,
+        };
+        let open = SetupHarness {
+            id: "opencode".into(),
+            label: "opencode".into(),
+            refused: Some("No permission mode that asks.".into()),
+            ..SetupHarness::default()
+        };
+        let definitions = start.definition.iter().map(|id| SetupDefinition {
+            id: id.clone(),
+            own: own.clone(),
+            bare: true,
+            ..SetupDefinition::default()
+        });
+        let mark = self.scene(|s| s.runs.definitions.clone());
+        let named = start.definition.iter().cloned().chain([String::new()]);
+        Ok(Offer {
+            first: Setup {
+                harness: own.harness.clone(),
+                mode: own.mode.clone(),
+                ..start.wish()
+            },
+            definitions: definitions.collect(),
+            harnesses: vec![harness, open],
+            marks: named.map(|id| (id, mark.clone())).collect(),
+        })
+    }
+    fn mark(&self, _: &Caller, _: &Start, setup: &Setup) -> Result<String, CallError> {
+        self.scene(|s| match &setup.account {
+            Some(account) if s.runs.gone.contains(account) => {
+                Err(CallError::fail("agents: the selected account is gone."))
+            }
+            _ => Ok(s.runs.definitions.clone()),
+        })
+    }
+    fn start(
+        &self,
+        caller: &Caller,
+        start: &Start,
+        setup: &Setup,
+        mark: &str,
+    ) -> Result<String, CallError> {
+        if self.mark(caller, start, setup)? != mark {
+            return Err(CallError::fail("agents: the agent definition changed."));
+        }
         let kind = match start.kind {
             RunKind::Chat => "chat",
             RunKind::Headless => "headless",
@@ -522,6 +664,7 @@ impl AgentHost for Fake {
             let did = &mut s.runs.did;
             let n = did.iter().filter(|d| d.starts_with("start ")).count() + 1;
             did.push(format!("start fake-{n} {kind}: {}", start.prompt));
+            s.runs.setups.push(setup.clone());
             format!("fake-{n}")
         }))
     }

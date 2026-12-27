@@ -21,7 +21,7 @@ pub mod metrics;
 pub mod overlay;
 pub mod panels;
 pub mod pick;
-mod setup;
+pub mod setup;
 pub mod step;
 pub mod places;
 pub mod results;

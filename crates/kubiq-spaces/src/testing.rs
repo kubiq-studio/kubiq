@@ -468,7 +468,9 @@ impl Run {
             "pick" => {
                 let (pick, ask) = self.patient(|mirror| {
                     let open = mirror.pick.as_ref();
-                    let open = open.filter(|p| !yes_or_no(&p.ask.what));
+                    let other =
+                        |what: &PickWhat| yes_or_no(what) || matches!(what, PickWhat::Setup { .. });
+                    let open = open.filter(|p| !other(&p.ask.what));
                     let open = open.ok_or("the space asks the user to select nothing")?;
                     Ok((open.id, open.ask.clone()))
                 })?;
@@ -479,6 +481,26 @@ impl Run {
                     chosen: Chosen(chosen),
                     remember: false,
                     setup: None,
+                };
+                self.mirror.typed(&request);
+                self.send(request);
+            }
+            "start" => {
+                let yes = body.as_bool().ok_or("`start` takes `true` or `false`")?;
+                let (pick, first) = self.patient(|mirror| {
+                    let open = mirror.pick.as_ref();
+                    let found = open.and_then(|p| match &p.ask.what {
+                        PickWhat::Setup { start } => Some((p.id, start.first.clone())),
+                        _ => None,
+                    });
+                    found.ok_or("no dialog for the start of an agent is open".into())
+                })?;
+                let request = Request::Picked {
+                    instance: 1,
+                    pick,
+                    chosen: Chosen::default(),
+                    remember: false,
+                    setup: yes.then(|| Box::new(first)),
                 };
                 self.mirror.typed(&request);
                 self.send(request);

@@ -39,7 +39,7 @@ use crate::ui::spaces::metrics::Metrics;
 use crate::ui::spaces::places::Spot;
 use crate::ui::spaces::stats::{Meter, SurfaceSize, SurfaceStats};
 use crate::ui::spaces::step::Step;
-use crate::ui::spaces::{overlay, panels, tone};
+use crate::ui::spaces::{overlay, panels, setup, tone};
 
 /// One frame of a moving mark or a pulse.
 const FRAME: Duration = Duration::from_millis(33);
@@ -173,8 +173,14 @@ pub struct SpaceView {
     pub marked: Option<String>,
     /// The tick "Remember for this space" of that dialog. It is off in each new one.
     pub keep: bool,
-    /// The text of a confirm, while one is open.
+    /// The text of a confirm or the instructions of an agent, while such a dialog is open.
     pub step: Option<Step>,
+    /// The dialog for the start of an agent.
+    pub setup: Option<setup::Form>,
+    /// The filter of its lists.
+    pub(super) setup_search: Entity<InputState>,
+    /// Whoever holds the space gives this.
+    pub probe: Option<setup::Probe>,
     /// When the dialog came on screen.
     asked_at: Instant,
     /// The buffer of a secret. It is masked, and it is empty while no dialog asks for one.
@@ -344,6 +350,9 @@ impl SpaceView {
             marked: None,
             keep: false,
             step: None,
+            setup: None,
+            setup_search: cx.new(|cx| InputState::new(window, cx)),
+            probe: None,
             asked_at: cx.background_executor().now(),
             secret,
             picker: cx.focus_handle(),
@@ -689,8 +698,13 @@ impl SpaceView {
                     self.before_pick = window.focused(cx);
                     self.picker.focus(window, cx);
                 }
-                if let PickWhat::Confirm { body, .. } = &ask.what {
-                    self.step = Some(Step::new(&body.0));
+                match &ask.what {
+                    PickWhat::Confirm { body, .. } => self.step = Some(Step::new(&body.0)),
+                    PickWhat::Setup { start } => {
+                        self.step = Some(Step::new(&start.prompt.0));
+                        self.open_setup(start.first.clone(), cx);
+                    }
+                    _ => {}
                 }
                 self.asked_at = cx.background_executor().now();
                 self.pick = Some((pick, ask));
@@ -1094,6 +1108,7 @@ impl SpaceView {
 
     fn close_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.pick, self.marked, self.step) = (None, None, None);
+        self.setup = None;
         self.keep = false;
         self.secret
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -1114,9 +1129,24 @@ impl SpaceView {
         self.reply(chosen, None, window, cx);
     }
 
-    /// Answer the dialog of an agent's setup with a yes.
-    pub fn answer_setup(&mut self, setup: Setup, window: &mut Window, cx: &mut Context<Self>) {
-        self.reply(Vec::new(), Some(Box::new(setup)), window, cx);
+    /// Answer the dialog of an agent's setup with a yes, when each question has an answer.
+    pub fn answer_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, ask)) = &self.pick else {
+            return;
+        };
+        if let (PickWhat::Setup { start }, Some(form)) = (&ask.what, &self.setup)
+            && form.ready(start)
+        {
+            let setup = Box::new(form.setup.clone());
+            self.reply(Vec::new(), Some(setup), window, cx);
+        }
+    }
+
+    /// Escape: close the list that is down, or else cancel the dialog.
+    pub fn escape_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.shut_list(window, cx) {
+            self.choose(Vec::new(), window, cx);
+        }
     }
 
     /// Did the dialog just come? A click then was for what stood there before it.

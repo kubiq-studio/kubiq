@@ -18,6 +18,7 @@ What the user selects, and more of Kubiq. Each part has a table of its own in th
   `http.fetch`. No call gives one back. `[[permissions.secrets]]`, with `body = true` for the body.
 - **Agents.** `agents.pick`, `send` and `cancel` reach an agent that the user selected, with
   `agents = "message"`. `agents.start` starts one, and `agents.stop` ends it, with `[permissions.agents]`.
+  The user confirms each start in a dialog and can change its setup. In a test, the step `start` answers it.
 - **Projects.** `projects.pick` asks the user for one more project.
 - **Shell.** `shell.run` and `shell.spawn` run lines that the manifest writes down.
   `[[permissions.shell]]`.
@@ -27,8 +28,9 @@ What the user selects, and more of Kubiq. Each part has a table of its own in th
   sites that the user allowed one by one. `browser_screenshot` is refused.
 - **Tools that run or write.** `run_cells` and `kernel` of `kubiq-notebook`, `request_run` and `request_check`
   of `kubiq-runbook`, `kubiq-sql-write` and `kubiq-store-write` each need a yes of the user for each call.
-- **What the user selects** holds until the space closes, also after a reload. With "Remember for this
-  space" in the dialog it holds the next time too. The permissions of the space list it, with "Remove".
+- **What the user selects** holds until the space closes, also after a reload. With "Remember"
+  in the dialog it holds the next time too. The setup of an agent holds only with "Remember". The
+  permissions of the space list it, with "Remove".
 
 `PermissionError.permission` has new words: `pick`, `connections`, `secrets`, `agents`, `shell`, `tools` and
 `dialog`.

@@ -13,7 +13,7 @@ use kubiq_spaces::host::{self, Client, HostOptions, Policy};
 use kubiq_spaces::html::StubHtml;
 use kubiq_spaces::package::SUMS;
 use kubiq_spaces::permissions::PermissionRow;
-use kubiq_spaces::proto::{Event, Level, Request};
+use kubiq_spaces::proto::{Event, Level, PickWhat, Request};
 use kubiq_spaces::signing::SecretKey;
 use serde_json::Value;
 
@@ -30,6 +30,8 @@ pub struct Harness {
     pub html: Arc<StubHtml>,
     /// Every event seen so far, in order.
     pub seen: Vec<Event>,
+    /// Say yes to each dialog for the start of an agent, as it is.
+    pub starts: bool,
 }
 
 pub fn fixture(name: &str) -> PathBuf {
@@ -170,6 +172,7 @@ impl Harness {
             data,
             html,
             seen: Vec::new(),
+            starts: false,
         }
     }
 
@@ -217,6 +220,22 @@ impl Harness {
             match self.client.rx.recv_deadline(deadline) {
                 Ok(event) => {
                     self.seen.push(event.clone());
+                    if self.starts
+                        && let Event::Pick {
+                            instance,
+                            pick,
+                            ask,
+                        } = &event
+                        && let PickWhat::Setup { start } = &ask.what
+                    {
+                        self.send(Request::Picked {
+                            instance: *instance,
+                            pick: *pick,
+                            chosen: Default::default(),
+                            remember: false,
+                            setup: Some(Box::new(start.first.clone())),
+                        });
+                    }
                     if want(&event) {
                         return event;
                     }

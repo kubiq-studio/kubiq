@@ -17,12 +17,14 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::agent_runs::{self, AgentHost, Offer, RunKind, Start};
 use crate::dialogs::{Confirm, Reply, Turn, Way};
 use crate::grants::{self, Grants};
 use crate::instances::{self, InstanceKind};
 use crate::manifest::hidden;
 use crate::powers::{self, CallError, Code, Env, text};
-use crate::proto::{Candidate, FileSelect, Held, PickAsk, PickWhat, Quoted};
+use crate::proto::{Candidate, FileSelect, Held, PickAsk, PickWhat, Quoted, Setup, SetupAsk};
+use crate::services::Caller;
 use crate::{connections, secrets, workbench};
 
 pub const FILE: &str = "picks.json";
@@ -46,7 +48,6 @@ pub fn is_pick(op: &str) -> bool {
         "connections.pick"
             | "projects.pick"
             | "agents.pick"
-            | "agents.setup"
             | "fs.pick"
             | "secrets.ask"
             | "tools.pick"
@@ -64,7 +65,7 @@ pub enum Kind {
     Tab,
     /// The id is the origin.
     Site,
-    /// How to start an agent. The id must hold all that the script asked for.
+    /// How to start an agent. The id is [`request`] of the start that it is for.
     Setup,
 }
 
@@ -93,6 +94,16 @@ struct Kept {
     label: String,
     #[serde(default)]
     detail: String,
+    /// Only for [`Kind::Setup`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    setup: Option<KeptSetup>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct KeptSetup {
+    setup: Setup,
+    /// [`AgentHost::mark`] at the time of the answer.
+    mark: String,
 }
 
 impl Kept {
@@ -451,9 +462,156 @@ fn keep(
         row: row.into(),
         label: label.into(),
         detail: detail.into(),
+        setup: None,
     };
+    save(env, kept, remember)
+}
+
+fn save(env: &Env, kept: Kept, remember: bool) -> Result<(), CallError> {
     let kept = env.live.picks.keep(kept, remember);
     kept.map_err(|e| CallError::fail(format!("The selection was not saved: {}", e.kind())))
+}
+
+/// All that a script asks for in a start and that a remembered setup answers. The prompt is not in it,
+/// and the dialog says so.
+fn request(start: &Start) -> String {
+    let project = &start.project;
+    let all = json!([start.wish(), start.kind, project]);
+    grants::sha256_hex(all.to_string().as_bytes())
+}
+
+/// How an agent starts: as the user said for the same request, or else as the user says now. Only a
+/// remembered answer counts for another start. The text is the mark of the definition.
+pub(crate) fn setup(
+    env: &Env,
+    host: &dyn AgentHost,
+    caller: &Caller,
+    start: &Start,
+) -> Result<(Setup, String), CallError> {
+    let (row, id) = (start.kind.row(), request(start));
+    let held = || {
+        let all = env.live.picks.counting(&env.grants).into_iter();
+        let mut all = all.map(|(kept, _)| kept);
+        let kept = all.find(|k| k.kind == Kind::Setup && k.row == row && k.id == id)?;
+        let KeptSetup { setup, mark } = kept.setup?;
+        // The account can be gone, and the definition can be another one now.
+        let now = host.mark(caller, start, &setup).ok()?;
+        (now == mark).then_some((setup, mark))
+    };
+    if let Some(found) = held() {
+        return Ok(found);
+    }
+    // With no key, so that no two starts share one answer.
+    let turn = env.dialogs.claim("", Way::Needed)?;
+    let mut given = None;
+    turn.run(|turn| {
+        // The dialog before this one can have given it.
+        given = held();
+        if given.is_some() {
+            return Ok(Value::Null);
+        }
+        let offer = host.offer(caller, start)?;
+        let projects = env.desk.projects()?;
+        let project = projects.iter().find(|p| Some(&p.id) == start.project.as_ref());
+        let project = project.map(|p| p.name.clone()).unwrap_or_default();
+        let headless = start.kind == RunKind::Headless;
+        let ask = PickAsk {
+            what: PickWhat::Setup {
+                start: Box::new(SetupAsk {
+                    prompt: Quoted(visible(&start.prompt)),
+                    headless,
+                    project: project.clone(),
+                    name: start.name.clone(),
+                    first: offer.first.clone(),
+                    definitions: offer.definitions.clone(),
+                    harnesses: offer.harnesses.clone(),
+                }),
+            },
+            gives: match headless {
+                false => "Start a chat with your account and these instructions. Permission requests come to you, as in your own chats. The chat stays when the space closes.",
+                true => "Start an agent with no tab, with your account and these instructions. All that needs your permission is refused. The agent ends when the space closes.",
+            }
+            .into(),
+            reason: None,
+            candidates: Vec::new(),
+        };
+        let Some(reply) = turn.show(ask)? else {
+            return Ok(Value::Null);
+        };
+        let setup = *reply.setup.ok_or_else(|| CallError::fail("The dialog has no such answer."))?;
+        let label = fits(&offer, &setup)?;
+        let mark = host.mark(caller, start, &setup)?;
+        let of = setup.definition.clone().unwrap_or_default();
+        if offer.marks.get(&of) != Some(&mark) {
+            return Err(CallError::fail(
+                "agents: the agent definition changed while the dialog was open.",
+            ));
+        }
+        if reply.remember {
+            let kind = if headless { "headless" } else { "chat" };
+            let account = setup.account.as_deref().unwrap_or("default account");
+            let detail = [Some(kind), Some(&project), Some(account)];
+            let detail = detail.into_iter().chain([setup.model.as_deref(), setup.mode.as_deref()]);
+            let kept = Kept {
+                kind: Kind::Setup,
+                id: id.clone(),
+                row: row.into(),
+                stamp: env.grants.stamp(row).unwrap_or_default(),
+                label,
+                detail: detail.flatten().collect::<Vec<_>>().join(" · "),
+                setup: Some(KeptSetup {
+                    setup: setup.clone(),
+                    mark: mark.clone(),
+                }),
+            };
+            save(env, kept, true)?;
+        }
+        given = Some((setup, mark));
+        Ok(Value::Null)
+    })?;
+    given.ok_or_else(|| CallError::denied("dialog", "Dialog cancelled. The agent did not start."))
+}
+
+/// Is each part of the answer one that the dialog had? Gives the name of what starts, for the card.
+fn fits(offer: &Offer, setup: &Setup) -> Result<String, CallError> {
+    let bad = |what: &str| CallError::fail(format!("The dialog did not offer this {what}."));
+    let harness = offer.harnesses.iter();
+    let harness = harness.filter(|h| h.refused.is_none());
+    let harness = harness
+        .clone()
+        .find(|h| Some(&h.id) == setup.harness.as_ref());
+    let harness = harness.ok_or_else(|| bad("harness"))?;
+    let (label, bare) = match &setup.definition {
+        None => (harness.label.clone(), harness.bare),
+        Some(id) => {
+            let mut all = offer.definitions.iter().filter(|d| d.refused.is_none());
+            let found = all.find(|d| d.id == *id && d.own.harness == setup.harness);
+            (id.clone(), found.ok_or_else(|| bad("agent"))?.bare)
+        }
+    };
+    let known = match &setup.account {
+        Some(account) => harness.accounts.contains(account),
+        None => bare,
+    };
+    if !known {
+        return Err(bad("account"));
+    }
+    if !harness
+        .modes
+        .iter()
+        .any(|m| Some(&m.id) == setup.mode.as_ref())
+    {
+        return Err(bad("permission mode"));
+    }
+    if setup.mcps.iter().any(|m| !offer.first.mcps.contains(m)) {
+        return Err(bad("MCP server"));
+    }
+    // The window has the models of the harness, and the host has not.
+    let mut words = [&setup.model, &setup.thinking].into_iter().flatten();
+    if !words.all(|text| agent_runs::word(text)) {
+        return Err(bad("model"));
+    }
+    Ok(label)
 }
 
 /// Check that the space may ask, and collect what there is to select. This may wait.
@@ -514,12 +672,6 @@ fn prepare(env: &Env, op: &str, args: &Value) -> Result<Asking, CallError> {
                 InstanceKind::Tab => PickWhat::Tab,
             };
             (what, gives.into(), row)
-        }
-        // The dialog that `agents.start` will open: `PickWhat::Setup`, `Kind::Setup` and `keep`.
-        "agents.setup" => {
-            return Err(CallError::fail(
-                "agents: the dialog for the setup of an agent is not built yet.",
-            ));
         }
         "fs.pick" => file_ask(env, args)?,
         "secrets.ask" => {
@@ -893,14 +1045,15 @@ mod tests {
         assert!(env.live.picks.held(&env.grants).is_empty());
     }
 
-    /// The part of the agents fills this in.
+    /// Only `agents.start` opens the dialog of a setup, so no call of a script does it alone.
     #[test]
-    fn the_setup_of_an_agent_is_not_built_yet() {
+    fn no_call_opens_the_setup_of_an_agent() {
         let dir = tempfile::tempdir().unwrap();
         let (env, said) = env(dir.path(), yes(false));
+        assert!(!is_pick("agents.setup"));
         let turn = claim(&env, "agents.setup", &Value::Null).unwrap();
         let e = run(&env, turn, "agents.setup", &Value::Null).unwrap_err();
-        assert!(e.message.contains("not built yet"), "{}", e.message);
+        assert!(e.message.contains("unknown call"), "{}", e.message);
         assert!(said.lock().unwrap().is_empty());
     }
 

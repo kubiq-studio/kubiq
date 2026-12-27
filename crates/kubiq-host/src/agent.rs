@@ -42,6 +42,8 @@ use kubiq_proto::messages::{
 use kubiq_proto::projects::{TrustKind, UntrustedItem};
 use kubiq_proto::settings::{AgentHome, DefaultAgent, Grant};
 use kubiq_proto::work::AgentId;
+use kubiq_spaces::agent_runs::Offer;
+use kubiq_spaces::proto::{Candidate, Setup, SetupDefinition, SetupHarness};
 
 use crate::catalog::Catalog;
 use crate::environment::Environment;
@@ -325,6 +327,31 @@ pub(crate) struct SpaceRun {
     pub model: Option<String>,
     pub thinking: Option<String>,
     pub mode: Option<String>,
+    /// The MCP servers that the definition brings.
+    pub brings: Vec<String>,
+    /// Changes with the content of the definition and of each one that it extends.
+    pub mark: String,
+}
+
+/// The permission modes of a harness that ask, for a dialog.
+fn asking_modes(agent_type: &str) -> Vec<Candidate> {
+    let Some(harness) = harness::resolve(agent_type) else {
+        return Vec::new();
+    };
+    let modes = harness.modes().into_iter();
+    let modes = modes.filter(|it| !harness.skips_permissions(&it.id));
+    let modes = modes.map(|it| Candidate {
+        id: it.id,
+        label: it.label,
+        detail: it.description.unwrap_or_default(),
+    });
+    modes.collect()
+}
+
+/// The agent definitions that count for a space in one project, as they are on the disk now.
+pub(crate) struct SpaceDefinitions {
+    global: Vec<DefinitionRecord>,
+    own: Vec<DefinitionRecord>,
 }
 
 /// The agent types this machine can run, and the composer behind them.
@@ -1204,35 +1231,209 @@ impl Agents {
         flattened(&store, id).filter(|record| record.disabled != Some(true))
     }
 
+    /// The definitions of `project` and the ones for each project. `local_agents` is the folder of the
+    /// agent files in the project.
+    pub(crate) fn space_definitions(
+        &self,
+        project: ProjectId,
+        local_agents: Option<&Path>,
+    ) -> SpaceDefinitions {
+        let global = crate::trust::read_definitions(&self.definition_store().records_root);
+        let store = self.project_definition_store(project);
+        let mut own = crate::trust::read_definitions(&store.records_root);
+        own.extend(crate::trust::local_records(local_agents, &own));
+        SpaceDefinitions { global, own }
+    }
+
+    /// What the user can select for an agent that a space starts in `project`. The error is about the
+    /// wish of the script and a sentence for it.
+    pub(crate) fn offer_for_space(
+        &self,
+        project: ProjectId,
+        definitions: &SpaceDefinitions,
+        start: &kubiq_spaces::agent_runs::Start,
+        fallback: Option<String>,
+    ) -> Result<Offer, String> {
+        let types = self.types();
+        let accounts = self.accounts().unwrap_or_default();
+        let of = |harness: &str| -> Vec<String> {
+            let signed = accounts.iter();
+            let signed = signed.filter(|it| it.logged_in.iter().any(|id| id == harness));
+            signed.map(|it| it.id.clone()).collect()
+        };
+        let installed = |id: &str| types.iter().any(|it| it.id == id && it.available);
+        let run = |want: &Setup| {
+            let run = self.run_for_space(project, definitions, want, fallback.clone())?;
+            match installed(&run.agent_type) {
+                true => Ok(run),
+                false => Err(format!("{} is not installed.", run.agent_type)),
+            }
+        };
+        // The setup of a run, and if it can have no named account.
+        let own = |run: SpaceRun| {
+            let signed = of(&run.agent_type);
+            let bare = run.account.is_none();
+            let setup = Setup {
+                definition: None,
+                account: run.account.filter(|it| signed.contains(it)),
+                harness: Some(run.agent_type),
+                model: run.model,
+                thinking: run.thinking,
+                mode: run.mode,
+                mcps: run.brings,
+            };
+            (setup, bare)
+        };
+        let mut offer = Offer::default();
+        let wish = start.wish();
+        let named = wish.definition.is_some() || wish.harness.is_some();
+        offer.first = match run(&wish) {
+            Ok(run) => Setup {
+                definition: wish.definition.clone(),
+                mcps: canonical_mcps(wish.mcps.clone()),
+                ..own(run).0
+            },
+            // Without the servers it works, so the reason is one of them.
+            Err(why) if named || run(&Setup::default()).is_ok() => return Err(why),
+            // The defaults of the user do not work for a space, so the user selects all of it.
+            Err(_) => Setup {
+                model: wish.model.clone(),
+                mcps: canonical_mcps(wish.mcps.clone()),
+                ..Setup::default()
+            },
+        };
+        let bare = Setup::default();
+        let default = run(&Setup {
+            harness: offer.first.harness.clone(),
+            ..bare.clone()
+        });
+        let default = default.map(|it| it.mark).unwrap_or_default();
+        offer.marks.insert(String::new(), default);
+        let ids = definitions.own.iter().chain(&definitions.global);
+        let ids: std::collections::BTreeSet<&String> = ids.map(|it| &it.id).collect();
+        for id in ids {
+            let found = run(&Setup {
+                definition: Some(id.clone()),
+                ..bare.clone()
+            });
+            let of_project = definitions.own.iter().any(|it| it.id == *id);
+            offer.definitions.push(match found {
+                Ok(run) => {
+                    offer.marks.insert(id.clone(), run.mark.clone());
+                    let (own, bare) = own(run);
+                    SetupDefinition {
+                        id: id.clone(),
+                        of_project,
+                        own,
+                        bare,
+                        refused: None,
+                    }
+                }
+                Err(why) => SetupDefinition {
+                    id: id.clone(),
+                    of_project,
+                    refused: Some(why),
+                    ..SetupDefinition::default()
+                },
+            });
+        }
+        for it in types.iter().filter(|it| it.chat) {
+            let found = run(&Setup {
+                harness: Some(it.id.clone()),
+                ..bare.clone()
+            });
+            let mut harness = SetupHarness {
+                id: it.id.clone(),
+                label: it.label.clone(),
+                ..SetupHarness::default()
+            };
+            match found {
+                Ok(run) => {
+                    (harness.own, harness.bare) = own(run);
+                    harness.accounts = of(&it.id);
+                    harness.modes = asking_modes(&it.id);
+                }
+                Err(why) => harness.refused = Some(why),
+            }
+            offer.harnesses.push(harness);
+        }
+        offer.harnesses.sort_by_key(|it| it.refused.is_some());
+        Ok(offer)
+    }
+
+    /// How an agent runs with the answer of the user. The dialog had only what is right, but the answer
+    /// is a message or a file, and the user can have changed something after it. So this checks all
+    /// of it again. The error goes to the script and names nothing of the answer.
+    pub(crate) fn answer_for_space(
+        &self,
+        project: ProjectId,
+        definitions: &SpaceDefinitions,
+        start: &kubiq_spaces::agent_runs::Start,
+        setup: &Setup,
+    ) -> Result<SpaceRun, String> {
+        if setup.harness.is_none() {
+            return Err("no harness is selected.".into());
+        }
+        let run = self.run_for_space(project, definitions, setup, None);
+        // The reason can name what only the user knows. A wrong wish of the script failed before.
+        let mut run = run
+            .ok()
+            .filter(|run| {
+                let mut types = self.types().into_iter();
+                types.any(|it| it.id == run.agent_type && it.available)
+            })
+            .ok_or("the selected agent cannot start.")?;
+        let asked = canonical_mcps(start.mcps.clone());
+        if !(canonical_mcps(setup.mcps.clone()).iter()).all(|it| asked.contains(it)) {
+            return Err("the selected MCP servers are not the requested ones.".into());
+        }
+        let account = match (&setup.account, &run.account) {
+            (Some(account), _) => {
+                let known = self.accounts().unwrap_or_default().into_iter();
+                let mut known = known.filter(|it| it.id == *account);
+                known.any(|it| it.logged_in.contains(&run.agent_type))
+            }
+            // The start would take the one of the definition, and the user did not see that.
+            (None, own) => own.is_none(),
+        };
+        if !account {
+            return Err("the selected account is not signed in.".into());
+        }
+        let modes = asking_modes(&run.agent_type);
+        if !modes.iter().any(|it| Some(&it.id) == setup.mode.as_ref()) {
+            return Err("the selected permission mode is not possible.".into());
+        }
+        run.account.clone_from(&setup.account);
+        run.mode.clone_from(&setup.mode);
+        run.thinking = setup.thinking.clone().or(run.thinking);
+        Ok(run)
+    }
+
     /// How an agent runs that a space starts in `project`: with the definition and the defaults of
     /// the user, and in a permission mode that asks. The error is a sentence for the script, so it
-    /// holds no path. `fallback` is the agent type of a start that names none.
+    /// holds no path. `want` names no account and no mode that counts here. `fallback` is the agent
+    /// type of a start that names none.
     ///
     /// The mode is always a named one. Without a name, a confined run gets the unattended mode of
     /// its harness ([`Self::compose_run`]), and the configuration of the harness could name one too.
     pub(crate) fn run_for_space(
         &self,
         project: ProjectId,
-        local_agents: Option<&Path>,
-        start: &kubiq_spaces::agent_runs::Start,
+        definitions: &SpaceDefinitions,
+        want: &Setup,
         fallback: Option<String>,
     ) -> Result<SpaceRun, String> {
         use kubiq_spaces::manifest::NO_MCPS;
         let global_store = self.definition_store();
         let project_store = self.project_definition_store(project);
-        let global = crate::trust::SnapshotProfiles::new(
-            crate::trust::read_definitions(&global_store.records_root),
-            &global_store,
-        );
-        let mut records = crate::trust::read_definitions(&project_store.records_root);
-        records.extend(crate::trust::local_records(local_agents, &records));
-        let own = crate::trust::SnapshotProfiles::new(records, &project_store);
+        let global = crate::trust::SnapshotProfiles::new(definitions.global.clone(), &global_store);
+        let own = crate::trust::SnapshotProfiles::new(definitions.own.clone(), &project_store);
         let store = ScopedProfileStore::new(&global, Some(&own));
 
         // `compose_run` selects `default` by itself for a run that names no definition.
-        let id = start.definition.as_deref().unwrap_or("default");
+        let id = want.definition.as_deref().unwrap_or("default");
         let record = flattened(&store, id);
-        if let Some(named) = &start.definition
+        if let Some(named) = &want.definition
             && record.as_ref().is_none_or(|it| it.disabled == Some(true))
         {
             return Err(format!(
@@ -1252,14 +1453,14 @@ impl Agents {
         }
 
         let of_record = record.as_ref().and_then(|it| it.harness.clone());
-        let wanted = match &start.definition {
-            Some(_) => of_record.clone().or_else(|| start.harness.clone()),
-            None => start.harness.clone().or_else(|| of_record.clone()),
+        let wanted = match &want.definition {
+            Some(_) => of_record.clone().or_else(|| want.harness.clone()),
+            None => want.harness.clone().or_else(|| of_record.clone()),
         };
         let wanted = wanted.or(fallback).ok_or("name a `harness`.")?;
         let harness =
             harness::resolve(&wanted).ok_or_else(|| format!("there is no harness `{wanted}`."))?;
-        if let Some(asked) = &start.harness
+        if let Some(asked) = &want.harness
             && !self.same_harness(asked, &wanted)
         {
             return Err(format!("the definition `{id}` is for another harness."));
@@ -1301,7 +1502,7 @@ impl Agents {
         }
 
         let catalog = Catalog::new(&self.root).registry_for(Some(project));
-        for name in canonical_mcps(start.mcps.clone()) {
+        for name in canonical_mcps(want.mcps.clone()) {
             if NO_MCPS.contains(&name.as_str()) {
                 return Err(format!(
                     "an agent of a space cannot have the server `{name}`."
@@ -1317,10 +1518,10 @@ impl Agents {
             }
         }
         // `compose_run` gives a run the own servers of Kubiq only out of a definition with a name.
-        let brings = record.as_ref().filter(|_| start.definition.is_some());
+        let brings = record.as_ref().filter(|_| want.definition.is_some());
         let brings = brings.and_then(|it| it.defaults.mcps.clone());
-        let mut brings = canonical_mcps(brings.unwrap_or_default()).into_iter();
-        if let Some(name) = brings.find(|it| NO_MCPS.contains(&it.as_str())) {
+        let brings = canonical_mcps(brings.unwrap_or_default());
+        if let Some(name) = brings.iter().find(|it| NO_MCPS.contains(&it.as_str())) {
             return Err(format!(
                 "the definition `{id}` has the server `{name}`, which an agent of a space cannot have."
             ));
@@ -1331,9 +1532,11 @@ impl Agents {
         Ok(SpaceRun {
             agent_type,
             account: record.and_then(|it| it.account),
-            model: start.model.clone().or(defaults.model),
+            model: want.model.clone().or(defaults.model),
             thinking: defaults.thinking,
             mode,
+            brings,
+            mark: chain.iter().map(crate::trust::definition_print).collect(),
         })
     }
 
@@ -4562,7 +4765,8 @@ mod tests {
         let run = |change: &dyn Fn(&mut Start), fallback: Option<&str>| {
             let mut start = Start::default();
             change(&mut start);
-            agents.run_for_space(project, None, &start, fallback.map(str::to_string))
+            let known = agents.space_definitions(project, None);
+            agents.run_for_space(project, &known, &start.wish(), fallback.map(str::to_string))
         };
         let of = |id: &str| run(&|it| it.definition = Some(id.into()), None);
 
@@ -4647,6 +4851,133 @@ mod tests {
         assert!(of("theirs").is_ok());
         std::fs::remove_file(crate::trust::path(root.path(), project)).unwrap();
         assert!(of("theirs").unwrap_err().contains("has not trusted"));
+    }
+
+    /// The dialog offers no harness and no mode that skips the questions, and the answer of the user
+    /// is checked again: the account, the mode, the servers and the definition.
+    #[test]
+    fn a_setup_for_a_space_is_offered_and_checked() {
+        use kubiq_spaces::agent_runs::Start;
+        let root = tempfile::TempDir::new().unwrap();
+        let mut agents = with_a_harness(root.path());
+        for id in ["claude-code", "codex", "opencode"] {
+            agents.commands.insert(id.into(), "/bin/sh".into());
+        }
+        let project = ProjectId::generate();
+        let save = |id: &str, change: &dyn Fn(&mut AgentDefinition)| {
+            let mut definition = a_definition(id);
+            change(&mut definition);
+            agents.save_definition(definition).unwrap();
+        };
+        save("reviewer", &|it| it.mcps = vec!["kubiq-doc".into()]);
+        save("bound", &|it| it.account = Some("work".into()));
+        save("bypass", &|it| it.mode = Some("bypassPermissions".into()));
+        agents.record_sign_in("claude-code", "work").unwrap();
+        agents.record_sign_in("codex", "other").unwrap();
+
+        let start = Start {
+            mcps: vec!["kubiq-kb".into()],
+            ..Start::default()
+        };
+        let known = || agents.space_definitions(project, None);
+        let fallback = Some("claude-code".to_string());
+        let offer = agents
+            .offer_for_space(project, &known(), &start, fallback)
+            .unwrap();
+        assert_eq!(offer.first.harness.as_deref(), Some("claude-code"));
+        assert_eq!(offer.first.mode.as_deref(), Some("manual"));
+        assert_eq!(offer.first.mcps, ["kubiq-kb"]);
+        let harness = |id: &str| offer.harnesses.iter().find(|it| it.id == id).unwrap();
+        assert_eq!(harness("claude-code").accounts, ["work"]);
+        let modes: Vec<&str> = harness("claude-code")
+            .modes
+            .iter()
+            .map(|it| it.id.as_str())
+            .collect();
+        assert!(
+            modes.contains(&"manual") && modes.contains(&"plan"),
+            "{modes:?}"
+        );
+        for it in &offer.harnesses {
+            let real = harness::resolve(&it.id).unwrap();
+            assert!(
+                it.modes
+                    .iter()
+                    .all(|mode| !real.skips_permissions(&mode.id))
+            );
+            assert_eq!(it.refused.is_some(), it.modes.is_empty(), "{}", it.id);
+        }
+        let why = harness("opencode").refused.clone().unwrap();
+        assert!(why.contains("no permission mode that asks"), "{why}");
+        let saved = |id: &str| offer.definitions.iter().find(|it| it.id == id).unwrap();
+        assert!(saved("bypass").refused.is_some());
+        assert_eq!(saved("reviewer").own.mcps, ["kubiq-doc"]);
+        assert!(saved("reviewer").bare && !saved("bound").bare);
+        assert_eq!(saved("bound").own.account.as_deref(), Some("work"));
+
+        let answer = |change: &dyn Fn(&mut Setup)| {
+            let mut setup = offer.first.clone();
+            change(&mut setup);
+            agents.answer_for_space(project, &known(), &start, &setup)
+        };
+        let some = |text: &str| Some(text.to_string());
+        let run = answer(&|it| {
+            it.account = some("work");
+            it.mode = some("plan");
+            it.model = some("big");
+            it.mcps.clear();
+        })
+        .unwrap();
+        assert_eq!(run.account.as_deref(), Some("work"));
+        assert_eq!(run.mode.as_deref(), Some("plan"));
+        assert_eq!(run.model.as_deref(), Some("big"));
+        type Change<'a> = &'a dyn Fn(&mut Setup);
+        let bad: [(Change, &str); 12] = [
+            (&|it| it.account = some("nobody"), "account"),
+            (&|it| it.account = some("other"), "account"),
+            (&|it| it.definition = some("bound"), "account"),
+            (&|it| it.mode = some("bypassPermissions"), "mode"),
+            (&|it| it.mode = some("auto"), "mode"),
+            (&|it| it.mode = None, "mode"),
+            (&|it| it.harness = None, "harness"),
+            (&|it| it.harness = some("opencode"), "selected agent"),
+            (&|it| it.mcps.push("kubiq-doc".into()), "MCP"),
+            (&|it| it.mcps.push("kubiq-spaces".into()), "selected agent"),
+            (&|it| it.definition = some("bypass"), "selected agent"),
+            (&|it| it.definition = some("gone"), "selected agent"),
+        ];
+        for (change, why) in bad {
+            let error = answer(change).unwrap_err();
+            assert!(error.contains(why), "{why}: {error}");
+            assert!(
+                !["nobody", "other", "bound"]
+                    .iter()
+                    .any(|it| error.contains(it)),
+                "{error}"
+            );
+        }
+
+        // A default that never asks opens the dialog with nothing selected, and a server that is not
+        // there is an error for the script.
+        let with = |mcps: &str, fallback: &str| {
+            let start = Start {
+                mcps: vec![mcps.into()],
+                ..Start::default()
+            };
+            agents.offer_for_space(project, &known(), &start, some(fallback))
+        };
+        let first = with("kubiq-kb", "opencode").unwrap().first;
+        assert_eq!((first.harness, first.mcps), (None, vec!["kubiq-kb".into()]));
+        assert!(with("no-such", "claude-code").is_err());
+
+        // The mark goes with the content of the definition, and with nothing else.
+        let mark = || answer(&|it| it.definition = some("reviewer")).unwrap().mark;
+        let before = mark();
+        assert_eq!(offer.marks.get("reviewer"), Some(&before));
+        save("bound", &|it| it.model = Some("big".into()));
+        assert_eq!(mark(), before);
+        save("reviewer", &|it| it.prompt = Some("Do all of it.".into()));
+        assert_ne!(mark(), before);
     }
 
     /// A bare definition of `id`, for the tests above: the one harness they all pin to, nothing

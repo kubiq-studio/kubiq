@@ -243,17 +243,12 @@ impl Outlets {
             .chain(&manifest.web.resource);
         let connections = (p.connections.iter())
             .filter(|c| Some(c.provider.as_str()) != but)
-<<<<<<< be6493a454dc93fe1b3148f088b71b9201ce2347
-            .map(|c| format!("your {} connection", c.provider));
+            .map(|c| format!("the {} connection", c.provider));
         let browser = (p.tools.iter())
             .filter(|t| t.server == BROWSER && but != Some(BROWSER))
-            .map(|_| "each site that you allow in the browser".to_string());
+            .map(|_| "each allowed site in the browser".to_string());
         let all = hosts.cloned().chain(connections);
         Outlets(all.chain(browser).collect())
-=======
-            .map(|c| format!("the {} connection", c.provider));
-        Outlets(hosts.cloned().chain(connections).collect())
->>>>>>> 6e0506f7
     }
 
     fn leak(&self, what: &str) -> String {

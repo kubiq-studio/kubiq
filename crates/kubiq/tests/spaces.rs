@@ -9,11 +9,13 @@ use chrono::Utc;
 use gpui::{AppContext as _, Entity, TestAppContext, Window, WindowHandle};
 use gpui_component::Root;
 use kubiq::app::{AppState, BusHub};
+use kubiq::state::new_agent::{NewAgentTab, OpenList};
 use kubiq::state::{PanelKind, RailMode, WindowRegistry};
 use kubiq::ui::spaces::code::Code;
 use kubiq::ui::spaces::dev::Tool;
 use kubiq::ui::spaces::library::opens;
 use kubiq::ui::spaces::shell::Place;
+use kubiq::ui::spaces::view::SpaceView;
 use kubiq_proto::bus::{self, FromClient, To};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::messages::Message;
@@ -24,7 +26,10 @@ use kubiq_proto::spaces::{
 use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
 use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::proto::Source;
-use kubiq_spaces::proto::{Candidate, Dialog, Held, PickAsk, PickWhat, Quoted, Verb};
+use kubiq_spaces::proto::{
+    Candidate, Dialog, Held, PickAsk, PickWhat, Quoted, Setup, SetupAsk, SetupDefinition,
+    SetupHarness, Verb,
+};
 use kubiq_spaces::proto::{Layout, Panel, Region};
 use kubiq_spaces::work::{FileInfo, Files, Kind, Progress, Step, Taken};
 
@@ -816,14 +821,208 @@ fn a_dialog_takes_a_yes_only_from_a_click_of_its_own(cx: &mut TestAppContext) {
     keys.simulate_keystrokes("escape");
     assert_eq!(answers(cx), [(4, 0, false)]);
 
-    // The dialog of an agent's setup has no yes yet.
+    // A setup with an open question has no yes.
     let start = Default::default();
     f.engine(ask(5, PickWhat::Setup { start }), cx);
     press(cx);
-    f.act(cx, |_, window, cx| {
-        space.update(cx, |s, cx| s.answer_setup(Default::default(), window, cx))
-    });
+    assert_eq!(answers(cx), []);
+    keys.simulate_keystrokes("escape");
     assert_eq!(answers(cx), [(5, 0, false)]);
+
+    // In a list nothing is selected at the start, also with one row, and the button gives nothing.
+    let tab = Candidate {
+        id: "t1".into(),
+        label: "One".into(),
+        ..Candidate::default()
+    };
+    f.engine(
+        Event::Pick {
+            instance: id,
+            pick: 6,
+            ask: Box::new(PickAsk {
+                what: PickWhat::Tab,
+                gives: String::new(),
+                reason: None,
+                candidates: vec![tab],
+            }),
+        },
+        cx,
+    );
+    assert!(space.read_with(cx, |s, _| s.marked.is_none()));
+    press(cx);
+    assert_eq!(answers(cx), []);
+    space.update(cx, |s, _| s.marked = Some("t1".into()));
+    press(cx);
+    assert_eq!(answers(cx), [(6, 1, false)]);
+}
+
+/// The dialog of a start answers with what is on screen, and offers nothing that the host refused.
+#[gpui::test]
+fn the_user_sets_how_an_agent_starts(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    cx.update(kubiq::ui::spaces::code::bind_keys);
+    f.mode(RailMode::SPACES, cx);
+    let id = a_board(&f, f.front, cx);
+    ready(&f, id, cx);
+    let space = f.state.read_with(cx, |app, cx| {
+        app.spaces.hub().unwrap().read(cx).front().unwrap().clone()
+    });
+    let some = |text: &str| Some(text.to_string());
+    let own = Setup {
+        harness: some("claude-code"),
+        mode: some("manual"),
+        ..Setup::default()
+    };
+    let harness = |id: &str, refused: Option<String>| SetupHarness {
+        id: id.into(),
+        label: id.into(),
+        accounts: vec!["work".into()],
+        bare: true,
+        modes: ["manual", "plan"]
+            .map(|id| Candidate {
+                id: id.into(),
+                ..Candidate::default()
+            })
+            .into(),
+        own: Setup {
+            harness: some(id),
+            ..own.clone()
+        },
+        refused,
+    };
+    let first = Setup {
+        mcps: vec!["kubiq-kb".into()],
+        ..own.clone()
+    };
+    let ask = |pick| Event::Pick {
+        instance: id,
+        pick,
+        ask: Box::new(PickAsk {
+            what: PickWhat::Setup {
+                start: Box::new(SetupAsk {
+                    prompt: Quoted("Say hi".into()),
+                    first: first.clone(),
+                    definitions: vec![SetupDefinition {
+                        id: "reviewer".into(),
+                        own: Setup {
+                            model: some("big"),
+                            ..own.clone()
+                        },
+                        bare: true,
+                        ..SetupDefinition::default()
+                    }],
+                    harnesses: vec![
+                        harness("claude-code", None),
+                        harness("codex", None),
+                        harness("opencode", some("No asking mode.")),
+                    ],
+                    ..SetupAsk::default()
+                }),
+            },
+            gives: String::new(),
+            reason: None,
+            candidates: Vec::new(),
+        }),
+    };
+    let answer = |cx: &mut TestAppContext| -> Vec<(bool, Option<Setup>)> {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        f.act(cx, |_, window, cx| {
+            kubiq::ui::spaces::pick::confirm(&space, window, cx)
+        });
+        let answer = |r: Request| match r {
+            Request::Picked {
+                remember, setup, ..
+            } => Some((remember, setup.map(|s| *s))),
+            _ => None,
+        };
+        f.said(cx).0.into_iter().filter_map(answer).collect()
+    };
+    let change = |cx: &mut TestAppContext,
+                  change: &dyn Fn(&mut SpaceView, &mut gpui::Context<SpaceView>)| {
+        space.update(cx, |s, cx| change(s, cx));
+        cx.run_until_parked();
+    };
+    let models = |harness: &str, account: Option<&str>| Message::HarnessCatalogue {
+        agent_type: harness.into(),
+        account: account.map(str::to_string),
+        models: Vec::new(),
+        last_model: String::new(),
+        last_thinking: String::new(),
+        error: None,
+    };
+
+    // As it is. The dialog asks for the models of the harness.
+    f.said(cx);
+    f.engine(ask(1), cx);
+    cx.run_until_parked();
+    let mut asked = false;
+    while let Ok(event) = f.host.recv_timeout(Duration::from_millis(20)) {
+        if let FromClient::Said { message, .. } = event
+            && let Message::ListHarnessCatalogue {
+                agent_type,
+                account,
+            } = message
+        {
+            asked |= agent_type == "claude-code" && account.is_none();
+        }
+    }
+    assert!(asked);
+    f.host.send(To::Everyone, models("claude-code", None));
+    assert_eq!(answer(cx), [(false, Some(first.clone()))]);
+
+    // Another account keeps the rest, and a refused or unknown row changes nothing.
+    f.engine(ask(2), cx);
+    change(cx, &|s, cx| {
+        s.keep = true;
+        s.pick_setup_pair(("opencode".into(), None), cx);
+        s.pick_setup_pair(("claude-code".into(), Some("work".into())), cx);
+        s.pick_setup_definition("other".into(), cx);
+    });
+    let mine = Setup {
+        account: some("work"),
+        ..first.clone()
+    };
+    assert_eq!(answer(cx), [(true, Some(mine))]);
+
+    // The saved agent comes with its model. Its tab with no agent selected has no yes.
+    f.engine(ask(3), cx);
+    change(cx, &|s, cx| s.set_setup_tab(NewAgentTab::Agents, cx));
+    assert_eq!(answer(cx), []);
+    change(cx, &|s, cx| s.pick_setup_definition("reviewer".into(), cx));
+    let saved = Setup {
+        definition: some("reviewer"),
+        model: some("big"),
+        ..first.clone()
+    };
+    assert_eq!(answer(cx), [(false, Some(saved))]);
+
+    // Back on the tab of the harnesses, the agent does not start.
+    f.engine(ask(4), cx);
+    change(cx, &|s, cx| {
+        s.set_setup_tab(NewAgentTab::Agents, cx);
+        s.pick_setup_definition("reviewer".into(), cx);
+        s.set_setup_tab(NewAgentTab::Harness, cx);
+        s.pick_setup_pair(("codex".into(), None), cx);
+    });
+    let codex = Setup {
+        harness: some("codex"),
+        ..first.clone()
+    };
+    assert_eq!(answer(cx), [(false, Some(codex))]);
+
+    // Escape closes the list first.
+    let mut keys = gpui::VisualTestContext::from_window(f.window.into(), cx);
+    let inside = space.read_with(cx, gpui::Focusable::focus_handle);
+    f.act(cx, |_, window, cx| inside.focus(window, cx));
+    f.engine(ask(5), cx);
+    change(cx, &|s, _| {
+        s.setup.as_mut().unwrap().open = Some(OpenList::Mode)
+    });
+    keys.simulate_keystrokes("escape");
+    assert!(space.read_with(cx, |s, _| s.pick.is_some()
+        && s.setup.as_ref().unwrap().open.is_none()));
+    keys.simulate_keystrokes("escape");
+    assert!(space.read_with(cx, |s, _| s.pick.is_none() && s.setup.is_none()));
 }
 
 #[gpui::test]

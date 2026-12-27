@@ -716,8 +716,51 @@ pub struct SetupAsk {
     pub headless: bool,
     /// The name of the project that it works in.
     pub project: String,
-    /// What the script wants. It names no account and no permission mode.
+    /// The name that the script gives the agent.
+    pub name: Option<String>,
+    /// Where the dialog starts: what the script wants, with the defaults of the user. `mcps` holds all
+    /// that the script asked for, and the user can only take some away.
     pub first: Setup,
+    pub definitions: Vec<SetupDefinition>,
+    pub harnesses: Vec<SetupHarness>,
+}
+
+/// A saved agent of the user.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SetupDefinition {
+    pub id: String,
+    /// It is one of the project.
+    pub of_project: bool,
+    /// What it runs with. Its `mcps` are always there.
+    pub own: Setup,
+    /// No account is an answer too: the sign-in of the harness itself.
+    pub bare: bool,
+    /// Why it cannot start for a space.
+    pub refused: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SetupHarness {
+    pub id: String,
+    pub label: String,
+    /// The accounts that are signed in.
+    pub accounts: Vec<String>,
+    /// No account is an answer too: the sign-in of the harness itself.
+    pub bare: bool,
+    /// The permission modes that ask, and never one that skips the questions.
+    pub modes: Vec<Candidate>,
+    /// As [`SetupDefinition::own`], for a start with no saved agent.
+    pub own: Setup,
+    pub refused: Option<String>,
+}
+
+/// It names the accounts of the user, so its `Debug` says only which harness it is.
+impl std::fmt::Debug for SetupHarness {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SetupHarness({})", self.id)
+    }
 }
 
 /// How an agent starts. It names an account of the user, so its `Debug` says nothing.

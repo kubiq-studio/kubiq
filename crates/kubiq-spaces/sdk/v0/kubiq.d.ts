@@ -532,8 +532,10 @@ declare module "kubiq" {
     /** End an agent that the space started. @since 0.5 */
     stop(agent: string): Promise<void>;
     /**
-     * Start an agent with a text. Needs `[permissions.agents]`. It gets the account and the defaults of
-     * the user. Four at one time, and 20 starts in an hour.
+     * Start an agent with a text. Needs `[permissions.agents]`. The user confirms each start in a dialog
+     * and can select another harness, model or definition and fewer `mcps`. The answer has only the id.
+     * A cancel is a `PermissionError` with `permission` `dialog`. Four at one time, and 20 starts in an
+     * hour.
      * @since 0.5
      */
     start(options: {

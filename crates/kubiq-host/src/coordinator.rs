@@ -11478,6 +11478,30 @@ impl Coordinator {
                     }
                     let _ = answer.send(client.is_some());
                 }
+                SpacesAsk::OfferSetup {
+                    project,
+                    open,
+                    start,
+                    answer,
+                } => {
+                    let offer = self.space_root(project, &open).and_then(|_| {
+                        let fallback = self.settings.host().default_agent.map(|it| it.agent_type);
+                        let owner = self.projects.project_of(project);
+                        let local = self.local_agents(owner);
+                        let known = self.agents.space_definitions(owner, local.as_deref());
+                        self.agents.offer_for_space(owner, &known, &start, fallback)
+                    });
+                    let _ = answer.send(offer);
+                }
+                SpacesAsk::MarkSetup {
+                    project,
+                    start,
+                    setup,
+                    answer,
+                } => {
+                    let run = self.space_run(project, &start, &setup);
+                    let _ = answer.send(run.map(|run| run.mark));
+                }
                 SpacesAsk::StartAgent(new, answer) => {
                     let _ = answer.send(self.start_space_agent(*new));
                 }
@@ -11498,6 +11522,33 @@ impl Coordinator {
         }
     }
 
+    /// The root of `project` that the window holds in front, on this machine.
+    fn space_root(&self, project: ProjectId, open: &[ProjectId]) -> Result<ProjectId, String> {
+        let owner = self.projects.project_of(project);
+        let held = open.iter().copied();
+        let root = held
+            .filter(|root| self.projects.project_of(*root) == owner)
+            .find_map(|root| self.projects.record(root).map(|it| (root, it)));
+        let (root, record) = root.ok_or("the window does not show this project.")?;
+        match record.runs_on.is_some() {
+            true => Err("the project is on another machine.".into()),
+            false => Ok(root),
+        }
+    }
+
+    /// How an agent of a space runs with what the user selected.
+    fn space_run(
+        &self,
+        project: ProjectId,
+        start: &kubiq_spaces::agent_runs::Start,
+        setup: &kubiq_spaces::proto::Setup,
+    ) -> Result<crate::agent::SpaceRun, String> {
+        let owner = self.projects.project_of(project);
+        let local = self.local_agents(owner);
+        let known = self.agents.space_definitions(owner, local.as_deref());
+        self.agents.answer_for_space(owner, &known, start, setup)
+    }
+
     /// Start an agent for a space, as the window that shows the space would do it. The error is a
     /// sentence for the script, so it holds nothing out of the harness.
     fn start_space_agent(
@@ -11509,22 +11560,11 @@ impl Coordinator {
         if !self.spaces.serves(client) {
             return Err("the window closed.".into());
         }
-        let owner = self.projects.project_of(new.project);
-        let held = new.open.iter().copied();
-        let root = held
-            .filter(|root| self.projects.project_of(*root) == owner)
-            .find_map(|root| self.projects.record(root).map(|it| (root, it)));
-        let Some((root, record)) = root else {
-            return Err("the window does not show this project.".into());
-        };
-        if record.runs_on.is_some() {
-            return Err("the project is on another machine.".into());
+        let root = self.space_root(new.project, &new.open)?;
+        let run = self.space_run(new.project, &new.start, &new.setup)?;
+        if run.mark != new.mark {
+            return Err("the agent definition changed.".into());
         }
-        let fallback = self.settings.host().default_agent.map(|it| it.agent_type);
-        let local = self.local_agents(owner);
-        let run = self
-            .agents
-            .run_for_space(owner, local.as_deref(), &new.start, fallback)?;
         let headless = new.ear.headless;
         self.spaces.shared().ears.lock().insert(agent_id, new.ear);
         // First, so the window knows what to do with the agent when it hears of it.
@@ -11543,11 +11583,11 @@ impl Coordinator {
                 rel_path: None,
                 agent_type: run.agent_type,
                 account: run.account,
-                definition: new.start.definition,
+                definition: new.setup.definition,
                 model: run.model,
                 thinking: run.thinking,
                 mode: run.mode,
-                mcps: new.start.mcps,
+                mcps: new.setup.mcps,
                 skills: Vec::new(),
                 spawned_by: None,
                 grants: Vec::new(),

@@ -10,7 +10,9 @@ use serde_json::Value;
 use crate::canvas::{Doc, Op};
 use crate::canvas_layout;
 use crate::limits;
-use crate::proto::{Command, ConsoleLine, Dialog, Event, Layout, PickAsk, Request, StatusItem};
+use crate::proto::{
+    Command, ConsoleLine, Dialog, Event, Layout, PickAsk, PickWhat, Request, StatusItem,
+};
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -275,10 +277,14 @@ impl Mirror {
                 self.pick = None;
             }
             Event::Pick { pick, ask, .. } => {
-                self.pick = Some(Picking {
-                    id: *pick,
-                    ask: (**ask).clone(),
-                });
+                let mut ask = (**ask).clone();
+                // An agent can read the mirror, and the offer names the accounts of the user.
+                if let PickWhat::Setup { start } = &mut ask.what {
+                    start.definitions.clear();
+                    start.harnesses.clear();
+                    start.first.account = None;
+                }
+                self.pick = Some(Picking { id: *pick, ask });
             }
             Event::PickOver { pick, .. } => self.picked(*pick),
             Event::Dialog { dialog, spec, .. } => {

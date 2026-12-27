@@ -3293,6 +3293,7 @@ impl AppState {
                     account.as_deref(),
                     &models,
                 );
+                self.tell_spaces_models(&agent_type, account.as_deref(), &models, cx);
                 let definition_model = self
                     .new_agent_form()
                     .and_then(|form| form.model.clone())

@@ -33,7 +33,7 @@ use kubiq_proto::spaces::{
     Event, Look, Picture, Request, SpaceScope, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
 use kubiq_proto::work::{AgentId, Level};
-use kubiq_spaces::proto::{Chosen, PickWhat};
+use kubiq_spaces::proto::{Chosen, PickWhat, Setup, SetupAsk};
 use serde_json::{Value, json};
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -272,6 +272,25 @@ impl Window {
             Event::Console { line, .. } if line.text.contains(text) => Some(line.text.clone()),
             _ => None,
         })
+    }
+
+    /// Answer the next dialog for the start of an agent. `change` gives none for a cancel.
+    #[track_caller]
+    fn setup(&self, change: impl Fn(&SetupAsk) -> Option<Setup>) {
+        let (pick, start) = self.event("the dialog of the start", |e| match e {
+            Event::Pick { pick, ask, .. } => match &ask.what {
+                PickWhat::Setup { start } => Some((*pick, start.clone())),
+                _ => None,
+            },
+            _ => None,
+        });
+        self.send(Request::Picked {
+            instance: 1,
+            pick,
+            chosen: Chosen::default(),
+            remember: false,
+            setup: change(&start).map(Box::new),
+        });
     }
 
     fn send(&self, request: Request) {
@@ -513,6 +532,16 @@ fn a_space_starts_agents_that_ask_and_end() {
 
     // ── headless: each question gets a no, and nobody is asked ──
     window.eval("start('one', {kind: 'headless', name: 'quiet'})");
+    window.setup(|ask| {
+        assert!(ask.headless);
+        assert_eq!(ask.prompt.0, "/clear one");
+        assert_eq!(ask.first.mode.as_deref(), Some("manual"));
+        let (open, closed): (Vec<_>, Vec<_>) =
+            ask.harnesses.iter().partition(|h| h.refused.is_none());
+        assert!(open.iter().any(|h| h.id == "claude-code"));
+        assert!(closed.iter().any(|h| h.id == "opencode"));
+        Some(ask.first.clone())
+    });
     let (one, headless, title) = window.agent();
     assert!(headless);
     assert_eq!(title.as_deref(), Some("Board: quiet"));
@@ -532,6 +561,12 @@ fn a_space_starts_agents_that_ask_and_end() {
 
     // ── a chat: the user answers, and the script cannot ──
     window.eval("start('two', {})");
+    window.setup(|ask| {
+        Some(Setup {
+            mode: Some("plan".into()),
+            ..ask.first.clone()
+        })
+    });
     let (two, headless, _) = window.agent();
     assert!(!headless);
     let (request_id, option_id) = window.update(two, |u| match u {
@@ -548,6 +583,18 @@ fn a_space_starts_agents_that_ask_and_end() {
         option_id,
     });
     window.line("two text It was allowed");
+    assert!(log().contains("--permission-mode plan"), "{}", log());
+    window.eval("say('cancelled', k.agents.start({prompt: 'x'}))");
+    window.setup(|_| None);
+    window.line("cancelled threw Dialog cancelled");
+    window.eval("say('bypass', k.agents.start({prompt: 'x', harness: 'claude-code'}))");
+    window.setup(|ask| {
+        Some(Setup {
+            mode: Some("bypassPermissions".into()),
+            ..ask.first.clone()
+        })
+    });
+    window.line("bypass threw The dialog did not offer this");
 
     // ── what a script does not get ──
     for (options, want) in [
@@ -567,6 +614,7 @@ fn a_space_starts_agents_that_ask_and_end() {
 
     // ── the end ──
     window.eval("start('three', {kind: 'headless'})");
+    window.setup(|ask| Some(ask.first.clone()));
     let (three, ..) = window.agent();
     window.line("three end");
     let gone = |m: &Message, agent: AgentId| matches!(m, Message::ConversationDeleted { agent_id } if *agent_id == agent);

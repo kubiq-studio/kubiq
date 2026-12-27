@@ -28,10 +28,11 @@ use kubiq_proto::spaces::{
     Event, InstanceId, Picture, Request, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
 use kubiq_proto::work::AgentId;
+use kubiq_spaces::agent_runs::{Offer, Start};
 use kubiq_spaces::host::{self, HostOptions, House};
 use kubiq_spaces::html::HtmlMode;
 use kubiq_spaces::mirror::Mirror;
-use kubiq_spaces::proto::PickWhat;
+use kubiq_spaces::proto::{PickWhat, Setup as AgentSetup};
 use kubiq_spaces::scopes::Effective;
 use kubiq_spaces::services::Services;
 use kubiq_spaces::testing::Setup;
@@ -89,6 +90,20 @@ pub enum SpacesAsk {
         path: String,
         project: ProjectId,
         answer: flume::Sender<bool>,
+    },
+    /// What the user can select for an agent that a space starts.
+    OfferSetup {
+        project: ProjectId,
+        open: Vec<ProjectId>,
+        start: Box<Start>,
+        answer: flume::Sender<Result<Offer, String>>,
+    },
+    /// Check such a selection. The answer is [`kubiq_spaces::agent_runs::AgentHost::mark`].
+    MarkSetup {
+        project: ProjectId,
+        start: Box<Start>,
+        setup: Box<AgentSetup>,
+        answer: flume::Sender<Result<String, String>>,
     },
     /// Start an agent for a space. The error is a sentence for the script.
     StartAgent(Box<agent_runs::NewAgent>, flume::Sender<Result<(), String>>),

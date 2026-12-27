@@ -16,9 +16,10 @@ use kubiq_proto::bus::ClientId;
 use kubiq_proto::conversation::{ConvContent, ConvUpdate, StopReason};
 use kubiq_proto::ids::{ProjectId, SessionId};
 use kubiq_proto::work::AgentId;
-use kubiq_spaces::agent_runs::{AgentHost, News, Own, RunKind, Said, Start, TEXT_CAP};
+use kubiq_spaces::agent_runs::{AgentHost, News, Offer, Own, RunKind, Said, Start, TEXT_CAP};
 use kubiq_spaces::manifest::hidden;
 use kubiq_spaces::powers::CallError;
+use kubiq_spaces::proto::Setup;
 use kubiq_spaces::services::Caller;
 use kubiq_spaces::workbench::Activity;
 use parking_lot::{Condvar, Mutex};
@@ -48,6 +49,9 @@ pub struct NewAgent {
     /// The first message, with the name of the space.
     pub text: String,
     pub start: Start,
+    /// What the user selected, and the mark of the definition at that time.
+    pub setup: Setup,
+    pub mark: String,
     pub ear: Arc<Ear>,
 }
 
@@ -99,14 +103,42 @@ fn framed(caller: &Caller, text: &str) -> String {
 }
 
 impl AgentHost for Agents {
-    fn start(&self, caller: &Caller, start: &Start) -> Result<String, CallError> {
+    fn offer(&self, _: &Caller, start: &Start) -> Result<Offer, CallError> {
+        let project = id(start.project.as_deref().unwrap_or_default())?;
+        let ask = |answer| SpacesAsk::OfferSetup {
+            project,
+            open: self.bench.seen().open,
+            start: Box::new(start.clone()),
+            answer,
+        };
+        self.shared.ask(ask).and_then(|offer| offer).map_err(fail)
+    }
+
+    fn mark(&self, _: &Caller, start: &Start, setup: &Setup) -> Result<String, CallError> {
+        let project = id(start.project.as_deref().unwrap_or_default())?;
+        let ask = |answer| SpacesAsk::MarkSetup {
+            project,
+            start: Box::new(start.clone()),
+            setup: Box::new(setup.clone()),
+            answer,
+        };
+        self.shared.ask(ask).and_then(|mark| mark).map_err(fail)
+    }
+
+    fn start(
+        &self,
+        caller: &Caller,
+        start: &Start,
+        setup: &Setup,
+        mark: &str,
+    ) -> Result<String, CallError> {
         let look = self.bench.seen();
         let session = look
             .session
             .ok_or_else(|| fail("the window is not ready. Try again."))?;
         let project = id(start.project.as_deref().unwrap_or_default())?;
         let agent = AgentId::generate();
-        let called = start.name.as_deref().or(start.definition.as_deref());
+        let called = start.name.as_deref().or(setup.definition.as_deref());
         let title = format!("{}: {}", plain(&caller.name), called.unwrap_or("agent"));
         let ear = Arc::new(Ear::new(start.kind == RunKind::Headless));
         self.ears.lock().insert(agent, ear.clone());
@@ -120,6 +152,8 @@ impl AgentHost for Agents {
                 title,
                 text: framed(caller, &start.prompt),
                 start: start.clone(),
+                setup: setup.clone(),
+                mark: mark.into(),
                 ear,
             };
             SpacesAsk::StartAgent(Box::new(new), answer)

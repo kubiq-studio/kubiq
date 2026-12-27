@@ -139,7 +139,7 @@ pub fn dialog(
         }
         PickWhat::Setup { start } => {
             body = body.child(setup::body(s, start, window, cx));
-            false
+            s.setup.as_ref().is_some_and(|form| form.ready(start))
         }
         PickWhat::Confirm { .. } => {
             if let Some(step) = &s.step {
@@ -163,8 +163,12 @@ pub fn dialog(
             confirm(&space, window, cx);
         }
     });
-    if ask.what.keeps() && !matches!(&ask.what, PickWhat::Setup { .. }) && has_choice(ask) {
+    if ask.what.keeps() && has_choice(ask) {
         body = body.child(remember(s, cx));
+        // It counts for instructions that the user has not read, so this is always there.
+        if matches!(&ask.what, PickWhat::Setup { .. }) {
+            body = body.child(kit::modal_note(REMEMBER_SETUP));
+        }
     }
     let more = s.step.as_ref().is_some_and(|step| !step.seen());
     let footer = div()
@@ -193,7 +197,12 @@ pub fn dialog(
         PickWhat::Confirm { .. } | PickWhat::Setup { .. } => theme::login_modal_width(),
         _ => theme::modal_width(),
     };
-    let modal = kit::modal_sized(
+    // A click beside the dialog of a start can be one in a list that hangs out of it.
+    let modal = match &ask.what {
+        PickWhat::Setup { .. } => kit::modal_sized_pinned,
+        _ => kit::modal_sized,
+    };
+    let modal = modal(
         "space-pick",
         theme::accent(),
         width,
@@ -202,21 +211,28 @@ pub fn dialog(
         None,
         body.track_focus(&s.picker).into_any_element(),
         footer,
-        move |window, cx| gone.update(cx, |s, cx| s.choose(Vec::new(), window, cx)),
+        move |window: &mut Window, cx: &mut App| {
+            gone.update(cx, |s, cx| s.choose(Vec::new(), window, cx))
+        },
         window,
     );
     let dialog = div()
         .key_context(DIALOG)
         .on_action(move |_: &CloseDialog, window, cx| {
-            escaped.update(cx, |s, cx| s.choose(Vec::new(), window, cx))
+            escaped.update(cx, |s, cx| s.escape_pick(window, cx))
         })
         .child(modal);
     Some(dialog.into_any_element())
 }
 
+const REMEMBER_SETUP: &str = "With this tick, later starts with other instructions open no dialog, \
+                              for the same project, type, agent, harness, model and MCP servers in \
+                              the request.";
+
 /// Is there something that a yes gives?
 fn has_choice(ask: &PickAsk) -> bool {
-    matches!(&ask.what, PickWhat::Site { .. }) || !ask.candidates.is_empty()
+    matches!(&ask.what, PickWhat::Site { .. } | PickWhat::Setup { .. })
+        || !ask.candidates.is_empty()
 }
 
 fn remember(s: &SpaceView, cx: &mut Context<SpaceView>) -> impl IntoElement {
@@ -238,9 +254,10 @@ fn remember(s: &SpaceView, cx: &mut Context<SpaceView>) -> impl IntoElement {
                 .text_color(theme::text())
                 .child("Remember"),
         )
-        .child(kit::modal_note(match s.keep {
-            true => "",
-            false => "Otherwise valid until the space closes.",
+        .child(kit::modal_note(match (s.keep, &s.setup) {
+            (true, _) => "",
+            (false, Some(_)) => "Otherwise valid for this start only.",
+            (false, None) => "Otherwise valid until the space closes.",
         }))
 }
 
@@ -333,9 +350,13 @@ pub fn confirm(space: &Entity<SpaceView>, window: &mut Window, cx: &mut App) {
         PickWhat::Site { .. } | PickWhat::Confirm { .. } => {
             return space.update(cx, |s, cx| s.choose(vec!["yes".into()], window, cx));
         }
+        PickWhat::Setup { .. } => return space.update(cx, |s, cx| s.answer_setup(window, cx)),
+        // Nothing is selected yet, and an answer with nothing is a cancel.
         _ => {
-            let chosen = marked.into_iter().collect();
-            return space.update(cx, |s, cx| s.choose(chosen, window, cx));
+            if let Some(one) = marked {
+                space.update(cx, |s, cx| s.choose(vec![one], window, cx));
+            }
+            return;
         }
     };
     let (one, many) = match select {
