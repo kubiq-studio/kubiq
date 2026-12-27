@@ -11,6 +11,7 @@
 //! `rw`. The session's gate refuses a change on a read-only connection again, whatever the access.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kubiq_proto::bus::Mailbox;
@@ -21,6 +22,7 @@ use kubiq_proto::store::{
     StoreFailure, StoreHead, StoreOutcome,
 };
 
+use super::session::same;
 use super::{Ctx, Data};
 
 /// How long a listing, a stat, a read or a small change is waited for.
@@ -32,22 +34,73 @@ pub const TRANSFER_WAIT: Duration = Duration::from_secs(30 * 60);
 #[derive(Clone)]
 pub struct AgentData {
     data: Data,
+    /// The calls of a space: only these connections, and each only as it was when the user selected
+    /// it. `None` is an agent.
+    only: Option<Arc<Vec<StoreConnection>>>,
+}
+
+/// A name for one definition of a connection. The project can hold the list of the connections, so a
+/// script can point the id of a selected connection to another server. The name then changes.
+pub(crate) fn definition(project: ProjectId, conn: &StoreConnection) -> String {
+    use sha2::{Digest, Sha256};
+    let plain = StoreConnection {
+        agent: StoreAgentAccess::None,
+        ..conn.clone()
+    };
+    let hash = Sha256::digest(serde_json::to_vec(&(project, plain)).unwrap_or_default());
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What a space reads of a failure. The text of a driver can name the address and the account.
+fn plain(failure: StoreFailure) -> StoreFailure {
+    let text = match failure.kind {
+        StoreErrorKind::NotFound => "no such connection, folder or object",
+        StoreErrorKind::ReadOnly => "nothing can change this connection",
+        StoreErrorKind::Denied => "the store refused the call",
+        StoreErrorKind::NeedsConsent | StoreErrorKind::NotSignedIn => {
+            "the user must sign in to this connection in Kubiq"
+        }
+        StoreErrorKind::Unsupported => "this kind of store cannot do this",
+        _ => "the store did not do this",
+    };
+    StoreFailure::new(failure.kind, text)
 }
 
 impl Data {
     /// The handle the agents' MCP servers call.
     pub fn agent_handle(&self) -> AgentData {
-        AgentData { data: self.clone() }
+        AgentData {
+            data: self.clone(),
+            only: None,
+        }
     }
 }
 
 impl AgentData {
+    /// The same handle for a space: it reaches only `these`, and only while each one still has the
+    /// definition that it has here.
+    pub(crate) fn only(&self, these: Vec<StoreConnection>) -> Self {
+        Self {
+            data: self.data.clone(),
+            only: Some(Arc::new(these)),
+        }
+    }
+
+    fn pin(&self, conn: StoreConnId) -> Option<Box<StoreConnection>> {
+        let only = self.only.as_ref()?;
+        only.iter().find(|c| c.id == conn).cloned().map(Box::new)
+    }
+
     /// The project's connections an agent may see: access `ro` or `rw`, in saved order.
     pub fn connections(&self, project: ProjectId) -> Vec<StoreConnection> {
         self.data
             .stored(project)
             .into_iter()
             .filter(|c| c.agent != StoreAgentAccess::None)
+            .filter(|c| match &self.only {
+                Some(only) => only.iter().any(|one| same(one, c)),
+                None => true,
+            })
             .collect()
     }
 
@@ -77,24 +130,34 @@ impl AgentData {
         Ok(conn)
     }
 
+    /// A failure as the caller may read it.
+    fn told(&self, failure: StoreFailure) -> StoreFailure {
+        match self.only {
+            Some(_) => plain(failure),
+            None => failure,
+        }
+    }
+
     /// Send `message` the way a window does and wait for its answer: the first message that
     /// `done` accepts. A transfer's progress messages are skipped.
     fn ask<T>(
         &self,
         project_path: &Path,
+        conn: StoreConnId,
         message: Message,
         wait: Duration,
         mut done: impl FnMut(Message) -> Option<T>,
     ) -> Result<T, StoreFailure> {
         let (tx, rx) = flume::unbounded();
         let mailbox = Mailbox::channel(tx);
-        self.data.handle(
+        self.data.handle_pinned(
             Ctx {
                 asker: mailbox.clone(),
                 everyone: Mailbox::nowhere(),
                 project_path: project_path.to_path_buf(),
             },
             message,
+            self.pin(conn),
         );
         let deadline = Instant::now() + wait;
         loop {
@@ -124,6 +187,7 @@ impl AgentData {
         self.eligible(project, conn, false)?;
         self.ask(
             project_path,
+            conn,
             Message::StoreRoots {
                 project_id: project,
                 conn,
@@ -134,6 +198,7 @@ impl AgentData {
                 _ => None,
             },
         )?
+        .map_err(|failure| self.told(failure))
     }
 
     pub fn list(
@@ -148,6 +213,7 @@ impl AgentData {
         self.eligible(project, conn, false)?;
         self.ask(
             project_path,
+            conn,
             Message::StoreList {
                 project_id: project,
                 conn,
@@ -162,6 +228,7 @@ impl AgentData {
                 _ => None,
             },
         )?
+        .map_err(|failure| self.told(failure))
     }
 
     pub fn stat(
@@ -174,6 +241,7 @@ impl AgentData {
         self.eligible(project, conn, false)?;
         self.ask(
             project_path,
+            conn,
             Message::StoreStat {
                 project_id: project,
                 conn,
@@ -185,6 +253,7 @@ impl AgentData {
                 _ => None,
             },
         )?
+        .map_err(|failure| self.told(failure))
     }
 
     /// The first `len` bytes of an object, in memory.
@@ -199,6 +268,7 @@ impl AgentData {
         self.eligible(project, conn, false)?;
         self.ask(
             project_path,
+            conn,
             Message::StoreRead {
                 project_id: project,
                 conn,
@@ -211,6 +281,7 @@ impl AgentData {
                 _ => None,
             },
         )?
+        .map_err(|failure| self.told(failure))
     }
 
     /// Download into the project-relative path `rel`. The session refuses a path that leaves the
@@ -228,6 +299,7 @@ impl AgentData {
         self.transfer(
             project,
             project_path,
+            conn,
             transfer,
             Message::StoreGet {
                 project_id: project,
@@ -253,6 +325,7 @@ impl AgentData {
         self.transfer(
             project,
             project_path,
+            conn,
             transfer,
             Message::StorePut {
                 project_id: project,
@@ -268,10 +341,11 @@ impl AgentData {
         &self,
         project: ProjectId,
         project_path: &Path,
+        conn: StoreConnId,
         transfer: StoreTransferId,
         message: Message,
     ) -> Result<StoreOutcome, StoreFailure> {
-        let answer = self.ask(project_path, message, TRANSFER_WAIT, done);
+        let answer = self.ask(project_path, conn, message, TRANSFER_WAIT, done);
         if answer.is_err() {
             self.data.handle(
                 Ctx {
@@ -285,7 +359,7 @@ impl AgentData {
                 },
             );
         }
-        answer?
+        answer?.map_err(|failure| self.told(failure))
     }
 
     pub fn delete(
@@ -377,7 +451,8 @@ impl AgentData {
         message: Message,
     ) -> Result<StoreOutcome, StoreFailure> {
         self.eligible(project, conn, true)?;
-        self.ask(project_path, message, WAIT, done)?
+        self.ask(project_path, conn, message, WAIT, done)?
+            .map_err(|failure| self.told(failure))
     }
 }
 

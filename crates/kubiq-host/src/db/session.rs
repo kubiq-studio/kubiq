@@ -84,6 +84,9 @@ pub struct Origin {
     /// Set by a dial that put a workspace into the connection's parameters. Such a session serves
     /// that workspace only ([`Session::serves`]).
     pub bound: Arc<AtomicBool>,
+    /// The connection as the user selected it for a space. A dial of another one fails, and its error
+    /// names no address and no account.
+    pub pin: Option<Box<store::StoredConnection>>,
 }
 
 /// A linked workspace, as a dial binds it (§11).
@@ -648,7 +651,10 @@ impl Worker {
             }
             Err(failure) => o.state(DbConnState::Failed(failure.clone())),
         }
-        result.map(|(conn, _)| conn)
+        result.map(|(conn, _)| conn).map_err(|failure| match o.pin {
+            Some(_) => DbFailure::new(failure.kind, "the connection did not open"),
+            None => failure,
+        })
     }
 }
 
@@ -691,6 +697,7 @@ pub(super) fn stored(o: &Origin) -> Result<store::StoredConnection, DbFailure> {
         .map_err(|e| DbFailure::new(DbFailureKind::Config, e.to_string()))?
         .into_iter()
         .find(|c| c.id == o.conn)
+        .filter(|c| (o.pin.as_ref()).is_none_or(|pin| pin.config == c.config && pin.ssh == c.ssh))
         .ok_or_else(|| DbFailure::new(DbFailureKind::NotFound, "the connection no longer exists"))
 }
 

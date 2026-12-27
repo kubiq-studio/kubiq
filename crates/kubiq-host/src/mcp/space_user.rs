@@ -10,7 +10,8 @@
 //! error back as it is.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use kubiq_proto::bus::ClientId;
 
@@ -60,6 +61,84 @@ pub trait AskSpaceUser: Send + Sync {
     fn window(&self) -> ClientId;
 }
 
+/// `text` on one line, so it cannot look like the next line of a dialog.
+pub(crate) fn one_line(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+            true => out.extend(c.escape_default()),
+            false => out.push(c),
+        }
+    }
+    out
+}
+
+/// How long a call waits for its place after a dialog.
+const BACK_IN: Duration = Duration::from_secs(30);
+
+/// A user whose call holds a place that others wait for. The place is free while a dialog is open.
+struct Placed<P> {
+    user: SpaceUser,
+    place: Mutex<Option<P>>,
+    claim: Box<dyn Fn() -> Result<P, String> + Send + Sync>,
+}
+
+impl<P: Send> Placed<P> {
+    fn ask<T>(&self, ask: impl FnOnce(&SpaceUser) -> Result<T, String>) -> Result<T, String> {
+        let hold = |place| *self.place.lock().unwrap_or_else(PoisonError::into_inner) = place;
+        hold(None);
+        let got = ask(&self.user)?;
+        let end = Instant::now() + BACK_IN;
+        loop {
+            match (self.claim)() {
+                Ok(place) => {
+                    hold(Some(place));
+                    return Ok(got);
+                }
+                Err(why) if Instant::now() > end => return Err(why),
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+    }
+}
+
+impl<P: Send> AskSpaceUser for Placed<P> {
+    fn confirm(&self, step: Step) -> Result<(), String> {
+        self.ask(|user| user.confirm(step))
+    }
+    fn site(&self, origin: &str, name_it: bool) -> Result<(), String> {
+        self.ask(|user| user.site(origin, name_it))
+    }
+    fn selected(&self, kind: Pickable) -> Result<Vec<String>, String> {
+        self.ask(|user| user.selected(kind))
+    }
+    fn browser(&self) -> Result<Held, String> {
+        self.user.browser()
+    }
+    fn opened(&self, tab: &str) -> Result<(), String> {
+        self.user.opened(tab)
+    }
+    fn window(&self) -> ClientId {
+        self.user.window()
+    }
+}
+
+impl SpaceUser {
+    /// The same user, for a call that holds `place` until this value goes. A question gives the place
+    /// back first, and `claim` takes a new one after the answer.
+    pub fn holding<P: Send + 'static>(
+        self,
+        place: P,
+        claim: impl Fn() -> Result<P, String> + Send + Sync + 'static,
+    ) -> SpaceUser {
+        SpaceUser(Arc::new(Placed {
+            user: self,
+            place: Mutex::new(Some(place)),
+            claim: Box::new(claim),
+        }))
+    }
+}
+
 /// The user of the space behind one call.
 #[derive(Clone)]
 pub struct SpaceUser(pub Arc<dyn AskSpaceUser>);
@@ -84,3 +163,106 @@ impl PartialEq for SpaceUser {
 }
 
 impl Eq for SpaceUser {}
+
+/// A user for the tests: these selections, and `during` runs while a dialog of a step is open.
+#[cfg(test)]
+pub(crate) struct Fake {
+    pub ids: Mutex<Vec<String>>,
+    pub shown: Mutex<Vec<(String, String)>>,
+    during: Box<dyn Fn() -> Result<(), String> + Send + Sync>,
+}
+
+#[cfg(test)]
+impl Fake {
+    pub fn user(
+        ids: Vec<String>,
+        during: impl Fn() -> Result<(), String> + Send + Sync + 'static,
+    ) -> (Arc<Fake>, SpaceUser) {
+        let fake = Arc::new(Fake {
+            ids: Mutex::new(ids),
+            shown: Mutex::default(),
+            during: Box::new(during),
+        });
+        (fake.clone(), SpaceUser(fake))
+    }
+
+    /// The dialogs since the last call, as title and body.
+    pub fn dialogs(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut *self.shown.lock().unwrap())
+    }
+}
+
+#[cfg(test)]
+impl AskSpaceUser for Fake {
+    fn confirm(&self, step: Step) -> Result<(), String> {
+        self.shown.lock().unwrap().push((step.title, step.body));
+        (self.during)()
+    }
+    fn site(&self, _: &str, _: bool) -> Result<(), String> {
+        Err("no browser".into())
+    }
+    fn browser(&self) -> Result<Held, String> {
+        Err("no browser".into())
+    }
+    fn opened(&self, _: &str) -> Result<(), String> {
+        Err("no browser".into())
+    }
+    fn window(&self) -> ClientId {
+        unreachable!("no test asks for the window")
+    }
+    fn selected(&self, _: Pickable) -> Result<Vec<String>, String> {
+        Ok(self.ids.lock().unwrap().clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only one call at a time has the place, as in the application.
+    struct Place(Arc<Mutex<bool>>);
+    impl Place {
+        fn claim(held: &Arc<Mutex<bool>>) -> Result<Place, String> {
+            let mut now = held.lock().unwrap();
+            if *now {
+                return Err("busy".into());
+            }
+            *now = true;
+            Ok(Place(held.clone()))
+        }
+    }
+    impl Drop for Place {
+        fn drop(&mut self) {
+            *self.0.lock().unwrap() = false;
+        }
+    }
+
+    #[test]
+    fn a_dialog_holds_no_place_of_the_application() {
+        let held = Arc::new(Mutex::new(false));
+        let during = held.clone();
+        let (_, user) = Fake::user(vec![], move || match *during.lock().unwrap() {
+            true => Err("the place is held over a dialog".into()),
+            false => Ok(()),
+        });
+        let again = held.clone();
+        let user = user.holding(Place::claim(&held).unwrap(), move || Place::claim(&again));
+        let step = Step {
+            title: "a".into(),
+            body: "b".into(),
+            runs: false,
+        };
+        user.confirm(step).unwrap();
+        assert!(*held.lock().unwrap(), "the call works in its place again");
+        drop(user);
+        assert!(!*held.lock().unwrap());
+    }
+
+    #[test]
+    fn a_name_stays_on_its_line() {
+        assert_eq!(
+            one_line("a\nDatabase: b\u{2028}c"),
+            "a\\nDatabase: b\\u{2028}c"
+        );
+    }
+}

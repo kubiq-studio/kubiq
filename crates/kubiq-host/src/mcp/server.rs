@@ -143,6 +143,12 @@ impl Desk {
         }
     }
 
+    /// The databases, for the list that the user of a space selects from.
+    #[cfg(all(feature = "db", feature = "spaces"))]
+    pub(crate) fn databases(&self) -> Option<crate::db::AgentDb> {
+        self.sql.as_ref().map(|sql| sql.db.clone())
+    }
+
     /// Run the handler of one tool on this thread. The caller holds the [`Lane`] of the server.
     pub(crate) fn call(
         &self,

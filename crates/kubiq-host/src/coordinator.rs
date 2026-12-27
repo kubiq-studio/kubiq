@@ -1492,6 +1492,7 @@ impl Coordinator {
             crate::mcp::SqlReach::new(db.agent_handle(host.mailbox(To::Everyone)), armed.clone());
         // The object-store servers' reach, on the same footing: a storage change is confirmed.
         let store_mcp = crate::mcp::store::StoreReach::new(data.agent_handle(), armed.clone());
+        spaces.serve_stores(data.agent_handle());
         let mcp = crate::mcp::start(
             mcp_agents.clone(),
             host.voice(),

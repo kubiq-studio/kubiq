@@ -25,7 +25,8 @@ use super::{Place, Shared, SpacesAsk};
 use crate::mcp::AgentFacts;
 use crate::mcp::catalogue::{
     self, KUBIQ_ARCHIFY, KUBIQ_BROWSER, KUBIQ_DOC, KUBIQ_HELP, KUBIQ_KB, KUBIQ_NAV, KUBIQ_NOTEBOOK,
-    KUBIQ_RUNBOOK, KUBIQ_SQL_READ, KUBIQ_TESTS, MANAGE_KUBIQ_TASKS, PROJECT_INFO,
+    KUBIQ_RUNBOOK, KUBIQ_SQL_READ, KUBIQ_SQL_WRITE, KUBIQ_STORE_WRITE, KUBIQ_TESTS,
+    MANAGE_KUBIQ_TASKS, PROJECT_INFO,
 };
 use crate::mcp::space_user::{AskSpaceUser, Held, Pickable, SpaceUser, Step};
 
@@ -152,13 +153,8 @@ impl Tools {
                     );
                 }
             }
-            KUBIQ_SQL_READ => {
-                if given("panel").is_some() {
-                    return Err("a space may not open a query panel. Leave `panel` out.".into());
-                }
-                if tool == "explain" && given("analyze").is_some_and(|v| *v != Value::Bool(false)) {
-                    return Err("`analyze` runs the statement, and the user confirms that in the conversation of an agent.".into());
-                }
+            KUBIQ_SQL_READ | KUBIQ_SQL_WRITE if given("panel").is_some() => {
+                return Err("a space may not open a query panel. Leave `panel` out.".into());
             }
             _ => {}
         }
@@ -195,20 +191,24 @@ impl Tools {
         tool: &str,
         args: &Value,
     ) -> Result<Value, String> {
-        let desk = self.shared.desk.get().and_then(|desk| desk.upgrade());
-        let desk = desk.ok_or("the tools of Kubiq are not available.")?;
+        let desk = self
+            .shared
+            .desk()
+            .ok_or("the tools of Kubiq are not available.")?;
         let place = self.place(project, server)?;
         if let Some(place) = &place {
             self.guard(place, server, tool, args)?;
         }
-        let facts = self.facts(caller, user, place.as_ref())?;
+        let mut facts = self.facts(caller, user, place.as_ref())?;
         let folder = place.and_then(|p| p.folder);
-        // The browser takes its place for each command, because a dialog can stay open for minutes and
-        // the agents share these places.
-        let _lane = match server {
-            KUBIQ_BROWSER => None,
-            _ => desk.lane(server)?,
-        };
+        // The agents share the places of a server, so the call has none while a dialog is open. The
+        // browser takes its place for each command.
+        if server != KUBIQ_BROWSER {
+            let lane = desk.lane(server)?;
+            let (again, name) = (desk.clone(), server.to_string());
+            facts.space_user =
+                (facts.space_user.take()).map(|user| user.holding(lane, move || again.lane(&name)));
+        }
         match desk.call(server, tool, args, &facts) {
             Ok(mut answer) => {
                 if says_paths(server, tool) {
@@ -261,7 +261,7 @@ fn paths_stay(folder: &Path, server: &str, args: &Value) -> Result<(), String> {
         inside(folder, &path.replace('\\', "/"))
     };
     match server {
-        KUBIQ_RUNBOOK | KUBIQ_NOTEBOOK => {
+        KUBIQ_RUNBOOK | KUBIQ_NOTEBOOK | KUBIQ_STORE_WRITE => {
             if let Some(path) = given("path").and_then(Value::as_str) {
                 inside(path)?;
             }

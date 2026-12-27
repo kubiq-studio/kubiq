@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::evidence::{
     Decision, DecisionKind, Evidence, Finished, LOCAL_USER, Outcome, Record, Started, Verdict,
@@ -32,7 +33,7 @@ use crate::evidence::{
 use crate::excerpt::Collector;
 use crate::graph::{self, CheckState, StepState};
 use crate::lint::{self, Lints};
-use crate::model::{CellKind, Runbook};
+use crate::model::{Cell, CellKind, Runbook};
 use crate::params::{self, Bindings, Form};
 use crate::redact::Masker;
 use crate::view::{
@@ -1231,6 +1232,81 @@ impl Service {
     /// Run approved cells. Each cell is checked on its own: a changed command, a lint, a waiting
     /// step without `skip_prereqs`, a `confirm=` without `confirmed` refuses that cell only.
     pub fn run(&self, doc: &DocRef, approvals: &[Approval], opts: &RunOptions) -> RunReport {
+        self.run_if(doc, approvals, opts, |_, _| Ok(()))
+    }
+
+    /// What a run of `cells` would do now, for a person to read whole. It refuses what
+    /// [`Service::run`] would refuse, so nobody is asked for nothing.
+    pub fn show(&self, doc: &DocRef, cells: &[String]) -> Result<Shown, String> {
+        let mut docs = lock(&self.inner.docs);
+        let state = self.state(&mut docs, doc);
+        let reading = self.read(doc, &state.evidence)?;
+        if let Some(why) = reading.status.no_runs() {
+            return Err(format!("{} is locked: {why}", doc.rel));
+        }
+        if cells.is_empty() {
+            return Err("name at least one cell".into());
+        }
+        let shown = Self::shown(doc, &reading, cells)?;
+        for approval in shown.approvals() {
+            self.check_approval(state, &reading, &approval, &RunOptions::default())?;
+        }
+        Ok(shown)
+    }
+
+    /// Run what [`Service::show`] answered after a person said yes to it. When anything of it is
+    /// different now, nothing runs. `by` is the actor of the attempts. The short hash of an
+    /// approval is not enough here: a program that writes the document can search for a second text
+    /// with the same one.
+    pub fn run_shown(&self, doc: &DocRef, shown: &Shown, by: String) -> Result<RunReport, String> {
+        let cells: Vec<String> = shown.cells.iter().map(|(c, _)| c.id.clone()).collect();
+        let options = RunOptions {
+            policy: Some(by),
+            ..RunOptions::default()
+        };
+        let mut same = Ok(());
+        let report = self.run_if(doc, &shown.approvals(), &options, |doc, reading| {
+            if Self::shown(doc, reading, &cells).as_ref() != Ok(shown) {
+                let why = "not run: the runbook changed after the question";
+                same = Err(why.to_string());
+                return Err(why.into());
+            }
+            Ok(())
+        });
+        same.map(|()| report)
+    }
+
+    fn shown(doc: &DocRef, r: &Reading, cells: &[String]) -> Result<Shown, String> {
+        let saved = std::fs::read_to_string(Self::env_path(doc)).unwrap_or_default();
+        let mut seal = Sha256::new();
+        seal.update(&saved);
+        let mut out = Vec::new();
+        for id in cells {
+            let (Some(cell), Some(command)) = (r.book.cell(id), r.commands.get(id)) else {
+                return Err(format!("no cell #{id}"));
+            };
+            let exec = params::subst(&graph::script(&r.book, command), &r.bindings, Form::Exec).0;
+            seal.update([0]);
+            seal.update(exec);
+            out.push((cell.clone(), command.clone()));
+        }
+        Ok(Shown {
+            cells: out,
+            env: r.book.front.env.clone(),
+            secrets: r.book.front.secrets.clone(),
+            saved: Masker::new(&r.bindings.secrets()).mask_all(&saved),
+            seal: seal.finalize().to_vec(),
+        })
+    }
+
+    /// `check` sees what runs, under the lock that the run holds.
+    fn run_if(
+        &self,
+        doc: &DocRef,
+        approvals: &[Approval],
+        opts: &RunOptions,
+        check: impl FnOnce(&DocRef, &Reading) -> Result<(), String>,
+    ) -> RunReport {
         let mut report = RunReport::default();
         let mut docs = lock(&self.inner.docs);
         let state = self.state(&mut docs, doc);
@@ -1248,6 +1324,13 @@ impl Service {
             report.refused = approvals
                 .iter()
                 .map(|a| (a.cell.clone(), format!("locked: {why}")))
+                .collect();
+            return report;
+        }
+        if let Err(why) = check(doc, &reading) {
+            report.refused = approvals
+                .iter()
+                .map(|a| (a.cell.clone(), why.clone()))
                 .collect();
             return report;
         }
@@ -2687,6 +2770,33 @@ impl Capture {
                 skipped,
             }),
         );
+    }
+}
+
+/// What a run would do, as [`Service::show`] answers it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown {
+    /// Each cell with its command, secrets as `•••`.
+    pub cells: Vec<(Cell, graph::Command)>,
+    /// The variables that the document sets.
+    pub env: BTreeMap<String, String>,
+    /// The names of the secrets that each cell gets in its environment.
+    pub secrets: Vec<String>,
+    /// The variables that earlier cells left, masked.
+    pub saved: String,
+    /// The SHA-256 of what is masked above, so a change of a hidden value is a change too.
+    seal: Vec<u8>,
+}
+
+impl Shown {
+    fn approvals(&self) -> Vec<Approval> {
+        self.cells
+            .iter()
+            .map(|(cell, command)| Approval {
+                cell: cell.id.clone(),
+                hash: command.hash.clone(),
+            })
+            .collect()
     }
 }
 

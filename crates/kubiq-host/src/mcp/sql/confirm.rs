@@ -182,7 +182,7 @@ impl PendingWrite {
     }
 
     /// What the write does, in a few words.
-    fn summary(&self) -> String {
+    pub(super) fn summary(&self) -> String {
         let n = self.preview.len();
         let plural =
             |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });

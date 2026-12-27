@@ -25,6 +25,7 @@ use kubiq_proto::browser::{BrowserCmd, NEEDS_SITE};
 use kubiq_proto::bus::{self, Client, ClientId, Hub, To};
 use kubiq_proto::connectors::ProviderId;
 use kubiq_proto::conversation::{ConvContent, ConvUpdate};
+use kubiq_proto::db::{ConnectionConfig, DbAgentAccess, DbAgentSettings, DbKind, SecretEdit};
 use kubiq_proto::ids::{ConnectionId, PaneId, ProjectId, SessionId};
 use kubiq_proto::messages::{Message, TaskField};
 use kubiq_proto::settings::{HostSettings, SettingsLayer};
@@ -624,6 +625,9 @@ tools = ["read_runbook"]
 server = "kubiq-sql-read"
 tools = ["list_connections", "query", "explain"]
 [[permissions.tools]]
+server = "kubiq-sql-write"
+tools = ["execute"]
+[[permissions.tools]]
 server = "kubiq-tests"
 tools = ["tests_config_get", "no_such_tool"]
 "#;
@@ -657,7 +661,9 @@ const run = async () => {
   await say("nav", "kubiq-nav", "find_definition", { name: "nothing" });
   await say("sql", "kubiq-sql-read", "list_connections");
   await say("panel", "kubiq-sql-read", "query", { sql: "select 1", panel: "p" });
-  await say("explain", "kubiq-sql-read", "explain", { sql: "select 1", analyze: true });
+  const make = "CREATE TABLE made (id INTEGER)";
+  await say("other", "kubiq-sql-write", "execute", { statements: [make], max_rows: 9, max_field_size: 100, connection: "Hidden" });
+  await say("table", "kubiq-sql-write", "execute", { statements: [make], max_rows: 9, max_field_size: 100, connection: "Shop" });
   await say("tests", "kubiq-tests", "tests_config_get");
   await say("none", "kubiq-tests", "no_such_tool");
   await say("sure", "of-an-edition", "sure", { body: "one\ntwo", space_user: true });
@@ -709,6 +715,31 @@ fn a_space_calls_the_tools_of_the_agents() {
         window._folder.path().join("link.runbook.md"),
     )
     .unwrap();
+    // An empty file is an empty database. Only one of the two is for agents.
+    for (name, access) in [("Shop", DbAgentAccess::Rw), ("Hidden", DbAgentAccess::None)] {
+        let file = window._root.path().join(format!("{name}.sqlite"));
+        std::fs::write(&file, "").unwrap();
+        let mut config = ConnectionConfig::new(DbKind::Sqlite);
+        config.name = name.into();
+        config.path = Some(file);
+        window.ui.send(Message::SaveDbConnection {
+            project_id: window.project,
+            id: None,
+            config: Box::new(config),
+            password: SecretEdit::Keep,
+            remember: false,
+            agent: Some(DbAgentSettings {
+                access,
+                ..Default::default()
+            }),
+            ssh: None,
+            advanced: false,
+        });
+        window.wait("the connection", |m| match m {
+            Message::DbConnectionsListed { .. } => Some(()),
+            _ => None,
+        });
+    }
     window.start();
     let asked = window.consent();
     assert!(
@@ -739,14 +770,43 @@ fn a_space_calls_the_tools_of_the_agents() {
         ("link", "out of the project"),
         ("help", "gave"),
         ("nav", "gave"),
-        ("sql", "gave"),
+        ("sql", "Shop"),
         ("panel", "Leave `panel` out"),
-        ("explain", "`analyze` runs"),
+        ("other", "no connection called"),
+        ("table", "gave"),
         ("tests", "gave"),
         ("none", "threw not-found"),
     ] {
+        if matches!(name, "sql" | "table") {
+            let (pick, ask) = window.event("the dialog", |e| match e {
+                Event::Pick { pick, ask, .. } => Some((*pick, ask.clone())),
+                _ => None,
+            });
+            let chosen = match &ask.what {
+                PickWhat::Database => {
+                    assert_eq!(ask.candidates.len(), 1, "{ask:?}");
+                    assert!(format!("{ask:?}").contains("Shop.sqlite"), "{ask:?}");
+                    ask.candidates[0].id.clone()
+                }
+                PickWhat::Confirm { title, body, .. } => {
+                    assert_eq!(title, "Write to a database");
+                    let text = "\nText:\nCREATE TABLE made (id INTEGER)\n";
+                    assert!(body.0.ends_with(text), "{}", body.0);
+                    "yes".into()
+                }
+                other => panic!("{other:?}"),
+            };
+            window.send(Request::Picked {
+                instance: 1,
+                pick,
+                chosen: Chosen(vec![chosen]),
+                remember: false,
+                setup: None,
+            });
+        }
         let line = window.line(&format!("{name} "));
         assert!(line.contains(want), "{line}");
+        assert!(!line.contains(".sqlite") && !line.contains('#'), "{line}");
         all.push(line);
     }
     // The dialog of the space for a handler that asks. A real agent has none of it.

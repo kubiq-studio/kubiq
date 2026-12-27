@@ -118,9 +118,16 @@ pub struct Shared {
     pub(crate) ears: Mutex<HashMap<AgentId, Arc<agent_runs::Ear>>>,
     /// The tools of the agents. The listener starts after the spaces, and owns them.
     desk: OnceLock<Weak<Desk>>,
+    /// The stores, for the list that the user selects from.
+    #[cfg(feature = "data")]
+    stores: OnceLock<crate::data::agent::AgentData>,
 }
 
 impl Shared {
+    fn desk(&self) -> Option<Arc<Desk>> {
+        self.desk.get()?.upgrade()
+    }
+
     /// Say it to the run loop and wait for nothing.
     fn tell(&self, ask: SpacesAsk) {
         if self.asks.send(ask).is_ok() {
@@ -308,6 +315,8 @@ impl Spaces {
             missions,
             ears: Mutex::default(),
             desk: OnceLock::new(),
+            #[cfg(feature = "data")]
+            stores: OnceLock::new(),
         };
         Spaces {
             shared: Arc::new(shared),
@@ -320,6 +329,12 @@ impl Spaces {
     /// Give the power `tools` the handlers of the listener.
     pub fn serve_tools(&self, desk: Weak<Desk>) {
         let _ = self.shared.desk.set(desk);
+    }
+
+    /// Give the list of the stores what it reads.
+    #[cfg(feature = "data")]
+    pub fn serve_stores(&self, stores: crate::data::agent::AgentData) {
+        let _ = self.shared.stores.set(stores);
     }
 
     pub fn shared(&self) -> &Arc<Shared> {

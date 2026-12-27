@@ -511,6 +511,12 @@ pub(crate) fn project_for(env: &Env, args: &Value) -> Result<Option<String>, Cal
     in_scope(env, scope, asked)
 }
 
+/// Is this one of the projects that a call may name?
+pub(crate) fn sees(env: &Env, project: &str) -> bool {
+    let scope = may_read(env, List::Projects).unwrap_or(Scope::Current);
+    in_scope(env, scope, Some(project)).is_ok()
+}
+
 /// The project that a call may use: the one it names, or the current one when it names none.
 fn in_scope(env: &Env, scope: Scope, asked: Option<&str>) -> Result<Option<String>, CallError> {
     let current = env.desk.bench()?.current();

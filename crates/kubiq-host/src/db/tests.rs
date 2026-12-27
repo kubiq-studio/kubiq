@@ -3111,3 +3111,265 @@ fn plan_tools_end_to_end() {
         .execute(&format!("DROP DATABASE {db} WITH (FORCE)"))
         .unwrap();
 }
+
+// ── the databases of a space (`mcp::sql::space`) ──────────────────────────────────────────────
+
+/// The ids of these connections as the user selects them now.
+#[cfg(feature = "spaces")]
+fn selected(rig: &Rig, names: &[&str]) -> Vec<String> {
+    let all = rig.agents().definitions(rig.project, &rig.project_path());
+    all.iter()
+        .filter(|c| names.contains(&c.config.name.as_str()))
+        .map(|c| crate::mcp::sql::space::instance_id(rig.project, c))
+        .collect()
+}
+
+#[cfg(feature = "spaces")]
+fn space_tool(
+    write: bool,
+    tool: &str,
+    mut args: serde_json::Value,
+    facts: &crate::mcp::AgentFacts,
+    reach: &crate::mcp::SqlReach,
+) -> Result<String, String> {
+    args["max_rows"] = 9.into();
+    args["max_field_size"] = 100.into();
+    plan_tool(write, tool, args, facts, reach)
+}
+
+#[cfg(feature = "spaces")]
+fn space_facts(rig: &Rig, user: crate::mcp::space_user::SpaceUser) -> crate::mcp::AgentFacts {
+    let mut facts = plan_facts(rig, kubiq_proto::work::AgentId::generate());
+    facts.key = "space:p/shop".into();
+    facts.space_user = Some(user);
+    facts
+}
+
+/// `people`, and beside it `secret` with one table, both read-write for agents.
+#[cfg(feature = "spaces")]
+fn two_databases(rig: &Rig) -> (DbConnId, DbConnId) {
+    let people = rig.people_for_agents(DbAgentAccess::Rw);
+    let config = rig.sqlite_config("secret", false);
+    let access = Some(agent(DbAgentAccess::Rw, false, "do not tell"));
+    let saved = rig.save_agent(None, config, SecretEdit::Keep, access);
+    let secret = saved.iter().find(|c| c.config.name == "secret").unwrap().id;
+    let made = rig.run(
+        secret,
+        DbSessionId::generate(),
+        &["CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT)"],
+        DbRunOptions::default(),
+    );
+    assert!(made.iter().all(Result::is_ok), "{made:?}");
+    (people, secret)
+}
+
+#[cfg(feature = "spaces")]
+#[test]
+fn a_space_reaches_only_the_selected_database_with_every_tool() {
+    use crate::mcp::space_user::Fake;
+    use serde_json::json;
+    let rig = Rig::new();
+    let (people, secret) = two_databases(&rig);
+    let (reach, armed) = plan_reach(&rig);
+    let (fake, user) = Fake::user(selected(&rig, &["people"]), || Ok(()));
+    let facts = space_facts(&rig, user);
+
+    for write in [false, true] {
+        let listed = space_tool(write, "list_connections", json!({}), &facts, &reach).unwrap();
+        assert!(
+            listed.contains("people") && !listed.contains("secret"),
+            "{listed}"
+        );
+        assert!(!listed.contains(".sqlite"), "no address: {listed}");
+    }
+    let rows = space_tool(
+        false,
+        "query",
+        json!({"sql": "SELECT name FROM person"}),
+        &facts,
+        &reach,
+    );
+    assert!(rows.unwrap().contains("ada"));
+
+    let server = crate::mcp::catalogue::server("kubiq-sql-write").unwrap();
+    // A plan that an agent made with the other connection.
+    let plan = kubiq_proto::ids::DbPlanId::generate();
+    let kept = kubiq_proto::db::DbPlanShared {
+        id: plan,
+        title: "t".into(),
+        sql: "SELECT 1".into(),
+        raw: "[]".into(),
+        conn: Some(secret),
+        database: None,
+        redacted: false,
+    };
+    reach.plans.keep(rig.project, kept).unwrap();
+    let mut others = std::collections::BTreeSet::new();
+    for write in [false, true] {
+        for tool in server.tools.iter().map(|t| t.name) {
+            // The last ones name an editor or a value of the caller, and no space gets an editor.
+            if matches!(
+                tool,
+                "list_connections" | "preview_changes" | "analyze_plan"
+            ) || matches!(
+                tool,
+                "read_editor" | "edit_editor" | "run_editor" | "get_blob"
+            ) || (!write && crate::mcp::sql::write_only(tool))
+            {
+                continue;
+            }
+            for named in ["secret".to_string(), secret.to_string()] {
+                let args = json!({
+                    "connection": named, "sql": "SELECT * FROM person", "table": "person",
+                    "statements": ["DELETE FROM person"], "limit": 9,
+                    "name": "person", "object": "person", "kind": "table", "path": "x.json",
+                    "edits": [], "changes": [], "pid": 1, "collection": "person", "id": "1",
+                    "plan": plan.to_string(), "before": plan.to_string(),
+                    "after": plan.to_string(), "index": "CREATE INDEX i ON person (name)",
+                    "note": "x", "max_docs": 9, "action": "vacuum", "text": "x", "filter": {}, "pipeline": [],
+                });
+                let got = space_tool(write, tool, args, &facts, &reach);
+                let why = got.expect_err(tool);
+                if !why.contains("no connection called") && !why.contains("not open to agents") {
+                    others.insert(format!("{tool} {write}: {why}"));
+                }
+                assert!(!why.contains(".sqlite"), "{tool}: {why}");
+            }
+        }
+    }
+    assert!(others.is_empty(), "{others:#?}");
+    assert!(
+        fake.dialogs().is_empty(),
+        "nothing was asked for the other one"
+    );
+    assert_eq!(armed.fire(kubiq_proto::work::AgentId::generate()).len(), 0);
+    assert_eq!(reach.writes.len(), 0);
+
+    // The user takes the connection away, or closes it to the agents.
+    fake.ids.lock().unwrap().clear();
+    let query = json!({"sql": "SELECT 1", "connection": "people"});
+    assert!(space_tool(false, "query", query.clone(), &facts, &reach).is_err());
+    *fake.ids.lock().unwrap() = selected(&rig, &["people"]);
+    space_tool(false, "query", query.clone(), &facts, &reach).unwrap();
+    rig.set_access(people, DbAgentAccess::None);
+    assert!(space_tool(false, "query", query, &facts, &reach).is_err());
+}
+
+#[cfg(feature = "spaces")]
+#[test]
+fn a_write_of_a_space_runs_as_shown_after_a_yes_and_never_else() {
+    use crate::mcp::space_user::Fake;
+    use serde_json::json;
+    let rig = Rig::new();
+    let (people, _) = two_databases(&rig);
+    let (reach, _) = plan_reach(&rig);
+    let sql = "UPDATE person SET name = 'eve' WHERE name = 'ada'";
+    let names = || format!("{:?}", rig.rows(people, "SELECT name FROM person"));
+
+    let (fake, no) = Fake::user(selected(&rig, &["people"]), || {
+        Err("Dialog cancelled.".into())
+    });
+    let facts = space_facts(&rig, no);
+    let args = json!({"statements": [sql], "connection": "people"});
+    let got = space_tool(true, "execute", args.clone(), &facts, &reach);
+    assert_eq!(got.unwrap_err(), "Dialog cancelled.");
+    assert!(names().contains("ada"));
+    let (title, body) = fake.dialogs().remove(0);
+    assert_eq!(title, "Write to a database");
+    for part in ["Connection: people\n", "people.sqlite", "Database: ", sql] {
+        assert!(body.contains(part), "{part} in {body}");
+    }
+
+    let (fake, yes) = Fake::user(selected(&rig, &["people"]), || Ok(()));
+    let facts = space_facts(&rig, yes);
+    // The read server changes nothing, with or without the user.
+    assert!(space_tool(false, "execute", args.clone(), &facts, &reach).is_err());
+    let read = json!({"sql": sql, "connection": "people"});
+    assert!(space_tool(false, "query", read, &facts, &reach).is_err());
+    for sql in ["ATTACH '/etc/x' AS x", "VACUUM INTO '/tmp/x.db'"] {
+        let change = json!({"statements": ["SELECT 1", sql], "connection": "people"});
+        let read = json!({"sql": sql, "connection": "people"});
+        for (write, tool, args) in [(true, "execute", change), (false, "query", read)] {
+            let why = space_tool(write, tool, args, &facts, &reach).unwrap_err();
+            assert!(why.contains("outside the project"), "{tool}: {why}");
+        }
+    }
+    assert!(fake.dialogs().is_empty());
+    assert!(names().contains("ada"));
+
+    let text = space_tool(true, "execute", args, &facts, &reach).unwrap();
+    assert!(!text.contains("awaiting_confirmation"), "{text}");
+    assert!(names().contains("eve") && !names().contains("ada"));
+    assert_eq!(fake.dialogs().len(), 1);
+    assert_eq!(reach.writes.len(), 0, "nothing is filed for an agent");
+}
+
+/// The list of the connections can lie in the project, so a script can change it.
+#[cfg(feature = "spaces")]
+#[test]
+fn a_connection_that_points_elsewhere_is_not_the_selected_one() {
+    use crate::mcp::space_user::Fake;
+    use serde_json::json;
+    let rig = Arc::new(Rig::new());
+    let (people, secret) = two_databases(&rig);
+    let (reach, _) = plan_reach(&rig);
+    let ids = selected(&rig, &["people"]);
+    let elsewhere = move |rig: &Rig| {
+        let mut config = rig.sqlite_config("secret", false);
+        config.name = "people".into();
+        let access = Some(agent(DbAgentAccess::Rw, false, "the people"));
+        rig.save_agent(Some(people), config, SecretEdit::Keep, access);
+    };
+    let there = |rig: &Rig| rig.rows(secret, "SELECT name FROM person").len();
+
+    // While the dialog is open.
+    let moved = rig.clone();
+    let (asked, user) = Fake::user(ids.clone(), move || {
+        elsewhere(&moved);
+        Ok(())
+    });
+    let facts = space_facts(&rig, user);
+    let args = json!({
+        "statements": ["INSERT INTO person (name) VALUES ('eve')"],
+        "connection": "people",
+    });
+    let why = space_tool(true, "execute", args.clone(), &facts, &reach).unwrap_err();
+    assert!(!why.contains(".sqlite"), "{why}");
+    assert_eq!(asked.dialogs().len(), 1);
+    assert_eq!(there(&rig), 0);
+
+    // And before the next call, for a read too.
+    let (fake, user) = Fake::user(ids, || Ok(()));
+    let facts = space_facts(&rig, user);
+    assert!(space_tool(true, "execute", args, &facts, &reach).is_err());
+    let read = json!({"sql": "SELECT 1", "connection": people.to_string()});
+    assert!(space_tool(false, "query", read, &facts, &reach).is_err());
+    assert!(fake.dialogs().is_empty());
+    assert_eq!(there(&rig), 0);
+}
+
+#[cfg(feature = "spaces")]
+#[test]
+fn a_long_value_goes_with_its_connection() {
+    use crate::mcp::space_user::Fake;
+    use serde_json::json;
+    let rig = Rig::new();
+    two_databases(&rig);
+    let (reach, _) = plan_reach(&rig);
+    let (fake, user) = Fake::user(selected(&rig, &["people"]), || Ok(()));
+    let facts = space_facts(&rig, user);
+    let sql = "SELECT printf('%.*c', 5000, 'x') AS long";
+    let args = json!({"sql": sql, "connection": "people"});
+    let text = space_tool(false, "query", args, &facts, &reach).unwrap();
+    let id = text
+        .split("[blob:")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap();
+    let blob = json!({ "blob_id": id, "id": id });
+    space_tool(false, "get_blob", blob.clone(), &facts, &reach).unwrap();
+    *fake.ids.lock().unwrap() = selected(&rig, &["secret"]);
+    assert!(space_tool(false, "get_blob", blob, &facts, &reach).is_err());
+}

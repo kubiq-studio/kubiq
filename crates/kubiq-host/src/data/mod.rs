@@ -146,10 +146,21 @@ mod service {
 
         /// Answer one message of the family. Never blocks.
         pub fn handle(&self, ctx: Ctx, message: Message) {
+            self.handle_pinned(ctx, message, None);
+        }
+
+        /// [`Self::handle`], and a job runs only while the connection still is `pin`.
+        pub(super) fn handle_pinned(
+            &self,
+            ctx: Ctx,
+            message: Message,
+            pin: Option<Box<StoreConnection>>,
+        ) {
             let work = |job| Work {
                 job,
                 reply: ctx.asker.clone(),
                 project_path: ctx.project_path.clone(),
+                pin: pin.clone(),
             };
             match message {
                 Message::StoreDrivers { project_id } => {

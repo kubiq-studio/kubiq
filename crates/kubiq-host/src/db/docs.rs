@@ -540,6 +540,7 @@ mod tests {
             activity_pid: Default::default(),
             ms_server: Default::default(),
             workspace: None,
+            pin: None,
             bound: Default::default(),
         };
         Rig {

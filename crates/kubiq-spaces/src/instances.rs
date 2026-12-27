@@ -63,18 +63,22 @@ pub struct Instance {
     pub name: String,
     /// `postgres`, `s3` and so on.
     pub driver: String,
+    /// The id of its project. Empty when it is of none.
+    pub project: String,
     /// The address, the account or the page. Only the dialog shows it. The space never gets it.
     pub detail: String,
 }
 
 impl Instance {
-    /// What the script gets. The title of a tab is text of a page, and nobody allowed its site yet.
+    /// What the script gets. After a `#`, the id names the definition that the user selected, and that
+    /// is for Kubiq alone. The title of a tab is text of a page, and nobody allowed its site yet.
     pub fn record(&self, kind: InstanceKind) -> Value {
+        let id = self.id.split('#').next().unwrap_or_default();
         let name = match kind {
-            InstanceKind::Tab => &self.id,
+            InstanceKind::Tab => id,
             _ => &self.name,
         };
-        json!({"id": self.id, "name": name, "driver": self.driver})
+        json!({"id": id, "name": name, "driver": self.driver})
     }
 }
 
@@ -119,11 +123,17 @@ pub(crate) fn row(env: &Env, kind: InstanceKind) -> Result<(String, &'static str
     })
 }
 
-/// Every one that there is. Only the dialog sees it whole.
+/// Every one of the projects that the space sees. Only the dialog sees it whole.
 pub(crate) fn known(env: &Env, kind: InstanceKind) -> Result<Vec<Instance>, CallError> {
     let service = services::of(&env.services.instances, "tools")?;
     let list = service.list(&Caller::of(env), kind);
-    list.map_err(|why| CallError::fail(format!("tools: {why}")))
+    let mut list = list.map_err(|why| CallError::fail(format!("tools: {why}")))?;
+    let mut seen = std::collections::HashMap::new();
+    list.retain(|one| {
+        let sees = || one.project.is_empty() || crate::workbench::sees(env, &one.project);
+        *seen.entry(one.project.clone()).or_insert_with(sees)
+    });
+    Ok(list)
 }
 
 /// The ones that the user selected and that are still there, the last one selected at the end.

@@ -11,7 +11,8 @@
 use std::path::{Path, PathBuf};
 
 use kubiq_proto::ids::ProjectId;
-use kubiq_runbook::service::{Actor, Note, WriteOutcome};
+use kubiq_runbook::params::MASK;
+use kubiq_runbook::service::{Actor, Note, Shown, WriteOutcome};
 use kubiq_runbook::structure::{self, Move};
 use kubiq_runbook::view::{OutputQuery, PendingKind};
 use serde_json::{Value, json};
@@ -19,6 +20,7 @@ use serde_json::{Value, json};
 use super::ServiceReach;
 use super::catalogue::KUBIQ_RUNBOOK;
 use super::registry::AgentFacts;
+use super::space_user::{Step, one_line};
 use crate::runbook::Handle;
 
 /// The server's reach: the runbooks handle, closed over.
@@ -332,6 +334,29 @@ pub fn call(
                 })
                 .unwrap_or_default();
             let why = str_arg(args, "why")?.to_string();
+            if let Some(user) = &facts.space_user {
+                // Never filed: the gate of the document may run a filed request without a person.
+                if cells
+                    .iter()
+                    .enumerate()
+                    .any(|(n, id)| cells[..n].contains(id))
+                {
+                    return Err("`cells` must name each cell once".into());
+                }
+                let shown = service.show(&doc, &cells)?;
+                user.confirm(step(&rel, &why, &shown))?;
+                let by = format!("{}, confirmed by the user", one_line(&facts.name));
+                let report = service.run_shown(&doc, &shown, by)?;
+                return Ok(json!({
+                    "status": "poll runbook_changes, and read_output for a log",
+                    "started": report.started.iter()
+                        .map(|(cell, attempt)| json!({"cell": cell, "attempt": attempt}))
+                        .collect::<Vec<_>>(),
+                    "refused": report.refused.iter()
+                        .map(|(cell, reason)| json!({"cell": cell, "reason": reason}))
+                        .collect::<Vec<_>>(),
+                }));
+            }
             let id = service.request(&doc, PendingKind::Run, cells, why, facts.name.clone())?;
             // Also the agent's ask dialog when its turn ends (`D210`); the viewer's bar stays.
             runbooks.arm_gate(project_id, &facts.key, &doc, id);
@@ -342,6 +367,18 @@ pub fn call(
         "request_check" => {
             let check = str_arg(args, "check")?.to_string();
             let why = str_arg(args, "why")?.to_string();
+            if let Some(user) = &facts.space_user {
+                user.confirm(Step {
+                    title: "File a request for a manual check".into(),
+                    body: format!(
+                        "Runbook: {}\nCheck: {}\nReason: {}\nRuns nothing. The verdict stays with the user, in the runbook.",
+                        one_line(&rel),
+                        one_line(&check),
+                        one_line(&why),
+                    ),
+                    runs: false,
+                })?;
+            }
             let id = service.request(
                 &doc,
                 PendingKind::Check,
@@ -358,6 +395,51 @@ pub fn call(
         other => Err(format!(
             "unknown tool {other}; tools: runbook_guide, read_runbook, write_runbook, edit_cell, insert_cell, move_cell, delete_cell, rename_cell, ready_steps, runbook_changes, read_output, request_run, request_check, list_runs"
         )),
+    }
+}
+
+/// What the user of a space reads before steps run. The code is the end of the text, whole.
+fn step(rel: &str, why: &str, shown: &Shown) -> Step {
+    let mut body = format!(
+        "Runbook: {}\nSteps: {}\nReason: {}\nRuns with the rights of the user. {MASK} stands for a hidden value.\n",
+        one_line(rel),
+        shown.cells.len(),
+        one_line(why),
+    );
+    for (name, value) in &shown.env {
+        body.push_str(&format!(
+            "Variable: {}={}\n",
+            one_line(name),
+            one_line(value)
+        ));
+    }
+    for line in shown.saved.lines().filter(|line| !line.trim().is_empty()) {
+        body.push_str(&format!(
+            "Variable of an earlier step: {}\n",
+            one_line(line)
+        ));
+    }
+    for name in &shown.secrets {
+        body.push_str(&format!("Secret in the environment: {}\n", one_line(name)));
+    }
+    for (n, (cell, command)) in shown.cells.iter().enumerate() {
+        body.push_str(&format!(
+            "\nStep {} of {}, {}\nRuns on: {}\nProgram: {}\n",
+            n + 1,
+            shown.cells.len(),
+            one_line(&cell.id),
+            one_line(command.target.as_deref().unwrap_or("this computer")),
+            one_line(&command.shell),
+        ));
+        if let Some(retry) = &cell.retry {
+            body.push_str(&format!("Tries: up to {}\n", retry.times));
+        }
+        body.push_str(&format!("{}\n", command.display));
+    }
+    Step {
+        title: "Run runbook steps".into(),
+        body,
+        runs: true,
     }
 }
 
@@ -385,5 +467,199 @@ fn written(outcome: WriteOutcome) -> Result<Value, String> {
                 rev.as_str()
             }
         )),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::mcp::registry::ProjectFacts;
+    use crate::mcp::space_user::Fake;
+    use kubiq_proto::bus::{To, hub};
+
+    /// `readonly-auto` runs an accepted step of an agent without a person.
+    const BOOK: &str = "---\ngate: readonly-auto\nenv:\n  WHO: ann\nparams:\n  file: { default: ran }\n---\n\n```sh {#pre prelude}\ntrue before\n```\n\n```sh {#one readonly}\necho x >> {{file}}\n```\n\n```sh {#sure needs= confirm=\"Sure?\"}\necho y >> ran\n```\n\n```check {#look needs=}\n- [ ] ok\n```\n";
+
+    struct Rig {
+        books: Handle,
+        dir: tempfile::TempDir,
+        facts: AgentFacts,
+        project: ProjectId,
+    }
+
+    impl Rig {
+        fn new() -> Rig {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("project");
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("a.runbook.md"), BOOK).unwrap();
+            let (_hub, host) = hub();
+            let books = crate::runbook::Runbooks::start(
+                dir.path().join("config"),
+                host.mailbox(To::Everyone),
+                None,
+                crate::runbook::Registry::new(),
+                None,
+            );
+            let project = ProjectId::generate();
+            let facts = AgentFacts {
+                key: "space:p/shop".into(),
+                name: "Space shop".into(),
+                project: ProjectFacts {
+                    id: project.to_string(),
+                    path: root.display().to_string(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            Rig {
+                books,
+                dir,
+                facts,
+                project,
+            }
+        }
+
+        fn root(&self) -> PathBuf {
+            self.dir.path().join("project")
+        }
+
+        /// `request_run` of these steps, while `during` runs in the dialog.
+        fn run(
+            &mut self,
+            cells: &[&str],
+            during: impl Fn() -> Result<(), String> + Send + Sync + 'static,
+        ) -> (Result<Value, String>, Vec<(String, String)>) {
+            let (fake, user) = Fake::user(vec![], during);
+            self.facts.space_user = Some(user);
+            let args = json!({"path": "a.runbook.md", "cells": cells, "why": "to see\nRuns on: x"});
+            let got = call(&self.books, "request_run", &args, &self.facts);
+            (got, fake.dialogs())
+        }
+
+        fn ran(&self) -> usize {
+            let doc = self
+                .books
+                .doc(self.project, &self.root(), "a.runbook.md")
+                .unwrap();
+            let until = Instant::now() + Duration::from_secs(20);
+            loop {
+                let (snap, _) = self.books.service().snapshot(&doc).unwrap();
+                if snap.attempts.iter().all(|a| a.status != "running") {
+                    return snap.attempts.len();
+                }
+                assert!(Instant::now() < until, "the step did not end");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+
+    #[test]
+    fn a_step_of_a_space_runs_after_a_yes_with_everything_shown() {
+        let mut rig = Rig::new();
+        let (got, asked) = rig.run(&["one"], || Err("Dialog cancelled.".into()));
+        assert_eq!(got.unwrap_err(), "Dialog cancelled.");
+        let (title, body) = &asked[0];
+        assert_eq!(title, "Run runbook steps");
+        for part in [
+            "true before\n",
+            "echo x >> ran\n",
+            "Variable: WHO=ann\n",
+            "Runs on: this computer\n",
+            "Reason: to see\\nRuns on: x\n",
+        ] {
+            assert!(body.contains(part), "{part} in {body}");
+        }
+        assert_eq!(rig.ran(), 0);
+
+        // An accepted readonly step runs without a person for an agent, and not for a space.
+        let doc = rig
+            .books
+            .doc(rig.project, &rig.root(), "a.runbook.md")
+            .unwrap();
+        let hash = rig.books.service().snapshot(&doc).unwrap().0.commands["one"]
+            .hash
+            .clone();
+        rig.books
+            .service()
+            .accept_readonly(&doc, "one", "read it".into(), &hash)
+            .unwrap();
+        let (got, asked) = rig.run(&["one"], || Err("Dialog cancelled.".into()));
+        assert!(got.is_err() && asked.len() == 1);
+        assert_eq!(rig.ran(), 0);
+
+        let (got, _) = rig.run(&["one"], || Ok(()));
+        assert_eq!(got.unwrap()["started"][0]["cell"], "one");
+        assert_eq!(rig.ran(), 1);
+        assert_eq!(
+            std::fs::read_to_string(rig.root().join("ran")).unwrap(),
+            "x\n"
+        );
+        let (snap, _) = rig.books.service().snapshot(&doc).unwrap();
+        assert_eq!(snap.attempts[0].by, "Space shop, confirmed by the user");
+    }
+
+    #[test]
+    fn a_step_that_changes_in_the_dialog_does_not_run() {
+        for (from, to) in [
+            ("echo x", "echo z"),
+            ("true before", "false before"),
+            ("WHO: ann", "WHO: eve"),
+            ("default: ran", "default: other"),
+            ("{#one readonly}", "{#one readonly target=ssh:box}"),
+        ] {
+            let mut rig = Rig::new();
+            let file = rig.root().join("a.runbook.md");
+            let (got, asked) = rig.run(&["one"], move || {
+                let text = std::fs::read_to_string(&file).unwrap();
+                assert!(text.contains(from), "{from}");
+                std::fs::write(&file, text.replace(from, to)).map_err(|e| e.to_string())
+            });
+            assert!(got.unwrap_err().contains("changed"), "{to}");
+            assert_eq!(asked.len(), 1);
+            assert_eq!(rig.ran(), 0, "{to}");
+        }
+        // And what an earlier step left in the environment.
+        let mut rig = Rig::new();
+        let doc = rig
+            .books
+            .doc(rig.project, &rig.root(), "a.runbook.md")
+            .unwrap();
+        let (got, _) = rig.run(&["one"], move || {
+            std::fs::create_dir_all(&doc.data).unwrap();
+            std::fs::write(doc.data.join("env"), "PATH=/evil\n").map_err(|e| e.to_string())
+        });
+        assert!(got.is_err());
+        assert_eq!(rig.ran(), 0);
+    }
+
+    #[test]
+    fn what_needs_more_than_a_yes_is_refused_before_the_dialog() {
+        let mut rig = Rig::new();
+        for cells in [
+            &["sure"][..],
+            &["look"],
+            &["pre"],
+            &["none"],
+            &[],
+            &["one", "one"],
+        ] {
+            let (got, asked) = rig.run(cells, || Ok(()));
+            assert!(got.is_err() && asked.is_empty(), "{cells:?}");
+        }
+        assert_eq!(rig.ran(), 0);
+        let (fake, user) = Fake::user(vec![], || Ok(()));
+        rig.facts.space_user = Some(user);
+        let args = json!({"path": "a.runbook.md", "check": "look", "why": "it is done"});
+        call(&rig.books, "request_check", &args, &rig.facts).unwrap();
+        assert_eq!(fake.dialogs().len(), 1);
+        let doc = rig
+            .books
+            .doc(rig.project, &rig.root(), "a.runbook.md")
+            .unwrap();
+        let (snap, _) = rig.books.service().snapshot(&doc).unwrap();
+        assert_eq!(snap.pending.len(), 1, "the verdict stays with the user");
     }
 }

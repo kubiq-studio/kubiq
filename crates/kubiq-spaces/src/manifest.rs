@@ -304,8 +304,8 @@ pub const NO_MCPS: [&str; 4] = [
 ];
 
 /// Servers that a space may not call. They make no sense without a conversation, or they give more
-/// than the card can say: a write that a conversation has to confirm. `crate::tools::REFUSED` has the single tools of the other servers.
-pub const NO_TOOLS: [&str; 11] = [
+/// than the card can say. `crate::tools::REFUSED` has the single tools of the other servers.
+pub const NO_TOOLS: [&str; 9] = [
     "kubiq-spaces",
     "kubiq-ask",
     "kubiq-mission",
@@ -315,8 +315,6 @@ pub const NO_TOOLS: [&str; 11] = [
     "kubiq-figure",
     "kubiq-canvas",
     "use-task",
-    "kubiq-sql-write",
-    "kubiq-store-write",
 ];
 
 /// A plain name: the parts of a consent key and of a mark are made of it.

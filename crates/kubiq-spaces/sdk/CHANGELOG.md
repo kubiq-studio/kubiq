@@ -25,6 +25,8 @@ What the user selects, and more of Kubiq. Each part has a table of its own in th
   `[[permissions.tools]]`. `tools.pick` asks the user for a database, a store or a tab for them.
 - **Browser.** The tools of `kubiq-browser` work in tabs from `browser_open` and in selected ones, and only on
   sites that the user allowed one by one. `browser_screenshot` is refused.
+- **Tools that run or write.** `run_cells` and `kernel` of `kubiq-notebook`, `request_run` and `request_check`
+  of `kubiq-runbook`, `kubiq-sql-write` and `kubiq-store-write` each need a yes of the user for each call.
 - **What the user selects** holds until the space closes, also after a reload. With "Remember for this
   space" in the dialog it holds the next time too. The permissions of the space list it, with "Remove".
 

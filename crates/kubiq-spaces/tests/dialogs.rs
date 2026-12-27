@@ -122,7 +122,8 @@ fn with_settings() -> (Harness, Did, Arc<Switches>) {
             {"id": "g1", "provider": "gitea", "label": "Own", "account": "me"}
         ], "answers": {"GET /user": {"body": {"login": "me"}}}},
         "instances": {"database": [
-            {"id": "d1", "name": "Sales", "driver": "postgres", "detail": "db.secret.example as admin"}
+            {"id": "d1#f00", "name": "Sales", "driver": "postgres", "project": "p1", "detail": "db.secret.example as admin"},
+            {"id": "d2#f00", "name": "Pay", "driver": "postgres", "project": "p2", "detail": "of a project out of reach"}
         ]}
     });
     let fake = Arc::new(Fake::parse(&scene.to_string()).unwrap());
@@ -514,8 +515,9 @@ fn a_database_is_selected_for_the_tools() {
     );
     let (pick, ask) = asked(&mut h);
     assert_eq!(ask.what, PickWhat::Database);
+    assert_eq!(ask.candidates.len(), 1, "only the project of the space");
     assert_eq!(ask.candidates[0].detail, "db.secret.example as admin");
-    give(&h, 1, pick, &["d9"], false);
+    give(&h, 1, pick, &["d2#f00"], false);
     h.line("q threw failed");
     run(
         &h,
@@ -524,10 +526,12 @@ fn a_database_is_selected_for_the_tools() {
     );
     let (pick, ask) = asked(&mut h);
     assert_eq!(ask.reason.as_deref(), Some("To count"));
-    give(&h, 1, pick, &["d1"], false);
+    give(&h, 1, pick, &["d1#f00"], false);
     let line = h.line("p gave");
     assert!(
-        line.text.contains("Sales") && !line.text.contains("secret.example"),
+        line.text.contains("Sales")
+            && !line.text.contains("secret.example")
+            && !line.text.contains("f00"),
         "{}",
         line.text
     );
@@ -536,7 +540,7 @@ fn a_database_is_selected_for_the_tools() {
         1,
         "say('q', k.tools.call('kubiq-sql-read', 'query', {}))",
     );
-    h.line("q gave [\"d1\"]");
+    h.line("q gave [\"d1#f00\"]");
     let all = held(&mut h, 1);
     assert_eq!((&*all[0].kind, all[0].until_close), ("Database", true));
 

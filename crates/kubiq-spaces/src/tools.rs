@@ -62,39 +62,57 @@ pub const READS: Table = &[
     ("kubiq-notebook", &["list_notebooks", "read_notebook"]),
     ("kubiq-tests", &["tests_config_get", "tests_results"]),
     ("kubiq-items", &["my_item", "my_pull_request"]),
-    (
-        "kubiq-sql-read",
-        &[
-            "list_connections",
-            "list_objects",
-            "describe_table",
-            "table_properties",
-            "object_properties",
-            "object_ddl",
-            "list_roles",
-            "list_tablespaces",
-            "list_settings",
-            "list_activity",
-            "preview_changes",
-            "export_dbml",
-            "query",
-            "collections",
-            "find",
-            "aggregate",
-            "sample_schema",
-            "get_blob",
-            "explain",
-            "analyze_plan",
-            "read_plan",
-            "compare_plans",
-            "try_index",
-        ],
-    ),
-    (
-        "kubiq-store-read",
-        &["connections", "roots", "list", "stat", "read_text"],
-    ),
+    ("kubiq-sql-read", SQL_READS),
+    ("kubiq-sql-write", SQL_READS),
+    ("kubiq-store-read", STORE_READS),
+    ("kubiq-store-write", STORE_READS),
 ];
+
+/// What both servers of the databases read.
+const SQL_READS: &[&str] = &[
+    "list_connections",
+    "list_objects",
+    "describe_table",
+    "table_properties",
+    "object_properties",
+    "object_ddl",
+    "list_roles",
+    "list_tablespaces",
+    "list_settings",
+    "list_activity",
+    "preview_changes",
+    "export_dbml",
+    "query",
+    "collections",
+    "find",
+    "aggregate",
+    "sample_schema",
+    "get_blob",
+    "explain",
+    "analyze_plan",
+    "read_plan",
+    "compare_plans",
+    "try_index",
+];
+
+/// What both servers of the stores read.
+const STORE_READS: &[&str] = &["connections", "roots", "list", "stat", "read_text"];
+
+/// What both servers of the databases do with a plan. It changes a file or a view, and no database.
+const PLANS: &[&str] = &["save_plan", "show_plan", "annotate_plan"];
+
+/// What changes a database.
+const SQL_CHANGES: &[&str] = &[
+    "execute",
+    "apply_changes",
+    "edit_rows",
+    "edit_documents",
+    "cancel_backend",
+    "terminate_backend",
+];
+
+/// What changes a store.
+const STORE_CHANGES: &[&str] = &["upload", "delete", "copy", "mkdir"];
 
 /// The tools that a space may call and that change something: a file, the board, a view of the
 /// window. A tool of an edition is in no table and counts as one of these.
@@ -144,20 +162,22 @@ pub const WRITES: Table = &[
             "insert_cell",
         ],
     ),
+    ("kubiq-runbook", RUN_STEPS),
     (
         "kubiq-notebook",
         &["edit_cell", "insert_cell", "delete_cell", "move_cell"],
     ),
+    ("kubiq-notebook", RUN_CELLS),
     ("kubiq-tests", RUN_CODE),
     ("kubiq-browser", BROWSER),
     (
         "kubiq-items",
         &["propose_line_comment", "propose_reply", "propose_summary"],
     ),
-    (
-        "kubiq-sql-read",
-        &["save_plan", "show_plan", "annotate_plan"],
-    ),
+    ("kubiq-sql-read", PLANS),
+    ("kubiq-sql-write", PLANS),
+    ("kubiq-sql-write", SQL_CHANGES),
+    ("kubiq-store-write", STORE_CHANGES),
 ];
 
 /// The browser of Kubiq, only in tabs of the space and on sites that the user allowed one by one. No
@@ -178,6 +198,11 @@ const BROWSER: &[&str] = &[
     "browser_set_viewport",
     "browser_wait_load",
 ];
+/// The tools of `kubiq-runbook` that need the user each time.
+const RUN_STEPS: &[&str] = &["request_run", "request_check"];
+
+/// The tools of `kubiq-notebook` that need the user each time.
+const RUN_CELLS: &[&str] = &["run_cells", "kernel"];
 
 /// The tools of `kubiq-tests` that start a program of the project. The card says so.
 const RUN_CODE: &[&str] = &["tests_list", "tests_run"];
@@ -196,16 +221,6 @@ pub const REFUSED: &[(&str, &[&str], &str)] = &[
         "the comment would carry the name of an agent. `tasks.comment` carries the name of the space",
     ),
     (
-        "kubiq-runbook",
-        &["request_run", "request_check"],
-        "the user answers it in the conversation of an agent",
-    ),
-    (
-        "kubiq-notebook",
-        &["run_cells", "kernel"],
-        "a cell can start any program, and no line of the manifest shows it",
-    ),
-    (
         "kubiq-tests",
         &["tests_cancel"],
         "it can stop a run of another project",
@@ -215,38 +230,57 @@ pub const REFUSED: &[(&str, &[&str], &str)] = &[
         &["comment_on_item", "set_item_state", "open_pull_request"],
         "it acts with the account of the user. Use `connections`",
     ),
+    ("kubiq-sql-read", EDITORS, EDITORS_WHY),
+    ("kubiq-sql-write", EDITORS, EDITORS_WHY),
+    ("kubiq-sql-read", &["export_table"], EXPORT_WHY),
+    ("kubiq-sql-write", &["export_table"], EXPORT_WHY),
     (
-        "kubiq-sql-read",
-        &[
-            "open_editor",
-            "read_editor",
-            "edit_editor",
-            "run_editor",
-            "propose",
-        ],
-        "the editor is one of the user, and its text could change just before the user runs it",
+        "kubiq-sql-write",
+        &["run_maintenance", "import_table", "backup_database"],
+        "it can run for an hour on a session that the agents share. Use `execute`",
     ),
     (
-        "kubiq-sql-read",
-        &["export_table"],
-        "it writes a file of any name, and the card would not say where. Use `query` and `fs`",
+        "kubiq-sql-write",
+        &["restore_database"],
+        "an archive can hold any statement, and no dialog can show them all. Use `execute`",
     ),
+    ("kubiq-store-read", &["download"], DOWNLOAD_WHY),
+    ("kubiq-store-write", &["download"], DOWNLOAD_WHY),
     (
         "kubiq-browser",
         &["browser_screenshot"],
         "a picture also shows frames and pictures of sites that are not allowed. Use `browser_get_content`",
     ),
     (
-        "kubiq-store-read",
-        &["download"],
-        "it can replace any file of the project, also one that runs. Use `read_text` and `fs`",
+        "kubiq-store-write",
+        &["presign"],
+        "the address opens the object for everybody who has it",
     ),
 ];
+
+const EDITORS: &[&str] = &[
+    "open_editor",
+    "read_editor",
+    "edit_editor",
+    "run_editor",
+    "propose",
+];
+const EDITORS_WHY: &str =
+    "the editor is one of the user, and its text could change just before the user runs it";
+const EXPORT_WHY: &str =
+    "it writes a file of any name, and the card would not say where. Use `query` and `fs`";
+const DOWNLOAD_WHY: &str =
+    "it can replace any file of the project, also one that runs. Use `read_text` and `fs`";
 
 /// The tools that run only after the user read the step and said yes, each time
 /// (`dialogs::AskUser::confirm`). Each one is in [`WRITES`] too. A test of an author asks for them in
 /// the same way.
-pub const CONFIRMS: Table = &[];
+pub const CONFIRMS: Table = &[
+    ("kubiq-runbook", RUN_STEPS),
+    ("kubiq-notebook", RUN_CELLS),
+    ("kubiq-sql-write", SQL_CHANGES),
+    ("kubiq-store-write", STORE_CHANGES),
+];
 
 fn has(table: Table, server: &str, tool: &str) -> bool {
     table
@@ -270,14 +304,25 @@ pub fn refused(server: &str, tool: &str) -> Option<&'static str> {
         .map(|(_, _, why)| *why)
 }
 
-/// Does the user confirm each call of this tool?
-pub fn confirms(server: &str, tool: &str) -> bool {
-    has(CONFIRMS, server, tool)
+/// Does the user confirm this call? The state of a kernel needs nobody, and `analyze` runs the
+/// statement of a tool that else only reads.
+#[cfg(feature = "engine")]
+pub fn confirms(server: &str, tool: &str, args: &serde_json::Value) -> bool {
+    match (server, tool) {
+        ("kubiq-notebook", "kernel") => args["action"] != "status",
+        ("kubiq-sql-read" | "kubiq-sql-write", "explain") => args["analyze"] == true,
+        _ => has(CONFIRMS, server, tool),
+    }
 }
 
 /// Does the tool start a program of the project?
 pub fn runs_code(server: &str, tool: &str) -> bool {
-    server == "kubiq-tests" && RUN_CODE.contains(&tool)
+    match server {
+        "kubiq-tests" => RUN_CODE.contains(&tool),
+        "kubiq-notebook" => RUN_CELLS.contains(&tool),
+        "kubiq-runbook" => tool == "request_run",
+        _ => false,
+    }
 }
 
 #[cfg(feature = "engine")]
@@ -607,7 +652,7 @@ mod engine {
             args: &Value,
         ) -> Result<Value, CallError> {
             let key = format!("{server}/{tool}");
-            if confirms(server, tool) || self.scene(|s| s.tools.confirms.contains(&key)) {
+            if confirms(server, tool, args) || self.scene(|s| s.tools.confirms.contains(&key)) {
                 user.confirm(Confirm {
                     title: format!("Run `{tool}` of `{server}`"),
                     body: serde_json::to_string_pretty(args).unwrap_or_default(),
@@ -664,6 +709,30 @@ mod engine {
     }
 
     /// A handler that is too late cannot open a dialog, so it does nothing.
+    #[test]
+    fn what_changes_something_outside_needs_the_user() {
+        let asks = |server: &str, tool: &str, args: Value| confirms(server, tool, &args);
+        for (server, tool) in [
+            ("kubiq-notebook", "run_cells"),
+            ("kubiq-runbook", "request_run"),
+            ("kubiq-runbook", "request_check"),
+            ("kubiq-sql-write", "execute"),
+            ("kubiq-sql-write", "terminate_backend"),
+            ("kubiq-store-write", "delete"),
+        ] {
+            assert!(asks(server, tool, json!({})), "{tool}");
+        }
+        assert!(asks("kubiq-notebook", "kernel", json!({})));
+        assert!(!asks(
+            "kubiq-notebook",
+            "kernel",
+            json!({"action": "status"})
+        ));
+        assert!(asks("kubiq-sql-read", "explain", json!({"analyze": true})));
+        assert!(!asks("kubiq-sql-read", "explain", json!({})));
+        assert!(!asks("kubiq-sql-write", "query", json!({})));
+    }
+
     #[test]
     fn a_call_that_is_over_asks_nobody() {
         let gate = Gate::default();

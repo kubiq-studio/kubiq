@@ -528,3 +528,27 @@ pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<
         });
     Ok(kernel)
 }
+
+#[cfg(all(test, unix))]
+impl Kernel {
+    /// A kernel that takes each message and never answers.
+    pub fn silent() -> Kernel {
+        let mut command = Command::new("sleep");
+        let (child, group) = kubiq_cells::process::spawn(command.arg("60")).unwrap();
+        Kernel {
+            key: Vec::new(),
+            session: "test".into(),
+            counter: 0,
+            shell: Socket::sink(),
+            control: Socket::sink(),
+            stdin: Socket::sink(),
+            readers: Vec::new(),
+            child: Arc::new(Mutex::new(child)),
+            connection_file: PathBuf::new(),
+            interrupt_mode: InterruptMode::Message,
+            group,
+            event: None,
+            language: None,
+        }
+    }
+}
