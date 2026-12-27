@@ -5,8 +5,8 @@ kind: tech
 status: current
 summary: What Kubiq keeps about a project so a search need not re-read it — a per-project level defaulting from an application setting, a full-text index that selects candidate files for the existing content search rather than answering it, and at `full` an in-memory symbol table the nav worker answers go-to-definition from.
 read_when: you are changing what Kubiq indexes, how a content search is answered, or what the indexing level means
-updated: 2026-12-24
-verified: 2026-12-07
+updated: 2026-12-27
+verified: 2026-12-27
 code_anchors: [crates/kubiq-host/src/index/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-host/src/index/admit.rs, crates/kubiq-host/src/nav/references.rs, crates/kubiq-code/src/project.rs, crates/kubiq-host/src/index/text.rs, crates/kubiq-host/src/index/symbols.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/nav/lookup.rs, crates/kubiq-host/src/index/ceiling.rs, crates/kubiq-host/src/search/worker.rs, crates/kubiq-host/src/search/hits.rs, crates/kubiq-host/src/search/walk.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/sink/project.rs]
 depends_on: [tech-architecture, tech-transport, tech-structure, feat-workbench]
 ---
@@ -73,7 +73,8 @@ once: turning indexing off frees the disk while the dialog is still up.
 `kubiq_code::supertypes` records by name (`extends`, `implements`, a base list, `impl Trait for`,
 a trait's bounds, Go's embedded types, Python's bases). Two maps beside them, name → files and
 type → files, make a lookup one hash probe. It is the same extraction the Outline runs, so the
-table and the Outline agree about what a definition is. The project tier parses under its own
+table and the Outline agree about what a definition is. The Outline adds rows of its own, such as
+fields and constructors (`kubiq_code::outline`), and the table never holds them. The project tier parses under its own
 limits, not the Outline's: a file up to `kubiq_code::PROJECT_MAX_BYTES` (1 MiB, the index's own
 `MAX_FILE_BYTES`) and up to `PROJECT_MAX_DEFS` (50 000) definitions, counted in reading order after
 a method that the grammar also names a function is counted once. The Outline keeps its 512 KiB and

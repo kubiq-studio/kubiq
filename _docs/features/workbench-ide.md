@@ -5,8 +5,8 @@ kind: feature
 status: draft
 summary: The rail's IDE mode — the project's file explorer and its right-click menu, the editor tabs each open file is a panel of, the viewer that draws one by kind, Markdown reading width and its minimap, diagrams and Excalidraw scenes, the image editor over any picture, and how a file is saved.
 read_when: you are changing the explorer tree, the editor tabs, what a file panel draws, which viewer draws it, how a diagram is rendered or cached, capturing the window, editing a picture, or saving a file
-updated: 2026-12-25
-verified: 2026-12-25
+updated: 2026-12-27
+verified: 2026-12-27
 code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/node.rs, crates/kubiq/src/state/tree.rs, crates/kubiq/src/state/item.rs, crates/kubiq/src/ext/facet.rs, crates/kubiq/src/ui/item.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/pictures.rs, crates/kubiq/src/state/diagrams/colours.rs, crates/kubiq/src/state/diagrams/text.rs, crates/kubiq/src/state/diagrams/style.rs, crates/kubiq/src/state/diagrams/check.rs, crates/kubiq/src/state/zoom.rs, crates/kubiq/src/ui/viewer/zoom_modal.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly
@@ -1255,16 +1255,44 @@ compiled once for the life of the process. Bash and PHP have an outline too. `tr
 ships no tags query, so `crates/kubiq-code/queries/bash/tags.scm` names its functions. Markdown
 headings nest by level: `queries/markdown/tags.scm` captures the grammar's `section` around an ATX
 heading, so an `h2` is a child of the `h1` before it and a heading ends where its section ends. A
-setext heading opens no section and covers its own lines only. The panel
-(`ui/outline.rs`) draws a nested tree. `tree_rows(defs, filter, by_name, folded)` is the pure
-function that computes the rows. A node with children has a fold chevron. Fold state is kept in
-`AppState::outline_folded`, keyed by name and line. It is emptied when the outline changes to
-another tab. The filter bar holds a case-insensitive name filter. A match keeps its ancestors, and
-folds are ignored while a filter is set. Two toggles sit in the filter bar. `F` is "Follow cursor",
-on by default: it lights the row of `enclosing_index(defs, caret_line)` and scrolls it to the
-centre when the caret moves to another definition. When a fold hides that row, the nearest ancestor
-on screen is lit. A row is keyed by its definition's index, not its line. `Az` sorts siblings by name
-and keeps the nesting. Both toggles live in memory only. A click on a row still goes to its line.
+setext heading opens no section and covers its own lines only.
+
+**The panel lists more than the tags.** `kubiq_code::outline(text, ext)`
+(`crates/kubiq-code/src/outline.rs`) starts from the definitions of `extract` and adds the rows only
+an outline wants: constructors, fields, enum constants, records, a script's entry point, and the
+fenced code blocks and tables of a Markdown file. Each `Def` also carries `Facts`: visibility,
+parameters, return type, annotations, `static`, `abstract`, `async` and `synchronized`, a heading's
+level and words, and the count of `TODO` marks. The per-language queries are
+`crates/kubiq-code/queries/<grammar>/outline.scm`. `extract`, the project's symbol table and go to
+definition never see these rows.
+
+`tree_rows(defs, options, folded)` (`crates/kubiq-code/src/tree.rs`) is the pure function that
+computes the rows. A row is a definition, a group header, or a set of overloads. Methods of one name
+under one parent fold into one `×N overloads` row. A node with children has a fold chevron. Fold
+state is kept in `AppState::outline_folded`, keyed by name and line. `AppState::outline_hidden`
+holds the kinds the reader turned off. Both are emptied when the outline changes to another tab.
+
+The panel (`ui/outline.rs`) draws, from the top:
+
+- **The filter bar.** A case-insensitive filter on the name. A match keeps its ancestors, and folds
+  are ignored while a filter is set. A prefix limits the filter to one kind (`m:record`), and `@name`
+  matches an annotation. Four switches sit beside it: `Az` sorts siblings by name and keeps the
+  nesting, "Group by kind" puts a header over each group of members, "Follow cursor" is on by
+  default, and "Collapse all" becomes "Expand all" when every node is folded. The group switch
+  follows the language until the reader sets it (`AppState::outline_by_kind`). The switches live in
+  memory only.
+- **The hint line.** Prefixes and annotations that this file has, and the count of symbols. While a
+  filter is set, it reads `3 of 19`.
+- **The breadcrumbs.** The definition that holds the caret, after its ancestors. A click goes to one.
+- **The tree.** Each row has indent guides, a visibility mark, a kind badge, the name, the signature,
+  chips and the line number. A static name is underlined and an abstract name is italic. In a narrow
+  panel the signature is cut first, then a long chip, then the name. The line number is never cut.
+- **The kind chips.** One for each kind in the file, with its count. A click hides or shows the kind.
+
+"Follow cursor" lights the row of `enclosing_index(defs, caret_line)` and scrolls it to the centre
+when the caret moves to another definition. When a fold hides that row, the nearest ancestor on
+screen is lit. When nothing matches, the panel offers **Clear filter**. A click on a row goes to its
+line.
 
 **A name resolves inside its file.** `kubiq_code::resolve_local(text, ext, byte)` takes the
 identifier under the offset and returns a `Local`: the byte ranges of its definitions, and every
@@ -1372,6 +1400,19 @@ and a switch to another project clear it. A `secondary`+`shift`+click or a `shif
 name also clears it. Every jump is a new entry in the window's history (`History::jump`), so `ctrl--`
 returns to the spot before the jump. `settle_nav` alone keeps one entry per file and would fold the
 jump into it.
+
+**`secondary` over a name makes it a link.** The component underlines a name only on a pointer move
+with `secondary` held, and its click follows only an underlined name. So a press of the key with the
+pointer at rest did nothing. The workbench root listens for a modifier change
+(`ui::code_nav::modifiers_changed`). While the pointer is on a code buffer
+(`AppState::code_nav_hovered`), it sends the buffer a pointer move at the same place with the new
+modifiers. The underline then comes with the key and goes with it.
+
+`secondary`+click on a reference goes to its definition. On a definition it opens the references
+popover. A definition that `kubiq_code::symbols` lists (`shared_definition` in `app/code_nav.rs`) can
+have a reader in any file, so the popover asks the project with `FindReferences`. The hits of the
+file on screen come first (`ProjectHits::lead_with`). A local or a parameter has no reader outside
+its file, so its popover lists the file's own occurrences and asks nothing.
 
 **Navigation across the project (`D258`).** When `resolve_local` has no binding for a name,
 `LocalDefinitions` asks `kubiq_code::symbol_at` whether the offset is on an identifier node. A

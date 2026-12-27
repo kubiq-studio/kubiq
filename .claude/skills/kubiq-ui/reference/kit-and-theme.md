@@ -17,6 +17,7 @@ thread-local — a call site never learns which palette answered.
 | Terminal | `selection_background`, `link_underline`, `link_underline_hover` | Selected cells in a pane; the OSC 8 / detected-URL underline |
 | Border | `border`, `border_focus` | Ordinary separation; the focused edge |
 | Status | `danger`, `success`, `warning`, `info` + a `_soft` each | Agent and process states, and the fills behind them |
+| Symbols | `symbol_type`, `symbol_function`, `symbol_constructor`, `symbol_field`, `symbol_constant`, `symbol_entry`, `symbol_annotation`, `symbol_ground(ink)` | The outline's kind badges and chips, each derived from an existing token |
 | Agent control | `agent_controlled`, `agent_controlled_soft` | What an agent drives: the left edge, tab mark and chip of an agent-controlled SQL panel, an agent's comment, the Agent mark and the `@agent` toggle in the plan rail, and the ground behind the chip |
 | Highlight | `highlight(HighlightColour)`, `highlight_ink(HighlightColour)` | A block highlight on an annotated document: the soft fill, and the ink of the margin dot and `●` chip — derived from the status group, purple mixed from red and blue |
 | Ribbon | `ribbon_alpha`, `ribbon_beta`, `ribbon_ink`, `ribbon_experimental`, `ribbon_experimental_ink` | The build-channel ribbon, and Git mode's experimental ribbon — same values in every palette |

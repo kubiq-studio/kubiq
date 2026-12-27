@@ -276,6 +276,15 @@ categories:
     view-wrap:
       goal: long lines wrap onto further lines instead of being cut off — a line turning back under itself
       keywords: [wrap, word wrap, soft wrap, lines, overflow, fold]
+    view-by-kind:
+      goal: a tree's rows are gathered under a heading for each kind — two headings with their rows indented between them
+      keywords: [group, kind, type, category, section, outline]
+    view-collapse-all:
+      goal: close every open branch of a tree — two arrows that meet
+      keywords: [collapse, fold, close, all, tree, outline]
+    view-expand-all:
+      goal: open every closed branch of a tree — two arrows that part
+      keywords: [expand, unfold, open, all, tree, outline]
     explorer-follow:
       goal: the explorer tracks the file in the active editor — a crosshair locating it
       keywords: [follow, locate, reveal, crosshair, target, sync]

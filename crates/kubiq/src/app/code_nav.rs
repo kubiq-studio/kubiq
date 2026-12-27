@@ -88,7 +88,7 @@ impl AppState {
                         .map(|buffer| buffer.read(cx).text().position_to_offset(&word.start));
                     if let Some(offset) = offset {
                         match ask {
-                            Ask::Occurrences => _ = this.open_code_nav(&key, offset, true, cx),
+                            Ask::Occurrences => _ = this.open_occurrences(&key, offset, false, cx),
                             Ask::Definitions => _ = this.open_code_nav(&key, offset, false, cx),
                             Ask::Project => _ = this.find_definition_in_project(&key, offset, cx),
                         }
@@ -117,6 +117,27 @@ impl AppState {
         self.cancel_popover_nav();
         self.code_nav = self.code_nav_for(key, offset, occurrences, cx);
         self.code_nav.is_some()
+    }
+
+    /// Open the occurrences popover for the name at `offset`. On a definition other files can
+    /// name, the project answers, because the file alone would hide those references. A parameter,
+    /// a local, or a use of a name the file defines stays in the file. A name the file does not
+    /// define is asked of the project. Returns whether the popover opened.
+    fn open_occurrences(&mut self, key: &str, offset: usize, caret: bool, cx: &App) -> bool {
+        self.on_shared_definition(key, offset, cx)
+            && self.find_occurrences_in_project(key, offset, caret, cx)
+            || self.open_code_nav(key, offset, true, cx)
+            || self.find_occurrences_in_project(key, offset, caret, cx)
+    }
+
+    /// Whether `offset` is on the name of a definition the project's symbol table also holds.
+    fn on_shared_definition(&self, key: &str, offset: usize, cx: &App) -> bool {
+        self.file(key, cx).is_some_and(|file| {
+            file.buffer().is_some_and(|buffer| {
+                let text = buffer.read(cx).text().to_string();
+                shared_definition(&text, &kubiq_code::extension(&file.path), offset)
+            })
+        })
     }
 
     fn code_nav_for(
@@ -263,10 +284,8 @@ impl AppState {
         let Some(buffer) = self.file(key, cx).and_then(|file| file.buffer()).cloned() else {
             return false;
         };
-        let opened = offset_at(buffer.read(cx), position).is_some_and(|offset| {
-            self.open_code_nav(key, offset, true, cx)
-                || self.find_occurrences_in_project(key, offset, false, cx)
-        });
+        let opened = offset_at(buffer.read(cx), position)
+            .is_some_and(|offset| self.open_occurrences(key, offset, false, cx));
         if opened {
             buffer.update(cx, |state, cx| state.focus(window, cx));
         }
@@ -283,9 +302,7 @@ impl AppState {
         else {
             return;
         };
-        if !self.open_code_nav(key, offset, true, cx) {
-            self.find_occurrences_in_project(key, offset, true, cx);
-        }
+        self.open_occurrences(key, offset, true, cx);
         cx.notify();
     }
 
@@ -378,7 +395,8 @@ impl AppState {
             name: at.name.clone(),
             text_matches: false,
         });
-        let hits = ProjectHits::new(nav_id, at.project, at.name, false);
+        let mut hits = ProjectHits::new(nav_id, at.project, at.name, false);
+        hits.lead_with(at.path);
         self.code_nav = Some(CodeNav {
             project: at.project,
             key: key.to_string(),
@@ -898,6 +916,20 @@ fn occurrences_title(hits: &ProjectHits) -> String {
     }
 }
 
+/// Whether `offset` is on the name of a definition [`kubiq_code::symbols`] lists: a function, a
+/// type, a method, a constant. A parameter or a local variable is not one.
+fn shared_definition(text: &str, ext: &str, offset: usize) -> bool {
+    let Some(token) = kubiq_code::symbol_at(text, ext, offset) else {
+        return false;
+    };
+    let before = &text[..token.start];
+    let line = before.matches('\n').count() as u32 + 1;
+    let col = (token.start - before.rfind('\n').map_or(0, |at| at + 1)) as u32;
+    kubiq_code::symbols(text, ext)
+        .iter()
+        .any(|symbol| symbol.line == line && symbol.col == col)
+}
+
 /// What the syntax around a name says to the host's definition lookup, best effort and from the
 /// text alone: the kind of position, the receiver and the qualifier.
 ///
@@ -1053,6 +1085,19 @@ mod tests {
         );
         let start = text.rfind(".area").unwrap() + 1;
         assert_eq!(hints(text, "rs", start..start + 4).2, None);
+    }
+
+    #[test]
+    fn a_definition_other_files_can_name_is_told_from_a_local() {
+        let text = "fn area(width: u32) -> u32 {\n    let dx = width;\n    dx\n}\nfn main() {\n    area(2);\n}\n";
+        let on = |needle| shared_definition(text, "rs", at(text, needle).start);
+        assert!(on("area"));
+        assert!(on("main"));
+        assert!(!on("width"), "a parameter");
+        assert!(!on("dx"), "a local");
+        assert!(!on("area(2)"), "a reference");
+        // A caret just after the name is on it.
+        assert!(shared_definition(text, "rs", at(text, "area").end));
     }
 
     #[test]

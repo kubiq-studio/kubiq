@@ -13,9 +13,13 @@ use std::sync::{Mutex, OnceLock};
 
 use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator, Tree};
 
+mod outline;
 mod project;
+mod tree;
 
+pub use outline::{Facts, Visibility, outline};
 pub use project::{Supertypes, Symbol, classify, supertypes, symbols};
+pub use tree::{Item, TreeOptions, TreeRow, filter_needle, tree_rows};
 
 /// The heading query `tree-sitter-md` does not ship. See the file's own comment.
 const MARKDOWN_TAGS: &str = include_str!("../queries/markdown/tags.scm");
@@ -56,7 +60,7 @@ pub const PROJECT_MAX_DEFS: usize = 50_000;
 
 /// What a definition is, as far as a list of them goes. Taken from the capture name's suffix after
 /// `definition.`, which is the only vocabulary the grammars agree on.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum DefKind {
     Function,
     Method,
@@ -68,6 +72,17 @@ pub enum DefKind {
     Macro,
     Property,
     Heading,
+    // The kinds below come only from [`outline`]. [`extract`] and the project tier never answer one.
+    Enum,
+    Record,
+    Constructor,
+    Field,
+    Variable,
+    /// The code a script runs when it is started: Python's `if __name__ == "__main__"`.
+    Entry,
+    /// A fenced code block of a document.
+    Code,
+    Table,
     /// A suffix this build does not know. Grammars add captures between releases, and a definition
     /// drawn under a blank sigil is better than one silently dropped.
     Other,
@@ -100,11 +115,141 @@ impl DefKind {
             DefKind::Interface => "I",
             DefKind::Type => "T",
             DefKind::Module => "mod",
-            DefKind::Constant => "c",
+            DefKind::Constant => "K",
             DefKind::Macro => "!",
             DefKind::Property => "p",
             DefKind::Heading => "#",
+            DefKind::Enum => "E",
+            DefKind::Record => "R",
+            DefKind::Constructor => "new",
+            DefKind::Field => "f",
+            DefKind::Variable => "v",
+            DefKind::Entry => "▶",
+            DefKind::Code => "{}",
+            DefKind::Table => "⊞",
             DefKind::Other => "·",
+        }
+    }
+
+    /// The name of a list of these.
+    pub fn plural(self) -> &'static str {
+        match self {
+            DefKind::Function => "Functions",
+            DefKind::Method => "Methods",
+            DefKind::Class => "Classes",
+            DefKind::Interface => "Interfaces",
+            DefKind::Type => "Types",
+            DefKind::Module => "Modules",
+            DefKind::Constant => "Constants",
+            DefKind::Macro => "Macros",
+            DefKind::Property => "Properties",
+            DefKind::Heading => "Headings",
+            DefKind::Enum => "Enums",
+            DefKind::Record => "Records",
+            DefKind::Constructor => "Constructors",
+            DefKind::Field => "Fields",
+            DefKind::Variable => "Variables",
+            DefKind::Entry => "Entry point",
+            DefKind::Code => "Code blocks",
+            DefKind::Table => "Tables",
+            DefKind::Other => "Other",
+        }
+    }
+
+    /// The name of one of these, for a sentence.
+    pub fn one(self) -> &'static str {
+        match self {
+            DefKind::Function => "function",
+            DefKind::Method => "method",
+            DefKind::Class => "class",
+            DefKind::Interface => "interface",
+            DefKind::Type => "type",
+            DefKind::Module => "module",
+            DefKind::Constant => "constant",
+            DefKind::Macro => "macro",
+            DefKind::Property => "property",
+            DefKind::Heading => "heading",
+            DefKind::Enum => "enum",
+            DefKind::Record => "record",
+            DefKind::Constructor => "constructor",
+            DefKind::Field => "field",
+            DefKind::Variable => "variable",
+            DefKind::Entry => "entry point",
+            DefKind::Code => "code block",
+            DefKind::Table => "table",
+            DefKind::Other => "definition",
+        }
+    }
+
+    /// The prefixes that name this kind in a filter, as in `m:record`. The first is the short one.
+    pub fn keys(self) -> &'static [&'static str] {
+        match self {
+            DefKind::Function => &["fn", "function"],
+            DefKind::Method => &["m", "method"],
+            DefKind::Class => &["c", "class"],
+            DefKind::Interface => &["i", "interface"],
+            DefKind::Type => &["t", "type"],
+            DefKind::Module => &["mod"],
+            DefKind::Constant => &["k", "const"],
+            DefKind::Macro => &["macro"],
+            DefKind::Property => &["p", "prop"],
+            DefKind::Heading => &["h"],
+            DefKind::Enum => &["e", "enum"],
+            DefKind::Record => &["r", "record"],
+            DefKind::Constructor => &["new", "ctor"],
+            DefKind::Field => &["f", "field"],
+            DefKind::Variable => &["v", "var"],
+            DefKind::Entry => &["main"],
+            DefKind::Code => &["code"],
+            DefKind::Table => &["table"],
+            DefKind::Other => &[],
+        }
+    }
+
+    /// The group this kind is listed under when the outline groups by kind.
+    pub fn group(self) -> Group {
+        match self {
+            DefKind::Class
+            | DefKind::Interface
+            | DefKind::Type
+            | DefKind::Module
+            | DefKind::Enum
+            | DefKind::Record => Group::Types,
+            DefKind::Constant => Group::Constants,
+            DefKind::Field | DefKind::Variable => Group::Fields,
+            DefKind::Property => Group::Properties,
+            DefKind::Constructor => Group::Constructors,
+            DefKind::Function | DefKind::Method | DefKind::Macro => Group::Functions,
+            DefKind::Entry => Group::Entry,
+            DefKind::Heading | DefKind::Code | DefKind::Table | DefKind::Other => Group::Other,
+        }
+    }
+}
+
+/// A group of kinds, in the order the outline lists them.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Group {
+    Types,
+    Constants,
+    Fields,
+    Properties,
+    Constructors,
+    Functions,
+    Entry,
+    Other,
+}
+
+impl Group {
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::Types => "Types",
+            Group::Constants => "Constants",
+            Group::Fields => "Fields",
+            Group::Properties => "Properties",
+            Group::Constructors => "Constructors",
+            Group::Functions => "Methods",
+            Group::Entry => "Entry point",
+            Group::Other => "Other",
         }
     }
 }
@@ -126,6 +271,8 @@ pub struct Def {
     pub parent: Option<usize>,
     /// The number of definitions above this one in the chain of parents.
     pub depth: u32,
+    /// What [`outline`] read about the definition. Empty from [`extract`].
+    pub facts: Facts,
 }
 
 /// An identifier in the text, as a byte range.
@@ -221,8 +368,9 @@ fn language_of(ext: &str) -> Option<(&'static str, Language, &'static str)> {
 /// a typical file, and every call here needs one or two.
 ///
 /// `id` is the grammar's id from [`language_of`], and `locals` tells the two queries of one grammar
-/// apart. A query that does not compile is remembered as `None` too. Each compiled query is leaked:
-/// there are at most two for each grammar, and they live as long as the process does.
+/// apart. The outline's query has an id of its own. A query that does not compile is remembered as
+/// `None` too. Each compiled query is leaked: there are at most three for each grammar, and they
+/// live as long as the process does.
 fn compiled(
     id: &'static str,
     locals: bool,
@@ -362,6 +510,7 @@ fn tagged(
                 end_line: last as u32 + 1,
                 parent: None,
                 depth: 0,
+                facts: Facts::default(),
             },
             start: node.start_byte(),
             end: node.end_byte(),
@@ -424,24 +573,31 @@ fn nested_within(
     raws.truncate(keep);
 
     // Nesting last, so every `parent` index is into the final list.
+    let spans: Vec<_> = raws.iter().map(|raw| (raw.start, raw.end)).collect();
+    for (raw, (parent, depth)) in raws.iter_mut().zip(nest(&spans)) {
+        raw.def.parent = parent;
+        raw.def.depth = depth;
+    }
+    raws
+}
+
+/// The parent and the depth of each byte range: the innermost range before it in the list that
+/// strictly contains it. The ranges are sorted by start, the outer one first.
+fn nest(spans: &[(usize, usize)]) -> Vec<(Option<usize>, u32)> {
+    let mut placed = Vec::with_capacity(spans.len());
     let mut stack: Vec<usize> = Vec::new();
-    for index in 0..raws.len() {
-        let (start, end) = (raws[index].start, raws[index].end);
+    for (index, &(start, end)) in spans.iter().enumerate() {
         while let Some(&top) = stack.last() {
-            let outer = &raws[top];
-            let contains = outer.start <= start
-                && end <= outer.end
-                && (outer.start, outer.end) != (start, end);
-            if contains {
+            let outer = spans[top];
+            if outer.0 <= start && end <= outer.1 && outer != (start, end) {
                 break;
             }
             stack.pop();
         }
-        raws[index].def.parent = stack.last().copied();
-        raws[index].def.depth = stack.len() as u32;
+        placed.push((stack.last().copied(), stack.len() as u32));
         stack.push(index);
     }
-    raws
+    placed
 }
 
 /// The definition a line falls in: the innermost one whose lines contain it.
@@ -471,75 +627,6 @@ pub fn enclosing_index(defs: &[Def], line: u32) -> Option<usize> {
                 .max_by_key(|(_, def)| def.start_line)
         })
         .map(|(index, _)| index)
-}
-
-/// One row of the outline tree: an index into the definitions, and whether that definition has
-/// children of its own.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct TreeRow {
-    pub index: usize,
-    pub has_children: bool,
-}
-
-/// The rows the outline tree draws, in order.
-///
-/// `filter` is a case-insensitive substring of the name. A match keeps its ancestors. While a
-/// filter is set, `folded` is ignored so that every match shows. With `by_name`, siblings sort by
-/// name and the nesting stays. `folded` answers for one definition whether its children are hidden.
-pub fn tree_rows(
-    defs: &[Def],
-    filter: &str,
-    by_name: bool,
-    folded: impl Fn(&Def) -> bool,
-) -> Vec<TreeRow> {
-    let needle = filter.trim().to_lowercase();
-    let filtering = !needle.is_empty();
-    let mut keep = vec![!filtering; defs.len()];
-    if filtering {
-        for (index, def) in defs.iter().enumerate() {
-            if def.name.to_lowercase().contains(&needle) {
-                let mut at = Some(index);
-                while let Some(i) = at {
-                    if keep[i] {
-                        break;
-                    }
-                    keep[i] = true;
-                    at = defs[i].parent;
-                }
-            }
-        }
-    }
-    let mut children: Vec<Vec<usize>> = vec![Vec::new(); defs.len()];
-    let mut roots = Vec::new();
-    for (index, def) in defs.iter().enumerate() {
-        match def.parent {
-            Some(parent) if parent < defs.len() => children[parent].push(index),
-            _ => roots.push(index),
-        }
-    }
-    if by_name {
-        let key = |i: &usize| defs[*i].name.to_lowercase();
-        roots.sort_by_key(key);
-        for list in &mut children {
-            list.sort_by_key(key);
-        }
-    }
-    let mut rows = Vec::new();
-    let mut stack: Vec<usize> = roots.into_iter().rev().collect();
-    while let Some(index) = stack.pop() {
-        if !keep[index] {
-            continue;
-        }
-        let has_children = !children[index].is_empty();
-        rows.push(TreeRow {
-            index,
-            has_children,
-        });
-        if has_children && (filtering || !folded(&defs[index])) {
-            stack.extend(children[index].iter().rev());
-        }
-    }
-    rows
 }
 
 /// Nodes that name something, across the grammars in `grammar`. Comments and strings are never one.
@@ -1452,6 +1539,7 @@ mod outer {
             end_line: line,
             parent,
             depth,
+            facts: Facts::default(),
         }
     }
 
@@ -1464,14 +1552,36 @@ mod outer {
         ]
     }
 
+    /// The names of the rows, all of which stand for a definition.
     fn names(defs: &[Def], rows: &[TreeRow]) -> Vec<String> {
-        rows.iter().map(|r| defs[r.index].name.clone()).collect()
+        rows.iter()
+            .map(|r| match r.item {
+                Item::Def(index) => defs[index].name.clone(),
+                ref other => panic!("not a definition: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// The rows for a filter and an order, with no groups and no hidden kinds.
+    fn rows_of(
+        defs: &[Def],
+        filter: &str,
+        by_name: bool,
+        folded: impl Fn(&(String, u32)) -> bool,
+    ) -> Vec<TreeRow> {
+        let options = TreeOptions {
+            filter,
+            by_name,
+            by_kind: false,
+            hidden: &HashSet::new(),
+        };
+        tree_rows(defs, &options, folded)
     }
 
     #[test]
     fn tree_rows_keep_source_order_and_report_children() {
         let defs = tree();
-        let rows = tree_rows(&defs, "", false, |_| false);
+        let rows = rows_of(&defs, "", false, |_| false);
         assert_eq!(names(&defs, &rows), ["Zed", "run", "Alpha", "beta"]);
         assert!(rows[0].has_children && !rows[1].has_children);
     }
@@ -1479,23 +1589,24 @@ mod outer {
     #[test]
     fn tree_rows_hide_the_children_of_a_folded_node() {
         let defs = tree();
-        let rows = tree_rows(&defs, "", false, |d| d.name == "Zed");
+        let rows = rows_of(&defs, "", false, |key| *key == ("Zed".to_string(), 1));
         assert_eq!(names(&defs, &rows), ["Zed", "beta"]);
+        assert!(rows[0].has_children && !rows[0].open);
     }
 
     #[test]
     fn tree_rows_sort_siblings_by_name_and_keep_nesting() {
         let defs = tree();
-        let rows = tree_rows(&defs, "", true, |_| false);
+        let rows = rows_of(&defs, "", true, |_| false);
         assert_eq!(names(&defs, &rows), ["beta", "Zed", "Alpha", "run"]);
     }
 
     #[test]
     fn tree_rows_filter_keeps_ancestors_and_ignores_folds() {
         let defs = tree();
-        let rows = tree_rows(&defs, "ALPH", false, |_| true);
+        let rows = rows_of(&defs, "ALPH", false, |_| true);
         assert_eq!(names(&defs, &rows), ["Zed", "Alpha"]);
-        assert!(tree_rows(&defs, "nothing", false, |_| false).is_empty());
+        assert!(rows_of(&defs, "nothing", false, |_| false).is_empty());
     }
 
     #[test]

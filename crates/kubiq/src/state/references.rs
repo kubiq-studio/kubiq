@@ -41,6 +41,8 @@ pub struct ProjectHits {
     groups: Vec<FileHits>,
     group_of: HashMap<String, usize>,
     counts: [usize; 3],
+    /// The file [`Self::shown`] draws first.
+    lead: Option<String>,
     /// `ReferencesFinished` arrived.
     pub finished: bool,
     /// The host hit its occurrence ceiling.
@@ -58,9 +60,16 @@ impl ProjectHits {
             groups: Vec::new(),
             group_of: HashMap::new(),
             counts: [0; 3],
+            lead: None,
             finished: false,
             truncated: false,
         }
+    }
+
+    /// Keep the hits of `path` first, whatever order they arrive in: the file the reader is in
+    /// must not fall past the popover's limit. Called before the first batch.
+    pub fn lead_with(&mut self, path: String) {
+        self.lead = Some(path);
     }
 
     /// Add one batch. Each hit goes to its file's group.
@@ -111,10 +120,14 @@ impl ProjectHits {
         self.hits.is_empty()
     }
 
-    /// The first `limit` hits in the order a list grouped by file draws them.
+    /// The first `limit` hits in the order a list grouped by file draws them, the leading file
+    /// first ([`Self::lead_with`]).
     pub fn shown(&self, limit: usize) -> impl Iterator<Item = &NavHit> {
+        let leads = |group: &&FileHits| Some(&group.path) == self.lead.as_ref();
         self.groups
             .iter()
+            .filter(leads)
+            .chain(self.groups.iter().filter(move |group| !leads(group)))
             .flat_map(|group| group.hits.iter().map(|&index| &self.hits[index]))
             .take(limit)
     }
@@ -371,6 +384,10 @@ mod tests {
         assert_eq!(list.counts(), (1, 1, 1));
         let lines: Vec<u32> = list.shown(10).map(|h| h.line).collect();
         assert_eq!(lines, vec![1, 3, 2]);
+        let mut led = list.clone();
+        led.lead_with("a.rs".into());
+        let lines: Vec<u32> = led.shown(2).map(|h| h.line).collect();
+        assert_eq!(lines, vec![2, 1], "the reader's own file comes first");
         let state = ReferencesState::default();
         assert_eq!(
             state.shown_in(&all[0]),

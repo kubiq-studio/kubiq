@@ -18,9 +18,19 @@ tab.
 
 | Part | What it does |
 |---|---|
-| Row | One definition: a short mark for its kind, its name, and its line number on the right |
-| Lit row | The definition the caret is in, so you can see where you are in a long file |
-| Kind mark | `fn` function, `m` method, `C` class, struct or enum, `I` interface or trait, `T` type, `mod` module, `c` constant or field, `!` macro, `p` property, `#` heading |
+| Filter field | Keeps the rows whose name has your text. `m:` keeps only methods, `k:` only constants, and `@Service` only what has that annotation |
+| **Az** | Sorts by name in place of file order |
+| **Group by kind** | Puts types, constants, fields, constructors and methods under their own headers |
+| **Follow cursor** | Keeps the row of the caret lit and in view |
+| **Collapse all** | Folds every row. Click it again to open them |
+| Path line | Where the caret is, from the outer class or heading in. Click a part to go there |
+| Row | One definition: its visibility, a mark for its kind, its name, its parameters and type, and its line number on the right |
+| Visibility | `+` public, `#` protected, `~` package, `−` private |
+| Kind mark | `fn` function, `m` method, `new` constructor, `C` class or struct, `E` enum, `R` record, `I` interface or trait, `T` type, `mod` module, `K` constant, `f` field, `!` macro, `p` property, `▶` entry point, `H1` to `H6` heading, `{}` code block, `⊞` table |
+| Kind buttons | At the bottom, one for each kind in the file. Click one to hide or show that kind |
+
+An underlined name is static, and a name in italics is abstract. Hover over a row to see its full
+signature and annotations.
 
 The panel reads the file as you edit it and refreshes a moment after you stop typing. It understands
 Rust, Python, JavaScript, TypeScript, Go, Java, C, C#, Swift and Markdown.
@@ -30,6 +40,7 @@ and the same key brings it back.
 
 ## What you can do here
 
+- Right-click a row and choose **Find occurrences** to see where the name is used.
 - Move around a long file in the editor: [The editor](workbench-editor).
 - Save a line you will come back to: [Bookmarks](workbench-bookmarks).
 - Find a word across the project instead: [Search](workbench-search).
@@ -38,6 +49,7 @@ and the same key brings it back.
 ## When something goes wrong
 
 - The panel says `No file open.`: open a file, and the list fills.
+- No row matches your filter: click **Clear filter**.
 - It says `No outline for this file type.`: the file's language is not one the outline reads.
 - It says `No definitions in this file.`: the file is one of those languages but has nothing to list.
 - `No definitions in this file.` for a very large file: the outline skips files over 512 KB.

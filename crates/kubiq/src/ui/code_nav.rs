@@ -16,8 +16,9 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement as _,
-    KeyBinding, MouseButton, MouseDownEvent, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, actions, div, px,
+    KeyBinding, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement as _, PlatformInput, StatefulInteractiveElement as _, Styled as _, Window,
+    actions, div, px,
 };
 use kubiq_code::Role as Occurs;
 use kubiq_proto::nav::NavRole;
@@ -156,11 +157,12 @@ pub fn wrap(
             }),
         )
         // The component clears its own hover when the pointer leaves, and tells no provider.
-        .on_hover(move |hovered: &bool, window, cx| {
+        .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+            this.code_nav_hovered = *hovered;
             if !*hovered {
                 SymbolMarks::pointer_left(&marked, window, cx);
             }
-        })
+        }))
         .on_action(
             cx.listener(move |this, _: &FindOccurrences, _, cx| this.code_nav_at_caret(&caret, cx)),
         )
@@ -179,6 +181,36 @@ pub fn wrap(
             this.child(popover(nav, at, width, cx))
         })
         .into_any_element()
+}
+
+/// A modifier went down or up. The component underlines the name under the pointer only when the
+/// pointer moves, and its click jumps only from an underlined name. So with the pointer at rest on
+/// a code buffer, the same position is sent again with the new modifiers: `secondary` down
+/// underlines the name at once, and `secondary` up takes the underline away.
+///
+/// The workbench root calls this, because a modifier goes to the focused element's ancestors only,
+/// and the pointer can rest on a buffer that has no focus.
+pub fn modifiers_changed(
+    app: &AppState,
+    event: &ModifiersChangedEvent,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) {
+    if !app.code_nav_hovered {
+        return;
+    }
+    let modifiers = event.modifiers;
+    window.defer(cx, move |window, cx| {
+        let position = window.mouse_position();
+        window.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers,
+            }),
+            cx,
+        );
+    });
 }
 
 /// One line of the popover: the text before the mark, the mark, the text after it.

@@ -2211,6 +2211,42 @@ pub fn role_doc() -> Rgba {
     agent_controlled()
 }
 
+/// The outline's kind inks (`ui/outline.rs`): one hue for each family of symbols, each derived from
+/// a token both palettes already hold.
+pub fn symbol_type() -> Rgba {
+    info()
+}
+
+pub fn symbol_function() -> Rgba {
+    agent_controlled()
+}
+
+pub fn symbol_constructor() -> Rgba {
+    project_colour(4)
+}
+
+pub fn symbol_field() -> Rgba {
+    edit_agent()
+}
+
+pub fn symbol_constant() -> Rgba {
+    warning()
+}
+
+pub fn symbol_entry() -> Rgba {
+    success()
+}
+
+/// An annotation or a decorator's chip.
+pub fn symbol_annotation() -> Rgba {
+    db_read_only()
+}
+
+/// The ground behind a symbol's badge or chip: the badge's own ink, thin.
+pub fn symbol_ground(ink: Rgba) -> Rgba {
+    fade(ink, 0.16)
+}
+
 /// The badge ink of any other agent definition tag. Derived from [`text_muted`].
 pub fn role_other() -> Rgba {
     text_muted()

@@ -399,20 +399,21 @@ fn target(path: String, sym: Sym) -> NavTarget {
     }
 }
 
-/// The code engine's kind as the contract spells it.
+/// The code engine's kind as the contract spells it. The kinds only the outline answers never reach
+/// the symbol table, and take the nearest kind the contract has.
 pub fn kind(kind: DefKind) -> SymbolKind {
     match kind {
-        DefKind::Function => SymbolKind::Function,
-        DefKind::Method => SymbolKind::Method,
-        DefKind::Class => SymbolKind::Class,
+        DefKind::Function | DefKind::Entry => SymbolKind::Function,
+        DefKind::Method | DefKind::Constructor => SymbolKind::Method,
+        DefKind::Class | DefKind::Enum | DefKind::Record => SymbolKind::Class,
         DefKind::Interface => SymbolKind::Interface,
         DefKind::Type => SymbolKind::Type,
         DefKind::Module => SymbolKind::Module,
-        DefKind::Constant => SymbolKind::Constant,
+        DefKind::Constant | DefKind::Field | DefKind::Variable => SymbolKind::Constant,
         DefKind::Macro => SymbolKind::Macro,
         DefKind::Property => SymbolKind::Property,
         DefKind::Heading => SymbolKind::Heading,
-        DefKind::Other => SymbolKind::Other,
+        DefKind::Code | DefKind::Table | DefKind::Other => SymbolKind::Other,
     }
 }
 
