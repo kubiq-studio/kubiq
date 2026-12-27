@@ -817,7 +817,7 @@ fn kind_badge(def: &Def) -> gpui::Div {
         level => format!("H{level}"),
     };
     let ink = match def.facts.level {
-        0 | 1 | 2 => kind_ink(def.kind),
+        0..=2 => kind_ink(def.kind),
         _ => theme::text_muted(),
     };
     badge(mark, ink)
