@@ -88,15 +88,13 @@ fn a_space_for_another_version_does_not_run() {
     h.open(1, newer.path());
     assert_eq!(
         h.crashed(1),
-        format!("This space needs API 1.5. This Kubiq has {have} and 1.0. Update Kubiq.")
+        format!("API 1.5 required. This Kubiq has {have} and 1.0. Update Kubiq.")
     );
     let older = at("api = \"0.0\"\n", main);
     h.open(2, older.path());
     assert_eq!(
         h.crashed(2),
-        format!(
-            "This space needs API 0.0. This Kubiq has {have} and 1.0. The space must be updated."
-        )
+        format!("API 0.0 required. This Kubiq has {have} and 1.0. Update the space.")
     );
     let range = at("api = \"^0.1\"\n", main);
     h.open(3, range.path());
@@ -125,7 +123,7 @@ fn a_manifest_of_a_later_version_says_which_one_it_needs() {
     h.open(1, dir.path());
     let reason = h.crashed(1);
     assert!(
-        reason.contains("This space needs API 7.3.") && reason.ends_with("Update Kubiq."),
+        reason.contains("API 7.3 required.") && reason.ends_with("Update Kubiq."),
         "{reason}"
     );
     // The same key in a version that this build has is a mistake of the author.

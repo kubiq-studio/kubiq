@@ -49,7 +49,7 @@ pub fn banner(s: &SpaceView, cx: &mut Context<SpaceView>) -> Option<AnyElement> 
                     .flex_none()
                     .text_size(theme::font(Family::Chrome, Role::Body))
                     .text_color(theme::text())
-                    .child("The new version did not load. The last good one still runs."),
+                    .child("The new version did not load. The last good one is still running."),
             )
             .child(
                 kit::elided(
@@ -353,8 +353,7 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
             }))
             .child(signer(s))
             .child(words(if older {
-                "This version is older than the one that ran here before. It starts only after you \
-                 allow that. The other permissions are optional."
+                "This version is older than the one that ran here before. A start needs that permission. The other ones are optional."
             } else if empty {
                 "No permission required now."
             } else {
@@ -448,7 +447,7 @@ fn crash(why: &str, s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
             .gap_3()
             .p_5()
             .bg(theme::surface_raised())
-            .child(heading(format!("{} stopped", s.name())))
+            .child(heading(format!("Stopped: {}", s.name())))
             .child(
                 div()
                     .text_size(theme::font(Family::Chrome, Role::Body))
@@ -470,7 +469,7 @@ fn crash(why: &str, s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                 )
             }))
             .child(words(
-                "The interface is as it was when the space stopped. Nothing in it answers.",
+                "The interface below is the last one before the stop. Its controls do nothing.",
             ))
             .child(
                 div()

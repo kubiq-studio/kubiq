@@ -53,6 +53,10 @@ Read this before you promise a screen. Each row has a way that works now. The sh
 | A confirm shows the text of a step, and not the files that it loads | Keep the code of a step whole |
 | One confirm is 256 KiB at most, an upload 256 MiB, 8 browser tabs, 8 plans in a project | Do smaller steps |
 | 8 dialogs wait in a line, and a call waits 10 minutes for its turn and 10 for the answer | Ask one thing at a time |
+| 20 starts of an agent in one hour. A failed or cancelled start counts | Start one agent with a whole task, and send it texts |
+| `ui.confirm` and `ui.prompt` fail for one minute after 3 cancels in a row in one minute | Ask from a button, and handle `denied` with `dialog` |
+| Nothing of the script is over a permission dialog or the card | Do not count on a toast while one is open |
+| No space with the name `Kubiq` | Another `name` in `space.toml` |
 | No shell on Windows | `proc`, one program for each row |
 | An update of a package with no signature starts with no data | Sign every version with one key: [package.md](package.md) |
 | A signature does not prove who the author is, and a lost key cannot be replaced | Publish the short form of your key, and keep a copy of the key file |

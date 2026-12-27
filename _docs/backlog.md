@@ -590,6 +590,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G678 | The confirm of a step does not show the files that a cell or a step imports or runs, or the program file of the kernel. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 | G679 | The confirm of a write cannot show or stop triggers, functions and file functions of the database server. A statement can also name another database that the account can read. Only the rights of the account limit it. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 | G680 | A space cannot call `run_maintenance`, `import_table`, `backup_database`, `restore_database`, `export_table`, `download`, `presign` or the editor tools. The first three can hold a session that the agents share for an hour. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G681 | A session that the user opens again from the history of the harness does not keep `bare`. An agent that a space started with a harness only then takes the servers, the skills, the hooks and the instructions of the definition `default`. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 
 ## Related docs
 

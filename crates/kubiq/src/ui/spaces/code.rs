@@ -658,7 +658,7 @@ fn same_space(taken: &Taken) -> String {
             taken.id
         ),
         None => format!(
-            "The id `{}` was published before, and Kubiq does not know from which folder.",
+            "The id `{}` was published before, from an unknown folder.",
             taken.id
         ),
     };
@@ -931,7 +931,7 @@ fn stop_button(stopping: bool, stop: impl Fn(&mut Window, &mut App) + 'static) -
         None,
         "Cancel",
         !stopping,
-        "The publish stops",
+        "Stopping the publish",
         move |_, window, cx| stop(window, cx),
     )
     .into_any_element()

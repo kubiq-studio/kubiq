@@ -218,7 +218,7 @@ pub const REFUSED: &[(&str, &[&str], &str)] = &[
     (
         "manage-kubiq-tasks",
         &["add_comment"],
-        "the comment would carry the name of an agent. `tasks.comment` carries the name of the space",
+        "the comment would have the name of an agent. With `tasks.comment` it has the name of the space",
     ),
     (
         "kubiq-tests",
@@ -541,11 +541,7 @@ mod engine {
         fn ask(&self, want: Want) -> Got {
             let (tell, told) = flume::bounded(1);
             let _ = self.0.send(Word::Ask(want, tell));
-            let over = |_| {
-                Err(CallError::fail(
-                    "The call is over, so nobody asks the user.",
-                ))
-            };
+            let over = |_| Err(CallError::fail("The call is over, so no dialog opens."));
             told.recv().unwrap_or_else(over)
         }
     }
@@ -612,7 +608,7 @@ mod engine {
                     return Err(CallError::new(
                         Code::Timeout,
                         format!(
-                            "tools: `{tool}` gave no answer in {} s. What it started can still run.",
+                            "tools: no answer from `{tool}` in {} s. Work that it started can still run.",
                             wait.as_secs()
                         ),
                     ));

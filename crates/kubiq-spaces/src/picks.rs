@@ -343,7 +343,7 @@ pub(crate) fn confirm(env: &Env, step: Confirm) -> Result<(), CallError> {
         return Err(CallError::new(
             Code::TooLarge,
             format!(
-                "The user cannot read more than {} KiB in one dialog. Do it in smaller steps.",
+                "The text of the dialog is larger than {} KiB. Use smaller steps.",
                 CONFIRM_CAP >> 10
             ),
         ));

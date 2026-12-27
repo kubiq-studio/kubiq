@@ -41,7 +41,7 @@ Both can be open at the same time. They have separate data and separate answers.
 - A space opens in the project that holds it, or else in the project in front, and stays in that project.
   `$project` in its manifest is that folder.
 - Before the script runs, the **consent card** shows each power that the manifest asks for. A row with no
-  answer starts at Deny. Kubiq asks again when the ask, the code source or the project changes.
+  answer is denied. Kubiq asks again when the ask, the code source or the project changes.
 - A folder reloads on each save. The old runtime runs until the new one has loaded, and the state stays.
 - A space that stops keeps its last picture and shows the reason.
 - Spaces run on the machine of the window. They do not run on a drone.
@@ -51,8 +51,7 @@ Both can be open at the same time. They have separate data and separate answers.
 A space that runs is a tab of the window, with its icon and a mark for its state. Under the tab there is one
 row, with the name of the space, its commands and its buttons.
 
-- **The manifest names the side.** `pane` is `centre`, `left`, `right` or `bottom`. A space in a side dock is a
-  companion of what is in the main view. A space whose manifest is not read yet has no tab.
+- **The manifest names the side.** `pane` is `centre`, `left`, `right` or `bottom`. A space in a side dock stands beside the main view. A space whose manifest is not read yet has no tab.
 - **The tab is in the Spaces, IDE and Explorer modes.** The Spaces mode shows each space that runs. The other
   two show the spaces of the project in front. A project with one space of its own that runs has it in the
   main view there, beside the files.
@@ -103,7 +102,7 @@ The host takes only an entry of its own list. An agent cannot answer the dialog.
 
 - A choice that counts until the space closes also counts after a reload.
 - A kept choice is in `picks.json` beside the answers. It holds for one source of code, one project and one ask.
-- The permission dialog lists the choices and the secrets under **What you gave this space**, each with a
+- The permission dialog lists the choices and the secrets under **Access given**, each with a
   **Remove** button. Agents, files and the tabs that the space opened are not on it.
 - A dialog for a file is one of Kubiq first. Its button opens the dialog of the system.
 - A space sees a picked file under `$picked/<n>/<name>`, never its path on the disk. A pick holds 64 files at
@@ -120,9 +119,17 @@ The host takes only an entry of its own list. An agent cannot answer the dialog.
   script is a labelled field, such as `Reason`, `Description` or `Instructions`.
 - One dialog is open at a time. A second `pick` of the script fails. A dialog that a call needs waits in a
   line of 8, for 10 minutes, and then 10 minutes for the answer.
-- The yes button takes no click for half a second from the first frame that shows the dialog.
-- The messages of the script wait while a permission dialog is open.
-- A dialog of the script itself (`ui.confirm`, `ui.prompt`) has the header `Message from <Name>`.
+- The yes button takes no click for half a second from the first frame that shows the dialog. The same holds for
+  the button and each **Allow** of the consent card.
+- All that a script shows is under these dialogs and the card, and waits until the answer. A window has one of
+  them in front. The one of another space waits.
+- On the consent card, a row with a high risk starts at **Deny**. When the user answered a card of this code
+  before, each new or changed row starts there too. A row names the places where its data can go: 5 at most, and
+  the number of the others.
+- A dialog of the script itself (`ui.confirm`, `ui.prompt`) has the header `Message from <Name>`, and only its
+  buttons close it. After 3 cancels in a row in one minute, the next ones fail for one minute with `denied` and
+  the permission `dialog`. This count is separate from the calm rule.
+- No space can have the name `Kubiq`, so no title shows a space as the application.
 - A cancel gives `null`, `[]` or `false` to a `pick`, and the error `denied` with the permission `dialog` to a
   call that needs the answer.
 - **The calm rule.** After a cancel, the same dialog does not open by itself for 30 seconds. After 3 cancels
@@ -136,6 +143,12 @@ effort, the mode and the MCP servers. It offers no mode that skips permissions. 
 that the script asked for, and a saved agent keeps its own. One line above **Start** sums up the setup. The host checks the answer against
 its own offer. With **Remember**, a later start with the same definition, harness, model, MCP servers, type and
 project opens no dialog, also with other instructions. A changed definition or a missing account asks again.
+
+- A start with a harness and no saved agent takes nothing from the definition `default`. The host keeps this as
+  `ConversationRecord::bare`, so it also holds after a restart of Kubiq and for a fork.
+- The dialog names the MCP servers that each agent has, and what a saved agent allows without a confirmation.
+- A failed or cancelled start counts in the 20 starts of an hour.
+- When the requested agent cannot start, the script gets one fixed error. The log of Kubiq has the reason.
 
 ### The confirm of a step
 
@@ -337,7 +350,7 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
 | The user cancels a dialog that a call needs | The call fails with `denied` and the permission `dialog`. Nothing changes |
 | What a confirm showed changes before the yes | It does not run |
 | The harness of an own agent does not start | `agents.start` fails with a sentence. The harness error stays in the transcript |
-| No keychain, or it is locked | `secrets` fails and says so. Kubiq keeps a secret nowhere else |
+| No keychain, or it is locked | `secrets` fails and says so. A secret is kept nowhere else |
 | No browser on the machine | A page of an HTML surface is a picture that says so |
 | The window gives no picture for an agent | The tool answers the reason, and what the user can do |
 | The code of an eval gives no answer in 10 s | The tool says so. What the code started can still run |

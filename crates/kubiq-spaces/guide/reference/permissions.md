@@ -24,13 +24,14 @@ again on each call.
 
 ## Ask for the least
 
-The card shows what you ask in plain rows. A wide request is refused more often, and each row with no
-answer starts at Deny.
+The card shows what you ask in plain rows. A wide request is refused more often. A row with a high risk
+starts at Deny. After an update, each new or changed row starts at Deny too, and the user must allow it.
 
 * Name one folder, not `$home`. Leave `write` out when you only read.
 * Name exact hosts.
 * Take `tasks = "read"` when you change nothing, and `projects = "current"` when one project is enough.
-  With a network row beside it, the card says that titles can go to that host.
+  With a network row beside it, the card says where the data can go: five places by name, and the number of
+  the others.
 * Write one `proc` row for each verb, and one expression for each argument.
 
 ```toml
@@ -103,6 +104,12 @@ selected, and it cannot answer the dialog. An agent that drives the space cannot
 * The user removes a choice with the Permissions button, and the next call is refused.
 * After a cancel, the same dialog does not open by itself for 30 seconds. After 3 cancels in a row in one
   minute, each dialog is refused for one minute. Ask from a handler of the user, and never in a loop.
+* `ui.confirm` and `ui.prompt` have a count of their own. After 3 cancels in a row in one minute they fail for
+  one minute with `denied` and the `permission` `dialog`. Their dialog has the title `Message from <Name>`,
+  and only its buttons close it.
+* A permission dialog and the card are in front of all that your script shows. A toast, a menu or a dialog of
+  the script waits until the user answered. A window shows one permission dialog or card at a time, also with
+  two spaces side by side.
 
 ## Connections
 

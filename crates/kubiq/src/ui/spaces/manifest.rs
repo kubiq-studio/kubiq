@@ -321,7 +321,7 @@ impl ManifestForm {
         &self.seen.problems
     }
 
-    /// What the user will be asked, for the text as it is now.
+    /// Permissions on the card, for the text as it is now.
     pub fn asks(&self) -> &[PermissionRow] {
         &self.seen.asks
     }
@@ -672,7 +672,8 @@ impl ManifestForm {
         let s = &m.space;
         let api = s.api.as_deref().unwrap_or_default();
         let icon = s.icon.as_deref().unwrap_or_default();
-        const ID: &str = "Lower-case words joined with dots. The rules and the data go by it.";
+        const ID: &str =
+            "Lower-case words joined with dots. The settings and the data belong to this id.";
         const API: &str = "The oldest version of the API that you tested with.";
         let rows = [
             ("id", "Id", ID, How::Must, &*s.id, "studio.kubiq.demo"),
@@ -708,7 +709,7 @@ impl ManifestForm {
         let mut rows: Vec<AnyElement> = rows.into();
         let path = owned(&["space", "tags"]);
         let tags = self.list(&path, &s.tags, "monitoring", window, cx);
-        let note = "Words that the list of spaces shows.";
+        let note = "Words shown in the list of spaces.";
         rows.push(line("Tags", note, tags, self.faults("space.tags", &[])));
         rows.push(self.pane(s.pane, cx));
         rows
@@ -726,7 +727,7 @@ impl ManifestForm {
         let selected = sides.iter().position(|(side, ..)| *side == pane);
         let options = sides.map(|(_, label, value)| (label, path.clone(), value));
         let choice = self.choice("manifest-pane", options.into(), selected.unwrap_or(0), cx);
-        let note = "A space in a side dock is a companion of what is in the main view.";
+        let note = "A space in a side dock stands beside the main view.";
         line("Opens in", note, choice, self.faults("space.pane", &[]))
     }
 
@@ -823,7 +824,7 @@ impl ManifestForm {
             (
                 "name",
                 "Name",
-                "The script calls the program by this name.",
+                "The name of the program in the script.",
                 How::Must,
                 &*proc.name,
                 "git-status",
@@ -1026,8 +1027,13 @@ impl ManifestForm {
             let body = self.tick(at("body"), one.body, cx);
             let note = "The only hosts that get the value.";
             let mut rows = vec![
-                line("Name", "The script uses this name.", name, Vec::new()),
-                line("Label", "What the user reads.", label, Vec::new()),
+                line(
+                    "Name",
+                    "The name of the secret in the script.",
+                    name,
+                    Vec::new(),
+                ),
+                line("Label", "Shown to the user.", label, Vec::new()),
                 line("Hosts", note, hosts, Vec::new()),
                 line(
                     "In the body",
@@ -1112,7 +1118,7 @@ impl ManifestForm {
             let mut rows = vec![
                 line(
                     "Name",
-                    "The script calls the line by this name.",
+                    "The name of the line in the script.",
                     name,
                     Vec::new(),
                 ),
@@ -1219,7 +1225,7 @@ impl ManifestForm {
                 .into_any_element(),
             };
             let title = mono(name.clone(), theme::text()).into_any_element();
-            let note = "The script imports it by this name.";
+            let note = "The name of the library in an `import`.";
             let mut rows = vec![
                 line("Name", note, title, Vec::new()),
                 line("File", "", file, Vec::new()),
@@ -1289,7 +1295,7 @@ impl ManifestForm {
     /// The consent card as the user will see it, for the text as it is now.
     fn consent(&self, m: &Manifest, rules: &Effective) -> Vec<AnyElement> {
         if self.seen.errors() > 0 {
-            let words = "Correct the errors to see what the user will be asked.";
+            let words = "Correct the errors to see the permissions on the card.";
             return vec![section_note(words)];
         }
         if self.seen.asks.is_empty() {
@@ -1359,7 +1365,7 @@ impl ManifestForm {
         vec![
             form_group("Space", self.space(m, window, cx)),
             form_group("Entry", self.entry_module(m, window, cx)),
-            form_group("What the user will be asked", self.consent(m, rules)),
+            form_group("Permissions on the card", self.consent(m, rules)),
             form_group("Permissions: HTTP", self.http(m, window, cx)),
             form_group("Permissions: files", self.files(m, window, cx)),
             form_group("Permissions: programs", self.programs(m, window, cx)),
@@ -1396,8 +1402,8 @@ impl Render for ManifestForm {
         }
         if !reads {
             let words = match self.good {
-                Some(_) => "The text does not read. The form shows the last text that did.",
-                None => "The text does not read. Correct it in Source.",
+                Some(_) => "The text is not a valid manifest. The form shows the last valid one.",
+                None => "The text is not a valid manifest. Correct it in Source.",
             };
             body.push(kit::banner("manifest-broken", Status::Error, words, None));
         }

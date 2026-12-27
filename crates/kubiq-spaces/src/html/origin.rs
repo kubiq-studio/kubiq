@@ -576,7 +576,7 @@ impl Page {
                 self.say(
                     Level::Error,
                     format!(
-                        "The page of \"{}\" does not read its events. New events are dropped until it does.",
+                        "The events of the page of `{}` are not read. New events are dropped until the page reads again.",
                         self.open.surface
                     ),
                     None,
@@ -729,7 +729,7 @@ impl Page {
             {
                 self.say(
                     Level::Error,
-                    format!("The library `{name}` ({path}) does not match its sha256 in space.toml. The page does not get it."),
+                    format!("The library `{name}` ({path}) does not match its sha256 in space.toml. Not sent to the page."),
                     None,
                     None,
                 );
@@ -986,7 +986,7 @@ impl Page {
             lines.push((
                 Level::System,
                 format!(
-                    "The page of \"{}\" sends more than {MESSAGES_PER_SECOND} messages each second. It is slowed down.",
+                    "More than {MESSAGES_PER_SECOND} messages in one second from the page of `{}`. The messages are slowed down.",
                     self.open.surface
                 ),
                 None,

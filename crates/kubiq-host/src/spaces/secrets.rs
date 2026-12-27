@@ -10,7 +10,8 @@ use kubiq_spaces::services::Caller;
 use crate::connectors::store::Store;
 
 /// The reason of the store can hold a path, so the space gets these words alone.
-const NO_STORE: &str = "the keychain of this system is not available, or it is locked. Kubiq keeps a secret nowhere else.";
+const NO_STORE: &str =
+    "the keychain of this system is not available, or it is locked. A secret is kept nowhere else.";
 
 pub struct Vault {
     store: Arc<Store>,

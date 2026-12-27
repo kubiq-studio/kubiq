@@ -154,6 +154,14 @@ fn asked(h: &mut Harness) -> (u64, PickAsk) {
     }
 }
 
+/// The step that the dialog shows.
+fn shown(ask: &PickAsk) -> String {
+    match &ask.what {
+        PickWhat::Confirm { body, .. } => body.0.clone(),
+        other => panic!("no step: {other:?}"),
+    }
+}
+
 fn give(h: &Harness, instance: u64, pick: u64, chosen: &[&str], remember: bool) {
     h.send(Request::Picked {
         instance,
@@ -477,21 +485,33 @@ fn one_dialog_is_open_at_a_time() {
     h.run(1, dir.path());
     run(&h, 1, "say('p', k.connections.pick({provider: 'github'}))");
     let (pick, _) = asked(&mut h);
+    // Each call works on its own thread until it needs its dialog, so either one can be the first.
     run(&h, 1, &format!("say('one', {WRITE}{{body: '1'}}))"));
-    quiet(&mut h);
     run(&h, 1, &format!("say('two', {WRITE}{{body: '2'}}))"));
     quiet(&mut h);
     assert_eq!(opened(&h), 1);
     give(&h, 1, pick, &["c1"], false);
-    let (one, _) = asked(&mut h);
+    let (one, first) = asked(&mut h);
     run(&h, 1, "say('p', k.connections.pick({provider: 'github'}))");
     h.line("p threw failed - connections.pick: another dialog of Kubiq is open");
     assert_eq!(opened(&h), 2);
     give(&h, 1, one, &["yes"], false);
-    let (two, _) = asked(&mut h);
+    let (two, second) = asked(&mut h);
+    assert_ne!(shown(&first), shown(&second));
+    let early = did.lock().unwrap().contains(&shown(&second));
+    assert!(!early, "a step ran before its yes");
     give(&h, 1, two, &["yes"], false);
-    h.line("two gave");
-    assert_eq!(*did.lock().unwrap(), ["1", "2"]);
+    // The step of the first dialog runs beside the second dialog, so its end can come at any time.
+    let mut ended = 0;
+    let gave = |e: &Event| matches!(e, Event::Console { line, .. } if line.text.contains(" gave \"done\""));
+    ended += h.seen.iter().filter(|e| gave(e)).count();
+    while ended < 2 {
+        h.wait(gave);
+        ended += 1;
+    }
+    let mut did = did.lock().unwrap().clone();
+    did.sort();
+    assert_eq!(did, ["1", "2"]);
 }
 
 /// Nobody can answer a dialog of code that is gone, and its step does not run.

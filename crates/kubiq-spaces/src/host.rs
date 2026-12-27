@@ -702,7 +702,7 @@ impl Instance {
                 .is_none_or(|t| t.elapsed() > Duration::from_secs(5))
             {
                 self.slow_said = Some(now);
-                self.say(Level::System, format!("The space sends more than {EVENTS_PER_SECOND} messages or {} MiB each second. It is slowed down.", BYTES_PER_SECOND as usize >> 20));
+                self.say(Level::System, format!("More than {EVENTS_PER_SECOND} messages or {} MiB in one second. The messages are slowed down.", BYTES_PER_SECOND as usize >> 20));
             }
             let until = now + Duration::from_secs_f64(debt);
             while Instant::now() < until && !self.kill.load(Ordering::Relaxed) {
@@ -760,7 +760,7 @@ impl Instance {
                 .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
             {
                 self.cpu_said = Some(now);
-                self.say(Level::System, format!("The space used more than {} % of one processor for a long time. It is slowed down to that share.", (share * 100.) as u32));
+                self.say(Level::System, format!("More than {} % of one processor used for a long time. The script is slowed down to that share.", (share * 100.) as u32));
             }
         }
     }
@@ -819,7 +819,7 @@ impl Instance {
             _ => {
                 let others = dir.parent().and_then(|id| std::fs::read_dir(id).ok());
                 if !dir.exists() && others.is_some_and(|mut o| o.next().is_some()) {
-                    self.say(Level::System, "Other code with this space id has data on this machine. This code starts with none of it and asks for its own permissions.");
+                    self.say(Level::System, "Other code with this space id has data on this machine. This code starts with none of it and requires its own permissions.");
                 }
                 Home {
                     state: shared_state(&dir),
@@ -936,7 +936,7 @@ impl Instance {
         let version = &prepared.manifest.space.version;
         if prepared.grants.refused_start() {
             let why = format!(
-                "Version {version} is older than the one that ran here before. It was not started, because nobody allowed it."
+                "Version {version} is older than the one that ran here before. Not started without this permission."
             );
             return self.load_failed(why, prepared.reload);
         }
@@ -949,7 +949,7 @@ impl Instance {
                 powers::write_atomic(&home.dir.join(NEWEST), this.to_string().as_bytes())
             });
             if let Err(e) = saved {
-                self.say(Level::System, format!("The version was not saved: {e}. An older one will start without a question."));
+                self.say(Level::System, format!("The version was not saved: {e}. An older one will start without a confirmation."));
             }
         }
         let settings = self.settings(&prepared.manifest, &home.dir);
@@ -1014,7 +1014,7 @@ impl Instance {
         };
         if unversioned {
             remote.system(&format!(
-                "{} The space runs with API {}, the newest one. `pack` refuses it.",
+                "{} Running with API {}, the newest one. `pack` refuses it.",
                 api::missing(line),
                 line.version
             ));
@@ -1045,7 +1045,10 @@ impl Instance {
     fn load_failed(&mut self, reason: String, reload: bool) {
         if self.current.is_some() && reload {
             self.say(Level::Error, format!("The reload failed: {reason}"));
-            self.say(Level::System, "The last version that loaded still runs.");
+            self.say(
+                Level::System,
+                "The last version that loaded is still running.",
+            );
         } else {
             self.say(Level::Error, reason.clone());
             self.crashed = true;
@@ -1139,7 +1142,7 @@ impl Instance {
                     .as_ref()
                     .is_some_and(|p| p.grants.stale(&grants))
                 {
-                    self.say(Level::System, "The space changed what it asks for while the question was open. The answer was not used.");
+                    self.say(Level::System, "The permissions in the manifest changed while the card was open. The answer was not used.");
                     self.ask();
                 } else if let Some(mut prepared) = self.awaiting.take() {
                     let dir = prepared.home.dir.clone();
@@ -1461,7 +1464,7 @@ impl Instance {
             slot.buffer_bytes += bytes;
             let entry = match entry {
                 Entry::Loading if slot.buffer_bytes > LOAD_BYTES_CAP => Entry::Failed(format!(
-                    "The space sent more than {} MiB before it had loaded.",
+                    "More than {} MiB of messages before the end of the load.",
                     LOAD_BYTES_CAP >> 20
                 )),
                 entry => entry,
@@ -1557,7 +1560,7 @@ impl Instance {
 
         let dropped = self.dropped.swap(0, Ordering::Relaxed);
         if dropped > 0 {
-            self.say(Level::System, format!("{dropped} events from the interface were dropped: the space was busy and {INBOX_CAP} were waiting."));
+            self.say(Level::System, format!("{dropped} events from the interface were dropped: the script was busy and {INBOX_CAP} were waiting."));
         }
         if self.reload_at.is_some_and(|t| t <= Instant::now()) {
             self.reload_at = None;
@@ -1619,7 +1622,7 @@ impl Instance {
         // Its card is gone from the screen, so no answer to it counts.
         self.awaiting = None;
         self.save_state();
-        self.say(Level::Error, format!("The space stopped: {reason}"));
+        self.say(Level::Error, format!("Stopped: {reason}"));
         self.emit(Event::Crashed {
             instance: self.id,
             reason,

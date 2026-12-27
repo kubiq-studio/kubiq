@@ -73,7 +73,7 @@ impl Chain {
     /// The chain with one more surface, or why that surface is not drawn.
     fn with(&self, id: &str) -> Result<Self, String> {
         if self.ids.iter().any(|held| held == id) {
-            return Err(format!("Surface \u{201c}{id}\u{201d} contains itself."));
+            return Err(format!("Surface `{id}` contains itself."));
         }
         if self.ids.len() >= DEPTH {
             return Err(format!("Surfaces stand at most {DEPTH} deep."));
@@ -126,17 +126,14 @@ pub fn draw_surface(
     } else if view.forms.contains_key(id) {
         form(space, id, &chain, pad, window, cx)
     } else {
-        note(
-            &format!("Surface \u{201c}{id}\u{201d} is not open."),
-            IconName::Frame,
-        )
+        note(&format!("Surface `{id}` is not open."), IconName::Frame)
     }
 }
 
 /// The panels of the space show more than one frame can draw. The surfaces that came first are drawn.
 pub fn no_room(space: &Entity<SpaceView>, id: &str, cx: &mut App) -> AnyElement {
     let text = format!(
-        "Not drawn: the space shows more at one time than can be drawn. The limit is {} components.",
+        "Not drawn: too much to draw at one time. The limit is {} components.",
         limits::FRAME
     );
     let key = format!("{id} frame");

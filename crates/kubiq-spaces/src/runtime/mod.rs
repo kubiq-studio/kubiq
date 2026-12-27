@@ -406,7 +406,7 @@ impl Shared {
         let total = self.out_bytes.get() + bytes;
         if self.out_count.get() >= STEP_MESSAGES_CAP || total > STEP_BYTES_CAP {
             self.flooded.set(true);
-            return Err("The space sent too many messages in one step.".into());
+            return Err("Too many messages in one step.".into());
         }
         self.out_bytes.set(total);
         self.out_count.set(self.out_count.get() + 1);
@@ -653,7 +653,7 @@ pub fn send(book: &mut Book, instance: InstanceId, kind: &str, text: &str) -> Re
             let surfaces = &mut book.surfaces;
             if surfaces.len() >= SURFACES_CAP && !surfaces.contains_key(&surface) {
                 return Err(format!(
-                    "An instance holds {SURFACES_CAP} surfaces. Close one before you open \"{surface}\"."
+                    "An instance holds {SURFACES_CAP} surfaces. Close one before you open `{surface}`."
                 ));
             }
             surfaces.insert(surface, kind);
@@ -680,8 +680,8 @@ pub fn send(book: &mut Book, instance: InstanceId, kind: &str, text: &str) -> Re
         }
         "canvas" => {
             let mut ops: Vec<canvas::Op> = serde_json::from_value(value["ops"].take())
-                .map_err(|e| format!("A canvas operation of \"{surface}\" is not valid: {e}"))?;
-            note = limits::tidy(&mut ops).map(|what| format!("Canvas \"{surface}\": {what}"));
+                .map_err(|e| format!("A canvas operation of `{surface}` is not valid: {e}"))?;
+            note = limits::tidy(&mut ops).map(|what| format!("Canvas `{surface}`: {what}"));
             Event::Canvas {
                 instance,
                 surface,
@@ -716,7 +716,7 @@ pub fn send(book: &mut Book, instance: InstanceId, kind: &str, text: &str) -> Re
         }
         "clipboard" => {
             if !book.by_user {
-                return Err("ui.clipboard.write works only while the space handles an action of the user: a click, a key or a command. Call it before the first `await` that waits for something else.".into());
+                return Err("ui.clipboard.write works only in the handler of an action of the user: a click, a key or a command. Call it before the first `await` that waits for something else.".into());
             }
             let text = value.as_str().unwrap_or_default().to_string();
             if text.len() > CLIPBOARD_CAP {
@@ -969,7 +969,7 @@ fn natives<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Object<
             move |surface: String, name: String, data: String| {
                 if data.len() > MESSAGE_CAP || name.len() > EVENT_NAME_CAP {
                     let name = cut(&name, 64);
-                    let text = format!("The event \"{name}\" for the page of \"{surface}\" is too large and was not sent. An event holds {} KiB.", MESSAGE_CAP >> 10);
+                    let text = format!("The event `{name}` for the page of `{surface}` is too large and was not sent. An event holds {} KiB.", MESSAGE_CAP >> 10);
                     s.line(Level::Error, &text, "\n");
                 } else if s.book.borrow().surfaces.get(&surface).map(String::as_str) == Some("html")
                 {
@@ -1461,12 +1461,12 @@ impl Vm {
         }
         if shared.timer_flood.replace(false) {
             self.fatal.get_or_insert(format!(
-                "The space set or cleared more than {TIMER_OPS_PER_STEP} timers in one step."
+                "More than {TIMER_OPS_PER_STEP} timers set or cleared in one step."
             ));
         }
         if shared.flooded.replace(false) {
             self.fatal.get_or_insert(format!(
-                "The space sent more than {STEP_MESSAGES_CAP} messages or {} MiB in one step.",
+                "More than {STEP_MESSAGES_CAP} messages or {} MiB in one step.",
                 STEP_BYTES_CAP >> 20
             ));
         }
@@ -1477,7 +1477,7 @@ impl Vm {
             used = self.runtime.memory_usage().malloc_size as usize;
             if used > self.memory_limit / 10 * 9 {
                 self.fatal.get_or_insert(format!(
-                    "The space reached its memory limit of {} MiB. Raise `limits.memory_mb` in space.toml.",
+                    "Memory limit of {} MiB reached. Raise `limits.memory_mb` in space.toml.",
                     self.memory_limit >> 20
                 ));
             }

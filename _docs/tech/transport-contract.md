@@ -3733,11 +3733,11 @@ These messages of the engine carry the dialogs of Kubiq for a space (`D318`, `D3
 
 | Engine message | Direction | Payload |
 |---|---|---|
-| `Event::Pick` | host → UI | `instance`, `pick`, `ask: PickAsk`: `what` (`PickWhat`: `Connection`, `Project`, `Agent`, `File`, `Secret`, `Database`, `Store`, `Tab`, `Site`, `Setup`, `Confirm`), what a yes gives, the words of the script and the candidates. A candidate has labels and no secret. `Setup` has a `SetupAsk` with `SetupDefinition` and `SetupHarness` lists. `Confirm` has a title, the whole body and a `Verb` |
+| `Event::Pick` | host → UI | `instance`, `pick`, `ask: PickAsk`: `what` (`PickWhat`: `Connection`, `Project`, `Agent`, `File`, `Secret`, `Database`, `Store`, `Tab`, `Site`, `Setup`, `Confirm`), what a yes gives, the words of the script and the candidates. A candidate has labels and no secret. `Setup` has a `SetupAsk` with `SetupDefinition` and `SetupHarness` lists. `SetupAsk::always` is the MCP servers that each agent has. `SetupDefinition::allows` is what a definition allows beyond its mode, in words. `Confirm` has a title, the whole body and a `Verb` |
 | `Request::Picked` | UI → host | `instance`, `pick`, `chosen`: ids of the list, paths, or the value of a secret. Empty is a cancel. `remember`: keep the choice, where `PickWhat::keeps()` says so. `setup?`: the answer to `Setup`, in place of `chosen` |
 | `Event::PickOver` | host → UI | `instance`, `pick`: the runtime that asked is gone, so the dialog closes |
 | `Request::Unpick` | UI → host | `instance`, `key`: remove one selection or secret. The next call that uses it is refused |
-| `Event::Consent` | host → UI | also has `held`: the selections and secrets of the space, for the permission dialog. `Held::until_close` marks a choice that is not kept |
+| `Event::Consent` | host → UI | also has `held`: the selections and secrets of the space, for the permission dialog. `Held::until_close` marks a choice that is not kept. `PermissionRow::again` marks a row that is new or changed since the stored answers of this code, and the card starts it at Deny |
 
 The host checks that `chosen` names only candidates that it sent, and that `setup` has only parts that the
 `SetupAsk` offered. The copy of an event for agents has no candidates, confirm text, setup or site.

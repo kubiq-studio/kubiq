@@ -201,7 +201,7 @@ fn page(id: &str, app: &AppState, layer: Layer, cx: &mut Context<AppState>) -> A
         Some(IconName::RotateCw),
         "Refresh",
         !list.loading,
-        "The list is on its way",
+        "Loading the list",
         cx.listener(move |app, _, _, cx| app.ask_space_list(project, cx)),
     );
     let mut body = vec![section_note(
@@ -224,7 +224,7 @@ fn page(id: &str, app: &AppState, layer: Layer, cx: &mut Context<AppState>) -> A
             cx,
         ),
     ));
-    body.push(section_label("What spaces may use").into_any_element());
+    body.push(section_label("Parts of the API for all spaces").into_any_element());
     body.push(section_note(
         "A part that is off is off for every space. A part that is on still needs the answer of the user.",
     ));

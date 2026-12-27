@@ -180,7 +180,7 @@ s.on("many", () => { for (let i = 0; i < 5000; i++) clearTimeout(setTimeout(() =
     h.line("many is fine");
     action(&h, 1, "timers");
     let reason = h.crashed(1);
-    assert!(reason.contains("timers in one step"), "{reason}");
+    assert!(reason.contains("timers set or cleared"), "{reason}");
 }
 
 /// The arguments of a call leave the memory limit of the script when the host takes them. The
@@ -419,8 +419,7 @@ more();
         let Ok(event) = h.client.rx.recv_timeout(Duration::from_millis(100)) else {
             continue;
         };
-        slowed |=
-            matches!(&event, Event::Console { line, .. } if line.text.contains("MiB each second"));
+        slowed |= matches!(&event, Event::Console { line, .. } if line.text.contains("MiB in one second"));
         bytes += serde_json::to_string(&event).unwrap().len();
     }
     let paid = host::BYTES_BURST + host::BYTES_PER_SECOND * began.elapsed().as_secs_f64();
@@ -495,7 +494,7 @@ fn the_words_of_an_ask_cannot_hide_or_turn_or_grow() {
     ] {
         let said = problems(&rest);
         assert!(
-            said.contains("cannot be seen") || said.contains("characters long"),
+            said.contains("hidden character") || said.contains("characters long"),
             "{what}: accepted, or refused for another reason: {said}"
         );
     }
@@ -938,9 +937,13 @@ fn a_manifest_cannot_pass_a_variable_that_changes_the_code() {
         "A B_HOST",
         "",
     ] {
-        assert!(row(name).contains("may not name"), "{name}: {}", row(name));
+        assert!(
+            row(name).contains("not allowed in `env`"),
+            "{name}: {}",
+            row(name)
+        );
     }
-    assert!(row("DOCKER\\u200b_HOST").contains("cannot be seen"));
+    assert!(row("DOCKER\\u200b_HOST").contains("hidden character"));
     for name in [
         "DOCKER_HOST",
         "KUBE_CONTEXT",
@@ -1657,7 +1660,7 @@ fn a_package_of_another_key_or_of_none_finds_nothing() {
         assert_eq!(asked.len(), 1);
         // Not even the answer to the card of the author fits.
         h.answer(2, &rows, true);
-        h.line("changed what it asks for");
+        h.line("changed while the card was open");
         let asked = h.card(2).unwrap();
         h.answer(2, &asked, true);
         assert_eq!(h.line("evil found").text, "evil found none none");
@@ -1704,7 +1707,7 @@ fn an_older_version_does_not_start_without_a_yes() {
         );
         assert!(rows[0].text.contains("1.9.0") && rows[0].text.contains("1.10.0"));
         h.answer(instance, &rows, false);
-        assert!(h.crashed(instance).contains("was not started"));
+        assert!(h.crashed(instance).contains("Not started"));
         h.close(instance);
     }
     assert!(!h.dump().contains("old found"));
@@ -1715,7 +1718,7 @@ fn an_older_version_does_not_start_without_a_yes() {
     h.send(Request::Reload { instance: 1 });
     let rows = h.card(1).expect("a reload to an older version must ask");
     h.answer(1, &rows, false);
-    h.line("The last version that loaded still runs");
+    h.line("The last version that loaded is still running");
     assert_eq!(h.eval(1, "1 + 1"), "2");
     std::fs::write(&new, kept).unwrap();
     h.close(1);
@@ -1743,7 +1746,7 @@ fn an_older_version_does_not_start_without_a_yes() {
     let data = h.data.path().to_path_buf();
     let mut other = Harness::with(Policy::DenyAll, |o| o.data_root = data);
     other.open(1, &old);
-    assert!(other.crashed(1).contains("was not started"));
+    assert!(other.crashed(1).contains("Not started"));
 }
 
 /// The private key never enters a package, whatever the name of its file is.
@@ -2280,10 +2283,7 @@ mod worker {
         let dir = plain("");
         h.open(1, dir.path());
         let reason = h.crashed(1);
-        assert!(
-            reason.contains("a frame that the host cannot read"),
-            "{reason}"
-        );
+        assert!(reason.contains("a frame that is not readable"), "{reason}");
         assert_eq!(killed.load(Ordering::SeqCst), 1);
         assert!(!h.dump().contains("after the garbage"));
         // A frame that is cut short in a field is the same.
@@ -2298,10 +2298,7 @@ mod worker {
         });
         h.open(1, dir.path());
         let reason = h.crashed(1);
-        assert!(
-            reason.contains("a frame that the host cannot read"),
-            "{reason}"
-        );
+        assert!(reason.contains("a frame that is not readable"), "{reason}");
     }
 
     /// The length of a frame is checked before one byte of it is read. So a length of 4 GiB
@@ -2317,7 +2314,7 @@ mod worker {
         let dir = plain("");
         h.open(1, dir.path());
         let reason = h.crashed(1);
-        assert!(reason.contains("sent a frame of 4194303 KiB"), "{reason}");
+        assert!(reason.contains("a frame of 4194303 KiB"), "{reason}");
         assert_eq!(killed.load(Ordering::SeqCst), 1);
         // One byte over the limit is over the limit.
         let (mut h, _) = faked(|mut io| {
@@ -2326,7 +2323,7 @@ mod worker {
             io.serve(|_, _| {});
         });
         h.open(1, dir.path());
-        assert!(h.crashed(1).contains("sent a frame of"));
+        assert!(h.crashed(1).contains("a frame of"));
     }
 
     /// A frame that comes one byte at a time is a frame. While it comes, the host waits for
@@ -2583,7 +2580,7 @@ mod worker {
         let began = Instant::now();
         action(&h, 3, "x");
         let reason = h.crashed(3);
-        assert!(reason.contains("did not answer"), "{reason}");
+        assert!(reason.contains("no answer from it"), "{reason}");
         assert!(
             began.elapsed() < Duration::from_secs(4),
             "{:?}",
@@ -2655,7 +2652,7 @@ mod worker {
             let Ok(event) = h.client.rx.recv_timeout(Duration::from_millis(100)) else {
                 continue;
             };
-            slowed |= matches!(&event, Event::Console { line, .. } if line.text.contains("MiB each second"));
+            slowed |= matches!(&event, Event::Console { line, .. } if line.text.contains("MiB in one second"));
             if let Event::A2ui { envelope, .. } = &event {
                 bytes += envelope.as_str().map_or(0, str::len);
             }
@@ -3285,7 +3282,10 @@ s.on("read", async () => {
         let dir = space(&[("space.toml", &manifest("")), ("src/main.ts", &big)]);
         h.open(1, dir.path());
         let reason = h.crashed(1);
-        assert!(reason.contains("asked again"), "{reason}");
+        assert!(
+            reason.contains("a second request before the answer"),
+            "{reason}"
+        );
         assert_eq!(killed.load(Ordering::SeqCst), 1);
     }
 
@@ -3351,7 +3351,7 @@ s.on("read", async () => {
             let reason = h.crashed(1);
             match asks {
                 true => assert!(reason.contains("A step did not end"), "{reason}"),
-                false => assert!(reason.contains("did not answer"), "{reason}"),
+                false => assert!(reason.contains("no answer from it"), "{reason}"),
             }
             assert!(
                 began.elapsed() < Duration::from_secs(8),
@@ -3646,7 +3646,7 @@ s.on("path", () => {
     assert_eq!(node.w, limits::SIDE);
     assert_eq!(node.title.len(), limits::WORDS);
     assert_eq!(node.text.len(), limits::NODE_TEXT);
-    let line = h.line("Canvas \"board\"");
+    let line = h.line("Canvas `board`");
     assert!(line.text.contains("texts were cut"), "{}", line.text);
     action(&h, 1, "path");
     // The write leaves at the end of the step, so its error comes after the line.
@@ -4074,7 +4074,7 @@ fn the_changes_of_a_space_have_a_budget_and_a_name() {
         fake.comments("t1"),
         [
             "Test: moved this task from Ready to In review.",
-            "Test: changed the title. It was “Mine”.",
+            "Test: changed the title. Old title: Mine",
             "Test: [Kubiq] merged",
         ]
     );

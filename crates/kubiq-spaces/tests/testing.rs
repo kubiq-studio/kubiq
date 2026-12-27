@@ -224,7 +224,7 @@ add("connection", () => connections.pick({ provider: "github" }));
         report.cases[3]
             .failures
             .join(" ")
-            .contains("asks the user to select nothing")
+            .contains("no dialog for a selection is open")
     );
     let kept = std::fs::read_to_string(dir.path().join("data/a.txt")).unwrap();
     assert_eq!(kept, "old");
@@ -282,9 +282,9 @@ commands.add({ id: "go", title: "Go", run: () => {
     let report = report(dir.path());
     assert!(report.cases[0].passed, "{report:?}");
     for (case, why) in [
-        (1, "asks the user to select nothing"),
+        (1, "no dialog for a selection is open"),
         (2, "takes `true` or `false`"),
-        (3, "asks for no yes"),
+        (3, "no dialog for a confirmation is open"),
     ] {
         let failures = report.cases[case].failures.join(" ");
         assert!(failures.contains(why), "{failures}");

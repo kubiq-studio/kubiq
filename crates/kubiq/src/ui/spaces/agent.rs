@@ -8,7 +8,7 @@ use crate::state::new_agent::NewAgentOpen;
 /// The first message. It ends where the user says what to do.
 pub fn prompt(name: &str, path: &str) -> String {
     format!(
-        "Work on the Kubiq space \u{201c}{name}\u{201d}. Its folder is `{path}`.\n\
+        "Work on the Kubiq space `{name}`. Its folder is `{path}`.\n\
          \n\
          Use the tools of the `kubiq-spaces` MCP server:\n\
          1. Read the documents first with `space_docs`.\n\

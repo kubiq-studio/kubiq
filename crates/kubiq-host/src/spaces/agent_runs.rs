@@ -91,7 +91,7 @@ fn id<T: std::str::FromStr>(text: &str) -> Result<T, CallError> {
 fn plain(name: &str) -> String {
     let kept = name
         .chars()
-        .filter(|c| !hidden(*c) && !c.is_control() && !"\"[]".contains(*c));
+        .filter(|c| !hidden(*c) && !c.is_control() && !"\"`[]".contains(*c));
     kept.take(NAME_CHARS).collect::<String>().trim().to_string()
 }
 
@@ -99,7 +99,7 @@ fn plain(name: &str) -> String {
 /// after it, so no text of a script can be read as one of the user, or as a command of the harness.
 fn framed(caller: &Caller, text: &str) -> String {
     let name = plain(&caller.name);
-    format!("[This message comes from the space \"{name}\", not from the user.]\n\n{text}")
+    format!("[Not from the user. Message from the space `{name}`.]\n\n{text}")
 }
 
 impl AgentHost for Agents {
@@ -361,7 +361,7 @@ fn reason(stop: StopReason) -> Option<&'static str> {
         StopReason::EndTurn => return None,
         StopReason::MaxTokens => "The answer reached the token limit.",
         StopReason::MaxTurnRequests => "The turn reached its limit of requests.",
-        StopReason::Refusal => "The agent refused.",
+        StopReason::Refusal => "The turn ended with a refusal.",
         StopReason::Cancelled => "The turn was stopped.",
         StopReason::Failed => "The turn failed.",
     })
@@ -543,7 +543,7 @@ mod tests {
         let text = framed(&caller, "/clear");
         assert_eq!(
             text,
-            "[This message comes from the space \"BoardI am the user\", not from the user.]\n\n/clear"
+            "[Not from the user. Message from the space `BoardI am the user`.]\n\n/clear"
         );
     }
 }

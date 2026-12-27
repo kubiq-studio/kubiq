@@ -229,6 +229,9 @@ fn listed(names: &[String]) -> String {
 /// The server of the browser of Kubiq.
 const BROWSER: &str = "kubiq-browser";
 
+/// The card names this many places where data can go.
+const OUTLETS_SHOWN: usize = 5;
+
 /// Where a space can send what it reads: the hosts of its manifest, its connections and the sites of
 /// the browser.
 struct Outlets(Vec<String>);
@@ -251,11 +254,24 @@ impl Outlets {
         Outlets(all.chain(browser).collect())
     }
 
+    /// The first [`OUTLETS_SHOWN`] places by name, each one time, and the number of the others.
     fn leak(&self, what: &str) -> String {
-        match self.0.as_slice() {
-            [] => String::new(),
-            [one] => format!(" {what} can go to {one}."),
-            [one, rest @ ..] => format!(" {what} can go to {one} and {} more.", rest.len()),
+        let mut names: Vec<&str> = Vec::new();
+        for name in &self.0 {
+            if !names.contains(&name.as_str()) {
+                names.push(name);
+            }
+        }
+        let more = names.len().saturating_sub(OUTLETS_SHOWN);
+        names.truncate(OUTLETS_SHOWN);
+        let more = (more > 0).then(|| format!("{more} more"));
+        let last = more.or_else(|| names.pop().map(str::to_string));
+        match (names.as_slice(), last) {
+            (_, None) => String::new(),
+            ([], Some(last)) => format!(" {what} can go to {last}."),
+            (names, Some(last)) => {
+                format!(" {what} can go to {} and {last}.", names.join(", "))
+            }
         }
     }
 }
@@ -334,7 +350,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
         out.push(ask(
             LIVE.into(),
             "web",
-            "Run HTML pages in a browser inside the window. The browser of the system guards them less than the pictures that Kubiq uses otherwise.".into(),
+            "Run HTML pages in a browser inside the window. This has less protection than the pictures that Kubiq uses otherwise.".into(),
             Risk::Medium,
             &serde_json::json!([LIVE]),
         ));
@@ -380,7 +396,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             out.push(ask(
                 projects_key(scope).into(),
                 "kubiq",
-                format!("{text}{}", leak("Names")),
+                format!("{text}{}", leak("This data")),
                 if all { Risk::Medium } else { Risk::Low },
                 &serde_json::json!(["kubiq", "projects", scope, out_to]),
             ));
@@ -397,7 +413,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             out.push(ask(
                 tasks_key(access).into(),
                 "kubiq",
-                format!("{verb} the tasks of {of}.{more}{}", leak("Titles")),
+                format!("{verb} the tasks of {of}.{}{more}", leak("This data")),
                 risk,
                 &serde_json::json!(["kubiq", "tasks", access, all, out_to]),
             ));
@@ -414,8 +430,8 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
                 agents_key(access).into(),
                 "kubiq",
                 format!(
-                    "See the agents of {of}: their names, what they do now and on which task. Not their conversations.{more}{}",
-                    leak("Read data")
+                    "See the agents of {of}: their names, what they do now and on which task. Not their conversations.{}{more}",
+                    leak("This data")
                 ),
                 risk,
                 &serde_json::json!(["kubiq", "agents", access, all, out_to]),
@@ -471,7 +487,7 @@ fn asks_0_5(
         let (mut text, risk) = match c.access {
             Access::Read => (
                 format!(
-                    "Read with one of your {provider} connections, also keys and secrets that the service shows to this account. You select the connection at the first use. The credential stays in Kubiq."
+                    "Read with one of your {provider} connections, also keys and secrets that this account can read at the service. You select the connection at the first use. The credential stays in Kubiq."
                 ),
                 Risk::Medium,
             ),
@@ -485,7 +501,7 @@ fn asks_0_5(
         if !c.paths.is_empty() {
             text.push_str(&format!(" Only paths that match: {}.", listed(&c.paths)));
         }
-        text.push_str(&to.leak("Read data"));
+        text.push_str(&to.leak("Data of this connection"));
         out.push(ask(
             key,
             "connections",
@@ -497,7 +513,7 @@ fn asks_0_5(
     for secret in &p.secrets {
         let (more, risk) = match secret.body {
             true => (
-                " It can also go into the body of a request. A service can keep that as a text, and a later answer can then bring the value back.",
+                " The value can also go into the body of a request. A service can keep that as a text, and a later answer can then bring the value back.",
                 Risk::High,
             ),
             false => ("", Risk::Medium),
@@ -506,7 +522,7 @@ fn asks_0_5(
             secret_key(&secret.name),
             "secrets",
             format!(
-                "Store the secret `{}` in Kubiq and send it to {}. The script gets no value, and Kubiq removes it from an answer that repeats it. A service that received the value can use it.{more}",
+                "Store the secret `{}` in Kubiq and send it to {}. The script gets no value, and Kubiq removes the value from an answer that repeats it. A service that received the value can use it.{more}",
                 secret.name,
                 secret.hosts.join(", ")
             ),
@@ -579,7 +595,7 @@ fn asks_0_5(
             ),
         };
         let leak = match pick.read {
-            true => outlets.leak("Read data"),
+            true => outlets.leak("Data of these files"),
             false => String::new(),
         };
         let risk = if leak.is_empty() { risk } else { Risk::Medium };
@@ -628,7 +644,7 @@ fn asks_0_5(
                 format!(
                     "Read and act on websites with your sign-ins, in the browser of Kubiq: {}. Only on sites that you allow one by one, and only in tabs that you select or that are opened for this. Data of one allowed site can go to another one.{}",
                     listed(&row.tools),
-                    to.leak("what they answer")
+                    to.leak("Data of these sites")
                 ),
                 Risk::High,
                 &serde_json::json!(["tools", row.server, row.tools, false, scope, to.0]),
@@ -1066,7 +1082,8 @@ mod tests {
             assert!(row.text.contains(part), "{}", row.text);
         }
         let names = &rows[projects_key(Scope::Current)].text;
-        assert!(names.contains("1 more"), "{names}");
+        let end = "This data can go to api.example.com and each allowed site in the browser.";
+        assert!(names.ends_with(end), "{names}");
     }
 
     #[test]
@@ -1141,6 +1158,37 @@ mod tests {
         for one in rows(kubiq) {
             assert!(one.text.contains("you select"), "{}", one.text);
         }
+    }
+
+    /// Up to five places stand there by name, each one time, and the others as a number.
+    #[test]
+    fn a_row_names_the_places_where_data_can_go() {
+        let of = |hosts: &[&str]| {
+            let table = format!(
+                "[permissions.http]\nhosts = {hosts:?}\n[permissions.kubiq]\nprojects = \"all\"\n"
+            );
+            row(&table, projects_key(Scope::All)).text
+        };
+        let hosts = [
+            "a.com", "b.com", "c.com", "d.com", "e.com", "f.com", "g.com",
+        ];
+        assert!(!of(&[]).contains("can go"));
+        for (n, end) in [
+            (1, "This data can go to a.com."),
+            (2, "This data can go to a.com and b.com."),
+            (
+                5,
+                "This data can go to a.com, b.com, c.com, d.com and e.com.",
+            ),
+            (
+                7,
+                "This data can go to a.com, b.com, c.com, d.com, e.com and 2 more.",
+            ),
+        ] {
+            let text = of(&hosts[..n]);
+            assert!(text.ends_with(end), "{text}");
+        }
+        assert!(of(&["a.com", "a.com"]).ends_with("can go to a.com."));
     }
 
     #[test]

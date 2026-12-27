@@ -501,7 +501,7 @@ pub fn held(s: &SpaceView, cx: &mut Context<SpaceView>) -> Option<AnyElement> {
             .flex()
             .flex_col()
             .gap_1()
-            .child(section_label("What you gave this space"))
+            .child(section_label("Access given"))
             .children(rows)
             .into_any_element(),
     )

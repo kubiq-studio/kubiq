@@ -293,7 +293,7 @@ fn the_bridge_from_a_real_page() {
 
     // A page that sends too fast waits, and every message arrives in order.
     h.eval(1, "page.emit('flood')");
-    h.line("It is slowed down.");
+    h.line("slowed down.");
     h.line("many 1500 0");
 
     h.eval(1, "page.emit('throw')");

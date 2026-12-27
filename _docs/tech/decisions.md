@@ -7466,7 +7466,8 @@ dialog by itself for a call that needs the choice.
 takes only an entry of its own list.
 
 **Cost:** one more dialog at the first use in each run without **Remember**, and a space cannot prepare a
-selection. A script can ask in a loop, so a calm rule refuses dialogs after cancels.
+selection. A script can ask in a loop, so a calm rule refuses dialogs after cancels. Nothing of a script is over
+such a dialog, and a window has one in front, so the dialog of a second space waits.
 
 ### D319 — A space never reads a secret back
 
@@ -7501,8 +7502,10 @@ or the system prompt. A headless agent gets a no to each request.
 can do.
 
 **Cost:** a confined run of a space also asks. A space cannot start opencode, Copilot or an agent of the ACP
-registry. A definition of the user can allow edits with no question. With **Remember**, a later start with
-other instructions opens no dialog.
+registry. A definition of the user can allow edits with no question, and the dialog names what it allows. With
+**Remember**, a later start with other instructions opens no dialog. A start with a harness takes nothing from the
+definition `default`, because the dialog does not show it. The script gets one fixed error for a start that is not
+possible, so an author must read the log of Kubiq.
 
 ### D322 — A step of a space runs only after a confirm of its whole text, and no yes is remembered
 

@@ -304,7 +304,7 @@ impl AppState {
             .unwrap_or_else(|| "another project".into());
         self.toast(
             Status::Ok,
-            &format!("An agent opened the space {name} in {of}."),
+            &format!("Space opened by an agent in {of}: {name}."),
             cx,
         );
     }

@@ -465,7 +465,7 @@ impl Remote {
     fn stage(&mut self, event: Event, bytes: usize) {
         if self.staged.len() >= STEP_MESSAGES_CAP || self.staged_bytes + bytes > STEP_BYTES_CAP {
             return self.fail(format!(
-                "The space sent more than {STEP_MESSAGES_CAP} messages or {} MiB in one step.",
+                "More than {STEP_MESSAGES_CAP} messages or {} MiB in one step.",
                 STEP_BYTES_CAP >> 20
             ));
         }
@@ -508,9 +508,7 @@ impl Remote {
                 return None;
             }
             Err(Lost::Broke(what)) => {
-                self.fail(format!(
-                    "The process of the space {what}. The host ended it."
-                ));
+                self.fail(format!("The process of the space was ended: {what}."));
                 return None;
             }
             Err(Lost::Closed) => {
@@ -541,9 +539,7 @@ impl Remote {
             }
             ToHost::Begin { .. } if self.step.is_some() => {
                 // A second start would give the step a new clock and a new count of lines.
-                self.fail(
-                    "The process of the space started a step inside a step. The host ended it.",
-                );
+                self.fail("The process of the space was ended: a step inside a step.");
             }
             ToHost::Begin { seq } => {
                 let by_user = self.owed.get(&seq).copied().unwrap_or(false);
@@ -628,7 +624,7 @@ impl Remote {
                     if self.staged_bytes + size > STEP_BYTES_CAP {
                         return {
                             self.fail(format!(
-                                "The space sent more than {} MiB in one step.",
+                                "More than {} MiB in one step.",
                                 STEP_BYTES_CAP >> 20
                             ));
                             None
@@ -705,7 +701,7 @@ impl Remote {
                 // The worker waits for each answer. One that asks again before the answer has
                 // left does not, and its answers would fill the memory of the host.
                 if self.replying.swap(true, Ordering::Relaxed) {
-                    self.fail("The process of the space asked again before it took the answer. The host ended it.");
+                    self.fail("The process of the space was ended: a second request before the answer to the first one was read.");
                     return None;
                 }
                 let began = Instant::now();
@@ -942,7 +938,7 @@ impl Remote {
                     ));
                 }
                 if self.book.surfaces.get(&surface).map(String::as_str) != Some("html") {
-                    return Err(format!("\"{}\" is no HTML surface.", cut(&surface, 128)));
+                    return Err(format!("`{}` is no HTML surface.", cut(&surface, 128)));
                 }
                 let page = crate::paths::normalize(&page)
                     .filter(|p| !p.is_empty())
@@ -1265,7 +1261,7 @@ impl Remote {
                 + MEMORY_MARGIN;
             if self.life.rss().is_some_and(|rss| rss > most) {
                 return self.fail(format!(
-                    "The process of the space used more than {} MiB of memory. The host ended it.",
+                    "The process of the space was ended: more than {} MiB of memory used.",
                     most >> 20
                 ));
             }
@@ -1278,7 +1274,7 @@ impl Remote {
         }
         if self.unread.load(Ordering::Relaxed) > UNREAD_CAP {
             return self.fail(
-                "The process of the space does not read what the host sends. The host ended it.",
+                "The process of the space was ended: the messages of the host were not read.",
             );
         }
         let late = match &self.step {
@@ -1299,7 +1295,7 @@ impl Remote {
             let ms = limit.as_millis();
             self.fail(match self.step.is_some() {
                 true => format!("A step did not end. The limit of a step is {ms} ms, and the host ended the process of the space {} ms after it.", STEP_MARGIN.as_millis()),
-                false => "The process of the space did not answer. The host ended it.".into(),
+                false => "The process of the space was ended: no answer from it.".into(),
             });
         }
     }
@@ -1368,14 +1364,14 @@ fn read_frame(reader: &mut Box<dyn Read + Send>) -> (usize, Result<ToHost, Lost>
     match wire::read(reader, wire::FRAME_CAP) {
         Ok(body) => {
             let frame = ToHost::decode(&body)
-                .map_err(|_| Lost::Broke("sent a frame that the host cannot read".into()));
+                .map_err(|_| Lost::Broke("a frame that is not readable".into()));
             (body.len() + 4, frame)
         }
         Err(ReadError::TooLarge(n)) => {
             let what = match n {
-                0 => "sent an empty frame".to_string(),
+                0 => "an empty frame".to_string(),
                 n => format!(
-                    "sent a frame of {} KiB, and a frame holds {} KiB",
+                    "a frame of {} KiB, and the limit is {} KiB",
                     n >> 10,
                     wire::FRAME_CAP >> 10
                 ),

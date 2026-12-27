@@ -222,7 +222,7 @@ pub(crate) fn run_cases(
             Err(why) => TestCase {
                 name: file.clone(),
                 file,
-                failures: vec![format!("The test does not read: {why}")],
+                failures: vec![format!("The test is not readable: {why}")],
                 ..TestCase::default()
             },
         });
@@ -263,7 +263,7 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup, cancel: &Arc<AtomicBo
         Some(value) => match Fake::parse(&value.to_string()) {
             Ok(fake) => Some(Arc::new(fake)),
             Err(why) => {
-                out.failures.push(format!("`kubiq` does not read: {why}"));
+                out.failures.push(format!("`kubiq` is not readable: {why}"));
                 return out;
             }
         },
@@ -343,11 +343,11 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup, cancel: &Arc<AtomicBo
     }
     for text in &run.refused {
         out.console.push(format!(
-            "Not allowed in this test: {text} Run the space and allow it there first."
+            "Not allowed in this test: {text} Run the space and allow this there first."
         ));
     }
     if let Some(reason) = &run.mirror.crashed {
-        out.failures.push(format!("The space stopped: {reason}"));
+        out.failures.push(format!("Stopped: {reason}"));
     }
     for line in &run.mirror.console {
         let at = line.origin.as_deref();
@@ -471,7 +471,7 @@ impl Run {
                     let other =
                         |what: &PickWhat| yes_or_no(what) || matches!(what, PickWhat::Setup { .. });
                     let open = open.filter(|p| !other(&p.ask.what));
-                    let open = open.ok_or("the space asks the user to select nothing")?;
+                    let open = open.ok_or("no dialog for a selection is open")?;
                     Ok((open.id, open.ask.clone()))
                 })?;
                 let chosen = self.chosen(&ask, body)?;
@@ -509,7 +509,7 @@ impl Run {
                 let yes = body.as_bool().ok_or("`confirm` takes `true` or `false`")?;
                 let pick = self.patient(|mirror| {
                     let open = mirror.pick.as_ref().filter(|p| yes_or_no(&p.ask.what));
-                    let open = open.ok_or("Kubiq asks for no yes")?;
+                    let open = open.ok_or("no dialog for a confirmation is open")?;
                     Ok(open.id)
                 })?;
                 let request = Request::Picked {
@@ -547,7 +547,10 @@ impl Run {
         let PickWhat::File { select, .. } = &ask.what else {
             return Ok(names);
         };
-        let bundle = self.bundle.as_ref().ok_or("the space cannot be read")?;
+        let bundle = self
+            .bundle
+            .as_ref()
+            .ok_or("the files of the space are not readable")?;
         let mut out = Vec::new();
         for name in names {
             self.picks += 1;
@@ -662,7 +665,7 @@ pub fn met(mirror: &Mirror, want: &Value) -> Result<(), String> {
     ];
     let map = want.as_object().ok_or("`expect` needs an object")?;
     if let Some(key) = map.keys().find(|k| !known.contains(&k.as_str())) {
-        return Err(format!("`expect` does not know `{key}`"));
+        return Err(format!("`expect` has no key `{key}`"));
     }
     if map.keys().all(|k| k == "surface") {
         return match mirror.surfaces.contains_key(surface.unwrap_or_default()) {
@@ -684,18 +687,18 @@ pub fn met(mirror: &Mirror, want: &Value) -> Result<(), String> {
     if let Some(text) = want["toast"].as_str()
         && !mirror.toasts.iter().any(|t| t.contains(text))
     {
-        return Err(format!("no toast says `{text}`"));
+        return Err(format!("no toast with the text `{text}`"));
     }
     if let Some(text) = want["console"].as_str()
         && !mirror.console.iter().any(|l| l.text.contains(text))
     {
-        return Err(format!("no console line says `{text}`"));
+        return Err(format!("no console line with the text `{text}`"));
     }
     if let Some(text) = want["dialog"].as_str() {
         let front = serde_json::to_value(mirror.dialogs.first()).unwrap_or_default();
         let says = |key: &str| front[key].as_str().is_some_and(|t| t.contains(text));
         if !says("title") && !says("text") {
-            return Err(format!("no open dialog says `{text}`"));
+            return Err(format!("no dialog with the text `{text}` is open"));
         }
     }
     if let Some(at) = want["at"].as_str() {

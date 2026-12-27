@@ -21,7 +21,7 @@
         "authors": { "type": "array", "items": { "type": "string", "maxLength": 80 }, "default": [] },
         "license": { "type": ["string", "null"], "maxLength": 80 },
         "api": { "type": ["string", "null"], "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", "description": "MAJOR.MINOR: the oldest version of the space API that the space was tested with. A package needs it." },
-        "tags": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "maxItems": 12, "default": [], "description": "Words that the list of spaces shows." },
+        "tags": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "maxItems": 12, "default": [], "description": "Words shown in the list of spaces." },
         "pane": { "enum": ["centre", "left", "right", "bottom"], "default": "centre", "description": "The side of the window where the space opens first." }
       }
     },

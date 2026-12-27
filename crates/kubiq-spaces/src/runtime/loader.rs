@@ -112,7 +112,7 @@ pub fn resolve(
     }
     if spec.contains("://") || spec.starts_with("node:") || spec.starts_with("data:") {
         return Err(format!(
-            "Cannot import `{spec}`: a space imports only its own files and its `[libs]`."
+            "Cannot import `{spec}`: only the files of the space and its `[libs]` can be imported."
         ));
     }
     if spec.starts_with('/') {

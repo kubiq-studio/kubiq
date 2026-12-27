@@ -957,7 +957,8 @@ crates/kubiq/src/
 │       ├── places.rs
 │       ├── pick.rs
 │       ├── setup.rs
-│       └── step.rs
+│       ├── step.rs
+│       └── front.rs
 ├── lib.rs
 ├── theme.rs
 ├── web_export/
@@ -2318,6 +2319,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/ui/spaces/checks.rs` |
 | `crates/kubiq/src/ui/spaces/dev.rs` |
 | `crates/kubiq/src/ui/spaces/element.rs` |
+| `crates/kubiq/src/ui/spaces/front.rs` |
 | `crates/kubiq/src/ui/spaces/html.rs` |
 | `crates/kubiq/src/ui/spaces/kit/cards.rs` |
 | `crates/kubiq/src/ui/spaces/kit/diff.rs` |

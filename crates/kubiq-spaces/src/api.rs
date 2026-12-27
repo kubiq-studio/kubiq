@@ -277,10 +277,10 @@ pub fn pick(lines: &'static [Line], api: Option<&str>) -> Result<&'static Line, 
     let todo = if want > (newest.version.major, newest.version.minor) {
         "Update Kubiq."
     } else {
-        "The space must be updated."
+        "Update the space."
     };
     Err(format!(
-        "This space needs API {api}. This Kubiq has {}. {todo}",
+        "API {api} required. This Kubiq has {}. {todo}",
         has.join(" and ")
     ))
 }
@@ -330,17 +330,17 @@ mod tests {
         assert_eq!(got(&["0.3.1", "1.5.0"], "1.0"), "1.5.0");
         assert_eq!(
             got(&["1.2.0"], "1.5"),
-            "This space needs API 1.5. This Kubiq has 1.2. Update Kubiq."
+            "API 1.5 required. This Kubiq has 1.2. Update Kubiq."
         );
         assert_eq!(
             got(&["0.2.0"], "0.1"),
-            "This space needs API 0.1. This Kubiq has 0.2. The space must be updated."
+            "API 0.1 required. This Kubiq has 0.2. Update the space."
         );
         assert_eq!(
             got(&["1.2.0", "2.0.1"], "3.0"),
-            "This space needs API 3.0. This Kubiq has 1.2 and 2.0. Update Kubiq."
+            "API 3.0 required. This Kubiq has 1.2 and 2.0. Update Kubiq."
         );
-        assert!(got(&["2.0.0"], "1.9").ends_with("The space must be updated."));
+        assert!(got(&["2.0.0"], "1.9").ends_with("Update the space."));
         let newest = pick(table(&["1.10.0", "1.9.0"]), None).unwrap();
         assert_eq!(newest.version.to_string(), "1.10.0");
     }

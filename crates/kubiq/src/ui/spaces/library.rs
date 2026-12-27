@@ -413,11 +413,7 @@ fn space_card(
                         Some(IconName::Play),
                         "",
                         false,
-                        if off {
-                            OFF
-                        } else {
-                            "The package does not read"
-                        },
+                        if off { OFF } else { "Package not readable" },
                         |_, _, _| {},
                     )
                     .into_any_element()

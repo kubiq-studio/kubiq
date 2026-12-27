@@ -4,6 +4,12 @@
 //! while another dialog is open. A dialog that Kubiq opens by itself, for a call that needs an answer
 //! of the user, waits in a short line. Two calls that need the same answer share one dialog.
 //!
+//! The line has the order in which the calls came to their dialog. A `pick` comes there on the loop, so
+//! two of them keep the order of the script. A step of a tool comes there out of its handler, after work
+//! that can take any time, so two calls that run at the same time can come in either order. A script that
+//! needs an order awaits the first call. The line moves on when a dialog has its answer, so the step of
+//! one call can still run while the next dialog is open.
+//!
 //! **The calm rule.** A script can ask in a loop, so [`CANCELS`] cancels in a row in one minute give
 //! an error for one minute. The count is of the source of the code and lives as long as the process, so
 //! a reload and a second window do not start a new one.
@@ -123,7 +129,7 @@ impl fmt::Debug for Dialogs {
 }
 
 fn gone() -> CallError {
-    CallError::fail("Closed before an answer: the space closed or started again.")
+    CallError::fail("Closed before an answer: the space is closed or started again.")
 }
 
 impl Dialogs {
@@ -279,7 +285,7 @@ impl Turn {
     pub fn show(&self, ask: PickAsk) -> Result<Option<Reply>, CallError> {
         let dialogs = &self.dialogs;
         let (Some(ticket), Some(notice)) = (self.ticket, &dialogs.notice) else {
-            return Err(CallError::fail("This host has no window to ask the user."));
+            return Err(CallError::fail("No window for a dialog in this host."));
         };
         self.may_show()?;
         {

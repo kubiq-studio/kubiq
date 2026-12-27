@@ -132,8 +132,11 @@ export async function review(): Promise<string> {
 * `chat` is a tab that the user sees, answers and keeps. `headless` has no tab. Each of its requests for a
   permission gets a no, and each of its questions is closed. It ends with the space.
 * The space cannot choose the permission mode, the account, the sandbox or the system prompt. The agent runs
-  in a mode that asks. A harness with no such mode is refused: opencode, Copilot and the ACP registry. Codex
-  starts in `read-only`.
+  in a mode with confirmations. A harness with no such mode is refused: opencode, Copilot and the ACP registry.
+  Codex starts in `read-only`.
+* A start with a harness and no saved agent takes nothing from the agent definition `default` of the user.
+* When the requested agent cannot start, the error is always
+  `agents: the requested agent cannot start here. The log of Kubiq has the reason.`
 * A definition of the user can name a mode that edits with no question, such as `acceptEdits` or
   `workspace-write`. A definition that skips permissions is refused, and so is one that the user does not trust.
 * Call `agents.start` from a handler, not with a top-level `await`. The load of the space waits for the dialog.
@@ -141,8 +144,8 @@ export async function review(): Promise<string> {
 * `run.on("text")` gives complete messages. You get no thoughts and no tool results.
 * In a chat, the answers to the user's own texts also come to the space.
 * After a reload the script cannot listen to an earlier agent again.
-* Limits: 4 own agents at once, 20 starts in an hour, 20 texts in a minute, 32 KiB a text. A busy agent holds 8
-  texts that wait.
+* Limits: 4 own agents at once, 20 starts in an hour, 20 texts in a minute, 32 KiB a text. A start that failed
+  or that the user cancelled counts too. A busy agent holds 8 texts that wait.
 
 ## Tools
 
@@ -211,6 +214,8 @@ These calls show the whole step in a dialog of Kubiq, and run it only after a ye
 `cancel_backend`, `terminate_backend`, `explain` with `analyze`, `upload`, `delete`, `copy` and `mkdir`.
 
 * Each call asks again. A cancel is a `PermissionError` with `permission` `dialog`.
+* Two calls that run at the same time can open their dialogs in either order. `await` the first one when the
+  order counts.
 * The text of one dialog is 256 KiB at most. Over that the call fails with `too-large`, so use smaller steps.
 * Change nothing between the call and the answer. A changed cell, kernel or step does not run.
 * A kernel must run already. A space starts one only with `kernel` and `restart`.

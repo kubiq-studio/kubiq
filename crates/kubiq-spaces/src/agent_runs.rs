@@ -386,7 +386,7 @@ fn row(env: &Env, kind: RunKind) -> Result<(), CallError> {
     }
     Err(CallError::denied(
         "agents",
-        "agents: denied by the user: start such an agent.",
+        "agents: denied by the user: this kind of start.",
     ))
 }
 
@@ -404,7 +404,7 @@ fn checked(env: &Env, args: &Value) -> Result<Start, CallError> {
     let Some(spec) = &env.manifest.permissions.agents else {
         return Err(CallError::not_granted(
             "agents",
-            "agents: not allowed in the manifest: start an agent. Add `[permissions.agents]` to space.toml.",
+            "agents: not allowed in the manifest: the start of an agent. Add `[permissions.agents]` to space.toml.",
         ));
     };
     let mut start: Start = serde_json::from_value(args.clone())
@@ -418,7 +418,7 @@ fn checked(env: &Env, args: &Value) -> Result<Start, CallError> {
         return Err(CallError::not_granted(
             "agents",
             format!(
-                "agents: not allowed in the manifest: start such an agent. Add `{line}` to `[permissions.agents]` in space.toml."
+                "agents: not allowed in the manifest: this kind of start. Add `{line}` to `[permissions.agents]` in space.toml."
             ),
         ));
     }
@@ -465,9 +465,7 @@ fn checked(env: &Env, args: &Value) -> Result<Start, CallError> {
     }
     let project = workbench::project_for(env, args)?;
     start.project = Some(project.ok_or_else(|| {
-        CallError::fail(
-            "agents: the window shows no project, so the agent has no place to work in.",
-        )
+        CallError::fail("agents: no project in the window, so there is no folder for the agent.")
     })?);
     Ok(start)
 }
@@ -635,7 +633,7 @@ impl AgentHost for Fake {
         let open = SetupHarness {
             id: "opencode".into(),
             label: "opencode".into(),
-            refused: Some("No permission mode that asks.".into()),
+            refused: Some("No permission mode with a confirmation.".into()),
             ..SetupHarness::default()
         };
         let definitions = start.definition.iter().map(|id| SetupDefinition {

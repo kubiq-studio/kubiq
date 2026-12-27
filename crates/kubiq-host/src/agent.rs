@@ -1261,7 +1261,7 @@ impl Agents {
     ) -> Result<Offer, String> {
         let offer = self.offer(project, definitions, start, fallback);
         offer.map_err(|why| {
-            tracing::warn!("an agent that a space requested cannot start: {why}");
+            tracing::warn!("a requested agent of a space cannot start: {why}");
             "the requested agent cannot start here. The log of Kubiq has the reason.".into()
         })
     }
@@ -1572,13 +1572,13 @@ impl Agents {
         match &mode {
             Some(mode) if harness.skips_permissions(mode) => {
                 return Err(format!(
-                    "the definition `{id}` runs in the permission mode `{mode}`, which asks for nothing. A space cannot start such an agent."
+                    "the definition `{id}` runs in the permission mode `{mode}`, which has no confirmations. Not allowed for an agent of a space."
                 ));
             }
             // Its own rules can allow each tool, and no word of a definition changes that.
             _ if harness.asking_mode().is_none() => {
                 return Err(format!(
-                    "{} has no permission mode that asks.",
+                    "{} has no permission mode with a confirmation.",
                     harness.display_name()
                 ));
             }
@@ -1589,7 +1589,7 @@ impl Agents {
         for name in canonical_mcps(want.mcps.clone()) {
             if NO_MCPS.contains(&name.as_str()) {
                 return Err(format!(
-                    "an agent of a space cannot have the server `{name}`."
+                    "not allowed for an agent of a space: the server `{name}`."
                 ));
             }
             let known = crate::mcp::knows(&name)
@@ -1607,7 +1607,7 @@ impl Agents {
         let brings = canonical_mcps(brings.unwrap_or_default());
         if let Some(name) = brings.iter().find(|it| NO_MCPS.contains(&it.as_str())) {
             return Err(format!(
-                "the definition `{id}` has the server `{name}`, which an agent of a space cannot have."
+                "the definition `{id}` has the server `{name}`, which is not allowed for an agent of a space."
             ));
         }
 
@@ -4883,7 +4883,7 @@ mod tests {
             without += 1;
             let error = run(&|it| it.harness = Some(id.clone()), None).unwrap_err();
             assert!(
-                error.contains("no permission mode that asks"),
+                error.contains("no permission mode with a confirmation"),
                 "{id}: {error}"
             );
         }
@@ -4893,12 +4893,15 @@ mod tests {
             it.mode = Some("build".into());
         });
         let error = of("open").unwrap_err();
-        assert!(error.contains("no permission mode that asks"), "{error}");
+        assert!(
+            error.contains("no permission mode with a confirmation"),
+            "{error}"
+        );
 
         for (id, why) in [
-            ("bypass", "asks for nothing"),
-            ("shouting", "asks for nothing"),
-            ("classified", "asks for nothing"),
+            ("bypass", "has no confirmations"),
+            ("shouting", "has no confirmations"),
+            ("classified", "has no confirmations"),
             ("off", "is off"),
             ("nobody", "no agent definition"),
             ("boss", "kubiq-mission"),
@@ -4987,7 +4990,10 @@ mod tests {
             assert_eq!(it.refused.is_some(), it.modes.is_empty(), "{}", it.id);
         }
         let why = harness("opencode").refused.clone().unwrap();
-        assert!(why.contains("no permission mode that asks"), "{why}");
+        assert!(
+            why.contains("no permission mode with a confirmation"),
+            "{why}"
+        );
         let saved = |id: &str| offer.definitions.iter().find(|it| it.id == id).unwrap();
         assert!(saved("bypass").refused.is_some());
         assert_eq!(saved("reviewer").own.mcps, ["kubiq-doc"]);

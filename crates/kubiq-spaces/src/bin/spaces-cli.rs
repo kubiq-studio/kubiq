@@ -28,7 +28,7 @@ spaces-cli: run and package Kubiq spaces
                        [--data DIR] [--project DIR] [--watch] [--html frames|origin|off] [--size WxH[@SCALE]]
                        [--stats] [--kubiq FILE] [--in-process]
       Run headless and print the console. The exit code is 1 after a crash or an error line.
-      Without --allow-all every permission the manifest asks for is denied.
+      Without --allow-all every permission in the manifest is denied.
       --for MS    keep running for this long after the steps (default: until 150 ms pass in silence)
       --steps     a JSON array of steps: {\"action\":{…}} {\"input\":{…}} {\"canvas\":{…}} {\"command\":\"id\"}
                   {\"answer\":{…}} {\"htmlInput\":{…}} {\"layout\":{…}} {\"eval\":\"code\"} {\"wait\":ms} {\"reload\":true}
@@ -313,7 +313,7 @@ impl Runner {
             Event::Crashed { reason, .. } => eprintln!("crashed: {reason}"),
             Event::Toast { text, .. } => eprintln!("toast: {text}"),
             Event::Pick { ask, .. } => eprintln!(
-                "asks the user to select, and gets nothing here: {}",
+                "dialog with no answer here: {}",
                 serde_json::to_string(ask).unwrap_or_default()
             ),
             Event::Dialog { dialog, spec, .. } => eprintln!(

@@ -164,7 +164,7 @@ impl Shared {
         self.asks.send(make(answer)).map_err(|_| gone)?;
         self.wake.say(Message::Ping { nonce: 0 });
         answered.recv_timeout(wait).map_err(|e| match e {
-            flume::RecvTimeoutError::Timeout => "Kubiq did not answer in time.".into(),
+            flume::RecvTimeoutError::Timeout => "No answer from Kubiq in time.".into(),
             flume::RecvTimeoutError::Disconnected => gone.into(),
         })
     }

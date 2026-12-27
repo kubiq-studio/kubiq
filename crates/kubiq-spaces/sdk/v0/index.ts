@@ -85,7 +85,7 @@ class Html extends Base {
       host.htmlAnswer(this.id, id, ok, json);
     };
     const fn = this.#exposed.get(msg.name);
-    if (!fn) return done(false, `The space exposes no function "${msg.name}".`);
+    if (!fn) return done(false, `There is no exposed function "${msg.name}".`);
     try {
       Promise.resolve(fn(...(Array.isArray(msg.args) ? msg.args : []))).then(
         (v) => done(true, v),

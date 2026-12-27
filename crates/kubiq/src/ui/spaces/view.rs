@@ -123,7 +123,7 @@ impl Phase {
     pub fn word(&self) -> (Rgba, &'static str) {
         match self {
             Phase::Loading => (theme::warning(), "Loading"),
-            Phase::Consent => (theme::warning(), "Waits for permission"),
+            Phase::Consent => (theme::warning(), "Permission required"),
             Phase::Ready => (theme::success(), "Running"),
             Phase::Crashed(_) => (theme::danger(), "Stopped"),
             Phase::Closed => (theme::text_faint(), "Closed"),
@@ -651,7 +651,7 @@ impl SpaceView {
                     if let Err(why) = done {
                         self.log(
                             Level::Error,
-                            format!("Surface \u{201c}{surface}\u{201d}: {why}"),
+                            format!("Surface `{surface}`: {why}"),
                             cx,
                         );
                     }
@@ -823,7 +823,7 @@ impl SpaceView {
         host_of(surface).sync(self, window, cx);
         let form = self.forms.get(surface);
         for problem in form.map(Live::problems).unwrap_or_default() {
-            let text = format!("Surface \u{201c}{surface}\u{201d}: {problem}.");
+            let text = format!("Surface `{surface}`: {problem}.");
             // Each one once for a load, or a surface that is drawn often fills the console.
             if self.problems.len() < PROBLEMS && self.problems.insert(text.clone()) {
                 self.log(Level::Warn, text, cx);
@@ -855,7 +855,7 @@ impl SpaceView {
         if self.problems.insert(key) {
             self.push_line(ConsoleLine {
                 level: Level::Warn,
-                text: format!("Surface \u{201c}{surface}\u{201d}: {text}"),
+                text: format!("Surface `{surface}`: {text}"),
                 at: (self.seconds(cx) * 1000.0) as u64,
                 origin: None,
                 stack: None,

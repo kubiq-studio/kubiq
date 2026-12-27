@@ -119,7 +119,7 @@ s.on("grow", () => { try { for (;;) keep.push(new Array(1000).fill("x".repeat(10
     action(&h, 1, "grow");
     let reason = h.crashed(1);
     assert!(
-        reason.contains("memory limit of 16 MiB") || reason.contains("longer than"),
+        reason.contains("Memory limit of 16 MiB") || reason.contains("longer than"),
         "{reason}"
     );
     assert!(
@@ -206,7 +206,7 @@ s.on("toasts", () => { for (let i = 0; i < 100000; i++) { try { ui.toast("t" + i
     // A step that floods the interface ends the instance, with the reason.
     action(&h, 1, "toasts");
     let reason = h.crashed(1);
-    assert!(reason.contains("more than 2000 messages"), "{reason}");
+    assert!(reason.contains("More than 2000 messages"), "{reason}");
     let toasts = h
         .seen
         .iter()

@@ -110,6 +110,9 @@ A test never reaches a real service, keychain, agent or tool. Put what they give
   without it.
 * A tool answer `{"error": "..."}` is a failure.
 
+The dialog of a script (`ui.confirm`, `ui.prompt`) takes the step `answer`. In a test too, it fails with `denied`
+and `dialog` for one minute after 3 cancels in a row. The step `confirm` is for a confirm of Kubiq only.
+
 The step `pick` answers the dialog. It takes a list of ids for a connection, a project or an agent. It takes
 the value for a secret. It takes paths of files in the space for `fs.pick`: the test copies them. For `save`
 it takes the name of the new file. An empty list cancels. A dialog of a `use` or of a provider name in

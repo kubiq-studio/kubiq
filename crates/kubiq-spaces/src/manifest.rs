@@ -552,11 +552,19 @@ pub fn hidden(c: char) -> bool {
         )
 }
 
+pub const RESERVED: &str = "space.name `Kubiq` is the name of the application. Use another name.";
+
+/// Is this the name of the application? A dialog has the name of its space in the title, so such a
+/// name would make it one of Kubiq.
+pub fn reserved(name: &str) -> bool {
+    name.trim().eq_ignore_ascii_case("kubiq")
+}
+
 /// Why `text` cannot be shown to a person as it is, or `None`.
 fn unreadable(text: &str, max: usize) -> Option<String> {
     if let Some(c) = text.chars().find(|c| hidden(*c)) {
         return Some(format!(
-            "holds the character U+{:04X}, which cannot be seen. Remove it.",
+            "holds the hidden character U+{:04X}. Remove it.",
             c as u32
         ));
     }
@@ -608,6 +616,9 @@ impl Manifest {
         }
         if self.space.name.trim().is_empty() {
             out.push("space.name is empty.".into());
+        }
+        if reserved(&self.space.name) {
+            out.push(RESERVED.into());
         }
         if self.space.version.trim().is_empty() {
             out.push("space.version is empty.".into());
@@ -925,7 +936,7 @@ impl Manifest {
         }
         if let Some(agents) = &p.agents {
             if !agents.chat && !agents.headless {
-                out.push("permissions.agents: `chat` or `headless` must be true. Remove the table when the space starts no agent.".into());
+                out.push("permissions.agents: `chat` or `headless` must be true. Remove the table when no agent is started.".into());
             }
             if !p.kubiq.as_ref().is_some_and(|k| k.projects.is_some()) {
                 out.push("permissions.agents needs `projects` in `[permissions.kubiq]`. It sets the projects where an agent can start.".into());
@@ -942,7 +953,7 @@ impl Manifest {
             }
             for no in agents.mcps.iter().filter(|m| NO_MCPS.contains(&m.as_str())) {
                 out.push(format!(
-                    "permissions.agents: a space may not give the server `{no}` to an agent."
+                    "permissions.agents: not allowed in a space: the server `{no}` for an agent."
                 ));
             }
         }
@@ -993,7 +1004,7 @@ impl Manifest {
             let server = shown(&row.server);
             if NO_TOOLS.contains(&row.server.as_str()) {
                 out.push(format!(
-                    "permissions.tools: a space may not use the server `{server}`."
+                    "permissions.tools: not allowed in a space: the server `{server}`."
                 ));
             }
             if row.tools.is_empty() || row.tools.len() > NAMES_CAP {
@@ -1005,7 +1016,7 @@ impl Manifest {
                 name(&format!("tools.{server}"), tool, out);
                 if let Some(why) = crate::tools::refused(&row.server, tool) {
                     out.push(format!(
-                        "permissions.tools: a space may not use `{}` of `{server}`: {why}.",
+                        "permissions.tools: not allowed in a space: `{}` of `{server}`: {why}.",
                         shown(tool)
                     ));
                 }
@@ -1025,7 +1036,7 @@ fn check_env(at: &str, env: &[String], out: &mut Vec<String>) {
     }
     for name in env.iter().filter(|n| !env_name(n)) {
         out.push(format!(
-            "{at}: `env` may not name `{}`. A name ends with one of {}, or is one of {}.",
+            "{at}: not allowed in `env`: `{}`. A name ends with one of {}, or is one of {}.",
             shown(name),
             ENV_LAST_WORDS.map(|w| format!("_{w}")).join(", "),
             ENV_NAMES.join(", ")
@@ -1192,7 +1203,7 @@ mod tests {
             ("[permissions.agents]\n", "needs `projects`"),
             (
                 "[permissions.agents]\nmcps = [\"kubiq-spaces\"]\n",
-                "may not give",
+                "for an agent",
             ),
             ("[permissions.agents]\nchat = false\n", "must be true"),
             (
@@ -1209,7 +1220,7 @@ mod tests {
             ),
             (
                 "[[permissions.tools]]\nserver = \"kubiq-remote\"\ntools = [\"a\"]\n",
-                "may not use",
+                "not allowed in a space",
             ),
             (
                 "[[permissions.shell]]\nname = \"a\"\ncommand = 'echo $x'\n",
@@ -1229,11 +1240,11 @@ mod tests {
             ),
             (
                 "[[permissions.shell]]\nname = \"a\"\ncommand = \"a\\nb\"\n",
-                "cannot be seen",
+                "hidden character",
             ),
             (
                 "[[permissions.shell]]\nname = \"a\"\ncommand = 'a'\nenv = [\"LD_PRELOAD\"]\n",
-                "may not name",
+                "not allowed in `env`",
             ),
         ] {
             let why = asks(text).unwrap_err();
@@ -1258,6 +1269,19 @@ mod tests {
     }
 
     #[test]
+    fn the_name_of_the_application_is_not_one_of_a_space() {
+        let of = |name: &str| {
+            Manifest::parse(&format!(
+                "manifest = 1\n[space]\nid = \"a.b\"\nname = \"{name}\"\nversion = \"1.0.0\"\n"
+            ))
+        };
+        for name in ["Kubiq", "KUBIQ", " kubiq "] {
+            assert!(of(name).unwrap_err().contains(RESERVED), "{name}");
+        }
+        of("Kubiq board").unwrap();
+    }
+
+    #[test]
     fn a_character_that_nobody_sees_is_hidden() {
         for c in "\u{3164}\u{115f}\u{1160}\u{ffa0}\u{2800}\u{034f}\u{fe0f}\u{e0101}\u{e0041}\u{180b}\u{202e}".chars() {
             assert!(hidden(c), "U+{:04X}", c as u32);
@@ -1269,7 +1293,7 @@ mod tests {
         assert!(
             Manifest::parse(toml)
                 .unwrap_err()
-                .contains("cannot be seen")
+                .contains("hidden character")
         );
     }
 

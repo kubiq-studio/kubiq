@@ -615,7 +615,7 @@ fn the_bridge_keeps_order_and_loses_nothing() {
         answers[2]["error"]
             .as_str()
             .unwrap()
-            .contains("exposes no function")
+            .contains("no exposed function")
     );
 
     // The console of the page, without the secret in its address.
@@ -697,7 +697,7 @@ fn a_flood_is_slowed_and_arrives_whole() {
         took > Duration::from_millis(900),
         "{N} messages passed in {took:?}"
     );
-    h.line("It is slowed down.");
+    h.line("slowed down.");
     let until = Instant::now() + WAIT;
     while h.eval(1, "n + ' ' + bad") != format!("{N} 0") {
         assert!(Instant::now() < until, "{}", h.dump());
@@ -741,7 +741,7 @@ fn a_reload_moves_the_page_and_a_failed_one_does_not() {
         )],
     );
     h.send(Request::Reload { instance: 1 });
-    h.line("The last version that loaded still runs.");
+    h.line("The last version that loaded is still running.");
     assert_eq!(post(&first, 1, 0, hello(2)).status, 200);
     h.line("one heard");
 

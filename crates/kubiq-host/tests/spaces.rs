@@ -539,7 +539,7 @@ fn a_space_starts_agents_that_ask_and_end() {
         } => Some(text.clone()),
         _ => None,
     };
-    let from = "[This message comes from the space \"Board\", not from the user.]\n\n";
+    let from = "[Not from the user. Message from the space `Board`.]\n\n";
 
     // ── headless: each question gets a no, and nobody is asked ──
     window.eval("start('one', {kind: 'headless', name: 'quiet'})");
@@ -1453,7 +1453,11 @@ fn an_agent_sees_reads_evaluates_and_stops_a_space() {
         let wait = Duration::from_millis(wait);
         agent.spaces.picture(&agent.place(), &path, None, 100, wait)
     };
-    assert!(shoot(50).unwrap_err().contains("no picture from the window"));
+    assert!(
+        shoot(50)
+            .unwrap_err()
+            .contains("no picture from the window")
+    );
 
     // ── code ──
     assert_eq!(eval("count + 1").unwrap(), json!({ "value": "42" }));

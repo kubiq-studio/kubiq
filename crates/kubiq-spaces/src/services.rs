@@ -51,9 +51,11 @@ pub(crate) fn of<'a, T: ?Sized>(
     service: &'a Option<Arc<T>>,
     power: &str,
 ) -> Result<&'a Arc<T>, CallError> {
-    service
-        .as_ref()
-        .ok_or_else(|| CallError::fail(format!("{power}: This host has no Kubiq behind it.")))
+    service.as_ref().ok_or_else(|| {
+        CallError::fail(format!(
+            "{power}: not available. No Kubiq behind this host."
+        ))
+    })
 }
 
 /// What one open space holds. It survives a reload of the same code, and goes when the space closes.

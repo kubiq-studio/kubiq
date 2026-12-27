@@ -360,7 +360,7 @@ fn facts(form: &Form, ask: &SetupAsk) -> Option<(String, Option<String>)> {
     let allows = definition.map(|it| it.allows.iter().map(|it| it.0.as_str()));
     let allows = allows.into_iter().flatten().collect::<Vec<_>>().join(", ");
     let allows = (!allows.is_empty())
-        .then(|| format!("This agent allows more without a question: {allows}."));
+        .then(|| format!("Allowed for this agent without a confirmation: {allows}."));
     Some((parts.join(" \u{b7} "), allows))
 }
 
@@ -520,7 +520,7 @@ pub fn body(
 
     let defaults = own.map(|(own, _)| own.clone()).unwrap_or_default();
     let models = form.models.iter().map(|it| (it.id.clone(), it.id.clone()));
-    let asking = "Asking the harness\u{2026}";
+    let asking = "Loading the choices\u{2026}";
     let setup = &form.setup;
     let model_rows = value_rows(
         "The harness's own",
@@ -856,7 +856,7 @@ mod tests {
         );
         assert_eq!(
             allows.unwrap(),
-            "This agent allows more without a question: write in the folder /srv, run the hook x."
+            "Allowed for this agent without a confirmation: write in the folder /srv, run the hook x."
         );
     }
 

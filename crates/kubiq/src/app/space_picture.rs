@@ -106,7 +106,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Result<Shot, String> {
         if !self.capture_offered(cx) {
-            return Err("The user turned the window capture off in the settings of Kubiq. No tool takes a picture until the user turns it on.".into());
+            return Err("The window capture is off in the settings of Kubiq. No picture is possible until the user turns it on.".into());
         }
         let hub = self.spaces_hub(window, cx);
         self.spaces_shell(window, cx);
@@ -117,7 +117,7 @@ impl AppState {
         let project = space.read(cx).project;
         let owner = project.map(|id| WindowRegistry::read(cx).project_of(id));
         if owner.is_none() || owner != hub.read(cx).project() {
-            return Err("The user looks at another project, so the space is not on the screen. Ask the user to go to the project of the space, then call again.".into());
+            return Err("Another project is on the screen, so the space is not in view. Ask the user to go to the project of the space, then call again.".into());
         }
         if let Err(No::Never(why)) = free(space.read(cx)) {
             return Err(why);
@@ -165,24 +165,23 @@ fn free(space: &SpaceView) -> Result<(), No> {
     match &space.phase {
         Phase::Consent => {
             return Err(No::Never(
-                "The space waits for the user, who must answer its card. No tool answers it."
-                    .into(),
+                "The permission card is open. Only the user can answer it, and no tool can.".into(),
             ));
         }
         Phase::Crashed(reason) => {
-            return Err(No::Never(format!("The space stopped: {reason}")));
+            return Err(No::Never(format!("Stopped: {reason}")));
         }
-        Phase::Closed => return Err(No::Never("The space was closed.".into())),
-        Phase::Loading => return Err(No::Yet("The space still loads.".into())),
+        Phase::Closed => return Err(No::Never("Closed.".into())),
+        Phase::Loading => return Err(No::Yet("Still loading.".into())),
         Phase::Ready => {}
     }
     if !space.dialogs.is_empty() || space.pick.is_some() {
-        let why = "A dialog of the space is open. It is for the user to answer.";
+        let why = "A dialog of the space is open. Only the user can answer it.";
         return Err(No::Never(why.into()));
     }
     match (space.menu, space.reloading) {
         (true, _) => Err(No::Yet("The menu of the space is open.".into())),
-        (_, true) => Err(No::Yet("The space still loads.".into())),
+        (_, true) => Err(No::Yet("Still loading.".into())),
         _ => Ok(()),
     }
 }
@@ -206,7 +205,7 @@ fn look(
         open.any(|(id, _)| *id == shot.instance)
     });
     if !runs {
-        return Err(No::Never("The space was closed.".into()));
+        return Err(No::Never("Closed.".into()));
     }
     free(shot.space.read(cx))?;
     let done = window.update(cx, |_, window, cx| {
@@ -233,7 +232,7 @@ fn look(
         }
         if *before != found {
             *before = found;
-            return Err(No::Yet("The view did not come to rest in time.".into()));
+            return Err(No::Yet("The view was still moving at the end of the time.".into()));
         }
         let notes = notes(space, shot.view.as_ref(), &found, last)?;
         let frame = scene(window)
@@ -267,13 +266,17 @@ fn parts(space: &SpaceView, view: Option<&Named>) -> Vec<Place> {
 
 fn not_drawn(view: Option<&Named>) -> String {
     match view {
-        None => "The tab of the space did not come to the front. Ask the user to show it, then call again.".into(),
+        None => {
+            "The tab of the space is not in front. Ask the user to show it, then call again.".into()
+        }
         Some(Named { surface, panel }) => {
             let at = match panel {
                 Some(panel) => format!("Ask for its panel `{panel}`, or for the whole space."),
                 None => "Ask for the whole space.".into(),
             };
-            format!("The surface `{surface}` is not in view. It can stand outside the visible part of a canvas or of a form. {at}")
+            format!(
+                "The surface `{surface}` is not in view. It can stand outside the visible part of a canvas or of a form. {at}"
+            )
         }
     }
 }

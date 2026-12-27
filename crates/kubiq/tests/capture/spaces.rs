@@ -492,7 +492,7 @@ fn start_of(headless: bool, prompt: &str) -> PickAsk {
             harness(
                 "opencode",
                 "opencode",
-                Some("No permission mode that asks."),
+                Some("No permission mode with a confirmation."),
             ),
         ],
     };
@@ -553,7 +553,7 @@ fn spaces_dialogs_capture() {
     };
     let step = |body: String| {
         let what = PickWhat::Confirm {
-            title: "Run 2 cells of the notebook \u{201c}orders.ipynb\u{201d}.".into(),
+            title: "Run 2 cells of the notebook `orders.ipynb`.".into(),
             body: Quoted(body),
             verb: Verb::Run,
         };

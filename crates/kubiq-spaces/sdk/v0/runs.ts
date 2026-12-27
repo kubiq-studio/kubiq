@@ -28,7 +28,7 @@ class AgentRun {
     let after = 0;
     for (;;) {
       const { events, gone, dropped } = await call("agents.next", { agent: this.agent, after });
-      if (dropped) console.warn(`The space did not listen in time, and old news of the agent ${this.agent} are gone.`);
+      if (dropped) console.warn(`Old news of the agent ${this.agent} are gone: no listener in time.`);
       for (const { n, type, ...said } of events) {
         after = n;
         if (type === "end") first(said);

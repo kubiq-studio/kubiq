@@ -50,7 +50,7 @@ const LIST_CAP: usize = 64;
 pub const TITLE_CHARS: usize = 300;
 pub const COMMENT_CHARS: usize = 4_000;
 
-const NONE_BEHIND: &str = "kubiq: This host has no Kubiq behind it.";
+const NONE_BEHIND: &str = "kubiq: not available. No Kubiq behind this host.";
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -658,7 +658,7 @@ fn change(env: &Env, op: &str, args: &Value) -> Result<Value, CallError> {
             if old.title == title {
                 return Ok(json!(old));
             }
-            let trail = format!("changed the title. It was \u{201c}{}\u{201d}.", old.title);
+            let trail = format!("changed the title. Old title: {}", old.title);
             (
                 Change::SetTitle {
                     task: old.id,

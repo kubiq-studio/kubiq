@@ -52,8 +52,8 @@ A refused space does not start. The reason is on the screen and in the console.
 
 | Message | What to do |
 |---|---|
-| `This space needs API 1.5. This Kubiq has 1.2. Update Kubiq.` | The user updates Kubiq. Or you test with 1.2 and lower `api` |
-| `This space needs API 0.1. This Kubiq has 0.2. The space must be updated.` | Move the space to the new version, as below |
+| `API 1.5 required. This Kubiq has 1.2. Update Kubiq.` | The user updates Kubiq. Or you test with 1.2 and lower `api` |
+| `API 0.1 required. This Kubiq has 0.2. Update the space.` | Move the space to the new version, as below |
 | ``space.api `0.1.0` must be MAJOR.MINOR`` | Write two numbers |
 | ``space.toml has no `space.api`.`` | Add the line that the message shows. A folder without it runs with the newest version. `space_pack` refuses it, and so does a run of a package |
 | `` `src/main.ts` imports `x` from `kubiq`. API 0.1.0 has no such export. `` | `space_check` found a wrong name, or a name of another version |

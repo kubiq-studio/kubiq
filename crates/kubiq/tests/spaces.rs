@@ -473,7 +473,7 @@ fn nothing_of_kubiq_gets_into_a_picture(cx: &mut TestAppContext) {
         held: Vec::new(),
     };
     f.engine(card, cx);
-    assert!(f.picture(id, None, cx).contains("waits for the user"));
+    assert!(f.picture(id, None, cx).contains("permission card is open"));
     ready(&f, id, cx);
     let reason = "too slow".to_string();
     let end = Event::Crashed {
@@ -1428,14 +1428,14 @@ fn a_picture_follows_the_settings_and_the_project_of_the_user(cx: &mut TestAppCo
             .read_with(cx, |app, cx| app.spaces.hub().unwrap().read(cx).project())
     };
     let project = front(cx);
-    assert!(f.picture(id, None, cx).contains("another project"));
+    assert!(f.picture(id, None, cx).contains("Another project"));
     assert_eq!((f.rail_mode(cx), front(cx)), (before, project));
 
     let id = a_board(&f, f.front, cx);
     f.act(cx, |app, _, _| {
         app.workbench.settings.ui.capture_enabled = false
     });
-    assert!(f.picture(id, None, cx).contains("window capture off"));
+    assert!(f.picture(id, None, cx).contains("window capture is off"));
 }
 
 #[gpui::test]

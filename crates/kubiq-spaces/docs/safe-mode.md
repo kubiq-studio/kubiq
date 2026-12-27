@@ -44,7 +44,12 @@ the engine gives an attacker the worker, not the host.
 
 ### Manifest, scopes and consent
 
-- No script runs before the answer to the card. A row with no answer is denied, and it starts at Deny.
+- No script runs before the answer to the card. A row with no answer is denied.
+- A row with a high risk starts at Deny. When the user answered a card of this code before, each new or changed
+  row starts at Deny too. So a changed row cannot pass as an old one.
+- A row that gives data names the places where the data can go: 5 at most, and the number of the others.
+- A manifest cannot have the name `Kubiq`, in any case of the letters. So no title can say that a dialog of the
+  space is one of the application.
 - A changed ask is asked again. An answer to an old card opens nothing.
 - An answer counts for one source of code. An ask that names `$project` counts for one project.
 - A card has 64 rows at most. Its texts hold no hidden or direction-changing characters.
@@ -98,8 +103,13 @@ is refused. `SSH_AUTH_SOCK` lets the program use the keys of the agent of the us
   cannot answer it. An agent that drives the space cannot answer it either.
 - The host takes only an entry of the list that it sent. One dialog is open at a time. A dialog that a call
   needs waits in a line of 8.
-- The yes button takes no click for half a second from the first frame that shows the dialog. The messages of
-  the script wait while a permission dialog is open. A dialog of the script has the header `Message from <Name>`.
+- All that a script shows is under the dialogs of Kubiq: its dialogs, toasts and menu. They wait while a
+  permission dialog or the card is open. A window has one of these in front. The one of another space waits.
+- The yes button takes no click for half a second from the first frame that shows the dialog. The same holds
+  for the button and each **Allow** of the card.
+- A dialog of the script (`ui.confirm`, `ui.prompt`) has the header `Message from <Name>`, and only its buttons
+  close it. After 3 cancels in a row in one minute, the next ones fail for one minute with `denied` (`dialog`).
+  This count is not the one of the dialogs of Kubiq.
 - After a cancel, the same dialog does not open by itself for 30 seconds. 3 cancels in a row in one minute
   stop all dialogs of the space for one minute.
 - A selection holds until the space closes. With **Remember** it is kept, for one source of code, one project
@@ -127,6 +137,10 @@ is refused. `SSH_AUTH_SOCK` lets the program use the keys of the agent of the us
 
 - An agent of a space runs in a named permission mode. A harness with no mode that asks is refused. A
   definition that skips permissions, or that the user does not trust, is refused.
+- A start with a harness and no definition takes nothing from the definition `default` of the user. The dialog
+  names the MCP servers that each agent has, and what a definition allows without a question.
+- `agents.start` gives one fixed error when the requested agent cannot start. The log of Kubiq has the reason,
+  so a script learns nothing of the machine.
 - The script cannot choose a mode, an account or a system prompt. A definition of the user can name a mode
   that edits with no question, such as `acceptEdits` or `workspace-write`.
 - A headless agent gets a no to each permission request, and its questions are closed.
@@ -147,8 +161,8 @@ is refused. `SSH_AUTH_SOCK` lets the program use the keys of the agent of the us
   address and screenshots are refused.
 - A space keeps 8 plans (8 MiB) in a project and removes only its own ones.
 - The git of Archify fetches nothing, uses no transport and starts no command of a repository.
-- A space runs 4 own agents at once, starts 20 in an hour and sends 20 texts in a minute. These counts
-  start again when Kubiq does.
+- A space runs 4 own agents at once, starts 20 in an hour and sends 20 texts in a minute. A failed or
+  cancelled start counts too. These counts start again when Kubiq does.
 
 ### Package
 
