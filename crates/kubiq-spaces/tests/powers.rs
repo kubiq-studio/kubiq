@@ -14,6 +14,7 @@ use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::permissions::PermissionRow;
 use kubiq_spaces::powers::{self, CallError, Env};
 use kubiq_spaces::proto::{Event, Request};
+use kubiq_spaces::services::Live;
 use kubiq_spaces::workbench::Desk;
 use serde_json::{Value, json};
 
@@ -47,6 +48,8 @@ fn world(permissions: &str) -> World {
         project: Some(project.path().to_path_buf()),
         home: None,
         desk: Desk::default(),
+        services: Default::default(),
+        live: Arc::new(Live::new(data.path().to_path_buf())),
     };
     World {
         _bundle: bundle,
@@ -729,6 +732,8 @@ fn a_denied_grant_refuses_the_call() {
         project: None,
         home: None,
         desk: Desk::default(),
+        services: Default::default(),
+        live: Arc::new(Live::new(data.path().to_path_buf())),
     };
     assert!(powers::run(&env, "proc.exec", &json!({"name": "cat", "stdin": "x"})).is_ok());
     let e = powers::run(

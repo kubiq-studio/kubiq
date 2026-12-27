@@ -189,7 +189,7 @@ pub fn lines() -> &'static [Line] {
                 ],
             ),
             v0(
-                file!("v0", "api.json").1,
+                "{\"version\":\"0.4.0\"}",
                 ["main.ts", "kit.ts"],
                 &[
                     file!("v0", "work.ts"),
@@ -197,6 +197,25 @@ pub fn lines() -> &'static [Line] {
                     file!("v0", "kit.ts"),
                     file!("v0", "scopes.ts"),
                     file!("v0", "main.ts"),
+                ],
+            ),
+            v0(
+                file!("v0", "api.json").1,
+                ["all.ts", "kit.ts"],
+                &[
+                    file!("v0", "work.ts"),
+                    file!("v0", "kubiq.ts"),
+                    file!("v0", "kit.ts"),
+                    file!("v0", "scopes.ts"),
+                    file!("v0", "main.ts"),
+                    file!("v0", "files.ts"),
+                    file!("v0", "projects.ts"),
+                    file!("v0", "runs.ts"),
+                    file!("v0", "connections.ts"),
+                    file!("v0", "secrets.ts"),
+                    file!("v0", "shell.ts"),
+                    file!("v0", "tools.ts"),
+                    file!("v0", "all.ts"),
                 ],
             ),
         ]
@@ -213,6 +232,7 @@ fn v0(api_json: &str, [main, a2ui]: [&'static str; 2], more: &[File]) -> Line {
         file!("v0", "canvas.ts"),
         file!("v0", "jsx-runtime.ts"),
         file!("v0", "calls.ts"),
+        file!("v0", "programs.ts"),
         file!("v0", "index.ts"),
     ];
     scripts.extend(more);

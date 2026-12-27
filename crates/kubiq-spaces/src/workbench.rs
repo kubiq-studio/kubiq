@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::grants::{agents_key, projects_key, tasks_key};
-use crate::manifest::{Access, Kubiq, Scope, hidden};
+use crate::grants::{AGENTS_CHAT, AGENTS_HEADLESS, agents_key, projects_key, tasks_key, tools_key};
+use crate::manifest::{Access, AgentAccess, Kubiq, Scope, hidden};
+use crate::picks::Kind;
 use crate::powers::{CallError, Code, Env};
 use crate::runtime::cut;
 
@@ -39,6 +40,8 @@ pub const CHANGES_PER_SECOND: f64 = 2.;
 pub const PROJECTS_CAP: usize = 1_000;
 pub const TASKS_CAP: usize = 2_000;
 pub const AGENTS_CAP: usize = 500;
+/// The projects whose agents one dialog lists.
+const PICK_PROJECTS: usize = 40;
 /// The longest text of a record that comes from Kubiq, in bytes.
 const TEXT_CAP: usize = 1_000;
 /// The labels of one task, and the tasks that one task waits for.
@@ -240,7 +243,7 @@ impl Desk {
 
     /// One question at a time, and not faster than `ASK_GAP`. The calls that wait take the answer of
     /// the one before, so a space that asks in a loop cannot hold Kubiq.
-    fn projects(&self) -> Result<Arc<Vec<Project>>, CallError> {
+    pub(crate) fn projects(&self) -> Result<Arc<Vec<Project>>, CallError> {
         let bench = self.bench()?;
         let mut asked = self.asked.lock().unwrap();
         if let Some(kept) = fresh(&asked.projects) {
@@ -422,16 +425,105 @@ fn may_write(env: &Env) -> Result<Scope, CallError> {
     Ok(scope)
 }
 
+/// The projects that the user selected for a space that sees only the current one.
+fn picked(env: &Env, scope: Scope) -> Vec<String> {
+    let row = projects_key(scope);
+    env.live.picks.ids(&env.grants, Kind::Project, row)
+}
+
+/// What a selected project gives, for the dialog, and the consent row behind it.
+pub(crate) fn may_pick_project(env: &Env) -> Result<(String, &'static str), CallError> {
+    let scope = may_read(env, List::Projects)?;
+    let asks = env.manifest.permissions.kubiq.as_ref();
+    let tasks = asks.and_then(|k| k.tasks);
+    let tasks = tasks.filter(|t| env.grants.allowed(tasks_key(*t)));
+    let mut gives = vec!["see its name"];
+    match tasks {
+        Some(Access::Read) => gives.push("see its tasks"),
+        Some(Access::Write) => gives.push("see and change its tasks"),
+        None => {}
+    }
+    if may_read(env, List::Agents).is_ok() {
+        gives.push("see its agents");
+    }
+    let on = |key: &str| env.grants.allowed(key);
+    if on(AGENTS_CHAT) || on(AGENTS_HEADLESS) {
+        gives.push("start agents in it");
+    }
+    let mut tools = env.manifest.permissions.tools.iter();
+    if tools.any(|t| on(&tools_key(&t.server, true)) || on(&tools_key(&t.server, false))) {
+        gives.push("use its tools of Kubiq in it");
+    }
+    let text = format!("The space can then {}.", gives.join(", "));
+    Ok((text, projects_key(scope)))
+}
+
+/// The consent row that lets the space write to an agent, when the user allows it.
+pub(crate) fn may_message(env: &Env) -> Result<&'static str, CallError> {
+    may_read(env, List::Projects)?;
+    let access = env.manifest.permissions.kubiq.as_ref();
+    let access = access.and_then(|k| k.agents);
+    let key = access.filter(|a| *a == AgentAccess::Message);
+    let key = key.map(agents_key);
+    granted(
+        env,
+        key,
+        "send texts to your agents",
+        "agents = \"message\"",
+    )?;
+    Ok(key.unwrap_or_default())
+}
+
+/// The agents that run in the projects that the space sees, each with its project.
+pub(crate) fn agents_to_pick(env: &Env) -> Result<Vec<(Project, Agent)>, CallError> {
+    let scope = may_read(env, List::Agents)?;
+    let current = env.desk.bench()?.current();
+    let picked = picked(env, scope);
+    let seen = |p: &&Project| {
+        scope == Scope::All || Some(&p.id) == current.as_ref() || picked.contains(&p.id)
+    };
+    let all = env.desk.projects()?;
+    let mut projects: Vec<&Project> = all.iter().filter(seen).collect();
+    // The current one first, because each project is one more question to Kubiq.
+    projects.sort_by_key(|p| Some(&p.id) != current.as_ref());
+    projects.truncate(PICK_PROJECTS);
+    let mut out = Vec::new();
+    for project in projects {
+        // A project that does not answer has no agent to select.
+        let Ok(work) = env.desk.work(&project.id) else {
+            continue;
+        };
+        let runs = |a: &&Agent| !matches!(a.activity, Activity::Ended | Activity::Failed);
+        let agents = work.agents.iter().filter(runs);
+        out.extend(agents.map(|a| (project.clone(), a.clone())));
+    }
+    Ok(out)
+}
+
+/// The project of a call of another power: the one that `project` names, when the space sees it, or
+/// the current one. A space without `[permissions.kubiq]` can name only the current one.
+pub(crate) fn project_for(env: &Env, args: &Value) -> Result<Option<String>, CallError> {
+    let asked = project_arg(args)?;
+    let scope = match may_read(env, List::Projects) {
+        Ok(scope) => scope,
+        Err(_) => Scope::Current,
+    };
+    in_scope(env, scope, asked)
+}
+
 /// The project that a call may use: the one it names, or the current one when it names none.
 fn in_scope(env: &Env, scope: Scope, asked: Option<&str>) -> Result<Option<String>, CallError> {
     let current = env.desk.bench()?.current();
     match (asked, scope) {
         (None, _) => Ok(current),
         (Some(id), _) if current.as_deref() == Some(id) => Ok(current),
+        (Some(id), Scope::Current) if picked(env, scope).iter().any(|p| p == id) => {
+            Ok(Some(id.to_string()))
+        }
         // The answer is the same for a project that exists and for one that does not.
         (Some(_), Scope::Current) => Err(CallError::not_granted(
             "kubiq",
-            "kubiq: this space sees only the project that its window shows, and this is another one.",
+            "kubiq: this space sees only the project that its window shows and the ones that you selected for it, and this is another one.",
         )),
         (Some(id), Scope::All) => {
             if !env.desk.projects()?.iter().any(|p| p.id == id) {
@@ -460,9 +552,15 @@ pub fn read(env: &Env, list: List, asked: Option<&str>) -> Result<Value, CallErr
     if list == List::Projects {
         let current = env.desk.bench()?.current();
         let all = env.desk.projects()?;
+        let picked = match scope {
+            Scope::All => Vec::new(),
+            Scope::Current => picked(env, scope),
+        };
         let seen: Vec<&Project> = all
             .iter()
-            .filter(|p| scope == Scope::All || Some(&p.id) == current.as_ref())
+            .filter(|p| {
+                scope == Scope::All || Some(&p.id) == current.as_ref() || picked.contains(&p.id)
+            })
             .collect();
         return Ok(json!({ "current": current, "projects": seen }));
     }
@@ -750,15 +848,25 @@ pub struct Fake {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default, deny_unknown_fields)]
-struct Scene {
+pub(crate) struct Scene {
     current: Option<String>,
     projects: Vec<Project>,
     work: BTreeMap<String, Work>,
     /// The comments of each task, in order. No space can read them.
     comments: BTreeMap<String, Vec<String>>,
+    /// What stands behind the powers of API 0.5. Each module has its own part.
+    pub(crate) connections: crate::connections::Scene,
+    pub(crate) secrets: crate::secrets::Scene,
+    pub(crate) runs: crate::agent_runs::Scene,
+    pub(crate) tools: crate::tools::Scene,
 }
 
 impl Fake {
+    /// Read or change the scene.
+    pub(crate) fn scene<T>(&self, f: impl FnOnce(&mut Scene) -> T) -> T {
+        f(&mut self.now.lock().unwrap())
+    }
+
     pub fn parse(text: &str) -> Result<Fake, String> {
         let fake = Fake::default();
         *fake.now.lock().unwrap() = serde_json::from_str(text).map_err(|e| e.to_string())?;

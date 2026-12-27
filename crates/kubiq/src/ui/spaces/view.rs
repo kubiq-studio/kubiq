@@ -26,8 +26,8 @@ use kubiq_spaces::limits::{self as cap, Over};
 use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::permissions::{PermissionRow, Risk};
 use kubiq_spaces::proto::{
-    Command, ConsoleLine, Dialog, Event, InstanceId, Layout, LayoutChange, Level, Region, Request,
-    Source, StatusItem,
+    Chosen, Command, ConsoleLine, Dialog, Event, Held, InstanceId, Layout, LayoutChange, Level,
+    PickAsk, PickWhat, Region, Request, Source, StatusItem,
 };
 use serde_json::Value;
 
@@ -164,6 +164,14 @@ pub struct SpaceView {
     pub dialogs: VecDeque<(u64, Dialog)>,
     /// The buffer of the prompt in front.
     pub prompt: Entity<InputState>,
+    /// The dialog of Kubiq where the user selects something for the space, and the candidate that is
+    /// marked in it. It stands over the dialogs of the script.
+    pub pick: Option<(u64, Box<PickAsk>)>,
+    pub marked: Option<String>,
+    /// The buffer of a secret. It is masked, and it is empty while no dialog asks for one.
+    pub secret: Entity<InputState>,
+    /// What the user selected for the space before, for the card.
+    pub selected: Vec<Held>,
     pub consent: Vec<PermissionRow>,
     /// The phase before a person opened the permissions again. `None` when the space itself asks.
     pub review: Option<Phase>,
@@ -270,6 +278,17 @@ impl SpaceView {
             },
         )
         .detach();
+        let secret = cx.new(|cx| InputState::new(window, cx).masked(true));
+        cx.subscribe_in(
+            &secret,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.answer_secret(window, cx);
+                }
+            },
+        )
+        .detach();
         let dev = Dev::new(window, cx);
         let this = cx.entity();
         let body = cx.new(|cx| {
@@ -305,6 +324,10 @@ impl SpaceView {
             problems: HashSet::new(),
             dialogs: VecDeque::new(),
             prompt,
+            pick: None,
+            marked: None,
+            secret,
+            selected: Vec::new(),
             consent: Vec::new(),
             review: None,
             asks: false,
@@ -516,9 +539,13 @@ impl SpaceView {
                 }
             }
             Event::Consent {
-                mut rows, proxy, ..
+                mut rows,
+                proxy,
+                held,
+                ..
             } => {
                 self.proxy = proxy;
+                self.selected = held;
                 // The rows of one program stand together.
                 rows.sort_by(|a, b| b.risk.cmp(&a.risk).then_with(|| a.program.cmp(&b.program)));
                 // The strongest asks start denied, so an allow is always a choice.
@@ -627,6 +654,18 @@ impl SpaceView {
                     self.seed_prompt(window, cx);
                 }
             }
+            Event::Pick { pick, ask, .. } => {
+                self.close_pick(window, cx);
+                if matches!(ask.what, PickWhat::Secret { .. }) {
+                    self.secret.update(cx, |input, cx| input.focus(window, cx));
+                }
+                self.pick = Some((pick, ask));
+            }
+            Event::PickOver { pick, .. } => {
+                if self.pick.as_ref().is_some_and(|(open, _)| *open == pick) {
+                    self.close_pick(window, cx);
+                }
+            }
             Event::Console { line, .. } => {
                 // A reload that fails says why as an error while the old run goes on.
                 if self.reloading && line.level == Level::Error {
@@ -651,7 +690,10 @@ impl SpaceView {
                 // A new version that never loaded leaves the last good interface on screen.
                 match self.reloading {
                     true => self.load_error = Some(reason),
-                    false => self.phase = Phase::Crashed(reason),
+                    false => {
+                        self.close_pick(window, cx);
+                        self.phase = Phase::Crashed(reason);
+                    }
                 }
                 self.reloading = false;
             }
@@ -882,6 +924,7 @@ impl SpaceView {
     pub fn covered(&self) -> bool {
         self.menu
             || !self.dialogs.is_empty()
+            || self.pick.is_some()
             || matches!(self.phase, Phase::Consent | Phase::Crashed(_))
     }
 
@@ -991,6 +1034,44 @@ impl SpaceView {
             );
             self.seed_prompt(window, cx);
         }
+    }
+
+    fn close_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.pick, self.marked) = (None, None);
+        self.secret
+            .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
+    /// Answer the dialog of the picker. An empty list is a cancel. The Messages tab does not get the
+    /// answer, because it can be a path or a secret.
+    pub fn choose(&mut self, chosen: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((pick, _)) = self.pick.take() else {
+            return;
+        };
+        self.close_pick(window, cx);
+        let instance = self.instance;
+        let answer = |chosen| Request::Picked {
+            instance,
+            pick,
+            chosen: Chosen(chosen),
+        };
+        self.trace(true, &answer(Vec::new()), cx);
+        (self.send)(answer(chosen));
+        cx.notify();
+    }
+
+    pub fn answer_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.secret.read(cx).value().to_string();
+        if !typed.is_empty() {
+            self.choose(vec![typed], window, cx);
+        }
+    }
+
+    /// Take back what the user selected before. It holds at the next call.
+    pub fn unpick(&mut self, key: String, cx: &mut Context<Self>) {
+        self.selected.retain(|held| held.key != key);
+        let instance = self.instance;
+        self.request(Request::Unpick { instance, key }, cx);
     }
 
     pub fn answer_consent(&mut self, cx: &mut Context<Self>) {

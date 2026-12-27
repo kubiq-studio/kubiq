@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::manifest::{Access, Manifest, ReadOnly, Scope, Web};
+use crate::manifest::{Access, AgentAccess, Manifest, Scope, Web};
 use crate::permissions::{Grant, PermissionRow, Risk};
 use crate::scopes::SpaceScope;
 
@@ -192,9 +192,66 @@ pub fn tasks_key(access: Access) -> &'static str {
         Access::Write => "kubiq:tasks:write",
     }
 }
-pub fn agents_key(access: ReadOnly) -> &'static str {
+pub fn agents_key(access: AgentAccess) -> &'static str {
     match access {
-        ReadOnly::Read => "kubiq:agents:read",
+        AgentAccess::Read => "kubiq:agents:read",
+        AgentAccess::Message => "kubiq:agents:message",
+    }
+}
+
+/// The keys of the consent rows of API 0.5.
+pub const PICK: &str = "pick:files";
+pub const AGENTS_CHAT: &str = "agents:chat";
+pub const AGENTS_HEADLESS: &str = "agents:headless";
+pub fn connection_key(provider: &str, access: Access) -> String {
+    match access {
+        Access::Read => format!("connections:{provider}:read"),
+        Access::Write => format!("connections:{provider}:write"),
+    }
+}
+pub fn secret_key(name: &str) -> String {
+    format!("secrets:{name}")
+}
+pub fn shell_key(name: &str) -> String {
+    format!("shell:{name}")
+}
+/// The tools of one server that only read are one row, and the others are another one.
+pub fn tools_key(server: &str, reads: bool) -> String {
+    format!("tools:{server}:{}", if reads { "read" } else { "write" })
+}
+
+/// `a`, `b` and `c`, for a card.
+fn listed(names: &[String]) -> String {
+    let names: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    names.join(", ")
+}
+
+/// Where a space can send what it reads: the hosts of its manifest and its connections.
+struct Outlets(Vec<String>);
+
+impl Outlets {
+    /// `but` is a connection that does not count, because the row is about it.
+    fn of(manifest: &Manifest, but: Option<&str>) -> Outlets {
+        let p = &manifest.permissions;
+        let http = p.http.iter().flat_map(|h| &h.hosts);
+        let hosts = http
+            .chain(&manifest.web.connect)
+            .chain(&manifest.web.resource);
+        let connections = (p.connections.iter())
+            .filter(|c| Some(c.provider.as_str()) != but)
+            .map(|c| format!("your {} connection", c.provider));
+        Outlets(hosts.cloned().chain(connections).collect())
+    }
+
+    fn leak(&self, what: &str) -> String {
+        match self.0.as_slice() {
+            [] => String::new(),
+            [one] => format!(" With its network permission it can send {what} to {one}."),
+            [one, rest @ ..] => format!(
+                " With its network permissions it can send {what} to {one} and {} more.",
+                rest.len()
+            ),
+        }
     }
 }
 
@@ -299,16 +356,8 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
     }
     if let Some(kubiq) = &manifest.permissions.kubiq {
         // Where the space can send what it reads. It is a part of the ask, so a new address asks again.
-        let http = manifest.permissions.http.iter().flat_map(|h| &h.hosts);
-        let out_to: Vec<&String> = http.chain(&web.connect).chain(&web.resource).collect();
-        let leak = |what: &str| match out_to.as_slice() {
-            [] => String::new(),
-            [one] => format!(" With its network permission it can send {what} to {one}."),
-            [one, rest @ ..] => format!(
-                " With its network permissions it can send {what} to {one} and {} more.",
-                rest.len()
-            ),
-        };
+        let outlets = Outlets::of(manifest, None);
+        let (out_to, leak) = (&outlets.0, |what: &str| outlets.leak(what));
         let all = kubiq.projects == Some(Scope::All);
         let of = match all {
             true => "every project",
@@ -345,14 +394,21 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             ));
         }
         if let Some(access) = kubiq.agents {
+            let (more, risk) = match access {
+                AgentAccess::Read => ("", Risk::Medium),
+                AgentAccess::Message => (
+                    " It can also send texts to an agent that you then select, and stop its turn. The agent acts on such a text as if you wrote it.",
+                    Risk::High,
+                ),
+            };
             out.push(ask(
                 agents_key(access).into(),
                 "kubiq",
                 format!(
-                    "See the agents of {of}: their names, what they do now and on which task. Not what they say.{}",
+                    "See the agents of {of}: their names, what they do now and on which task. Not what they say.{more}{}",
                     leak("this")
                 ),
-                Risk::Medium,
+                risk,
                 &serde_json::json!(["kubiq", "agents", access, all, out_to]),
             ));
         }
@@ -376,16 +432,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             }
             text.push('.');
         }
-        if proc.stream {
-            text.push_str(" It may run with no time limit, until the space closes.");
-        }
-        if !proc.env.is_empty() {
-            let names: Vec<String> = proc.env.iter().map(|n| format!("`{n}`")).collect();
-            text.push_str(&format!(
-                " It gets the value of {} from your environment.",
-                names.join(", ")
-            ));
-        }
+        text.push_str(&how_it_runs(proc.stream, &proc.env));
         let whole = serde_json::to_value(proc).unwrap_or_default();
         let key = format!("proc:{}", proc.name);
         out.push(PermissionRow {
@@ -393,10 +440,203 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             ..ask(key, "proc", text, Risk::High, &whole)
         });
     }
+    asks_0_5(manifest, &ask, &mut out);
     for row in &mut out {
         row.scopes = scopes_of(manifest, &row.key);
     }
     out
+}
+
+/// The rows of the tables that API 0.5 brought. Each hash holds the whole table, and the places
+/// where the space can send what it gets.
+fn asks_0_5(
+    manifest: &Manifest,
+    ask: &dyn Fn(String, &str, String, Risk, &serde_json::Value) -> PermissionRow,
+    out: &mut Vec<PermissionRow>,
+) {
+    let p = &manifest.permissions;
+    let outlets = Outlets::of(manifest, None);
+    for c in &p.connections {
+        let (provider, key) = (&c.provider, connection_key(&c.provider, c.access));
+        let to = Outlets::of(manifest, Some(provider));
+        let (mut text, risk) = match c.access {
+            Access::Read => (
+                format!(
+                    "Read with one of your {provider} connections. You select which one when the space asks. It never sees the credential."
+                ),
+                Risk::Medium,
+            ),
+            Access::Write => (
+                format!(
+                    "Read and change with one of your {provider} connections. You select which one when the space asks. It can do all that the connection can do, also delete and create new keys. It never sees the credential."
+                ),
+                Risk::High,
+            ),
+        };
+        if !c.paths.is_empty() {
+            text.push_str(&format!(" Only paths that match: {}.", listed(&c.paths)));
+        }
+        text.push_str(&to.leak("what it reads"));
+        out.push(ask(
+            key,
+            "connections",
+            text,
+            risk,
+            &serde_json::json!(["connections", c, to.0]),
+        ));
+    }
+    for secret in &p.secrets {
+        let label = match &secret.label {
+            Some(label) => format!(" ({label})"),
+            None => String::new(),
+        };
+        out.push(ask(
+            secret_key(&secret.name),
+            "secrets",
+            format!(
+                "Ask you for the secret `{}`{label}, keep it and send it to {}. The space cannot read it back.",
+                secret.name,
+                secret.hosts.join(", ")
+            ),
+            Risk::Medium,
+            &serde_json::json!(["secrets", secret]),
+        ));
+    }
+    if let Some(agents) = &p.agents {
+        let kubiq = p.kubiq.as_ref();
+        let all = kubiq.is_some_and(|k| k.projects == Some(Scope::All));
+        let place = match all {
+            true => "every project",
+            false => "the project that this window shows, or one that you select",
+        };
+        let mut more = String::new();
+        if !agents.mcps.is_empty() {
+            more.push_str(&format!(" It can give it {}.", listed(&agents.mcps)));
+        }
+        if !agents.definitions.is_empty() {
+            more.push_str(&format!(
+                " It can start it as {}.",
+                listed(&agents.definitions)
+            ));
+        }
+        more.push_str(&outlets.leak("what its agents say"));
+        for (on, key, text) in [
+            (
+                agents.chat,
+                AGENTS_CHAT,
+                format!(
+                    "Start agents in {place}, and tell them what to do. Each one is a chat that you see, it uses your account, and it asks you as your own chats do. It stays when the space closes."
+                ),
+            ),
+            (
+                agents.headless,
+                AGENTS_HEADLESS,
+                format!(
+                    "Start agents with no tab in {place}, and tell them what to do. They use your account. What needs your permission is refused. They end with the space."
+                ),
+            ),
+        ] {
+            if on {
+                out.push(ask(
+                    key.into(),
+                    "agents",
+                    format!("{text}{more}"),
+                    Risk::High,
+                    &serde_json::json!([key, all, agents.mcps, agents.definitions, outlets.0]),
+                ));
+            }
+        }
+    }
+    if let Some(pick) = &p.pick {
+        let (text, risk) = match (pick.read, pick.write) {
+            (false, _) => (
+                "Ask you where to save a file, and write that file.",
+                Risk::Low,
+            ),
+            (true, false) => (
+                "Ask you for files and read the ones that you select. A file that you select to save in is written.",
+                Risk::Low,
+            ),
+            (true, true) => (
+                "Ask you for files, and read and change the ones that you select. A folder that you select is open with all that is in it.",
+                Risk::Medium,
+            ),
+        };
+        let leak = match pick.read {
+            true => outlets.leak("what it reads"),
+            false => String::new(),
+        };
+        let risk = if leak.is_empty() { risk } else { Risk::Medium };
+        out.push(ask(
+            PICK.into(),
+            "pick",
+            format!("{text}{leak}"),
+            risk,
+            &serde_json::json!([PICK, pick, outlets.0]),
+        ));
+    }
+    for shell in &p.shell {
+        let mut text = format!("Run this line in a shell: `{}`", shell.command);
+        for (i, (name, re)) in shell.params.iter().enumerate() {
+            text.push_str(if i == 0 { " where " } else { ", " });
+            text.push_str(&format!("`{name}` matches `{re}`"));
+        }
+        text.push('.');
+        text.push_str(&how_it_runs(shell.stream, &shell.env));
+        out.push(PermissionRow {
+            program: Some("sh".into()),
+            ..ask(
+                shell_key(&shell.name),
+                "shell",
+                text,
+                Risk::High,
+                &serde_json::json!(["shell", shell]),
+            )
+        });
+    }
+    for row in &p.tools {
+        let (reads, writes): (Vec<String>, Vec<String>) =
+            (row.tools.iter().cloned()).partition(|tool| crate::tools::reads(&row.server, tool));
+        for (tools, read) in [(reads, true), (writes, false)] {
+            if tools.is_empty() {
+                continue;
+            }
+            let (text, risk) = match read {
+                true => ("Read with these tools of", Risk::Medium),
+                false => (
+                    "Read and change things in Kubiq with these tools of",
+                    Risk::High,
+                ),
+            };
+            out.push(ask(
+                tools_key(&row.server, read),
+                "tools",
+                format!(
+                    "{text} `{}`: {}.{}",
+                    row.server,
+                    listed(&tools),
+                    outlets.leak("what they answer")
+                ),
+                risk,
+                &serde_json::json!(["tools", row.server, tools, read, outlets.0]),
+            ));
+        }
+    }
+}
+
+/// The end of the text of a program or of a line of the shell.
+fn how_it_runs(stream: bool, env: &[String]) -> String {
+    let mut text = String::new();
+    if stream {
+        text.push_str(" It may run with no time limit, until the space closes.");
+    }
+    if !env.is_empty() {
+        text.push_str(&format!(
+            " It gets the value of {} from your environment.",
+            listed(env)
+        ));
+    }
+    text
 }
 
 /// The scopes behind the row `key`.
@@ -426,10 +666,20 @@ fn scopes_of(manifest: &Manifest, key: &str) -> Vec<SpaceScope> {
                 "tasks:read" => out.push(TasksRead),
                 "tasks:write" => out.extend([TasksRead, TasksWrite]),
                 "agents:read" => out.push(AgentsRead),
+                "agents:message" => out.extend([AgentsRead, AgentsMessage]),
                 _ => {}
             }
             out
         }
+        "pick" => vec![FsPick],
+        "connections" if rest.ends_with(":write") => vec![Connections, ConnectionsWrite],
+        "connections" => vec![Connections],
+        "secrets" => vec![Secrets],
+        "agents" if key == AGENTS_HEADLESS => vec![Projects, AgentsStart, AgentsHeadless],
+        "agents" => vec![Projects, AgentsStart],
+        "shell" => vec![Shell],
+        "tools" if rest.ends_with(":write") => vec![ToolsWrite],
+        "tools" => vec![ToolsRead],
         _ => Vec::new(),
     }
 }
@@ -465,6 +715,8 @@ pub struct Grants {
     denied: BTreeSet<String>,
     /// The scopes that the settings turned off. They stand above every answer.
     off: BTreeSet<SpaceScope>,
+    /// The project of the instance, for [`Grants::stamp`].
+    project: Option<PathBuf>,
 }
 
 impl Grants {
@@ -474,6 +726,7 @@ impl Grants {
         let asks = asks(manifest, asker);
         let mut grants = Grants {
             asks,
+            project: asker.project.clone(),
             ..Default::default()
         };
         match policy {
@@ -628,6 +881,17 @@ impl Grants {
         let row = || self.asks.iter().find(|a| a.key == key);
         self.allowed.contains(key)
             && (self.off.is_empty() || row().is_none_or(|a| self.off_by(a).is_none()))
+    }
+
+    /// What binds an instance that the user selected to the ask that it was selected for. It holds
+    /// the source of the code, the project, and the whole ask, so a changed ask has none of them.
+    /// `None` when the ask is not allowed.
+    pub fn stamp(&self, key: &str) -> Option<String> {
+        let row = self.asks.iter().find(|a| a.key == key)?;
+        let project = self.project.as_ref().map(|p| p.to_string_lossy());
+        let all = serde_json::json!([key, row.hash, project]).to_string();
+        self.allowed(key)
+            .then(|| sha256_hex(all.as_bytes())[..32].to_string())
     }
 
     /// Did the user allow exactly this ask? One with another hash is another ask.

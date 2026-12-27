@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::manifest::{Access, Manifest, Scope as Projects};
+use crate::manifest::{Access, AgentAccess, Manifest, Scope as Projects};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
@@ -26,6 +26,16 @@ pub enum SpaceScope {
     TasksWrite,
     AgentsRead,
     Clipboard,
+    FsPick,
+    Connections,
+    ConnectionsWrite,
+    Secrets,
+    AgentsMessage,
+    AgentsStart,
+    AgentsHeadless,
+    Shell,
+    ToolsRead,
+    ToolsWrite,
 }
 
 /// What the settings, the documentation and an agent say about a scope.
@@ -38,7 +48,7 @@ pub struct ScopeInfo {
     pub api: &'static str,
 }
 
-pub const ALL: [ScopeInfo; 13] = [
+pub const ALL: [ScopeInfo; 23] = [
     ScopeInfo {
         scope: SpaceScope::Http,
         id: "http",
@@ -130,6 +140,76 @@ pub const ALL: [ScopeInfo; 13] = [
         note: "Put a text on the clipboard after a click or a key.",
         api: "ui.clipboard.write",
     },
+    ScopeInfo {
+        scope: SpaceScope::FsPick,
+        id: "fs-pick",
+        label: "Files that you select",
+        note: "Ask you for files in a dialog, and open the ones that you select.",
+        api: "fs.pick",
+    },
+    ScopeInfo {
+        scope: SpaceScope::Connections,
+        id: "connections",
+        label: "Use your connections",
+        note: "Send requests with a connection that you select. The space never sees the credential.",
+        api: "connections",
+    },
+    ScopeInfo {
+        scope: SpaceScope::ConnectionsWrite,
+        id: "connections-write",
+        label: "Change things with your connections",
+        note: "Send requests that change something at the service of the connection.",
+        api: "connections.fetch with access = \"write\"",
+    },
+    ScopeInfo {
+        scope: SpaceScope::Secrets,
+        id: "secrets",
+        label: "Keep secrets",
+        note: "Keep a key or a password, and send it to the hosts that the manifest names.",
+        api: "secrets",
+    },
+    ScopeInfo {
+        scope: SpaceScope::AgentsMessage,
+        id: "agents-message",
+        label: "Send messages to agents",
+        note: "Send a text to an agent that you select. The agent can act on it.",
+        api: "agents.pick, send, cancel",
+    },
+    ScopeInfo {
+        scope: SpaceScope::AgentsStart,
+        id: "agents-start",
+        label: "Start agents",
+        note: "Start an agent with a text of the space. It works with your accounts.",
+        api: "agents.start",
+    },
+    ScopeInfo {
+        scope: SpaceScope::AgentsHeadless,
+        id: "agents-headless",
+        label: "Start agents with no tab",
+        note: "Start an agent that has no tab. It ends with the space.",
+        api: "agents.start with kind: \"headless\"",
+    },
+    ScopeInfo {
+        scope: SpaceScope::Shell,
+        id: "shell",
+        label: "Run shell commands",
+        note: "Run the lines of the shell that the manifest names.",
+        api: "shell",
+    },
+    ScopeInfo {
+        scope: SpaceScope::ToolsRead,
+        id: "tools-read",
+        label: "Read with the tools of Kubiq",
+        note: "Call the tools that the manifest names and that only read.",
+        api: "tools",
+    },
+    ScopeInfo {
+        scope: SpaceScope::ToolsWrite,
+        id: "tools-write",
+        label: "Change things with the tools of Kubiq",
+        note: "Call the tools that the manifest names and that can change something.",
+        api: "tools.call",
+    },
 ];
 
 impl SpaceScope {
@@ -183,8 +263,40 @@ pub fn wanted(manifest: &Manifest) -> BTreeSet<SpaceScope> {
                 out.insert(TasksWrite);
             }
         }
-        if kubiq.agents.is_some() {
+        if let Some(access) = kubiq.agents {
             out.insert(AgentsRead);
+            if access == AgentAccess::Message {
+                out.insert(AgentsMessage);
+            }
+        }
+    }
+    if p.pick.is_some() {
+        out.insert(FsPick);
+    }
+    for c in &p.connections {
+        out.insert(Connections);
+        if c.access == Access::Write {
+            out.insert(ConnectionsWrite);
+        }
+    }
+    if !p.secrets.is_empty() {
+        out.insert(Secrets);
+    }
+    if let Some(agents) = &p.agents {
+        out.insert(AgentsStart);
+        if agents.headless {
+            out.insert(AgentsHeadless);
+        }
+    }
+    if !p.shell.is_empty() {
+        out.insert(Shell);
+    }
+    for row in &p.tools {
+        for tool in &row.tools {
+            out.insert(match crate::tools::reads(&row.server, tool) {
+                true => ToolsRead,
+                false => ToolsWrite,
+            });
         }
     }
     out

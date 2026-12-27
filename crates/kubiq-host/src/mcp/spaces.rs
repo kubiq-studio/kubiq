@@ -494,6 +494,9 @@ fn one(spaces: &Spaces, place: &Place, path: &str, step: &Value) -> Result<(), S
             );
         }
         "answer" => return Err("a dialog of a running space is for the user to answer".into()),
+        "pick" => {
+            return Err("only the user selects something for a running space".into());
+        }
         "expect" => {
             let end = Instant::now() + EXPECT;
             loop {

@@ -99,7 +99,85 @@
           "properties": {
             "projects": { "enum": ["current", "all"], "description": "The scope of the other two." },
             "tasks": { "enum": ["read", "write", null] },
-            "agents": { "enum": ["read", null] }
+            "agents": { "enum": ["read", "message", null], "description": "`message` sends a text to an agent that the user selected. It needs api 0.5." }
+          }
+        },
+        "connections": {
+          "type": "array",
+          "description": "Requests with a connection of the user. The user selects which one. Needs api 0.5.",
+          "items": {
+            "type": "object",
+            "required": ["provider"],
+            "additionalProperties": false,
+            "properties": {
+              "provider": { "type": "string", "description": "`github`, `gitlab` and so on. One entry for each provider." },
+              "access": { "enum": ["read", "write"], "default": "read", "description": "`read` allows GET and HEAD." },
+              "paths": { "type": "array", "maxItems": 32, "items": { "type": "string" }, "description": "Regular expressions, anchored at both ends. A path must match one of them." }
+            }
+          }
+        },
+        "secrets": {
+          "type": "array",
+          "description": "Values that Kubiq keeps and puts into requests. The script cannot read them. Needs api 0.5.",
+          "items": {
+            "type": "object",
+            "required": ["name", "hosts"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "hosts": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "The hosts that may get it. Each one is also in `[permissions.http].hosts`." },
+              "label": { "type": ["string", "null"], "description": "What the dialog calls it." }
+            }
+          }
+        },
+        "agents": {
+          "type": ["object", "null"],
+          "description": "The start of agents. Needs `projects` in `[permissions.kubiq]`, and api 0.5.",
+          "additionalProperties": false,
+          "properties": {
+            "chat": { "type": "boolean", "default": true, "description": "Chats that the user sees and answers." },
+            "headless": { "type": "boolean", "default": false, "description": "Agents with no tab. They end with the space." },
+            "mcps": { "type": "array", "maxItems": 32, "items": { "type": "string" }, "description": "The MCP servers that the space may give to an agent." },
+            "definitions": { "type": "array", "maxItems": 32, "items": { "type": "string" }, "description": "The agent definitions that the space may name." }
+          }
+        },
+        "pick": {
+          "type": ["object", "null"],
+          "description": "Files that the user selects in a dialog, anywhere on the disk. Needs api 0.5.",
+          "additionalProperties": false,
+          "properties": {
+            "read": { "type": "boolean", "default": true },
+            "write": { "type": "boolean", "default": false, "description": "Also write the files that were selected to read. A file that was selected to save in can always be written." }
+          }
+        },
+        "shell": {
+          "type": "array",
+          "description": "Lines of the shell. Needs api 0.5.",
+          "items": {
+            "type": "object",
+            "required": ["name", "command"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "description": "The name that `shell.run` and `shell.spawn` take." },
+              "command": { "type": "string", "maxLength": 1000, "description": "One line for `sh -c`. It uses a parameter as `\"$name\"`." },
+              "params": { "type": "object", "maxProperties": 16, "additionalProperties": { "type": "string" }, "description": "A regular expression for each parameter, anchored at both ends. Names in lower case." },
+              "timeout_ms": { "type": ["integer", "null"], "minimum": 0, "description": "For `shell.run` only." },
+              "stream": { "type": "boolean", "default": false, "description": "`shell.spawn` may start it too." },
+              "env": { "type": "array", "maxItems": 8, "items": { "type": "string" }, "description": "Variables of the user that the command gets." }
+            }
+          }
+        },
+        "tools": {
+          "type": "array",
+          "description": "Tools of the MCP servers of Kubiq. Needs api 0.5.",
+          "items": {
+            "type": "object",
+            "required": ["server", "tools"],
+            "additionalProperties": false,
+            "properties": {
+              "server": { "type": "string", "description": "`kubiq-kb` and so on. One entry for each server." },
+              "tools": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "type": "string" }, "description": "The exact name of each tool." }
+            }
           }
         }
       }

@@ -7,7 +7,11 @@
 //! It keeps a copy of what each running space holds ([`Live`]). So an agent can look at a space
 //! while the user works with it, and drive it (`crate::mcp::spaces`).
 
+mod agent_runs;
 mod bench;
+mod connections;
+mod secrets;
+mod tools;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -26,6 +30,7 @@ use kubiq_spaces::host::{self, HostOptions, House};
 use kubiq_spaces::html::HtmlMode;
 use kubiq_spaces::mirror::Mirror;
 use kubiq_spaces::scopes::Effective;
+use kubiq_spaces::services::Services;
 use kubiq_spaces::testing::Setup;
 use kubiq_spaces::workshop;
 use parking_lot::Mutex;
@@ -325,6 +330,12 @@ impl Spaces {
                     | Request::Permissions { open: false, .. } => {
                         Some(Note::Said((*request).clone()))
                     }
+                    // The copy needs only that the dialog closed. A path and a secret stay out of it.
+                    Request::Picked { instance, pick, .. } => Some(Note::Said(Request::Picked {
+                        instance: *instance,
+                        pick: *pick,
+                        chosen: Default::default(),
+                    })),
                     _ => None,
                 };
                 if let Some(note) = note {
@@ -339,6 +350,12 @@ impl Spaces {
         let bench = bench::Bench::new(self.shared.clone());
         let mut options = HostOptions::new(self.data());
         options.workbench = Some(bench.clone());
+        options.services = Services {
+            connections: Some(Arc::new(connections::Connections::new(self.shared.clone()))),
+            vault: Some(Arc::new(secrets::Vault::new(self.shared.clone()))),
+            agents: Some(Arc::new(agent_runs::Agents::new(self.shared.clone()))),
+            tools: Some(Arc::new(tools::Tools::new(self.shared.clone()))),
+        };
         options.house = Some(self.shared.clone());
         options.workshop = Some(self.library());
         // On every system. A page is a picture of a headless browser, and never runs in the window.
@@ -684,7 +701,24 @@ fn take(lives: &Lives, event: &Event) {
         }
         return;
     }
-    live.mirror.apply(event);
+    match event {
+        // An agent may know that the space asks. The list is for the user: it names connections and
+        // projects that neither the space nor the agent has to know.
+        Event::Pick {
+            instance,
+            pick,
+            ask,
+        } => {
+            let mut ask = ask.clone();
+            ask.candidates.clear();
+            live.mirror.apply(&Event::Pick {
+                instance: *instance,
+                pick: *pick,
+                ask,
+            });
+        }
+        _ => live.mirror.apply(event),
+    }
     let extra = live.mirror.console.len().saturating_sub(CONSOLE_KEPT);
     live.mirror.console.drain(..extra);
     live.dropped += extra as u64;

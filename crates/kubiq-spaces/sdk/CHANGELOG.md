@@ -3,6 +3,28 @@
 One section for each version, the newest first. `docs/api-versioning.md` says which number goes up.
 A section names each thing that changed or went away, with the before and the after.
 
+## 0.5.0
+
+What the user selects, and more of Kubiq. Each part has a table of its own in the manifest and a scope.
+
+- **Files.** `fs.pick(options)` asks the user for files anywhere on the disk, with `[permissions.pick]`. The
+  answer has paths under `$picked`, which work in each call of `fs`. `fs.readBytes` and `fs.writeBytes` are
+  for files that are not text.
+- **Connections.** `connections.pick`, `list` and `fetch` send requests with a connection of the user. The
+  user selects which one, and the space never sees the credential. `[[permissions.connections]]`.
+- **Secrets.** `secrets.ask`, `set`, `has`, `delete` and `use` keep a key and put it into a request of
+  `http.fetch`. There is no way to read one back. `[[permissions.secrets]]`.
+- **Agents.** `agents.pick`, `send` and `cancel` reach an agent that the user selected, with
+  `agents = "message"`. `agents.start` starts one, and `agents.stop` ends it, with `[permissions.agents]`.
+- **Projects.** `projects.pick` asks the user for one more project.
+- **Shell.** `shell.run` and `shell.spawn` run lines that the manifest writes down.
+  `[[permissions.shell]]`.
+- **Tools.** `tools.list` and `tools.call` use the tools of the MCP servers of Kubiq.
+  `[[permissions.tools]]`.
+
+`PermissionError.permission` has new words: `pick`, `connections`, `secrets`, `agents`, `shell` and `tools`.
+No name changed and nothing went away, so a space moves from 0.4 with one edit: `api = "0.5"`.
+
 ## 0.4.0
 
 - **Scopes.** `scopes.list()`, `scopes.state(id)` and `scopes.has(id)` say which parts of the API this run

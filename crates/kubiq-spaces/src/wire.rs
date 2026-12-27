@@ -6,10 +6,10 @@
 
 use std::io::{self, Read, Write};
 
-use crate::runtime::CALL_ARGS_CAP;
+use crate::runtime::BYTES_ARGS_CAP;
 
 /// The largest frame: the arguments of one call, and its envelope.
-pub const FRAME_CAP: usize = CALL_ARGS_CAP + (64 << 10);
+pub const FRAME_CAP: usize = BYTES_ARGS_CAP + (64 << 10);
 /// The first frame of the host holds the compiled SDK.
 pub const INIT_CAP: usize = 64 << 20;
 /// The version of the frames. The host and the worker are one executable, so a difference means

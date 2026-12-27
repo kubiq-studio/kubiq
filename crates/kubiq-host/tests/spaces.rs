@@ -543,6 +543,9 @@ fn an_agent_makes_tests_and_uses_a_space() {
         json!({ "permissions": { "open": true } }),
         json!({ "work": { "ticket": 1, "op": { "op": "list" } } }),
         json!({ "answer": true }),
+        json!({ "pick": ["c1"] }),
+        json!({ "picked": { "pick": 1, "chosen": ["c1"] } }),
+        json!({ "unpick": { "key": "x" } }),
     ] {
         let steps = json!({ "path": "counter", "steps": [step] });
         assert!(call("space_act", steps).is_err(), "{step}");

@@ -13,6 +13,7 @@ use kubiq_spaces::host::{self, HostOptions, HtmlMode, Policy};
 use kubiq_spaces::mirror::Mirror;
 use kubiq_spaces::package;
 use kubiq_spaces::proto::{Event, Level, Request, Stats};
+use kubiq_spaces::services::Services;
 use kubiq_spaces::signing::{self, SecretKey, Signer};
 use kubiq_spaces::template;
 use kubiq_spaces::testing::{self, step_request};
@@ -245,6 +246,14 @@ impl Runner {
                     remember: false,
                 });
             }
+            // Nobody is here to select something. `test` has a step for it.
+            Event::Pick { pick, .. } => {
+                let _ = self.client.tx.send(Request::Picked {
+                    instance: 1,
+                    pick: *pick,
+                    chosen: Default::default(),
+                });
+            }
             _ => {}
         }
         if self.json {
@@ -301,6 +310,10 @@ impl Runner {
             }
             Event::Crashed { reason, .. } => eprintln!("crashed: {reason}"),
             Event::Toast { text, .. } => eprintln!("toast: {text}"),
+            Event::Pick { ask, .. } => eprintln!(
+                "asks the user to select, and gets nothing here: {}",
+                serde_json::to_string(ask).unwrap_or_default()
+            ),
             Event::Dialog { dialog, spec, .. } => eprintln!(
                 "dialog {dialog}: {}",
                 serde_json::to_string(spec).unwrap_or_default()
@@ -471,6 +484,7 @@ fn run(raw: &[String], inspect: bool) -> Result<bool, String> {
     options.project = args.value("--project").map(PathBuf::from);
     options.watch = args.has("--watch");
     options.html = html;
+    options.services = fake.as_ref().map(Services::fake).unwrap_or_default();
     options.workbench = fake.clone().map(|f| f as Arc<dyn Workbench>);
     if args.has("--in-process") {
         options.worker = host::WorkerMode::Thread;

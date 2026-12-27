@@ -17,7 +17,10 @@ use crate::api::Line;
 use crate::bundle::Bundle;
 use crate::grants::{Grants, HostPattern, odd_number, public};
 use crate::manifest::{Manifest, Proc};
+use crate::picks::PickedFile;
+use crate::programs::Ready;
 use crate::scopes::SpaceScope;
+use crate::services::{Live, Services};
 use crate::workbench::{self, Desk};
 
 pub const FILE_CAP: u64 = 16 << 20;
@@ -47,6 +50,10 @@ pub struct Env {
     pub home: Option<PathBuf>,
     /// Kubiq itself, behind its own checks.
     pub desk: Desk,
+    /// The services of the application for the powers of API 0.5.
+    pub services: Services,
+    /// What the open space holds, also after a reload: the selected instances and its agents.
+    pub live: Arc<Live>,
 }
 
 /// What went wrong, for a script that acts on it: `error.code`. The words of `message` can change.
@@ -124,7 +131,7 @@ impl CallError {
 
 type Answer = Result<Value, CallError>;
 
-fn text(args: &Value, key: &str) -> Result<String, CallError> {
+pub(crate) fn text(args: &Value, key: &str) -> Result<String, CallError> {
     args.get(key)
         .and_then(Value::as_str)
         .map(str::to_string)
@@ -142,14 +149,36 @@ pub fn explain(env: &Env, op: &str, mut error: CallError) -> CallError {
     if error.code != Code::Denied {
         return error;
     }
+    // A selected file and a connection between two powers: the refusal knows best.
+    let power = error.permission.as_deref().unwrap_or_default();
     let needs: &[SpaceScope] = match op {
+        _ if power == "pick" => &[SpaceScope::FsPick],
         op if op.starts_with("fs.") => &[SpaceScope::FsRead, SpaceScope::FsWrite],
         "http.fetch" => &[SpaceScope::Http],
         op if op.starts_with("proc.") => &[SpaceScope::Proc, SpaceScope::ProcStream],
+        op if op.starts_with("connections.") => {
+            &[SpaceScope::Connections, SpaceScope::ConnectionsWrite]
+        }
+        op if op.starts_with("secrets.") => &[SpaceScope::Secrets],
+        op if op.starts_with("shell.") => &[SpaceScope::Shell],
+        op if op.starts_with("tools.") => &[SpaceScope::ToolsRead, SpaceScope::ToolsWrite],
+        "agents.start" => &[
+            SpaceScope::Projects,
+            SpaceScope::AgentsStart,
+            SpaceScope::AgentsHeadless,
+        ],
+        op if op.starts_with("agents.") => &[
+            SpaceScope::Projects,
+            SpaceScope::ProjectsAll,
+            SpaceScope::AgentsRead,
+            SpaceScope::AgentsMessage,
+        ],
+        "projects.pick" => &[SpaceScope::Projects, SpaceScope::ProjectsAll],
         "kubiq.agents" => &[
             SpaceScope::Projects,
             SpaceScope::ProjectsAll,
             SpaceScope::AgentsRead,
+            SpaceScope::AgentsMessage,
         ],
         op if op.starts_with("kubiq.") => &[
             SpaceScope::Projects,
@@ -173,12 +202,19 @@ fn call(env: &Env, op: &str, args: &Value) -> Answer {
     match op {
         "scopes.list" => Ok(json!({ "scopes": env.grants.scope_states() })),
         "fs.read" => fs_read(env, &text(args, "path")?),
-        "fs.write" => fs_write(env, &text(args, "path")?, &text(args, "text")?),
+        "fs.write" => fs_write(env, &text(args, "path")?, text(args, "text")?.as_bytes()),
+        "fs.readBytes" => fs_read_bytes(env, &text(args, "path")?),
+        "fs.writeBytes" => fs_write_bytes(env, &text(args, "path")?, &text(args, "base64")?),
         "fs.list" => fs_list(env, &text(args, "path")?),
         "fs.exists" => fs_exists(env, &text(args, "path")?),
         "http.fetch" => http_fetch(env, args),
         "proc.exec" => proc_exec(env, args),
         op if op.starts_with("kubiq.") => workbench::run(env, op, args),
+        op if op.starts_with("connections.") => crate::connections::run(env, op, args),
+        op if op.starts_with("secrets.") => crate::secrets::run(env, op, args),
+        op if op.starts_with("shell.") => crate::shell::run(env, op, args),
+        op if op.starts_with("tools.") => crate::tools::run(env, op, args),
+        op if op.starts_with("agents.") => crate::agent_runs::run(env, op, args),
         _ => Err(CallError::fail(format!("unknown call `{op}`"))),
     }
 }
@@ -187,6 +223,11 @@ fn call(env: &Env, op: &str, args: &Value) -> Answer {
 
 /// Write through a temporary file in the same folder, so a reader sees the old or the new text.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    replace(path, bytes, None)
+}
+
+/// As [`write_atomic`]. The new file gets the mode of the old one before it has a byte in it.
+fn replace(path: &Path, bytes: &[u8], mode: Option<std::fs::Permissions>) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path
         .file_name()
@@ -201,6 +242,15 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             .write(true)
             .create_new(true)
             .open(&tmp)?;
+        if let Some(mode) = mode {
+            // Never the bits that give a program the rights of its owner.
+            #[cfg(unix)]
+            let mode = {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::Permissions::from_mode(mode.mode() & 0o777)
+            };
+            f.set_permissions(mode)?;
+        }
         f.write_all(bytes)?;
         f.sync_all()?;
         std::fs::rename(&tmp, path)
@@ -224,8 +274,19 @@ fn nonce() -> u64 {
 enum Place {
     /// Inside the bundle, by its plain relative path.
     Bundle(String),
-    /// A real path that passed the lexical checks. `label` is what the script wrote.
-    Disk { path: PathBuf, data: bool },
+    /// A real path that passed the lexical checks.
+    Disk { path: PathBuf, root: Root },
+}
+
+/// What a path on the disk is checked against.
+#[derive(Clone)]
+enum Root {
+    /// `$data`.
+    Data,
+    /// The roots of `[[permissions.fs]]`.
+    Granted,
+    /// `$picked/<n>`: a file or a folder that the user selected.
+    Picked(Arc<PickedFile>),
 }
 
 fn fs_denied(env: &Env, real: &Path, path: &str, write: bool) -> CallError {
@@ -263,7 +324,7 @@ fn place(env: &Env, path: &str) -> Result<Place, CallError> {
         None if path.starts_with('$') => (path, ""),
         _ => ("", path),
     };
-    let disk = |base: &Path, rest: &str, data: bool| -> Result<Place, CallError> {
+    let disk = |base: &Path, rest: &str, root: Root| -> Result<Place, CallError> {
         let rel = Path::new(rest);
         no_climb(rel, path)?;
         if rel.is_absolute() {
@@ -273,35 +334,58 @@ fn place(env: &Env, path: &str) -> Result<Place, CallError> {
         }
         Ok(Place::Disk {
             path: base.join(rel),
-            data,
+            root,
         })
     };
     match root {
         "$bundle" => crate::paths::normalize(rest)
             .map(Place::Bundle)
             .ok_or_else(|| CallError::fail(format!("fs: `{path}` leaves the space."))),
-        "$data" => disk(&env.data, rest, true),
+        "$data" => disk(&env.data, rest, Root::Data),
         "$project" => match &env.project {
-            Some(p) => disk(p, rest, false),
+            Some(p) => disk(p, rest, Root::Granted),
             None => Err(CallError::fail(
                 "fs: this instance has no project, so `$project` names nothing.",
             )),
         },
         "$home" => match &env.home {
-            Some(h) => disk(h, rest, false),
+            Some(h) => disk(h, rest, Root::Granted),
             None => Err(CallError::fail("fs: the home folder is unknown.")),
         },
+        "$picked" => {
+            let (n, rest) = rest.split_once('/').unwrap_or((rest, ""));
+            let (name, inner) = rest.split_once('/').unwrap_or((rest, ""));
+            let file = n.parse().ok().and_then(|n| env.live.picks.file(n));
+            // The name is a part of the path. The number alone opens nothing, and a file has nothing
+            // under it.
+            let file = file.filter(|f| f.name == name && (f.dir || inner.is_empty()));
+            let file = file.ok_or_else(|| {
+                CallError::new(
+                    Code::NotFound,
+                    format!("fs: `{path}` is not a file that the user selected. Use a path of `fs.pick`."),
+                )
+            })?;
+            no_climb(Path::new(inner), path)?;
+            if inner.trim_matches('/').is_empty() {
+                return Ok(Place::Disk {
+                    path: file.real.clone(),
+                    root: Root::Picked(file),
+                });
+            }
+            let real = file.real.clone();
+            disk(&real, inner, Root::Picked(file))
+        }
         "" if Path::new(path).is_absolute() => {
             no_climb(Path::new(path), path)?;
             Ok(Place::Disk {
                 path: PathBuf::from(path),
-                data: false,
+                root: Root::Granted,
             })
         }
         // A bare relative path is the instance's own data.
-        "" => disk(&env.data, path, true),
+        "" => disk(&env.data, path, Root::Data),
         other => Err(CallError::fail(format!(
-            "fs: `{other}` is not a root. Use $bundle, $data, $project, $home or an absolute path."
+            "fs: `{other}` is not a root. Use $bundle, $data, $project, $home, $picked or an absolute path."
         ))),
     }
 }
@@ -332,9 +416,34 @@ fn roots(env: &Env, allowed: bool) -> Vec<(PathBuf, bool)> {
     out
 }
 
-/// Check a real path against `$data` and the granted roots.
-fn covered(env: &Env, real: &Path, data: bool, write: bool, shown: &str) -> Result<(), CallError> {
-    if data {
+/// Check a real path against its root.
+fn covered(env: &Env, real: &Path, root: &Root, write: bool, shown: &str) -> Result<(), CallError> {
+    if let Root::Picked(file) = root {
+        let pick = crate::picks::may_open(env)?;
+        let inside = match file.dir {
+            true => real.starts_with(&file.real),
+            false => real == file.real,
+        };
+        return match () {
+            _ if !inside => Err(CallError::fail(format!(
+                "fs: `{shown}` leaves what the user selected through a link."
+            ))),
+            _ if write && !file.write => Err(CallError::not_granted(
+                "pick",
+                format!(
+                    "fs: `{shown}` was selected to read. Add `write = true` to `[permissions.pick]` in space.toml, or use `kind: \"save\"`."
+                ),
+            )),
+            _ if !write && !pick.read => Err(CallError::not_granted(
+                "pick",
+                format!(
+                    "fs: this space may not read `{shown}`. Add `read = true` to `[permissions.pick]` in space.toml."
+                ),
+            )),
+            _ => Ok(()),
+        };
+    }
+    if matches!(root, Root::Data) {
         let root = env
             .data
             .canonicalize()
@@ -366,19 +475,26 @@ fn io(path: &str, e: std::io::Error) -> CallError {
 }
 
 /// The real path of something that exists, after the grant check.
-fn existing(env: &Env, path: &Path, data: bool, shown: &str) -> Result<PathBuf, CallError> {
-    if data {
+fn existing(env: &Env, path: &Path, root: &Root, shown: &str) -> Result<PathBuf, CallError> {
+    if matches!(root, Root::Data) {
         let _ = std::fs::create_dir_all(&env.data);
     }
     match path.canonicalize() {
-        Ok(real) => covered(env, &real, data, false, shown).map(|_| real),
+        Ok(real) => covered(env, &real, root, false, shown).map(|_| real),
         Err(e) => {
             // Answer "not found" only for a place the space may read. The deepest folder that
             // exists says whether it may.
-            let mut up = path.parent();
+            let mut up = match root {
+                // Nothing round a selected file is open. The file itself says if it may be read.
+                Root::Picked(file) if !file.dir => {
+                    covered(env, path, root, false, shown)?;
+                    None
+                }
+                _ => path.parent(),
+            };
             while let Some(dir) = up {
                 if let Ok(real) = dir.canonicalize() {
-                    covered(env, &real, data, false, shown)?;
+                    covered(env, &real, root, false, shown)?;
                     break;
                 }
                 up = dir.parent();
@@ -445,11 +561,11 @@ fn open_checked(real: &Path, shown: &str) -> Result<std::fs::File, CallError> {
     Ok(file)
 }
 
-fn fs_read(env: &Env, path: &str) -> Answer {
-    let bytes = match place(env, path)? {
+fn fs_bytes(env: &Env, path: &str) -> Result<Vec<u8>, CallError> {
+    Ok(match place(env, path)? {
         Place::Bundle(rel) => env.bundle.read(&rel).map_err(|e| io(path, e))?,
-        Place::Disk { path: p, data } => {
-            let real = existing(env, &p, data, path)?;
+        Place::Disk { path: p, root } => {
+            let real = existing(env, &p, &root, path)?;
             let meta = std::fs::metadata(&real).map_err(|e| io(path, e))?;
             if !meta.is_file() {
                 return Err(CallError::fail(format!("fs: `{path}` is not a file.")));
@@ -472,17 +588,34 @@ fn fs_read(env: &Env, path: &str) -> Answer {
             read.map_err(|e| io(path, e))?;
             bytes
         }
-    };
-    String::from_utf8(bytes)
+    })
+}
+
+fn fs_read(env: &Env, path: &str) -> Answer {
+    String::from_utf8(fs_bytes(env, path)?)
         .map(Value::String)
         .map_err(|_| CallError::fail(format!("fs: `{path}` is not UTF-8 text.")))
 }
 
-fn fs_write(env: &Env, path: &str, text: &str) -> Answer {
-    if text.len() as u64 > FILE_CAP {
+/// Bytes go between the host and the script as base64, because a call is JSON.
+fn fs_read_bytes(env: &Env, path: &str) -> Answer {
+    use base64::Engine;
+    let bytes = fs_bytes(env, path)?;
+    Ok(base64::prelude::BASE64_STANDARD.encode(bytes).into())
+}
+
+fn fs_write_bytes(env: &Env, path: &str, text: &str) -> Answer {
+    use base64::Engine;
+    let bytes = base64::prelude::BASE64_STANDARD.decode(text);
+    let bytes = bytes.map_err(|_| CallError::fail("fs: the bytes are not valid."))?;
+    fs_write(env, path, &bytes)
+}
+
+fn fs_write(env: &Env, path: &str, bytes: &[u8]) -> Answer {
+    if bytes.len() as u64 > FILE_CAP {
         return Err(CallError::new(
             Code::TooLarge,
-            format!("fs: the text is larger than {} MiB.", FILE_CAP >> 20),
+            format!("fs: what you write is larger than {} MiB.", FILE_CAP >> 20),
         ));
     }
     match place(env, path)? {
@@ -490,14 +623,14 @@ fn fs_write(env: &Env, path: &str, text: &str) -> Answer {
             "fs",
             "fs: $bundle is read-only. Write to $data.",
         )),
-        Place::Disk { path: p, data } => {
+        Place::Disk { path: p, root } => {
             let parent = p
                 .parent()
                 .ok_or_else(|| CallError::fail("fs: the path names no file."))?;
             let name = p
                 .file_name()
                 .ok_or_else(|| CallError::fail("fs: the path names no file."))?;
-            if data {
+            if matches!(root, Root::Data) {
                 // Only `$data` grows folders on demand. A granted root must hold the folder.
                 std::fs::create_dir_all(&env.data).map_err(|e| io(path, e))?;
                 let real = env.data.canonicalize().map_err(|e| io(path, e))?;
@@ -519,11 +652,12 @@ fn fs_write(env: &Env, path: &str, text: &str) -> Answer {
             }
             let parent = parent.canonicalize().map_err(|e| io(path, e))?;
             let target = parent.join(name);
-            covered(env, &target, data, true, path)?;
+            covered(env, &target, &root, true, path)?;
             // The folder was checked. Every step from here goes through it as it is now open.
             let (_folder, through) = held(&parent, path)?;
             let target = through.join(name);
-            if let Ok(meta) = target.symlink_metadata() {
+            let old = target.symlink_metadata().ok();
+            if let Some(meta) = &old {
                 if meta.file_type().is_symlink() {
                     return Err(CallError::fail(format!(
                         "fs: `{path}` is a link. A write never follows one."
@@ -533,7 +667,7 @@ fn fs_write(env: &Env, path: &str, text: &str) -> Answer {
                     return Err(CallError::fail(format!("fs: `{path}` is a folder.")));
                 }
             }
-            write_atomic(&target, text.as_bytes()).map_err(|e| io(path, e))?;
+            replace(&target, bytes, old.map(|m| m.permissions())).map_err(|e| io(path, e))?;
             Ok(Value::Null)
         }
     }
@@ -542,8 +676,8 @@ fn fs_write(env: &Env, path: &str, text: &str) -> Answer {
 fn fs_list(env: &Env, path: &str) -> Answer {
     let entries = match place(env, path)? {
         Place::Bundle(rel) => env.bundle.list(&rel).map_err(|e| io(path, e))?,
-        Place::Disk { path: p, data } => {
-            let real = existing(env, &p, data, path)?;
+        Place::Disk { path: p, root } => {
+            let real = existing(env, &p, &root, path)?;
             // The list is read through the folder that was checked, where the system can do that.
             let (_folder, through) = held(&real, path)?;
             let mut out = Vec::new();
@@ -572,7 +706,7 @@ fn fs_list(env: &Env, path: &str) -> Answer {
 fn fs_exists(env: &Env, path: &str) -> Answer {
     match place(env, path)? {
         Place::Bundle(rel) => Ok(Value::Bool(env.bundle.exists(&rel))),
-        Place::Disk { path: p, data } => match existing(env, &p, data, path) {
+        Place::Disk { path: p, root } => match existing(env, &p, &root, path) {
             Ok(_) => Ok(Value::Bool(true)),
             Err(e) if e.name == "PermissionError" => Err(e),
             Err(_) => Ok(Value::Bool(false)),
@@ -582,11 +716,13 @@ fn fs_exists(env: &Env, path: &str) -> Answer {
 
 // ── http ────────────────────────────────────────────────────────────────────────────────────────
 
-struct Target {
-    host: String,
-    port: u16,
+/// The place of one request, after the check of its URL.
+pub(crate) struct Target {
+    pub host: String,
+    pub port: u16,
     /// The matching pattern names a local address on purpose.
-    local: bool,
+    pub local: bool,
+    pub https: bool,
 }
 
 /// Do requests of this process go through a proxy?
@@ -657,7 +793,12 @@ fn http_allowed(env: &Env, url: &str) -> Result<Target, CallError> {
         {
             continue;
         }
-        return Ok(Target { host, port, local });
+        return Ok(Target {
+            host,
+            port,
+            local,
+            https: default_port == 443,
+        });
     }
     Err(if refused {
         CallError::denied(
@@ -709,24 +850,35 @@ fn http_error(url: &str, e: ureq::Error) -> CallError {
     CallError::new(code, format!("http: `{url}`: {e}"))
 }
 
-fn http_fetch(env: &Env, args: &Value) -> Answer {
-    use ureq::http;
-    let mut url = text(args, "url")?;
-    let mut method = args
+/// What a script says about a request, beside its address.
+pub(crate) struct HttpParts {
+    pub method: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<String>,
+    /// In milliseconds.
+    pub timeout: u64,
+}
+
+/// Read the parts of a request and check them. `power` starts each error.
+pub(crate) fn http_parts(args: &Value, power: &str) -> Result<HttpParts, CallError> {
+    let method = args
         .get("method")
         .and_then(Value::as_str)
         .unwrap_or("GET")
         .to_ascii_uppercase();
     if !["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].contains(&method.as_str()) {
         return Err(CallError::fail(format!(
-            "http: the method `{method}` is not allowed."
+            "{power}: the method `{method}` is not allowed."
         )));
     }
-    let mut body = args.get("body").and_then(Value::as_str).map(str::to_string);
+    let body = args.get("body").and_then(Value::as_str).map(str::to_string);
     if body.as_ref().is_some_and(|b| b.len() > HTTP_SEND_CAP) {
         return Err(CallError::new(
             Code::TooLarge,
-            format!("http: the body is larger than {} MiB.", HTTP_SEND_CAP >> 20),
+            format!(
+                "{power}: the body is larger than {} MiB.",
+                HTTP_SEND_CAP >> 20
+            ),
         ));
     }
     let mut headers: Vec<(String, String)> = Vec::new();
@@ -743,7 +895,7 @@ fn http_fetch(env: &Env, args: &Value) -> Answer {
             ];
             if hop.contains(&lower.as_str()) || lower.starts_with("proxy-") {
                 return Err(CallError::fail(format!(
-                    "http: the header `{k}` is set by the host."
+                    "{power}: the header `{k}` is set by the host."
                 )));
             }
             let v = v
@@ -758,6 +910,23 @@ fn http_fetch(env: &Env, args: &Value) -> Answer {
         .and_then(Value::as_u64)
         .unwrap_or(HTTP_TIMEOUT_MS)
         .clamp(1, HTTP_TIMEOUT_MAX_MS);
+    Ok(HttpParts {
+        method,
+        headers,
+        body,
+        timeout,
+    })
+}
+
+fn http_fetch(env: &Env, args: &Value) -> Answer {
+    use ureq::http;
+    let mut url = text(args, "url")?;
+    let HttpParts {
+        mut method,
+        mut headers,
+        mut body,
+        timeout,
+    } = http_parts(args, "http")?;
     let deadline = Instant::now() + Duration::from_millis(timeout);
 
     let mut first_host: Option<String> = None;
@@ -803,11 +972,13 @@ fn http_fetch(env: &Env, args: &Value) -> Answer {
                 PublicOnly,
             )
         };
+        // The value of a secret goes in for this hop only, so the next one is checked again.
+        let filled = crate::secrets::fill(env, &target, &headers, body.as_deref())?;
         let mut request = http::Request::builder().method(method.as_str()).uri(uri);
-        for (k, v) in &headers {
+        for (k, v) in &filled.headers {
             request = request.header(k.as_str(), v.as_str());
         }
-        let sent = match (&body, method.as_str()) {
+        let sent = match (&filled.body, method.as_str()) {
             (Some(b), m) if m != "GET" && m != "HEAD" => {
                 request.body(b.clone().into_bytes()).map(|r| agent.run(r))
             }
@@ -841,6 +1012,7 @@ fn http_fetch(env: &Env, args: &Value) -> Answer {
         let mut out = serde_json::Map::new();
         for (k, v) in response.headers() {
             let v = String::from_utf8_lossy(v.as_bytes()).into_owned();
+            let v = crate::secrets::scrub(&filled, v);
             match out.get_mut(k.as_str()) {
                 Some(Value::String(old)) => {
                     old.push_str(", ");
@@ -874,7 +1046,7 @@ fn http_fetch(env: &Env, args: &Value) -> Answer {
             "status": status,
             "url": url,
             "headers": out,
-            "body": String::from_utf8_lossy(&bytes),
+            "body": crate::secrets::scrub(&filled, String::from_utf8_lossy(&bytes).into_owned()),
         }));
     }
     Err(CallError::fail(format!(
@@ -1045,15 +1217,40 @@ pub(crate) fn proc_start_error(program: &str, e: std::io::Error) -> CallError {
 
 fn proc_exec(env: &Env, args: &Value) -> Answer {
     let (spec, given) = proc_row(env, args, false)?;
-    let name = &spec.name;
+    let ready = Ready {
+        name: spec.name.clone(),
+        program: spec.program.clone(),
+        command: proc_command(env, spec, &given),
+    };
+    run_to_end(ready, spec.timeout_ms, args)
+}
+
+/// The program of `proc.spawn`.
+pub(crate) fn proc_ready(env: &Env, args: &Value) -> Result<Ready, CallError> {
+    let (spec, given) = proc_row(env, args, true)?;
+    Ok(Ready {
+        name: spec.name.clone(),
+        program: spec.program.clone(),
+        command: proc_command(env, spec, &given),
+    })
+}
+
+/// Run a program that passed every check to its end, with `timeoutMs` and `stdin` of the call.
+/// `limit` is the time of its row in the manifest.
+pub(crate) fn run_to_end(ready: Ready, limit: Option<u64>, args: &Value) -> Answer {
+    let Ready {
+        name,
+        program,
+        mut command,
+    } = ready;
     let timeout = args
         .get("timeoutMs")
         .and_then(Value::as_u64)
-        .or(spec.timeout_ms)
+        .or(limit)
         .unwrap_or(PROC_TIMEOUT_MS)
         .clamp(
             1,
-            spec.timeout_ms
+            limit
                 .unwrap_or(PROC_TIMEOUT_MAX_MS)
                 .min(PROC_TIMEOUT_MAX_MS),
         );
@@ -1068,13 +1265,10 @@ fn proc_exec(env: &Env, args: &Value) -> Answer {
         ));
     }
 
-    let mut command = proc_command(env, spec, &given);
     if stdin.is_some() {
         command.stdin(Stdio::piped());
     }
-    let mut child = command
-        .spawn()
-        .map_err(|e| proc_start_error(&spec.program, e))?;
+    let mut child = command.spawn().map_err(|e| proc_start_error(&program, e))?;
     let kill = |child: &mut std::process::Child| {
         #[cfg(unix)]
         unsafe {

@@ -25,6 +25,7 @@ use kubiq_spaces::permissions::{PermissionRow, Risk};
 use kubiq_spaces::powers::{self, CallError, Env};
 use kubiq_spaces::proto::{Event, Request, Stats};
 use kubiq_spaces::runtime;
+use kubiq_spaces::services::Live;
 use kubiq_spaces::signing::{self, SecretKey};
 use kubiq_spaces::workbench::{self, Change, Desk, Fake, Project, Task, Wakes, Work, Workbench};
 use serde_json::{Value, json};
@@ -68,6 +69,8 @@ fn world(permissions: &str) -> World {
         project: Some(project.path().canonicalize().unwrap()),
         home: None,
         desk: Desk::default(),
+        services: Default::default(),
+        live: Arc::new(Live::new(data.path().to_path_buf())),
     };
     World {
         _bundle: bundle,

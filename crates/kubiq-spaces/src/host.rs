@@ -18,12 +18,14 @@ use crate::grants::{Asker, Grants, sha256_hex};
 pub use crate::html::HtmlMode;
 use crate::html::{self, HtmlHost, HtmlMessage, HtmlSink};
 use crate::manifest::Manifest;
+use crate::picks;
 use crate::powers::{self, CallError, Env};
 pub use crate::process::WorkerMode;
-use crate::proto::{ConsoleLine, Event, InstanceId, Level, Request, Source};
+use crate::proto::{ConsoleLine, Event, Held, InstanceId, Level, Request, Source};
 use crate::remote::{Lost, Remote, RemoteOptions};
 use crate::runtime::{Entry, StateStore};
 use crate::scopes::Effective;
+use crate::services::{Live, Services};
 use crate::testing::Setup;
 use crate::wire::ToHost;
 use crate::workbench::{Desk, Workbench};
@@ -91,6 +93,8 @@ pub struct HostOptions {
     pub cpu_burst: Duration,
     /// Kubiq itself: projects, tasks and agents. Without one each call of that power fails.
     pub workbench: Option<Arc<dyn Workbench>>,
+    /// What stands behind the powers of API 0.5. Without one of them each call of it fails.
+    pub services: Services,
     /// Where the spaces of the user are. Without it each `Request::Work` is refused.
     pub workshop: Option<workshop::Config>,
 }
@@ -110,6 +114,7 @@ impl HostOptions {
             cpu_share: CPU_SHARE,
             cpu_burst: CPU_BURST,
             workbench: None,
+            services: Services::default(),
             workshop: None,
         }
     }
@@ -271,6 +276,8 @@ fn instance_of(request: &Request) -> Option<InstanceId> {
         | Request::Layout { instance, .. }
         | Request::Command { instance, .. }
         | Request::Answer { instance, .. }
+        | Request::Picked { instance, .. }
+        | Request::Unpick { instance, .. }
         | Request::Eval { instance, .. }
         | Request::HtmlSize { instance, .. }
         | Request::HtmlInput { instance, .. }
@@ -433,6 +440,8 @@ fn route(common: &Arc<Common>, table: &Table, request: Request) {
             | Request::Consent { .. }
             | Request::Permissions { .. }
             | Request::Answer { .. }
+            | Request::Picked { .. }
+            | Request::Unpick { .. }
     );
     if !control && handle.queued.load(Ordering::Relaxed) >= INBOX_CAP {
         handle.dropped.fetch_add(1, Ordering::Relaxed);
@@ -464,6 +473,9 @@ struct Home {
     /// The fingerprint of the signer, for the inspector.
     signer: Option<String>,
     state: Arc<Mutex<StateStore>>,
+    /// The instances that the user selected, and the agents of the space. Other code does not get
+    /// them, because it has another home.
+    live: Arc<Live>,
 }
 
 /// A loaded or loading runtime of the instance.
@@ -485,6 +497,8 @@ struct Prepared {
     manifest: Manifest,
     line: &'static Line,
     grants: Grants,
+    /// What the user selected for the space before, for the card.
+    held: Vec<Held>,
     /// A person opened the card again. They can close it with no change.
     review: bool,
     reload: bool,
@@ -626,6 +640,9 @@ impl Instance {
         // The card on the screen asks under the old rules, so a new one follows.
         let waited = self.awaiting.take().is_some();
         // One that a person has to start again stays as it is until then.
+        if let Some(slot) = &self.current {
+            self.retire(slot);
+        }
         let ran = self.current.take().is_some() || waited || !self.crashed || !old.enabled;
         self.save_state();
         if ran {
@@ -779,7 +796,9 @@ impl Instance {
             let why = "This space is off in the settings of Kubiq. Turn it on in Settings, Spaces, and reload it.";
             // Not even the last version that loaded may go on.
             self.next = None;
-            self.current = None;
+            if let Some(slot) = self.current.take() {
+                self.retire(&slot);
+            }
             return self.load_failed(why.into(), false);
         }
         let options = &self.common.options;
@@ -795,6 +814,7 @@ impl Instance {
                 }
                 Home {
                     state: shared_state(&dir),
+                    live: Arc::new(Live::new(dir.clone())),
                     dir,
                     signer: bundle.signer().map(|s| s.fingerprint()),
                 }
@@ -814,6 +834,7 @@ impl Instance {
             .map(|(this, newest)| (this.to_string(), newest.to_string()));
         let mut grants = Grants::load(&manifest, &home.dir, self.common.options.grants, &asker);
         grants.turn_off(rules.off);
+        let held = picks::held(&home.dir, &grants);
         if review {
             grants.reopen();
         }
@@ -824,6 +845,7 @@ impl Instance {
             manifest,
             line,
             grants,
+            held,
             review,
             reload,
             began,
@@ -847,6 +869,7 @@ impl Instance {
             instance: self.id,
             rows,
             proxy,
+            held: prepared.held.clone(),
         });
     }
 
@@ -936,6 +959,8 @@ impl Instance {
             project: self.project_folder(),
             home: std::env::var_os("HOME").map(PathBuf::from),
             desk: Desk::new(self.common.options.workbench.clone()),
+            services: self.common.options.services.clone(),
+            live: home.live.clone(),
         });
         self.generation += 1;
         let (inbox, output, heard) = (self.inbox.clone(), self.inbox.clone(), self.inbox.clone());
@@ -989,6 +1014,7 @@ impl Instance {
         } else {
             self.common.html.live(self.id, generation);
             self.crashed = false;
+            self.leave_home(Some(&slot.home));
             self.home = Some(slot.home.clone());
             self.current = Some(slot);
             self.common.watch(self.id, self.watch.0);
@@ -1005,6 +1031,34 @@ impl Instance {
             self.emit(Event::Crashed {
                 instance: self.id,
                 reason,
+            });
+        }
+    }
+
+    /// Take back one selected instance. The check of the next call reads the file again.
+    fn unpick(&mut self, key: &str) {
+        let dir = match (&mut self.awaiting, &self.home) {
+            (Some(prepared), _) => {
+                prepared.held.retain(|h| h.key != key);
+                prepared.home.dir.clone()
+            }
+            (None, Some(home)) => home.dir.clone(),
+            _ => return,
+        };
+        if let Err(e) = picks::forget(&dir, key) {
+            self.say(
+                Level::Error,
+                format!("The selection was not removed: {}", e.kind()),
+            );
+        }
+    }
+
+    /// The runtime of `slot` goes, so its open dialog has nobody who waits.
+    fn retire(&self, slot: &Slot) {
+        if let Some(pick) = slot.remote.open_pick() {
+            self.emit(Event::PickOver {
+                instance: self.id,
+                pick,
             });
         }
     }
@@ -1063,11 +1117,19 @@ impl Instance {
             Request::Answer { dialog, value, .. } => {
                 let value = value.unwrap_or(Value::Null);
                 for slot in self.current.iter_mut().chain(self.next.iter_mut()) {
-                    if slot.remote.answer(dialog, Ok(value.clone())) {
+                    if slot.remote.answer_dialog(dialog, value.clone()) {
                         break;
                     }
                 }
             }
+            Request::Picked { pick, chosen, .. } => {
+                for slot in self.current.iter_mut().chain(self.next.iter_mut()) {
+                    if slot.remote.picked(pick, chosen.clone()) {
+                        break;
+                    }
+                }
+            }
+            Request::Unpick { key, .. } => self.unpick(&key),
             Request::Inspect { .. } => match &mut self.current {
                 // The worker answers with its part. `settle` sends the whole.
                 Some(slot) => {
@@ -1211,6 +1273,14 @@ impl Instance {
             at = at.min(t);
         }
         at
+    }
+
+    /// The code of the old home is gone, unless `next` is the same one. What it started ends.
+    fn leave_home(&self, next: Option<&Home>) {
+        let Some(home) = &self.home else { return };
+        if next.is_none_or(|next| !Arc::ptr_eq(&home.live, &next.live)) {
+            home.live.close(&self.common.options.services);
+        }
     }
 
     fn save_state(&mut self) {
@@ -1362,6 +1432,7 @@ impl Instance {
                                     surface,
                                 });
                             }
+                            self.retire(&old);
                             // The process of the old runtime ends here.
                             drop(old);
                         }
@@ -1369,6 +1440,7 @@ impl Instance {
                         self.send_all(buffer);
                         // The state of the old runtime goes to its own folder before the new one counts.
                         self.save_state();
+                        self.leave_home(Some(&new.home));
                         self.home = Some(new.home.clone());
                         self.common.html.live(self.id, new.remote.generation());
                         self.emit(Event::Ready {
@@ -1455,6 +1527,7 @@ impl Instance {
                 instance: self.id,
                 stats,
             });
+            self.retire(&slot);
             // The process, the programs and the pages of the runtime end here.
             drop(slot);
             self.common.watch(self.id, false);
@@ -1578,6 +1651,7 @@ impl Instance {
             self.forward(out);
         }
         self.save_state();
+        self.leave_home(None);
     }
 }
 

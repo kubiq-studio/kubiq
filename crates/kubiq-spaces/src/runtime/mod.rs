@@ -51,6 +51,15 @@ pub const TIMERS_PER_TURN: usize = 100;
 pub const TIMER_OPS_PER_STEP: usize = 20_000;
 /// The arguments of one power call, as JSON: the largest file `fs.write` takes, and its envelope.
 pub const CALL_ARGS_CAP: usize = (powers::FILE_CAP as usize) + (64 << 10);
+/// The same for `fs.writeBytes`, whose file is base64.
+pub const BYTES_ARGS_CAP: usize = (powers::FILE_CAP as usize).div_ceil(3) * 4 + (64 << 10);
+
+pub fn args_cap(op: &str) -> usize {
+    match op {
+        "fs.writeBytes" => BYTES_ARGS_CAP,
+        _ => CALL_ARGS_CAP,
+    }
+}
 /// The frames of one stack that reach the console, and the length of one frame.
 pub const STACK_FRAMES: usize = 50;
 pub const STACK_LINE_CAP: usize = 512;
@@ -758,6 +767,24 @@ fn uuid() -> String {
     )
 }
 
+/// Bytes as the text that a call carries. `None` for a value that is not an array of bytes, or that
+/// is larger than a call.
+fn to_base64(bytes: rquickjs::TypedArray<'_, u8>) -> Option<String> {
+    use base64::Engine;
+    // SAFETY: no script runs while this borrows the bytes, so nothing changes or detaches them.
+    let bytes = unsafe { bytes.as_bytes() }?;
+    (bytes.len() as u64 <= powers::FILE_CAP).then(|| base64::prelude::BASE64_STANDARD.encode(bytes))
+}
+
+fn from_base64<'js>(
+    ctx: Ctx<'js>,
+    text: String,
+) -> rquickjs::Result<rquickjs::TypedArray<'js, u8>> {
+    use base64::Engine;
+    let bytes = base64::prelude::BASE64_STANDARD.decode(text);
+    rquickjs::TypedArray::new(ctx, bytes.unwrap_or_default())
+}
+
 /// Build the `__host` object. The SDK takes it and deletes the global before any space code runs.
 ///
 /// No native here has a power. Each one checks what it can, so the script gets its error at once,
@@ -809,10 +836,10 @@ fn natives<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Object<
             s.next_call.set(id + 1);
             let over = s.open_calls.borrow().len() >= PENDING_CALLS_CAP;
             s.open_calls.borrow_mut().insert(id);
-            if text.len() > CALL_ARGS_CAP {
+            if text.len() > args_cap(&op) {
                 let e = CallError::fail(format!(
                     "The arguments of `{op}` are larger than {} MiB.",
-                    CALL_ARGS_CAP >> 20
+                    args_cap(&op) >> 20
                 ));
                 s.refused.borrow_mut().push_back((id, e));
             } else if over {
@@ -981,6 +1008,8 @@ fn natives<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Object<
         })?,
     )?;
     host.set("uuid", Function::new(ctx.clone(), uuid)?)?;
+    host.set("toBase64", Function::new(ctx.clone(), to_base64)?)?;
+    host.set("fromBase64", Function::new(ctx.clone(), from_base64)?)?;
     let s = shared.clone();
     host.set(
         "info",

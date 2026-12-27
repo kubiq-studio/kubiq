@@ -176,7 +176,7 @@ fn free(space: &SpaceView) -> Result<(), No> {
         Phase::Loading => return Err(No::Yet("The space still loads.".into())),
         Phase::Ready => {}
     }
-    if !space.dialogs.is_empty() {
+    if !space.dialogs.is_empty() || space.pick.is_some() {
         let why = "A dialog of the space is open. It is for the user to answer.";
         return Err(No::Never(why.into()));
     }

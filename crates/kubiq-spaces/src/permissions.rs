@@ -10,7 +10,8 @@ use crate::scopes::SpaceScope;
 pub struct PermissionRow {
     /// Stable for the same ask: `http:api.github.com`, `proc:kubectl-get`, `fs:$project:read`.
     pub key: String,
-    /// `http`, `web`, `proc`, `fs`, `kubiq`.
+    /// `http`, `web`, `proc`, `fs`, `kubiq`, `pick`, `connections`, `secrets`, `agents`, `shell`,
+    /// `tools`.
     pub namespace: String,
     /// The ask in one sentence, for a person.
     pub text: String,

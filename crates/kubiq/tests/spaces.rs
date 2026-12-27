@@ -23,6 +23,7 @@ use kubiq_proto::spaces::{
 };
 use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::proto::Source;
+use kubiq_spaces::proto::{Candidate, Held, PickAsk, PickWhat};
 use kubiq_spaces::proto::{Layout, Panel, Region};
 use kubiq_spaces::work::{FileInfo, Files, Kind, Progress, Step, Taken};
 
@@ -461,6 +462,7 @@ fn nothing_of_kubiq_gets_into_a_picture(cx: &mut TestAppContext) {
         instance: id,
         rows,
         proxy: false,
+        held: Vec::new(),
     };
     f.engine(card, cx);
     assert!(f.picture(id, None, cx).contains("waits for the user"));
@@ -472,6 +474,111 @@ fn nothing_of_kubiq_gets_into_a_picture(cx: &mut TestAppContext) {
     };
     f.engine(end, cx);
     assert!(f.picture(id, None, cx).contains("too slow"));
+}
+
+/// The dialog of the picker: what the user selects goes to the host, and to no other place.
+#[gpui::test]
+fn the_picker_gives_only_what_the_user_selects(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let id = a_board(&f, f.front, cx);
+    let view = |cx: &mut TestAppContext| {
+        f.state.read_with(cx, |app, cx| {
+            app.spaces.hub().unwrap().read(cx).front().unwrap().clone()
+        })
+    };
+    let ask = |pick, what, candidates: &[&str]| {
+        let candidates = candidates.iter().map(|id| Candidate {
+            id: id.to_string(),
+            label: format!("The {id}"),
+            detail: "me".into(),
+        });
+        Event::Pick {
+            instance: id,
+            pick,
+            ask: Box::new(PickAsk {
+                what,
+                gives: "The space can then read.".into(),
+                reason: Some("For the list".into()),
+                candidates: candidates.collect(),
+            }),
+        }
+    };
+    let github = || PickWhat::Connection {
+        provider: "github".into(),
+    };
+    let secret = PickWhat::Secret {
+        name: "key".into(),
+        label: None,
+        hosts: vec!["example.com".into()],
+    };
+    let answers = |cx: &mut TestAppContext| -> Vec<(u64, Vec<String>)> {
+        let picked = |r: Request| match r {
+            Request::Picked { pick, chosen, .. } => Some((pick, chosen.0)),
+            _ => None,
+        };
+        f.said(cx).0.into_iter().filter_map(picked).collect()
+    };
+    f.engine(ask(1, github(), &["c1", "c2"]), cx);
+    assert!(f.picture(id, None, cx).contains("A dialog"));
+    let space = view(cx);
+    assert!(space.read_with(cx, |s, _| s.covered()));
+    f.act(cx, |_, window, cx| {
+        space.update(cx, |s, cx| s.choose(vec!["c2".into()], window, cx))
+    });
+    assert_eq!(answers(cx), [(1, vec!["c2".to_string()])]);
+
+    f.engine(ask(2, secret, &[]), cx);
+    f.act(cx, |_, window, cx| {
+        space.update(cx, |s, cx| {
+            // Nothing typed is no answer.
+            s.answer_secret(window, cx);
+            assert!(s.pick.is_some());
+            s.secret
+                .update(cx, |i, cx| i.set_value("very-secret", window, cx));
+            s.answer_secret(window, cx);
+            assert_eq!(s.secret.read(cx).value().as_ref(), "");
+        })
+    });
+    assert_eq!(answers(cx), [(2, vec!["very-secret".to_string()])]);
+    space.read_with(cx, |s, _| {
+        assert!(s.dev.messages.iter().any(|m| m.kind == "picked"));
+        assert!(
+            !s.dev
+                .messages
+                .iter()
+                .any(|m| m.body.contains("very-secret"))
+        );
+    });
+
+    // The runtime that asked is gone, and only its own dialog closes.
+    f.engine(ask(3, github(), &["c1"]), cx);
+    let over = |pick| Event::PickOver { instance: id, pick };
+    f.engine(over(2), cx);
+    assert!(space.read_with(cx, |s, _| s.pick.is_some()));
+    f.engine(over(3), cx);
+    assert!(space.read_with(cx, |s, _| s.pick.is_none() && !s.covered()));
+
+    // The card lists what was selected, and takes it back.
+    let held = Held {
+        key: "k1".into(),
+        kind: "Connection".into(),
+        label: "Work".into(),
+        detail: "me".into(),
+    };
+    let card = Event::Consent {
+        instance: id,
+        rows: Vec::new(),
+        proxy: false,
+        held: vec![held],
+    };
+    f.engine(card, cx);
+    f.act(cx, |_, _, cx| {
+        space.update(cx, |s, cx| s.unpick("k1".into(), cx))
+    });
+    assert!(space.read_with(cx, |s, _| s.selected.is_empty()));
+    let (asked, _) = f.said(cx);
+    let unpicks = |r: &Request| matches!(r, Request::Unpick { key, .. } if key == "k1");
+    assert!(asked.iter().any(unpicks));
 }
 
 #[gpui::test]

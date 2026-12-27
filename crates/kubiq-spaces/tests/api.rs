@@ -148,7 +148,7 @@ fn a_space_without_the_key_runs_from_a_folder_and_not_from_a_package() {
         })
         .unwrap();
     assert!(
-        line.contains("has no `space.api`. Add `api = \"0.4\"`"),
+        line.contains("has no `space.api`. Add `api = \"0.5\"`"),
         "{line}"
     );
     let out = dir.path().join("x.kubiqspace");
@@ -167,7 +167,7 @@ fn a_space_without_the_key_runs_from_a_folder_and_not_from_a_package() {
     assert!(h.crashed(2).contains("has no `space.api`"));
 }
 
-/// 0.2, 0.3 and 0.4 added names and changed none. A space for an older line does not see them, and says
+/// Each version of 0.x added names and changed none. A space for an older line does not see them, and says
 /// the version of its line.
 #[test]
 fn a_space_for_an_older_line_runs_beside_a_new_one() {
@@ -193,6 +193,17 @@ fn a_space_for_an_older_line_runs_beside_a_new_one() {
     h.line("0.3.0 undefined");
     h.open(7, newest.path());
     h.line("0.4.0 object");
+
+    let more = "import * as k from 'kubiq';\nconst all = k as any;\nconsole.log(k.space.api, ['connections', 'secrets', 'shell', 'tools'].map((n) => typeof all[n]).join(), typeof all.fs.pick, typeof all.fs.read, typeof all.projects.pick, typeof all.projects.list, typeof all.agents.start, typeof all.agents.on);\n";
+    let (older, newest) = (at("api = \"0.4\"\n", more), at("api = \"0.5\"\n", more));
+    h.open(8, older.path());
+    h.line(
+        "0.4.0 undefined,undefined,undefined,undefined undefined function undefined function undefined function",
+    );
+    h.open(9, newest.path());
+    h.line(
+        "0.5.0 object,object,object,object function function function function function function",
+    );
 
     // The check of an import knows it too, and names the version that the space asked for.
     let wrong = at(

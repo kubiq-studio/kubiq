@@ -22,8 +22,9 @@ use crate::grants::{Asker, Grants};
 use crate::host::{self, Client, HostOptions, House, HtmlMode, Policy};
 use crate::mirror::{Mirror, Surface};
 use crate::process::WorkerMode;
-use crate::proto::{Event, InstanceId, Level, Request};
+use crate::proto::{Chosen, Event, FileSelect, InstanceId, Level, PickAsk, PickWhat, Request};
 use crate::scopes::Effective;
+use crate::services::Services;
 use crate::work::{TestCase, TestReport};
 use crate::workbench::{self, Fake, Workbench};
 
@@ -75,6 +76,10 @@ pub struct Setup {
     /// The settings, and the project that they are for.
     pub house: Option<(Arc<dyn House>, Option<String>)>,
 }
+
+/// The rows that open something of Kubiq. A test stands for Kubiq itself, so nothing real is behind
+/// them. A file that a test selects comes out of the space.
+const FAKED: [&str; 6] = ["kubiq", "connections", "secrets", "agents", "tools", "pick"];
 
 /// The rules of the real house, for a run that names no project.
 struct Fixed(Effective);
@@ -291,9 +296,13 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup, cancel: &Arc<AtomicBo
             saved = Some(Grants::load(&manifest, &dir, Policy::Ask, &asker));
         }
     }
+    options.services = fake.as_ref().map(Services::fake).unwrap_or_default();
     options.workbench = fake.clone().map(|f| f as Arc<dyn Workbench>);
     let mut run = Run {
         client: host::spawn(options),
+        bundle: Bundle::open(path).ok(),
+        files: scratch.0.join("selected"),
+        picks: 0,
         mirror: Mirror::default(),
         allow: test.allow,
         saved,
@@ -361,6 +370,10 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup, cancel: &Arc<AtomicBo
 
 struct Run {
     client: Client,
+    /// The files that a step selects are copies out of the space, in this folder.
+    bundle: Option<Bundle>,
+    files: PathBuf,
+    picks: usize,
     mirror: Mirror,
     allow: Allow,
     saved: Option<Grants>,
@@ -387,8 +400,7 @@ impl Run {
                 };
                 let mut grants = Vec::new();
                 for row in &rows {
-                    // The test stands for Kubiq itself, so nothing real is behind those rows.
-                    let known = row.namespace == "kubiq"
+                    let known = FAKED.contains(&row.namespace.as_str())
                         || self.saved.as_ref().is_none_or(|s| s.covers(row));
                     if yes(&row.key) && !known {
                         self.refused.push(row.text.clone());
@@ -453,6 +465,21 @@ impl Run {
                 fake.set(body)?;
                 self.until(workbench::EVENT_GAP * 2, |r| r.closed);
             }
+            "pick" => {
+                let (pick, ask) = self.patient(|mirror| {
+                    let open = mirror.pick.as_ref();
+                    let open = open.ok_or("the space asks the user to select nothing")?;
+                    Ok((open.id, open.ask.clone()))
+                })?;
+                let chosen = self.chosen(&ask, body)?;
+                let request = Request::Picked {
+                    instance: 1,
+                    pick,
+                    chosen: Chosen(chosen),
+                };
+                self.mirror.typed(&request);
+                self.send(request);
+            }
             "expect" => return self.patient(|mirror| met(mirror, body)),
             _ => {
                 // What it needs can still be on its way, as for an expectation.
@@ -465,6 +492,37 @@ impl Run {
         }
         self.settle();
         Ok(())
+    }
+
+    /// The answer of a step `pick`: ids of the list, the value of a secret, or paths in the space. An
+    /// empty list cancels.
+    fn chosen(&mut self, ask: &PickAsk, body: &Value) -> Result<Vec<String>, String> {
+        let names: Vec<String> = match body {
+            Value::String(one) => vec![one.clone()],
+            _ => serde_json::from_value(body.clone())
+                .map_err(|_| "`pick` takes a list of names. An empty list cancels")?,
+        };
+        let PickWhat::File { select, .. } = &ask.what else {
+            return Ok(names);
+        };
+        let bundle = self.bundle.as_ref().ok_or("the space cannot be read")?;
+        let mut out = Vec::new();
+        for name in names {
+            self.picks += 1;
+            let folder = self.files.join(self.picks.to_string());
+            let last = name.trim_end_matches('/').rsplit('/').next();
+            let last = last.filter(|n| !["", ".", ".."].contains(n) && !n.contains('\\'));
+            let to = folder.join(last.ok_or_else(|| format!("`{name}` is not a file name"))?);
+            match select {
+                FileSelect::Save => std::fs::create_dir_all(&folder),
+                FileSelect::Folder => copy(bundle, name.trim_end_matches('/'), &to),
+                _ => std::fs::create_dir_all(&folder)
+                    .and_then(|_| std::fs::write(&to, bundle.read(&name)?)),
+            }
+            .map_err(|e| format!("`{name}` cannot be selected: {e}"))?;
+            out.push(to.to_string_lossy().into_owned());
+        }
+        Ok(out)
     }
 
     /// Try until it works, for a short time.
@@ -486,6 +544,19 @@ impl Run {
             }
         }
     }
+}
+
+/// Copy a folder out of a space. The bundle says no to a path that leaves it.
+fn copy(bundle: &Bundle, from: &str, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in bundle.list(from)? {
+        let (from, to) = (format!("{from}/{}", entry.name), to.join(&entry.name));
+        match entry.dir {
+            true => copy(bundle, &from, &to)?,
+            false => std::fs::write(to, bundle.read(&from)?)?,
+        }
+    }
+    Ok(())
 }
 
 /// Every text that a surface shows, with the bindings of an A2UI surface resolved.

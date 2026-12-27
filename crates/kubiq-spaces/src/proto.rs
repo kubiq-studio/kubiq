@@ -87,6 +87,18 @@ pub enum Request {
         dialog: u64,
         value: Option<Value>,
     },
+    /// The answer to `Event::Pick`. An empty list is a cancel. Only the window of the user sends it.
+    Picked {
+        instance: InstanceId,
+        pick: u64,
+        chosen: Chosen,
+    },
+    /// Take back one of the instances that the user selected for the space. `key` is
+    /// [`Held::key`]. The next call that uses it is refused.
+    Unpick {
+        instance: InstanceId,
+        key: String,
+    },
     /// The console's prompt: evaluate inside the running instance.
     Eval {
         instance: InstanceId,
@@ -165,6 +177,9 @@ pub enum Event {
         /// that a name does not lead to this machine cannot run then, and the card says so.
         #[serde(default)]
         proxy: bool,
+        /// The instances that the user selected for this space before.
+        #[serde(default)]
+        held: Vec<Held>,
     },
     /// The runtime has evaluated the entry module. `ms` is the load time.
     Ready {
@@ -237,6 +252,17 @@ pub enum Event {
         dialog: u64,
         spec: Dialog,
     },
+    /// The space asks the user to select something in a dialog of Kubiq. `Request::Picked` answers.
+    Pick {
+        instance: InstanceId,
+        pick: u64,
+        ask: Box<PickAsk>,
+    },
+    /// The runtime that asked is gone, so nobody waits for the answer. The dialog closes.
+    PickOver {
+        instance: InstanceId,
+        pick: u64,
+    },
     Console {
         instance: InstanceId,
         line: ConsoleLine,
@@ -292,6 +318,8 @@ impl Request {
             | Request::Layout { instance, .. }
             | Request::Command { instance, .. }
             | Request::Answer { instance, .. }
+            | Request::Picked { instance, .. }
+            | Request::Unpick { instance, .. }
             | Request::Eval { instance, .. }
             | Request::HtmlSize { instance, .. }
             | Request::HtmlInput { instance, .. }
@@ -309,7 +337,8 @@ impl Request {
         match self {
             Request::Permissions { instance, .. }
             | Request::Input { instance, .. }
-            | Request::Answer { instance, .. } => Some(*instance),
+            | Request::Answer { instance, .. }
+            | Request::Picked { instance, .. } => Some(*instance),
             _ => None,
         }
     }
@@ -329,6 +358,8 @@ impl Request {
             Request::Layout { .. } => "Layout",
             Request::Command { .. } => "Command",
             Request::Answer { .. } => "Answer",
+            Request::Picked { .. } => "Picked",
+            Request::Unpick { .. } => "Unpick",
             Request::Eval { .. } => "Eval",
             Request::Theme { .. } => "Theme",
             Request::HtmlSize { .. } => "HtmlSize",
@@ -359,6 +390,8 @@ impl Event {
             | Event::Toast { instance, .. }
             | Event::Clipboard { instance, .. }
             | Event::Dialog { instance, .. }
+            | Event::Pick { instance, .. }
+            | Event::PickOver { instance, .. }
             | Event::Console { instance, .. }
             | Event::Stats { instance, .. }
             | Event::Inspect { instance, .. }
@@ -386,6 +419,8 @@ impl Event {
             Event::Toast { .. } => "Toast",
             Event::Clipboard { .. } => "Clipboard",
             Event::Dialog { .. } => "Dialog",
+            Event::Pick { .. } => "Pick",
+            Event::PickOver { .. } => "PickOver",
             Event::Console { .. } => "Console",
             Event::Stats { .. } => "Stats",
             Event::Inspect { .. } => "Inspect",
@@ -560,6 +595,91 @@ pub enum Dialog {
         #[serde(default)]
         placeholder: String,
     },
+}
+
+/// What the user has to select. Kubiq writes the words of the dialog, and only `reason` is the
+/// script's.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PickAsk {
+    pub what: PickWhat,
+    /// What a yes gives, in a sentence of the host.
+    pub gives: String,
+    /// Words of the script. The dialog shows them as such.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// What there is to select. An answer names one of these. A file and a secret have none.
+    #[serde(default)]
+    pub candidates: Vec<Candidate>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PickWhat {
+    Connection {
+        provider: String,
+    },
+    Project,
+    Agent,
+    /// The answer is one path, or more for [`FileSelect::Files`].
+    File {
+        select: FileSelect,
+        #[serde(default)]
+        extensions: Vec<String>,
+        /// The name that the save dialog starts with.
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// The user types a value that the space never sees. The answer is that value.
+    Secret {
+        name: String,
+        #[serde(default)]
+        label: Option<String>,
+        hosts: Vec<String>,
+    },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum FileSelect {
+    #[default]
+    File,
+    Files,
+    Folder,
+    Save,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Candidate {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+/// An instance that the user selected before, for the dialog of the permissions.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Held {
+    pub key: String,
+    /// `Project`, `github connection`.
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+/// What the user selected: the id of a candidate, real paths, or a secret. A log must not have it,
+/// so its `Debug` says only how many there are.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(transparent)]
+pub struct Chosen(pub Vec<String>);
+
+impl std::fmt::Debug for Chosen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Chosen({})", self.0.len())
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::html::{HtmlHost, HtmlOpen};
+use crate::picks::{self, Asking};
 use crate::powers::{self, CallError, Env};
 use crate::process::{Life, WorkerMode};
 use crate::programs::{Notice, Programs};
@@ -23,9 +24,9 @@ use crate::proto::{
     self, ConsoleLine, Event, HostStats, InstanceId, Level, PowerStats, Stats, WorkerStats,
 };
 use crate::runtime::{
-    self, Book, Boot, CALL_ARGS_CAP, CONSOLE_LINE_CAP, CONSOLE_LINES_PER_STEP, EVAL_CAP,
-    EVENT_NAME_CAP, Entry, HOT_CAP, MESSAGE_CAP, PENDING_CALLS_CAP, STACK_FRAMES, STACK_LINE_CAP,
-    STATE_CAP, STEP_BYTES_CAP, STEP_MESSAGES_CAP, StateStore, TIMERS_CAP, cut, loader,
+    self, Book, Boot, CONSOLE_LINE_CAP, CONSOLE_LINES_PER_STEP, EVAL_CAP, EVENT_NAME_CAP, Entry,
+    HOT_CAP, MESSAGE_CAP, PENDING_CALLS_CAP, STACK_FRAMES, STACK_LINE_CAP, STATE_CAP,
+    STEP_BYTES_CAP, STEP_MESSAGES_CAP, StateStore, TIMERS_CAP, cut, loader,
 };
 use crate::scopes::SpaceScope;
 use crate::wire::{self, Ask, OTHER_BUILD, ReadError, StateOp, ToHost, ToWorker};
@@ -138,9 +139,19 @@ struct Step {
 
 /// A call that waits for its answer.
 struct Call {
-    /// `fs`, `http`, `proc` or `kubiq`, for the counts. Empty for anything else.
+    /// `fs`, `http` and so on ([`power_of`]), for the counts. Empty for anything else.
     power: &'static str,
+    dialog: bool,
     began: Instant,
+}
+
+/// A dialog of the picker, from the call to the answer.
+struct Picking {
+    call: u64,
+    /// The thread that collects the list puts it here.
+    found: Arc<Mutex<Option<Arc<Asking>>>>,
+    /// The window has the list. An answer before that is not one.
+    shown: bool,
 }
 
 pub struct Remote {
@@ -169,6 +180,8 @@ pub struct Remote {
     book: Book,
     calls: HashMap<u64, Call>,
     last_call: u64,
+    /// The dialog of Kubiq that this runtime opened. There is one at a time.
+    picking: Option<Picking>,
     /// The events of the step that runs. They leave together when it ends.
     staged: Vec<Event>,
     staged_bytes: usize,
@@ -223,7 +236,13 @@ fn power_of(op: &str) -> &'static str {
         Some("fs") => "fs",
         Some("http") => "http",
         Some("proc") => "proc",
-        Some("kubiq") => "kubiq",
+        // The picker of a project and of an agent is a part of this one.
+        Some("kubiq" | "projects") => "kubiq",
+        Some("connections") => "connections",
+        Some("secrets") => "secrets",
+        Some("agents") => "agents",
+        Some("shell") => "shell",
+        Some("tools") => "tools",
         _ => "",
     }
 }
@@ -336,6 +355,7 @@ impl Remote {
             book: Book::default(),
             calls: HashMap::new(),
             last_call: options.generation << 32,
+            picking: None,
             staged: Vec::new(),
             staged_bytes: 0,
             lines: 0,
@@ -779,12 +799,12 @@ impl Remote {
                 ),
             );
         }
-        if text.len() > CALL_ARGS_CAP || op.len() > 64 {
+        if text.len() > runtime::args_cap(&op) || op.len() > 64 {
             return refuse(
                 self,
                 format!(
                     "The arguments of a call are larger than {} MiB.",
-                    CALL_ARGS_CAP >> 20
+                    runtime::args_cap(&op) >> 20
                 ),
             );
         }
@@ -798,6 +818,7 @@ impl Remote {
             id,
             Call {
                 power,
+                dialog: op == "ui.dialog",
                 began: Instant::now(),
             },
         );
@@ -826,35 +847,97 @@ impl Remote {
             let result = self.watcher.watch(&self.env, &args, notice);
             let result = result.map_err(|e| powers::explain(&self.env, &op, e));
             (self.answers)(id, result);
-        } else if op == "proc.spawn" {
+        } else if picks::is_pick(&op) {
+            self.pick(id, op, args);
+        } else if op == "proc.spawn" || op == "shell.spawn" {
+            let prepare = match op.as_str() {
+                "proc.spawn" => powers::proc_ready,
+                _ => crate::shell::ready,
+            };
             let answers = self.answers.clone();
             let env = self.env.clone();
             let end = Box::new(move |result: Result<Value, CallError>| {
-                answers(
-                    id,
-                    result.map_err(|e| powers::explain(&env, "proc.spawn", e)),
-                )
+                answers(id, result.map_err(|e| powers::explain(&env, &op, e)))
             });
-            self.programs
-                .spawn(id, self.env.clone(), args, self.output.clone(), end);
+            let (env, output) = (self.env.clone(), self.output.clone());
+            self.programs.spawn(id, env, args, prepare, output, end);
         } else {
-            let (env, answers) = (self.env.clone(), self.answers.clone());
-            let spawned = std::thread::Builder::new()
-                .name("space-call".into())
-                .spawn(move || {
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        powers::run(&env, &op, &args)
-                    }))
-                    .unwrap_or_else(|_| Err(CallError::fail("The call failed inside the host.")));
-                    answers(id, result);
-                });
-            if spawned.is_err() {
-                (self.answers)(
-                    id,
-                    Err(CallError::fail("The host cannot start a worker thread.")),
-                );
-            }
+            let env = self.env.clone();
+            self.on_thread(id, move || Some(powers::run(&env, &op, &args)));
         }
+    }
+
+    /// Do `work` off the loop of the instance. Its answer goes to the call `id`. `None` is no
+    /// answer yet.
+    fn on_thread(
+        &self,
+        id: u64,
+        work: impl FnOnce() -> Option<Result<Value, CallError>> + Send + 'static,
+    ) {
+        let answers = self.answers.clone();
+        let spawned = std::thread::Builder::new()
+            .name("space-call".into())
+            .spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+                    .unwrap_or_else(|_| {
+                        Some(Err(CallError::fail("The call failed inside the host.")))
+                    });
+                if let Some(result) = result {
+                    answers(id, result);
+                }
+            });
+        if spawned.is_err() {
+            (self.answers)(
+                id,
+                Err(CallError::fail("The host cannot start a worker thread.")),
+            );
+        }
+    }
+
+    /// A call that opens the dialog of Kubiq. A thread collects the list, and `output` then shows
+    /// it.
+    fn pick(&mut self, id: u64, op: String, args: Value) {
+        if self.picking.is_some() {
+            let text =
+                format!("{op}: a dialog of Kubiq is open for this space. Wait for its answer.");
+            return (self.answers)(id, Err(CallError::fail(text)));
+        }
+        let found = Arc::new(Mutex::new(None));
+        self.picking = Some(Picking {
+            call: id,
+            found: found.clone(),
+            shown: false,
+        });
+        let (env, output) = (self.env.clone(), self.output.clone());
+        self.on_thread(id, move || match picks::prepare(&env, &op, &args) {
+            Ok(asking) => {
+                *found.lock().unwrap() = Some(Arc::new(asking));
+                output(id);
+                None
+            }
+            Err(e) => Some(Err(powers::explain(&env, &op, e))),
+        });
+    }
+
+    /// The answer of the user to the dialog `pick`. An answer to another one does nothing.
+    pub fn picked(&mut self, pick: u64, chosen: proto::Chosen) -> bool {
+        let open = self.picking.as_mut().filter(|p| p.call == pick && p.shown);
+        let Some(open) = open else {
+            return false;
+        };
+        // The dialog is closed for the window. Until the answer is there, no other one opens.
+        open.shown = false;
+        let asking = open.found.lock().unwrap().take();
+        if let Some(asking) = asking {
+            let env = self.env.clone();
+            self.on_thread(pick, move || Some(picks::accept(&env, &asking, chosen)));
+        }
+        true
+    }
+
+    /// The dialog that the window shows for this runtime.
+    pub fn open_pick(&self) -> Option<u64> {
+        self.picking.as_ref().filter(|p| p.shown).map(|p| p.call)
     }
 
     /// What the worker cannot do itself, because it has no file and no origin.
@@ -967,11 +1050,18 @@ impl Remote {
         });
     }
 
+    /// The answer to `ui.dialog`. It reaches no other call: the answer of a power is the host's own.
+    pub fn answer_dialog(&mut self, dialog: u64, value: Value) -> bool {
+        let asked = self.calls.get(&dialog);
+        asked.is_some_and(|c| c.dialog) && self.answer(dialog, Ok(value))
+    }
+
     /// The answer of a power call or of a dialog. False when this runtime did not ask.
     pub fn answer(&mut self, call: u64, result: Result<Value, CallError>) -> bool {
         let Some(asked) = self.calls.remove(&call) else {
             return false;
         };
+        self.picking.take_if(|p| p.call == call);
         let (ok, text) = match &result {
             Ok(value) => (true, value.to_string()),
             Err(e) => (false, e.to_json().to_string()),
@@ -1010,6 +1100,18 @@ impl Remote {
         }
         if !self.calls.contains_key(&program) {
             return None;
+        }
+        if let Some(open) = self.picking.as_mut().filter(|p| p.call == program) {
+            let asking = open.found.lock().unwrap().clone();
+            let ask = asking.filter(|_| !open.shown).map(|a| a.ask.clone())?;
+            open.shown = true;
+            let bytes = ask.candidates.len() * 100;
+            self.out.push(Event::Pick {
+                instance: self.instance,
+                pick: program,
+                ask: Box::new(ask),
+            });
+            return Some(bytes);
         }
         let Some((payload, bytes)) = self.programs.take(program) else {
             return Some(0);

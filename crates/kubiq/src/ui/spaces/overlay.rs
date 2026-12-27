@@ -14,6 +14,7 @@ use kubiq_spaces::permissions::{PermissionRow, Risk};
 use kubiq_spaces::proto::Dialog;
 use serde_json::Value;
 
+use crate::ui::spaces::pick;
 use crate::ui::spaces::tone;
 use crate::ui::spaces::view::{Phase, SpaceView, Wish};
 
@@ -83,6 +84,7 @@ pub fn layers(s: &SpaceView, window: &mut Window, cx: &mut Context<SpaceView>) -
     match &s.phase {
         Phase::Consent => out.push(consent(s, cx)),
         Phase::Crashed(why) => out.push(crash(why, s, cx)),
+        _ if s.pick.is_some() => out.extend(pick::dialog(s, window, cx)),
         _ => out.extend(dialog(s, window, cx)),
     }
     if s.menu {
@@ -323,7 +325,8 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .children(rows),
+                        .children(rows)
+                        .children(pick::held(s, cx)),
                 ),
             )
             .child(
