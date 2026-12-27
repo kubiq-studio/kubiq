@@ -573,6 +573,16 @@ change what Kubiq does (here), or where a document lives (there)?
 | G661 | The outline tree has no keyboard navigation. The arrow keys do not move between rows or fold one. A row answers only the pointer. | [`features/workbench-ide.md`](./features/workbench-ide.md) |
 | G662 | The outline does not mark a Markdown section that holds a broken link. The design shows a chip for it. The outline reads one buffer and cannot see if a target file exists. | [`features/workbench-ide.md`](./features/workbench-ide.md) |
 | G663 | The outline does not list some members: Rust tuple struct fields and associated types, TypeScript module-level values, C# events and operators, PHP promoted properties, Go embedded fields, and C `#define` names. | [`features/workbench-ide.md`](./features/workbench-ide.md) |
+| G664 | In a chat that a space started, the answers to the user's own texts also reach the space. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G665 | After a reload, the script of a space cannot listen to an agent that it started before. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G666 | An agent that drives a space over MCP can use what the user allowed the space. With `agents.start` it starts agents with it. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G667 | The scrub of credentials and secrets in an answer finds an honest echo only. A key that a service puts into a normal answer reaches the script. The memory of sent values is empty when the space opens again. A page with `[web].connect` or a program can read a value that a service kept. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G668 | `connections` does not reach the Google hosts beside `www.googleapis.com`, the GraphQL of GitHub Enterprise and of a self-hosted GitLab, Azure DevOps project paths of an organization connection, `vssps`, `vsrm` and GitHub uploads. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G669 | `connections` sends an Atlassian token as a bearer token. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G670 | A renewal of a token can make a call of `connections` last longer than its time limit. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G671 | The tools and the agents of a space do not work in a project on a drone. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G672 | `shell` of a space does not work on Windows. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G673 | Kubiq has no step that removes the data of a space, so its secrets stay in the keychain when the space goes. The user removes each one in the permission dialog before. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 
 ## Related docs
 

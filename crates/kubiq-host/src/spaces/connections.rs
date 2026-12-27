@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use kubiq_proto::connectors::{self as wire, AuthKind, InstanceNeed, ProviderId};
-use kubiq_spaces::connections::{self as engine, Connection, Incoming, Outgoing};
+use kubiq_spaces::connections::{self as engine, Connection, Incoming, Outgoing, acts_as_another};
 use kubiq_spaces::powers::{CallError, Code, HTTP_BODY_CAP, HTTP_REDIRECTS};
 use kubiq_spaces::secrets::Hidden;
 use ureq::{ErrorKind, RequestUrl};
@@ -46,6 +46,7 @@ fn parse(url: &str) -> Option<RequestUrl> {
 
 /// Where the API of a connection is.
 struct Api {
+    provider: String,
     origin: String,
     /// With no `/` at its end.
     path: String,
@@ -63,6 +64,7 @@ impl Api {
             && url.query().is_none()
             && url.fragment().is_none();
         plain.then(|| Api {
+            provider: slug(connection.provider),
             origin: url.origin().ascii_serialization(),
             path: url.path().trim_end_matches('/').to_string(),
         })
@@ -78,7 +80,9 @@ impl Api {
             return false;
         }
         let under = url.path().strip_prefix(&self.path);
+        let query = format!("?{}", url.query().unwrap_or_default());
         under.is_some_and(|path| request.allows(path))
+            && !acts_as_another(&self.provider, &query, None)
     }
 }
 
@@ -622,6 +626,21 @@ mod tests {
         assert_eq!(answer.status, 301);
         let answer = desk.send(ask("GET", "/old", None, &["/old|/new"])).unwrap();
         assert_eq!(answer.status, 200);
+    }
+
+    /// `checked` of the engine refuses the first request. A redirect comes from the service.
+    #[test]
+    fn no_redirect_makes_gitlab_act_as_another_user() {
+        let (base, asked) = serve(|url, _| match url {
+            "/api/v4/old" => redirect(302, "/api/v4/user?s%75do=root"),
+            _ => said("here"),
+        });
+        let desk = Desk::new(ProviderId::Gitlab, &base, AuthKind::Token, "pat");
+        let answer = desk.get("/old").unwrap();
+        assert_eq!(answer.status, 302);
+        assert!(desk.get("/user?sudo=root").is_err());
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert_eq!(desk.get("/user?a=sudo").unwrap().body, "here");
     }
 
     #[test]

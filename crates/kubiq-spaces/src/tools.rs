@@ -155,19 +155,8 @@ pub const WRITES: Table = &[
     ),
     (
         "kubiq-sql-read",
-        &[
-            "open_editor",
-            "read_editor",
-            "edit_editor",
-            "run_editor",
-            "save_plan",
-            "show_plan",
-            "annotate_plan",
-            "propose",
-            "export_table",
-        ],
+        &["save_plan", "show_plan", "annotate_plan"],
     ),
-    ("kubiq-store-read", &["download"]),
 ];
 
 /// The tools of `kubiq-tests` that start a program of the project. The card says so.
@@ -205,6 +194,27 @@ pub const REFUSED: &[(&str, &[&str], &str)] = &[
         "kubiq-items",
         &["comment_on_item", "set_item_state", "open_pull_request"],
         "it acts with the account of the user. Use `connections`",
+    ),
+    (
+        "kubiq-sql-read",
+        &[
+            "open_editor",
+            "read_editor",
+            "edit_editor",
+            "run_editor",
+            "propose",
+        ],
+        "the editor is one of the user, and its text could change just before the user runs it",
+    ),
+    (
+        "kubiq-sql-read",
+        &["export_table"],
+        "it writes a file of any name, and the card would not say where. Use `query` and `fs`",
+    ),
+    (
+        "kubiq-store-read",
+        &["download"],
+        "it can replace any file of the project, also one that runs. Use `read_text` and `fs`",
     ),
 ];
 

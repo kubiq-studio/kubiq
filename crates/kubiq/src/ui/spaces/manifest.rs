@@ -1024,11 +1024,18 @@ impl ManifestForm {
             let name = self.field(at("name"), How::Must, &one.name, "openai", window, cx);
             let label = self.field(at("label"), How::May, label, "OpenAI key", window, cx);
             let hosts = self.list(&at("hosts"), &one.hosts, "api.example.com", window, cx);
+            let body = self.tick(at("body"), one.body, cx);
             let note = "The only hosts that get the value.";
             let mut rows = vec![
                 line("Name", "The script uses this name.", name, Vec::new()),
                 line("Label", "What the user reads.", label, Vec::new()),
                 line("Hosts", note, hosts, Vec::new()),
+                line(
+                    "In the body",
+                    "It can also go into the body of a request. A service can keep that, and the space could read it back.",
+                    body,
+                    Vec::new(),
+                ),
             ];
             rows.extend(self.remove_all(&row, "Remove the secret", cx));
             out.push(boxed(rows));

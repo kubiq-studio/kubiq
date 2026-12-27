@@ -370,7 +370,11 @@ fn checked(env: &Env, args: &Value) -> Result<Start, CallError> {
         .into_iter()
         .flatten()
     {
-        if text.chars().count() > 100 || text.chars().any(crate::manifest::hidden) {
+        if text.chars().count() > 100
+            || text
+                .chars()
+                .any(|c| crate::manifest::hidden(c) && c != '\u{fe0f}')
+        {
             return Err(CallError::fail(
                 "agents: `harness`, `model` and `name` are short plain names.",
             ));

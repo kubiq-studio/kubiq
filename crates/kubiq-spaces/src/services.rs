@@ -12,7 +12,7 @@ use crate::connections::Connections;
 use crate::manifest::Space;
 use crate::picks::Picks;
 use crate::powers::{CallError, Env};
-use crate::secrets::Vault;
+use crate::secrets::{Sent, Vault};
 use crate::tools::{Gate, ToolHost};
 use crate::workbench::Fake;
 
@@ -59,6 +59,8 @@ pub struct Live {
     pub picks: Picks,
     pub runs: Runs,
     pub gate: Gate,
+    /// The values of secrets that went out.
+    pub(crate) sent: Sent,
 }
 
 impl Live {

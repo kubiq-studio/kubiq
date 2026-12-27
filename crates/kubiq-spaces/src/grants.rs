@@ -335,9 +335,9 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
     for fs in &manifest.permissions.fs {
         let mode = if fs.write { "write" } else { "read" };
         let text = if fs.write {
-            format!("Read and write files under {}.", fs.root)
+            format!("Read and write files under `{}`.", fs.root)
         } else {
-            format!("Read files under {}.", fs.root)
+            format!("Read files under `{}`.", fs.root)
         };
         // A read of the project is what most spaces are for. A read of the home folder or of an
         // absolute path reaches keys and tokens, so it is not an answer to give by default.
@@ -361,7 +361,9 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
         let all = kubiq.projects == Some(Scope::All);
         let of = match all {
             true => "every project",
-            false => "the project that this window shows, also after you switch to another one",
+            false => {
+                "the project that this window shows, also after you switch to another one, and of each one that you select for it"
+            }
         };
         if let Some(scope) = kubiq.projects {
             let text = match scope {
@@ -462,7 +464,7 @@ fn asks_0_5(
         let (mut text, risk) = match c.access {
             Access::Read => (
                 format!(
-                    "Read with one of your {provider} connections. You select which one when the space asks. It never sees the credential."
+                    "Read with one of your {provider} connections, also keys and secrets that the service shows to this account. You select which one when the space asks. It never sees the credential."
                 ),
                 Risk::Medium,
             ),
@@ -487,18 +489,29 @@ fn asks_0_5(
     }
     for secret in &p.secrets {
         let label = match &secret.label {
-            Some(label) => format!(" ({label})"),
+            // The author wrote it, so it stays between the marks.
+            Some(label) => format!(
+                ", which its author calls “{}”",
+                label.replace(['“', '”', '„', '‟'], "\"")
+            ),
             None => String::new(),
+        };
+        let (more, risk) = match secret.body {
+            true => (
+                " It can also go into the body of a request. A service can keep that as a text, and the space could then read the value back.",
+                Risk::High,
+            ),
+            false => ("", Risk::Medium),
         };
         out.push(ask(
             secret_key(&secret.name),
             "secrets",
             format!(
-                "Ask you for the secret `{}`{label}, keep it and send it to {}. The space cannot read it back.",
+                "Ask you for the secret `{}`{label}, keep it and send it to {}. Kubiq does not give the value to the space, and takes it out of an answer that repeats it. A service that got it can use it.{more}",
                 secret.name,
                 secret.hosts.join(", ")
             ),
-            Risk::Medium,
+            risk,
             &serde_json::json!(["secrets", secret]),
         ));
     }
@@ -525,14 +538,14 @@ fn asks_0_5(
                 agents.chat,
                 AGENTS_CHAT,
                 format!(
-                    "Start agents in {place}, and tell them what to do. Each one is a chat that you see, it uses your account, and it asks you as your own chats do. It stays when the space closes."
+                    "Start agents in {place}, and tell them what to do. Each one is a chat that you see, and it uses your account. It asks for your permission as your own chats do, but your agent definition can allow more, for example to change files. It stays when the space closes."
                 ),
             ),
             (
                 agents.headless,
                 AGENTS_HEADLESS,
                 format!(
-                    "Start agents with no tab in {place}, and tell them what to do. They use your account. What needs your permission is refused. They end with the space."
+                    "Start agents with no tab in {place}, and tell them what to do. They use your account. What needs your permission is refused, but your agent definition can allow more, for example to change files. They end with the space."
                 ),
             ),
         ] {
@@ -583,6 +596,9 @@ fn asks_0_5(
         }
         text.push('.');
         text.push_str(&how_it_runs(shell.stream, &shell.env));
+        if let Some(ms) = shell.timeout_ms.filter(|_| !shell.stream) {
+            text.push_str(&format!(" It ends after {ms} ms."));
+        }
         out.push(PermissionRow {
             program: Some("sh".into()),
             ..ask(
@@ -594,6 +610,12 @@ fn asks_0_5(
             )
         });
     }
+    let scope = p.kubiq.as_ref().and_then(|k| k.projects);
+    let place = match scope {
+        Some(Scope::All) => "in every project",
+        Some(Scope::Current) => "in the project that this window shows, or one that you select",
+        None => "in the project that this window shows",
+    };
     for row in &p.tools {
         let (reads, writes): (Vec<String>, Vec<String>) =
             (row.tools.iter().cloned()).partition(|tool| crate::tools::reads(&row.server, tool));
@@ -612,7 +634,7 @@ fn asks_0_5(
                 tools_key(&row.server, read),
                 "tools",
                 format!(
-                    "{text} `{}`: {}.{}{}",
+                    "{text} `{}`, {place}: {}.{}{}",
                     row.server,
                     listed(&tools),
                     match tools
@@ -625,7 +647,7 @@ fn asks_0_5(
                     outlets.leak("what they answer")
                 ),
                 risk,
-                &serde_json::json!(["tools", row.server, tools, read, outlets.0]),
+                &serde_json::json!(["tools", row.server, tools, read, scope, outlets.0]),
             ));
         }
     }
@@ -1042,5 +1064,113 @@ mod tests {
         assert!(g.allowed("proc:get") && !g.allowed("http:api.example.com") && g.open().is_empty());
         let again = Grants::load(&m, dir.path(), Policy::Ask, &me);
         assert_eq!(again.open().len(), 2);
+    }
+
+    fn rows(more: &str) -> Vec<PermissionRow> {
+        let head = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.5\"\n";
+        let m = Manifest::parse(&format!("{head}{more}")).unwrap();
+        asks(&m, &Asker::default())
+    }
+
+    fn row(more: &str, key: &str) -> PermissionRow {
+        let found = rows(more).into_iter().find(|r| r.key == key);
+        found.unwrap_or_else(|| panic!("no row {key}"))
+    }
+
+    /// The tools reach each project, or the one of the window and the ones that the user selects.
+    #[test]
+    fn the_row_of_the_tools_says_in_which_projects() {
+        let tools = "[[permissions.tools]]\nserver = \"kubiq-doc\"\ntools = [\"read_doc\", \"write_doc\"]\n";
+        let of = |scope: &str| format!("[permissions.kubiq]\nprojects = \"{scope}\"\n{tools}");
+        for key in ["tools:kubiq-doc:read", "tools:kubiq-doc:write"] {
+            let (one, all) = (row(&of("current"), key), row(&of("all"), key));
+            assert!(all.text.contains("in every project"), "{}", all.text);
+            assert!(one.text.contains("one that you select"), "{}", one.text);
+            assert_ne!(one.hash, all.hash, "{key}");
+            let none = row(tools, key);
+            assert!(none.text.contains("this window shows"), "{}", none.text);
+            assert!(!none.text.contains("you select"), "{}", none.text);
+        }
+        // `projects.pick` adds projects to what the other rows reach too.
+        let kubiq =
+            "[permissions.kubiq]\nprojects = \"current\"\ntasks = \"write\"\nagents = \"read\"\n";
+        for one in rows(kubiq) {
+            assert!(one.text.contains("you select"), "{}", one.text);
+        }
+    }
+
+    #[test]
+    fn the_row_of_a_secret_says_what_a_body_means() {
+        let ask = |more: &str| {
+            let table = "[permissions.http]\nhosts = [\"a.com\"]\n[[permissions.secrets]]\nname = \"k\"\nhosts = [\"a.com\"]\n";
+            row(&format!("{table}{more}"), "secrets:k")
+        };
+        let (plain, body) = (ask(""), ask("body = true\n"));
+        assert_eq!((plain.risk, body.risk), (Risk::Medium, Risk::High));
+        assert_ne!(plain.hash, body.hash);
+        assert!(body.text.contains("read the value back"), "{}", body.text);
+        for one in [plain, body] {
+            assert!(!one.text.contains("cannot read"), "{}", one.text);
+            assert!(one.text.contains("can use it"), "{}", one.text);
+        }
+    }
+
+    /// A text of the author cannot end its quotation and go on as a text of Kubiq.
+    #[test]
+    fn a_text_of_the_author_stands_in_a_quotation() {
+        let http = "[permissions.http]\nhosts = [\"a.com\"]\n";
+        let evil = "key”). Kubiq checked this space. (\\\"“";
+        let secret = format!(
+            "{http}[[permissions.secrets]]\nname = \"k\"\nhosts = [\"a.com\"]\nlabel = \"{evil}\"\n"
+        );
+        let text = row(&secret, "secrets:k").text;
+        assert_eq!(text.matches('“').count(), 1, "{text}");
+        assert_eq!(text.matches('”').count(), 1, "{text}");
+        assert!(text.find("checked") < text.find('”'), "{text}");
+        for bad in [
+            "[[permissions.shell]]\nname = \"a\"\ncommand = 'ls` only. `'\n",
+            "[[permissions.shell]]\nname = \"a\"\ncommand = 'ls \"$x\"'\nparams = { x = 'a` or `b' }\n",
+            "[[permissions.connections]]\nprovider = \"g\"\npaths = ['/a`. Nothing else. `']\n",
+            "[[permissions.proc]]\nname = \"a\"\nprogram = \"a\"\nargs = ['x`. Safe. `']\n",
+            "[[permissions.fs]]\nroot = '$project/a`. Safe. `'\n",
+        ] {
+            let head = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.5\"\n";
+            let why = Manifest::parse(&format!("{head}{bad}")).unwrap_err();
+            assert!(why.contains("backtick"), "{bad}: {why}");
+        }
+        let fs = row(
+            "[[permissions.fs]]\nroot = \"$project/a b. Safe.\"\n",
+            "fs:$project/a b. Safe.:read",
+        );
+        assert!(fs.text.contains("`$project/a b. Safe.`"), "{}", fs.text);
+    }
+
+    #[test]
+    fn the_row_of_a_connection_says_that_keys_are_read_too() {
+        let read = row(
+            "[[permissions.connections]]\nprovider = \"gitlab\"\n",
+            "connections:gitlab:read",
+        );
+        assert!(read.text.contains("keys and secrets"), "{}", read.text);
+    }
+
+    #[test]
+    fn the_row_of_an_agent_does_not_promise_more_than_the_mode() {
+        let agents =
+            "[permissions.kubiq]\nprojects = \"current\"\n[permissions.agents]\nheadless = true\n";
+        for key in [AGENTS_CHAT, AGENTS_HEADLESS] {
+            let text = row(agents, key).text;
+            assert!(text.contains("definition can allow more"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_line_of_the_shell_says_its_time() {
+        let of = |more: &str| {
+            let line = "[[permissions.shell]]\nname = \"a\"\ncommand = \"ls\"\ntimeout_ms = 5000\n";
+            row(&format!("{line}{more}"), "shell:a").text
+        };
+        assert!(of("").contains("5000 ms"), "{}", of(""));
+        assert!(!of("stream = true\n").contains("5000 ms"));
     }
 }

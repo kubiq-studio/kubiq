@@ -1290,7 +1290,8 @@ impl Agents {
                     "the definition `{id}` runs in the permission mode `{mode}`, which asks for nothing. A space cannot start such an agent."
                 ));
             }
-            None if harness.unattended_mode().is_some() => {
+            // Its own rules can allow each tool, and no word of a definition changes that.
+            _ if harness.asking_mode().is_none() => {
                 return Err(format!(
                     "{} has no permission mode that asks.",
                     harness.display_name()
@@ -4575,7 +4576,41 @@ mod tests {
         assert!(asks(of("silent").unwrap()));
         assert!(asks(run(&|_| {}, Some("claude-code")).unwrap()));
         assert!(run(&|_| {}, None).is_err());
-        assert!(run(&|it| it.harness = Some("codex".into()), None).is_ok());
+        // `workspace-write` changes files with no question, so only the user can name it.
+        let codex = run(&|it| it.harness = Some("codex".into()), None).unwrap();
+        assert_eq!(codex.mode.as_deref(), Some("read-only"));
+        saved("writer", &|it| {
+            it.agent_type = "codex".into();
+            it.mode = Some("workspace-write".into());
+        });
+        assert_eq!(
+            of("writer").unwrap().mode.as_deref(),
+            Some("workspace-write")
+        );
+        saved("editor", &|it| it.mode = Some("acceptEdits".into()));
+        assert_eq!(of("editor").unwrap().mode.as_deref(), Some("acceptEdits"));
+
+        // One with no mode that asks starts with none, and then its own rules allow the tools.
+        let mut without = 0;
+        for harness in harness::all() {
+            let (id, io) = (harness.id(), harness.io_support());
+            if harness.asking_mode().is_some() || !io.structured || !io.multi_turn {
+                continue;
+            }
+            without += 1;
+            let error = run(&|it| it.harness = Some(id.clone()), None).unwrap_err();
+            assert!(
+                error.contains("no permission mode that asks"),
+                "{id}: {error}"
+            );
+        }
+        assert!(without > 0);
+        saved("open", &|it| {
+            it.agent_type = "opencode".into();
+            it.mode = Some("build".into());
+        });
+        let error = of("open").unwrap_err();
+        assert!(error.contains("no permission mode that asks"), "{error}");
 
         for (id, why) in [
             ("bypass", "asks for nothing"),

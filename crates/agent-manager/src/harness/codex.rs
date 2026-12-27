@@ -346,8 +346,10 @@ impl Harness for Codex {
         Some("danger-full-access")
     }
 
+    /// `workspace-write` changes files with no question. In `read-only` the agent asks for a write,
+    /// because every mode but `danger-full-access` runs with the approval policy `on-request`.
     fn asking_mode(&self) -> Option<&'static str> {
-        Some("workspace-write")
+        Some("read-only")
     }
 
     /// Everything [`map_sandbox_mode`] accepts, which is [`Self::modes`] **plus** the documented

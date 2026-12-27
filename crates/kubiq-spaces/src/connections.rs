@@ -68,9 +68,13 @@ impl Outgoing {
     }
 
     /// May the request go on to this path after a redirect? It is under the API, as `path` is.
+    ///
+    /// A server can read a path as it is written or decoded, and nobody knows which. So one
+    /// expression must match every form of it.
     pub fn allows(&self, path: &str) -> bool {
-        let bare = path.split('?').next().unwrap_or_default();
-        let fits = self.paths.is_empty() || self.paths.iter().any(|re| re.is_match(bare));
+        let forms = forms(path.split('?').next().unwrap_or_default());
+        let fits = |re: &regex::Regex| forms.iter().flatten().all(|form| re.is_match(form));
+        let fits = self.paths.is_empty() || self.paths.iter().any(fits);
         fits && bad_path(path).is_none()
     }
 }
@@ -225,19 +229,70 @@ fn bad_path(path: &str) -> Option<&'static str> {
     if path.contains(['\\', '#']) || !path.bytes().all(|b| b.is_ascii_graphic()) {
         return Some("holds a character that an address cannot have. Encode it");
     }
-    // A server can decode the path once more than the one before it, so no layer may hide a step up.
-    let mut plain = path.split('?').next().unwrap_or_default().to_string();
-    for _ in 0..4 {
-        if plain.split(['/', '\\']).any(|p| p == "." || p == "..") {
-            return Some("holds a `.` or `..` segment");
-        }
-        let next = percent_encoding::percent_decode_str(&plain).decode_utf8_lossy();
-        if next == plain {
-            return None;
-        }
-        plain = next.into_owned();
+    let Some(forms) = forms(path.split('?').next().unwrap_or_default()) else {
+        return Some("is encoded too many times");
+    };
+    // Some servers cut what stands after a `;` before they look at the segment.
+    let climbs = |segment: &str| matches!(segment.split(';').next(), Some("." | ".."));
+    if forms.iter().any(|f| f.split(['/', '\\']).any(climbs)) {
+        return Some("holds a `.` or `..` segment");
     }
-    Some("is encoded too many times")
+    None
+}
+
+/// The text as it is, and after each round of decoding. A server can decode once more than the one
+/// before it, so no form may hide what another one shows. `None` when it does not end.
+fn forms(text: &str) -> Option<Vec<String>> {
+    let mut all = vec![text.to_string()];
+    for _ in 0..4 {
+        let last = all.last()?;
+        let next = percent_encoding::percent_decode_str(last).decode_utf8_lossy();
+        if next == *last {
+            return Some(all);
+        }
+        let next = next.into_owned();
+        all.push(next);
+    }
+    None
+}
+
+/// Does the request ask GitLab to act as another user? With the token of an administrator the
+/// parameter `sudo` does that, in the query or in the body, and no text of Kubiq says it.
+pub fn acts_as_another(provider: &str, path: &str, body: Option<&str>) -> bool {
+    if provider != "gitlab" {
+        return false;
+    }
+    let query = path.split_once('?').map_or("", |(_, query)| query);
+    let body = body.unwrap_or_default();
+    // The type of a body is what the script says, so each reading of it counts.
+    let json = serde_json::from_str::<serde_json::Map<String, Value>>(body);
+    let mut in_form = [query, body]
+        .into_iter()
+        .flat_map(|text| text.split(['&', ';']))
+        .map(|pair| pair.split('=').next().unwrap_or_default());
+    // `Content-Disposition: form-data; name="sudo"`. The name can stand on a line of its own.
+    let mut in_parts = body.split([';', '\r', '\n']).filter_map(|part| {
+        let (key, name) = part.trim().split_once('=')?;
+        let key = key.trim().to_ascii_lowercase();
+        // `name*=UTF-8''sudo` is the same.
+        ["name", "name*"]
+            .contains(&key.as_str())
+            .then(|| name.rsplit('\'').next().unwrap_or_default())
+    });
+    json.is_ok_and(|map| map.keys().any(|key| says_sudo(key)))
+        || in_form.any(says_sudo)
+        || in_parts.any(says_sudo)
+}
+
+/// Is this the name of the parameter `sudo`? `[sudo]` and `sudo[]` are too.
+fn says_sudo(name: &str) -> bool {
+    // One that is encoded without end is no name that a server reads.
+    forms(name).iter().flatten().any(|form| {
+        let name = form.trim_start_matches(['[', ']']);
+        let name = name.split(['[', ']']).next().unwrap_or_default();
+        let name: String = name.chars().filter(char::is_ascii_alphanumeric).collect();
+        name.eq_ignore_ascii_case("sudo")
+    })
 }
 
 /// Every check of `connections.fetch` that needs no credential.
@@ -274,6 +329,12 @@ fn checked(env: &Env, args: &Value) -> Result<(Connection, Outgoing), CallError>
             )));
         }
     }
+    if acts_as_another(&spec.provider, &path, parts.body.as_deref()) {
+        return Err(CallError::not_granted(
+            "connections",
+            "connections: `sudo` acts as another user, and a space cannot do that.",
+        ));
+    }
     let request = Outgoing::new(
         parts.method,
         path,
@@ -301,27 +362,33 @@ pub(crate) fn run(env: &Env, op: &str, args: &Value) -> Result<Value, CallError>
             Ok(json!(selected(env)?))
         }
         "connections.fetch" => {
-            let (connection, request) = checked(env, args)?;
-            let service = services::of(&env.services.connections, "connections")?;
-            let mut answer = service.fetch(&connection.id, request)?;
-            answer
-                .headers
-                .retain(|name, _| !WITHHELD.contains(&name.to_ascii_lowercase().as_str()));
-            if answer.body.len() as u64 > powers::HTTP_BODY_CAP {
-                return Err(CallError::new(
-                    Code::TooLarge,
-                    "connections: the answer is too large.",
-                ));
-            }
-            Ok(json!({
-                "status": answer.status,
-                "url": answer.url,
-                "headers": answer.headers,
-                "body": answer.body,
-            }))
+            let answer = fetch(env, args);
+            // The same service can keep a secret that `http.fetch` sent.
+            env.live.sent.clean_answer(answer)
         }
         _ => Err(CallError::fail(format!("unknown call `{op}`"))),
     }
+}
+
+fn fetch(env: &Env, args: &Value) -> Result<Value, CallError> {
+    let (connection, request) = checked(env, args)?;
+    let service = services::of(&env.services.connections, "connections")?;
+    let mut answer = service.fetch(&connection.id, request)?;
+    answer
+        .headers
+        .retain(|name, _| !WITHHELD.contains(&name.to_ascii_lowercase().as_str()));
+    if answer.body.len() as u64 > powers::HTTP_BODY_CAP {
+        return Err(CallError::new(
+            Code::TooLarge,
+            "connections: the answer is too large.",
+        ));
+    }
+    Ok(json!({
+        "status": answer.status,
+        "url": answer.url,
+        "headers": answer.headers,
+        "body": answer.body,
+    }))
 }
 
 /// A list needs one allowed provider.
@@ -435,10 +502,87 @@ mod tests {
             "/a\\b",
             "/a b",
             "/a#b",
+            "/a/..;/b",
+            "/a/.;x=1/b",
+            "/a/%2e%2e%3bx/b",
+            "/a/..%253b/b",
             "/a\nb",
             "https://evil.example/",
         ] {
             assert!(bad_path(bad).is_some(), "{bad}");
+        }
+    }
+
+    /// A server can read the path as it is or decoded, so a pattern must allow both.
+    #[test]
+    fn an_encoded_path_does_not_pass_a_pattern_for_another_one() {
+        let allows = |pattern: &str, path: &str| {
+            let paths = [pattern.to_string()];
+            let wait = Duration::from_secs(1);
+            let out = Outgoing::new("GET", path, Vec::new(), None, wait, &paths).unwrap();
+            out.allows(path)
+        };
+        for (pattern, path, want) in [
+            ("/repos/acme/[^/]+", "/repos/acme/one", true),
+            ("/repos/acme/[^/]+", "/repos/acme/one?page=%2F", true),
+            // One name for the pattern, and two for the server.
+            ("/repos/acme/[^/]+", "/repos/acme/one%2Fkeys", false),
+            ("/repos/acme/[^/]+", "/repos/acme/one%252Fkeys", false),
+            ("/repos/[^/]+/issues", "/repos/x%2Fissues", false),
+            ("/user/%6beys", "/user/%6beys", false),
+            // Both forms, or two patterns, are not one whole pattern.
+            ("/projects/group%2Fname", "/projects/group%2Fname", false),
+            ("/projects/group(%2F|/)name", "/projects/group%2Fname", true),
+            ("/projects/[^/]+(/[^/]+)?", "/projects/group%2Fname", true),
+            (
+                "/projects/group(%2F|/)name",
+                "/projects/group%2Fother",
+                false,
+            ),
+        ] {
+            assert_eq!(allows(pattern, path), want, "{pattern}: {path}");
+        }
+        let two = ["/a%2Fb".to_string(), "/a/b".to_string()];
+        let wait = Duration::from_secs(1);
+        let out = Outgoing::new("GET", "/a%2Fb", Vec::new(), None, wait, &two).unwrap();
+        assert!(!out.allows("/a%2Fb"));
+    }
+
+    /// An administrator can act as another user with `sudo`, and the card does not say it.
+    #[test]
+    fn gitlab_does_not_act_as_another_user() {
+        for path in [
+            "/user?sudo=root",
+            "/user?a=1&SUDO=root",
+            "/user?%73udo=root",
+            "/user?s%2575do=root",
+            "/user?a=1;sudo=root",
+            "/user?[sudo]=root",
+            "/user?sudo[]=root",
+            "/user?+sudo=root",
+            "/user?sudo",
+        ] {
+            assert!(acts_as_another("gitlab", path, None), "{path}");
+            assert!(!acts_as_another("gitea", path, None), "{path}");
+        }
+        for path in ["/sudo", "/user", "/search?q=sudo", "/user?sudoers=1"] {
+            assert!(!acts_as_another("gitlab", path, None), "{path}");
+        }
+        for body in [
+            r#"{"title": "x", "sudo": "root"}"#,
+            r#"{"s\u0075do": 1}"#,
+            "title=x&sudo=root",
+            "--b\r\nContent-Disposition: form-data; name=\"sudo\"\r\n\r\nroot\r\n--b--",
+            "--b\r\ncontent-disposition: form-data; name=su\\do\r\n\r\nroot\r\n--b--",
+        ] {
+            assert!(acts_as_another("gitlab", "/x", Some(body)), "{body}");
+        }
+        for body in [
+            r#"{"title": "use sudo", "labels": ["sudo"]}"#,
+            "title=use+sudo",
+            "plain sudo text",
+        ] {
+            assert!(!acts_as_another("gitlab", "/x", Some(body)), "{body}");
         }
     }
 }

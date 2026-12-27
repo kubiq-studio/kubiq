@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: Named authenticated identities at GitHub, GitLab, Gitea, Azure DevOps, Atlassian, Google Workspace, Microsoft Entra ID and Trello — cloud or self-hosted, several per provider — created by completing a flow, with the token in the OS keychain and an untrusted certificate resolved by pinning one confirmed fingerprint to the instance.
 read_when: you are changing how Kubiq authenticates against an external service, where those tokens live, or how a browser-based login reaches the application
-updated: 2026-12-23
+updated: 2026-12-27
 verified: 2026-12-22
 code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/refresh.rs, crates/kubiq/src/state/connect.rs, crates/kubiq/src/app/connect.rs, crates/kubiq/src/ui/connect.rs, crates/kubiq/tests/providers.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-host/src/connectors/az.rs, crates/kubiq-host/src/connectors/own.rs, crates/kubiq/src/ext/connector.rs, crates/kubiq-host/src/repos/lend.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
 depends_on: [tech-transport, tech-agent-manager, feat-workbench]
@@ -151,6 +151,11 @@ than a provider name. One is the degenerate case, not the design.
 Google Workspace, Microsoft Entra ID and Trello are what the connections screen offers, and a user cannot add to them. Forgejo
 connects as `gitea` against its own instance, because it is a fork with the same API surface and the
 same base path.
+
+**A space can use a connection that the user selects for it.** The host adds the credential and sends the
+request only to the API of the connection ([spaces](./workbench-spaces.md)). A connection with the sign-in of
+a command line tool is refused. The API of GitLab in the cloud is `https://gitlab.com/api/v4`, as
+for a self-hosted instance, which gets `/api/v4` appended.
 
 **A Trello identity is a key and a token.** `ProviderId::all()` answers what the picker draws,
 `ProviderId::every()` answers what a table keyed by provider must cover, and the two lists hold the
@@ -300,7 +305,8 @@ filed under `ai-provider`, keyed by the provider record's id — one store rathe
 beside it, because whether the platform has a usable keychain at all is one fact and
 `Store::usable` answers it once for both families. What that key is for belongs to the assist
 family; see `D86` and
-[`../tech/transport-contract.md`](../tech/transport-contract.md).
+[`../tech/transport-contract.md`](../tech/transport-contract.md). The secrets that a space keeps are under
+`space`, one item for each, keyed by the hashes of the source of the code and of the name.
 
 `connectors/refresh.rs` is the refresh on use. `access_token` is what a clone, a listing and a
 task source call. It holds the store's `Flights` gate for the connection while it reads the token

@@ -20,7 +20,6 @@ use crate::manifest::{Manifest, Proc};
 use crate::picks::PickedFile;
 use crate::programs::Ready;
 use crate::scopes::SpaceScope;
-use crate::secrets::Hidden;
 use crate::services::{Live, Services};
 use crate::workbench::{self, Desk};
 
@@ -921,14 +920,14 @@ pub(crate) fn http_parts(args: &Value, power: &str) -> Result<HttpParts, CallErr
 }
 
 fn http_fetch(env: &Env, args: &Value) -> Answer {
-    let mut hidden = Hidden::default();
-    let answer = http_hops(env, args, &mut hidden);
-    // A server can say back what it got, also in a redirect, so the address and an error count too.
-    hidden.clean_answer(answer)
+    let answer = http_hops(env, args);
+    // A server can say back what it got, now or in a later call, also in a redirect. So the address
+    // and an error count too.
+    env.live.sent.clean_answer(answer)
 }
 
-/// The request and its redirects. `hidden` gets each value of a secret that went out.
-fn http_hops(env: &Env, args: &Value, hidden: &mut Hidden) -> Answer {
+/// The request and its redirects.
+fn http_hops(env: &Env, args: &Value) -> Answer {
     use ureq::http;
     let mut url = text(args, "url")?;
     let HttpParts {
@@ -943,7 +942,7 @@ fn http_hops(env: &Env, args: &Value, hidden: &mut Hidden) -> Answer {
     for _hop in 0..=HTTP_REDIRECTS {
         if crate::secrets::in_url(&url) {
             return Err(CallError::fail(
-                "secrets: a mark is in the URL. Put it in a header or in the body.",
+                "secrets: a mark is in the URL. Put it in a header.",
             ));
         }
         let target = http_allowed(env, &url)?;
@@ -988,7 +987,7 @@ fn http_hops(env: &Env, args: &Value, hidden: &mut Hidden) -> Answer {
             )
         };
         // The value of a secret goes in for this hop only, so the next one is checked again.
-        let filled = crate::secrets::fill(env, &target, &headers, body.as_deref(), hidden)?;
+        let filled = crate::secrets::fill(env, &target, &headers, body.as_deref())?;
         let mut request = http::Request::builder().method(method.as_str()).uri(uri);
         for (k, v) in &filled.headers {
             request = request.header(k.as_str(), v.as_str());

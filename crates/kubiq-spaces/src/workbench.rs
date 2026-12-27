@@ -590,7 +590,8 @@ fn words(args: &Value, key: &str, max: usize, lines: bool) -> Result<String, Cal
     }
     if text
         .chars()
-        .any(|c| hidden(c) && !(lines && matches!(c, '\n' | '\t')))
+        // U+FE0F is a part of many emoji.
+        .any(|c| hidden(c) && c != '\u{fe0f}' && !(lines && matches!(c, '\n' | '\t')))
     {
         return Err(CallError::fail(format!(
             "tasks: `{key}` holds a character that nobody can see."

@@ -340,6 +340,9 @@ machine. Answered by `crates/kubiq-host/src/tests/`, `discovery/` and `exec/`. T
 the message set of the engine whole (`kubiq-spaces/src/proto.rs`), and each window has an engine of its
 own. No project id routes them. Answered by `crates/kubiq-host/src/spaces/`. For an agent, the host asks the
 window of a space with `Show`, `Stop` and `Picture`. The window answers `Picture` with a ticket.
+`SpacesEvent::Agent` comes before the `ConversationStarted` of an agent that a space starts. `Look` also has
+the `session` of the window and its `open` roots. A selection (`D318`) is `Event::Pick` and `PickOver` out, and
+`Request::Picked` and `Unpick` in.
 
 ### Project providers — remote items, pull requests and reviews
 

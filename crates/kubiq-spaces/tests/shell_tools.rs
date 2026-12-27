@@ -94,7 +94,7 @@ fn names(dir: &Path) -> Vec<String> {
 const ANY: &str = r#"
 [[permissions.shell]]
 name = "say"
-command = 'printf "%s|" "$x" "$(printf %s "$x")" "`printf %s "$x"`"'
+command = 'printf "%s|" "$x" "$(printf %s "$x")" "$(printf %s "$(printf %s "$x")")"'
 params = { x = '(?s).*' }
 [[permissions.shell]]
 name = "split"
@@ -184,7 +184,7 @@ fn the_check_warns_about_a_value_outside_double_quotes() {
     ] {
         assert_eq!(warns(quiet), "", "{quiet}");
     }
-    for open in ["wc $x", "a \"$(b $x)\"", "a \"`b $x`\"", "a \"$(b)\" $x"] {
+    for open in ["wc $x", "a \"$(b $x)\"", "a \"$(b)\" $x"] {
         assert!(warns(open).contains("outside double quotes"), "{open}");
     }
     for again in [
@@ -197,6 +197,43 @@ fn the_check_warns_about_a_value_outside_double_quotes() {
     }
 }
 
+/// A parameter that the line does not name is a variable that a program can read behind the card.
+#[test]
+fn a_parameter_is_one_that_the_line_shows() {
+    let parse = |command: &str, param: &str| {
+        let text = toml(&format!(
+            "[[permissions.shell]]\nname = \"a\"\ncommand = '''{command}'''\nparams = {{ {param} = '.*' }}\n"
+        ));
+        Manifest::parse(&text).map(|_| ())
+    };
+    parse("git log \"$branch\"", "branch").unwrap();
+    parse("git log \"${branch}\"", "branch").unwrap();
+    for (command, param, want) in [
+        ("npm test", "script", "does not use it"),
+        // In single quotes the shell does not read it.
+        ("echo '$x'", "x", "does not use it"),
+        (
+            "npm test \"$npm_config_script_shell\"",
+            "npm_config_script_shell",
+            "cannot be a parameter",
+        ),
+        (
+            "pnpm test \"$pnpm_config_x\"",
+            "pnpm_config_x",
+            "cannot be a parameter",
+        ),
+        (
+            "git fetch \"$http_proxy\"",
+            "http_proxy",
+            "cannot be a parameter",
+        ),
+        ("echo `cat \"$x\"`", "x", "backtick"),
+    ] {
+        let why = parse(command, param).unwrap_err();
+        assert!(why.contains(want), "{command}: {why}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_line_runs_as_a_program_of_proc_does() {
@@ -204,7 +241,7 @@ fn a_line_runs_as_a_program_of_proc_does() {
         r#"
 [[permissions.shell]]
 name = "env"
-command = 'env; pwd; printf "%s" "$0"'
+command = 'env; pwd; printf "%s" "$0"; : "$x"'
 params = { x = '.*' }
 [[permissions.shell]]
 name = "slow"
@@ -538,6 +575,24 @@ fn the_manifest_may_not_name_a_refused_tool() {
         ("kubiq-runbook", "request_run", "conversation of an agent"),
         ("kubiq-items", "open_pull_request", "account of the user"),
         ("project-info", "create_workspace", "definition of an agent"),
+        ("kubiq-store-read", "download", "any file of the project"),
+        ("kubiq-sql-read", "export_table", "of any name"),
+        (
+            "kubiq-sql-read",
+            "open_editor",
+            "just before the user runs it",
+        ),
+        (
+            "kubiq-sql-read",
+            "edit_editor",
+            "just before the user runs it",
+        ),
+        (
+            "kubiq-sql-read",
+            "run_editor",
+            "just before the user runs it",
+        ),
+        ("kubiq-sql-read", "propose", "just before the user runs it"),
     ] {
         let e = format!("{:?}", parse(server, tool).unwrap_err());
         assert!(e.contains(want), "{server} {tool}: {e}");

@@ -1327,7 +1327,7 @@ add("connect", async () => {
 add("again", async () => (await connections.list()).length);
 add("keep", async () => [
   await secrets.ask("key"),
-  (await http.fetch(url + "/hook", { method: "POST", body: secrets.use("key") })).text(),
+  (await http.fetch(url + "/hook", { method: "POST", headers: { "x-key": secrets.use("key") } })).text(),
 ]);
 "#;
 
@@ -1478,11 +1478,14 @@ fn a_space_uses_a_connection_and_a_secret() {
         all.contains("connect gave") && all.contains("keep gave [true,"),
         "{all}"
     );
-    assert!(all.contains("Bearer …") && all.contains("/hook …"), "{all}");
+    assert!(
+        all.contains("Bearer …") && all.contains("x-key: …"),
+        "{all}"
+    );
     assert!(all.contains("again gave 0"), "{all}");
     let heard = heard.lock().unwrap();
     assert!(heard[0].starts_with("/api/v1/user") && heard[0].contains(TOKEN));
-    assert!(heard[1].contains(&format!("/hook {SECRET}")), "{heard:?}");
+    assert!(heard[1].contains(&format!("x-key: {SECRET}")), "{heard:?}");
     // On the disk of the spaces there is the choice, and no credential.
     let mut folders = vec![root.path().to_path_buf()];
     while let Some(folder) = folders.pop() {

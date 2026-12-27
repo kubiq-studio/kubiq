@@ -7,7 +7,7 @@
 //! `kubiq_spaces::tools` decides which tools a space may name. This module checks what only the
 //! host can see: the project, the board, and the paths ([`Tools::guard`]).
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use kubiq_proto::ids::{ProjectId, TaskId};
@@ -85,6 +85,16 @@ impl Tools {
                 if let Some(task) = given("task_id") {
                     self.no_mission(place.owner, task)?;
                 }
+                // The user opens it with one click, and the system starts a program for some schemes.
+                if server == MANAGE_KUBIQ_TASKS
+                    && let Some(link) = given("link")
+                    && !web_link(link)
+                {
+                    return Err(
+                        "`link` must be an address that starts with `https://` or `http://`."
+                            .into(),
+                    );
+                }
             }
             KUBIQ_SQL_READ => {
                 if given("panel").is_some() {
@@ -94,19 +104,12 @@ impl Tools {
                     return Err("`analyze` runs the statement, and the user confirms that in the conversation of an agent.".into());
                 }
             }
-            KUBIQ_RUNBOOK | KUBIQ_NOTEBOOK => {
-                if let (Some(path), Some(folder)) =
-                    (given("path").and_then(Value::as_str), &place.folder)
-                {
-                    // A handler can read `\` as `/`.
-                    for path in [path.to_string(), path.replace('\\', "/")] {
-                        inside(folder, &path)?;
-                    }
-                }
-            }
             _ => {}
         }
-        Ok(())
+        match &place.folder {
+            Some(folder) => paths_stay(folder, server, args),
+            None => Ok(()),
+        }
     }
 
     /// The task is no mission and is in none.
@@ -186,9 +189,94 @@ impl ToolHost for Tools {
     }
 }
 
+/// Refuse an argument that leads out of the project, or to a program with more than the card says.
+fn paths_stay(folder: &Path, server: &str, args: &Value) -> Result<(), String> {
+    let given = |key: &str| args.get(key).filter(|v| !v.is_null());
+    // A handler can read `\` as `/`.
+    let inside = |path: &str| {
+        inside(folder, path)?;
+        inside(folder, &path.replace('\\', "/"))
+    };
+    match server {
+        KUBIQ_RUNBOOK | KUBIQ_NOTEBOOK => {
+            if let Some(path) = given("path").and_then(Value::as_str) {
+                inside(path)?;
+            }
+        }
+        // The configuration of another repository is a text of the project, and git reads it.
+        KUBIQ_ARCHIFY if given("repo_root").is_some() => {
+            return Err(
+                "a space may not set `repo_root`. Without it, the project is the repository."
+                    .into(),
+            );
+        }
+        // The handler makes the folders of `dir` before it looks where they are.
+        KUBIQ_ARCHIFY => {
+            for key in ["path", "dir"] {
+                if let Some(path) = given(key).and_then(Value::as_str) {
+                    inside(path)?;
+                }
+            }
+        }
+        // An id goes to the test program as an argument.
+        KUBIQ_TESTS => {
+            for id in given("ids").map(each).unwrap_or_default() {
+                let id = id.as_str().unwrap_or("-");
+                let file = id.split("::").next().unwrap_or_default();
+                let file = file.split(" > ").next().unwrap_or_default();
+                if id.trim_start().starts_with(['-', '@']) || id.contains(char::is_control) {
+                    return Err("`ids` holds something that is not the id of a test.".into());
+                }
+                inside(file)?;
+            }
+        }
+        // The user opens an attachment with one click. One of a knowledge base stays in it.
+        MANAGE_KUBIQ_TASKS => {
+            for one in given("attachments").map(each).unwrap_or_default() {
+                let targets = match one {
+                    Value::Object(map) => ["target", "path"].map(|key| map.get(key)).to_vec(),
+                    one => vec![Some(one)],
+                };
+                for target in targets.into_iter().flatten() {
+                    let target = target.as_str().unwrap_or("/").trim();
+                    if target.starts_with("file:") {
+                        return Err("an attachment is a path in the project.".into());
+                    }
+                    if !target.starts_with("kb:") {
+                        inside(target)?;
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The entries of a list, or the one value that stands for a list.
+fn each(value: &Value) -> Vec<&Value> {
+    match value {
+        Value::Array(all) => all.iter().collect(),
+        one => vec![one],
+    }
+}
+
+/// An address for the browser, or the empty text that clears the field.
+fn web_link(link: &Value) -> bool {
+    let link = link.as_str().unwrap_or("-").trim().to_ascii_lowercase();
+    link.is_empty() || link.starts_with("https://") || link.starts_with("http://")
+}
+
 /// `path` and every folder on its way are in `folder`, also when one of them is a link.
 fn inside(folder: &Path, path: &str) -> Result<(), String> {
     let refused = || "the path leads out of the project.".to_string();
+    // After a folder that is not there, nobody can look where `..` leads.
+    if Path::new(path)
+        .components()
+        .any(|c| c == Component::ParentDir)
+    {
+        return Err(refused());
+    }
     let root = folder.canonicalize().map_err(|_| refused())?;
     let target = folder.join(path);
     for part in target.ancestors() {
@@ -210,7 +298,7 @@ fn says_paths(server: &str, tool: &str) -> bool {
         PROJECT_INFO | KUBIQ_ARCHIFY | KUBIQ_NAV | KUBIQ_TESTS => true,
         KUBIQ_KB => tool == "list_kb_sources",
         // Nobody looked at the tools of an edition.
-        _ => !known(server, tool) || matches!(tool, "export_table" | "download"),
+        _ => !known(server, tool),
     }
 }
 
@@ -334,6 +422,110 @@ mod tests {
         );
     }
 
+    /// Without `repo_root`, the handler uses the project of the call.
+    #[cfg(unix)]
+    #[test]
+    fn a_diagram_reads_and_writes_in_the_project_only() {
+        let (project, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::os::unix::fs::symlink(other.path(), project.path().join("out")).unwrap();
+        std::fs::create_dir(project.path().join("fake.git")).unwrap();
+        let check = |args: Value| paths_stay(project.path(), KUBIQ_ARCHIFY, &args);
+        check(json!({"path": "a.archify", "repo_root": null})).unwrap();
+        check(json!({"dir": "diagrams/new"})).unwrap();
+        for root in [json!("fake.git"), json!("."), json!(["fake.git"])] {
+            let why = check(json!({"path": "a.archify", "repo_root": root})).unwrap_err();
+            assert!(why.contains("repo_root"), "{why}");
+        }
+        for args in [
+            json!({"dir": "out/new"}),
+            json!({"dir": "../new"}),
+            json!({"dir": "/tmp/new"}),
+            json!({"path": "out/a.archify"}),
+        ] {
+            assert!(check(args.clone()).is_err(), "{args}");
+        }
+    }
+
+    /// The test program gets each id as an argument.
+    #[test]
+    fn the_id_of_a_test_is_no_option_and_no_other_file() {
+        let project = tempfile::tempdir().unwrap();
+        let check = |ids: Value| paths_stay(project.path(), KUBIQ_TESTS, &json!({"ids": ids}));
+        for good in [
+            "tests/a.py::T::t[1 2]",
+            "src/a.test.ts > sum > adds",
+            "src/a.test.ts > goes up .. and down",
+            "example.com/m/a/TestA",
+            "my-crate::bin/cli::main",
+        ] {
+            check(json!([good])).unwrap_or_else(|why| panic!("{good}: {why}"));
+        }
+        for bad in [
+            "--config=/tmp/evil.js",
+            " -p",
+            "-exec=sh",
+            "@args.txt",
+            "/tmp/evil.py",
+            "/tmp/evil.py::test",
+            "../evil/test.py::t",
+            "a/../../evil.test.ts > x",
+            "..\\evil.py",
+            "a\nb",
+        ] {
+            assert!(check(json!(["tests/a.py", bad])).is_err(), "{bad}");
+        }
+        assert!(check(json!("--config=x")).is_err());
+        assert!(check(json!([1])).is_err());
+        paths_stay(project.path(), KUBIQ_TESTS, &json!({"failed": true})).unwrap();
+    }
+
+    #[test]
+    fn the_link_of_a_task_is_for_the_browser() {
+        for good in ["", "https://a.example/1", "HTTP://a.example"] {
+            assert!(web_link(&json!(good)), "{good}");
+        }
+        for bad in [
+            json!("file:///etc/passwd"),
+            json!("vscode://x"),
+            json!("/bin/sh"),
+            json!(1),
+        ] {
+            assert!(!web_link(&bad), "{bad}");
+        }
+    }
+
+    /// The user opens an attachment with one click.
+    #[test]
+    fn an_attachment_of_a_task_is_in_the_project() {
+        let project = tempfile::tempdir().unwrap();
+        let check = |all: Value| {
+            paths_stay(
+                project.path(),
+                MANAGE_KUBIQ_TASKS,
+                &json!({"attachments": all}),
+            )
+        };
+        for good in [
+            json!([]),
+            json!("docs/spec.md"),
+            json!(["kb:notes:a/b.md", {"target": "docs/spec.md", "label": "Spec"}]),
+        ] {
+            check(good.clone()).unwrap_or_else(|why| panic!("{good}: {why}"));
+        }
+        for bad in [
+            json!("/etc/passwd"),
+            json!(["docs/spec.md", "../x"]),
+            json!([{"target": "/etc/passwd", "label": "Spec"}]),
+            json!([{"path": "/etc/passwd"}]),
+            json!([{"target": "a.md", "path": "/etc/passwd"}]),
+            json!([" /etc/passwd"]),
+            json!(["file:///etc/passwd"]),
+            json!([{"target": 1}]),
+        ] {
+            assert!(check(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_link_does_not_lead_out_of_the_project() {
@@ -357,6 +549,7 @@ mod tests {
             "broken.runbook.md",
             "/etc/passwd",
             "../x",
+            "not-there/../../x",
         ] {
             assert!(at(path).is_err(), "{path}");
         }

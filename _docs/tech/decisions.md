@@ -7455,6 +7455,49 @@ user had to learn both.
 **Cost:** the code of a package or an example has no view. The user clones it to read it. In the IDE the side
 panels of a space stay inside its tab, because the docks there belong to the project.
 
+### D318 — The choice of an instance in a dialog of Kubiq is the permission
+
+A space asks for a kind of thing: a connection, a project, an agent, a file. A dialog of Kubiq lists the
+instances, and the user selects one. The consent card says only that the space can ask.
+
+**Why:** a manifest cannot name what a user has, and a space that reads the list learns all of it. The host
+takes only an entry of its own list.
+
+**Cost:** one more dialog at the first use, and a space cannot prepare a selection.
+
+### D319 — A space never reads a secret back
+
+`secrets.use` gives a mark. The host puts the value into a header of `http.fetch`, for the hosts of the
+secret only. It goes into the body only with `body = true` in the manifest. The host adds the credential of a
+connection itself.
+
+**Why:** the script is an attacker. A value that it can read can leave through any power that it has.
+
+**Cost:** a secret does not work for a program, a page, a signature in the script or a URL. The scrub of an
+echo is not complete. With `body = true`, a service that keeps the value can give it back.
+
+### D320 — The features of Kubiq reach a space as the MCP tools, through one dispatch
+
+A space calls the handlers that agents call, through `mcp::server::Desk`. There is no second API for each
+feature. Each tool of the catalogue is in a table as read, write or refused.
+
+**Why:** the rules for agents hold with no second copy, and an edition adds tools once.
+
+**Cost:** the answers have the form that an agent reads. Each new tool needs a decision in the tables. A tool
+that needs a conversation is not available.
+
+### D321 — An agent that a space starts always asks
+
+The host names a permission mode that asks. It refuses a harness with no such mode, and a definition that
+skips permissions. The space cannot choose the mode, the account, the sandbox or the system prompt. A headless
+agent gets a no to each request.
+
+**Why:** the prompt comes from an attacker. A mode that asks nothing gives that attacker all that the agent
+can do.
+
+**Cost:** a confined run of a space also asks. A space cannot start opencode, Copilot or an agent of the ACP
+registry. A definition of the user can allow edits with no question.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

@@ -237,8 +237,12 @@ pub(crate) fn prepare(env: &Env, op: &str, args: &Value) -> Result<Asking, CallE
                 hosts: spec.hosts.clone(),
             };
             let gives = format!(
-                "Kubiq keeps the value and sends it to {} only. The space never sees it.",
-                spec.hosts.join(", ")
+                "Kubiq keeps the value and sends it to {} only. It does not give the value to the space. A service that got it can use it{}.",
+                spec.hosts.join(", "),
+                match spec.body {
+                    true => ", and can keep it as a text that the space then reads",
+                    false => "",
+                }
             );
             (what, gives, grants::secret_key(&spec.name))
         }

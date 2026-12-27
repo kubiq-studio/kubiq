@@ -12,8 +12,8 @@ What the user selects, and more of Kubiq. Each part has a table of its own in th
   for files that are not text.
 - **Connections.** `connections.pick`, `list` and `fetch` send requests with a connection of the user. The
   user selects which one, and the space never sees the credential. `[[permissions.connections]]`.
-- **Secrets.** `secrets.ask`, `set`, `has`, `delete` and `use` keep a key and put it into a request of
-  `http.fetch`. There is no way to read one back. `[[permissions.secrets]]`.
+- **Secrets.** `secrets.ask`, `set`, `has`, `delete` and `use` keep a key and put it into a header of
+  `http.fetch`. No call gives one back. `[[permissions.secrets]]`, with `body = true` for the body.
 - **Agents.** `agents.pick`, `send` and `cancel` reach an agent that the user selected, with
   `agents = "message"`. `agents.start` starts one, and `agents.stop` ends it, with `[permissions.agents]`.
 - **Projects.** `projects.pick` asks the user for one more project.

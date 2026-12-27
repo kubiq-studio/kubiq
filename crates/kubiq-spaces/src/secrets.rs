@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +27,9 @@ pub const VALUE_CAP: usize = 16 << 10;
 /// The shortest value, in characters. A shorter one is in each text by chance, so [`Hidden`] cannot
 /// take it out of an answer.
 pub const VALUE_MIN: usize = 4;
+/// The different values that one open space can send. Each one stays in memory, and each later answer
+/// is searched for it. The next one is refused, because Kubiq forgets none of them.
+pub const VALUES_CAP: usize = 32;
 const MARK: &str = "{{secret:";
 const MARK_END: &str = "}}";
 
@@ -244,7 +248,10 @@ pub(crate) fn in_url(url: &str) -> bool {
 
 /// Put the values in. `http.fetch` calls this for the first request and for each redirect, with the
 /// target that was just checked. Without a mark nothing changes. Each value that goes in also goes
-/// into `hidden`.
+/// into [`Sent`] of the open space.
+///
+/// A mark in the body needs `body = true` in the manifest. A service can keep a body as a text, and a
+/// script could read that text later.
 ///
 /// In a JSON body the value goes in as the inside of a JSON string, so the mark stands between
 /// quotes there. In each other body and in a header it goes in as it is.
@@ -253,7 +260,6 @@ pub(crate) fn fill(
     target: &Target,
     headers: &[(String, String)],
     body: Option<&str>,
-    hidden: &mut Hidden,
 ) -> Result<Filled, CallError> {
     let mut filled = Filled {
         headers: headers.to_vec(),
@@ -277,7 +283,7 @@ pub(crate) fn fill(
     }
     for (_, value) in &mut filled.headers {
         *value = replace(value, |name| {
-            let secret = value_for(env, target, name, hidden)?;
+            let secret = value_for(env, target, name)?;
             // A line break would start a header, or a request, that nobody checked.
             if !secret
                 .bytes()
@@ -293,7 +299,15 @@ pub(crate) fn fill(
     if let Some(body) = &mut filled.body {
         let json = is_json(headers);
         *body = replace(body, |name| {
-            let secret = value_for(env, target, name, hidden)?;
+            if !row(env, name)?.body {
+                return Err(CallError::not_granted(
+                    "secrets",
+                    format!(
+                        "secrets: `{name}` goes into a header only. Add `body = true` to its entry in space.toml to send it in a body."
+                    ),
+                ));
+            }
+            let secret = value_for(env, target, name)?;
             Ok(if json { json_inside(&secret) } else { secret })
         })?;
     }
@@ -301,12 +315,7 @@ pub(crate) fn fill(
 }
 
 /// The value of `name` for this target, when it is one of the hosts of the secret.
-fn value_for(
-    env: &Env,
-    target: &Target,
-    name: &str,
-    hidden: &mut Hidden,
-) -> Result<String, CallError> {
+fn value_for(env: &Env, target: &Target, name: &str) -> Result<String, CallError> {
     let spec = row(env, name)?;
     let default_port = if target.https { 443 } else { 80 };
     let mut hosts = spec.hosts.iter().filter_map(|h| HostPattern::parse(h));
@@ -334,7 +343,7 @@ fn value_for(
             format!("secrets: `{name}` has no value. Call `secrets.ask`."),
         )
     })?;
-    hidden.add(&value);
+    env.live.sent.add(&value)?;
     Ok(value)
 }
 
@@ -457,10 +466,7 @@ impl Hidden {
     }
 
     /// The answer of a call without the values: each text of it, or its error.
-    pub(crate) fn clean_answer(
-        &self,
-        answer: Result<Value, CallError>,
-    ) -> Result<Value, CallError> {
+    fn clean_answer(&self, answer: Result<Value, CallError>) -> Result<Value, CallError> {
         if self.forms.is_empty() {
             return answer;
         }
@@ -480,6 +486,45 @@ impl Hidden {
                 .collect(),
             other => other,
         }
+    }
+}
+
+/// The values that went out of one open space. A service can keep one and say it in a later answer, so
+/// each answer of the network is cleaned of all of them.
+#[derive(Default)]
+pub(crate) struct Sent(Mutex<(BTreeSet<String>, Hidden)>);
+
+/// No output of Kubiq holds a value.
+impl fmt::Debug for Sent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Sent")
+    }
+}
+
+impl Sent {
+    /// Call this before the value goes out, so an answer that comes at once is clean too.
+    fn add(&self, value: &str) -> Result<(), CallError> {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (values, hidden) = &mut *all;
+        if values.contains(value) {
+            return Ok(());
+        }
+        if values.len() >= VALUES_CAP {
+            return Err(CallError::fail(format!(
+                "secrets: this space sent {VALUES_CAP} different values. Close it and open it again to send another one."
+            )));
+        }
+        values.insert(value.to_string());
+        hidden.add(value);
+        Ok(())
+    }
+
+    pub(crate) fn clean_answer(
+        &self,
+        answer: Result<Value, CallError>,
+    ) -> Result<Value, CallError> {
+        let all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        all.1.clean_answer(answer)
     }
 }
 

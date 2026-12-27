@@ -212,6 +212,10 @@ pub struct Secret {
     pub hosts: Vec<String>,
     #[serde(default)]
     pub label: Option<String>,
+    /// The value can go into the body too. A service can keep a body as a text and give it back in a
+    /// later answer, so this is an ask of its own.
+    #[serde(default)]
+    pub body: bool,
 }
 
 /// The start of agents. The table itself is the ask.
@@ -333,8 +337,10 @@ fn param_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        // Programs read `http_proxy` and its family in lower case too.
+        // Programs read `http_proxy` and its family in lower case too, and npm reads its settings.
         && !name.ends_with("_proxy")
+        && !name.starts_with("npm_")
+        && !name.starts_with("pnpm_")
 }
 
 /// The variables in lower case that a shell line names, and if each one is inside double quotes.
@@ -532,8 +538,15 @@ pub fn hidden(c: char) -> bool {
         || matches!(
             c,
             '\u{00ad}'
+                | '\u{034f}'
                 | '\u{061c}'
-                | '\u{180e}'
+                // Letters that are empty.
+                | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' | '\u{2800}'
+                | '\u{17b4}' | '\u{17b5}'
+                // Each one selects a form of the character before it.
+                | '\u{180b}'..='\u{180f}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{e0100}'..='\u{e01ef}'
                 | '\u{200b}'..='\u{200f}'
                 | '\u{2028}'..='\u{202e}'
                 | '\u{2060}'..='\u{206f}'
@@ -684,6 +697,16 @@ impl Manifest {
             if let Some(why) = unreadable(text, max) {
                 let shown: String = text.chars().filter(|c| !hidden(*c)).take(40).collect();
                 out.push(format!("{key}: `{shown}` {why}"));
+            }
+            // The card shows these texts between backticks, so one of them cannot end that.
+            if key.starts_with("permissions.")
+                && key != "permissions.secrets.label"
+                && text.contains('`')
+            {
+                out.push(format!(
+                    "{key}: `{}` holds a backtick, which would end the text on the card. Write `$(…)` in a command, and `\\x60` in an expression.",
+                    shown(text).replace('`', "'")
+                ));
             }
         }
         // A description may have lines. Nothing else that is hidden.
@@ -945,7 +968,7 @@ impl Manifest {
             for (param, re) in &shell.params {
                 if !param_name(param) {
                     out.push(format!(
-                        "{at}: `{}` cannot be a parameter. Use lower-case letters, digits and `_`, and not a name that ends with `_proxy`.",
+                        "{at}: `{}` cannot be a parameter. Use lower-case letters, digits and `_`, and not a name that ends with `_proxy` or starts with `npm_` or `pnpm_`.",
                         shown(param)
                     ));
                 }
@@ -955,9 +978,15 @@ impl Manifest {
             }
             let used: BTreeSet<String> = (shell_names(&shell.command).into_iter())
                 .map(|(name, _)| name)
-                .filter(|name| !shell.params.contains_key(name))
                 .collect();
-            for name in used {
+            // A program could read it as a setting, and the line does not show that.
+            for param in shell.params.keys().filter(|p| !used.contains(*p)) {
+                out.push(format!(
+                    "{at}: `{0}` is in `params`, and the command does not use it. Write `\"${0}\"` in the command, or remove it.",
+                    shown(param)
+                ));
+            }
+            for name in used.iter().filter(|n| !shell.params.contains_key(*n)) {
                 out.push(format!(
                     "{at}: the command uses `${name}`, and `params` has no such name. Add it with its expression."
                 ));
@@ -1229,6 +1258,22 @@ mod tests {
                 ("q", true)
             ]
             .map(|(n, d)| (n.to_string(), d))
+        );
+    }
+
+    #[test]
+    fn a_character_that_nobody_sees_is_hidden() {
+        for c in "\u{3164}\u{115f}\u{1160}\u{ffa0}\u{2800}\u{034f}\u{fe0f}\u{e0101}\u{e0041}\u{180b}\u{202e}".chars() {
+            assert!(hidden(c), "U+{:04X}", c as u32);
+        }
+        for c in "aÜ概한ａ⠁👍 ".chars() {
+            assert!(!hidden(c), "{c}");
+        }
+        let toml = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\u{3164}\"\nversion = \"1\"\n";
+        assert!(
+            Manifest::parse(toml)
+                .unwrap_err()
+                .contains("cannot be seen")
         );
     }
 

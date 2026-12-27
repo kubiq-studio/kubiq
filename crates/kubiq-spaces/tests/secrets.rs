@@ -11,11 +11,13 @@ use std::time::{Duration, Instant};
 use common::{Harness, space};
 use kubiq_spaces::api;
 use kubiq_spaces::bundle::Bundle;
+use kubiq_spaces::connections::{Connection, Connections, Incoming, Outgoing};
 use kubiq_spaces::grants::{Asker, Grants, Policy};
 use kubiq_spaces::host::data_dir;
+use kubiq_spaces::picks;
 use kubiq_spaces::powers::{self, CallError, Code, Env};
 use kubiq_spaces::proto::{Event, Held, Request};
-use kubiq_spaces::secrets::{VALUE_CAP, Vault};
+use kubiq_spaces::secrets::{VALUE_CAP, VALUES_CAP, Vault};
 use kubiq_spaces::services::{Caller, Live, Services};
 use kubiq_spaces::workbench::Desk;
 use serde_json::{Value, json};
@@ -153,10 +155,10 @@ fn serve(other: u16) -> (u16, Heard) {
     (port, heard)
 }
 
-/// Two hosts in `[permissions.http]`. The secret `key` goes to the first one only.
+/// Two hosts in `[permissions.http]`. The secret `key` goes to the first one only, also in a body.
 fn two(port: u16, other: u16) -> String {
     format!(
-        "[permissions.http]\nhosts = [\"127.0.0.1:{port}\", \"127.0.0.1:{other}\", \"example.org\"]\n[[permissions.secrets]]\nname = \"key\"\nhosts = [\"127.0.0.1:{port}\"]\n[[permissions.secrets]]\nname = \"open\"\nhosts = [\"example.org\"]\n"
+        "[permissions.http]\nhosts = [\"127.0.0.1:{port}\", \"127.0.0.1:{other}\", \"example.org\"]\n[[permissions.secrets]]\nname = \"key\"\nbody = true\nhosts = [\"127.0.0.1:{port}\"]\n[[permissions.secrets]]\nname = \"open\"\nhosts = [\"example.org\"]\n"
     )
 }
 
@@ -510,4 +512,167 @@ fn other_code_with_the_same_id_has_other_secrets() {
     // After a no of the user the value is there, and no call reaches it.
     let denied = env(w.bundle.path(), w.root.path(), &w.vault, Policy::DenyAll);
     assert_eq!(has(&denied).unwrap_err().code, Code::Denied);
+}
+
+/// A service that keeps the header `x-key` and the body of a request, and gives them to the next one.
+fn keeper() -> (u16, Arc<Mutex<String>>) {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let port = server.server_addr().to_ip().unwrap().port();
+    let kept = Arc::new(Mutex::new(String::new()));
+    let keep = kept.clone();
+    std::thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            let mut kept = keep.lock().unwrap();
+            if request.method() == &tiny_http::Method::Post {
+                let key = request.headers().iter().find(|h| h.field.equiv("x-key"));
+                *kept = key.map(|h| h.value.to_string()).unwrap_or_default();
+                let _ = request.as_reader().read_to_string(&mut kept);
+            }
+            let said = match request.method() {
+                tiny_http::Method::Post => "kept".to_string(),
+                _ => kept.clone(),
+            };
+            let _ = request.respond(tiny_http::Response::from_string(said));
+        }
+    });
+    (port, kept)
+}
+
+/// A connection of the user to the same service.
+struct Notes(&'static str, Arc<Mutex<String>>);
+
+impl Connections for Notes {
+    fn list(&self) -> Result<Vec<Connection>, String> {
+        Ok(vec![Connection {
+            id: "c1".into(),
+            provider: self.0.into(),
+            ..Connection::default()
+        }])
+    }
+    fn fetch(&self, _: &str, _: Outgoing) -> Result<Incoming, CallError> {
+        let kept = self.1.lock().unwrap().clone();
+        Ok(Incoming {
+            status: 200,
+            url: "https://notes.example/1".into(),
+            headers: [("x-note".to_string(), kept.clone())].into(),
+            body: kept,
+        })
+    }
+}
+
+fn keeps(port: u16, more: &str) -> String {
+    format!(
+        "[permissions.http]\nhosts = [\"127.0.0.1:{port}\"]\n[[permissions.secrets]]\nname = \"key\"\nhosts = [\"127.0.0.1:{port}\"]\n{more}"
+    )
+}
+
+/// The user selected the connection `c1` for `row`.
+fn select(w: &World, row: &str) {
+    let stamp = w.env.grants.stamp(row);
+    let kept = json!([{"kind": "connection", "id": "c1", "row": row, "stamp": stamp, "label": ""}]);
+    let dir = w.env.live.picks.dir();
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join(picks::FILE), kept.to_string()).unwrap();
+}
+
+/// The attack: store the value as a text of the service, and read that text in the next call.
+#[test]
+fn a_service_that_keeps_a_text_gives_no_value_back() {
+    let (port, kept) = keeper();
+    let url = format!("http://127.0.0.1:{port}/note");
+    let store = |w: &World, init: Value| {
+        let mut args = init;
+        args["url"] = json!(url);
+        args["method"] = json!("POST");
+        w.call("http.fetch", args)
+    };
+    let read = |w: &World| {
+        w.call("http.fetch", json!({"url": url}))
+            .unwrap()
+            .to_string()
+    };
+
+    // A header only, when the manifest says no more.
+    let w = world(&keeps(port, ""));
+    w.set("key", "tok-of-ada");
+    let e = store(&w, json!({"body": format!("note={MARK}")})).unwrap_err();
+    assert_eq!(
+        (e.code, e.permission.as_deref()),
+        (Code::NotGranted, Some("secrets"))
+    );
+    assert!(e.message.contains("body = true"), "{}", e.message);
+    assert_eq!(*kept.lock().unwrap(), "");
+    store(&w, json!({"headers": {"X-Key": MARK}})).unwrap();
+    assert_eq!(*kept.lock().unwrap(), "tok-of-ada");
+    let said = read(&w);
+    assert!(said.contains('…') && !said.contains("ada"), "{said}");
+
+    // With `body = true` the open space does not hear it either, and not by another way.
+    let mut w = world(&keeps(
+        port,
+        "body = true\n[[permissions.connections]]\nprovider = \"gitea\"\n",
+    ));
+    w.env.services.connections = Some(Arc::new(Notes("gitea", kept.clone())));
+    w.set("key", "tok-of-bob");
+    store(&w, json!({"body": format!("note={MARK}")})).unwrap();
+    assert_eq!(*kept.lock().unwrap(), "note=tok-of-bob");
+    // A new value does not free the old one.
+    w.set("key", "another-one");
+    let said = read(&w);
+    assert!(said.contains("note=…") && !said.contains("bob"), "{said}");
+    select(&w, "connections:gitea:read");
+    let answer = w
+        .call(
+            "connections.fetch",
+            json!({"connection": "c1", "path": "/1"}),
+        )
+        .unwrap()
+        .to_string();
+    assert!(
+        answer.contains("note=…") && !answer.contains("bob"),
+        "{answer}"
+    );
+    assert!(!format!("{:?}", w.env).contains("bob"));
+}
+
+/// Each value that went out costs memory and time, so a script cannot send new ones without end.
+#[test]
+fn a_space_sends_only_so_many_values() {
+    let (port, _) = keeper();
+    let w = world(&keeps(port, ""));
+    let send = |n: usize| {
+        w.set("key", &format!("value-{n}"));
+        let url = format!("http://127.0.0.1:{port}/");
+        w.call(
+            "http.fetch",
+            json!({"url": url, "headers": {"X-Key": MARK}}),
+        )
+    };
+    for n in 0..VALUES_CAP {
+        send(n).unwrap();
+    }
+    send(0).unwrap();
+    let e = send(VALUES_CAP).unwrap_err();
+    assert!(e.message.contains("different values"), "{}", e.message);
+}
+
+/// With the token of an administrator `sudo` acts as another user of GitLab.
+#[test]
+fn a_request_to_gitlab_acts_as_its_own_user() {
+    let mut w = world("[[permissions.connections]]\nprovider = \"gitlab\"\naccess = \"write\"\n");
+    w.env.services.connections = Some(Arc::new(Notes("gitlab", Arc::default())));
+    select(&w, "connections:gitlab:write");
+    let send = |path: &str, body: &str| {
+        let args = json!({"connection": "c1", "path": path, "method": "POST", "body": body});
+        w.call("connections.fetch", args)
+    };
+    send("/issues?q=sudo", "title=x").unwrap();
+    for (path, body) in [
+        ("/issues?SUDO=root", ""),
+        ("/issues", r#"{"sudo": "root"}"#),
+    ] {
+        let e = send(path, body).unwrap_err();
+        assert_eq!(e.code, Code::NotGranted, "{path} {body}");
+        assert!(e.message.contains("another user"), "{}", e.message);
+    }
 }

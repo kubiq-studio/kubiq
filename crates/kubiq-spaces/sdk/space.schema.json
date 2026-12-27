@@ -118,7 +118,7 @@
         },
         "secrets": {
           "type": "array",
-          "description": "Values that Kubiq keeps and puts into requests. The script cannot read them. Needs api 0.5.",
+          "description": "Values that Kubiq keeps and puts into the headers of requests. Kubiq gives none to the script. Needs api 0.5.",
           "items": {
             "type": "object",
             "required": ["name", "hosts"],
@@ -126,7 +126,8 @@
             "properties": {
               "name": { "type": "string" },
               "hosts": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "The hosts that may get it. Each one is also in `[permissions.http].hosts`." },
-              "label": { "type": ["string", "null"], "description": "What the dialog calls it." }
+              "label": { "type": ["string", "null"], "description": "What the dialog calls it." },
+              "body": { "type": "boolean", "default": false, "description": "The value can also go into the body of a request. A service can keep a body as a text, and the space could then read the value back. The user reads that on the card." }
             }
           }
         },

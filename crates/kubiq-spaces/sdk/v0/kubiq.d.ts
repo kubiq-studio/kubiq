@@ -361,8 +361,8 @@ declare module "kubiq" {
   };
 
   /**
-   * Values that Kubiq keeps for this space. Needs `[[permissions.secrets]]`. There is no way to read one
-   * back.
+   * Values that Kubiq keeps for this space. Needs `[[permissions.secrets]]`. No call gives one back, and
+   * the host takes a value that went out from here out of each later answer.
    * @since 0.5
    */
   export const secrets: {
@@ -373,9 +373,11 @@ declare module "kubiq" {
     has(name: string): Promise<boolean>;
     delete(name: string): Promise<void>;
     /**
-     * A mark for a header or for the body of `http.fetch`. The host puts the value in its place, for the
-     * hosts of the secret only. In a body with a JSON `content-type` the mark stands inside a string:
-     * `JSON.stringify({ key: secrets.use("openai") })`. A mark in a URL is an error.
+     * A mark for the value of a header of `http.fetch`. The host puts the value in its place, for the
+     * hosts of the secret only. With `body = true` in the manifest the mark can also be in the body. In a
+     * body with a JSON `content-type` it stands inside a string:
+     * `JSON.stringify({ key: secrets.use("openai") })`. A mark in a URL is an error. One open space sends
+     * 32 different values at most.
      */
     use(name: string): string;
   };
