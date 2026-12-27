@@ -68,6 +68,8 @@ Each step is an object with one key. A step that fails ends the test.
 | `{"input": {"surface", "pointer", "value"}}` | Writes to the data model of a surface |
 | `{"canvas": {"surface", "event"}}` | Sends a canvas event: [canvas.md](canvas.md) |
 | `{"pick": ["id"]}` | Answers the dialog of a selection. See below |
+| `{"confirm": true}` | Says yes, or with `false` no, to a confirm or to a site |
+| `{"start": true}` | Accepts, or with `false` cancels, the dialog that starts an agent. It keeps the values that the dialog opened with |
 | `{"answer": true}` | Answers the open dialog: `true` for a confirm, a text for a prompt, `null` for a cancel |
 | `{"layout": {"change"}}` | The user closes, chooses or resizes a panel |
 
@@ -101,12 +103,17 @@ A test never reaches a real service, keychain, agent or tool. Put what they give
 * The key of a connection answer is the method, a space, and the path with its query. A call with no answer
   fails and names the key.
 * The value of a fake secret `name` is `fake-<name>`.
-* `runs.says` is what each agent that the space starts says.
+* `runs.says` is what each agent that the space starts says. Each `agents.start` needs the step `start`.
+* `instances` has the lists `database`, `store` and `tab` for `tools.pick`. Each entry has `id`, `name` and
+  `driver`.
+* `tools.confirms` lists tools, as `server/tool`, that ask for a yes. The tools that run or write ask also
+  without it.
 * A tool answer `{"error": "..."}` is a failure.
 
 The step `pick` answers the dialog. It takes a list of ids for a connection, a project or an agent. It takes
 the value for a secret. It takes paths of files in the space for `fs.pick`: the test copies them. For `save`
-it takes the name of the new file. An empty list cancels.
+it takes the name of the new file. An empty list cancels. A dialog of a `use` or of a provider name in
+`fetch` takes `pick` too. A test remembers no choice. `space_act` refuses `confirm`, `start` and `pick`.
 
 ```json
 { "pick": ["c1"] }

@@ -7457,13 +7457,16 @@ panels of a space stay inside its tab, because the docks there belong to the pro
 
 ### D318 — The choice of an instance in a dialog of Kubiq is the permission
 
-A space asks for a kind of thing: a connection, a project, an agent, a file. A dialog of Kubiq lists the
-instances, and the user selects one. The consent card says only that the space can ask.
+A space asks for a kind of thing: a connection, a project, a database, a store, a site, an agent or a file. A
+dialog of Kubiq lists the instances, and the user selects one. The consent card says only that the space can
+ask. A choice holds until the space closes, and longer only with the tick **Remember**. Kubiq can also open the
+dialog by itself for a call that needs the choice.
 
 **Why:** a manifest cannot name what a user has, and a space that reads the list learns all of it. The host
 takes only an entry of its own list.
 
-**Cost:** one more dialog at the first use, and a space cannot prepare a selection.
+**Cost:** one more dialog at the first use in each run without **Remember**, and a space cannot prepare a
+selection. A script can ask in a loop, so a calm rule refuses dialogs after cancels.
 
 ### D319 — A space never reads a secret back
 
@@ -7479,24 +7482,52 @@ echo is not complete. With `body = true`, a service that keeps the value can giv
 ### D320 — The features of Kubiq reach a space as the MCP tools, through one dispatch
 
 A space calls the handlers that agents call, through `mcp::server::Desk`. There is no second API for each
-feature. Each tool of the catalogue is in a table as read, write or refused.
+feature. Each tool of the catalogue is in a table as read, write or refused. A handler gets the user of the
+space in `AgentFacts::space_user`, and asks through it where an agent asks in its conversation.
 
 **Why:** the rules for agents hold with no second copy, and an edition adds tools once.
 
 **Cost:** the answers have the form that an agent reads. Each new tool needs a decision in the tables. A tool
-that needs a conversation is not available.
+that needs a conversation is available only when its handler has a second way through `space_user`.
 
 ### D321 — An agent that a space starts always asks
 
-The host names a permission mode that asks. It refuses a harness with no such mode, and a definition that
-skips permissions. The space cannot choose the mode, the account, the sandbox or the system prompt. A headless
-agent gets a no to each request.
+Each start opens a dialog of Kubiq with the whole prompt. There the user sets the harness, the account, the
+model, the mode and the MCP servers. The host names a permission mode that asks. It refuses a harness with no
+such mode, and a definition that skips permissions. The space cannot choose the mode, the account, the sandbox
+or the system prompt. A headless agent gets a no to each request.
 
 **Why:** the prompt comes from an attacker. A mode that asks nothing gives that attacker all that the agent
 can do.
 
 **Cost:** a confined run of a space also asks. A space cannot start opencode, Copilot or an agent of the ACP
-registry. A definition of the user can allow edits with no question.
+registry. A definition of the user can allow edits with no question. With **Remember**, a later start with
+other instructions opens no dialog.
+
+### D322 — A step of a space runs only after a confirm of its whole text, and no yes is remembered
+
+A tool that runs code or changes a database or a store shows the step in a dialog of Kubiq. After the yes, the
+handler runs exactly that text. It compares the cells, the kernel, the runbook steps or the statements again,
+and runs nothing that changed. A policy that lets an agent run without a question does not apply.
+
+**Why:** the script is an attacker, and it can change what runs between two calls. A remembered yes would cover
+a text that the user never read.
+
+**Cost:** one dialog for each step, so a space cannot do a long batch alone. The dialog shows the text of the
+step only, and not the files that the text loads, the triggers or the functions of a server.
+
+### D323 — The browser of a space checks the origin and acts in one script in the page
+
+The window sends a command as one script. Its first lines compare the origin of the page with the allowed
+sites, and the same function then acts. The window does not use its own address of the tab. A page on another
+site does nothing and answers with the site, and the user is asked.
+
+**Why:** a check before the act leaves time for a redirect. A web view can name the next address while the old
+document still runs.
+
+**Cost:** a screenshot is refused, because no script can check the frames and images in a picture. A page with
+a strict content policy can block the script of `browser_eval`. A page can forge the answer that names a site,
+which only causes one more dialog.
 
 ## Related docs
 

@@ -165,6 +165,9 @@ The load-bearing points:
 **A space starts agents too** (`crates/kubiq-host/src/spaces/agent_runs.rs`, `Agents::run_for_space`). Such a run
 always names a mode (`Harness::asking_mode`, or the one of the definition). A harness with no asking mode and a
 mode with `Harness::skips_permissions` are refused (`D321`). A headless one has no tab, and each of its permission requests gets a no.
+Each start opens a dialog of the space first (`ui/spaces/setup.rs`), with the lists of the New agent dialog.
+The host builds the offer (`SpacesAsk::OfferSetup`) with the rules of `run_for_space`, and checks the answer
+again at the start.
 
 **A new composition knob** (a skill set, an MCP server, an instruction): it belongs on the
 `Profile`, resolved by `resolve`. `agent.rs` needs no change — that is the point of the split.

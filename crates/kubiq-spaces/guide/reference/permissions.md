@@ -24,8 +24,8 @@ again on each call.
 
 ## Ask for the least
 
-The card shows what you ask in plain rows. A wide request is refused more often, and high-risk rows
-start at Deny.
+The card shows what you ask in plain rows. A wide request is refused more often, and each row with no
+answer starts at Deny.
 
 * Name one folder, not `$home`. Leave `write` out when you only read.
 * Name exact hosts.
@@ -91,14 +91,18 @@ export function follow(id: string, show: (texts: string[]) => void): () => void 
 
 ## The user selects
 
-For a connection, a project, an agent or a file, the script asks and Kubiq shows a dialog of its own. The
-user's choice is the permission for that one instance. The script never sees the ones that were not
-selected, and it cannot answer the dialog. A cancel gives `null`, `[]` or `false`. One dialog is open at a
-time. An agent that drives the space cannot answer it either.
+For a connection, a project, a database, a store, a site, an agent or a file, Kubiq shows a dialog of its
+own. The user's choice is the permission for that one instance. The script never sees the ones that were not
+selected, and it cannot answer the dialog. An agent that drives the space cannot answer it either.
 
-Kubiq keeps a selected connection or project. It holds for this code, this project and this ask. The user
-removes it with the Permissions button, and the next call is refused. A selected agent or file lasts until
-the space closes, also after a reload.
+* A `pick` of the script gives `null`, `[]` or `false` on a cancel. A second `pick` fails while a dialog is open.
+* A call that needs an answer opens the dialog by itself. A cancel is then a `PermissionError` with
+  `permission` `dialog`.
+* A choice holds until the space closes, also after a reload. With **Remember**, Kubiq keeps a connection,
+  a project, a database, a store, a site or the setup of an agent, for this code, this project and this ask.
+* The user removes a choice with the Permissions button, and the next call is refused.
+* After a cancel, the same dialog does not open by itself for 30 seconds. After 3 cancels in a row in one
+  minute, each dialog is refused for one minute. Ask from a handler of the user, and never in a loop.
 
 ## Connections
 
@@ -113,16 +117,15 @@ paths = ["/repos/.*", "/projects/group(%2F|/)name"]   # optional
 import { connections } from "kubiq";
 
 export async function repos(): Promise<string[]> {
-  const known = await connections.list();
-  const c = known.find((k) => k.provider === "github")
-    ?? (await connections.pick({ provider: "github", reason: "To list your repositories" }));
-  if (!c) return [];
-  const res = await connections.fetch(c.id, "/user/repos?per_page=20");
+  // The name of a provider uses the selected connection, or asks the user for one.
+  const res = await connections.fetch("github", "/user/repos?per_page=20");
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   return res.json<Array<{ full_name: string }>>().map((r) => r.full_name);
 }
 ```
 
+* `use({ provider })` gives the connection that the user selected last, or asks. `pick` asks each time, and
+  `list` gives the selected ones. A cancel of `use` or `fetch` is `denied` with `permission` `dialog`.
 * A manifest has one row for each provider.
 * With `paths`, one expression must match the whole path, without the query, as you write it and in each
   decoded form. So `/projects/group%2Fname` needs `(%2F|/)`.
@@ -251,7 +254,7 @@ Every error of a call that needs a permission has a `code`. Act on it, and never
 
 | `code` | Means | Do |
 |---|---|---|
-| `denied` | The user said no | Say what is missing, and go on without it |
+| `denied` | The user said no. With `permission` `dialog`, a dialog was cancelled or refused | Say what is missing, and go on without it |
 | `not-granted` | The manifest does not allow this call, for example an argument that its expression refuses | Correct your space. This is a bug |
 | `not-found` | No such file, or the program is not on this machine | Say what to install or create |
 | `timeout` | No end within the time limit | Offer "Try again" |

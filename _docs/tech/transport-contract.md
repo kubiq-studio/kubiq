@@ -1291,7 +1291,7 @@ all project-scoped, none carrying a pane id; `BrowserHistory*` is the address fi
 | `BrowserHistoryAdd` | UI → host | `project_id`, `url`, `title` | `BrowserHistory` to every window |
 | `BrowserHistoryClear` | UI → host | `project_id` | `BrowserHistory`, empty, to every window |
 | `BrowserHistory` | host → UI | `project_id`, `entries` | — |
-| `BrowserCommand` | host → UI | `project_id`, `req_id`, `cmd` | `BrowserReply` |
+| `BrowserCommand` | host → UI | `project_id`, `req_id`, `cmd`, `space?` (`SpaceReach`) | `BrowserReply` |
 | `BrowserReply` | UI → host | `project_id`, `req_id`, `result` | — |
 
 **History is one row per URL**, most recent first, capped at `HISTORY_CAP` (1000) rows. An `Add` of a
@@ -1307,6 +1307,12 @@ fails at once with `no browser window`. `cmd` is a `BrowserCmd` (`list_tabs`, `o
 string the window mints and owns, and `None` means the project's active browser tab in that window.
 `Open` works in a window with no browser tab yet; every other command with no tab answers
 `Err("no browser tab")`.
+
+**A command of a space carries `SpaceReach`** (`D323`): `name`, the `tabs` that the space can use and the
+allowed `sites`. It goes only to the window of the space. The window compares the origin of the page with
+`sites` in the script that acts. It answers `needs_site`, with the origin, for a site that is not allowed,
+and `needs_tab` when no tab is left. Each of them means that nothing happened. The host then asks the user and
+sends the command again, 4 times at most.
 
 **`BrowserReply` carries `Result<String, String>`.** `Ok` is JSON text, handed to the agent as JSON
 when it parses; `Err` is a sentence shown as the tool's error. It echoes the command's `project_id`
@@ -3723,17 +3729,18 @@ route: a space runs on the machine of the window. A drone does not answer the fa
 | `SpacesEvent(Stop)` | host → UI | `instance`: an agent asks the window to close the tab of this space | `Spaces(Engine)` with `Close` |
 | `SpacesEvent(Picture)` | host → UI | `ticket`, `instance`, `view`, `max`: an agent asks for a picture of the space, or of one panel or surface, with no side longer than `max` pixels | `Spaces(Picture)`, one |
 
-These messages of the engine carry the selections of a space (`D318`):
+These messages of the engine carry the dialogs of Kubiq for a space (`D318`, `D321`, `D322`):
 
 | Engine message | Direction | Payload |
 |---|---|---|
-| `Event::Pick` | host → UI | `instance`, `pick`, `ask: PickAsk`: what to select, what a yes gives, the words of the script and the candidates. A candidate has labels and no secret |
-| `Request::Picked` | UI → host | `instance`, `pick`, `chosen`: ids of the list, paths, or the value of a secret. Empty is a cancel |
+| `Event::Pick` | host → UI | `instance`, `pick`, `ask: PickAsk`: `what` (`PickWhat`: `Connection`, `Project`, `Agent`, `File`, `Secret`, `Database`, `Store`, `Tab`, `Site`, `Setup`, `Confirm`), what a yes gives, the words of the script and the candidates. A candidate has labels and no secret. `Setup` has a `SetupAsk` with `SetupDefinition` and `SetupHarness` lists. `Confirm` has a title, the whole body and a `Verb` |
+| `Request::Picked` | UI → host | `instance`, `pick`, `chosen`: ids of the list, paths, or the value of a secret. Empty is a cancel. `remember`: keep the choice, where `PickWhat::keeps()` says so. `setup?`: the answer to `Setup`, in place of `chosen` |
 | `Event::PickOver` | host → UI | `instance`, `pick`: the runtime that asked is gone, so the dialog closes |
-| `Request::Unpick` | UI → host | `instance`, `key`: remove one selection. The next call that uses it is refused |
-| `Event::Consent` | host → UI | also has `held`: the selections of the space, for the permission dialog |
+| `Request::Unpick` | UI → host | `instance`, `key`: remove one selection or secret. The next call that uses it is refused |
+| `Event::Consent` | host → UI | also has `held`: the selections and secrets of the space, for the permission dialog. `Held::until_close` marks a choice that is not kept |
 
-The host checks that `chosen` names only candidates that it sent.
+The host checks that `chosen` names only candidates that it sent, and that `setup` has only parts that the
+`SetupAsk` offered. The copy of an event for agents has no candidates, confirm text, setup or site.
 
 **A picture is an answer to one window.** The host takes it only from the window that it asked, and an answer
 after the time limit does nothing. The PNG crosses as bytes, and the tape does not keep it.

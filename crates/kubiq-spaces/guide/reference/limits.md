@@ -48,6 +48,11 @@ Read this before you promise a screen. Each row has a way that works now. The sh
 | `connections` reaches one API address: not Gmail, Sheets or Docs of Google, not the GraphQL of GitHub Enterprise or of a self-hosted GitLab, not the uploads of GitHub | Say so. `http.fetch` with a secret reaches another host |
 | Azure DevOps: a path under a project is out when the connection is for an organization. `vssps` and `vsrm` are out | Use the paths of the address that the user connected |
 | Tools and agents do not work in a project on another machine | Say so |
+| No screenshot in the browser of a space, and no page of this computer | `browser_get_content`. `[web]` for a page of the space |
+| No export, download, presigned address, maintenance, backup, restore or import with the tools | `query` or `read_text` with `fs`, or `execute` |
+| A confirm shows the text of a step, and not the files that it loads | Keep the code of a step whole |
+| One confirm is 256 KiB at most, an upload 256 MiB, 8 browser tabs, 8 plans in a project | Do smaller steps |
+| 8 dialogs wait in a line, and a call waits 10 minutes for its turn and 10 for the answer | Ask one thing at a time |
 | No shell on Windows | `proc`, one program for each row |
 | An update of a package with no signature starts with no data | Sign every version with one key: [package.md](package.md) |
 | A signature does not prove who the author is, and a lost key cannot be replaced | Publish the short form of your key, and keep a copy of the key file |

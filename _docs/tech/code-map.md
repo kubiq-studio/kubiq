@@ -210,7 +210,8 @@ crates/kubiq-host/src/
 │   │   ├── utility.rs
 │   │   ├── plan_tools.rs
 │   │   ├── plans.rs
-│   │   └── docs.rs
+│   │   ├── docs.rs
+│   │   └── space.rs
 │   ├── archify.rs
 │   ├── browser.rs
 │   ├── remote.rs
@@ -228,11 +229,14 @@ crates/kubiq-host/src/
 │   ├── store/
 │   │   ├── confirm.rs
 │   │   ├── mod.rs
-│   │   └── tests.rs
+│   │   ├── tests.rs
+│   │   └── space.rs
 │   ├── figure.rs
 │   ├── canvas.rs
 │   ├── spaces.rs
-│   └── space_user.rs
+│   ├── space_user.rs
+│   └── browser/
+│       └── space.rs
 ├── web_assets/
 │   ├── manifest.rs
 │   ├── mod.rs
@@ -1075,7 +1079,9 @@ crates/kubiq/src/
 │   ├── pulls.rs
 │   ├── items_edit.rs
 │   ├── spaces.rs
-│   └── space_picture.rs
+│   ├── space_picture.rs
+│   └── browser/
+│       └── space.rs
 ├── version.rs
 ├── ext/
 │   ├── id.rs
@@ -1337,6 +1343,7 @@ the documents in its row.
 | `crates/kubiq-host/src/mcp/ask.rs` | [`inbox/partial/hitl-registered-dialogs.md`](../inbox/partial/hitl-registered-dialogs.md), [`agent-manager.md`](./agent-manager.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/auth.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/browser.rs` | [`architecture.md`](./architecture.md), [`project-structure.md`](./project-structure.md), [`transport-contract.md`](./transport-contract.md) |
+| `crates/kubiq-host/src/mcp/browser/space.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/mcp/canvas.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/catalogue.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`inbox/completed/drone.md`](../inbox/completed/drone.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/code_nav.rs` | [`indexing.md`](./indexing.md), [`transport-contract.md`](./transport-contract.md) |
@@ -1355,15 +1362,18 @@ the documents in its row.
 | `crates/kubiq-host/src/mcp/runbook.rs` | [`features/workbench-runbooks.md`](../features/workbench-runbooks.md) |
 | `crates/kubiq-host/src/mcp/server.rs` | [`inbox/completed/drone.md`](../inbox/completed/drone.md), [`agent-manager.md`](./agent-manager.md) |
 | `crates/kubiq-host/src/mcp/sign_in.rs` | [`transport-contract.md`](./transport-contract.md) |
+| `crates/kubiq-host/src/mcp/space_user.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/mcp/spaces.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/mcp/sql/confirm.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq-host/src/mcp/sql/copy.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-host/src/mcp/sql/docs.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq-host/src/mcp/sql/plan_tools.rs` | [`features/workbench-db-plan.md`](../features/workbench-db-plan.md) |
 | `crates/kubiq-host/src/mcp/sql/plans.rs` | [`features/workbench-db-plan.md`](../features/workbench-db-plan.md) |
+| `crates/kubiq-host/src/mcp/sql/space.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/mcp/sql/utility.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-host/src/mcp/store/confirm.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq-host/src/mcp/store/mod.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
+| `crates/kubiq-host/src/mcp/store/space.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/mcp/tasks.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`architecture.md`](./architecture.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/testing.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/tools.rs` | [`inbox/completed/drone.md`](../inbox/completed/drone.md) |
@@ -1408,6 +1418,7 @@ the documents in its row.
 | `crates/kubiq-host/src/spaces/agent_runs.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/spaces/bench.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/spaces/connections.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq-host/src/spaces/instances.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/spaces/mod.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/spaces/secrets.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/spaces/tools.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
@@ -1531,8 +1542,10 @@ the documents in its row.
 | `crates/kubiq-spaces/src/agent_runs.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/assets.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/connections.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq-spaces/src/dialogs.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/grants.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/host.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq-spaces/src/instances.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/lib.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/manifest_edit.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/picks.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
@@ -1566,6 +1579,7 @@ the documents in its row.
 | `crates/kubiq/src/app/board.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
 | `crates/kubiq/src/app/boot.rs` | [`features/chat.md`](../features/chat.md), [`architecture.md`](./architecture.md) |
 | `crates/kubiq/src/app/browser.rs` | [`features/workbench.md`](../features/workbench.md), [`project-structure.md`](./project-structure.md) |
+| `crates/kubiq/src/app/browser/space.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/app/canvas.rs` | [`features/chat.md`](../features/chat.md) |
 | `crates/kubiq/src/app/capture.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq/src/app/catalog.rs` | [`features/workbench.md`](../features/workbench.md) |
@@ -1981,6 +1995,8 @@ the documents in its row.
 | `crates/kubiq/src/ui/spaces/pick.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/places.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/settings.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq/src/ui/spaces/setup.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq/src/ui/spaces/step.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/stats/mod.rs` | [`features/stats.md`](../features/stats.md) |
 | `crates/kubiq/src/ui/stats/overview.rs` | [`features/stats.md`](../features/stats.md) |
 | `crates/kubiq/src/ui/stats/overview_side.rs` | [`features/stats.md`](../features/stats.md) |
@@ -2142,7 +2158,6 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/host_path.rs` |
 | `crates/kubiq-host/src/mcp/archify.rs` |
 | `crates/kubiq-host/src/mcp/discovery.rs` |
-| `crates/kubiq-host/src/mcp/space_user.rs` |
 | `crates/kubiq-host/src/mcp/sql/blobs.rs` |
 | `crates/kubiq-host/src/mcp/sql/encode.rs` |
 | `crates/kubiq-host/src/mcp/sql/mod.rs` |
@@ -2161,7 +2176,6 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/search/ceiling.rs` |
 | `crates/kubiq-host/src/search/fallback.rs` |
 | `crates/kubiq-host/src/search/mod.rs` |
-| `crates/kubiq-host/src/spaces/instances.rs` |
 | `crates/kubiq-host/src/store/browser_history.rs` |
 | `crates/kubiq-host/src/tasksrc/scenario.rs` |
 | `crates/kubiq-host/src/tests/run.rs` |
@@ -2321,10 +2335,8 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/ui/spaces/panels.rs` |
 | `crates/kubiq/src/ui/spaces/results.rs` |
 | `crates/kubiq/src/ui/spaces/running.rs` |
-| `crates/kubiq/src/ui/spaces/setup.rs` |
 | `crates/kubiq/src/ui/spaces/shell.rs` |
 | `crates/kubiq/src/ui/spaces/stats.rs` |
-| `crates/kubiq/src/ui/spaces/step.rs` |
 | `crates/kubiq/src/ui/spaces/surface.rs` |
 | `crates/kubiq/src/ui/spaces/tone.rs` |
 | `crates/kubiq/src/ui/spaces/tsx.rs` |

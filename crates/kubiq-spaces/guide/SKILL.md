@@ -115,6 +115,8 @@ browser and a bridge. Use one for the single view that needs it, and keep its co
 * A surface id, a node id and a row key are stable names from your data. An index is not a name.
 * Never block. A step that runs longer than `limits.step_ms` is stopped. Split long work with a timer.
 * Say what happened when a power is missing or refused. An empty panel is a bug.
+* A call can open a dialog of Kubiq, and a run or a write does so each time. Make such a call from an action
+  of the user, and catch `denied`.
 * If a type and this guide disagree, `kubiq.d.ts` and `a2ui.d.ts` are right.
 
 ## Pages
