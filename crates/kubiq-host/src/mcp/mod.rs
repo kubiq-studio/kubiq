@@ -74,6 +74,8 @@
 //!   round trip to the run loop on a thread of their own; `create_workspace` only for a definition
 //!   that grants `may_create_workspace`
 //!
+//! - `agents`: the `kubiq-agents` server, how one agent sees the others: a list, and one agent's
+//!   runtime, context, tasks and transcript, inside its definition's reach
 //! - `code_nav`: the `kubiq-nav` server, code navigation for every hosted agent —
 //!   `find_definition`, `find_references` and `project_symbols` — answered on the call's own thread
 //!   by [`crate::nav`]'s lookups, against the scope the run loop resolves for the agent's folder
@@ -94,6 +96,7 @@
 //! is posted to every window as the same work-family message a click would have produced, so the
 //! board redraws without the coordinator answering a question.
 
+pub mod agents;
 mod archify;
 mod ask;
 pub mod auth;
@@ -143,6 +146,7 @@ pub use sql::SqlReach;
 #[cfg(not(feature = "db"))]
 pub enum SqlReach {}
 
+pub use agents::{AgentRow, AgentsAsk, reach as agents_reach};
 pub use archify::slug;
 pub use canvas::reach as canvas_reach;
 pub use catalogue::{canonical, catalogue, knows};

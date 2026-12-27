@@ -973,6 +973,12 @@ pub trait AgentKill: Send + Sync {
     /// Idempotent as far as callers are concerned: killing a process that has
     /// already exited is not an error.
     fn kill(&self) -> crate::Result<()>;
+
+    /// The id of that process, so an embedder can say what it costs the machine. `None` where the
+    /// bridge cannot name it. The harness can run below a wrapper, so this is the root of a tree.
+    fn pid(&self) -> Option<u32> {
+        None
+    }
 }
 
 /// A live, harness-specific bridge between `am` and one running agent

@@ -39,6 +39,15 @@ impl AppState {
             None => (Vec::new(), None),
         };
 
+        // An agent that coordinates several projects sees only the open ones, and the host cannot
+        // tell which those are.
+        if self.held_said != held {
+            self.held_said = held.clone();
+            self.bus.send(Message::ProjectsHeld {
+                projects: held.clone(),
+            });
+        }
+
         // A workspace the window switched away from stays open while its project is held here.
         self.settle_background_roots(&held, cx);
         let gone: Vec<ProjectId> = self

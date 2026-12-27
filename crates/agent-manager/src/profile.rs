@@ -112,6 +112,10 @@ pub struct Profile {
     /// tools. Recorded only, never read by the library, the same posture as `disabled`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub may_create_workspace: Option<bool>,
+    /// Which other agents a run of this profile may see through the embedder's own tools, in the
+    /// embedder's words. Recorded only, never read by the library, the same posture as `disabled`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<String>,
     /// Whether the agent prompt replaces the harness system prompt (`true`) or is appended to
     /// it. Never read by the library: the embedder composes the prompt and picks the mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -726,6 +730,9 @@ pub fn flatten(chain: &[Profile]) -> Profile {
         }
         if profile.may_create_workspace.is_some() {
             acc.may_create_workspace = profile.may_create_workspace;
+        }
+        if profile.reach.is_some() {
+            acc.reach = profile.reach.clone();
         }
         if profile.override_system_prompt.is_some() {
             acc.override_system_prompt = profile.override_system_prompt;

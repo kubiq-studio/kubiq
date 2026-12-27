@@ -1841,6 +1841,10 @@ extending one that is ticked can un-mention it.
 through the `project-info` MCP server. The hint says so in one line. The flag is read forward from
 the opened definition, so a save never clears it.
 
+**An `Agents it can see` row sits under it** (`D318`): `Family`, `Project` or `Open projects`. It
+writes `AgentDefinition::reach`, which says what a run reads through the `kubiq-agents` MCP server.
+The server itself is a tick in the MCPs panel. A project definition is not offered `Open projects`.
+
 **A `Tags` block and a `Disabled` checkbox sit under it, and they are the record's own answers.**
 The block draws the standard tags (`coordinator`, `planner`, `worker`) as toggle pills, any custom
 tag as a removable chip, and a free-text `Add`; the settings rows of the definitions list show a

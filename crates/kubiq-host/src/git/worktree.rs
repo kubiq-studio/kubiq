@@ -310,7 +310,7 @@ fn record_at<'a>(records: &'a [WorkspaceRecord], path: &Path) -> Option<&'a Work
 }
 
 /// Uncommitted changes in the working tree at `path`: modified, staged and untracked files.
-fn changes(path: &Path) -> Option<u32> {
+pub(crate) fn changes(path: &Path) -> Option<u32> {
     let repo = Repository::open(path).ok()?;
     let mut opts = StatusOptions::new();
     opts.include_untracked(true)

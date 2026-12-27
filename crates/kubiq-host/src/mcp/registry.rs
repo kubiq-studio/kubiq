@@ -20,6 +20,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, RwLock};
 
 use kubiq_proto::ids::TaskId;
+use kubiq_proto::messages::AgentReach;
 
 use super::proxy::{ProxyTarget, Upstream};
 
@@ -68,6 +69,10 @@ pub struct AgentFacts {
     /// [`kubiq_proto::messages::AgentDefinition::may_create_workspace`]). False for a pane and
     /// for a run with no definition.
     pub may_create_workspace: bool,
+    /// Which agents it sees through `kubiq-agents`
+    /// ([`kubiq_proto::messages::AgentDefinition::reach`]). The narrowest for a pane and for a run
+    /// with no definition.
+    pub reach: AgentReach,
 }
 
 /// The project half of the same snapshot, as `project_info` answers it.

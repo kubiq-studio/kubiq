@@ -21,7 +21,7 @@ use gpui::{
 use gpui_component::input::Textarea;
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::mcp::{McpAuthStatus, McpInfo};
-use kubiq_proto::messages::{AgentTypeInfo, STANDARD_AGENT_TAGS, TAG_DOC};
+use kubiq_proto::messages::{AgentReach, AgentTypeInfo, STANDARD_AGENT_TAGS, TAG_DOC};
 
 use crate::app::{AppState, DialogConfirm, SubmitSearch};
 use crate::state::Layer;
@@ -34,7 +34,7 @@ use crate::state::workspace::next_branch_name;
 use crate::theme;
 use crate::ui::kit::menu::{MENU_ANCHOR_UP, MODAL_MENU_LAYER};
 use crate::ui::kit::{
-    Picker, PickerStyle, Status, check_box, choice_pill, elided, field, ghost_button, hint_row,
+    Picker, PickerStyle, Status, check_box, choice_group, choice_pill, elided, field, ghost_button, hint_row,
     label_hint, loading, modal, modal_note, primary_button, prompt_modal, removable_tag,
     section_label, slab, status_line, toggle_pill,
 };
@@ -45,6 +45,21 @@ use kubiq_proto::workspace::WorkspaceRefusal;
 /// How wide every control in the right-hand column is drawn. One width for all of them, so the
 /// column of pickers reads as a column rather than as a ragged edge.
 const CONTROL_WIDTH: f32 = crate::theme::SETTINGS_CONTROL_WIDTH;
+
+/// What the **Agents it can see** row calls a reach, and its tooltip.
+fn reach_label(reach: AgentReach) -> (&'static str, Option<&'static str>) {
+    match reach {
+        AgentReach::Family => (
+            "Family",
+            Some("Itself, the agents that started it, and the agents that it started."),
+        ),
+        AgentReach::Project => ("Project", Some("Every agent of its project.")),
+        AgentReach::Kubiq => (
+            "Open projects",
+            Some("Every agent of every open project, and what each one said."),
+        ),
+    }
+}
 
 /// The modal. Its body is [`body`]; only the title and the footer are its own.
 pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
@@ -1181,6 +1196,43 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
                                 this.toggle_new_agent_may_create_workspace(cx);
                             }
                         }),
+                    ))
+                    .into_any_element(),
+            )),
+        );
+
+        // A project definition can come from a cloned repository, so the host caps it at its project,
+        // and the row does not offer more.
+        let offered = match form.project {
+            Some(_) => &AgentReach::ALL[..2],
+            None => &AgentReach::ALL[..],
+        };
+        let labels: Vec<(&str, Option<&str>)> = offered.iter().map(|it| reach_label(*it)).collect();
+        let at = offered.iter().position(|it| *it == form.reach);
+        let view = cx.entity();
+        rows = rows.child(
+            div().when(!live, |this| this.opacity(0.5)).child(hint_row(
+                "new-agent-reach-hint",
+                "Agents it can see",
+                "What its runs read through the kubiq-agents MCP server: state, process, context \
+                 and tasks. Tick that server below to use it.",
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_end()
+                    .w(px(CONTROL_WIDTH))
+                    .child(choice_group(
+                        "new-agent-reach",
+                        &labels,
+                        at.unwrap_or(offered.len() - 1),
+                        true,
+                        move |ix, _, cx| {
+                            if live {
+                                view.update(cx, |this, cx| {
+                                    this.set_new_agent_reach(AgentReach::ALL[ix], cx)
+                                });
+                            }
+                        },
                     ))
                     .into_any_element(),
             )),

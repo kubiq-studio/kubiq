@@ -573,6 +573,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G661 | The outline tree has no keyboard navigation. The arrow keys do not move between rows or fold one. A row answers only the pointer. | [`features/workbench-ide.md`](./features/workbench-ide.md) |
 | G662 | The outline does not mark a Markdown section that holds a broken link. The design shows a chip for it. The outline reads one buffer and cannot see if a target file exists. | [`features/workbench-ide.md`](./features/workbench-ide.md) |
 | G663 | The outline does not list some members: Rust tuple struct fields and associated types, TypeScript module-level values, C# events and operators, PHP promoted properties, Go embedded fields, and C `#define` names. | [`features/workbench-ide.md`](./features/workbench-ide.md) |
+| G664 | `ProjectsHeld` goes to the local host only, so an agent on a remote host sees no other project there, whatever its reach | [`tech/transport-contract.md`](./tech/transport-contract.md) |
 
 ## Related docs
 

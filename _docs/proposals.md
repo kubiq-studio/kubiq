@@ -5,7 +5,7 @@ kind: meta
 status: current
 summary: The index of every proposal under `inbox/`, grouped by what the tree holds — implemented, partially implemented, or proposed only — with one line on where each one stands.
 read_when: you want to know whether an idea has a proposal, how much of it is built, or which proposal to pick up next
-updated: 2026-12-24
+updated: 2026-12-27
 verified: 2026-12-24
 depends_on: [meta-librarian]
 ---
@@ -18,8 +18,8 @@ The folder states the status:
 | Folder | Status | Documents |
 |---|---|---|
 | `inbox/completed/` | Implemented. The shape can differ from the text | 18, and 21 finished working notes |
-| `inbox/partial/` | Partially implemented. A block at the top lists what is done and what is missing | 45 |
-| `inbox/backlog/` | Proposed only. No part is in the tree | 17 |
+| `inbox/partial/` | Partially implemented. A block at the top lists what is done and what is missing | 46 |
+| `inbox/backlog/` | Proposed only. No part is in the tree | 16 |
 
 A proposal is a record of a design. It does not own facts about the product. The features and tech
 documents own them. Open work on a proposal also has rows in [`backlog.md`](./backlog.md).
@@ -39,6 +39,7 @@ commit. Then update its row here. When the status changes, move the file and its
 | [Code navigation (go to definition, find references, file structure)](./inbox/partial/code-navigation-proposal.md) | Go to definition, find references, project symbols and an outline from a local code engine. | The engine, host lookup, gestures, References panel, Outline and MCP server are built. Query history and tier label are not. |
 | [Configuration and persistence](./inbox/partial/config-persistence-proposal.md) | Which durable state Kubiq stores and where: the movable config root, the store traits, and project bindings to library definitions. | The config root, catalogue and preference stores are built. Per-project bindings are not built. |
 | [Control dashboard implementation spec](./inbox/partial/new-dashboard.md) | A new dashboard with agent overview, actions, activity and token usage. | Overview and token usage are built. Cost, number shortcuts, focus keeping and animation are absent. |
+| [Cross-agent operations, and one Kubiq agent over every project](./inbox/partial/cross-agent-operations-proposal.md) | Hosted agents start, message, inspect and stop each other, as interactive or background children, and one Kubiq-scoped agent reaches the tasks, wiki and agents of each open project, and proposes to open or create others. | Phase 1 is built: `agent_list`, `agent_inspect` and the reach of a definition. Messages, approvals, spawn and the Kubiq agent are not. |
 | [Data connectors, the engine and auth layers behind storage and database explorers](./inbox/partial/data-connectors-proposal.md) | One engine, credential, host and wire architecture for object stores and databases, with a driver registry and an Entra sign-in. | Storage drivers, document databases and Entra are built. The generic driver model for database engines is not. |
 | [Data explorers, the interface and agent usage of data connectors](./inbox/partial/data-explorers-proposal.md) | The interface and agent side of data connectors: the Storage rail mode, document views in DB mode, connection forms and MCP servers. | Storage mode, the document tab and the store MCP servers are built. Some actions and the generic database form are not. |
 | [Every long list in the interface is built whole, every frame](./inbox/partial/render-velocity-proposal.md) | Stop building long lists whole on every frame, and make streamed tokens redraw less. | Phases 0, 1 and 2 step 1 are in the tree. Only phase 2 step 2 is absent. |
@@ -87,7 +88,6 @@ commit. Then update its row here. When the status changes, move the file and its
 | [A web interface served by the host, read-only observers first](./inbox/backlog/web-interface-proposal.md) | A browser interface served by the host, with read-only observers first. | Nothing is built. Searched for `ClientRole`, `observer_may_send`, `Watch`, `ConversationHistory`, a `/ws` route and a `web/` bundle. |
 | [Agentic multi-language debugging through DAP](./inbox/backlog/debugger-proposal.md) | A Debug Adapter Protocol client with one adapter per language, shared by a person in IDE mode and an agent through MCP. | Nothing is built. Searched for `kubiq-dap`, DAP, debug adapters, breakpoints, a `Debug` family and `kubiq-debug`. |
 | [block future incompatibility — alternatives](./inbox/backlog/block-future-incompatibility.md) | Options to remove the `block 0.1.6` Rust future-incompatibility warning, with a small vendored patch recommended. | Nothing is built. `vendor/` has no `block` patch, and `Cargo.lock` still has `block 0.1.6`. |
-| [Cross-agent operations, and one Kubiq agent over every project](./inbox/backlog/cross-agent-operations-proposal.md) | Hosted agents start, message, inspect and stop each other, as interactive or background children, and one Kubiq-scoped agent reaches the tasks, wiki and agents of each open project, and proposes to open or create others. | Nothing is built. `spawned_by` is on the wire and no caller sets it. Searched for `agent_spawn`, `agent_send`, `project_open` and a reach field. |
 | [Custom tests as QA checks (HTTP, SQL, script) that agents author and Kubiq executes](./inbox/backlog/qa-checks-proposal.md) | Declarative `http`, `sql` and `script` checks that agents write and Kubiq runs without a test framework. | Nothing is built. Searched for check kinds, `check_propose`, `check_run` and check files. The test worker it builds on exists. |
 | [Dynamic workspaces, a scriptable workbench](./inbox/backlog/dynamic-workspace-proposal.md) | Spaces: user or agent built dynamic workspaces with their own panels, scripts and data. | Nothing is built. Searched for a `kubiq-space` crate, `space.toml`, `.kubiqspace`, `SpaceHost` and `PanelKind::Space`. |
 | [Many interfaces on one host](./inbox/backlog/tui/multi-attach-proposal.md) | What a host owes several attached interfaces: a write lease per pane, one geometry, a first frame for a joiner and safe disconnect. | Nothing is built. Panes have one owner, and `client_gone` still stops them. |

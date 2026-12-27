@@ -7455,6 +7455,28 @@ user had to learn both.
 **Cost:** the code of a package or an example has no view. The user clones it to read it. In the IDE the side
 panels of a space stay inside its tab, because the docks there belong to the project.
 
+### D318 — An agent sees other agents through a reach, and the host keeps a digest of each one
+
+The `kubiq-agents` MCP server lists the other agents and inspects one of them. It only reads.
+
+- **`AgentDefinition::reach` is the permission**: the family, the project, or every open project. An agent
+  outside the reach is answered as one that does not exist.
+- **A project definition is capped at its project.** Its file can come from a cloned repository. A global
+  definition reads its whole `extends` chain from the global store, so a project cannot widen it by a name.
+- **The host keeps a digest of each conversation** (`crates/kubiq-host/src/digest.rs`): the turn, the open
+  tools, the to-do list, the context, the spend and the last 60 entries. The pump feeds it the updates that it
+  sends to the window. It is in memory only.
+- **The transcript and the titles of tool calls are narrower**: the agent itself, an agent that started it,
+  and the widest reach.
+- **Never answered:** the arguments and the environment of a process, and the run directory.
+- **A window tells the host the projects it holds** (`ProjectsHeld`). The host knew only the one on screen.
+
+**Why:** an agent that coordinates others must know who waits, who failed and who is free. The window alone
+knew that. A closed project stays closed to agents.
+
+**Cost:** each chunk takes one more lock, and each conversation holds up to 60 entries of 8,000 characters.
+The state is derived twice, in the window and in the host.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

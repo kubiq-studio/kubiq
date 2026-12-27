@@ -36,7 +36,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use kubiq_proto::conversation::ConfigChoice;
 use kubiq_proto::ids::{PaneId, ProjectId};
 use kubiq_proto::messages::{
-    AccountInfo, AgentDefinition, AgentTypeInfo, LoginStatus, TAG_COORDINATOR, TAG_DOC,
+    AccountInfo, AgentDefinition, AgentReach, AgentTypeInfo, LoginStatus, TAG_COORDINATOR, TAG_DOC,
     TAG_PLANNER, TAG_WORKER,
 };
 use kubiq_proto::projects::{TrustKind, UntrustedItem};
@@ -258,6 +258,16 @@ fn canonical_mcps(saved: Vec<String>) -> Vec<String> {
         }
     }
     out
+}
+
+/// The reach a record asks for. `in_project` is a definition that belongs to a project: it can come
+/// from a cloned repository, so it never reaches another project.
+fn capped_reach(word: Option<&str>, in_project: bool) -> AgentReach {
+    let reach = word.map(AgentReach::parse).unwrap_or_default();
+    match in_project {
+        true => reach.min(AgentReach::Project),
+        false => reach,
+    }
 }
 
 fn apply_role_mcps(definition: &mut AgentDefinition) {
@@ -1057,6 +1067,7 @@ impl Agents {
                     tags: record.tags,
                     disabled: record.disabled.unwrap_or(false),
                     may_create_workspace: record.may_create_workspace.unwrap_or(false),
+                    reach: capped_reach(record.reach.as_deref(), project.is_some()),
                     override_system_prompt: record.override_system_prompt.unwrap_or(false),
                     grants: record
                         .extra_rw
@@ -1178,6 +1189,35 @@ impl Agents {
         let store =
             ScopedProfileStore::new(&global, scoped.as_ref().map(|it| it as &dyn ProfileStore));
         flattened(&store, id).is_some_and(|record| record.may_create_workspace == Some(true))
+    }
+
+    /// Which agents a run of a definition sees through `kubiq-agents`. The definition is found as
+    /// the run finds it: the project's own, then a harness agent in `local`, then the global one.
+    /// The narrowest reach for an id that no store holds.
+    pub fn definition_reach(
+        &self,
+        id: &str,
+        project: Option<ProjectId>,
+        local: Option<&Path>,
+    ) -> AgentReach {
+        let global = self.definition_store();
+        let scoped = project.map(|project| self.project_definition_store(project));
+        let in_store = scoped
+            .as_ref()
+            .is_some_and(|store| !matches!(store.profile(id), Ok(None)));
+        if !in_store
+            && let Some(record) = crate::trust::local_records(local, &[])
+                .into_iter()
+                .find(|record| record.id == id)
+        {
+            return capped_reach(record.reach.as_deref(), true);
+        }
+        // A global definition reads its whole `extends` chain from the global store: a parent that a
+        // project shadows must not widen it.
+        let scoped = scoped.as_ref().filter(|_| in_store);
+        let store = ScopedProfileStore::new(&global, scoped.map(|it| it as &dyn ProfileStore));
+        let reach = flattened(&store, id).and_then(|record| record.reach);
+        capped_reach(reach.as_deref(), in_store)
     }
 
     /// The named definition with its `extends` chain folded in, through the run's scope. `None` for
@@ -1311,6 +1351,12 @@ impl Agents {
                 tags: definition.tags,
                 disabled: definition.disabled.then_some(true),
                 may_create_workspace: definition.may_create_workspace.then_some(true),
+                reach: Some(capped_reach(
+                    Some(definition.reach.as_str()),
+                    definition.project.is_some(),
+                ))
+                .filter(|reach| !reach.is_default())
+                .map(|reach| reach.as_str().to_string()),
                 override_system_prompt: definition.override_system_prompt.then_some(true),
                 extra_rw: definition
                     .grants
@@ -1511,6 +1557,7 @@ impl Agents {
         ] {
             self.save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 id: id.to_string(),
                 description: Some(description.to_string()),
@@ -3421,6 +3468,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 project: Some(project),
                 ..a_definition("taken2")
@@ -3478,6 +3526,7 @@ mod tests {
 
         let info = |id: &str, project: Option<ProjectId>| AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
             override_system_prompt: false,
             project,
             ..a_definition(id)
@@ -3549,6 +3598,7 @@ mod tests {
 
         let info = |mcps: &[&str], project: Option<ProjectId>| AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
             override_system_prompt: false,
             mcps: mcps.iter().map(|it| it.to_string()).collect(),
             project,
@@ -3592,6 +3642,7 @@ mod tests {
         };
         let info = |paths: &[&str], project: Option<ProjectId>| AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
             override_system_prompt: false,
             grants: paths.iter().map(|path| grant(path)).collect(),
             project,
@@ -3637,6 +3688,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 project: Some(project),
                 ..a_definition("review")
@@ -3675,6 +3727,7 @@ mod tests {
         let folder = Path::new("/work/demo");
         let definition = AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
             override_system_prompt: false,
             grants: ["/work/demo/target", "/data/a"]
                 .iter()
@@ -3718,6 +3771,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 skills: vec!["pdf".to_string(), "review".to_string()],
                 ..a_definition("wrote")
@@ -3726,6 +3780,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 skills: vec!["local".to_string()],
                 project: Some(project),
@@ -3786,6 +3841,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 skills: vec!["review".to_string()],
                 ..a_definition("setup")
@@ -3926,6 +3982,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 skills: vec!["x".to_string()],
                 ..a_definition("parent")
@@ -4023,6 +4080,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 tags: vec![
                     TAG_COORDINATOR.to_string(),
@@ -4060,6 +4118,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 tags: vec![TAG_DOC.to_string()],
                 mcps: vec!["kubiq-help".to_string()],
@@ -4081,6 +4140,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 description: Some("Reviews pull requests against the style guide.".to_string()),
                 ..a_definition("reviewer")
@@ -4112,6 +4172,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 disabled: true,
                 ..a_definition("retired")
@@ -4119,6 +4180,41 @@ mod tests {
             .unwrap();
 
         assert!(agents.definitions().unwrap()[0].disabled);
+    }
+
+    /// A definition that belongs to a project can come from a cloned repository: whatever its file
+    /// says, and whatever it shadows, its runs never see another project.
+    #[test]
+    fn only_a_global_definition_reaches_every_open_project() {
+        let root = tempfile::TempDir::new().unwrap();
+        let agents = with_a_harness(root.path());
+        let project = ProjectId::generate();
+        let record = |id: &str, reach: Option<&str>, extends: Option<&str>| DefinitionRecord {
+            id: id.to_string(),
+            reach: reach.map(str::to_string),
+            extends: extends.map(str::to_string),
+            ..Default::default()
+        };
+        let global = agents.definition_store();
+        let scoped = agents.project_definition_store(project);
+        global.save(&record("wide", Some("kubiq"), None)).unwrap();
+        global.save(&record("base", None, None)).unwrap();
+        global.save(&record("child", None, Some("base"))).unwrap();
+        // The project's own files: one that asks for everything, one that inherits it, and one that
+        // shadows the parent of a global definition.
+        scoped.save(&record("greedy", Some("kubiq"), None)).unwrap();
+        scoped.save(&record("heir", None, Some("wide"))).unwrap();
+        scoped.save(&record("base", Some("kubiq"), None)).unwrap();
+
+        let reach = |id| agents.definition_reach(id, Some(project), None);
+        assert_eq!(reach("wide"), AgentReach::Kubiq);
+        assert_eq!(reach("greedy"), AgentReach::Project);
+        assert_eq!(reach("heir"), AgentReach::Project);
+        assert_eq!(reach("child"), AgentReach::Family);
+        assert_eq!(reach("nobody"), AgentReach::Family);
+        // The interface reads the capped value too.
+        let listed = agents.project_definitions(project, None);
+        assert!(listed.iter().flatten().all(|it| it.reach <= AgentReach::Project));
     }
 
     /// `may_create_workspace` is kept like `disabled`, and the run's MCP facts read it (D252).
@@ -4130,6 +4226,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: true,
+                reach: Default::default(),
                 override_system_prompt: false,
                 ..a_definition("builder")
             })
@@ -4160,6 +4257,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 mcps: vec!["kubiq-kb".to_string()],
                 tags: vec![TAG_WORKER.to_string()],
@@ -4312,6 +4410,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 mode: Some("plan".to_string()),
                 ..worker
@@ -4413,6 +4512,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 disabled: true,
                 ..scoped[0].clone()
@@ -4449,6 +4549,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 project: Some(project),
                 prompt: Some("be brief".to_string()),
@@ -4466,6 +4567,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 project: Some(project),
                 agent_type: "codex".to_string(),
@@ -4487,6 +4589,7 @@ mod tests {
     fn a_definition(id: &str) -> AgentDefinition {
         AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
             override_system_prompt: false,
             id: id.to_string(),
             description: None,
@@ -4665,6 +4768,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 grants: vec![Grant {
                     path: at("from-definition"),

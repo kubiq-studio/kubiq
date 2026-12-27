@@ -948,6 +948,7 @@ fn picking_a_harness_on_a_definition_form_keeps_its_scope_and_words(cx: &mut Tes
     let project = fixture.project;
     let definition = kubiq_proto::messages::AgentDefinition {
         may_create_workspace: false,
+        reach: Default::default(),
         override_system_prompt: false,
         id: "mine".to_string(),
         description: Some("for reviews".to_string()),

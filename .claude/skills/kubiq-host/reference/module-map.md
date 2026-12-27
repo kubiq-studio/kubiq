@@ -42,7 +42,9 @@ database service: `mod.rs` `Db`, `store.rs`, `secrets.rs`, `session.rs`, `jobs.r
 | `conversations`, `conversation_owners`, `pending_conversations` | The agents skill's; the same two routing reasons as panes |
 | `logins: HashMap<PaneId, PendingLogin>` | Whether an account's sign-in worked (`D194`) is only answerable once its process exits — the pending entry carries the harness, the account and its home |
 | `active_searches`, `active_suggests`, `active_navs` | `Arc<AtomicBool>` cancel flags, doubling as "this is over" — the worker sets the flag on its way out. The next request reaps set entries; `active_navs` is also reaped every turn of the run loop (`reap_navs`) |
-| `workspace_asks`, `code_asks` | Channels from the MCP listener's call threads to the run loop: `project-info`'s workspace tools and `kubiq-nav`'s scope ask, drained every turn (`collect_workspace_asks`, `collect_code_asks`) |
+| `workspace_asks`, `agents_asks`, `code_asks` | Channels from the MCP listener's call threads to the run loop: `project-info`'s workspace tools and `kubiq-nav`'s scope ask, drained every turn (`collect_workspace_asks`, `collect_code_asks`) |
+| `held_projects: HashMap<ClientId, Vec<ProjectId>>` | The projects each window holds (`ProjectsHeld`, `D318`). `watchers` knows only the one on screen |
+| `digests: HashMap<AgentId, digest::Shared>` | What each conversation does now, for `kubiq-agents`. It outlives the process and goes with the conversation |
 | `started: Instant` | Uptime, measured from the coordinator's thread rather than from `main` |
 | `agents_this_run: usize` | A counter, not a length: what it counts has gone |
 | `usage: Option<Arc<Usage>>` | `None` when the database would not open — an unwritable root costs token history, never the session |

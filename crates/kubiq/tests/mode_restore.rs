@@ -1907,6 +1907,37 @@ fn a_closed_project_closes_its_extension_panels(cx: &mut TestAppContext) {
     assert_eq!(CLOSED.load(SeqCst), 1);
 }
 
+/// The host hears which projects the window holds, and not only the one on screen: an agent that
+/// coordinates several projects sees the open ones and no other (`D318`).
+#[gpui::test]
+fn the_host_hears_the_projects_a_window_holds(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let last = |fixture: &Fixture| {
+        let mut last = None;
+        while let Ok(event) = fixture
+            .host
+            .recv_timeout(std::time::Duration::from_millis(50))
+        {
+            if let bus::FromClient::Said {
+                message: Message::ProjectsHeld { projects },
+                ..
+            } = event
+            {
+                last = Some(projects);
+            }
+        }
+        last
+    };
+    let first = fixture.project;
+    let second = fixture.also_holding(cx);
+    fixture.activate(second, cx);
+    assert_eq!(last(&fixture), Some(vec![first, second]));
+    fixture.activate(first, cx);
+    assert_eq!(last(&fixture), None, "a switch closes nothing");
+    fixture.gesture(cx, move |state, _, cx| state.close_project(first, true, cx));
+    assert_eq!(last(&fixture), Some(vec![second]));
+}
+
 /// The page fills a full screen window, and the dock does not change. A double Escape puts the
 /// window back.
 #[gpui::test]

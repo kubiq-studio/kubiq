@@ -233,6 +233,7 @@ fn what_the_harness_says_reaches_the_bus_in_order() {
         flags(),
         None,
         None,
+        Default::default(),
     );
     let messages = drain(&client, 4);
 
@@ -332,6 +333,7 @@ fn an_acp_replay_is_undated_and_what_follows_it_is_dated() {
         flags(),
         None,
         None,
+        Default::default(),
     );
     let ats: Vec<Option<i64>> = drain(&client, 3)
         .into_iter()
@@ -376,6 +378,7 @@ fn a_tool_call_and_its_completion_keep_the_same_id() {
         flags(),
         None,
         None,
+        Default::default(),
     );
     let messages = drain(&client, 3);
 
@@ -419,6 +422,7 @@ fn a_prompt_reaches_a_bridge_the_pump_thread_owns() {
         flags(),
         None,
         None,
+        Default::default(),
     );
     assert!(conversation.accepts_input());
 
@@ -447,6 +451,7 @@ fn a_one_shot_harness_refuses_a_second_turn() {
         flags(),
         None,
         None,
+        Default::default(),
     );
 
     assert!(!conversation.accepts_input());
@@ -475,6 +480,7 @@ fn two_conversations_share_one_bus_without_interleaving() {
         flags(),
         None,
         None,
+        Default::default(),
     );
     let b = Conversation::start(
         second,
@@ -487,6 +493,7 @@ fn two_conversations_share_one_bus_without_interleaving() {
         flags(),
         None,
         None,
+        Default::default(),
     );
 
     let messages = drain(&client, 6);
@@ -527,6 +534,7 @@ fn a_pump_continues_from_its_start_seq() {
         flags(),
         None,
         None,
+        Default::default(),
     );
     let messages = drain(&client, 1);
 
@@ -557,6 +565,7 @@ fn a_quiet_stop_sends_no_conversation_ended_and_returns_the_last_seq() {
         flags(),
         None,
         None,
+        Default::default(),
     );
 
     tx.send(Some(text("hello"))).unwrap();
@@ -603,6 +612,7 @@ fn a_stop_that_is_not_quiet_still_sends_conversation_ended() {
         flags(),
         None,
         None,
+        Default::default(),
     );
     conversation.stop(false);
 
@@ -630,6 +640,7 @@ fn a_relaunch_after_an_unload_continues_the_conversations_own_sequence() {
         flags(),
         None,
         None,
+        Default::default(),
     );
     tx.send(Some(text("hello"))).unwrap();
     drain(&client, 1);
@@ -648,6 +659,7 @@ fn a_relaunch_after_an_unload_continues_the_conversations_own_sequence() {
         flags(),
         None,
         None,
+        Default::default(),
     );
     let messages = drain(&client, 1);
     assert!(matches!(
@@ -685,6 +697,7 @@ fn the_opening_reply_is_gathered_whole_and_published_when_the_turn_ends() {
         flags(),
         None,
         None,
+        Default::default(),
     );
     // Draining past the turn's own update means the pump has already published: the publish
     // happens before the send that carries `TurnEnded` onto the bus.
@@ -716,6 +729,7 @@ fn a_turn_of_only_subagent_prose_publishes_no_opening_reply() {
         flags(),
         None,
         None,
+        Default::default(),
     );
     drain(&client, 3);
 
@@ -769,6 +783,7 @@ fn accept_all_answers_the_permission_and_emits_nothing() {
         ConvFlags::new(id, true, false),
         None,
         None,
+        Default::default(),
     );
     // Two events in, one update out: the permission is answered here and never sent.
     let messages = drain(&client, 2);
@@ -825,6 +840,7 @@ fn accept_all_shows_a_request_it_has_no_allowing_answer_for() {
         ConvFlags::new(id, true, false),
         None,
         None,
+        Default::default(),
     );
     let messages = drain(&client, 1);
     assert!(
@@ -858,6 +874,7 @@ fn the_capture_writes_the_conversation_to_a_file() {
         ConvFlags::new(id, false, true),
         None,
         None,
+        Default::default(),
     );
     let path = kubiq_host::conversation::ConvFlags::dump_path_for(id);
     assert_eq!(
@@ -934,6 +951,7 @@ fn a_turn_ending_raises_the_dialogs_that_turn_registered() {
             voice: host_end.voice(),
         }),
         None,
+        Default::default(),
     );
 
     let raised = loop {
@@ -994,6 +1012,7 @@ fn a_failed_turn_drops_the_dialogs_it_registered() {
             voice: host_end.voice(),
         }),
         None,
+        Default::default(),
     );
 
     // The turn's own update still goes to the window; no question is said on the host's voice.
@@ -1077,6 +1096,7 @@ impl Drawing {
             flags(),
             None,
             Some(self.figures.feed(self.agent).into()),
+            Default::default(),
         );
         let mut updates = Vec::new();
         loop {

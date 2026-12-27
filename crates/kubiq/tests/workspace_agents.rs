@@ -510,6 +510,7 @@ fn launch_mission(
         Message::AgentDefinitions {
             definitions: vec![AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
                 override_system_prompt: false,
                 id: "worker".to_string(),
                 description: None,

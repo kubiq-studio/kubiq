@@ -2825,6 +2825,7 @@ fn plan_facts(rig: &Rig, agent: kubiq_proto::work::AgentId) -> crate::mcp::Agent
         mission: None,
         remote: None,
         may_create_workspace: false,
+        reach: Default::default(),
         project: crate::mcp::ProjectFacts {
             id: rig.project.to_string(),
             name: "P".into(),

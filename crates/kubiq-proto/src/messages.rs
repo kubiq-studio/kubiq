@@ -1397,6 +1397,13 @@ pub enum Message {
     // ── Project family: UI → host ───────────────────────────────────
     /// Every project in the catalogue, probed. Answered with [`Message::ProjectList`].
     ListProjects,
+    /// The projects this window holds now, whole each time it changes. No answer. The host learns
+    /// only the project on screen from everything else a window sends, and an agent whose reach is
+    /// [`AgentReach::Kubiq`] sees the agents of open projects and of no other. The host forgets a
+    /// window's list when the window goes.
+    ProjectsHeld {
+        projects: Vec<ProjectId>,
+    },
     /// Take a folder into the catalogue. A path that does not exist is refused; no folder is ever
     /// created. A folder already in the catalogue resolves to the project that is there. A
     /// temporary folder is never written to the catalogue and is forgotten once it closes.
@@ -6224,11 +6231,57 @@ pub struct AgentDefinition {
     /// without it gets a refusal from that tool.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub may_create_workspace: bool,
+    /// Which agents its runs see through the `kubiq-agents` MCP server. The host caps a
+    /// definition that belongs to a project at [`AgentReach::Project`].
+    #[serde(default, skip_serializing_if = "AgentReach::is_default")]
+    pub reach: AgentReach,
     /// When true, the agent prompt replaces the harness system prompt where the harness allows
     /// it (see [`AgentTypeInfo::system_prompt`]), and is appended to it otherwise. Default off:
     /// the prompt is appended.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub override_system_prompt: bool,
+}
+
+/// Which other agents an agent sees through the `kubiq-agents` MCP server.
+///
+/// Ordered from the narrowest to the widest, so a cap is a `min`.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub enum AgentReach {
+    /// Itself, the agents that started it, and the agents that it started.
+    #[default]
+    Family,
+    /// Every agent of its project.
+    Project,
+    /// Every agent of every open project. Only a global definition can have it: a project
+    /// definition can come from a cloned repository.
+    Kubiq,
+}
+
+impl AgentReach {
+    pub const ALL: [Self; 3] = [Self::Family, Self::Project, Self::Kubiq];
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The word a definition's record holds.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Family => "family",
+            Self::Project => "project",
+            Self::Kubiq => "kubiq",
+        }
+    }
+
+    /// The value of a record's word. An unknown word is the narrowest reach.
+    pub fn parse(word: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|reach| reach.as_str() == word.trim())
+            .unwrap_or_default()
+    }
 }
 
 /// How a prompt joins the harness system prompt. The proto-side twin of the library's

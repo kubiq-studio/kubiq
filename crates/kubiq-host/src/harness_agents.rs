@@ -15,7 +15,7 @@ use agent_manager::harness_agents::{self as files, AgentContent, LocalAgent as F
 use agent_manager::profile::{Profile, ProfileDefaults};
 use anyhow::{Result, bail};
 use kubiq_proto::ids::ProjectId;
-use kubiq_proto::messages::{AgentDefinition, LocalAgent};
+use kubiq_proto::messages::{AgentDefinition, AgentReach, LocalAgent};
 
 const HARNESS: &str = "harness";
 const ACCOUNT: &str = "account";
@@ -29,6 +29,7 @@ const TAGS: &str = "tags";
 const MISSION_ASSISTANT: &str = "mission-assistant";
 const DISABLED: &str = "disabled";
 const MAY_CREATE_WORKSPACE: &str = "may-create-workspace";
+const REACH: &str = "reach";
 const OVERRIDE_SYSTEM_PROMPT: &str = "override-system-prompt";
 
 fn list_of(value: Option<&String>) -> Vec<String> {
@@ -73,6 +74,12 @@ pub fn to_content(definition: &AgentDefinition) -> AgentContent {
         MAY_CREATE_WORKSPACE,
         definition.may_create_workspace.then(|| "true".to_string()),
     );
+    // A harness agent belongs to its project, so it never reaches another one.
+    let reach = definition.reach.min(AgentReach::Project);
+    put(
+        REACH,
+        (!reach.is_default()).then(|| reach.as_str().to_string()),
+    );
     put(
         OVERRIDE_SYSTEM_PROMPT,
         definition.override_system_prompt.then(|| "true".to_string()),
@@ -104,6 +111,10 @@ pub fn to_definition(agent: &Found, project: ProjectId, fallback: &str) -> Agent
         .unwrap_or_else(|| fallback.to_string());
     AgentDefinition {
         may_create_workspace: text(MAY_CREATE_WORKSPACE).as_deref() == Some("true"),
+        reach: text(REACH)
+            .map(|word| AgentReach::parse(&word))
+            .unwrap_or_default()
+            .min(AgentReach::Project),
         override_system_prompt: text(OVERRIDE_SYSTEM_PROMPT).as_deref() == Some("true"),
         id: agent.content.name.clone(),
         agent_type: harness,
@@ -159,6 +170,7 @@ fn record_of(content: &AgentContent, folder_harness: Option<&str>) -> Profile {
         disabled: (text(DISABLED).as_deref() == Some("true")).then_some(true),
         may_create_workspace: (text(MAY_CREATE_WORKSPACE).as_deref() == Some("true"))
             .then_some(true),
+        reach: text(REACH),
         override_system_prompt: (text(OVERRIDE_SYSTEM_PROMPT).as_deref() == Some("true"))
             .then_some(true),
         defaults: ProfileDefaults {
@@ -264,6 +276,7 @@ mod tests {
     fn definition(id: &str, project: ProjectId) -> AgentDefinition {
         AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
             override_system_prompt: false,
             id: id.to_string(),
             agent_type: "codex".into(),
@@ -305,6 +318,7 @@ mod tests {
         let project = ProjectId::generate();
         let allowed = AgentDefinition {
             may_create_workspace: true,
+            reach: AgentReach::Kubiq,
             ..definition("maker", project)
         };
         assert_eq!(
@@ -315,6 +329,7 @@ mod tests {
         save(dir.path(), &allowed, None, false).unwrap();
         let listed = definitions(dir.path(), project, "claude-code");
         assert!(listed[0].may_create_workspace);
+        assert_eq!(listed[0].reach, AgentReach::Project, "a file never asks for more");
         assert_eq!(records(dir.path())[0].may_create_workspace, Some(true));
         // A definition without the permission writes no key.
         assert!(!to_content(&definition("plain", project))

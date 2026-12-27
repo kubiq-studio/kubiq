@@ -8,8 +8,8 @@
 use kubiq_proto::conversation::ConfigChoice;
 use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::messages::{
-    AgentDefinition, AgentTypeInfo, CatalogueModel, SystemPromptMode, SystemPromptPick,
-    SystemPromptSupportInfo, TAG_COORDINATOR, TAG_DOC, TAG_WORKER,
+    AgentDefinition, AgentReach, AgentTypeInfo, CatalogueModel, SystemPromptMode,
+    SystemPromptPick, SystemPromptSupportInfo, TAG_COORDINATOR, TAG_DOC, TAG_WORKER,
 };
 use kubiq_proto::settings::Grant;
 use kubiq_proto::work::AgentId;
@@ -158,6 +158,9 @@ pub struct NewAgentForm {
     /// MCP server — [`AgentDefinition::may_create_workspace`] (D252). Drawn only under
     /// [`Purpose::AgentDefinition`].
     pub may_create_workspace: bool,
+    /// Which agents this definition's runs see through the `kubiq-agents` MCP server —
+    /// [`AgentDefinition::reach`]. Drawn only under [`Purpose::AgentDefinition`].
+    pub reach: AgentReach,
     /// Whether the agent prompt replaces the harness system prompt —
     /// [`AgentDefinition::override_system_prompt`]. Drawn only under [`Purpose::AgentDefinition`];
     /// a start carries the definition's answer.
@@ -495,6 +498,7 @@ impl NewAgentForm {
             remote: None,
             mission_assistant: false,
             may_create_workspace: false,
+            reach: Default::default(),
             override_system_prompt: false,
             tags: Vec::new(),
             disabled: false,
@@ -567,6 +571,7 @@ impl NewAgentForm {
             prompt: definition.prompt.clone().unwrap_or_default(),
             mission_assistant: definition.mission_assistant.unwrap_or(false),
             may_create_workspace: definition.may_create_workspace,
+            reach: definition.reach,
             override_system_prompt: definition.override_system_prompt,
             tags: definition.tags.clone(),
             disabled: definition.disabled,
@@ -586,6 +591,7 @@ impl NewAgentForm {
     pub fn as_definition(&self, id: String) -> AgentDefinition {
         AgentDefinition {
             may_create_workspace: self.may_create_workspace,
+            reach: self.reach,
             override_system_prompt: self.override_system_prompt,
             id,
             description: (!self.description.trim().is_empty())
@@ -1113,6 +1119,7 @@ mod tests {
     fn a_definition(mission_assistant: Option<bool>) -> AgentDefinition {
         AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
             override_system_prompt: false,
             id: "reviewer".to_string(),
             description: None,
@@ -1139,8 +1146,10 @@ mod tests {
     fn saving_a_definition_carries_the_workspace_grant_forward() {
         let mut definition = a_definition(None);
         definition.may_create_workspace = true;
+        definition.reach = AgentReach::Project;
         let form = NewAgentForm::from_definition(&definition, Purpose::AgentDefinition);
         assert!(form.may_create_workspace);
+        assert_eq!(form.as_definition("a".to_string()).reach, AgentReach::Project);
         assert!(
             form.as_definition("reviewer".to_string())
                 .may_create_workspace

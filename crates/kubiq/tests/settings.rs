@@ -993,6 +993,7 @@ fn drone_version_skew_compares_against_this_build() {
 fn a_definition(id: &str, project: Option<ProjectId>) -> kubiq_proto::messages::AgentDefinition {
     kubiq_proto::messages::AgentDefinition {
         may_create_workspace: false,
+        reach: Default::default(),
         override_system_prompt: false,
         id: id.to_string(),
         description: None,
@@ -1140,6 +1141,7 @@ fn a_tagged_definition(
 ) -> kubiq_proto::messages::AgentDefinition {
     kubiq_proto::messages::AgentDefinition {
         may_create_workspace: false,
+        reach: Default::default(),
         override_system_prompt: false,
         tags: tags.iter().map(|it| it.to_string()).collect(),
         ..a_definition(id, project)
@@ -2331,6 +2333,7 @@ fn toggling_a_definition_keeps_its_workspace_grant(cx: &mut TestAppContext) {
     fixture.said();
     let mut definition = a_definition("reviewer", None);
     definition.may_create_workspace = true;
+    definition.reach = kubiq_proto::messages::AgentReach::Kubiq;
     fixture.with(cx, |state, _, cx| {
         state.toggle_definition_disabled(definition, cx)
     });
@@ -2341,6 +2344,7 @@ fn toggling_a_definition_keeps_its_workspace_grant(cx: &mut TestAppContext) {
     let saved = saved.expect("the toggle saves the definition");
     assert!(saved.disabled, "it is switched off");
     assert!(saved.may_create_workspace, "and keeps its workspace grant");
+    assert_eq!(saved.reach, kubiq_proto::messages::AgentReach::Kubiq);
 }
 
 /// A gated ACP sibling beside an installed native wire takes nothing away from `Add agent`.

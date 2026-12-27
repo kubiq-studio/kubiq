@@ -11,6 +11,30 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 
 # Proposal — cross-agent operations, and one Kubiq agent over every project
 
+> **Implementation status, 2026-12-27: partially implemented.** Phase 1 (See) is built. Phases 2 to 6
+> are not. Where the text below states another status, this block is correct.
+>
+> **Done** (`D318`)
+>
+> - The `kubiq-agents` server with `agent_list` and `agent_inspect` (`mcp/agents.rs`).
+> - The digest of each conversation (`digest.rs`) and the process tree.
+> - `AgentDefinition::reach`, its row in the definition form, and the cap for a project definition.
+> - `ProjectsHeld`, which tells the host the open projects. §7.2 needs it.
+>
+> **Different from the text**
+>
+> - `run_dir` is not answered, because the harness's login is in it.
+> - The title of an open tool call follows the rule of the transcript. It can hold a whole command.
+> - A state `not_started` and a state `terminal` exist beside the six of §4.
+> - The exit code, the isolation and the servers of the definition itself are not in `launch`.
+>
+> **Missing**
+>
+> - Messages, approvals, spawn, stop and lineage. Until `spawned_by` has a caller, a `family` reach
+>   sees only the agent itself.
+> - The `project` argument, `kubiq-projects`, the system project and the shipped definition.
+> - The inspector in the interface.
+
 > **Implementation status, 2026-12-27: proposed only.** No agent can list, start, message, inspect
 > or stop another. The parts this design builds on are in the tree, and §1 names them.
 
@@ -78,7 +102,7 @@ The server is `kubiq-agents`, a `ServiceReach`. A definition must name it. It is
 An agent names another by its handle (`codex 2`), which is unique in a project. Across projects the
 form is `<project>/<handle>`. The id is also accepted.
 
-**Why MCP and not the `kubiq` CLI.** [`agent-definition-portability.md`](../partial/agent-definition-portability.md)
+**Why MCP and not the `kubiq` CLI.** [`agent-definition-portability.md`](./agent-definition-portability.md)
 §3 recommends a CLI. Since then `D246` gave each run a token, and each harness already takes the
 injected servers. MCP needs no new binary path, socket or process check. The handlers do not depend
 on the transport, so a CLI can call them later. Neither choice separates a harness's own subagent from its
@@ -146,7 +170,7 @@ under a lock. The window keeps its own reading. `agent_inspect` answers these se
 - **Command names only.** An argument list or an environment can hold a secret. Neither is returned.
 - **A value that nobody reported is absent.** It is not zero. A harness with no usage report says so.
 - **The ring is not the conversation record.** It has a fixed size and a restart empties it.
-  [`conversation-record.md`](../partial/conversation-record.md) is the durable form, and the
+  [`conversation-record.md`](./conversation-record.md) is the durable form, and the
   transcript section can read it when it exists.
 - **A pane** appears in the list with process and launch facts. It has no transcript, because its
   bytes are opaque. It cannot receive a message, because text written to its terminal corrupts the
@@ -179,6 +203,34 @@ it works with.
   chooses inside the limit. With no choice, a child is `background`.
 
 This is not the illustrator of `D293`. That is a hidden helper with one tool and no record.
+
+### 5.1 What the screens show
+
+Two facts have a mark, and the marks are independent. An `interactive` child has the second only.
+
+| Mark | Says | Where |
+|---|---|---|
+| **Background** | The agent works for its parent, and its composer is closed | The sidebar row, the head of the chat, the card in Teams |
+| **Controlled by *name*** | Another agent started it and gets its results | The same three. A click goes to that agent |
+
+- **In a chat**, a line under the head says "Background agent, controlled by `boss`", with **Take
+  over**. A message from an agent has the name of its sender, and does not look like one of the user.
+- **In Teams**, the card has the marks, and the line from the parent's card is the one that a parent
+  has today. A background card also has a dashed edge, because a mark is too small to read at a low zoom.
+- **After Take over**, the background mark goes. The second mark stays while the parent lives.
+- The marks use an icon and a word. They do not use colour alone, because colour says the activity.
+
+**All Teams puts the Kubiq agent alone on top.** It is in no project fence. Its card stands above
+all of them, in the middle, and a line goes from it to each agent that it controls, across the
+fences.
+
+- **Controlled** is an agent that it started, or one that it holds a lease to message (§6.1). The
+  second line is dashed. An agent that it only sees has no line, because then every card has one.
+- The arrangement packs the fences first and then places this card, so no arrangement changes. A
+  dragged fence takes its end of the line with it.
+- It shows while its conversation exists, whatever the filters of project and state hide. A line to a
+  hidden card is not drawn.
+- **Teams** of one project does not show it. The mark on the card names it.
 
 ## 6. What an agent may do
 
@@ -396,9 +448,9 @@ Each phase is useful alone.
 |---|---|---|
 | 1 | **See** | `AgentDigest`, the PID in the bridge, `agent_list`, `agent_inspect`, the field `reach`. Read only |
 | 2 | **Talk and approve** | The approval card and the leases, the inbox, `agent_send`, hop limit, message headers, the inbox count on a card |
-| 3 | **Start** | `agent_spawn`, `agent_report`, `agent_stop`, `interaction`, `delegates`, limits, lineage, edges in Teams |
+| 3 | **Start** | `agent_spawn`, `agent_report`, `agent_stop`, `interaction`, `delegates`, limits, lineage, the marks in the chat, the sidebar and Teams (§5.1) |
 | 4 | **Every open project** | The `project` argument with the open check, `kubiq-projects`, `project_open`, `project_create` |
-| 5 | **The Kubiq agent** | The system project, the shipped definition, its chat in Control |
+| 5 | **The Kubiq agent** | The system project, the shipped definition, its chat in Control, its card on top of All Teams (§5.1) |
 | 6 | **Later** | SQL and stores across projects, token budgets, drone projects, the CLI |
 
 Phase 4 needs phase 1 and the approvals of phase 2. If the Kubiq agent matters most, build 1, the
@@ -416,6 +468,8 @@ agents.
 | Task and wiki writes in another project | The same |
 | Reach of the Kubiq agent | Open projects. A project in history is only listed |
 | New projects | The agent proposes, the user confirms |
+| Background and controlled agents | Marked in the chat and in Teams (§5.1) |
+| The Kubiq agent in All Teams | Alone on top, with lines to the agents that it controls (§5.1) |
 
 **Open.** The text above uses the recommendation.
 
@@ -428,12 +482,12 @@ agents.
 
 ## Related docs
 
-- [`agent-graph-final.md`](../partial/agent-graph-final.md) — §6 and §8, the project manager role and
+- [`agent-graph-final.md`](./agent-graph-final.md) — §6 and §8, the project manager role and
   the first form of these tools. This proposal replaces its pull inbox with delivery between turns
-- [`agents-definitions.md`](../partial/agents-definitions.md) — the dimensions that `reach`,
+- [`agents-definitions.md`](./agents-definitions.md) — the dimensions that `reach`,
   `delegates` and `interaction` make concrete
-- [`agent-definition-portability.md`](../partial/agent-definition-portability.md) — grants for each
+- [`agent-definition-portability.md`](./agent-definition-portability.md) — grants for each
   function, which can refine `delegates` later
-- [`conversation-record.md`](../partial/conversation-record.md) — the durable transcript
+- [`conversation-record.md`](./conversation-record.md) — the durable transcript
 - [`../../tech/decisions.md`](../../tech/decisions.md) — `D102`, `D170`, `D175`, `D207`, `D210`,
   `D217`, `D230`, `D234`, `D235`, `D246`, `D252`, `D262`, `D293`

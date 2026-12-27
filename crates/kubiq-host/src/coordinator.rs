@@ -527,6 +527,16 @@ struct Coordinator {
         flume::Sender<crate::mcp::WorkspaceAsk>,
         flume::Receiver<crate::mcp::WorkspaceAsk>,
     ),
+    /// The `kubiq-agents` tools' asks, drained by [`Self::collect_agents_asks`].
+    agents_asks: (
+        flume::Sender<crate::mcp::AgentsAsk>,
+        flume::Receiver<crate::mcp::AgentsAsk>,
+    ),
+    /// The projects each window holds, from [`Message::ProjectsHeld`].
+    held_projects: HashMap<ClientId, Vec<ProjectId>>,
+    /// What each conversation does now ([`crate::digest`]), from its first launch in this run
+    /// until it ends. It outlives the process, so an unloaded conversation still answers.
+    digests: HashMap<AgentId, crate::digest::Shared>,
     /// The spaces of the windows, an engine each (`D312`).
     spaces: crate::spaces::Spaces,
     /// What the spaces ask of the catalogue, drained by [`Self::collect_spaces_asks`] every turn of
@@ -1464,6 +1474,7 @@ impl Coordinator {
         );
         // The agents' workspace tools reach the run loop through this channel (D252).
         let workspace_asks = flume::unbounded();
+        let agents_asks = flume::unbounded();
         // The agents' code navigation tools reach the run loop through this one.
         let code_asks = flume::unbounded();
         // The spaces, built before the listener so `kubiq-spaces` reaches the engines of the windows.
@@ -1531,6 +1542,7 @@ impl Coordinator {
                 crate::mcp::discovery_reach(discoveries.clone()),
                 crate::mcp::figure_reach(figures.clone(), browser_reach, host.voice()),
                 crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
+                crate::mcp::agents_reach(agents_asks.0.clone(), host.voice()),
                 crate::mcp::code_reach(code_asks.0.clone(), host.voice()),
                 crate::mcp::spaces_reach(spaces.clone()),
                 crate::tasksrc::projects::agents::reach(item_tools.clone()),
@@ -1854,6 +1866,9 @@ impl Coordinator {
             removing: HashSet::new(),
             provisioning: HashMap::new(),
             workspace_asks,
+            agents_asks,
+            held_projects: HashMap::new(),
+            digests: HashMap::new(),
             spaces,
             spaces_asks,
             code_asks,
@@ -1985,6 +2000,7 @@ impl Coordinator {
             self.collect_scans();
             self.collect_workspaces();
             self.collect_workspace_asks();
+            self.collect_agents_asks();
             self.collect_provider_asks();
             self.collect_code_asks();
             self.collect_spaces_asks();
@@ -2174,6 +2190,7 @@ impl Coordinator {
         self.notebooks
             .submit(crate::notebook::Job::ClientGone(client));
         self.focused.remove(&client);
+        self.held_projects.remove(&client);
         // Its mission launches will never be answered, and it can be addressed no more.
         self.missions.lock().client_gone(client);
         for waiting in self.provisioning.values_mut() {
@@ -2644,6 +2661,9 @@ impl Coordinator {
             }
 
             // ── the project family ──────────────────────────────────
+            Message::ProjectsHeld { projects } => {
+                self.held_projects.insert(client, projects);
+            }
             Message::ListProjects => {
                 let reply = self.projects.list_projects();
                 self.answer(client, vec![reply]);
@@ -6704,6 +6724,18 @@ impl Coordinator {
         // server resolves it from the URL identity alone and there is no later moment to fill it
         // for the first call.
         let mission = self.settle_mission(pending.project_id, agent_id);
+        let local_agents = self.local_agents(pending.project_id);
+        let reach = pending
+            .definition
+            .as_deref()
+            .map(|id| {
+                self.agents.definition_reach(
+                    id,
+                    Some(pending.project_id),
+                    local_agents.as_deref(),
+                )
+            })
+            .unwrap_or_default();
         let may_create_workspace = pending.definition.as_deref().is_some_and(|id| {
             self.agents
                 .definition_may_create_workspace(id, Some(pending.project_id))
@@ -6723,8 +6755,14 @@ impl Coordinator {
             mission,
             remote: pending.remote.as_ref().map(|binding| binding.id.clone()),
             may_create_workspace,
+            reach,
         });
 
+        let digest = self.digests.entry(agent_id).or_default().clone();
+        // A one-shot harness takes its prompt as an argument, so its turn starts with the process.
+        if first_prompt.is_some() {
+            digest.lock().prompted();
+        }
         let (composed, bridge) = match self.agents.converse(
             agent_id,
             &pending.agent_type,
@@ -6740,7 +6778,7 @@ impl Coordinator {
                 project: Some(pending.project_id),
                 // A definition's project-relative grant means this checkout's folder (D252).
                 project_root: self.project_root(root),
-                local_agents: self.local_agents(pending.project_id),
+                local_agents,
                 prompt: first_prompt,
                 resume: pending.resume.clone(),
                 fork: pending.fork,
@@ -6772,6 +6810,7 @@ impl Coordinator {
                 // registered above stays too: a retry's `register` replaces it, and
                 // `retire_agent`/`park_agent` forget it on close. The run directory stays as well,
                 // because a resume's session store lives in it.
+                digest.lock().stopped(Some(format!("{error:#}")));
                 self.close_asks(agent_id, AskClosed::Gone);
                 self.report_refused_by_trust(client, &error);
                 self.refuse_conversation(client, agent_id, format!("{error:#}"));
@@ -6898,6 +6937,7 @@ impl Coordinator {
                 crate::figures::placing::Cards::from(self.figures.feed(agent_id))
                     .and(self.canvases.feed(agent_id)),
             ),
+            digest,
         );
         self.conversations.insert(agent_id, conversation);
         if dump_path.is_some() {
@@ -8662,6 +8702,7 @@ impl Coordinator {
         // A pending agent has no `Conversation` and no run directory yet — closed here, this
         // already covers "closed before it ever launched" without a second path.
         self.pending_conversations.remove(&agent_id);
+        self.digests.remove(&agent_id);
         self.close_asks(agent_id, AskClosed::Gone);
         if let Some((_, project_id)) = self.conversation_owners.remove(&agent_id) {
             self.work.lock().remove_live_agent(project_id, agent_id);
@@ -10676,6 +10717,146 @@ impl Coordinator {
         self.apply_effects(None, effects);
     }
 
+    /// Whether a window holds this project, or this workspace's project.
+    fn is_held(&self, project: ProjectId) -> bool {
+        let owner = self.projects.project_of(project);
+        self.held_projects
+            .values()
+            .flatten()
+            .any(|held| self.projects.project_of(*held) == owner)
+    }
+
+    /// Answer the `kubiq-agents` calls the MCP listener left: what the host holds about each agent
+    /// in the caller's scope. The caller's thread reads the processes and git, and applies the
+    /// reach inside a project.
+    fn collect_agents_asks(&mut self) {
+        while let Ok(ask) = self.agents_asks.1.try_recv() {
+            let rows = self.agent_rows(ask.project, ask.everywhere);
+            let _ = ask.answer.send(rows);
+        }
+    }
+
+    /// Every agent of `project`, and with `everywhere` those of each other project that a window
+    /// holds. A pane that runs a harness is one.
+    fn agent_rows(&self, project: ProjectId, everywhere: bool) -> Vec<crate::mcp::AgentRow> {
+        use crate::mcp::agents::{AgentRow, Kind};
+        let home = self.projects.project_of(project);
+        let in_scope = |id: ProjectId| {
+            let owner = self.projects.project_of(id);
+            owner == home || (everywhere && self.is_held(owner))
+        };
+        let project_name = |id: ProjectId| {
+            self.projects
+                .owner_record(id)
+                .map(|record| record.name.clone())
+                .unwrap_or_default()
+        };
+        let mut work = self.work.lock();
+        let mut tasks: HashMap<ProjectId, Vec<kubiq_proto::work::TaskRecord>> = HashMap::new();
+        let mut rows = Vec::new();
+        for (agent_id, (_, project_id)) in &self.conversation_owners {
+            if !in_scope(*project_id) {
+                continue;
+            }
+            let Some(agent) = work.live_agent_mut(*project_id, *agent_id).cloned() else {
+                continue;
+            };
+            let task = agent.task.and_then(|id| {
+                tasks
+                    .entry(*project_id)
+                    .or_insert_with(|| work.tasks(*project_id).1)
+                    .iter()
+                    .find(|task| task.id == id)
+                    .map(|task| (task.id, task.title.clone(), task.status))
+            });
+            let pending = self.pending_conversations.get(agent_id);
+            let live = self.conversations.get(agent_id);
+            let facts = self.agents.mcp_agents().facts(&agent_id.to_string());
+            rows.push(AgentRow {
+                id: agent_id.to_string(),
+                kind: Kind::Chat,
+                handle: agent.name,
+                title: agent.title,
+                summary: agent.summary,
+                project: self.projects.project_of(*project_id),
+                project_name: project_name(*project_id),
+                parent: agent.parent.map(|parent| parent.to_string()),
+                task,
+                mission: facts.as_ref().and_then(|facts| facts.mission),
+                definition: agent.definition,
+                harness: agent.harness,
+                account: Some(agent.account).filter(|account| !account.is_empty()),
+                model: pending.and_then(|row| row.chosen_model.clone()),
+                thinking: pending.and_then(|row| row.chosen_thinking.clone()),
+                mode: pending.and_then(|row| row.chosen_mode.clone()),
+                mcps: pending.map(|row| row.mcps.clone()).unwrap_or_default(),
+                skills: pending.map(|row| row.skills.clone()).unwrap_or_default(),
+                policies: pending.map(|row| row.policies.clone()).unwrap_or_default(),
+                cwd: pending
+                    .map(|row| row.cwd.display().to_string())
+                    .unwrap_or_default(),
+                workspace: facts.map(|facts| facts.project.workspace),
+                session: live
+                    .and_then(|it| it.session_id())
+                    .or_else(|| pending.and_then(|row| row.resume.clone())),
+                live: live.is_some_and(|it| !it.ended()),
+                busy: live.is_some_and(|it| it.busy()),
+                needs_permission: live.is_some_and(|it| it.needs_permission()),
+                asks: self.asks.waits_for(*agent_id),
+                // A dialog registered inside a turn is not on screen until the turn ends.
+                armed: self.armed.waits_for(*agent_id),
+                pid: live.filter(|it| !it.ended()).and_then(|it| it.pid()),
+                digest: self.digests.get(agent_id).cloned(),
+            });
+        }
+        drop(work);
+        for (pane_id, handle) in &self.pane_handles {
+            let Some(root) = self.pane_projects.get(pane_id).copied() else {
+                continue;
+            };
+            if !in_scope(root) {
+                continue;
+            }
+            let Some(facts) = self.agents.mcp_agents().facts(&pane_id.to_string()) else {
+                continue;
+            };
+            let pane = self.panes.get(pane_id);
+            rows.push(AgentRow {
+                id: pane_id.to_string(),
+                kind: Kind::Terminal,
+                handle: handle.clone(),
+                title: None,
+                summary: None,
+                project: self.projects.project_of(root),
+                project_name: project_name(root),
+                parent: None,
+                task: None,
+                mission: facts.mission,
+                definition: None,
+                harness: facts.harness,
+                account: facts.account,
+                model: facts.model,
+                thinking: None,
+                mode: facts.mode,
+                mcps: Vec::new(),
+                skills: Vec::new(),
+                policies: Vec::new(),
+                cwd: facts.cwd,
+                workspace: Some(facts.project.workspace),
+                session: facts.session,
+                live: pane.is_some(),
+                busy: false,
+                needs_permission: false,
+                asks: false,
+                armed: false,
+                pid: pane.and_then(|pane| pane.pid()),
+                digest: None,
+            });
+        }
+        rows.sort_by(|a, b| (&a.project_name, &a.handle).cmp(&(&b.project_name, &b.handle)));
+        rows
+    }
+
     /// Answer the agents' workspace tools (D252) the MCP listener left: a listing gets what the
     /// git read needs and runs on the caller's thread, and a create runs as a window's does.
     fn collect_workspace_asks(&mut self) {
@@ -11632,6 +11813,7 @@ impl Coordinator {
                 // Nor is it ever bound to a remote: only a conversation is (`D226`).
                 remote: None,
                 may_create_workspace: false,
+                reach: Default::default(),
             });
         }
 
@@ -13469,6 +13651,7 @@ mod tests {
                 voice: coordinator.host.voice(),
             }),
             None,
+            Default::default(),
         );
         coordinator.conversations.insert(agent_id, conversation);
 
@@ -13639,6 +13822,7 @@ mod tests {
             ConvFlags::new(agent, false, false),
             None,
             None,
+            Default::default(),
         );
         coordinator.conversations.insert(agent, conversation);
         coordinator.flush_doc_queue();
@@ -15633,6 +15817,46 @@ mod tests {
             branch: "kubiq/bound".to_string(),
             launch: Message::Ping { nonce: 7 },
         }
+    }
+
+    /// The rows of the `kubiq-agents` tools: the caller's project always, another one only while a
+    /// window holds it.
+    #[test]
+    fn an_agent_of_another_project_is_answered_only_while_a_window_holds_it() {
+        let (mut coordinator, client) = test_coordinator();
+        let (here, project, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (there, other, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let sees = |coordinator: &mut Coordinator, everywhere| {
+            let (answer, answered) = flume::bounded(1);
+            let ask = crate::mcp::AgentsAsk {
+                project,
+                everywhere,
+                answer,
+            };
+            coordinator.agents_asks.0.send(ask).unwrap();
+            coordinator.collect_agents_asks();
+            let mut ids: Vec<String> =
+                answered.recv().unwrap().into_iter().map(|row| row.id).collect();
+            ids.sort();
+            ids
+        };
+        let both = {
+            let mut ids = vec![here.to_string(), there.to_string()];
+            ids.sort();
+            ids
+        };
+        let hold = |coordinator: &mut Coordinator, projects| {
+            coordinator.dispatch(client.id(), Message::ProjectsHeld { projects });
+        };
+        assert_eq!(sees(&mut coordinator, true), [here.to_string()]);
+        hold(&mut coordinator, vec![project, other]);
+        assert_eq!(sees(&mut coordinator, true), both);
+        assert_eq!(sees(&mut coordinator, false), [here.to_string()]);
+        hold(&mut coordinator, vec![project]);
+        assert_eq!(sees(&mut coordinator, true), [here.to_string()]);
+        hold(&mut coordinator, vec![other]);
+        coordinator.client_gone(client.id());
+        assert!(!coordinator.is_held(other), "a window that goes holds nothing");
     }
 
     #[test]

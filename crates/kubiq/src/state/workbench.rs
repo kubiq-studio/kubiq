@@ -1691,6 +1691,7 @@ mod tests {
     fn definition(id: &str, agent_type: &str) -> AgentDefinition {
         AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
             override_system_prompt: false,
             id: id.to_string(),
             description: None,
