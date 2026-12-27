@@ -27,7 +27,7 @@ use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::permissions::{PermissionRow, Risk};
 use kubiq_spaces::proto::{
     Chosen, Command, ConsoleLine, Dialog, Event, Held, InstanceId, Layout, LayoutChange, Level,
-    PickAsk, Region, Request, Source, StatusItem,
+    PickAsk, PickWhat, Region, Request, Setup, Source, StatusItem,
 };
 use serde_json::Value;
 
@@ -38,10 +38,13 @@ use crate::ui::spaces::limits::{self, Size};
 use crate::ui::spaces::metrics::Metrics;
 use crate::ui::spaces::places::Spot;
 use crate::ui::spaces::stats::{Meter, SurfaceSize, SurfaceStats};
+use crate::ui::spaces::step::Step;
 use crate::ui::spaces::{overlay, panels, tone};
 
 /// One frame of a moving mark or a pulse.
 const FRAME: Duration = Duration::from_millis(33);
+/// A dialog that comes takes no yes for this long.
+const SETTLE: Duration = Duration::from_millis(500);
 const TOAST: Duration = Duration::from_millis(3500);
 /// Toasts on the screen at one time. The oldest one goes.
 const TOASTS: usize = 3;
@@ -168,6 +171,12 @@ pub struct SpaceView {
     /// marked in it. It stands over the dialogs of the script.
     pub pick: Option<(u64, Box<PickAsk>)>,
     pub marked: Option<String>,
+    /// The tick "Remember for this space" of that dialog. It is off in each new one.
+    pub keep: bool,
+    /// The text of a confirm, while one is open.
+    pub step: Option<Step>,
+    /// When the dialog came on screen.
+    asked_at: Instant,
     /// The buffer of a secret. It is masked, and it is empty while no dialog asks for one.
     pub secret: Entity<InputState>,
     /// The keyboard of the dialog of Kubiq, so that Escape reaches it, and who had it before.
@@ -333,6 +342,9 @@ impl SpaceView {
             prompt,
             pick: None,
             marked: None,
+            keep: false,
+            step: None,
+            asked_at: cx.background_executor().now(),
             secret,
             picker: cx.focus_handle(),
             before_pick: None,
@@ -677,6 +689,10 @@ impl SpaceView {
                     self.before_pick = window.focused(cx);
                     self.picker.focus(window, cx);
                 }
+                if let PickWhat::Confirm { body, .. } = &ask.what {
+                    self.step = Some(Step::new(&body.0));
+                }
+                self.asked_at = cx.background_executor().now();
                 self.pick = Some((pick, ask));
             }
             Event::PickOver { pick, .. } => {
@@ -1077,7 +1093,8 @@ impl SpaceView {
     }
 
     fn close_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        (self.pick, self.marked) = (None, None);
+        (self.pick, self.marked, self.step) = (None, None, None);
+        self.keep = false;
         self.secret
             .update(cx, |input, cx| input.set_value("", window, cx));
         // The field keeps no keyboard for the next dialog.
@@ -1094,19 +1111,43 @@ impl SpaceView {
     /// Answer the dialog of the picker. An empty list is a cancel. The Messages tab does not get the
     /// answer, because it can be a path or a secret.
     pub fn choose(&mut self, chosen: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pick) = self.pick.as_ref().map(|(pick, _)| *pick) else {
+        self.reply(chosen, None, window, cx);
+    }
+
+    /// Answer the dialog of an agent's setup with a yes.
+    pub fn answer_setup(&mut self, setup: Setup, window: &mut Window, cx: &mut Context<Self>) {
+        self.reply(Vec::new(), Some(Box::new(setup)), window, cx);
+    }
+
+    /// Did the dialog just come? A click then was for what stood there before it.
+    pub fn just_asked(&self, cx: &App) -> bool {
+        cx.background_executor().now() - self.asked_at < SETTLE
+    }
+
+    fn reply(
+        &mut self,
+        chosen: Vec<String>,
+        setup: Option<Box<Setup>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((pick, ask)) = &self.pick else {
             return;
         };
+        let pick = *pick;
+        let remember = self.keep && ask.what.keeps() && (!chosen.is_empty() || setup.is_some());
         self.close_pick(window, cx);
         self.show_waiting_prompt(window, cx);
         let instance = self.instance;
-        let answer = |chosen| Request::Picked {
+        let answer = |chosen, setup| Request::Picked {
             instance,
             pick,
             chosen: Chosen(chosen),
+            remember,
+            setup,
         };
-        self.trace(true, &answer(Vec::new()), cx);
-        (self.send)(answer(chosen));
+        self.trace(true, &answer(Vec::new(), None), cx);
+        (self.send)(answer(chosen, setup));
         cx.notify();
     }
 

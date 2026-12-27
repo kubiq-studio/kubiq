@@ -203,7 +203,8 @@ pub(crate) fn gives(spec: &manifest::Connection) -> String {
     }
 }
 
-/// The connections that the user selected for this space, and that are still there.
+/// The connections that the user selected for this space and that are still there, the last one
+/// selected at the end.
 fn selected(env: &Env) -> Result<Vec<Connection>, CallError> {
     let mut ids = Vec::new();
     for spec in &env.manifest.permissions.connections {
@@ -214,8 +215,21 @@ fn selected(env: &Env) -> Result<Vec<Connection>, CallError> {
         return Ok(Vec::new());
     }
     let mut all = known(env)?;
-    all.retain(|c| ids.contains(&c.id));
+    let place = |c: &Connection| ids.iter().position(|id| *id == c.id);
+    all.retain(|c| place(c).is_some());
+    all.sort_by_key(place);
     Ok(all)
+}
+
+/// The connection of `provider` that the user selected last, or else the one of a dialog.
+fn needed(env: &Env, provider: &str, reason: Option<&Value>) -> Result<Connection, CallError> {
+    row(env, provider)?;
+    let args = json!({ "provider": provider, "reason": reason });
+    let found = crate::picks::need(env, "connections.pick", &args, || {
+        let mut all = selected(env)?.into_iter().rev();
+        Ok(all.find(|c| c.provider == provider).map(|c| json!(c)))
+    })?;
+    serde_json::from_value(found).map_err(|e| CallError::fail(format!("connections: {e}")))
 }
 
 /// Why this path is not one of the API of the connection.
@@ -295,18 +309,26 @@ fn says_sudo(name: &str) -> bool {
     })
 }
 
-/// Every check of `connections.fetch` that needs no credential.
+/// Every check of `connections.fetch` that needs no credential. The name of a provider in the place
+/// of a connection opens the dialog when nothing is selected, and only for a request that can go.
 fn checked(env: &Env, args: &Value) -> Result<(Connection, Outgoing), CallError> {
     let id = text(args, "connection")?;
-    // The answer is the same for a connection that exists and for one that does not.
-    let connection = selected(env)?.into_iter().find(|c| c.id == id);
-    let connection = connection.ok_or_else(|| {
-        CallError::not_granted(
-            "connections",
-            "connections: the user did not select this connection for the space. Call `connections.pick`.",
-        )
-    })?;
-    let (spec, _) = row(env, &connection.provider)?;
+    let mut rows = env.manifest.permissions.connections.iter();
+    let (provider, connection) = match rows.any(|c| c.provider == id) {
+        true => (id, None),
+        false => {
+            // The answer is the same for a connection that exists and for one that does not.
+            let connection = selected(env)?.into_iter().find(|c| c.id == id);
+            let connection = connection.ok_or_else(|| {
+                CallError::not_granted(
+                    "connections",
+                    "connections: the user did not select this connection for the space. Call `connections.pick`, or give the name of a provider.",
+                )
+            })?;
+            (connection.provider.clone(), Some(connection))
+        }
+    };
+    let (spec, _) = row(env, &provider)?;
     let path = text(args, "path")?;
     if let Some(why) = bad_path(&path) {
         return Err(CallError::fail(format!("connections: the path {why}.")));
@@ -352,6 +374,10 @@ fn checked(env: &Env, args: &Value) -> Result<(Connection, Outgoing), CallError>
             ),
         ));
     }
+    let connection = match connection {
+        Some(connection) => connection,
+        None => needed(env, &provider, None)?,
+    };
     Ok((connection, request))
 }
 
@@ -360,6 +386,10 @@ pub(crate) fn run(env: &Env, op: &str, args: &Value) -> Result<Value, CallError>
         "connections.list" => {
             may_list(env)?;
             Ok(json!(selected(env)?))
+        }
+        "connections.use" => {
+            let provider = text(args, "provider")?;
+            Ok(json!(needed(env, &provider, args.get("reason"))?))
         }
         "connections.fetch" => {
             let answer = fetch(env, args);

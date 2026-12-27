@@ -468,6 +468,7 @@ impl Run {
             "pick" => {
                 let (pick, ask) = self.patient(|mirror| {
                     let open = mirror.pick.as_ref();
+                    let open = open.filter(|p| !yes_or_no(&p.ask.what));
                     let open = open.ok_or("the space asks the user to select nothing")?;
                     Ok((open.id, open.ask.clone()))
                 })?;
@@ -476,6 +477,25 @@ impl Run {
                     instance: 1,
                     pick,
                     chosen: Chosen(chosen),
+                    remember: false,
+                    setup: None,
+                };
+                self.mirror.typed(&request);
+                self.send(request);
+            }
+            "confirm" => {
+                let yes = body.as_bool().ok_or("`confirm` takes `true` or `false`")?;
+                let pick = self.patient(|mirror| {
+                    let open = mirror.pick.as_ref().filter(|p| yes_or_no(&p.ask.what));
+                    let open = open.ok_or("Kubiq asks for no yes")?;
+                    Ok(open.id)
+                })?;
+                let request = Request::Picked {
+                    instance: 1,
+                    pick,
+                    chosen: Chosen(yes.then(|| "yes".to_string()).into_iter().collect()),
+                    remember: false,
+                    setup: None,
                 };
                 self.mirror.typed(&request);
                 self.send(request);
@@ -544,6 +564,11 @@ impl Run {
             }
         }
     }
+}
+
+/// Does the dialog ask for a yes, and for no entry of a list?
+fn yes_or_no(what: &PickWhat) -> bool {
+    matches!(what, PickWhat::Confirm { .. } | PickWhat::Site { .. })
 }
 
 /// Copy a folder out of a space. The bundle says no to a path that leaves it.

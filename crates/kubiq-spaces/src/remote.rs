@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::dialogs::{Reply, Show};
 use crate::html::{HtmlHost, HtmlOpen};
-use crate::picks::{self, Asking};
+use crate::picks;
 use crate::powers::{self, CallError, Env};
 use crate::process::{Life, WorkerMode};
 use crate::programs::{Notice, Programs};
@@ -145,15 +146,6 @@ struct Call {
     began: Instant,
 }
 
-/// A dialog of the picker, from the call to the answer.
-struct Picking {
-    call: u64,
-    /// The thread that collects the list puts it here.
-    found: Arc<Mutex<Option<Arc<Asking>>>>,
-    /// The window has the list. An answer before that is not one.
-    shown: bool,
-}
-
 pub struct Remote {
     instance: InstanceId,
     generation: u64,
@@ -180,8 +172,6 @@ pub struct Remote {
     book: Book,
     calls: HashMap<u64, Call>,
     last_call: u64,
-    /// The dialog of Kubiq that this runtime opened. There is one at a time.
-    picking: Option<Picking>,
     /// The events of the step that runs. They leave together when it ends.
     staged: Vec<Event>,
     staged_bytes: usize,
@@ -355,7 +345,6 @@ impl Remote {
             book: Book::default(),
             calls: HashMap::new(),
             last_call: options.generation << 32,
-            picking: None,
             staged: Vec::new(),
             staged_bytes: 0,
             lines: 0,
@@ -434,6 +423,7 @@ impl Remote {
         self.credit.close();
         self.programs.stop();
         self.watcher.stop();
+        self.env.dialogs.close();
         for (surface, kind) in std::mem::take(&mut self.book.surfaces) {
             if kind == "html" {
                 self.html.close(self.instance, self.generation, &surface);
@@ -863,28 +853,19 @@ impl Remote {
             self.programs.spawn(id, env, args, prepare, output, end);
         } else {
             let env = self.env.clone();
-            self.on_thread(id, move || Some(powers::run(&env, &op, &args)));
+            self.on_thread(id, move || powers::run(&env, &op, &args));
         }
     }
 
-    /// Do `work` off the loop of the instance. Its answer goes to the call `id`. `None` is no
-    /// answer yet.
-    fn on_thread(
-        &self,
-        id: u64,
-        work: impl FnOnce() -> Option<Result<Value, CallError>> + Send + 'static,
-    ) {
+    /// Do `work` off the loop of the instance. Its answer goes to the call `id`.
+    fn on_thread(&self, id: u64, work: impl FnOnce() -> Result<Value, CallError> + Send + 'static) {
         let answers = self.answers.clone();
         let spawned = std::thread::Builder::new()
             .name("space-call".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
-                    .unwrap_or_else(|_| {
-                        Some(Err(CallError::fail("The call failed inside the host.")))
-                    });
-                if let Some(result) = result {
-                    answers(id, result);
-                }
+                    .unwrap_or_else(|_| Err(CallError::fail("The call failed inside the host.")));
+                answers(id, result);
             });
         if spawned.is_err() {
             (self.answers)(
@@ -894,50 +875,43 @@ impl Remote {
         }
     }
 
-    /// A call that opens the dialog of Kubiq. A thread collects the list, and `output` then shows
-    /// it.
+    /// A call that opens a dialog of Kubiq. It takes its turn here, so the first call is the first one,
+    /// and waits on its thread.
     fn pick(&mut self, id: u64, op: String, args: Value) {
-        if self.picking.is_some() {
-            let text =
-                format!("{op}: a dialog of Kubiq is open for this space. Wait for its answer.");
-            return (self.answers)(id, Err(CallError::fail(text)));
-        }
-        let found = Arc::new(Mutex::new(None));
-        self.picking = Some(Picking {
-            call: id,
-            found: found.clone(),
-            shown: false,
-        });
-        let (env, output) = (self.env.clone(), self.output.clone());
-        self.on_thread(id, move || match picks::prepare(&env, &op, &args) {
-            Ok(asking) => {
-                *found.lock().unwrap() = Some(Arc::new(asking));
-                output(id);
-                None
-            }
-            Err(e) => Some(Err(powers::explain(&env, &op, e))),
+        let env = self.env.clone();
+        let turn = match picks::claim(&env, &op, &args) {
+            Ok(turn) => turn,
+            Err(e) => return (self.answers)(id, Err(e)),
+        };
+        self.on_thread(id, move || {
+            let result = picks::run(&env, turn, &op, &args);
+            result.map_err(|e| powers::explain(&env, &op, e))
         });
     }
 
     /// The answer of the user to the dialog `pick`. An answer to another one does nothing.
-    pub fn picked(&mut self, pick: u64, chosen: proto::Chosen) -> bool {
-        let open = self.picking.as_mut().filter(|p| p.call == pick && p.shown);
-        let Some(open) = open else {
-            return false;
-        };
-        // The dialog is closed for the window. Until the answer is there, no other one opens.
-        open.shown = false;
-        let asking = open.found.lock().unwrap().take();
-        if let Some(asking) = asking {
-            let env = self.env.clone();
-            self.on_thread(pick, move || Some(picks::accept(&env, &asking, chosen)));
-        }
-        true
+    pub fn picked(&mut self, pick: u64, reply: Reply) -> bool {
+        self.env.dialogs.answer(pick, reply)
     }
 
     /// The dialog that the window shows for this runtime.
     pub fn open_pick(&self) -> Option<u64> {
-        self.picking.as_ref().filter(|p| p.shown).map(|p| p.call)
+        self.env.dialogs.open()
+    }
+
+    /// Tell the window about the dialogs that opened, and about the ones that nobody waits for.
+    pub fn show_dialogs(&mut self) {
+        for show in self.env.dialogs.take() {
+            let instance = self.instance;
+            self.out.push(match show {
+                Show::Open(pick, ask) => Event::Pick {
+                    instance,
+                    pick,
+                    ask,
+                },
+                Show::Over(pick) => Event::PickOver { instance, pick },
+            });
+        }
     }
 
     /// What the worker cannot do itself, because it has no file and no origin.
@@ -1061,7 +1035,6 @@ impl Remote {
         let Some(asked) = self.calls.remove(&call) else {
             return false;
         };
-        self.picking.take_if(|p| p.call == call);
         let (ok, text) = match &result {
             Ok(value) => (true, value.to_string()),
             Err(e) => (false, e.to_json().to_string()),
@@ -1100,18 +1073,6 @@ impl Remote {
         }
         if !self.calls.contains_key(&program) {
             return None;
-        }
-        if let Some(open) = self.picking.as_mut().filter(|p| p.call == program) {
-            let asking = open.found.lock().unwrap().clone();
-            let ask = asking.filter(|_| !open.shown).map(|a| a.ask.clone())?;
-            open.shown = true;
-            let bytes = ask.candidates.len() * 100;
-            self.out.push(Event::Pick {
-                instance: self.instance,
-                pick: program,
-                ask: Box::new(ask),
-            });
-            return Some(bytes);
         }
         let Some((payload, bytes)) = self.programs.take(program) else {
             return Some(0);

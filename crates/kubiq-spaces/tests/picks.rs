@@ -10,7 +10,9 @@ use std::time::Duration;
 use common::{Harness, space, write};
 use kubiq_spaces::host::{HostOptions, Policy};
 use kubiq_spaces::html::HtmlMessage;
-use kubiq_spaces::proto::{Chosen, Event, FileSelect, PickAsk, PickWhat, Request};
+use kubiq_spaces::proto::{
+    Chosen, Event, FileSelect, PickAsk, PickWhat, Quoted, Request, Setup, Verb,
+};
 use kubiq_spaces::services::Services;
 use kubiq_spaces::workbench::Fake;
 use serde_json::json;
@@ -86,10 +88,17 @@ fn asked(h: &mut Harness) -> (u64, PickAsk) {
 }
 
 fn give(h: &Harness, instance: u64, pick: u64, chosen: &[&str]) {
+    answer(h, instance, pick, chosen, false);
+}
+
+/// `remember` is the tick "Remember for this space".
+fn answer(h: &Harness, instance: u64, pick: u64, chosen: &[&str], remember: bool) {
     h.send(Request::Picked {
         instance,
         pick,
         chosen: Chosen(chosen.iter().map(|s| s.to_string()).collect()),
+        remember,
+        setup: None,
     });
 }
 
@@ -119,7 +128,7 @@ fn a_connection_is_selected_kept_and_removed() {
     let ids: Vec<&str> = ask.candidates.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, ["c1", "c2"], "another provider is not in the list");
     assert_eq!(ask.reason.as_deref(), Some("For the list"));
-    give(&h, 1, pick, &["c2"]);
+    answer(&h, 1, pick, &["c2"], true);
     let line = h.line("pick gave");
     assert!(line.text.contains("\"label\":\"Home\""), "{}", line.text);
     run(&h, 1, "say('list', k.connections.list())");
@@ -234,7 +243,7 @@ fn a_selection_does_not_survive_a_changed_ask() {
         "say('pick', k.connections.pick({provider: 'github'}))",
     );
     let (pick, _) = asked(&mut h);
-    give(&h, 1, pick, &["c1"]);
+    answer(&h, 1, pick, &["c1"], true);
     h.line("pick gave");
     h.close(1);
     let stronger = format!("{GITHUB}access = \"write\"\n");
@@ -684,8 +693,20 @@ fn an_answer_does_not_show_itself() {
         instance: 1,
         pick: 2,
         chosen: Chosen(vec!["sk-very-secret".into()]),
+        remember: false,
+        setup: Some(Box::new(Setup {
+            account: Some("very-secret-account".into()),
+            ..Setup::default()
+        })),
     };
     let shown = format!("{request:?}");
+    assert!(!shown.contains("very-secret"), "{shown}");
+    let what = PickWhat::Confirm {
+        title: "Run a query".into(),
+        body: Quoted("where key = 'very-secret'".into()),
+        verb: Verb::Run,
+    };
+    let shown = format!("{what:?}");
     assert!(!shown.contains("very-secret"), "{shown}");
 }
 

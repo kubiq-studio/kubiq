@@ -7,7 +7,8 @@ use kubiq_proto::spaces::{Picture, SpacesEvent, SpacesRequest};
 use kubiq_spaces::grants;
 use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::proto::{
-    Candidate, Event, FileSelect, Held, Layout, Panel, PickAsk, PickWhat, Region, Request, Source,
+    Candidate, Event, FileSelect, Held, Layout, Panel, PickAsk, PickWhat, Quoted, Region, Request,
+    Source, Verb,
 };
 use kubiq_spaces::work::{Kind, Listed, Progress, Step, WorkOp, WorkReply};
 
@@ -409,6 +410,7 @@ fn held(kind: &str, label: &str, detail: &str) -> Held {
         kind: kind.into(),
         label: label.into(),
         detail: detail.into(),
+        until_close: false,
     }
 }
 
@@ -438,7 +440,10 @@ fn spaces_dialogs_capture() {
     let rows = grants::asks(&m, &Default::default());
     let mine = vec![
         held("Connection", "Work", "github.com \u{b7} ada"),
-        held("Project", "kubiq", ""),
+        Held {
+            until_close: true,
+            ..held("Project", "kubiq", "")
+        },
         held(
             "Secret",
             "openai",
@@ -448,6 +453,19 @@ fn spaces_dialogs_capture() {
     ];
     let github = || PickWhat::Connection {
         provider: "github".into(),
+    };
+    let step = |body: String| {
+        let what = PickWhat::Confirm {
+            title: "Run 2 cells of the notebook \u{201c}orders.ipynb\u{201d}.".into(),
+            body: Quoted(body),
+            verb: Verb::Run,
+        };
+        picker(
+            what,
+            "It happens one time, with this text. Kubiq asks again for the next one.",
+            None,
+            &[],
+        )
     };
     let read = "The space can then read with this connection. It never sees the credential.";
     let why = "To list the pull requests of the release.";
@@ -488,6 +506,59 @@ fn spaces_dialogs_capture() {
                 },
                 "The space can then read what you select until it closes.",
                 Some("The list of the old releases."),
+                &[],
+            ),
+        ),
+        (
+            "database",
+            picker(
+                PickWhat::Database,
+                "The space can then read from this database with its tools.",
+                Some("To count the orders."),
+                &[("Shop", "postgres \u{b7} db.example.com \u{b7} ada")],
+            ),
+        ),
+        (
+            "database-none",
+            picker(PickWhat::Database, "The space can then read.", None, &[]),
+        ),
+        (
+            "site",
+            picker(
+                PickWhat::Site {
+                    origin: "https://github.com".into(),
+                },
+                "It can read and do there what you can, with your sign-ins.",
+                None,
+                &[],
+            ),
+        ),
+        ("confirm", step("print(sum(orders))".into())),
+        (
+            "confirm-long",
+            step(
+                (1..=60)
+                    .map(|n| {
+                        format!(
+                            "{n:>3}  rows = load({n}){}\n",
+                            if n == 4 {
+                                ", \"x\"".repeat(60)
+                            } else {
+                                String::new()
+                            }
+                        )
+                    })
+                    .collect(),
+            ),
+        ),
+        (
+            "setup",
+            picker(
+                PickWhat::Setup {
+                    start: Default::default(),
+                },
+                "An agent uses your account.",
+                None,
                 &[],
             ),
         ),
@@ -548,7 +619,13 @@ fn spaces_dialogs_capture() {
                 }
                 fx.shot(&format!("spaces-pick-{name}-{tag}"));
             }
-            engine(&mut fx, Event::PickOver { instance, pick: 4 });
+            engine(
+                &mut fx,
+                Event::PickOver {
+                    instance,
+                    pick: asks.len() as u64,
+                },
+            );
         }
     }
 

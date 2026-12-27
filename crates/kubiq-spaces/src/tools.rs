@@ -218,6 +218,11 @@ pub const REFUSED: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
+/// The tools that run only after the user read the step and said yes, each time
+/// (`dialogs::AskUser::confirm`). Each one is in [`WRITES`] too. A test of an author asks for them in
+/// the same way.
+pub const CONFIRMS: Table = &[];
+
 fn has(table: Table, server: &str, tool: &str) -> bool {
     table
         .iter()
@@ -240,6 +245,11 @@ pub fn refused(server: &str, tool: &str) -> Option<&'static str> {
         .map(|(_, _, why)| *why)
 }
 
+/// Does the user confirm each call of this tool?
+pub fn confirms(server: &str, tool: &str) -> bool {
+    has(CONFIRMS, server, tool)
+}
+
 /// Does the tool start a program of the project?
 pub fn runs_code(server: &str, tool: &str) -> bool {
     server == "kubiq-tests" && RUN_CODE.contains(&tool)
@@ -252,14 +262,18 @@ pub use engine::*;
 mod engine {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use serde::{Deserialize, Serialize};
     use serde_json::{Value, json};
 
-    use super::{reads, refused};
+    use super::{confirms, reads, refused};
+    use crate::dialogs::{AskUser, Confirm};
     use crate::grants::tools_key;
+    use crate::instances::{self, Instance, InstanceKind};
+    use crate::picks;
     use crate::powers::{CallError, Code, Env, text};
+    use crate::proto::Verb;
     use crate::services::{self, Caller};
     use crate::workbench::{self, Fake};
 
@@ -268,7 +282,7 @@ mod engine {
     pub const ANSWER_CAP: usize = 1 << 20;
     /// Calls of one space at the same time.
     pub const AT_ONCE: usize = 4;
-    /// The script waits this long for one answer.
+    /// The script waits this long for one answer. The time of a dialog of Kubiq does not count.
     pub const WAIT: Duration = Duration::from_secs(120);
 
     /// The calls of one space that run now.
@@ -312,10 +326,12 @@ mod engine {
         /// `None` when there is no such tool in this edition.
         fn describe(&self, server: &str, tool: &str) -> Option<Tool>;
         /// Run the handler that an agent would reach. `project` is one that the space may see. The
-        /// answer is JSON, or a text where the tool gives a text.
+        /// answer is JSON, or a text where the tool gives a text. `user` is how the handler asks the
+        /// user of the space.
         fn call(
             &self,
             caller: &Caller,
+            user: Arc<dyn AskUser>,
             project: Option<&str>,
             server: &str,
             tool: &str,
@@ -393,8 +409,13 @@ mod engine {
                 let place = env.live.gate.enter()?;
                 let caller = Caller::of(env);
                 let name = tool.clone();
-                let answer = in_time(place, WAIT, &name, move || {
-                    host.call(&caller, project.as_deref(), &server, &tool, &given)
+                let handler = move |user| {
+                    host.call(&caller, user, project.as_deref(), &server, &tool, &given)
+                };
+                let answer = in_time(place, WAIT, &name, handler, |want| match want {
+                    Want::Confirm(step) => picks::confirm(env, step).map(|()| Vec::new()),
+                    Want::Site(origin) => picks::site(env, &origin).map(|()| Vec::new()),
+                    Want::Instances(kind) => instances::need(env, kind),
                 })?;
                 if answer.to_string().len() > ANSWER_CAP {
                     return Err(CallError::new(
@@ -411,37 +432,98 @@ mod engine {
         }
     }
 
+    /// What a handler wants from the user.
+    enum Want {
+        Confirm(Confirm),
+        Site(String),
+        Instances(InstanceKind),
+    }
+
+    type Got = Result<Vec<Instance>, CallError>;
+
+    /// What a handler says to the thread of its call.
+    enum Word {
+        Ask(Want, flume::Sender<Got>),
+        Done(Result<Value, CallError>),
+    }
+
+    /// The end of the handler. The thread of the call shows the dialog, so a call that is over opens
+    /// none.
+    struct User(flume::Sender<Word>);
+
+    impl User {
+        fn ask(&self, want: Want) -> Got {
+            let (tell, told) = flume::bounded(1);
+            let _ = self.0.send(Word::Ask(want, tell));
+            let over = |_| {
+                Err(CallError::fail(
+                    "The call is over, so nobody asks the user.",
+                ))
+            };
+            told.recv().unwrap_or_else(over)
+        }
+    }
+
+    impl AskUser for User {
+        fn confirm(&self, step: Confirm) -> Result<(), CallError> {
+            self.ask(Want::Confirm(step)).map(|_| ())
+        }
+        fn site(&self, origin: &str) -> Result<(), CallError> {
+            self.ask(Want::Site(origin.into())).map(|_| ())
+        }
+        fn instances(&self, kind: InstanceKind) -> Got {
+            self.ask(Want::Instances(kind))
+        }
+    }
+
     /// Run a handler on a thread of its own and wait for it. Nothing can stop a handler, so one that
-    /// is too slow ends by itself, and keeps its place until then.
+    /// is too slow ends by itself, and keeps its place until then. `ask` shows a dialog on this thread,
+    /// and its time does not count.
     fn in_time(
         place: Place,
         wait: Duration,
         tool: &str,
-        handler: impl FnOnce() -> Result<Value, CallError> + Send + 'static,
+        handler: impl FnOnce(Arc<dyn AskUser>) -> Result<Value, CallError> + Send + 'static,
+        ask: impl Fn(Want) -> Got,
     ) -> Result<Value, CallError> {
-        let (tell, told) = std::sync::mpsc::channel();
+        let (tell, told) = flume::unbounded();
         std::thread::Builder::new()
             .name("space-tool".into())
             .spawn(move || {
-                let answer = handler();
+                let answer = handler(Arc::new(User(tell.clone())));
                 drop(place);
-                let _ = tell.send(answer);
+                let _ = tell.send(Word::Done(answer));
             })
             .map_err(|_| CallError::fail("The host cannot start a worker thread."))?;
-        told.recv_timeout(wait).unwrap_or_else(|e| {
-            Err(match e {
-                std::sync::mpsc::RecvTimeoutError::Timeout => CallError::new(
-                    Code::Timeout,
-                    format!(
-                        "tools: `{tool}` gave no answer in {} s. What it started can still run.",
-                        wait.as_secs()
-                    ),
-                ),
-                std::sync::mpsc::RecvTimeoutError::Disconnected => {
-                    CallError::fail("The call failed inside the host.")
+        let mut left = wait;
+        // A handler gives an error as a text. The one of the dialog says more.
+        let mut refused = None;
+        loop {
+            let began = Instant::now();
+            let word = told.recv_timeout(left);
+            left = left.saturating_sub(began.elapsed());
+            match word {
+                Ok(Word::Ask(want, answer)) => {
+                    let got = ask(want);
+                    refused = got.as_ref().err().cloned();
+                    let _ = answer.send(got);
                 }
-            })
-        })
+                Ok(Word::Done(Err(e))) => return Err(refused.unwrap_or(e)),
+                Ok(Word::Done(answer)) => return answer,
+                Err(flume::RecvTimeoutError::Timeout) => {
+                    return Err(CallError::new(
+                        Code::Timeout,
+                        format!(
+                            "tools: `{tool}` gave no answer in {} s. What it started can still run.",
+                            wait.as_secs()
+                        ),
+                    ));
+                }
+                Err(flume::RecvTimeoutError::Disconnected) => {
+                    return Err(CallError::fail("The call failed inside the host."));
+                }
+            }
+        }
     }
 
     /// `tools` of the scene of a test.
@@ -451,6 +533,8 @@ mod engine {
         pub list: Vec<Tool>,
         /// What each tool answers, by `server/tool`. `{"error": "…"}` alone is a failure.
         pub answers: std::collections::BTreeMap<String, Value>,
+        /// The tools, as `server/tool`, that ask the user first. The step `confirm` answers.
+        pub confirms: Vec<String>,
     }
 
     impl ToolHost for Fake {
@@ -463,12 +547,20 @@ mod engine {
         fn call(
             &self,
             _: &Caller,
+            user: Arc<dyn AskUser>,
             _: Option<&str>,
             server: &str,
             tool: &str,
-            _: &Value,
+            args: &Value,
         ) -> Result<Value, CallError> {
             let key = format!("{server}/{tool}");
+            if confirms(server, tool) || self.scene(|s| s.tools.confirms.contains(&key)) {
+                user.confirm(Confirm {
+                    title: format!("Run `{tool}` of `{server}`"),
+                    body: serde_json::to_string_pretty(args).unwrap_or_default(),
+                    verb: Verb::Run,
+                })?;
+            }
             let answer = self.scene(|s| s.tools.answers.get(&key).cloned());
             let answer = answer.ok_or_else(|| {
                 CallError::fail(format!("tools: the scene has no answer for `{key}`."))
@@ -481,6 +573,59 @@ mod engine {
                 _ => Ok(answer),
             }
         }
+    }
+
+    #[cfg(test)]
+    fn nobody(_: Want) -> Got {
+        Err(CallError::denied("dialog", "nobody is here"))
+    }
+
+    /// The user reads for longer than the handler may run, and the call still has its place. The
+    /// refusal of the user is the error of the call, whatever the handler makes of it.
+    #[test]
+    fn the_time_of_a_dialog_does_not_count() {
+        let gate = Gate::default();
+        let step = || Confirm {
+            title: "Run it".into(),
+            body: "x".into(),
+            verb: Verb::Run,
+        };
+        let wait = Duration::from_millis(300);
+        let slow_user = |_: Want| {
+            std::thread::sleep(wait * 2);
+            assert_eq!(gate.0.load(Ordering::SeqCst), 1);
+            Ok(Vec::new())
+        };
+        let handler = move |user: Arc<dyn AskUser>| user.confirm(step()).map(|()| json!("ran"));
+        let ran = in_time(gate.enter().unwrap(), wait, "t", handler, slow_user);
+        assert_eq!(ran.unwrap(), json!("ran"));
+        let handler = move |user: Arc<dyn AskUser>| {
+            let e = user.confirm(step()).unwrap_err();
+            Err(CallError::fail(format!("tools: {}", e.message)))
+        };
+        let e = in_time(gate.enter().unwrap(), wait, "t", handler, nobody).unwrap_err();
+        assert_eq!(
+            (e.code, e.message.as_str()),
+            (Code::Denied, "nobody is here")
+        );
+    }
+
+    /// A handler that is too late cannot open a dialog, so it does nothing.
+    #[test]
+    fn a_call_that_is_over_asks_nobody() {
+        let gate = Gate::default();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (tell, told) = std::sync::mpsc::channel();
+        let late = move |user: Arc<dyn AskUser>| {
+            let _ = wait.recv();
+            let _ = tell.send(user.site("https://example.com"));
+            Ok(Value::Null)
+        };
+        let short = Duration::from_millis(20);
+        let e = in_time(gate.enter().unwrap(), short, "t", late, |_| Ok(Vec::new()));
+        assert_eq!(e.unwrap_err().code, Code::Timeout);
+        go.send(()).unwrap();
+        assert!(told.recv().unwrap().is_err());
     }
 
     #[test]
@@ -502,10 +647,11 @@ mod engine {
             gate.enter().unwrap(),
             Duration::from_millis(20),
             "slow",
-            move || {
+            move |_| {
                 let _ = wait.recv();
                 Ok(Value::Null)
             },
+            nobody,
         );
         assert_eq!(slow.unwrap_err().code, Code::Timeout);
         assert_eq!(gate.0.load(Ordering::SeqCst), 1);
@@ -519,7 +665,8 @@ mod engine {
         go.send(()).unwrap();
         assert!(empty());
         // A handler that panics gives an error, and its place is free again.
-        let e = in_time(gate.enter().unwrap(), WAIT, "bad", || panic!("on purpose"));
+        let bad = |_| panic!("on purpose");
+        let e = in_time(gate.enter().unwrap(), WAIT, "bad", bad, nobody);
         assert_eq!(e.unwrap_err().code, Code::Failed);
         assert!(empty());
     }

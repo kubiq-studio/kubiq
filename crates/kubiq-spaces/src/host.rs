@@ -14,12 +14,12 @@ use serde_json::{Value, json};
 use crate::api::{self, Line};
 use crate::bundle::{self, Bundle};
 use crate::canvas::Tone;
+use crate::dialogs::{Dialogs, Reply};
 pub use crate::grants::Policy;
 use crate::grants::{Asker, Grants, sha256_hex};
 pub use crate::html::HtmlMode;
 use crate::html::{self, HtmlHost, HtmlMessage, HtmlSink};
 use crate::manifest::Manifest;
-use crate::picks;
 use crate::powers::{self, CallError, Env};
 pub use crate::process::WorkerMode;
 use crate::proto::{ConsoleLine, Event, Held, InstanceId, Level, Request, Source};
@@ -156,6 +156,8 @@ enum Msg {
     Answer(u64, Result<Value, CallError>),
     /// A program of the space has output, or a list of Kubiq changed (`Remote::output`).
     Output(u64),
+    /// A dialog of Kubiq opened, or nobody waits for it now (`Remote::show_dialogs`).
+    Dialogs,
     /// A frame of the worker of one generation, or the end of its pipe, and its bytes.
     Worker(u64, usize, Result<ToHost, Lost>),
     Changed,
@@ -842,7 +844,7 @@ impl Instance {
             .map(|(this, newest)| (this.to_string(), newest.to_string()));
         let mut grants = Grants::load(&manifest, &home.dir, self.common.options.grants, &asker);
         grants.turn_off(rules.off);
-        let mut held = picks::held(&home.dir, &grants);
+        let mut held = home.live.picks.held(&grants);
         held.extend(secrets::held(&home.dir, &manifest));
         if review {
             grants.reopen();
@@ -963,6 +965,12 @@ impl Instance {
         if !prepared.grants.allowed(crate::grants::AGENTS_HEADLESS) {
             home.live.runs.end_headless(&self.common.options.services);
         }
+        self.generation += 1;
+        let inbox = self.inbox.clone();
+        let notice = Arc::new(move || {
+            let _ = inbox.send(Msg::Dialogs);
+        });
+        let dialogs = Dialogs::new(home.dir.clone(), self.generation, notice);
         let env = Arc::new(Env {
             bundle: prepared.bundle,
             line,
@@ -974,8 +982,8 @@ impl Instance {
             desk: Desk::new(self.common.options.workbench.clone()),
             services: self.common.options.services.clone(),
             live: home.live.clone(),
+            dialogs: Arc::new(dialogs),
         });
-        self.generation += 1;
         let (inbox, output, heard) = (self.inbox.clone(), self.inbox.clone(), self.inbox.clone());
         let (reload, began) = (prepared.reload, prepared.began);
         let generation = self.generation;
@@ -1048,10 +1056,11 @@ impl Instance {
         }
     }
 
-    /// Take back one selected instance or a secret. The check of the next call reads the file, or the
-    /// keychain, again.
+    /// Take back one selected instance or a secret. The check of the next call looks again.
     fn unpick(&mut self, key: &str) {
-        let Home { dir, caller, .. } = match (&mut self.awaiting, &self.home) {
+        let Home {
+            dir, caller, live, ..
+        } = match (&mut self.awaiting, &self.home) {
             (Some(prepared), _) => {
                 prepared.held.retain(|h| h.key != key);
                 prepared.home.clone()
@@ -1062,7 +1071,7 @@ impl Instance {
         if let Some(name) = secrets::name_of(key) {
             return self.forget_secret(name.to_string(), caller, dir);
         }
-        if let Err(e) = picks::forget(&dir, key) {
+        if let Err(e) = live.picks.forget(key) {
             self.say(
                 Level::Error,
                 format!("The selection was not removed: {}", e.kind()),
@@ -1175,9 +1184,20 @@ impl Instance {
                     }
                 }
             }
-            Request::Picked { pick, chosen, .. } => {
+            Request::Picked {
+                pick,
+                chosen,
+                remember,
+                setup,
+                ..
+            } => {
+                let reply = Reply {
+                    chosen,
+                    remember,
+                    setup,
+                };
                 for slot in self.current.iter_mut().chain(self.next.iter_mut()) {
-                    if slot.remote.picked(pick, chosen.clone()) {
+                    if slot.remote.picked(pick, reply.clone()) {
                         break;
                     }
                 }
@@ -1252,6 +1272,11 @@ impl Instance {
                     if slot.remote.answer(call, result.clone()) {
                         break;
                     }
+                }
+            }
+            Msg::Dialogs => {
+                for slot in self.current.iter_mut().chain(self.next.iter_mut()) {
+                    slot.remote.show_dialogs();
                 }
             }
             Msg::Output(program) => {

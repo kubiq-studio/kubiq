@@ -85,6 +85,7 @@ fn env(bundle: &Path, root: &Path, vault: &Arc<Memory>, policy: Policy) -> Env {
             ..Services::default()
         },
         live: Arc::new(Live::new(dir)),
+        dialogs: Default::default(),
     }
 }
 

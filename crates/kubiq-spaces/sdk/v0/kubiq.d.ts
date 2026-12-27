@@ -350,9 +350,21 @@ declare module "kubiq" {
   export const connections: {
     /** The ones that the user selected for this space. */
     list(): Promise<Connection[]>;
-    /** Ask the user to select one. Kubiq keeps the answer. `null` when the user cancels. */
+    /**
+     * Ask the user to select one, each time. `null` when the user cancels. The answer holds until the
+     * space closes. When the user says so, Kubiq remembers it for this space.
+     */
     pick(options: { provider: string; reason?: string }): Promise<Connection | null>;
     /**
+     * The connection that the user selected last. When there is none, Kubiq asks the user. A cancel is an
+     * error with the code `denied`, and Kubiq then does not ask by itself again for 30 seconds.
+     * @since 0.5
+     */
+    use(options: { provider: string; reason?: string }): Promise<Connection>;
+    /**
+     * `connection` is the id of a connection, or the name of a provider. A provider does first what
+     * `use` does.
+     *
      * `path` starts with `/` and is joined to the address of the API. With `access = "read"` only `GET`
      * and `HEAD` go out. The host adds the credential, so a header for it is an error. A redirect that
      * leaves the API is not followed: the answer has its status, and `location` without the query.
@@ -383,12 +395,25 @@ declare module "kubiq" {
   };
 
   /**
+   * A database, a store or a tab that the user selected. `driver` is `postgres`, `s3` and so on. No field
+   * holds an address or an account.
+   * @since 0.5
+   */
+  interface Instance { readonly id: string; readonly name: string; readonly driver: string }
+
+  /**
    * The tools of the MCP servers of Kubiq. Needs `[[permissions.tools]]`, which names each one.
    * @since 0.5
    */
   export const tools: {
     /** The ones that the user allowed. `schema` is the JSON Schema of `args`. `reads`: it changes nothing. */
     list(): Promise<Array<{ server: string; name: string; description: string; schema: any; reads: boolean }>>;
+    /**
+     * Ask the user to select a database, a store or a tab of the browser of Kubiq for these tools. `null`
+     * when the user cancels. It needs a row for a server that uses one.
+     * @since 0.5
+     */
+    pick(options: { kind: "database" | "store" | "tab"; reason?: string }): Promise<Instance | null>;
     /** Without `project` it is the current one. The answer is 1 MiB at most. Four calls at one time. */
     call(server: string, tool: string, args?: object, options?: { project?: string }): Promise<any>;
   };
@@ -458,8 +483,8 @@ declare module "kubiq" {
     /** Called once soon after, and then for each change, also when the user switches. */
     on(name: "change", fn: (now: { current: string | null; projects: Project[] }) => void): Off;
     /**
-     * Ask the user for one more project. The space then sees it beside the current one, and Kubiq keeps
-     * the answer. `null` when the user cancels.
+     * Ask the user for one more project. The space then sees it beside the current one until it closes.
+     * When the user says so, Kubiq remembers it for this space. `null` when the user cancels.
      * @since 0.5
      */
     pick(options?: { reason?: string }): Promise<Project | null>;
@@ -581,7 +606,9 @@ declare module "kubiq" {
   type PowerError = Error & { readonly code: ErrorCode };
   /**
    * The error of the codes `denied` and `not-granted`. `permission` is `fs`, `http`, `proc` or `kubiq`,
-   * and since 0.5 also `pick`, `connections`, `secrets`, `agents`, `shell` or `tools`.
+   * and since 0.5 also `pick`, `connections`, `secrets`, `agents`, `shell`, `tools`, or `dialog` for a
+   * dialog of Kubiq that the user cancelled. After three cancels in a row in one minute, each dialog of
+   * the space is refused for one minute.
    */
   export class PermissionError extends Error {
     readonly permission: string;

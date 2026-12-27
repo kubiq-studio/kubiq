@@ -750,6 +750,7 @@ mod tests {
                 mission: None,
                 remote: None,
                 may_create_workspace: false,
+                space_user: None,
                 project: ProjectFacts {
                     id: PROJECT.to_string(),
                     name: "P".to_string(),

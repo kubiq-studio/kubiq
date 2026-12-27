@@ -134,6 +134,8 @@ impl Rig {
             instance: 1,
             pick,
             chosen: Chosen(vec![agent.into()]),
+            remember: false,
+            setup: None,
         });
         self.h.line("pick gave");
     }

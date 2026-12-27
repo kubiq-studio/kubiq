@@ -30,9 +30,13 @@ pub mod bundle;
 #[cfg(feature = "engine")]
 pub mod connections;
 #[cfg(feature = "engine")]
+pub mod dialogs;
+#[cfg(feature = "engine")]
 pub mod host;
 #[cfg(feature = "engine")]
 pub mod html;
+#[cfg(feature = "engine")]
+pub mod instances;
 #[cfg(feature = "engine")]
 pub mod package;
 #[cfg(feature = "engine")]

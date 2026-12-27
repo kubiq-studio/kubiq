@@ -222,6 +222,7 @@ pub(crate) fn held(dir: &Path, manifest: &Manifest) -> Vec<Held> {
             kind: "Secret".into(),
             label: kept.name,
             detail,
+            until_close: false,
         }
     });
     held.collect()

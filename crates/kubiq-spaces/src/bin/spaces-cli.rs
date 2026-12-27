@@ -252,6 +252,8 @@ impl Runner {
                     instance: 1,
                     pick: *pick,
                     chosen: Default::default(),
+                    remember: false,
+                    setup: None,
                 });
             }
             _ => {}

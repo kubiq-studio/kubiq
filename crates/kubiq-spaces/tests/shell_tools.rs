@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use common::*;
 use kubiq_spaces::api;
 use kubiq_spaces::bundle::Bundle;
+use kubiq_spaces::dialogs::AskUser;
 use kubiq_spaces::grants::{Asker, Grants, Policy};
 use kubiq_spaces::host::HostOptions;
 use kubiq_spaces::manifest::Manifest;
@@ -65,6 +66,7 @@ fn world(permissions: &str, policy: Policy, tools: Option<Arc<dyn ToolHost>>) ->
             ..Services::default()
         },
         live: Arc::new(Live::new(data.path().to_path_buf())),
+        dialogs: Default::default(),
     };
     World {
         _bundle: bundle,
@@ -375,6 +377,7 @@ impl ToolHost for Spy {
     fn call(
         &self,
         caller: &Caller,
+        _: Arc<dyn AskUser>,
         project: Option<&str>,
         _: &str,
         tool: &str,

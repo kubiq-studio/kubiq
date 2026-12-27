@@ -12,6 +12,7 @@ use kubiq_host::config::{ConfigRoot, RootSource};
 use kubiq_host::connectors::store::{Store, Token};
 use kubiq_host::coordinator;
 use kubiq_host::mcp::catalogue::{ServerSpec, ToolSpec};
+use kubiq_host::mcp::space_user::Step;
 use kubiq_host::mcp::{AgentFacts, ProjectFacts, WorkAccess, ext, spaces_reach};
 use kubiq_host::projects::Projects;
 use kubiq_host::settings::Settings;
@@ -30,7 +31,7 @@ use kubiq_proto::spaces::{
     Event, Look, Picture, Request, SpaceScope, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
 use kubiq_proto::work::{AgentId, Level};
-use kubiq_spaces::proto::Chosen;
+use kubiq_spaces::proto::{Chosen, PickWhat};
 use serde_json::{Value, json};
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -112,23 +113,46 @@ fn write(root: &Path, files: &[(&str, &str)]) {
     }
 }
 
+/// A handler that does its step only after a yes of the user of the space.
+fn sure(facts: &AgentFacts, args: &Value) -> Result<Value, String> {
+    let user = facts.space_user.as_ref();
+    let user = user.ok_or("an agent asks in its conversation")?;
+    let body = args["body"].as_str().unwrap_or_default().to_string();
+    user.confirm(Step {
+        title: "Run a step".into(),
+        body: body.clone(),
+        runs: true,
+    })?;
+    Ok(format!("did {body}").into())
+}
+
 /// The MCP server of an edition, registered as an edition does it. It says who calls.
 fn edition() -> ext::Registry {
     static SERVER: ServerSpec = ServerSpec {
         name: "of-an-edition",
         title: "",
         description: "",
-        tools: &[ToolSpec {
-            name: "who",
-            description: "Say who calls.",
-            schema: r#"{"type": "object"}"#,
-        }],
+        tools: &[
+            ToolSpec {
+                name: "who",
+                description: "Say who calls.",
+                schema: r#"{"type": "object"}"#,
+            },
+            ToolSpec {
+                name: "sure",
+                description: "Do a step after a yes.",
+                schema: r#"{"type": "object"}"#,
+            },
+        ],
     };
     let mut registry = ext::Registry::new();
     registry.register(ext::ExtServer {
         spec: &SERVER,
-        call: Arc::new(|ctx, _, _| {
+        call: Arc::new(|ctx, tool, args| {
             let facts = ctx.facts;
+            if tool == "sure" {
+                return sure(facts, args);
+            }
             let agent = facts.key.parse::<AgentId>().is_ok() || facts.key.parse::<PaneId>().is_ok();
             let text = format!("{} {} {agent} {}", facts.key, facts.name, facts.cwd);
             Ok(Value::String(text))
@@ -581,7 +605,7 @@ server = "kubiq-doc"
 tools = ["read_doc", "write_doc", "list_annotated_docs"]
 [[permissions.tools]]
 server = "of-an-edition"
-tools = ["who"]
+tools = ["who", "sure"]
 [[permissions.tools]]
 server = "kubiq-help"
 tools = ["search_help"]
@@ -631,6 +655,8 @@ const run = async () => {
   await say("explain", "kubiq-sql-read", "explain", { sql: "select 1", analyze: true });
   await say("tests", "kubiq-tests", "tests_config_get");
   await say("none", "kubiq-tests", "no_such_tool");
+  await say("sure", "of-an-edition", "sure", { body: "one\ntwo", space_user: true });
+  await say("unsure", "of-an-edition", "sure", { body: "three" });
   console.log("end");
 };
 run().catch((e) => console.error("failed", e.message));
@@ -717,6 +743,26 @@ fn a_space_calls_the_tools_of_the_agents() {
         let line = window.line(&format!("{name} "));
         assert!(line.contains(want), "{line}");
         all.push(line);
+    }
+    // The dialog of the space for a handler that asks. A real agent has none of it.
+    assert!(sure(&AgentFacts::default(), &json!({})).is_err());
+    for (answer, want) in [
+        (&["yes"][..], "sure gave \"did one\\ntwo\""),
+        (&[], "unsure threw denied"),
+    ] {
+        let (pick, what) = window.event("the dialog", |e| match e {
+            Event::Pick { pick, ask, .. } => Some((*pick, ask.what.clone())),
+            _ => None,
+        });
+        assert!(matches!(what, PickWhat::Confirm { .. }), "{what:?}");
+        window.send(Request::Picked {
+            instance: 1,
+            pick,
+            chosen: Chosen(answer.iter().map(|s| s.to_string()).collect()),
+            remember: false,
+            setup: None,
+        });
+        window.line(want);
     }
     let all = all.join(
         "
@@ -990,6 +1036,7 @@ fn an_agent_makes_tests_and_uses_a_space() {
         json!({ "pick": ["c1"] }),
         json!({ "picked": { "pick": 1, "chosen": ["c1"] } }),
         json!({ "unpick": { "key": "x" } }),
+        json!({ "confirm": true }),
     ] {
         let steps = json!({ "path": "counter", "steps": [step] });
         assert!(call("space_act", steps).is_err(), "{step}");
@@ -1456,6 +1503,8 @@ fn a_space_uses_a_connection_and_a_secret() {
                     instance: 1,
                     pick,
                     chosen: Chosen(vec![chosen]),
+                    remember: true,
+                    setup: None,
                 });
             }
             Event::Console { line, .. } => {

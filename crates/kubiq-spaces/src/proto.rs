@@ -92,6 +92,13 @@ pub enum Request {
         instance: InstanceId,
         pick: u64,
         chosen: Chosen,
+        /// Keep it for this space. It counts where [`PickWhat::keeps`] says so. Without it, the
+        /// selection holds until the space closes.
+        #[serde(default)]
+        remember: bool,
+        /// The answer to [`PickWhat::Setup`], in place of `chosen`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        setup: Option<Box<Setup>>,
     },
     /// Take back one of the instances that the user selected for the space, or a secret. `key` is
     /// [`Held::key`]. The next call that uses it is refused.
@@ -641,6 +648,96 @@ pub enum PickWhat {
         label: Option<String>,
         hosts: Vec<String>,
     },
+    Database,
+    Store,
+    /// A tab of the browser of Kubiq.
+    Tab,
+    /// Yes or no for one origin in the browser of Kubiq. Any text in the answer is the yes.
+    Site {
+        origin: String,
+    },
+    /// How to start an agent. The answer is a [`Setup`].
+    Setup {
+        start: Box<SetupAsk>,
+    },
+    /// Yes or no for one step that a tool does next. Any text in the answer is the yes.
+    Confirm {
+        /// Words of Kubiq about the step.
+        title: String,
+        /// What runs or changes, whole. It is not from Kubiq.
+        body: Quoted,
+        verb: Verb,
+    },
+}
+
+impl PickWhat {
+    /// Can the user tick "Remember for this space"?
+    pub fn keeps(&self) -> bool {
+        match self {
+            PickWhat::Connection { .. }
+            | PickWhat::Project
+            | PickWhat::Database
+            | PickWhat::Store
+            | PickWhat::Site { .. }
+            | PickWhat::Setup { .. } => true,
+            PickWhat::Agent
+            | PickWhat::File { .. }
+            | PickWhat::Secret { .. }
+            | PickWhat::Tab
+            | PickWhat::Confirm { .. } => false,
+        }
+    }
+}
+
+/// The word of the button of a confirm.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Verb {
+    Run,
+    Apply,
+}
+
+/// A text of a script for the user. It can hold data of the user, so its `Debug` says only its size.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(transparent)]
+pub struct Quoted(pub String);
+
+impl std::fmt::Debug for Quoted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Quoted({})", self.0.len())
+    }
+}
+
+/// An agent that a script wants to start.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SetupAsk {
+    pub prompt: Quoted,
+    pub headless: bool,
+    /// The name of the project that it works in.
+    pub project: String,
+    /// What the script wants. It names no account and no permission mode.
+    pub first: Setup,
+}
+
+/// How an agent starts. It names an account of the user, so its `Debug` says nothing.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Setup {
+    pub definition: Option<String>,
+    pub harness: Option<String>,
+    pub account: Option<String>,
+    pub model: Option<String>,
+    pub thinking: Option<String>,
+    /// The permission mode.
+    pub mode: Option<String>,
+    pub mcps: Vec<String>,
+}
+
+impl std::fmt::Debug for Setup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Setup")
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -668,11 +765,14 @@ pub struct Candidate {
 #[serde(rename_all = "camelCase")]
 pub struct Held {
     pub key: String,
-    /// `Project`, `Connection` or `Secret`.
+    /// `Project`, `Connection`, `Secret` and so on.
     pub kind: String,
     pub label: String,
     #[serde(default)]
     pub detail: String,
+    /// The user did not say to remember it, so it goes when the space closes.
+    #[serde(default)]
+    pub until_close: bool,
 }
 
 /// What the user selected: the id of a candidate, real paths, or a secret. A log must not have it,

@@ -12,7 +12,10 @@ use std::sync::Arc;
 
 use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::work::Level;
+use kubiq_spaces::dialogs::{AskUser, Confirm};
+use kubiq_spaces::instances::InstanceKind;
 use kubiq_spaces::powers::CallError;
+use kubiq_spaces::proto::Verb;
 use kubiq_spaces::services::Caller;
 use kubiq_spaces::tools::{Tool, ToolHost, known, reads};
 use serde_json::Value;
@@ -23,6 +26,37 @@ use crate::mcp::catalogue::{
     self, KUBIQ_ARCHIFY, KUBIQ_DOC, KUBIQ_HELP, KUBIQ_KB, KUBIQ_NAV, KUBIQ_NOTEBOOK, KUBIQ_RUNBOOK,
     KUBIQ_SQL_READ, KUBIQ_TESTS, MANAGE_KUBIQ_TASKS, PROJECT_INFO,
 };
+use crate::mcp::space_user::{AskSpaceUser, Pickable, SpaceUser, Step};
+
+/// The user of the space, as a handler reaches them ([`AgentFacts::space_user`]).
+struct User(Arc<dyn AskUser>);
+
+impl AskSpaceUser for User {
+    fn confirm(&self, step: Step) -> Result<(), String> {
+        let verb = match step.runs {
+            true => Verb::Run,
+            false => Verb::Apply,
+        };
+        let step = Confirm {
+            title: step.title,
+            body: step.body,
+            verb,
+        };
+        self.0.confirm(step).map_err(|e| e.message)
+    }
+    fn site(&self, origin: &str) -> Result<(), String> {
+        self.0.site(origin).map_err(|e| e.message)
+    }
+    fn selected(&self, kind: Pickable) -> Result<Vec<String>, String> {
+        let kind = match kind {
+            Pickable::Database => InstanceKind::Database,
+            Pickable::Store => InstanceKind::Store,
+            Pickable::Tab => InstanceKind::Tab,
+        };
+        let all = self.0.instances(kind).map_err(|e| e.message)?;
+        Ok(all.into_iter().map(|one| one.id).collect())
+    }
+}
 
 pub struct Tools {
     shared: Arc<Shared>,
@@ -54,12 +88,18 @@ impl Tools {
 
     /// Who calls, as a handler sees it. The key has a `:` and a `/`, so it is never the id of an agent
     /// or of a pane, and the name says that it is a space.
-    fn facts(&self, caller: &Caller, place: Option<&Place>) -> Result<AgentFacts, String> {
+    fn facts(
+        &self,
+        caller: &Caller,
+        user: Arc<dyn AskUser>,
+        place: Option<&Place>,
+    ) -> Result<AgentFacts, String> {
         let name: String = caller.name.chars().take(64).collect();
         let mut facts = AgentFacts {
             key: format!("space:{}", caller.identity),
             name: format!("Space {name}"),
             harness: "Kubiq space".into(),
+            space_user: Some(SpaceUser(Arc::new(User(user)))),
             ..AgentFacts::default()
         };
         if let Some(place) = place {
@@ -133,6 +173,7 @@ impl Tools {
     fn answer(
         &self,
         caller: &Caller,
+        user: Arc<dyn AskUser>,
         project: Option<&str>,
         server: &str,
         tool: &str,
@@ -144,7 +185,7 @@ impl Tools {
         if let Some(place) = &place {
             self.guard(place, server, tool, args)?;
         }
-        let facts = self.facts(caller, place.as_ref())?;
+        let facts = self.facts(caller, user, place.as_ref())?;
         let folder = place.and_then(|p| p.folder);
         let _lane = desk.lane(server)?;
         match desk.call(server, tool, args, &facts) {
@@ -179,12 +220,13 @@ impl ToolHost for Tools {
     fn call(
         &self,
         caller: &Caller,
+        user: Arc<dyn AskUser>,
         project: Option<&str>,
         server: &str,
         tool: &str,
         args: &Value,
     ) -> Result<Value, CallError> {
-        self.answer(caller, project, server, tool, args)
+        self.answer(caller, user, project, server, tool, args)
             .map_err(|why| CallError::fail(format!("tools: {why}")))
     }
 }

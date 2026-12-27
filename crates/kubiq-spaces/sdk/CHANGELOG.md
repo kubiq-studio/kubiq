@@ -12,6 +12,8 @@ What the user selects, and more of Kubiq. Each part has a table of its own in th
   for files that are not text.
 - **Connections.** `connections.pick`, `list` and `fetch` send requests with a connection of the user. The
   user selects which one, and the space never sees the credential. `[[permissions.connections]]`.
+  `connections.use` asks only when nothing is selected, and `fetch` takes the name of a provider and then
+  does the same.
 - **Secrets.** `secrets.ask`, `set`, `has`, `delete` and `use` keep a key and put it into a header of
   `http.fetch`. No call gives one back. `[[permissions.secrets]]`, with `body = true` for the body.
 - **Agents.** `agents.pick`, `send` and `cancel` reach an agent that the user selected, with
@@ -20,9 +22,12 @@ What the user selects, and more of Kubiq. Each part has a table of its own in th
 - **Shell.** `shell.run` and `shell.spawn` run lines that the manifest writes down.
   `[[permissions.shell]]`.
 - **Tools.** `tools.list` and `tools.call` use the tools of the MCP servers of Kubiq.
-  `[[permissions.tools]]`.
+  `[[permissions.tools]]`. `tools.pick` asks the user for a database, a store or a tab for them.
+- **What the user selects** holds until the space closes, also after a reload. With "Remember for this
+  space" in the dialog it holds the next time too. The permissions of the space list it, with "Remove".
 
-`PermissionError.permission` has new words: `pick`, `connections`, `secrets`, `agents`, `shell` and `tools`.
+`PermissionError.permission` has new words: `pick`, `connections`, `secrets`, `agents`, `shell`, `tools` and
+`dialog`.
 No name changed and nothing went away, so a space moves from 0.4 with one edit: `api = "0.5"`.
 
 ## 0.4.0

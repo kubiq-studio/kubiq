@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::api::Line;
 use crate::bundle::Bundle;
+use crate::dialogs::Dialogs;
 use crate::grants::{Grants, HostPattern, odd_number, public};
 use crate::manifest::{Manifest, Proc};
 use crate::picks::PickedFile;
@@ -54,6 +55,8 @@ pub struct Env {
     pub services: Services,
     /// What the open space holds, also after a reload: the selected instances and its agents.
     pub live: Arc<Live>,
+    /// The dialogs of Kubiq for the calls of this runtime.
+    pub dialogs: Arc<Dialogs>,
 }
 
 /// What went wrong, for a script that acts on it: `error.code`. The words of `message` can change.
@@ -152,6 +155,8 @@ pub fn explain(env: &Env, op: &str, mut error: CallError) -> CallError {
     // A selected file and a connection between two powers: the refusal knows best.
     let power = error.permission.as_deref().unwrap_or_default();
     let needs: &[SpaceScope] = match op {
+        // The user cancelled, and no scope says more about it.
+        _ if power == "dialog" => &[],
         _ if power == "pick" => &[SpaceScope::FsPick],
         _ if power == "secrets" => &[SpaceScope::Secrets],
         op if op.starts_with("fs.") => &[SpaceScope::FsRead, SpaceScope::FsWrite],

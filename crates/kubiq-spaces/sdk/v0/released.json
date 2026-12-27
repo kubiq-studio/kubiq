@@ -848,6 +848,24 @@
      }
     }
    },
+   "Instance": {
+    "kind": "interface",
+    "members": {
+     "driver": {
+      "type": "string",
+      "readonly": true
+     },
+     "id": {
+      "type": "string",
+      "readonly": true
+     },
+     "name": {
+      "type": "string",
+      "readonly": true
+     }
+    },
+    "since": "0.5"
+   },
    "Json": {
     "kind": "type",
     "type": "null | boolean | number | string | Json[] | { [key: string]: Json }"
@@ -1182,6 +1200,10 @@
      },
      "pick": {
       "type": "(options: { provider: string; reason?: string }) => Promise<Connection | null>"
+     },
+     "use": {
+      "type": "(options: { provider: string; reason?: string }) => Promise<Connection>",
+      "since": "0.5"
      }
     },
     "since": "0.5"
@@ -1408,6 +1430,10 @@
      },
      "list": {
       "type": "() => Promise<Array<{ server: string; name: string; description: string; schema: any; reads: boolean }>>"
+     },
+     "pick": {
+      "type": "(options: { kind: \"database\" | \"store\" | \"tab\"; reason?: string }) => Promise<Instance | null>",
+      "since": "0.5"
      }
     },
     "since": "0.5"

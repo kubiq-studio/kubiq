@@ -234,9 +234,59 @@ add("connection", () => connections.pick({ provider: "github" }));
 #[test]
 fn an_act_does_not_answer_the_picker() {
     let mirror = kubiq_spaces::mirror::Mirror::default();
-    for step in ["pick", "picked", "unpick"] {
+    for step in ["pick", "picked", "unpick", "confirm"] {
         let step = serde_json::json!({ step: ["c1"] });
         let why = kubiq_spaces::testing::act(&mirror, 1, &step).unwrap_err();
         assert!(why.contains("there is no step"), "{why}");
+    }
+}
+
+/// A test of an author stands for the user in the dialog before a step, and shows no real one.
+#[test]
+fn a_step_answers_a_confirm() {
+    let toml =
+        manifest("[[permissions.tools]]\nserver = \"kubiq-kb\"\ntools = [\"write_kb_document\"]\n")
+            .replace("api = \"0.1\"", "api = \"0.5\"");
+    let script = r#"
+import { commands, tools } from "kubiq";
+commands.add({ id: "go", title: "Go", run: () => {
+  tools.call("kubiq-kb", "write_kb_document", { text: "one" }).then((v) => console.log("did", v), (e) => console.log("no", e.code));
+} });
+"#;
+    let steps = |steps: &str| {
+        format!(
+            r#"{{ "allow": true, "kubiq": {{ "current": "p1",
+              "projects": [ {{ "id": "p1", "name": "One", "healthy": true, "openPanes": 0 }} ],
+              "tools": {{
+                "list": [ {{ "server": "kubiq-kb", "name": "write_kb_document" }} ],
+                "answers": {{ "kubiq-kb/write_kb_document": "ok" }},
+                "confirms": [ "kubiq-kb/write_kb_document" ] }} }},
+              "steps": [ {{"command": "go"}}, {steps} ] }}"#
+        )
+    };
+    let dir = space(&[
+        ("space.toml", &toml),
+        ("src/main.ts", script),
+        (
+            "tests/a.json",
+            &steps(
+                r#"{"expect": {"at": "/pick/what/body", "equals": "{\n  \"text\": \"one\"\n}"}},
+                {"confirm": true}, {"expect": {"console": "did ok"}},
+                {"command": "go"}, {"confirm": false}, {"expect": {"console": "no denied"}}"#,
+            ),
+        ),
+        ("tests/b.json", &steps(r#"{"pick": ["yes"]}"#)),
+        ("tests/c.json", &steps(r#"{"confirm": "yes"}"#)),
+        ("tests/d.json", r#"{ "steps": [ {"confirm": true} ] }"#),
+    ]);
+    let report = report(dir.path());
+    assert!(report.cases[0].passed, "{report:?}");
+    for (case, why) in [
+        (1, "asks the user to select nothing"),
+        (2, "takes `true` or `false`"),
+        (3, "asks for no yes"),
+    ] {
+        let failures = report.cases[case].failures.join(" ");
+        assert!(failures.contains(why), "{failures}");
     }
 }

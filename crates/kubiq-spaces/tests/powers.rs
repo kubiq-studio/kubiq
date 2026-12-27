@@ -50,6 +50,7 @@ fn world(permissions: &str) -> World {
         desk: Desk::default(),
         services: Default::default(),
         live: Arc::new(Live::new(data.path().to_path_buf())),
+        dialogs: Default::default(),
     };
     World {
         _bundle: bundle,
@@ -734,6 +735,7 @@ fn a_denied_grant_refuses_the_call() {
         desk: Desk::default(),
         services: Default::default(),
         live: Arc::new(Live::new(data.path().to_path_buf())),
+        dialogs: Default::default(),
     };
     assert!(powers::run(&env, "proc.exec", &json!({"name": "cat", "stdin": "x"})).is_ok());
     let e = powers::run(

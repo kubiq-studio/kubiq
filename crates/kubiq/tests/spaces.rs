@@ -24,7 +24,7 @@ use kubiq_proto::spaces::{
 use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
 use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::proto::Source;
-use kubiq_spaces::proto::{Candidate, Dialog, Held, PickAsk, PickWhat};
+use kubiq_spaces::proto::{Candidate, Dialog, Held, PickAsk, PickWhat, Quoted, Verb};
 use kubiq_spaces::proto::{Layout, Panel, Region};
 use kubiq_spaces::work::{FileInfo, Files, Kind, Progress, Step, Taken};
 
@@ -566,6 +566,7 @@ fn the_picker_gives_only_what_the_user_selects(cx: &mut TestAppContext) {
         kind: "Connection".into(),
         label: "Work".into(),
         detail: "me".into(),
+        until_close: true,
     };
     let card = Event::Consent {
         instance: id,
@@ -695,6 +696,134 @@ fn the_picker_takes_no_key_that_was_for_another_place(cx: &mut TestAppContext) {
     field(cx);
     keys.simulate_keystrokes("escape");
     assert_eq!(answers(cx), [(6, 0)]);
+}
+
+/// The yes of a dialog that a script opened: it needs a click of its own, it is not for longer than the
+/// user says, and a long text says that there is more.
+#[gpui::test]
+fn a_dialog_takes_a_yes_only_from_a_click_of_its_own(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    cx.update(kubiq::ui::spaces::code::bind_keys);
+    f.mode(RailMode::SPACES, cx);
+    let id = a_board(&f, f.front, cx);
+    ready(&f, id, cx);
+    let space = f.state.read_with(cx, |app, cx| {
+        app.spaces.hub().unwrap().read(cx).front().unwrap().clone()
+    });
+    let ask = |pick, what| Event::Pick {
+        instance: id,
+        pick,
+        ask: Box::new(PickAsk {
+            what,
+            gives: "It happens one time.".into(),
+            reason: None,
+            candidates: Vec::new(),
+        }),
+    };
+    let step = |body: String| PickWhat::Confirm {
+        title: "Run a cell.".into(),
+        body: Quoted(body),
+        verb: Verb::Run,
+    };
+    let site = || PickWhat::Site {
+        origin: "https://example.com".into(),
+    };
+    let answers = |cx: &mut TestAppContext| -> Vec<(u64, usize, bool)> {
+        let answer = |r: Request| match r {
+            Request::Picked {
+                pick,
+                chosen,
+                remember,
+                ..
+            } => Some((pick, chosen.0.len(), remember)),
+            _ => None,
+        };
+        f.said(cx).0.into_iter().filter_map(answer).collect()
+    };
+    let press = |cx: &mut TestAppContext| {
+        f.act(cx, |_, window, cx| {
+            kubiq::ui::spaces::pick::confirm(&space, window, cx)
+        })
+    };
+    let set = |event, cx: &mut TestAppContext| {
+        f.event(
+            SpacesEvent::Engine {
+                event: Box::new(event),
+            },
+            cx,
+        );
+        for _ in 0..200 {
+            if space.read_with(cx, |s, _| s.pick.is_some()) {
+                return;
+            }
+            cx.executor().advance_clock(Duration::from_millis(1));
+            cx.run_until_parked();
+        }
+        panic!("no dialog");
+    };
+    let mut keys = gpui::VisualTestContext::from_window(f.window.into(), cx);
+    // The keyboard is in the space, and no key is a yes.
+    let inside = space.read_with(cx, gpui::Focusable::focus_handle);
+    f.act(cx, |_, window, cx| inside.focus(window, cx));
+
+    // A click at once was for what stood there before.
+    set(ask(1, step("print(1)".into())), cx);
+    press(cx);
+    assert_eq!(answers(cx), []);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    keys.simulate_keystrokes("enter space tab enter space");
+    assert_eq!(answers(cx), []);
+    // A short text is whole on the screen.
+    assert!(space.read_with(cx, |s, _| s.step.as_ref().unwrap().seen()));
+    // A confirm is never remembered, whatever the state of the view says.
+    space.update(cx, |s, _| s.keep = true);
+    press(cx);
+    assert_eq!(answers(cx), [(1, 1, false)]);
+    // The Tab key took the keyboard out of the space.
+    f.act(cx, |_, window, cx| inside.focus(window, cx));
+
+    let long = (1..=500).map(|n| format!("row {n}\n")).collect();
+    f.engine(ask(2, step(long)), cx);
+    let seen = |cx: &mut TestAppContext| {
+        space.read_with(cx, |s, _| {
+            let step = s.step.as_ref().unwrap();
+            (step.lines(), step.seen())
+        })
+    };
+    assert_eq!(seen(cx), (500, false));
+    space.update(cx, |s, cx| {
+        s.step.as_ref().unwrap().to_end();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(seen(cx), (500, true));
+    keys.simulate_keystrokes("escape");
+    assert_eq!(answers(cx), [(2, 0, false)]);
+
+    // The tick is off in each dialog, and a cancel keeps nothing.
+    f.engine(ask(3, site()), cx);
+    space.update(cx, |s, _| {
+        assert!(!s.keep && s.step.is_none());
+        s.keep = true;
+    });
+    press(cx);
+    assert_eq!(answers(cx), [(3, 1, true)]);
+    f.engine(ask(4, site()), cx);
+    space.update(cx, |s, _| {
+        assert!(!s.keep);
+        s.keep = true;
+    });
+    keys.simulate_keystrokes("escape");
+    assert_eq!(answers(cx), [(4, 0, false)]);
+
+    // The dialog of an agent's setup has no yes yet.
+    let start = Default::default();
+    f.engine(ask(5, PickWhat::Setup { start }), cx);
+    press(cx);
+    f.act(cx, |_, window, cx| {
+        space.update(cx, |s, cx| s.answer_setup(Default::default(), window, cx))
+    });
+    assert_eq!(answers(cx), [(5, 0, false)]);
 }
 
 #[gpui::test]

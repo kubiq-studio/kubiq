@@ -907,6 +907,7 @@ mod tests {
             mission: None,
             remote: None,
             may_create_workspace: false,
+            space_user: None,
             key: KEY.to_string(),
             name: "claude 1".to_string(),
             harness: "Claude Code".to_string(),

@@ -71,6 +71,7 @@ fn world(permissions: &str) -> World {
         desk: Desk::default(),
         services: Default::default(),
         live: Arc::new(Live::new(data.path().to_path_buf())),
+        dialogs: Default::default(),
     };
     World {
         _bundle: bundle,

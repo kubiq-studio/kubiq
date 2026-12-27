@@ -6750,6 +6750,7 @@ impl Coordinator {
             mission,
             remote: pending.remote.as_ref().map(|binding| binding.id.clone()),
             may_create_workspace,
+            space_user: None,
         });
 
         let (composed, bridge) = match self.agents.converse(
@@ -11816,6 +11817,7 @@ impl Coordinator {
                 // Nor is it ever bound to a remote: only a conversation is (`D226`).
                 remote: None,
                 may_create_workspace: false,
+                space_user: None,
             });
         }
 

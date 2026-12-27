@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::agent_runs::{AgentHost, Runs};
 use crate::connections::Connections;
+use crate::instances::Instances;
 use crate::manifest::Space;
 use crate::picks::Picks;
 use crate::powers::{CallError, Env};
@@ -23,6 +24,7 @@ pub struct Services {
     pub vault: Option<Arc<dyn Vault>>,
     pub agents: Option<Arc<dyn AgentHost>>,
     pub tools: Option<Arc<dyn ToolHost>>,
+    pub instances: Option<Arc<dyn Instances>>,
 }
 
 impl fmt::Debug for Services {
@@ -39,6 +41,7 @@ impl Services {
             vault: Some(fake.clone()),
             agents: Some(fake.clone()),
             tools: Some(fake.clone()),
+            instances: Some(fake.clone()),
         }
     }
 }

@@ -861,6 +861,7 @@ pub(crate) struct Scene {
     pub(crate) secrets: crate::secrets::Scene,
     pub(crate) runs: crate::agent_runs::Scene,
     pub(crate) tools: crate::tools::Scene,
+    pub(crate) instances: crate::instances::Scene,
 }
 
 impl Fake {

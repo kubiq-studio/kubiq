@@ -3,10 +3,11 @@
 //! The dialog is one of Kubiq. The script says only that it wants one, and the answer of the user is
 //! the permission for that one instance. The host sends the list and takes nothing that is not on it.
 //!
-//! A connection and a project are kept beside the grants, in [`FILE`]. Each one is bound to the ask
-//! that it was selected for ([`crate::grants::Grants::stamp`]), so other code, another project and a
-//! changed ask do not get it. The file is read for each check, so a removal holds at the next call.
-//! An agent and a file are kept in the memory and go when the space closes.
+//! What the user selects is bound to the ask that it was selected for
+//! ([`crate::grants::Grants::stamp`]), so other code, another project and a changed ask do not get it.
+//! It holds until the space closes. With "Remember for this space" it is kept beside the grants, in
+//! [`FILE`]. Both are read for each check, so a removal holds at the next call. An agent, a tab and a
+//! file are never kept in the file.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -16,10 +17,12 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::dialogs::{Confirm, Reply, Turn, Way};
 use crate::grants::{self, Grants};
+use crate::instances::{self, InstanceKind};
 use crate::manifest::hidden;
 use crate::powers::{self, CallError, Code, Env, text};
-use crate::proto::{Candidate, Chosen, FileSelect, Held, PickAsk, PickWhat};
+use crate::proto::{Candidate, FileSelect, Held, PickAsk, PickWhat, Quoted};
 use crate::{connections, secrets, workbench};
 
 pub const FILE: &str = "picks.json";
@@ -33,21 +36,51 @@ const AGENTS_CAP: usize = 64;
 const CANDIDATES_CAP: usize = 1_000;
 /// The longest text of the script in the dialog.
 const REASON_CHARS: usize = 300;
+/// The text of one confirm. A larger one is refused, because the dialog never cuts it.
+pub const CONFIRM_CAP: usize = 256 << 10;
 
 /// The calls that open the dialog.
 pub fn is_pick(op: &str) -> bool {
     matches!(
         op,
-        "connections.pick" | "projects.pick" | "agents.pick" | "fs.pick" | "secrets.ask"
+        "connections.pick"
+            | "projects.pick"
+            | "agents.pick"
+            | "agents.setup"
+            | "fs.pick"
+            | "secrets.ask"
+            | "tools.pick"
     )
 }
 
-/// What the user selects and the host keeps in a file.
+/// What the user selects and the host holds under an ask.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     Connection,
     Project,
+    Database,
+    Store,
+    Tab,
+    /// The id is the origin.
+    Site,
+    /// How to start an agent. The id must hold all that the script asked for.
+    Setup,
+}
+
+impl Kind {
+    /// For the card.
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Connection => "Connection",
+            Kind::Project => "Project",
+            Kind::Database => "Database",
+            Kind::Store => "Store",
+            Kind::Tab => "Browser tab",
+            Kind::Site => "Site",
+            Kind::Setup => "Agent setup",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -85,6 +118,10 @@ struct Session {
     files: Vec<Arc<PickedFile>>,
     /// Each agent with its project.
     agents: Vec<(String, String)>,
+    /// What the user selected and did not say to remember.
+    kept: Vec<Kept>,
+    /// The keys of what the user selected, the last one at the end.
+    latest: Vec<String>,
 }
 
 #[derive(Default)]
@@ -119,28 +156,6 @@ fn change(dir: &Path, change: impl FnOnce(&mut Vec<Kept>)) -> std::io::Result<()
     powers::write_atomic(&dir.join(FILE), &serde_json::to_vec_pretty(&all)?)
 }
 
-/// What the user selected before and what still counts, for the card.
-pub fn held(dir: &Path, grants: &Grants) -> Vec<Held> {
-    let counts = load(dir).into_iter().filter(|k| k.counts(grants));
-    counts
-        .map(|kept| Held {
-            key: kept.key(),
-            kind: match kept.kind {
-                Kind::Connection => "Connection",
-                Kind::Project => "Project",
-            }
-            .into(),
-            label: kept.label,
-            detail: kept.detail,
-        })
-        .collect()
-}
-
-/// Take one back.
-pub fn forget(dir: &Path, key: &str) -> std::io::Result<()> {
-    change(dir, |all| all.retain(|k| k.key() != key))
-}
-
 impl Picks {
     pub fn new(dir: PathBuf) -> Picks {
         Picks {
@@ -153,12 +168,63 @@ impl Picks {
         &self.dir
     }
 
-    /// The ids that the user selected for the consent row `row`.
+    /// What still counts, and if it goes when the space closes. The last one selected is at the end.
+    fn counting(&self, grants: &Grants) -> Vec<(Kept, bool)> {
+        let session = self.session.lock().unwrap();
+        let file = load(&self.dir).into_iter().map(|k| (k, false));
+        let short = session.kept.iter().map(|k| (k.clone(), true));
+        let mut all: Vec<_> = file.chain(short).collect();
+        all.retain(|(k, _)| k.counts(grants));
+        all.sort_by_key(|(k, _)| session.latest.iter().position(|key| *key == k.key()));
+        all
+    }
+
+    /// The ids that the user selected for the consent row `row`, the last one selected at the end.
     pub fn ids(&self, grants: &Grants, kind: Kind, row: &str) -> Vec<String> {
-        let all = load(&self.dir).into_iter();
-        all.filter(|k| k.kind == kind && k.row == row && k.counts(grants))
+        let all = self.counting(grants).into_iter().map(|(k, _)| k);
+        all.filter(|k| k.kind == kind && k.row == row)
             .map(|k| k.id)
             .collect()
+    }
+
+    /// What the user selected and what still counts, for the card.
+    pub fn held(&self, grants: &Grants) -> Vec<Held> {
+        let all = self.counting(grants).into_iter();
+        all.map(|(kept, until_close)| Held {
+            key: kept.key(),
+            kind: kept.kind.name().into(),
+            label: kept.label,
+            detail: kept.detail,
+            until_close,
+        })
+        .collect()
+    }
+
+    /// Take one back.
+    pub fn forget(&self, key: &str) -> std::io::Result<()> {
+        self.session.lock().unwrap().kept.retain(|k| k.key() != key);
+        change(&self.dir, |all| all.retain(|k| k.key() != key))
+    }
+
+    fn keep(&self, kept: Kept, remember: bool) -> std::io::Result<()> {
+        let key = kept.key();
+        let mut session = self.session.lock().unwrap();
+        if remember {
+            session.kept.retain(|k| k.key() != key);
+            change(&self.dir, |all| {
+                all.retain(|k| k.key() != key);
+                all.push(kept);
+            })?;
+        } else if !load(&self.dir).iter().any(|k| k.key() == key) {
+            session.kept.retain(|k| k.key() != key);
+            session.kept.push(kept);
+        }
+        session.latest.retain(|k| *k != key);
+        session.latest.push(key);
+        let Session { kept, latest, .. } = &mut *session;
+        kept.drain(..kept.len().saturating_sub(HELD_CAP));
+        latest.drain(..latest.len().saturating_sub(HELD_CAP));
+        Ok(())
     }
 
     /// The project of an agent that the user selected.
@@ -173,17 +239,162 @@ impl Picks {
     }
 }
 
-/// An open dialog, with what only the host knows about its list.
-pub(crate) struct Asking {
-    pub ask: PickAsk,
+/// A dialog, with what only the host knows about its list.
+struct Asking {
+    ask: PickAsk,
     /// The row that allows it.
     row: String,
     /// What the script gets for each candidate, and the project of an agent.
     records: BTreeMap<String, (Value, String)>,
 }
 
+/// Two calls with the same one need the same answer.
+fn key(op: &str, args: &Value) -> String {
+    let of = ["provider", "name", "kind"].map(|key| args.get(key).and_then(Value::as_str));
+    let of = of.into_iter().flatten().next().unwrap_or_default();
+    format!("{op}:{}", crate::runtime::cut(of, 128))
+}
+
+/// A place for a call of the script that opens a dialog ([`is_pick`]).
+pub(crate) fn claim(env: &Env, op: &str, args: &Value) -> Result<Turn, CallError> {
+    let turn = env.dialogs.claim(&key(op, args), Way::Asked);
+    turn.map_err(|mut e| {
+        e.message = format!("{op}: {}", e.message);
+        e
+    })
+}
+
+/// The call of the script behind a [`claim`].
+pub(crate) fn run(env: &Env, turn: Turn, op: &str, args: &Value) -> Result<Value, CallError> {
+    turn.run(|turn| dialog(env, turn, op, args))
+}
+
+/// Show the dialog of `op` in this turn, and take the answer.
+fn dialog(env: &Env, turn: &Turn, op: &str, args: &Value) -> Result<Value, CallError> {
+    let asking = prepare(env, op, args)?;
+    let reply = turn.show(asking.ask.clone())?;
+    accept(env, &asking, reply.unwrap_or_default())
+}
+
+/// What the user selected already, which `now` finds, or else the dialog of `op`. A cancel is an error.
+pub(crate) fn need(
+    env: &Env,
+    op: &str,
+    args: &Value,
+    now: impl Fn() -> Result<Option<Value>, CallError>,
+) -> Result<Value, CallError> {
+    if let Some(found) = now()? {
+        return Ok(found);
+    }
+    let turn = env.dialogs.claim(&key(op, args), Way::Needed)?;
+    // The dialog before this one can have given it.
+    let found = turn.run(|turn| match now()? {
+        Some(found) => Ok(found),
+        None => dialog(env, turn, op, args),
+    })?;
+    match found {
+        Value::Null => Err(CallError::denied("dialog", "The user selected nothing.")),
+        found => Ok(found),
+    }
+}
+
+/// Ask the user about one step of a tool.
+pub(crate) fn confirm(env: &Env, step: Confirm) -> Result<(), CallError> {
+    if step.body.len() > CONFIRM_CAP {
+        return Err(CallError::new(
+            Code::TooLarge,
+            format!(
+                "The user cannot read more than {} KiB in one dialog. Do it in smaller steps.",
+                CONFIRM_CAP >> 10
+            ),
+        ));
+    }
+    let ask = PickAsk {
+        what: PickWhat::Confirm {
+            title: plain(&step.title).unwrap_or_default(),
+            body: Quoted(visible(&step.body)),
+            verb: step.verb,
+        },
+        gives: "It happens one time, with this text. Kubiq asks again for the next one.".into(),
+        reason: None,
+        candidates: Vec::new(),
+    };
+    let turn = env.dialogs.claim("", Way::Needed)?;
+    let yes = turn.run(|turn| Ok(json!(turn.show(ask)?.is_some())))?;
+    match yes == json!(true) {
+        true => Ok(()),
+        false => Err(CallError::denied("dialog", "The user did not allow it.")),
+    }
+}
+
+/// May the space use this origin in the browser of Kubiq? Ask when nobody said so.
+pub(crate) fn site(env: &Env, origin: &str) -> Result<(), CallError> {
+    let web = ["https://", "http://"]
+        .iter()
+        .any(|s| origin.starts_with(s));
+    if !web || origin.len() > 300 || !origin.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(CallError::fail("This is not the origin of a web page."));
+    }
+    let (row, _) = instances::row(env, InstanceKind::Tab)?;
+    let held = || {
+        let sites = env.live.picks.ids(&env.grants, Kind::Site, &row);
+        sites.iter().any(|site| site == origin)
+    };
+    if held() {
+        return Ok(());
+    }
+    let turn = env.dialogs.claim(&format!("site:{origin}"), Way::Needed)?;
+    let yes = turn.run(|turn| {
+        if held() {
+            return Ok(json!(true));
+        }
+        let ask = PickAsk {
+            what: PickWhat::Site {
+                origin: origin.into(),
+            },
+            gives: "It can read and do there what you can, with your sign-ins.".into(),
+            reason: None,
+            candidates: Vec::new(),
+        };
+        let Some(reply) = turn.show(ask)? else {
+            return Ok(json!(false));
+        };
+        keep(env, Kind::Site, &row, origin, origin, "", reply.remember)?;
+        Ok(json!(true))
+    })?;
+    match yes == json!(true) {
+        true => Ok(()),
+        false => Err(CallError::denied(
+            "dialog",
+            "The user does not let this space use the site.",
+        )),
+    }
+}
+
+/// Hold what the user selected, bound to the ask `row`.
+fn keep(
+    env: &Env,
+    kind: Kind,
+    row: &str,
+    id: &str,
+    label: &str,
+    detail: &str,
+    remember: bool,
+) -> Result<(), CallError> {
+    let kept = Kept {
+        kind,
+        id: id.into(),
+        stamp: env.grants.stamp(row).unwrap_or_default(),
+        row: row.into(),
+        label: label.into(),
+        detail: detail.into(),
+    };
+    let kept = env.live.picks.keep(kept, remember);
+    kept.map_err(|e| CallError::fail(format!("The selection was not saved: {}", e.kind())))
+}
+
 /// Check that the space may ask, and collect what there is to select. This may wait.
-pub(crate) fn prepare(env: &Env, op: &str, args: &Value) -> Result<Asking, CallError> {
+fn prepare(env: &Env, op: &str, args: &Value) -> Result<Asking, CallError> {
     let mut records = BTreeMap::new();
     let mut candidates = Vec::new();
     let mut add = |id: &str, label: &str, detail: String, record: Value, place: &str| {
@@ -228,6 +439,25 @@ pub(crate) fn prepare(env: &Env, op: &str, args: &Value) -> Result<Asking, CallE
             let gives = "The space can then send texts to this agent until it closes. The agent acts on them as if you wrote them.";
             (PickWhat::Agent, gives.into(), row.into())
         }
+        "tools.pick" => {
+            let kind = instances::kind(args)?;
+            let (row, gives) = instances::row(env, kind)?;
+            for one in instances::known(env, kind)? {
+                add(&one.id, &one.name, one.detail.clone(), one.record(), "");
+            }
+            let what = match kind {
+                InstanceKind::Database => PickWhat::Database,
+                InstanceKind::Store => PickWhat::Store,
+                InstanceKind::Tab => PickWhat::Tab,
+            };
+            (what, gives.into(), row)
+        }
+        // The dialog that `agents.start` will open: `PickWhat::Setup`, `Kind::Setup` and `keep`.
+        "agents.setup" => {
+            return Err(CallError::fail(
+                "agents: the dialog for the setup of an agent is not built yet.",
+            ));
+        }
         "fs.pick" => file_ask(env, args)?,
         "secrets.ask" => {
             let spec = secrets::may_ask(env, &text(args, "name")?)?;
@@ -262,10 +492,28 @@ pub(crate) fn prepare(env: &Env, op: &str, args: &Value) -> Result<Asking, CallE
 
 /// A text of the script for the dialog: on one line, with nothing that cannot be seen.
 fn words(args: &Value, key: &str) -> Option<String> {
-    let text = args.get(key)?.as_str()?.replace(['\n', '\t'], " ");
+    plain(args.get(key)?.as_str()?)
+}
+
+fn plain(text: &str) -> Option<String> {
+    let text = text.replace(['\n', '\t'], " ");
     let plain: String = text.chars().filter(|c| !hidden(*c)).collect();
     let short: String = plain.trim().chars().take(REASON_CHARS).collect();
     (!short.is_empty()).then_some(short)
+}
+
+/// A text with a mark in the place of each character that a person cannot see, so what runs is what
+/// the dialog shows.
+fn visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.replace("\r\n", "\n").chars() {
+        match c {
+            '\n' | '\t' => out.push(c),
+            c if hidden(c) => out.push_str(&format!("\u{27e8}U+{:04X}\u{27e9}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn file_ask(env: &Env, args: &Value) -> Result<(PickWhat, String, String), CallError> {
@@ -326,8 +574,11 @@ pub(crate) fn may_open(env: &Env) -> Result<&crate::manifest::Pick, CallError> {
 }
 
 /// Take the answer of the user. Each part of it is checked here, because it comes in a message.
-pub(crate) fn accept(env: &Env, asking: &Asking, chosen: Chosen) -> Result<Value, CallError> {
+fn accept(env: &Env, asking: &Asking, reply: Reply) -> Result<Value, CallError> {
     let Asking { ask, row, records } = asking;
+    let Reply {
+        chosen, remember, ..
+    } = reply;
     let Some(first) = chosen.0.first() else {
         return Ok(match ask.what {
             PickWhat::File { .. } => json!([]),
@@ -394,22 +645,16 @@ pub(crate) fn accept(env: &Env, asking: &Asking, chosen: Chosen) -> Result<Value
                     session.agents.push((first.clone(), place.clone()));
                     return Ok(record.clone());
                 }
-                _ => Kind::Project,
+                PickWhat::Project => Kind::Project,
+                PickWhat::Database => Kind::Database,
+                PickWhat::Store => Kind::Store,
+                PickWhat::Tab => Kind::Tab,
+                _ => return Err(CallError::fail("The dialog has no such answer.")),
             };
             let named = ask.candidates.iter().find(|c| c.id == *first);
-            let kept = Kept {
-                kind,
-                id: first.clone(),
-                stamp: env.grants.stamp(row).unwrap_or_default(),
-                row: row.clone(),
-                label: named.map(|c| c.label.clone()).unwrap_or_default(),
-                detail: named.map(|c| c.detail.clone()).unwrap_or_default(),
-            };
-            change(&env.live.picks.dir, |all| {
-                all.retain(|k| k.key() != kept.key());
-                all.push(kept);
-            })
-            .map_err(|e| CallError::fail(format!("The selection was not saved: {}", e.kind())))?;
+            let (label, detail) = named.map_or(("", ""), |c| (&c.label, &c.detail));
+            let remember = remember && ask.what.keeps();
+            keep(env, kind, row, first, label, detail, remember)?;
             Ok(record.clone())
         }
     }
@@ -458,4 +703,122 @@ fn look(path: &Path, select: FileSelect, write: bool) -> Result<(PickedFile, u64
         write,
     };
     Ok((file, size))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dialogs::{Dialogs, Show};
+    use crate::grants::{Asker, Policy};
+    use crate::services::{Live, Services};
+    use crate::workbench::{Desk, Fake};
+
+    /// A user who gives `reply` to each dialog, and the count of the dialogs.
+    fn env(dir: &Path, reply: Reply) -> (Arc<Env>, Arc<Mutex<Vec<String>>>) {
+        let toml = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.5\"\n[[permissions.tools]]\nserver = \"kubiq-kb\"\ntools = [\"list_kb_sources\"]\n";
+        std::fs::write(dir.join("space.toml"), toml).unwrap();
+        let bundle = Arc::new(crate::bundle::Bundle::folder(dir).unwrap());
+        let mut manifest = bundle.manifest().unwrap();
+        // No manifest can name this server yet.
+        manifest.permissions.tools[0].server = "kubiq-browser".into();
+        let home = dir.join("home");
+        let grants = Grants::load(&manifest, &home, Policy::AllowAll, &Asker::default());
+        let said = Arc::<Mutex<Vec<String>>>::default();
+        let env = Arc::new_cyclic(|env: &std::sync::Weak<Env>| {
+            let (env, said) = (env.clone(), said.clone());
+            let notice = move || {
+                let env = env.upgrade().unwrap();
+                for show in env.dialogs.take() {
+                    if let Show::Open(pick, ask) = show {
+                        said.lock().unwrap().push(format!("{:?}", ask.what));
+                        assert!(env.dialogs.answer(pick, reply.clone()));
+                    }
+                }
+            };
+            Env {
+                bundle,
+                manifest,
+                line: crate::api::newest(crate::api::lines()),
+                grants,
+                data: home.join("files"),
+                project: None,
+                home: None,
+                desk: Desk::default(),
+                services: Services::fake(&Arc::new(Fake::default())),
+                live: Arc::new(Live::new(home.clone())),
+                dialogs: Arc::new(Dialogs::new(home, 1, Arc::new(notice))),
+            }
+        });
+        (env, said)
+    }
+
+    fn yes(remember: bool) -> Reply {
+        Reply {
+            chosen: crate::proto::Chosen(vec!["yes".into()]),
+            remember,
+            setup: None,
+        }
+    }
+
+    #[test]
+    fn each_site_needs_a_yes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (env, said) = env(dir.path(), yes(true));
+        for _ in 0..2 {
+            site(&env, "https://a.example").unwrap();
+        }
+        site(&env, "https://a.example:8443").unwrap();
+        site(&env, "http://a.example").unwrap();
+        assert_eq!(said.lock().unwrap().len(), 3);
+        assert_eq!(env.live.picks.held(&env.grants).len(), 3);
+        for bad in [
+            "file:///etc",
+            "a.example",
+            "https://a\u{202e}b",
+            "https://a b",
+        ] {
+            assert!(site(&env, bad).is_err(), "{bad}");
+        }
+        assert_eq!(said.lock().unwrap().len(), 3);
+        // The user takes one back.
+        let held = env.live.picks.held(&env.grants);
+        env.live.picks.forget(&held[0].key).unwrap();
+        site(&env, "https://a.example").unwrap();
+        assert_eq!(said.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_site_that_the_user_refused_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (env, said) = env(dir.path(), Reply::default());
+        for _ in 0..3 {
+            let e = site(&env, "https://a.example").unwrap_err();
+            assert_eq!(e.code, Code::Denied);
+        }
+        // The next ones are too soon for a dialog.
+        assert_eq!(said.lock().unwrap().len(), 1);
+        assert!(env.live.picks.held(&env.grants).is_empty());
+    }
+
+    /// The part of the agents fills this in.
+    #[test]
+    fn the_setup_of_an_agent_is_not_built_yet() {
+        let dir = tempfile::tempdir().unwrap();
+        let (env, said) = env(dir.path(), yes(false));
+        let turn = claim(&env, "agents.setup", &Value::Null).unwrap();
+        let e = run(&env, turn, "agents.setup", &Value::Null).unwrap_err();
+        assert!(e.message.contains("not built yet"), "{}", e.message);
+        assert!(said.lock().unwrap().is_empty());
+    }
+
+    /// The next dialog can open after a call that failed in the middle.
+    #[test]
+    fn a_call_that_panics_gives_its_turn_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (env, _) = env(dir.path(), yes(false));
+        let turn = env.dialogs.claim("", Way::Asked).unwrap();
+        let bad = std::panic::AssertUnwindSafe(|| turn.run(|_| panic!("on purpose")));
+        assert!(std::panic::catch_unwind(bad).is_err());
+        env.dialogs.claim("", Way::Asked).unwrap();
+    }
 }

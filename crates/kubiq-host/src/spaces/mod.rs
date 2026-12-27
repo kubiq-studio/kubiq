@@ -10,6 +10,7 @@
 pub(crate) mod agent_runs;
 mod bench;
 mod connections;
+mod instances;
 mod secrets;
 mod tools;
 
@@ -30,6 +31,7 @@ use kubiq_proto::work::AgentId;
 use kubiq_spaces::host::{self, HostOptions, House};
 use kubiq_spaces::html::HtmlMode;
 use kubiq_spaces::mirror::Mirror;
+use kubiq_spaces::proto::PickWhat;
 use kubiq_spaces::scopes::Effective;
 use kubiq_spaces::services::Services;
 use kubiq_spaces::testing::Setup;
@@ -400,6 +402,8 @@ impl Spaces {
                         instance: *instance,
                         pick: *pick,
                         chosen: Default::default(),
+                        remember: false,
+                        setup: None,
                     })),
                     _ => None,
                 };
@@ -427,6 +431,7 @@ impl Spaces {
                 bench.clone(),
             ))),
             tools: Some(Arc::new(tools::Tools::new(self.shared.clone()))),
+            instances: Some(Arc::new(instances::Lists)),
         };
         options.house = Some(self.shared.clone());
         options.workshop = Some(self.library());
@@ -775,7 +780,7 @@ fn take(lives: &Lives, event: &Event) {
     }
     match event {
         // An agent may know that the space asks. The list is for the user: it names connections and
-        // projects that neither the space nor the agent has to know.
+        // projects that neither the space nor the agent has to know. So can the text of a step.
         Event::Pick {
             instance,
             pick,
@@ -783,6 +788,11 @@ fn take(lives: &Lives, event: &Event) {
         } => {
             let mut ask = ask.clone();
             ask.candidates.clear();
+            match &mut ask.what {
+                PickWhat::Confirm { body, .. } => body.0.clear(),
+                PickWhat::Setup { start } => **start = Default::default(),
+                _ => {}
+            }
             live.mirror.apply(&Event::Pick {
                 instance: *instance,
                 pick: *pick,
