@@ -2164,7 +2164,7 @@ pub const SERVERS: &[ServerSpec] = &[
     ServerSpec {
         name: KUBIQ_SPACES,
         title: "Spaces",
-        description: "Build a space: a small application in TypeScript that runs inside Kubiq, with forms, canvases and pages. PREFER a space when the user wants a tool, a board or a dashboard inside Kubiq. The loop: space_docs first; space_new; write the files with your own tools; space_check; space_test; space_run to show it in the user's window; space_state and space_act to look at it and use it there. A saved file reloads the running space by itself. A space gets a power (network, files, programs, tasks) only when its manifest asks and the user allows it on a card, and the user can turn a part of the API off in the settings: ask for little, and make the space useful without it. Results are TOON (compact, YAML-like; tables are key[N]{fields}: rows).",
+        description: "Build a space: a small application in TypeScript that runs inside Kubiq, with forms, canvases and pages. PREFER a space when the user wants a tool, a board or a dashboard inside Kubiq. The loop: space_docs first; space_new; write the files with your own tools; space_check; space_test; space_run to show it in the user's window; space_screenshot to see it, after the start and after each change of how it looks; space_state, space_act, space_logs and space_eval to read it and use it there; space_stop to end it. A saved file reloads the running space by itself. A space gets a power (network, files, programs, tasks) only when its manifest asks and the user allows it on a card, and the user can turn a part of the API off in the settings: ask for little, and make the space useful without it. Results are TOON (compact, YAML-like; tables are key[N]{fields}: rows).",
         tools: &[
             ToolSpec {
                 name: "space_docs",
@@ -2198,8 +2198,28 @@ pub const SERVERS: &[ServerSpec] = &[
             },
             ToolSpec {
                 name: "space_run",
-                description: "Run a space in the window of the user, or start it again there, and answer how it went: ready, stopped with a reason, or waits for the user, who must answer what it may do. You cannot answer for the user. A running space takes each saved file by itself, so call this only to start it or after a stop.",
+                description: "Run a space in the window of the user, or start it again there, and answer how it went: ready, stopped with a reason, or waits for the user, who must answer what it may do. You cannot answer for the user. A space that runs starts again from its files, with its programs. A running space takes each saved file by itself, so call this only to start it, to start it again, or after a stop.",
                 schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project (. when the project is the space), or its name in spaces/."}}, "required": ["path"], "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "space_stop",
+                description: "Stop a running space, as the × of its tab does: its script, its programs and its pages end, and the tab closes. A space that does not run answers `not running`.",
+                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project (. when the project is the space), or its name in spaces/."}}, "required": ["path"], "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "space_screenshot",
+                description: "Take a picture of the running space, or of one view of it, as the user sees it. LOOK after space_run and after each change of how the space looks: space_state says what a view holds, and only the picture says how it looks. It brings the space and the view to the front of the window. The picture holds the space alone, and nothing else of the window. The text beside it says the size, the scale and what the picture does not show. No picture comes while a card, a dialog or a menu covers the space, or while the user looks at another project.",
+                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project (. when the project is the space), or its name in spaces/."}, "view": {"type": "string", "description": "The id of a panel or of a surface, as space_state has them in layout and surfaces. Omit for the whole space."}, "max": {"type": "integer", "minimum": 64, "maximum": 4096, "default": 1568, "description": "The longest side of the picture, in pixels. A larger picture is made smaller."}}, "required": ["path"], "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "space_logs",
+                description: "The console of the space, the oldest line first: each line with its level, its text, the time (`at`, milliseconds since the space opened) and its place in the source (`origin`). Call it with no `after` for the newest lines. Then give the `cursor` of the answer as `after`, and only the new lines come. `more` is the number of lines that wait for the next call, `earlier` of older lines that the answer left out, and `dropped` of lines that are gone. `reason` says why the space stopped. After space_stop the last console stays for a while.",
+                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project (. when the project is the space), or its name in spaces/."}, "level": {"type": "string", "enum": ["debug", "info", "warn", "error"], "default": "debug", "description": "The least level: warn gives warnings and errors."}, "after": {"type": "string", "description": "The cursor of the last answer."}, "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100}}, "required": ["path"], "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "space_eval",
+                description: "Run code in the running space, in the scope of its entry module, and answer its value or its error. It takes an expression or statements, and `await` works. The answer is the value as the console writes it, and the console of the user shows the code too. The code has the permissions of the space and is no action of the user, so what needs a click (the clipboard) throws. It waits 10 s for the value. Only for a space of your project.",
+                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project (. when the project is the space), or its name in spaces/."}, "code": {"type": "string", "description": "TypeScript, for example state.get(\"n\")."}}, "required": ["path", "code"], "additionalProperties": false}"#,
             },
             ToolSpec {
                 name: "space_state",
@@ -2208,7 +2228,7 @@ pub const SERVERS: &[ServerSpec] = &[
             },
             ToolSpec {
                 name: "space_act",
-                description: "Use the running space as a person does, with the steps of a test: {\"click\": \"Add\"}, {\"fill\": {\"text\": \"Name\", \"value\": \"Ada\"}}, {\"expect\": {\"text\": \"Ada\"}}, {\"wait\": 200}, {\"command\": \"reset\"}, {\"eval\": \"state.get(\\\"n\\\")\"}. The user sees it happen. Stops at the first step that fails.",
+                description: "Use the running space as a person does, with the steps of a test: {\"click\": \"Add\"}, {\"fill\": {\"text\": \"Name\", \"value\": \"Ada\"}}, {\"expect\": {\"text\": \"Ada\"}}, {\"wait\": 200}, {\"command\": \"reset\"}, {\"eval\": \"state.get(\\\"n\\\")\"}. The user sees it happen. The answer has the console after the last step. An eval step is only for a space of your project, and space_eval answers its value. Stops at the first step that fails.",
                 schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The folder of the space: absolute, relative to the project (. when the project is the space), or its name in spaces/."}, "steps": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 50}}, "required": ["path", "steps"], "additionalProperties": false}"#,
             },
             ToolSpec {

@@ -419,6 +419,7 @@ impl<T: 'static> JumpHooks<T> {
             .on_scroll_wheel(|_: &ScrollWheelEvent, _, cx| cx.stop_propagation())
             .child(panel);
 
+        crate::ui::kit::overlay::raise();
         Some(
             deferred(anchored().position(point(px(0.), px(0.))).child(backdrop))
                 // Above the component library's own dropdowns, which sit at 1.

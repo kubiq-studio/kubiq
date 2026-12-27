@@ -943,7 +943,8 @@ crates/kubiq/src/
 │       ├── tone.rs
 │       ├── view.rs
 │       ├── checks.rs
-│       └── tsx.rs
+│       ├── tsx.rs
+│       └── places.rs
 ├── lib.rs
 ├── theme.rs
 ├── web_export/
@@ -1064,7 +1065,8 @@ crates/kubiq/src/
 │   ├── providers_page.rs
 │   ├── pulls.rs
 │   ├── items_edit.rs
-│   └── spaces.rs
+│   ├── spaces.rs
+│   └── space_picture.rs
 ├── version.rs
 ├── ext/
 │   ├── id.rs
@@ -1609,6 +1611,7 @@ the documents in its row.
 | `crates/kubiq/src/app/shell.rs` | [`features/chat.md`](../features/chat.md), [`features/stats.md`](../features/stats.md), [`features/workbench.md`](../features/workbench.md), [`inbox/completed/teams-cross-project.md`](../inbox/completed/teams-cross-project.md), [`inbox/completed/web-panel-phase6.md`](../inbox/completed/web-panel-phase6.md), [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/app/sink.rs` | [`features/workbench-sink.md`](../features/workbench-sink.md) |
 | `crates/kubiq/src/app/size.rs` | [`features/workbench.md`](../features/workbench.md), [`ui-and-design.md`](./ui-and-design.md) |
+| `crates/kubiq/src/app/space_picture.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/app/spaces.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/app/ssh_connect.rs` | [`features/drone.md`](../features/drone.md), [`features/workbench.md`](../features/workbench.md), [`architecture.md`](./architecture.md) |
 | `crates/kubiq/src/app/stats.rs` | [`features/stats.md`](../features/stats.md) |
@@ -1954,6 +1957,7 @@ the documents in its row.
 | `crates/kubiq/src/ui/spaces/docks.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/hub.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/manifest.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq/src/ui/spaces/places.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/settings.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/stats/mod.rs` | [`features/stats.md`](../features/stats.md) |
 | `crates/kubiq/src/ui/stats/overview.rs` | [`features/stats.md`](../features/stats.md) |

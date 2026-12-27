@@ -9,9 +9,10 @@
 
 mod bench;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use kubiq_proto::bus::{ClientId, Mailbox, Voice};
@@ -19,7 +20,7 @@ use kubiq_proto::ids::ProjectId;
 use kubiq_proto::messages::Message;
 use kubiq_proto::projects::ProjectSnapshot;
 use kubiq_proto::spaces::{
-    Event, InstanceId, Request, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
+    Event, InstanceId, Picture, Request, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
 use kubiq_spaces::host::{self, HostOptions, House};
 use kubiq_spaces::html::HtmlMode;
@@ -40,6 +41,9 @@ const WAIT: Duration = Duration::from_secs(10);
 /// What a copy keeps of a space that talks for hours.
 const CONSOLE_KEPT: usize = 500;
 const TOASTS_KEPT: usize = 50;
+/// How many closed spaces of a window keep their console.
+const ENDED_KEPT: usize = 8;
+const NOT_RUNNING: &str = "the space does not run. Start it with space_run";
 /// How often a call looks whether the space has started.
 const LOOK_EVERY: Duration = Duration::from_millis(50);
 
@@ -143,10 +147,26 @@ pub struct Live {
     pub asks: Vec<String>,
     /// How often it became ready. A caller that waits for a reload counts.
     pub starts: u64,
-    window: Option<Mailbox>,
+    /// The console lines that came before the ones in the copy, and are gone.
+    pub dropped: u64,
+    window: Option<(ClientId, Mailbox)>,
+    /// Who waits for the answer of a `Request::Eval`, by its `ask`.
+    evals: HashMap<u64, flume::Sender<Evaluated>>,
 }
 
+/// The value, or the error that the code threw, as the console writes it.
+type Evaluated = Result<String, String>;
+
 impl Live {
+    /// Why nothing can be done with the space now. The card is for the user alone.
+    pub fn refuses(&self) -> Option<String> {
+        if !self.asks.is_empty() {
+            return Some("the space waits for the user, who must answer its card".into());
+        }
+        let reason = self.mirror.crashed.as_ref()?;
+        Some(format!("the space stopped: {reason}"))
+    }
+
     /// The window can have opened it under the project that owns the workspace of the agent.
     fn is_of(&self, place: &Place) -> bool {
         let project = self.project.as_ref().and_then(|p| p.parse().ok());
@@ -157,7 +177,7 @@ impl Live {
     pub fn act(&mut self, client: &flume::Sender<Request>, request: Request) {
         self.mirror.typed(&request);
         if let (
-            Some(window),
+            Some((_, window)),
             Request::Input {
                 instance,
                 surface,
@@ -179,9 +199,23 @@ impl Live {
     }
 }
 
+/// The copies of one window.
+#[derive(Default)]
+struct Copies {
+    open: BTreeMap<InstanceId, Live>,
+    /// The console of the spaces that closed, and why each one stopped. The last one is the newest.
+    ended: VecDeque<(InstanceId, Live)>,
+}
+
 /// The run loop never locks this, because a space decides how long a change of its copy takes. The
 /// run loop leaves a [`Note`].
-type Lives = Arc<Mutex<BTreeMap<InstanceId, Live>>>;
+type Lives = Arc<Mutex<Copies>>;
+
+/// A picture that a window owes. Only this window can answer.
+struct Owed {
+    client: ClientId,
+    answer: flume::Sender<Result<Picture, String>>,
+}
 
 /// What the window said that changes a copy.
 enum Note {
@@ -201,6 +235,9 @@ struct Engine {
 pub struct Spaces {
     shared: Arc<Shared>,
     engines: Arc<Mutex<HashMap<ClientId, Engine>>>,
+    pictures: Arc<Mutex<HashMap<u64, Owed>>>,
+    /// The last number of a question to a window or to a space.
+    tickets: Arc<AtomicU64>,
 }
 
 impl Spaces {
@@ -223,6 +260,8 @@ impl Spaces {
         Spaces {
             shared: Arc::new(shared),
             engines: Arc::default(),
+            pictures: Arc::default(),
+            tickets: Arc::default(),
         }
     }
 
@@ -237,10 +276,20 @@ impl Spaces {
         request: SpacesRequest,
         mailbox: impl FnOnce() -> Mailbox,
     ) {
+        if let SpacesRequest::Picture { ticket, result } = request {
+            let mut pictures = self.pictures.lock();
+            if pictures.get(&ticket).is_some_and(|o| o.client == client)
+                && let Some(owed) = pictures.remove(&ticket)
+            {
+                let _ = owed.answer.send(*result);
+            }
+            return;
+        }
         let mut engines = self.engines.lock();
         // The last words of a window can come after its end.
         let starts = match &request {
             SpacesRequest::Look { .. } => true,
+            SpacesRequest::Picture { .. } => false,
             SpacesRequest::Engine { request } => matches!(
                 **request,
                 Request::Open { .. } | Request::Work { .. } | Request::Theme { .. }
@@ -253,6 +302,7 @@ impl Spaces {
             .entry(client)
             .or_insert_with(|| self.start(client, mailbox()));
         match request {
+            SpacesRequest::Picture { .. } => {}
             SpacesRequest::Look { look } => engine.bench.look(look),
             SpacesRequest::Engine { request } => {
                 // The note goes first, so the copy is there before the first event.
@@ -265,7 +315,7 @@ impl Spaces {
                         let live = Live {
                             path: path.clone(),
                             project: project.clone(),
-                            window: Some(engine.window.clone()),
+                            window: Some((client, engine.window.clone())),
                             ..Live::default()
                         };
                         Some(Note::Open(*instance, Box::new(live)))
@@ -302,7 +352,10 @@ impl Spaces {
             .spawn(move || {
                 let forward = |event: Box<Event>| {
                     take(&held, &event);
-                    to.send(Message::SpacesEvent(SpacesEvent::Engine { event }));
+                    // The answer is for the agent that asked. The window has the console line.
+                    if !matches!(*event, Event::Evaluated { .. }) {
+                        to.send(Message::SpacesEvent(SpacesEvent::Engine { event }));
+                    }
                 };
                 enum Next {
                     Note(Option<Note>),
@@ -337,6 +390,8 @@ impl Spaces {
     /// The window is gone, and each of its spaces ends with its programs.
     pub fn client_gone(&self, client: ClientId) {
         self.engines.lock().remove(&client);
+        // Whoever waits for its picture hears at once that none comes.
+        self.pictures.lock().retain(|_, owed| owed.client != client);
     }
 
     /// The switches changed. Each engine compares them with what runs.
@@ -420,6 +475,133 @@ impl Spaces {
         }
     }
 
+    fn ticket(&self) -> u64 {
+        self.tickets.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Ask the window of a running space for a picture of it, or of one view, with no side longer
+    /// than `max` pixels.
+    pub fn picture(
+        &self,
+        place: &Place,
+        path: &str,
+        view: Option<String>,
+        max: u32,
+        wait: Duration,
+    ) -> Result<Picture, String> {
+        let ticket = self.ticket();
+        let (answer, answered) = flume::bounded(1);
+        let asked = self.with_live(place, path, |instance, live, _| {
+            if let Some(why) = live.refuses() {
+                return Err(why);
+            }
+            let (client, window) = live.window.as_ref().ok_or("the space has no window")?;
+            let client = *client;
+            self.pictures.lock().insert(ticket, Owed { client, answer });
+            window.send(Message::SpacesEvent(SpacesEvent::Picture {
+                ticket,
+                instance,
+                view,
+                max,
+            }));
+            Ok(())
+        });
+        asked.ok_or(NOT_RUNNING)??;
+        let result = answered.recv_timeout(wait);
+        // An answer that comes later finds nobody.
+        self.pictures.lock().remove(&ticket);
+        result.unwrap_or_else(|e| {
+            Err(match e {
+                flume::RecvTimeoutError::Timeout => {
+                    format!("the window gave no picture in {} s", wait.as_secs())
+                }
+                flume::RecvTimeoutError::Disconnected => "the window of the space closed".into(),
+            })
+        })
+    }
+
+    /// Ask the window to close the tab of a running space, and wait until the space has ended.
+    /// `None` when it does not run, `false` when it did not end in time.
+    pub fn stop(&self, place: &Place, path: &str, wait: Duration) -> Option<bool> {
+        let end = Instant::now() + wait;
+        let stopped = self.with_live(place, path, |instance, live, _| {
+            if let Some((_, window)) = &live.window {
+                let stop = SpacesEvent::Stop { instance };
+                window.send(Message::SpacesEvent(stop));
+            }
+            instance
+        })?;
+        while self.with_live(place, path, |id, _, _| id) == Some(stopped) {
+            if Instant::now() >= end {
+                return Some(false);
+            }
+            std::thread::sleep(LOOK_EVERY);
+        }
+        Some(true)
+    }
+
+    /// Run code in a running space, as its console does, and wait for the value. The space hears it
+    /// as no action of a person. The inner error is what the code threw.
+    pub fn eval(
+        &self,
+        place: &Place,
+        path: &str,
+        source: String,
+        wait: Duration,
+    ) -> Result<Evaluated, String> {
+        let ask = self.ticket();
+        let (answer, answered) = flume::bounded(1);
+        let sent = self.with_live(place, path, |instance, live, client| {
+            if let Some(why) = live.refuses() {
+                return Err(why);
+            }
+            if !live.mirror.ready {
+                return Err("the space still loads".into());
+            }
+            live.evals.insert(ask, answer);
+            let _ = client.send(Request::Eval {
+                instance,
+                source,
+                ask: Some(ask),
+            });
+            Ok(())
+        });
+        sent.ok_or(NOT_RUNNING)??;
+        answered.recv_timeout(wait).map_err(|e| {
+            let why = self.with_live(place, path, |_, live, _| {
+                live.evals.remove(&ask);
+                live.refuses()
+            });
+            match (e, why) {
+                (flume::RecvTimeoutError::Timeout, Some(_)) => format!(
+                    "the code gave no answer in {} s. What it started can still run",
+                    wait.as_secs()
+                ),
+                (_, None) => "the space closed before the code gave an answer".into(),
+                (_, Some(Some(why))) => why,
+                (_, Some(None)) => "the space started again before the code gave an answer".into(),
+            }
+        })
+    }
+
+    /// Read what is left of the space at `path` that closed last in this project: its console, and
+    /// why it stopped.
+    pub fn with_ended<T>(
+        &self,
+        place: &Place,
+        path: &str,
+        read: impl FnOnce(InstanceId, &Live) -> T,
+    ) -> Option<T> {
+        for (lives, _) in self.windows() {
+            let all = lives.lock();
+            let mut ended = all.ended.iter().rev();
+            if let Some((id, live)) = ended.find(|(_, l)| l.path == path && l.is_of(place)) {
+                return Some(read(*id, live));
+            }
+        }
+        None
+    }
+
     /// The copies of each window and the way to its engine. No lock stays behind.
     fn windows(&self) -> Vec<(Lives, flume::Sender<Request>)> {
         let engines = self.engines.lock();
@@ -437,7 +619,7 @@ impl Spaces {
     ) -> Option<T> {
         for (lives, client) in self.windows() {
             let mut all = lives.lock();
-            let mut here = all.iter_mut();
+            let mut here = all.open.iter_mut();
             if let Some((id, live)) = here.find(|(_, l)| l.path == path && l.is_of(place)) {
                 return Some(read(*id, live, &client));
             }
@@ -450,7 +632,7 @@ impl Spaces {
         let mut out = Vec::new();
         for (lives, _) in self.windows() {
             let all = lives.lock();
-            let here = all.values().filter(|l| l.is_of(place));
+            let here = all.open.values().filter(|l| l.is_of(place));
             out.extend(here.map(|l| l.path.clone()));
         }
         out
@@ -462,10 +644,10 @@ fn note_down(lives: &Lives, note: Note) {
     let mut all = lives.lock();
     match note {
         Note::Open(instance, live) => {
-            all.insert(instance, *live);
+            all.open.insert(instance, *live);
         }
         Note::Said(request) => {
-            let live = request.told().and_then(|id| all.get_mut(&id));
+            let live = request.told().and_then(|id| all.open.get_mut(&id));
             let Some(live) = live else { return };
             live.mirror.typed(&request);
             // The user closed the card that shows the answers of before.
@@ -485,24 +667,61 @@ fn take(lives: &Lives, event: &Event) {
     let Some(id) = event.instance() else { return };
     let mut all = lives.lock();
     if let Event::Closed { .. } = event {
-        all.remove(&id);
+        if let Some(live) = all.open.remove(&id) {
+            all.keep(id, live);
+        }
         return;
     }
-    let Some(live) = all.get_mut(&id) else { return };
+    let Some(live) = all.open.get_mut(&id) else {
+        return;
+    };
+    if let Event::Evaluated { ask, ok, text, .. } = event {
+        if let Some(answer) = live.evals.remove(ask) {
+            let _ = answer.send(match ok {
+                true => Ok(text.clone()),
+                false => Err(text.clone()),
+            });
+        }
+        return;
+    }
     live.mirror.apply(event);
     let extra = live.mirror.console.len().saturating_sub(CONSOLE_KEPT);
     live.mirror.console.drain(..extra);
+    live.dropped += extra as u64;
     let extra = live.mirror.toasts.len().saturating_sub(TOASTS_KEPT);
     live.mirror.toasts.drain(..extra);
     match event {
         Event::Consent { rows, .. } => {
             live.asks = rows.iter().map(|r| r.text.clone()).collect();
         }
+        // The runtime that had the code is gone, so its answers do not come.
         Event::Ready { .. } => {
             live.starts += 1;
             live.asks.clear();
+            live.evals.clear();
         }
-        Event::Crashed { .. } => live.asks.clear(),
+        Event::Crashed { .. } => {
+            live.asks.clear();
+            live.evals.clear();
+        }
         _ => {}
+    }
+}
+
+impl Copies {
+    /// Keep the console of a space that closed. Its surfaces and whoever waits for it go.
+    fn keep(&mut self, id: InstanceId, mut live: Live) {
+        let whole = std::mem::take(&mut live.mirror);
+        live.mirror.console = whole.console;
+        live.mirror.crashed = whole.crashed;
+        live.asks.clear();
+        live.evals.clear();
+        live.window = None;
+        let same = |l: &Live| l.path == live.path && l.project == live.project;
+        self.ended.retain(|(_, l)| !same(l));
+        self.ended.push_back((id, live));
+        if self.ended.len() > ENDED_KEPT {
+            self.ended.pop_front();
+        }
     }
 }

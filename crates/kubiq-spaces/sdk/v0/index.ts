@@ -462,15 +462,26 @@ function dispatch(kind: string, json: string): string | undefined {
   return undefined;
 }
 
-/** The console's prompt. `run` evaluates in the scope of the entry module when it loaded. */
-function evaluate(run: ((code: string) => any) | null, code: string): void {
-  const show = (v: any) => host.console("eval", format(v), "");
+/**
+ * The console's prompt. `run` evaluates in the scope of the entry module when it loaded. The host
+ * hears the answer to `ask` too, unless that is 0.
+ */
+function evaluate(run: ((code: string) => any) | null, code: string, ask: number): void {
+  const show = (v: any) => {
+    const text = format(v);
+    host.console("eval", text, "");
+    if (ask) host.evaluated(ask, true, text);
+  };
+  const fail = (e: any) => {
+    reportError(e);
+    if (ask) host.evaluated(ask, false, describeError(e));
+  };
   try {
     const value = run ? run(code) : (0, eval)(code);
-    if (value && typeof value.then === "function") value.then(show, (e: any) => reportError(e));
+    if (value && typeof value.then === "function") value.then(show, fail);
     else show(value);
   } catch (e) {
-    reportError(e);
+    fail(e);
   }
 }
 

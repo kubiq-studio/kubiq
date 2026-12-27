@@ -223,6 +223,7 @@ fn a_write_that_the_shared_state_has_no_room_for_is_said() {
     h.send(Request::Eval {
         instance: 2,
         source: "put('two')".into(),
+        ask: None,
     });
     h.wait(|e| {
         matches!(e, Event::Console { instance: 2, line } if line.text.contains("`two` was not saved"))

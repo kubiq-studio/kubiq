@@ -247,6 +247,7 @@ impl Harness {
         self.send(Request::Eval {
             instance,
             source: source.into(),
+            ask: None,
         });
         let echo = format!("> {source}");
         let mut echoed = false;

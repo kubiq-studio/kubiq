@@ -54,6 +54,8 @@ pub const CALL_ARGS_CAP: usize = (powers::FILE_CAP as usize) + (64 << 10);
 /// The frames of one stack that reach the console, and the length of one frame.
 pub const STACK_FRAMES: usize = 50;
 pub const STACK_LINE_CAP: usize = 512;
+/// The answer to one `Request::Eval`. The SDK cuts a value at 16 000 characters.
+pub const EVAL_CAP: usize = 64 << 10;
 pub const EVENT_NAME_CAP: usize = 1 << 10;
 pub const SURFACE_ID_CHARS: usize = 128;
 /// The frame of a space is a few words: panel titles, status items, commands, a dialog. One text
@@ -833,6 +835,15 @@ fn natives<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Object<
 
     let s = shared.clone();
     host.set(
+        "evaluated",
+        Function::new(ctx.clone(), move |ask: f64, ok: bool, text: String| {
+            let ask = ask as u64;
+            s.port.post(&ToHost::Evaluated { ask, ok, text })
+        })?,
+    )?;
+
+    let s = shared.clone();
+    host.set(
         "timer",
         Function::new(ctx.clone(), move |id: f64, ms: f64| {
             s.timer_op(
@@ -1171,6 +1182,8 @@ pub struct Vm {
     memory_limit: usize,
     memory: u64,
     strikes: u32,
+    /// Who waits for the answer of the eval that runs. 0 is nobody.
+    asked: u64,
     fatal: Option<String>,
     /// The request of the host that the next step answers, and a name for that step.
     request: u64,
@@ -1276,6 +1289,7 @@ impl Vm {
             memory_limit,
             memory: 0,
             strikes: 0,
+            asked: 0,
             fatal: None,
             request: 0,
             label: "load".into(),
@@ -1396,7 +1410,16 @@ impl Vm {
             self.strikes += 1;
             let ms = self.step.as_millis();
             if stopped {
-                shared.line(Level::Error, &format!("A step ran longer than {ms} ms and was stopped. Raise `limits.step_ms` in space.toml, or do the work in smaller steps."), "\n");
+                let text = format!(
+                    "A step ran longer than {ms} ms and was stopped. Raise `limits.step_ms` in space.toml, or do the work in smaller steps."
+                );
+                shared.line(Level::Error, &text, "\n");
+                // The code of an eval was cut off, so it never says its answer.
+                let ask = std::mem::take(&mut self.asked);
+                if ask != 0 {
+                    let ok = false;
+                    shared.port.post(&ToHost::Evaluated { ask, ok, text });
+                }
             } else {
                 shared.system(&format!("A step ran {} ms, longer than the {ms} ms of `limits.step_ms`. {STRIKES} such steps in a row stop the space.", worked.as_millis()));
             }
@@ -1660,8 +1683,9 @@ impl Vm {
         fired > 0
     }
 
-    /// The console's prompt. The answer goes to the console as an `Eval` line.
-    pub fn eval(&mut self, source: &str) {
+    /// The console's prompt. The answer goes to the console as an `Eval` line, and to `ask` when
+    /// that is not 0.
+    pub fn eval(&mut self, source: &str, ask: u64) {
         self.shared.port.post(&ToHost::Console {
             level: level_code(Level::Eval),
             text: format!("> {source}"),
@@ -1691,13 +1715,18 @@ impl Vm {
         }
         let Some(code) = code else {
             let e = refusal.map(|e| e.message).unwrap_or_default();
-            self.shared
-                .line(Level::Error, &format!("SyntaxError: {e}"), "\n");
+            let text = format!("SyntaxError: {e}");
+            self.shared.line(Level::Error, &text, "\n");
+            if ask != 0 {
+                let ok = false;
+                self.shared.port.post(&ToHost::Evaluated { ask, ok, text });
+            }
             self.shared.port.flush();
             self.done();
             return;
         };
         let hook = self.hook.clone();
+        self.asked = ask;
         self.run(|ctx, shared| {
             let Some(evaluate) = shared
                 .evaluate
@@ -1708,10 +1737,11 @@ impl Vm {
                 return;
             };
             let hook = hook.and_then(|h| h.restore(ctx).ok());
-            if let Err(e) = evaluate.call::<_, ()>((hook, code)) {
+            if let Err(e) = evaluate.call::<_, ()>((hook, code, ask as f64)) {
                 shared.report(ctx, e, "");
             }
         });
+        self.asked = 0;
     }
 
     pub fn fatal(&self) -> Option<&str> {

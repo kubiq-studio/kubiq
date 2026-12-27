@@ -23,9 +23,9 @@ use crate::proto::{
     self, ConsoleLine, Event, HostStats, InstanceId, Level, PowerStats, Stats, WorkerStats,
 };
 use crate::runtime::{
-    self, Book, Boot, CALL_ARGS_CAP, CONSOLE_LINE_CAP, CONSOLE_LINES_PER_STEP, EVENT_NAME_CAP,
-    Entry, HOT_CAP, MESSAGE_CAP, PENDING_CALLS_CAP, STACK_FRAMES, STACK_LINE_CAP, STATE_CAP,
-    STEP_BYTES_CAP, STEP_MESSAGES_CAP, StateStore, TIMERS_CAP, cut, loader,
+    self, Book, Boot, CALL_ARGS_CAP, CONSOLE_LINE_CAP, CONSOLE_LINES_PER_STEP, EVAL_CAP,
+    EVENT_NAME_CAP, Entry, HOT_CAP, MESSAGE_CAP, PENDING_CALLS_CAP, STACK_FRAMES, STACK_LINE_CAP,
+    STATE_CAP, STEP_BYTES_CAP, STEP_MESSAGES_CAP, StateStore, TIMERS_CAP, cut, loader,
 };
 use crate::scopes::SpaceScope;
 use crate::wire::{self, Ask, OTHER_BUILD, ReadError, StateOp, ToHost, ToWorker};
@@ -728,6 +728,17 @@ impl Remote {
                         Some(serde_json::from_str(&text).unwrap_or_else(|_| json!({})));
                 }
             }
+            ToHost::Evaluated { ask, ok, text } => {
+                let text = self.clean(cut(&text, EVAL_CAP));
+                let bytes = text.len();
+                let event = Event::Evaluated {
+                    instance: self.instance,
+                    ask,
+                    ok,
+                    text,
+                };
+                self.stage(event, bytes);
+            }
             ToHost::Report { text } => {
                 if text.len() <= REPORT_CAP
                     && let Ok(mut report) = serde_json::from_str::<WorkerStats>(&text)
@@ -1007,11 +1018,12 @@ impl Remote {
         Some(bytes)
     }
 
-    /// The console's prompt. The answer goes to the console as an `Eval` line.
-    pub fn eval(&mut self, source: &str) {
+    /// The console's prompt. The answer goes to the console as an `Eval` line, and to `ask`.
+    pub fn eval(&mut self, source: &str, ask: Option<u64>) {
         let seq = self.ask(false);
         self.tell(ToWorker::Eval {
             seq,
+            ask: ask.unwrap_or(0),
             source: source.into(),
         });
     }

@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::ui::spaces::element::Heard;
+use crate::ui::spaces::places::Places;
 
 /// One surface. A time is in microseconds. `longest` is over the time since the last report.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -88,25 +89,31 @@ impl Heard for SurfaceStats {
 /// The surfaces of one space by their ids. It is shared with the elements, because a draw must not
 /// change the view: that would ask for the next draw.
 #[derive(Default)]
-pub struct Meter(RefCell<BTreeMap<String, Rc<RefCell<SurfaceStats>>>>);
+pub struct Meter {
+    surfaces: RefCell<BTreeMap<String, Rc<RefCell<SurfaceStats>>>>,
+    /// Where they stand in the window.
+    pub places: Places,
+}
 
 impl Meter {
     pub fn of(&self, surface: &str) -> Rc<RefCell<SurfaceStats>> {
-        if let Some(held) = self.0.borrow().get(surface) {
+        if let Some(held) = self.surfaces.borrow().get(surface) {
             return held.clone();
         }
         let made: Rc<RefCell<SurfaceStats>> = Rc::default();
-        self.0.borrow_mut().insert(surface.into(), made.clone());
+        let mut surfaces = self.surfaces.borrow_mut();
+        surfaces.insert(surface.into(), made.clone());
         made
     }
 
     pub fn forget(&self, surface: &str) {
-        self.0.borrow_mut().remove(surface);
+        self.surfaces.borrow_mut().remove(surface);
+        self.places.forget(surface);
     }
 
     /// Every surface now. With `reset`, the counts and the longest times start again.
     pub fn read(&self, reset: bool) -> BTreeMap<String, SurfaceStats> {
-        let held = self.0.borrow();
+        let held = self.surfaces.borrow();
         let all = held.iter().map(|(id, one)| {
             let one = &mut *one.borrow_mut();
             let out = one.clone();

@@ -22,8 +22,11 @@ This guide is for an agent that writes spaces. Read this page, then only the pag
 3. `space_check {path}`: problems with file and line.
 4. `space_test {path}`: the tests in `tests/`, with no window.
 5. `space_run {path}`: the space opens in the user's window.
-6. `space_state {path}` and `space_act {path, steps}`: read it and use it.
-7. Fix. A save reloads the running space by itself.
+6. `space_screenshot {path}`: look at it. Give `view` for one panel. Look again after each change of how
+   it looks.
+7. `space_state {path}` and `space_logs {path}` read it. `space_act {path, steps}` and
+   `space_eval {path, code}` use it.
+8. Fix. A save reloads the running space by itself. `space_stop {path}` ends it.
 
 ## A complete space
 

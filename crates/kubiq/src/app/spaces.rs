@@ -340,6 +340,20 @@ impl AppState {
                     app.show_space(path, project, window, cx)
                 });
             }
+            // As the × of its tab. The docks follow the hub.
+            SpacesEvent::Stop { instance } => {
+                if let Some(hub) = &self.spaces.hub {
+                    hub.update(cx, |hub, cx| hub.close(instance, cx));
+                }
+            }
+            SpacesEvent::Picture {
+                ticket,
+                instance,
+                view,
+                max,
+            } => self.with_window(cx, move |app, window, cx| {
+                app.picture_space(ticket, instance, view, max, window, cx)
+            }),
         }
     }
 

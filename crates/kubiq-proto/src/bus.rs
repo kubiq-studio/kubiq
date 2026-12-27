@@ -807,6 +807,13 @@ fn tape_value(message: &Message) -> Option<serde_json::Value> {
         Message::SpacesEvent(crate::spaces::SpacesEvent::Engine { event }) => {
             Some(("SpacesEvent", event.name()))
         }
+        // The pixels of a space.
+        Message::Spaces(crate::spaces::SpacesRequest::Picture { .. }) => {
+            return Some(serde_json::json!({
+                "type": "Spaces",
+                "payload": { "kind": "picture", "note": "not taped" },
+            }));
+        }
         _ => None,
     };
     if let Some((family, name)) = engine {

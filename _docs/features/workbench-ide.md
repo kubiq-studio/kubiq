@@ -1099,7 +1099,8 @@ The capture is four modules over that machinery and one dependency line. `app/ca
 platform half: `capture_offered()` is the setting alone, `shoot_window()` is the whole of taking the
 picture — it hands `Option<Vec<u8>>` to whatever function pointer it was given, `None` where the
 setting or both routes said no — and `capture_window()` is `shoot_window()` with
-`open_untitled_image()` as that callback, which is what the capture button does. The route is
+`open_untitled_image()` as that callback, which is what the capture button does. `scene()` is the part
+that `app/space_picture.rs` shares, for a picture of a space ([spaces](./workbench-spaces.md)). The route is
 `Window::render_to_image()` from the vendored GPUI (`D244`), the read-back flattened by `flatten()`
 onto `theme::app_bg()` and encoded by `encode_png()`. `ui/web_view.rs`'s `shown_in()` names the
 webviews on screen in the window; on macOS each is snapshotted by `web_view::snapshot()` (the

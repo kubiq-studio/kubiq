@@ -13,8 +13,11 @@ pub fn prompt(name: &str, path: &str) -> String {
          Use the tools of the `kubiq-spaces` MCP server:\n\
          1. Read the documents first with `space_docs`.\n\
          2. After a change, check the space with `space_check` and test it with `space_test`.\n\
-         3. Run it in this window with `space_run`, and look at its live state with `space_state`.\n\
-         4. Make a package with `space_pack` only when I ask for one.\n\
+         3. Run it in this window with `space_run`. Then look at it with `space_screenshot`, and \
+         look again after each change of how it looks.\n\
+         4. Read its data with `space_state` and its console with `space_logs`. Use it with \
+         `space_act`, and run code in it with `space_eval`.\n\
+         5. Make a package with `space_pack` only when I ask for one.\n\
          \n\
          What I want: "
     )
@@ -51,7 +54,11 @@ mod tests {
             "space_check",
             "space_test",
             "space_run",
+            "space_screenshot",
             "space_state",
+            "space_logs",
+            "space_act",
+            "space_eval",
         ];
         for word in words.into_iter().chain(tools) {
             assert!(text.contains(word), "{word}");

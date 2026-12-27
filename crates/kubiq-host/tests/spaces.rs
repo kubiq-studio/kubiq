@@ -17,12 +17,12 @@ use kubiq_host::store::memory::{
     MemoryPreferenceStore, MemoryProjectStore, MemorySettingsStore, MemoryTaskStore,
 };
 use kubiq_host::work::Work;
-use kubiq_proto::bus::{self, Client, Hub, To};
+use kubiq_proto::bus::{self, Client, ClientId, Hub, To};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::messages::Message;
 use kubiq_proto::settings::{HostSettings, SettingsLayer};
 use kubiq_proto::spaces::{
-    Event, Look, Request, SpaceScope, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
+    Event, Look, Picture, Request, SpaceScope, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
 use serde_json::{Value, json};
 
@@ -30,7 +30,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 fn main() {
     kubiq_host::spaces::main_if_worker();
-    let tests: [(&str, fn()); 3] = [
+    let tests: [(&str, fn()); 4] = [
         (
             "a_window_runs_a_space_of_its_project",
             a_window_runs_a_space_of_its_project,
@@ -42,6 +42,10 @@ fn main() {
         (
             "an_agent_makes_tests_and_uses_a_space",
             an_agent_makes_tests_and_uses_a_space,
+        ),
+        (
+            "an_agent_sees_reads_evaluates_and_stops_a_space",
+            an_agent_sees_reads_evaluates_and_stops_a_space,
         ),
     ];
     let wanted = std::env::args().skip(1).find(|a| !a.starts_with('-'));
@@ -288,8 +292,59 @@ fn the_settings_end_a_space_and_a_scope() {
     window.line("proc hi granted");
 }
 
-/// The tools, over a window that this test plays: it opens what the agent asks for.
-fn an_agent_makes_tests_and_uses_a_space() {
+type Views = Arc<Mutex<Vec<(Option<String>, u32)>>>;
+
+/// An agent with the tools, over a window that this test plays: it opens and closes what the agent
+/// asks for, and gives the picture that the test lays out.
+struct Agent {
+    spaces: Spaces,
+    client: ClientId,
+    folder: tempfile::TempDir,
+    facts: AgentFacts,
+    /// Does the window show the agent?
+    shows: Arc<Mutex<bool>>,
+    /// The next pictures of the window. With none left, it does not answer.
+    pictures: Arc<Mutex<Vec<Result<Picture, String>>>>,
+    /// The view and the size of each picture that the window was asked for.
+    views: Views,
+    _root: tempfile::TempDir,
+    _hub: Hub,
+    _host: bus::HostEnd,
+}
+
+impl Agent {
+    fn call(&self, tool: &str, args: Value) -> Result<Value, String> {
+        self.call_as(&self.facts, tool, args)
+    }
+
+    fn call_as(&self, facts: &AgentFacts, tool: &str, args: Value) -> Result<Value, String> {
+        (spaces_reach(self.spaces.clone()).call)(tool, &args, facts)
+    }
+
+    fn place(&self) -> Place {
+        let project = self.facts.project.id.parse().unwrap();
+        Place {
+            owner: project,
+            root: project,
+            folder: Some(self.folder.path().into()),
+        }
+    }
+
+    /// A space that the user wrote in the library.
+    fn in_the_library(&self) -> String {
+        let new = WorkOp::New {
+            name: "Shared".into(),
+            template: "a2ui".into(),
+            place: kubiq_proto::spaces::Place::Library,
+        };
+        let WorkReply::Space { space, .. } = self.spaces.work(None, new).unwrap() else {
+            panic!("a space");
+        };
+        space.path
+    }
+}
+
+fn agent() -> Agent {
     let (hub, host) = bus::hub();
     let ui = hub.connect();
     let client = ui.id();
@@ -331,10 +386,12 @@ fn an_agent_makes_tests_and_uses_a_space() {
     let window = spaces.clone();
     let mailbox = host.mailbox(To::Client(client));
     // What the window has open, and whether it shows the agent.
+    let open: Arc<Mutex<Vec<(u64, String)>>> = Arc::default();
     let shows = Arc::new(Mutex::new(true));
     let shown = shows.clone();
+    let opened = open.clone();
     std::thread::spawn(move || {
-        let mut open: Vec<String> = Vec::new();
+        let mut last = 0;
         for ask in asked.iter() {
             match ask {
                 SpacesAsk::Projects(answer) => drop(answer.send(Vec::new())),
@@ -350,10 +407,12 @@ fn an_agent_makes_tests_and_uses_a_space() {
                 }
                 SpacesAsk::Show { path, answer, .. } => {
                     let shows = *shown.lock().unwrap();
-                    if shows && !open.contains(&path) {
-                        open.push(path.clone());
+                    let mut open = opened.lock().unwrap();
+                    if shows && !open.iter().any(|(_, p)| *p == path) {
+                        last += 1;
+                        open.push((last, path.clone()));
                         let request = Box::new(Request::Open {
-                            instance: open.len() as u64,
+                            instance: last,
                             path,
                             project: Some(project.to_string()),
                         });
@@ -363,6 +422,33 @@ fn an_agent_makes_tests_and_uses_a_space() {
                     let _ = answer.send(shows);
                 }
             }
+        }
+    });
+
+    let pictures: Arc<Mutex<Vec<Result<Picture, String>>>> = Arc::default();
+    let views = Views::default();
+    let (painted, asked, window) = (pictures.clone(), views.clone(), spaces.clone());
+    std::thread::spawn(move || {
+        while let Ok(message) = ui.from_host().recv() {
+            let request = match message {
+                Message::SpacesEvent(SpacesEvent::Stop { instance }) => {
+                    open.lock().unwrap().retain(|(id, _)| *id != instance);
+                    let request = Box::new(Request::Close { instance });
+                    SpacesRequest::Engine { request }
+                }
+                Message::SpacesEvent(SpacesEvent::Picture {
+                    ticket, view, max, ..
+                }) => {
+                    asked.lock().unwrap().push((view, max));
+                    let Some(result) = painted.lock().unwrap().pop() else {
+                        continue;
+                    };
+                    let result = Box::new(result);
+                    SpacesRequest::Picture { ticket, result }
+                }
+                _ => continue,
+            };
+            window.handle(client, request, || panic!("the engine is there"));
         }
     });
 
@@ -376,8 +462,24 @@ fn an_agent_makes_tests_and_uses_a_space() {
         },
         ..AgentFacts::default()
     };
-    let server = spaces_reach(spaces.clone());
-    let call = |tool: &str, args: Value| (server.call)(tool, &args, &facts);
+    Agent {
+        spaces,
+        client,
+        folder,
+        facts,
+        shows,
+        pictures,
+        views,
+        _root: root,
+        _hub: hub,
+        _host: host,
+    }
+}
+
+fn an_agent_makes_tests_and_uses_a_space() {
+    let agent = agent();
+    let call = |tool: &str, args: Value| agent.call(tool, args);
+    let (spaces, client, folder) = (&agent.spaces, agent.client, &agent.folder);
 
     let guide = call("space_docs", json!({})).unwrap();
     for page in [
@@ -447,23 +549,15 @@ fn an_agent_makes_tests_and_uses_a_space() {
     }
 
     // The same space of the library runs in one project, and an agent of another does not see it.
-    let new = WorkOp::New {
-        name: "Shared".into(),
-        template: "a2ui".into(),
-        place: kubiq_proto::spaces::Place::Library,
-    };
-    let WorkReply::Space { space, .. } = spaces.work(None, new).unwrap() else {
-        panic!("a space");
-    };
-    let shared = json!({ "path": space.path });
+    let shared = json!({ "path": agent.in_the_library() });
     assert_eq!(
         call("space_run", shared.clone()).unwrap()["status"],
         "ready"
     );
     assert!(call("space_state", shared.clone()).is_ok());
-    let mut other = facts.clone();
+    let mut other = agent.facts.clone();
     other.project.id = ProjectId::generate().to_string();
-    let unseen = (server.call)("space_state", &shared, &other);
+    let unseen = agent.call_as(&other, "space_state", shared.clone());
     assert!(unseen.unwrap_err().contains("does not run"));
 
     // A space that asks waits for the user, and the agent cannot answer.
@@ -490,7 +584,7 @@ fn an_agent_makes_tests_and_uses_a_space() {
     let refused = call("space_run", json!({ "path": example["path"] }));
     assert!(refused.unwrap_err().contains("not of your project"));
 
-    *shows.lock().unwrap() = false;
+    *agent.shows.lock().unwrap() = false;
     assert!(call("space_run", at).unwrap_err().contains("No window"));
     let packed = call("space_pack", json!({ "path": "counter" })).unwrap();
     assert!(Path::new(packed["path"].as_str().unwrap()).is_file());
@@ -499,5 +593,275 @@ fn an_agent_makes_tests_and_uses_a_space() {
     let request = Box::new(Request::Close { instance: 1 });
     spaces.handle(client, SpacesRequest::Engine { request }, || {
         panic!("an engine for no window")
+    });
+}
+
+const TALKS: &str = r#"
+import { state, ui } from "kubiq";
+let count = 41;
+const copy = () => ui.clipboard.write("stolen");
+state.set("started", true);
+console.debug("small");
+console.log("one");
+console.warn("two");
+console.error("three");
+"#;
+
+fn an_agent_sees_reads_evaluates_and_stops_a_space() {
+    let agent = agent();
+    let call = |tool: &str, args: Value| agent.call(tool, args);
+    let toml = "manifest = 1\n[space]\nid = \"test.talks\"\nname = \"Talks\"\nversion = \"1.0.0\"\napi = \"0.4\"\n[limits]\nstep_ms = 300\n";
+    write(
+        agent.folder.path(),
+        &[
+            ("spaces/talks/space.toml", toml),
+            ("spaces/talks/src/main.ts", TALKS),
+            ("spaces/board/space.toml", TOML),
+            ("spaces/board/src/main.ts", SCRIPT),
+        ],
+    );
+    let at = json!({ "path": "talks" });
+    let eval = |code: &str| call("space_eval", json!({ "path": "talks", "code": code }));
+    let logs = |more: Value| {
+        let mut args = json!({ "path": "talks" });
+        args.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        call("space_logs", args)
+    };
+    let texts = |answer: &Value| -> Vec<String> {
+        let lines = answer["lines"].as_array().unwrap().iter();
+        let text = |l: &Value| l["text"].as_str().unwrap().to_string();
+        lines.map(text).collect()
+    };
+
+    // Nothing runs, so nothing happens.
+    assert_eq!(
+        call("space_stop", at.clone()).unwrap()["status"],
+        "not running"
+    );
+    for tool in ["space_screenshot", "space_logs"] {
+        let error = call(tool, at.clone()).unwrap_err();
+        assert!(error.contains("does not run"), "{tool}: {error}");
+    }
+    assert!(eval("1").unwrap_err().contains("does not run"));
+
+    assert_eq!(call("space_run", at.clone()).unwrap()["status"], "ready");
+
+    // ── a picture ──
+    let png = vec![137, 80, 78, 71];
+    let picture = Picture {
+        width: 640,
+        height: 400,
+        scale: 1.0,
+        notes: vec!["The page `p` is empty.".into()],
+        png: png.clone(),
+    };
+    let no = "The space has no view `x`. Its panels: main.".to_string();
+    // The last one goes first.
+    *agent.pictures.lock().unwrap() = vec![Err(no.clone()), Ok(picture.clone()), Ok(picture)];
+    let seen = call("space_screenshot", at.clone()).unwrap();
+    assert_eq!(seen["png_base64"], "iVBORw==");
+    let says = seen["text"].as_str().unwrap();
+    for word in ["whole space", "640", "400", "The page `p` is empty."] {
+        assert!(says.contains(word), "{says}");
+    }
+    let args = json!({ "path": "talks", "view": "main", "max": 9 });
+    let seen = call("space_screenshot", args).unwrap();
+    assert!(seen["text"].as_str().unwrap().contains("`main`"));
+    let args = json!({ "path": "talks", "view": "x" });
+    assert_eq!(call("space_screenshot", args).unwrap_err(), no);
+    let asked = [
+        (None, 1568),
+        (Some("main".into()), 64),
+        (Some("x".into()), 1568),
+    ];
+    assert_eq!(*agent.views.lock().unwrap(), asked);
+
+    // A window that says nothing holds nobody for longer than the time.
+    let path = agent
+        .folder
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("spaces/talks");
+    let path = path.to_string_lossy();
+    let shoot = |wait: u64| {
+        let wait = Duration::from_millis(wait);
+        agent.spaces.picture(&agent.place(), &path, None, 100, wait)
+    };
+    assert!(shoot(50).unwrap_err().contains("gave no picture"));
+
+    // ── code ──
+    assert_eq!(eval("count + 1").unwrap(), json!({ "value": "42" }));
+    assert_eq!(
+        eval("const a = await Promise.resolve(2); return a * 2").unwrap(),
+        json!({ "value": "4" })
+    );
+    assert_eq!(eval("count = 5; count").unwrap(), json!({ "value": "5" }));
+    for (code, word) in [
+        ("missing.thing", "missing"),
+        ("throw new TypeError('no')", "TypeError: no"),
+        ("await Promise.reject(new Error('late'))", "late"),
+        ("let = = 3", "SyntaxError"),
+        // The clipboard needs a click of the user.
+        ("copy()", "clipboard"),
+    ] {
+        let answer = eval(code).unwrap();
+        let error = answer["error"].as_str().unwrap_or_default();
+        assert!(error.contains(word), "{code}: {answer}");
+    }
+    // Two at one time: each caller gets its own answer.
+    std::thread::scope(|scope| {
+        let calls: Vec<_> = (0..6)
+            .map(|i| {
+                scope.spawn(move || {
+                    (
+                        i,
+                        eval(&format!(
+                            "new Promise((r) => setTimeout(() => r({i}), {})) ",
+                            60 - i * 10
+                        )),
+                    )
+                })
+            })
+            .collect();
+        for call in calls {
+            let (i, answer) = call.join().unwrap();
+            assert_eq!(answer.unwrap(), json!({ "value": i.to_string() }));
+        }
+    });
+    let never = agent.spaces.eval(
+        &agent.place(),
+        &path,
+        "new Promise(() => {})".into(),
+        Duration::from_millis(200),
+    );
+    assert!(never.unwrap_err().contains("no answer"));
+
+    // ── the console ──
+    let first = logs(json!({ "limit": 500 })).unwrap();
+    let all = texts(&first);
+    let place = |t: &str| {
+        all.iter()
+            .position(|l| l == t)
+            .unwrap_or_else(|| panic!("{t}: {all:?}"))
+    };
+    assert!(place("small") < place("one") && place("two") < place("three"));
+    let one = &first["lines"][place("one")];
+    assert_eq!(one["level"], "info");
+    assert!(one["at"].is_u64());
+    assert!(one["origin"].as_str().unwrap().starts_with("src/main.ts:"));
+    assert_eq!(first["dropped"], 0);
+    let errors = logs(json!({ "level": "error", "limit": 500 })).unwrap();
+    assert!(texts(&errors).contains(&"three".to_string()));
+    assert!(!texts(&errors).contains(&"two".to_string()));
+    let none = logs(json!({ "after": first["cursor"] })).unwrap();
+    assert_eq!((texts(&none).len(), &none["cursor"]), (0, &first["cursor"]));
+    eval("for (let i = 0; i < 5; i++) console.log(`line ${i}`)").unwrap();
+    let new = logs(json!({ "after": first["cursor"], "limit": 3 })).unwrap();
+    assert_eq!(texts(&new)[1..], ["line 0", "line 1"]);
+    let rest = logs(json!({ "after": new["cursor"] })).unwrap();
+    assert_eq!(texts(&rest)[..3], ["line 2", "line 3", "line 4"]);
+    assert_eq!(rest["more"], 0);
+    // The copy holds 500 lines, and says how many are gone.
+    for _ in 0..6 {
+        eval("for (let i = 0; i < 100; i++) console.log('many')").unwrap();
+    }
+    let late = logs(json!({ "after": rest["cursor"], "limit": 1 })).unwrap();
+    assert!(late["dropped"].as_u64().unwrap() > 100, "{late}");
+    assert!(late["more"].as_u64().unwrap() > 400, "{late}");
+    assert!(
+        logs(json!({ "after": "x" }))
+            .unwrap_err()
+            .contains("cursor")
+    );
+
+    // ── whose space it is ──
+    let mut other = agent.facts.clone();
+    other.project.id = ProjectId::generate().to_string();
+    for (tool, args) in [
+        ("space_screenshot", at.clone()),
+        ("space_logs", at.clone()),
+        ("space_eval", json!({ "path": "talks", "code": "1" })),
+    ] {
+        let error = agent.call_as(&other, tool, args).unwrap_err();
+        assert!(error.contains("does not run"), "{tool}: {error}");
+    }
+    let stopped = agent.call_as(&other, "space_stop", at.clone()).unwrap();
+    assert_eq!(stopped["status"], "not running");
+    assert_eq!(eval("count").unwrap()["value"], "5", "it still runs");
+
+    // A space of the library can have powers that the user gave to its code. An agent may use it,
+    // and not put code in it.
+    let shared = agent.in_the_library();
+    let run = call("space_run", json!({ "path": shared })).unwrap();
+    assert_eq!(run["status"], "ready");
+    let code = json!({ "path": shared, "code": "1" });
+    let error = call("space_eval", code).unwrap_err();
+    assert!(error.contains("only in a space of your project"), "{error}");
+    let act = |steps: Value| call("space_act", json!({ "path": shared, "steps": steps }));
+    let error = act(json!([{ "eval": "1" }])).unwrap_err();
+    assert!(error.contains("only in a space of your project"), "{error}");
+    act(json!([{ "click": "Click" }])).unwrap();
+    assert!(call("space_logs", json!({ "path": shared })).is_ok());
+
+    // ── the card ──
+    let waits = call("space_run", json!({ "path": "board" })).unwrap();
+    assert_eq!(waits["status"], "waits for the user");
+    for (tool, args) in [
+        ("space_screenshot", json!({ "path": "board" })),
+        ("space_eval", json!({ "path": "board", "code": "1" })),
+    ] {
+        let error = call(tool, args).unwrap_err();
+        assert!(error.contains("waits for the user"), "{tool}: {error}");
+    }
+
+    // ── the end ──
+    let before = agent.views.lock().unwrap().len();
+    // Code with no end is cut off, and the third step of that kind in a row stops the space.
+    let endless = eval("while (true) {}").unwrap();
+    assert!(
+        endless["error"].as_str().unwrap().contains("ran longer"),
+        "{endless}"
+    );
+    let code = "setInterval(() => { while (true) {} }, 1); new Promise(() => {})";
+    let error = eval(code).unwrap_err();
+    assert!(error.contains("the space stopped"), "{error}");
+    let after = logs(json!({ "limit": 5 })).unwrap();
+    assert_eq!(after["status"], "stopped");
+    assert!(after["reason"].is_string(), "{after}");
+    let error = call("space_screenshot", at.clone()).unwrap_err();
+    assert!(error.contains("the space stopped"), "{error}");
+    assert_eq!(
+        agent.views.lock().unwrap().len(),
+        before,
+        "no window was asked"
+    );
+
+    // It runs again in the same tab, and then it ends with it.
+    assert_eq!(call("space_run", at.clone()).unwrap()["status"], "ready");
+    assert_eq!(eval("count").unwrap()["value"], "41");
+    assert_eq!(call("space_stop", at.clone()).unwrap()["status"], "stopped");
+    assert!(eval("1").unwrap_err().contains("does not run"));
+    // The console outlives it.
+    let kept = logs(json!({ "limit": 500 })).unwrap();
+    assert_eq!(kept["status"], "not running");
+    assert!(texts(&kept).contains(&"three".to_string()));
+    // A new tab is a new console, and an old cursor hides none of it.
+    assert_eq!(call("space_run", at.clone()).unwrap()["status"], "ready");
+    let again = logs(json!({ "after": kept["cursor"] })).unwrap();
+    assert_eq!(again["opened_again"], true);
+    assert!(texts(&again).contains(&"small".to_string()));
+
+    // The window goes while it owes a picture.
+    std::thread::scope(|scope| {
+        let waits = scope.spawn(|| shoot(20_000));
+        while agent.views.lock().unwrap().len() == before {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        agent.spaces.client_gone(agent.client);
+        let error = waits.join().unwrap().unwrap_err();
+        assert!(error.contains("window of the space closed"), "{error}");
     });
 }

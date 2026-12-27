@@ -22,6 +22,7 @@ export interface Host {
   now(): number;
   uuid(): string;
   info(): string;
+  evaluated(ask: number, ok: boolean, text: string): void;
   setDispatch(dispatch: Function, evaluate: Function): void;
 }
 

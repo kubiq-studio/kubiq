@@ -15,7 +15,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, ParentElement, Render, Rgba, StyleRefinement, Styled,
-    WeakEntity, Window, div, px,
+    WeakEntity, Window, canvas, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Icon, IconName};
@@ -36,6 +36,7 @@ use crate::ui::spaces::dev::{Dev, Message};
 use crate::ui::spaces::html::Page;
 use crate::ui::spaces::limits::{self, Size};
 use crate::ui::spaces::metrics::Metrics;
+use crate::ui::spaces::places::Spot;
 use crate::ui::spaces::stats::{Meter, SurfaceSize, SurfaceStats};
 use crate::ui::spaces::{overlay, panels, tone};
 
@@ -639,7 +640,11 @@ impl SpaceView {
                 self.push_line(line);
                 self.dev.follow();
             }
-            Event::Stats { .. } | Event::Work { .. } | Event::WorkProgress { .. } => {}
+            Event::Stats { .. }
+            | Event::Work { .. }
+            | Event::WorkProgress { .. }
+            // The host keeps the answer for the agent that asked.
+            | Event::Evaluated { .. } => {}
             Event::Inspect { value, .. } => self.inspected = Some(value),
             Event::Crashed { reason, .. } => {
                 self.dialogs.clear();
@@ -1124,12 +1129,18 @@ impl Render for Body {
 
 impl Render for SpaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let places = self.meter.places.clone();
+        let whole = canvas(
+            move |bounds, window, _| places.stands(Spot::Space, bounds, window),
+            |_, _, _, _| {},
+        );
         div()
             .size_full()
             .flex()
             .flex_col()
             .relative()
             .bg(theme::app_bg())
+            .child(whole.absolute().inset_0())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| {
                 if this.command_key(&e.keystroke, cx) {

@@ -20,6 +20,7 @@ pub mod manifest;
 pub mod metrics;
 pub mod overlay;
 pub mod panels;
+pub mod places;
 pub mod results;
 pub mod running;
 pub mod settings;

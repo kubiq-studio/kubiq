@@ -5,9 +5,9 @@ kind: feature
 status: current
 summary: Spaces, the small TypeScript applications that run inside Kubiq — the Spaces mode that runs them, the project in which each one is written, the registry of signed versions, the consent card and the scopes that the settings turn off, the manifest editor, the tests of a space, and the `kubiq-spaces` tools of an agent.
 read_when: you are changing how a space runs, what it may do, the Spaces mode, how a space is edited or published, the settings of spaces, the manifest editor, the space API, a space test or the `kubiq-spaces` tools
-updated: 2026-12-26
-verified: 2026-12-26
-code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs]
+updated: 2026-12-27
+verified: 2026-12-27
+code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/app/space_picture.rs, crates/kubiq/src/ui/spaces/places.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs]
 depends_on: [tech-transport, tech-architecture, feat-workbench]
 review_cycle: monthly
 ---
@@ -129,9 +129,22 @@ the file at its line. The space under test is the one that the user uses, so eac
 ### The agent
 
 The MCP server `kubiq-spaces` gives an agent the guide, the types and the examples (`space_docs`), and the
-loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `space_state`, `space_act`,
-`space_pin_libs`, `space_pack`, `space_list`. The agent and the user look at the same running space.
+loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `space_screenshot`,
+`space_state`, `space_logs`, `space_act`, `space_eval`, `space_stop`, `space_pin_libs`, `space_pack`,
+`space_list`. The agent and the user look at the same running space.
 
+- **`space_screenshot` gives a picture of the space, or of one panel or surface.** The space and the view come
+  to the front first. The picture holds the space alone, because the rest of the window can show another
+  project. There is no picture while a card, a dialog or a menu covers the window, while the user looks at
+  another project, or while the window capture is off in the settings. The text of the answer names each part
+  that is blank, as a live page is.
+- **`space_run` starts a space that runs again**, and `space_stop` closes it with its tab.
+- **`space_logs` reads the console** from a cursor, so an agent gets each line one time. It says how many lines
+  are gone and why the space stopped. The console of a closed space stays until its window closes.
+- **`space_eval` runs code and answers its value.** It works only in a space of the project of the agent, whose
+  files the agent can write. A space of the library can have powers that the user gave to other code. The same
+  rule holds for the `eval` step of `space_act`. The code is no action of the user, so a power that needs a
+  click throws. No code runs while the card waits.
 - **An agent never signs and never publishes.** `space_pack` writes a package with no signature.
 - **`space_new` makes a space in `spaces/` of the project of the agent.** Its sandbox lets it write there.
 - **An agent never answers the consent card.** `space_run` answers that the space waits for the user.
@@ -170,7 +183,14 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
   until `client_gone()`. `Shared` is the engine's `House`: it answers rules and project folders. It asks the
   run loop through `SpacesAsk`. `bench.rs` gives projects, tasks and agents.
 - **A copy of what runs.** The thread that forwards events also keeps a `Mirror` of each space. The tools read
-  and drive the space through it.
+  and drive the space through it. It keeps the last 500 lines of the console, and the consoles of the last 8
+  spaces of a window that closed.
+- **A picture.** The host sends `SpacesEvent::Picture` to the window of the space and waits on the thread of the
+  tool, for 15 s at most. `app/space_picture.rs` draws the window and cuts the space out of the same frame.
+  `ui/spaces/places.rs` has the box of each surface from that draw. `kit::overlay::raise()` counts what covers
+  the window. The capture of the operating system is no fallback, because it sees other windows.
+- **An answer of an eval.** `Request::Eval` carries `ask`, and `Event::Evaluated` gives it back with the value
+  or the error. It goes to the tool that asked and not to the window.
 - **Editing.** `AppState::edit_space()` sends `AddProject` to the local host and opens the project that comes
   back. `workshop.rs` does the publish.
 - **Docks.** `ui/spaces/docks.rs` says which tabs and panels the spaces have in the mode that is in front, and
@@ -187,6 +207,8 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
 | A manifest does not read | The list shows the space with the reason. The editor shows the problem at its line |
 | A publish is refused | The dialog says why. The registry and the manifest do not change |
 | No browser on the machine | A page of an HTML surface is a picture that says so |
+| The window gives no picture for an agent | The tool answers the reason, and what the user can do |
+| The code of an eval gives no answer in 10 s | The tool says so. What the code started can still run |
 | The window closes | Each of its spaces ends, with each program that it started |
 
 ## Related docs

@@ -13,6 +13,7 @@ use gpui_component::{Icon, IconName, Sizable as _};
 use kubiq_spaces::limits;
 
 use crate::ui::spaces::element::{Framed, framed};
+use crate::ui::spaces::places::Spot;
 use crate::ui::spaces::stats::Meter;
 use crate::ui::spaces::view::{SpaceView, host_of};
 use crate::ui::spaces::{canvas, html};
@@ -95,9 +96,13 @@ pub fn placed(
     chain: &Chain,
     pad: bool,
 ) -> Framed {
-    let stats = meter.of(id);
+    let (stats, places) = (meter.of(id), meter.places.clone());
     let (space, id, chain) = (space.clone(), id.to_string(), chain.clone());
-    framed(move |_, window, cx| draw_surface(&space, &id, &chain, pad, window, cx)).metered(stats)
+    framed(move |bounds, window, cx| {
+        places.stands(Spot::Surface(id.clone()), bounds, window);
+        draw_surface(&space, &id, &chain, pad, window, cx)
+    })
+    .metered(stats)
 }
 
 /// The surface, filling its parent. `pad` puts the usual space round a form.

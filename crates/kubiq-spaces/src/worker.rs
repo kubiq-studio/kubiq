@@ -251,9 +251,9 @@ fn run(
                     vm.answers(seq, "answer".into());
                     vm.answer(id, ok, &text);
                 }
-                ToWorker::Eval { seq, source } => {
+                ToWorker::Eval { seq, ask, source } => {
                     vm.answers(seq, "console".into());
-                    vm.eval(&source);
+                    vm.eval(&source, ask);
                 }
                 ToWorker::Inspect { seq } => {
                     vm.answers(seq, String::new());

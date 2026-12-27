@@ -1118,7 +1118,7 @@ impl Instance {
                     Request::Command { id, .. } => {
                         slot.remote.deliver("command", &json!({"id": id}));
                     }
-                    Request::Eval { source, .. } => slot.remote.eval(&source),
+                    Request::Eval { source, ask, .. } => slot.remote.eval(&source, ask),
                     _ => {}
                 }
             }

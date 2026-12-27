@@ -2,7 +2,7 @@
 //! space in the IDE, the list of the running ones and the publish dialog.
 
 use kubiq_proto::files::EntryKind;
-use kubiq_proto::spaces::{SpacesEvent, SpacesRequest};
+use kubiq_proto::spaces::{Picture, SpacesEvent, SpacesRequest};
 use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::proto::{Event, Layout, Panel, Region, Request, Source};
 use kubiq_spaces::work::{Kind, Listed, Progress, Step, WorkOp, WorkReply};
@@ -135,6 +135,98 @@ fn start(fx: &mut Fx, path: &str, m: &Manifest) -> u64 {
         },
     );
     id
+}
+
+/// Ask for a picture as the host does for an agent, and take the answer of the window.
+fn picture(fx: &mut Fx, instance: u64, view: Option<&str>, max: u32) -> Result<Picture, String> {
+    fx.send(Message::SpacesEvent(SpacesEvent::Picture {
+        ticket: 7,
+        instance,
+        view: view.map(str::to_string),
+        max,
+    }));
+    for _ in 0..60 {
+        fx.cx.advance_clock(std::time::Duration::from_millis(100));
+        fx.cx.run_until_parked();
+        while let Ok(event) = fx.host.recv_timeout(std::time::Duration::from_millis(5)) {
+            if let bus::FromClient::Said { message, .. } = event
+                && let Message::Spaces(SpacesRequest::Picture { ticket: 7, result }) = message
+            {
+                return *result;
+            }
+        }
+    }
+    panic!("no answer");
+}
+
+/// The picture that an agent gets, over the whole way in the window: the space alone, a panel, a
+/// panel behind another tab, and none while something of Kubiq covers the space.
+#[test]
+#[ignore]
+fn spaces_picture_capture() {
+    let mut fx = open();
+    let board = manifest("a.board", "Release board", "layout-dashboard", "");
+    fx.mode(RailMode::SPACES);
+    serve(&mut fx, &[]);
+    let id = start(&mut fx, BOARD, &board);
+    let mut centre = region("main", "Board", "layout-dashboard").unwrap();
+    centre
+        .panels
+        .extend(region("notes", "Notes", "info").unwrap().panels);
+    let layout = Layout {
+        centre: Some(centre),
+        right: region("side", "Details", "info"),
+        ..Layout::default()
+    };
+    let instance = id;
+    engine(&mut fx, Event::Layout { instance, layout });
+    surface(
+        &mut fx,
+        id,
+        "main",
+        &["Release 0.3", "Four cards are open."],
+    );
+    surface(&mut fx, id, "side", &["Owner", "Nobody yet"]);
+    surface(&mut fx, id, "notes", &["The notes stand behind the board."]);
+    let ready = Event::Ready {
+        instance,
+        ms: 40,
+        reload: false,
+    };
+    engine(&mut fx, ready);
+    let window = fx.shot("spaces-picture-window");
+
+    let take = |fx: &mut Fx, view: Option<&str>, max: u32| {
+        let picture = picture(fx, id, view, max).expect("a picture");
+        let name = format!("spaces-picture-{}-{max}.png", view.unwrap_or("whole"));
+        std::fs::write(out_dir().join(&name), &picture.png).unwrap();
+        println!("wrote {name} {} {:?}", picture.scale, picture.notes);
+        let img = image::load_from_memory(&picture.png).unwrap().to_rgba8();
+        assert_eq!((img.width(), img.height()), (picture.width, picture.height));
+        assert!(img.width().max(img.height()) <= max);
+        (picture, img)
+    };
+    let (whole, _) = take(&mut fx, None, 4096);
+    assert!(whole.width < window.width() && whole.height < window.height());
+    assert!(whole.notes.iter().any(|n| n.contains("notes")));
+    let (side, side_img) = take(&mut fx, Some("side"), 4096);
+    assert!(side.width < whole.width);
+    let (small, _) = take(&mut fx, Some("side"), 200);
+    assert!(small.scale < side.scale);
+    // The panel behind the board comes to the front.
+    let (_, main) = take(&mut fx, Some("main"), 4096);
+    let (_, notes) = take(&mut fx, Some("notes"), 4096);
+    assert_ne!(main, notes);
+
+    update(&mut fx, |s, _, cx| s.toggle_settings(cx));
+    let no = picture(&mut fx, id, Some("side"), 4096).unwrap_err();
+    assert!(no.contains("stands over the window"), "{no}");
+    update(&mut fx, |s, _, cx| s.toggle_settings(cx));
+    // The panels of a space can stand in the docks of the window.
+    fx.mode(RailMode::IDE);
+    let (_, docked) = take(&mut fx, Some("side"), 4096);
+    assert!(docked.width() > 100 && side_img.width() > 100);
+    take(&mut fx, None, 4000);
 }
 
 #[test]

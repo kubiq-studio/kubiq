@@ -81,6 +81,7 @@ fn a_stuck_instance_does_not_block_another() {
         h.send(Request::Eval {
             instance: 2,
             source: "x + 1".into(),
+            ask: None,
         });
         h.wait(|e| matches!(e, Event::Console { instance: 2, line } if line.text == "42"));
     }

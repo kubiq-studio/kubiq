@@ -97,6 +97,7 @@ impl Fixture {
                 match request {
                     SpacesRequest::Engine { request } => asked.push(*request),
                     SpacesRequest::Look { look } => looks.push(look),
+                    SpacesRequest::Picture { .. } => {}
                 }
             }
         }
@@ -146,6 +147,33 @@ impl Fixture {
             }
         }
         heard
+    }
+
+    /// Ask for a picture as the host does, and wait as long as the window may take.
+    fn picture(&self, instance: u64, view: Option<&str>, cx: &mut TestAppContext) -> String {
+        self.said(cx);
+        let event = SpacesEvent::Picture {
+            ticket: 7,
+            instance,
+            view: view.map(str::to_string),
+            max: 1000,
+        };
+        self.event(event, cx);
+        for _ in 0..60 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+        }
+        let mut answers = Vec::new();
+        while let Ok(event) = self.host.recv_timeout(Duration::from_millis(20)) {
+            if let FromClient::Said { message, .. } = event
+                && let Message::Spaces(SpacesRequest::Picture { ticket, result }) = message
+            {
+                assert_eq!(ticket, 7);
+                answers.push(result.expect_err("a test window has no renderer"));
+            }
+        }
+        assert_eq!(answers.len(), 1, "{answers:?}");
+        answers.remove(0)
     }
 
     fn show(&self, project: ProjectId, cx: &mut TestAppContext) {
@@ -330,6 +358,155 @@ fn a_space_of_another_project_does_not_take_the_screen(cx: &mut TestAppContext) 
         let toast = app.workbench.toasts.queue.last().expect("a toast");
         assert!(toast.text.contains("board") && toast.text.contains("other"));
     });
+}
+
+/// A space that runs, with the panels `main` and `side`.
+fn a_board(f: &Fixture, project: ProjectId, cx: &mut TestAppContext) -> u64 {
+    f.show(project, cx);
+    let instance = f.state.read_with(cx, |app, cx| {
+        app.spaces.hub().unwrap().read(cx).open.last().unwrap().0
+    });
+    f.read(instance, "", cx);
+    let region = |id: &str| {
+        let panel = Panel {
+            id: id.into(),
+            title: id.into(),
+            surface: format!("{id}-form"),
+            ..Panel::default()
+        };
+        Some(Region {
+            panels: vec![panel],
+            ..Region::default()
+        })
+    };
+    let layout = Layout {
+        centre: region("main"),
+        right: region("side"),
+        ..Layout::default()
+    };
+    f.engine(Event::Layout { instance, layout }, cx);
+    for id in ["main-form", "side-form"] {
+        let envelope = serde_json::json!({
+            "version": "v1.0",
+            "createSurface": { "surfaceId": id, "components": [
+                { "id": "root", "component": "Text", "text": "Hello" },
+            ] },
+        });
+        let surface = id.into();
+        let event = Event::A2ui {
+            instance,
+            surface,
+            envelope,
+        };
+        f.engine(event, cx);
+    }
+    ready(f, instance, cx);
+    instance
+}
+
+fn ready(f: &Fixture, instance: u64, cx: &mut TestAppContext) {
+    let event = Event::Ready {
+        instance,
+        ms: 1,
+        reload: false,
+    };
+    f.engine(event, cx);
+}
+
+/// The test window cannot give the pixels, so this error is the end of each way that is free.
+const NO_PIXELS: &str = "The window could not be drawn";
+
+#[gpui::test]
+fn an_agent_gets_a_picture_of_a_view_that_exists(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let id = a_board(&f, f.front, cx);
+    for view in [None, Some("main"), Some("side"), Some("side-form")] {
+        let no = f.picture(id, view, cx);
+        assert!(no.starts_with(NO_PIXELS), "{view:?}: {no}");
+    }
+    let no = f.picture(id, Some("x"), cx);
+    for word in ["`x`", "main, side", "main-form, side-form"] {
+        assert!(no.contains(word), "{no}");
+    }
+    assert!(f.picture(id + 9, None, cx).contains("no tab"));
+
+    // From a mode with no place for a space, the window goes to the spaces.
+    f.mode(RailMode::GIT, cx);
+    assert!(f.picture(id, None, cx).starts_with(NO_PIXELS));
+    assert_eq!(f.rail_mode(cx), RailMode::SPACES);
+}
+
+#[gpui::test]
+fn nothing_of_kubiq_gets_into_a_picture(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let id = a_board(&f, f.front, cx);
+    f.act(cx, |app, _, cx| app.toggle_settings(cx));
+    assert!(f.picture(id, None, cx).contains("stands over the window"));
+    f.act(cx, |app, _, cx| app.toggle_settings(cx));
+    let front = f.front;
+    f.act(cx, |app, _, cx| {
+        app.open_workspace_menu(front, (64., 110.), false, cx)
+    });
+    assert!(f.picture(id, None, cx).contains("stands over the window"));
+    f.act(cx, |app, _, cx| app.close_menu(cx));
+    // A message goes by itself, and the picture waits for that.
+    let done = kubiq::state::settings::Status::Ok;
+    f.act(cx, |app, _, cx| app.toast(done, "Saved", cx));
+    let no = f.picture(id, None, cx);
+    assert!(no.starts_with(NO_PIXELS), "{no}");
+
+    // The card is for the user.
+    let rows = Vec::new();
+    let card = Event::Consent {
+        instance: id,
+        rows,
+        proxy: false,
+    };
+    f.engine(card, cx);
+    assert!(f.picture(id, None, cx).contains("waits for the user"));
+    ready(&f, id, cx);
+    let reason = "too slow".to_string();
+    let end = Event::Crashed {
+        instance: id,
+        reason,
+    };
+    f.engine(end, cx);
+    assert!(f.picture(id, None, cx).contains("too slow"));
+}
+
+#[gpui::test]
+fn a_picture_follows_the_settings_and_the_project_of_the_user(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let id = a_board(&f, f.other, cx);
+    let before = f.rail_mode(cx);
+    let front = |cx: &mut TestAppContext| {
+        f.state
+            .read_with(cx, |app, cx| app.spaces.hub().unwrap().read(cx).project())
+    };
+    let project = front(cx);
+    assert!(f.picture(id, None, cx).contains("another project"));
+    assert_eq!((f.rail_mode(cx), front(cx)), (before, project));
+
+    let id = a_board(&f, f.front, cx);
+    f.act(cx, |app, _, _| {
+        app.workbench.settings.ui.capture_enabled = false
+    });
+    assert!(f.picture(id, None, cx).contains("window capture off"));
+}
+
+#[gpui::test]
+fn an_agent_stops_a_space_with_its_tab(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let id = a_board(&f, f.front, cx);
+    f.said(cx);
+    f.event(SpacesEvent::Stop { instance: id + 9 }, cx);
+    assert_eq!(f.open_count(cx), 1);
+    f.event(SpacesEvent::Stop { instance: id }, cx);
+    assert_eq!(f.open_count(cx), 0);
+    let (asked, _) = f.said(cx);
+    let closes = |r: &&Request| matches!(r, Request::Close { instance } if *instance == id);
+    assert_eq!(asked.iter().filter(closes).count(), 1);
+    assert!(!f.panels(cx).contains(&"space-area".to_string()));
 }
 
 #[gpui::test]

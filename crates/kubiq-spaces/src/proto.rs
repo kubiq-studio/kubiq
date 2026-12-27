@@ -91,6 +91,9 @@ pub enum Request {
     Eval {
         instance: InstanceId,
         source: String,
+        /// Whoever waits for the answer. `Event::Evaluated` gives it back, beside the console line.
+        #[serde(default)]
+        ask: Option<u64>,
     },
     /// The palette, for pages and for `ui.theme`. Token name to `#rrggbb`.
     Theme {
@@ -246,6 +249,14 @@ pub enum Event {
         instance: InstanceId,
         value: Value,
     },
+    /// The answer to a `Request::Eval` with an `ask`: the value as the console writes it, or the
+    /// error. A promise answers when it settles.
+    Evaluated {
+        instance: InstanceId,
+        ask: u64,
+        ok: bool,
+        text: String,
+    },
     /// The instance stopped. The interface keeps the surfaces and offers Reload.
     Crashed {
         instance: InstanceId,
@@ -351,6 +362,7 @@ impl Event {
             | Event::Console { instance, .. }
             | Event::Stats { instance, .. }
             | Event::Inspect { instance, .. }
+            | Event::Evaluated { instance, .. }
             | Event::Crashed { instance, .. }
             | Event::Closed { instance, .. } => Some(*instance),
             Event::Work { .. } | Event::WorkProgress { .. } => None,
@@ -377,6 +389,7 @@ impl Event {
             Event::Console { .. } => "Console",
             Event::Stats { .. } => "Stats",
             Event::Inspect { .. } => "Inspect",
+            Event::Evaluated { .. } => "Evaluated",
             Event::Crashed { .. } => "Crashed",
             Event::Closed { .. } => "Closed",
             Event::Work { .. } => "Work",
