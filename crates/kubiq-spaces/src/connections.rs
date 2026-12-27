@@ -38,11 +38,46 @@ pub struct Outgoing {
     pub path: String,
     pub headers: Vec<(String, String)>,
     pub body: Option<String>,
+    /// For the whole call, with its redirects and the read of the answer.
     pub timeout: Duration,
+    /// `paths` of the manifest. Empty allows each path.
+    paths: Vec<regex::Regex>,
+}
+
+impl Outgoing {
+    /// `paths` are anchored expressions, as in the manifest.
+    pub fn new(
+        method: impl Into<String>,
+        path: impl Into<String>,
+        headers: Vec<(String, String)>,
+        body: Option<String>,
+        timeout: Duration,
+        paths: &[String],
+    ) -> Result<Outgoing, CallError> {
+        // The manifest was checked, so one that does not read is a fault. It allows nothing.
+        let paths: Result<Vec<_>, _> = paths.iter().map(|re| arg_pattern(re)).collect();
+        let paths = paths.map_err(|e| CallError::fail(format!("connections: {e}")))?;
+        Ok(Outgoing {
+            method: method.into(),
+            path: path.into(),
+            headers,
+            body,
+            timeout,
+            paths,
+        })
+    }
+
+    /// May the request go on to this path after a redirect? It is under the API, as `path` is.
+    pub fn allows(&self, path: &str) -> bool {
+        let bare = path.split('?').next().unwrap_or_default();
+        let fits = self.paths.is_empty() || self.paths.iter().any(|re| re.is_match(bare));
+        fits && bad_path(path).is_none()
+    }
 }
 
 pub struct Incoming {
     pub status: u16,
+    /// The address that answered. It holds no credential.
     pub url: String,
     pub headers: BTreeMap<String, String>,
     pub body: String,
@@ -51,24 +86,71 @@ pub struct Incoming {
 /// The connections of the user, as the application has them.
 pub trait Connections: Send + Sync {
     fn list(&self) -> Result<Vec<Connection>, String>;
-    /// Send the request with the credential of the connection `id`. The implementation follows no
-    /// redirect to another origin, and takes the credential out of the answer and out of an error.
+    /// Send the request with the credential of the connection `id`. The implementation follows only a
+    /// redirect that stays under the API and that [`Outgoing::allows`]. Another one is the answer. It
+    /// takes the credential out of the answer and out of an error, and reads
+    /// [`powers::HTTP_BODY_CAP`] at most.
     fn fetch(&self, id: &str, request: Outgoing) -> Result<Incoming, CallError>;
 }
 
-/// Headers that only the host sets. Each provider reads its credential from one of them.
-const OURS: [&str; 10] = [
+/// Headers that a script cannot set, beside `x-forwarded-*`. A provider reads a credential, another
+/// user, another method or another path from one of them. The last two give a part of an answer or a
+/// packed one, where nobody finds a credential to take out.
+const OURS: [&str; 19] = [
     "authorization",
     "cookie",
+    "cookie2",
     "private-token",
     "job-token",
     "deploy-token",
     "x-api-key",
     "api-key",
     "x-auth-token",
-    "x-forwarded-host",
+    "x-goog-api-key",
+    "sudo",
+    "forwarded",
+    "x-http-method",
     "x-http-method-override",
+    "x-method-override",
+    "x-original-url",
+    "x-rewrite-url",
+    "accept-encoding",
+    "range",
 ];
+
+/// Headers of an answer that never reach the script.
+const WITHHELD: [&str; 12] = [
+    "set-cookie",
+    "set-cookie2",
+    "cookie",
+    "authorization",
+    "authentication-info",
+    "proxy-authorization",
+    "proxy-authenticate",
+    "proxy-authentication-info",
+    "private-token",
+    "job-token",
+    "x-api-key",
+    "x-auth-token",
+];
+
+/// Why the host does not send this header.
+fn bad_header(name: &str, value: &str) -> Option<&'static str> {
+    let lower = name.to_ascii_lowercase();
+    if OURS.contains(&lower.as_str()) || lower.starts_with("x-forwarded-") {
+        return Some("is set by the host");
+    }
+    let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
+    if name.is_empty() || !name.bytes().all(token) {
+        return Some("has a name that is not one of a header");
+    }
+    // A line break would start a header, or a request, that nobody checked.
+    let plain = |b: u8| b == b'\t' || (b' '..=b'~').contains(&b);
+    if !value.bytes().all(plain) {
+        return Some("has a line break or a character that a header cannot have");
+    }
+    None
+}
 
 /// Every connection of the user. Only the picker sees it whole.
 pub(crate) fn known(env: &Env) -> Result<Vec<Connection>, CallError> {
@@ -184,18 +266,23 @@ fn checked(env: &Env, args: &Value) -> Result<(Connection, Outgoing), CallError>
             ),
         ));
     }
-    if let Some((name, _)) = parts
-        .headers
-        .iter()
-        .find(|(name, _)| OURS.contains(&name.to_ascii_lowercase().as_str()))
-    {
-        return Err(CallError::fail(format!(
-            "connections: the header `{name}` is set by the host."
-        )));
+    for (name, value) in &parts.headers {
+        if let Some(why) = bad_header(name, value) {
+            let shown = crate::runtime::cut(name, 64);
+            return Err(CallError::fail(format!(
+                "connections: the header `{shown}` {why}."
+            )));
+        }
     }
-    let bare = path.split('?').next().unwrap_or_default();
-    let fits = |re: &String| arg_pattern(re).is_ok_and(|re| re.is_match(bare));
-    if !spec.paths.is_empty() && !spec.paths.iter().any(fits) {
+    let request = Outgoing::new(
+        parts.method,
+        path,
+        parts.headers,
+        parts.body,
+        Duration::from_millis(parts.timeout),
+        &spec.paths,
+    )?;
+    if !request.allows(&request.path) {
         return Err(CallError::not_granted(
             "connections",
             format!(
@@ -204,16 +291,7 @@ fn checked(env: &Env, args: &Value) -> Result<(Connection, Outgoing), CallError>
             ),
         ));
     }
-    Ok((
-        connection,
-        Outgoing {
-            method: parts.method,
-            path,
-            headers: parts.headers,
-            body: parts.body,
-            timeout: Duration::from_millis(parts.timeout),
-        },
-    ))
+    Ok((connection, request))
 }
 
 pub(crate) fn run(env: &Env, op: &str, args: &Value) -> Result<Value, CallError> {
@@ -225,7 +303,10 @@ pub(crate) fn run(env: &Env, op: &str, args: &Value) -> Result<Value, CallError>
         "connections.fetch" => {
             let (connection, request) = checked(env, args)?;
             let service = services::of(&env.services.connections, "connections")?;
-            let answer = service.fetch(&connection.id, request)?;
+            let mut answer = service.fetch(&connection.id, request)?;
+            answer
+                .headers
+                .retain(|name, _| !WITHHELD.contains(&name.to_ascii_lowercase().as_str()));
             if answer.body.len() as u64 > powers::HTTP_BODY_CAP {
                 return Err(CallError::new(
                     Code::TooLarge,
@@ -262,19 +343,67 @@ fn may_list(env: &Env) -> Result<(), CallError> {
 
 // ── the fake ────────────────────────────────────────────────────────────────────────────────────
 
-/// `connections` of the scene of a test.
+/// `connections` of the scene of a test: what the user can select, and what the services answer.
+///
+/// ```json
+/// { "list": [ { "id": "c1", "provider": "github", "label": "Work", "account": "ada" } ],
+///   "answers": { "GET /user/repos?page=1": { "body": [ { "name": "relay" } ] },
+///                "POST /user/repos": { "status": 422, "body": { "message": "It exists" } } } }
+/// ```
+///
+/// A key is the method, a space, and the path with its query, as the space sends them. A call with
+/// no answer fails and says which key is missing.
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Scene {
     pub list: Vec<Connection>,
+    pub answers: BTreeMap<String, Answer>,
+}
+
+/// One answer of a service in a test.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct Answer {
+    /// 200 when the test names none.
+    pub status: u16,
+    pub headers: BTreeMap<String, String>,
+    /// A text is the body as it is. Another value is a JSON body.
+    pub body: Value,
+}
+
+impl Default for Answer {
+    fn default() -> Self {
+        Answer {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: "".into(),
+        }
+    }
 }
 
 impl Connections for Fake {
     fn list(&self) -> Result<Vec<Connection>, String> {
         Ok(self.scene(|s| s.connections.list.clone()))
     }
-    fn fetch(&self, _: &str, _: Outgoing) -> Result<Incoming, CallError> {
-        Err(services::not_built("connections.fetch"))
+    fn fetch(&self, _: &str, request: Outgoing) -> Result<Incoming, CallError> {
+        let key = format!("{} {}", request.method, request.path);
+        let answer = self.scene(|s| s.connections.answers.get(&key).cloned());
+        let answer = answer.ok_or_else(|| {
+            CallError::fail(format!(
+                "connections: this test has no answer for `{key}`. Add it to `kubiq.connections.answers`."
+            ))
+        })?;
+        let headers = answer.headers.into_iter();
+        Ok(Incoming {
+            status: answer.status,
+            url: format!("https://connection.test{}", request.path),
+            // The names of a real answer are in lower case.
+            headers: headers.map(|(k, v)| (k.to_ascii_lowercase(), v)).collect(),
+            body: match answer.body {
+                Value::String(text) => text,
+                json => json.to_string(),
+            },
+        })
     }
 }
 

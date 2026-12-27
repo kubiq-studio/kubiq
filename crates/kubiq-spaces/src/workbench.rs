@@ -839,7 +839,8 @@ impl Shared {
 // ── the fake ────────────────────────────────────────────────────────────────────────────────────
 
 /// A Kubiq out of a JSON file, for a run with no application: `current`, `projects`, and `work` with
-/// the tasks and the agents of each project by its id.
+/// the tasks and the agents of each project by its id. `connections` is
+/// [`crate::connections::Scene`], and `secrets` is [`crate::secrets::Scene`].
 #[derive(Default)]
 pub struct Fake {
     now: Mutex<Scene>,

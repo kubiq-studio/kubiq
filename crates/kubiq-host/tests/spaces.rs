@@ -7,7 +7,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use agent_manager::credentials::MemorySecretStore;
 use kubiq_host::config::{ConfigRoot, RootSource};
+use kubiq_host::connectors::store::{Store, Token};
 use kubiq_host::coordinator;
 use kubiq_host::mcp::{AgentFacts, ProjectFacts, WorkAccess, spaces_reach};
 use kubiq_host::projects::Projects;
@@ -18,19 +20,21 @@ use kubiq_host::store::memory::{
 };
 use kubiq_host::work::Work;
 use kubiq_proto::bus::{self, Client, ClientId, Hub, To};
-use kubiq_proto::ids::ProjectId;
+use kubiq_proto::connectors::ProviderId;
+use kubiq_proto::ids::{ConnectionId, ProjectId};
 use kubiq_proto::messages::Message;
 use kubiq_proto::settings::{HostSettings, SettingsLayer};
 use kubiq_proto::spaces::{
     Event, Look, Picture, Request, SpaceScope, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
+use kubiq_spaces::proto::Chosen;
 use serde_json::{Value, json};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
 fn main() {
     kubiq_host::spaces::main_if_worker();
-    let tests: [(&str, fn()); 4] = [
+    let tests: [(&str, fn()); 5] = [
         (
             "a_window_runs_a_space_of_its_project",
             a_window_runs_a_space_of_its_project,
@@ -46,6 +50,10 @@ fn main() {
         (
             "an_agent_sees_reads_evaluates_and_stops_a_space",
             an_agent_sees_reads_evaluates_and_stops_a_space,
+        ),
+        (
+            "a_space_uses_a_connection_and_a_secret",
+            a_space_uses_a_connection_and_a_secret,
         ),
     ];
     let wanted = std::env::args().skip(1).find(|a| !a.starts_with('-'));
@@ -372,6 +380,7 @@ fn agent() -> Agent {
     let spaces = Spaces::new(
         root.path().into(),
         settings,
+        Arc::new(Store::with_secrets(Box::new(MemorySecretStore::new()))),
         asks,
         host.voice(),
         access,
@@ -867,4 +876,189 @@ fn an_agent_sees_reads_evaluates_and_stops_a_space() {
         let error = waits.join().unwrap().unwrap_err();
         assert!(error.contains("window of the space closed"), "{error}");
     });
+}
+
+const KEYS: &str = r#"
+import { commands, connections, http, secrets } from "kubiq";
+const url = "URL";
+const add = (id: string, run: () => Promise<any>) => commands.add({ id, title: id, run: () => {
+  run().then((v) => console.log(id, "gave", JSON.stringify(v)), (e) => console.log(id, "threw", e.message));
+} });
+add("connect", async () => {
+  const picked = await connections.pick({ provider: "gitea" });
+  const answer = await connections.fetch(picked!.id, "/user", { headers: { "X-Mine": "1" } });
+  return [picked, answer.text()];
+});
+add("again", async () => (await connections.list()).length);
+add("keep", async () => [
+  await secrets.ask("key"),
+  (await http.fetch(url + "/hook", { method: "POST", body: secrets.use("key") })).text(),
+]);
+"#;
+
+/// The real services behind the script: the store of the connections, the answers of the user and a
+/// server that says back all that it hears.
+fn a_space_uses_a_connection_and_a_secret() {
+    const TOKEN: &str = "tok-of-the-user";
+    const SECRET: &str = "key-of-the-user";
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+    let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+    let keep = heard.clone();
+    std::thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            let mut said = format!("{} ", request.url());
+            let _ = request.as_reader().read_to_string(&mut said);
+            for h in request.headers() {
+                said.push_str(&format!(" [{}: {}]", h.field, h.value));
+            }
+            keep.lock().unwrap().push(said.clone());
+            let _ = request.respond(tiny_http::Response::from_string(said));
+        }
+    });
+
+    let settings = Arc::new(Settings::open(Box::new(MemorySettingsStore::new())));
+    let store = Arc::new(Store::with_secrets(Box::new(MemorySecretStore::new())));
+    let id = ConnectionId::generate();
+    let connection = json!({
+        "id": id, "provider": "gitea", "label": "Work", "instance": base,
+        "auth": "token", "account": "ada",
+    });
+    let connection = serde_json::from_value(connection).unwrap();
+    settings
+        .update_host(|host| host.connections.push(connection))
+        .unwrap();
+    let token = Token {
+        access_token: TOKEN.into(),
+        ..Token::default()
+    };
+    store.put(ProviderId::Gitea, id, &token).unwrap();
+
+    let (hub, host) = bus::hub();
+    let ui = hub.connect();
+    let client = ui.id();
+    let root = tempfile::tempdir().unwrap();
+    let work = kubiq_host::work::Handle::new(Work::open(Box::new(MemoryTaskStore::new())));
+    let plans = kubiq_host::plan::Handle::new(kubiq_host::plan::Plans::open(
+        kubiq_host::store::plan::FilePlanStore::new(root.path().into()),
+        work.clone(),
+    ));
+    let missions = kubiq_host::mission::Handle::new(kubiq_host::mission::Missions::open(
+        work.clone(),
+        plans,
+        root.path().into(),
+        host.voice(),
+    ));
+    let access = WorkAccess {
+        work,
+        everyone: host.mailbox(To::Everyone),
+        wake: host.voice(),
+        remote: Default::default(),
+    };
+    let (asks, _asked) = flume::unbounded();
+    let spaces = Spaces::new(
+        root.path().into(),
+        settings.clone(),
+        store.clone(),
+        asks,
+        host.voice(),
+        access,
+        missions,
+    );
+    let port = base.rsplit(':').next().unwrap();
+    let toml = format!(
+        "manifest = 1\n[space]\nid = \"test.keys\"\nname = \"Keys\"\nversion = \"1.0.0\"\napi = \"0.5\"\n[permissions.http]\nhosts = [\"127.0.0.1:{port}\"]\n[[permissions.connections]]\nprovider = \"gitea\"\n[[permissions.secrets]]\nname = \"key\"\nhosts = [\"127.0.0.1:{port}\"]\n"
+    );
+    let space = tempfile::tempdir().unwrap();
+    write(
+        space.path(),
+        &[
+            ("space.toml", &toml),
+            ("src/main.ts", &KEYS.replace("URL", &base)),
+        ],
+    );
+    let send = |request: Request| {
+        let request = Box::new(request);
+        spaces.handle(client, SpacesRequest::Engine { request }, || {
+            host.mailbox(To::Client(client))
+        });
+    };
+    let command = |id: &str| {
+        send(Request::Command {
+            instance: 1,
+            id: id.into(),
+        })
+    };
+    send(Request::Open {
+        instance: 1,
+        path: space.path().to_string_lossy().into_owned(),
+        project: None,
+    });
+    let end = Instant::now() + PATIENCE;
+    let mut lines: Vec<String> = Vec::new();
+    while !lines.iter().any(|l| l.starts_with("again gave")) {
+        let event = match ui.from_host().recv_deadline(end) {
+            Ok(Message::SpacesEvent(SpacesEvent::Engine { event })) => *event,
+            Ok(_) => continue,
+            Err(e) => panic!("{e}: {lines:?}"),
+        };
+        // No event holds a credential, whatever it is about.
+        let whole = format!("{event:?} {}", serde_json::to_string(&event).unwrap());
+        assert!(!whole.contains(TOKEN) && !whole.contains(SECRET), "{whole}");
+        match event {
+            Event::Consent { rows, .. } => send(Request::Consent {
+                instance: 1,
+                grants: rows.iter().map(|r| r.answer(true)).collect(),
+                remember: true,
+            }),
+            Event::Ready { .. } => command("connect"),
+            Event::Pick { pick, ask, .. } => {
+                let chosen = match ask.candidates.first() {
+                    Some(one) => one.id.clone(),
+                    None => SECRET.into(),
+                };
+                send(Request::Picked {
+                    instance: 1,
+                    pick,
+                    chosen: Chosen(vec![chosen]),
+                });
+            }
+            Event::Console { line, .. } => {
+                lines.push(line.text.clone());
+                if line.text.starts_with("connect ") {
+                    command("keep");
+                } else if line.text.starts_with("keep ") {
+                    // The user removes the connection in Kubiq.
+                    settings
+                        .update_host(|host| host.connections.clear())
+                        .unwrap();
+                    command("again");
+                }
+            }
+            _ => {}
+        }
+    }
+    let all = lines.join("\n");
+    assert!(
+        all.contains("connect gave") && all.contains("keep gave [true,"),
+        "{all}"
+    );
+    assert!(all.contains("Bearer …") && all.contains("/hook …"), "{all}");
+    assert!(all.contains("again gave 0"), "{all}");
+    let heard = heard.lock().unwrap();
+    assert!(heard[0].starts_with("/api/v1/user") && heard[0].contains(TOKEN));
+    assert!(heard[1].contains(&format!("/hook {SECRET}")), "{heard:?}");
+    // On the disk of the spaces there is the choice, and no credential.
+    let mut folders = vec![root.path().to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+                assert!(!text.contains(TOKEN) && !text.contains(SECRET), "{path:?}");
+            }
+        }
+    }
 }

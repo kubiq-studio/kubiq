@@ -230,7 +230,7 @@ pub(crate) fn prepare(env: &Env, op: &str, args: &Value) -> Result<Asking, CallE
         }
         "fs.pick" => file_ask(env, args)?,
         "secrets.ask" => {
-            let spec = secrets::row(env, &text(args, "name")?)?;
+            let spec = secrets::may_ask(env, &text(args, "name")?)?;
             let what = PickWhat::Secret {
                 name: spec.name.clone(),
                 label: spec.label.clone(),

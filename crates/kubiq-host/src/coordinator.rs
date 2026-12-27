@@ -1466,11 +1466,14 @@ impl Coordinator {
         let workspace_asks = flume::unbounded();
         // The agents' code navigation tools reach the run loop through this one.
         let code_asks = flume::unbounded();
+        // The connections, whose store the spaces use too.
+        let connectors = Connectors::new(settings.clone(), &root.path);
         // The spaces, built before the listener so `kubiq-spaces` reaches the engines of the windows.
         let (spaces_ask, spaces_asks) = flume::unbounded();
         let spaces = crate::spaces::Spaces::new(
             root.path.clone(),
             settings.clone(),
+            connectors.store(),
             spaces_ask,
             host.voice(),
             crate::mcp::WorkAccess {
@@ -1585,7 +1588,6 @@ impl Coordinator {
         {
             tracing::warn!("the default agent definitions could not be written: {error:#}");
         }
-        let connectors = Connectors::new(settings.clone(), &root.path);
         let repos = Repos::new(settings.clone(), connectors.store());
         // The grants of remote MCP servers, in the connector family's store (`D248`). The proxy
         // route spends them, and the composition reads their index, which is read here, before

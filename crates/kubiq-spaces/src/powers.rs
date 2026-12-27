@@ -20,6 +20,7 @@ use crate::manifest::{Manifest, Proc};
 use crate::picks::PickedFile;
 use crate::programs::Ready;
 use crate::scopes::SpaceScope;
+use crate::secrets::Hidden;
 use crate::services::{Live, Services};
 use crate::workbench::{self, Desk};
 
@@ -153,6 +154,7 @@ pub fn explain(env: &Env, op: &str, mut error: CallError) -> CallError {
     let power = error.permission.as_deref().unwrap_or_default();
     let needs: &[SpaceScope] = match op {
         _ if power == "pick" => &[SpaceScope::FsPick],
+        _ if power == "secrets" => &[SpaceScope::Secrets],
         op if op.starts_with("fs.") => &[SpaceScope::FsRead, SpaceScope::FsWrite],
         "http.fetch" => &[SpaceScope::Http],
         op if op.starts_with("proc.") => &[SpaceScope::Proc, SpaceScope::ProcStream],
@@ -919,6 +921,14 @@ pub(crate) fn http_parts(args: &Value, power: &str) -> Result<HttpParts, CallErr
 }
 
 fn http_fetch(env: &Env, args: &Value) -> Answer {
+    let mut hidden = Hidden::default();
+    let answer = http_hops(env, args, &mut hidden);
+    // A server can say back what it got, also in a redirect, so the address and an error count too.
+    hidden.clean_answer(answer)
+}
+
+/// The request and its redirects. `hidden` gets each value of a secret that went out.
+fn http_hops(env: &Env, args: &Value, hidden: &mut Hidden) -> Answer {
     use ureq::http;
     let mut url = text(args, "url")?;
     let HttpParts {
@@ -931,6 +941,11 @@ fn http_fetch(env: &Env, args: &Value) -> Answer {
 
     let mut first_host: Option<String> = None;
     for _hop in 0..=HTTP_REDIRECTS {
+        if crate::secrets::in_url(&url) {
+            return Err(CallError::fail(
+                "secrets: a mark is in the URL. Put it in a header or in the body.",
+            ));
+        }
         let target = http_allowed(env, &url)?;
         let origin = format!("{}:{}", target.host, target.port);
         if first_host.as_ref().is_some_and(|h| *h != origin) {
@@ -973,7 +988,7 @@ fn http_fetch(env: &Env, args: &Value) -> Answer {
             )
         };
         // The value of a secret goes in for this hop only, so the next one is checked again.
-        let filled = crate::secrets::fill(env, &target, &headers, body.as_deref())?;
+        let filled = crate::secrets::fill(env, &target, &headers, body.as_deref(), hidden)?;
         let mut request = http::Request::builder().method(method.as_str()).uri(uri);
         for (k, v) in &filled.headers {
             request = request.header(k.as_str(), v.as_str());
@@ -1012,7 +1027,6 @@ fn http_fetch(env: &Env, args: &Value) -> Answer {
         let mut out = serde_json::Map::new();
         for (k, v) in response.headers() {
             let v = String::from_utf8_lossy(v.as_bytes()).into_owned();
-            let v = crate::secrets::scrub(&filled, v);
             match out.get_mut(k.as_str()) {
                 Some(Value::String(old)) => {
                     old.push_str(", ");
@@ -1046,7 +1060,7 @@ fn http_fetch(env: &Env, args: &Value) -> Answer {
             "status": status,
             "url": url,
             "headers": out,
-            "body": crate::secrets::scrub(&filled, String::from_utf8_lossy(&bytes).into_owned()),
+            "body": String::from_utf8_lossy(&bytes),
         }));
     }
     Err(CallError::fail(format!(

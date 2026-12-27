@@ -38,6 +38,7 @@ use serde_json::json;
 
 pub use kubiq_spaces::worker::main_if_worker;
 
+use crate::connectors::store::Store;
 use crate::mcp::WorkAccess;
 use crate::settings::Settings;
 
@@ -86,6 +87,8 @@ pub enum SpacesAsk {
 pub struct Shared {
     root: PathBuf,
     settings: Arc<Settings>,
+    /// The credentials of the connections, and the secrets of the spaces.
+    store: Arc<Store>,
     asks: flume::Sender<SpacesAsk>,
     wake: Voice,
     work: WorkAccess,
@@ -249,6 +252,7 @@ impl Spaces {
     pub fn new(
         root: PathBuf,
         settings: Arc<Settings>,
+        store: Arc<Store>,
         asks: flume::Sender<SpacesAsk>,
         wake: Voice,
         work: WorkAccess,
@@ -257,6 +261,7 @@ impl Spaces {
         let shared = Shared {
             root,
             settings,
+            store,
             asks,
             wake,
             work,
@@ -351,8 +356,11 @@ impl Spaces {
         let mut options = HostOptions::new(self.data());
         options.workbench = Some(bench.clone());
         options.services = Services {
-            connections: Some(Arc::new(connections::Connections::new(self.shared.clone()))),
-            vault: Some(Arc::new(secrets::Vault::new(self.shared.clone()))),
+            connections: Some(Arc::new(connections::Connections::new(
+                self.shared.settings.clone(),
+                self.shared.store.clone(),
+            ))),
+            vault: Some(Arc::new(secrets::Vault::new(self.shared.store.clone()))),
             agents: Some(Arc::new(agent_runs::Agents::new(self.shared.clone()))),
             tools: Some(Arc::new(tools::Tools::new(self.shared.clone()))),
         };

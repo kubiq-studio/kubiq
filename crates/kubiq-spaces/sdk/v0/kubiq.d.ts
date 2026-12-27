@@ -354,7 +354,8 @@ declare module "kubiq" {
     pick(options: { provider: string; reason?: string }): Promise<Connection | null>;
     /**
      * `path` starts with `/` and is joined to the address of the API. With `access = "read"` only `GET`
-     * and `HEAD` go out. The host adds the credential, so a header for it is an error.
+     * and `HEAD` go out. The host adds the credential, so a header for it is an error. A redirect that
+     * leaves the API is not followed: the answer has its status, and `location` without the query.
      */
     fetch(connection: string, path: string, init?: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number }): Promise<HttpResponse>;
   };
@@ -367,13 +368,14 @@ declare module "kubiq" {
   export const secrets: {
     /** Kubiq asks the user in a dialog of its own. `false` when the user cancels. */
     ask(name: string, options?: { reason?: string }): Promise<boolean>;
-    /** Keep a value that the script has. 16 KiB at most. */
+    /** Keep a value that the script has. 4 characters at least, and 16 KiB at most. */
     set(name: string, value: string): Promise<void>;
     has(name: string): Promise<boolean>;
     delete(name: string): Promise<void>;
     /**
      * A mark for a header or for the body of `http.fetch`. The host puts the value in its place, for the
-     * hosts of the secret only. A mark in a URL does nothing.
+     * hosts of the secret only. In a body with a JSON `content-type` the mark stands inside a string:
+     * `JSON.stringify({ key: secrets.use("openai") })`. A mark in a URL is an error.
      */
     use(name: string): string;
   };

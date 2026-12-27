@@ -52,7 +52,7 @@ fn kubiq() -> Fake {
                 {"id": "c1", "provider": "github", "label": "Work", "account": "me"},
                 {"id": "c2", "provider": "github", "label": "Home", "account": "me"},
                 {"id": "c3", "provider": "gitlab", "label": "Other", "account": "me"},
-            ]},
+            ], "answers": {"GET /user": {"headers": {"Set-Cookie": "s=1", "ETag": "e"}, "body": {"login": "me"}}}},
         })
         .to_string(),
     )
@@ -125,9 +125,15 @@ fn a_connection_is_selected_kept_and_removed() {
     run(&h, 1, "say('list', k.connections.list())");
     let line = h.line("list gave");
     assert!(line.text.contains("c2") && !line.text.contains("c1"));
-    // The power itself comes later. Its checks are there.
-    run(&h, 1, "say('fetch', k.connections.fetch('c2', '/user'))");
-    h.line("connections.fetch is not built yet");
+    // The answer comes out of the scene, and a test that has none hears which one.
+    run(
+        &h,
+        1,
+        "say('fetch', k.connections.fetch('c2', '/user').then((r) => [r.status, r.json().login, r.headers]))",
+    );
+    h.line("fetch gave [200,\"me\",{\"etag\":\"e\"}]");
+    run(&h, 1, "say('none', k.connections.fetch('c2', '/other'))");
+    h.line("no answer for `GET /other`");
     run(
         &h,
         1,
@@ -146,6 +152,32 @@ fn a_connection_is_selected_kept_and_removed() {
         "say('head', k.connections.fetch('c2', '/a', {headers: {'PRIVATE-TOKEN': 'x'}}))",
     );
     h.line("head threw failed");
+    // A header is one header, and none of those that the host sets.
+    for header in [
+        "'authorization': 'x'",
+        "'Sudo': 'root'",
+        "'X-HTTP-Method-Override': 'DELETE'",
+        "'X-Forwarded-Host': 'evil.example'",
+        "'Accept-Encoding': 'gzip'",
+        "'Accept': 'a\\r\\nAuthorization: x'",
+        "'Accept': 'a\\nb'",
+        "'X\\r\\nAuthorization': 'x'",
+        "'Authorization ': 'x'",
+        "'Authorization:': 'x'",
+        "'': 'x'",
+    ] {
+        run(
+            &h,
+            1,
+            &format!("say('head', k.connections.fetch('c2', '/user', {{headers: {{{header}}}}}))"),
+        );
+        let line = h.line("head ");
+        assert!(
+            line.text.contains("threw failed") && line.text.contains("the header"),
+            "{header}: {}",
+            line.text
+        );
+    }
 
     // It is there for the next run of the same code, and the card has it with a way to take it back.
     h.close(1);

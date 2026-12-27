@@ -64,6 +64,10 @@ name = "safe"
 required-features = ["engine"]
 
 [[test]]
+name = "secrets"
+required-features = ["engine"]
+
+[[test]]
 name = "watch"
 required-features = ["engine"]
 
