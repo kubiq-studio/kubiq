@@ -173,7 +173,7 @@ impl AppState {
         let references_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter by path\u{2026}"));
         let outline_filter =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Filter definitions\u{2026}"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter symbols\u{2026}"));
         let tests_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter tests\u{2026}"));
         let discovery_prompt = cx.new(|cx| {
@@ -2037,6 +2037,7 @@ impl AppState {
             pending_editor_focus: None,
             pending_goto: None,
             code_nav: None,
+            code_nav_hovered: false,
             nav_pending: None,
             references: Default::default(),
             symbols: Default::default(),
@@ -2294,6 +2295,8 @@ impl AppState {
             references_scroll: gpui::ScrollHandle::new(),
             outline_follow: true,
             outline_by_name: false,
+            outline_by_kind: None,
+            outline_hidden: HashSet::new(),
             outline_folded: HashSet::new(),
             outline_scroll: UniformListScrollHandle::new(),
             outline_scrolled: std::cell::Cell::new(None),

@@ -5,8 +5,8 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-26
-verified: 2026-12-25
+updated: 2026-12-27
+verified: 2026-12-27
 depends_on: [tech-architecture]
 review_cycle: quarterly
 ---
@@ -6404,8 +6404,9 @@ each move is a host round trip for nothing. An underline for every identifier co
 says only that a click is worth trying.
 
 **Cost:** an underlined name can answer with no definition. The popover then says so instead of
-jumping. A name the buffer defines never reaches the project, so a local definition hides one with
-the same name in another file.
+jumping. A reference to a name that the buffer defines never reaches the project, so a local
+definition hides one with the same name in another file. A click on a definition that the symbol
+table lists does reach the project, for its references. A click on a local or a parameter does not.
 
 ### D259 — One leaf crate owns symbol extraction
 

@@ -49,6 +49,9 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         // nothing focusable of its own hands the keyboard here rather than leaving it on
         // whatever the previous tab left behind.
         .track_focus(&app.workbench_focus)
+        .on_modifiers_changed(cx.listener(|this, event, window, cx| {
+            crate::ui::code_nav::modifiers_changed(this, event, window, cx)
+        }))
         .on_action(cx.listener(AppState::save_active_file))
         .on_action(cx.listener(AppState::new_untitled_file))
         .on_action(cx.listener(AppState::capture_window))

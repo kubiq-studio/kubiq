@@ -5,8 +5,8 @@ kind: tech
 status: current
 summary: The GPUI rendering model, the complete theme token set and the rule that no colour escapes it, how a palette is switched, the shape every surface, modal and dialog is drawn in, the page every primitive is looked at on, and the design assets screens are built against.
 read_when: you are building or restyling a screen, adding a colour or a size, switching or extending a palette, raising a modal or the file picker, looking at a primitive on the style reference, or looking for the wireframe a layout came from
-updated: 2026-12-25
-verified: 2026-12-17
+updated: 2026-12-27
+verified: 2026-12-27
 code_anchors: [crates/kubiq/src/theme.rs, crates/kubiq/src/ui/onboarding/mod.rs, assets/icons/icons.yaml, _tools/icons.py, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/mod.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/board/mod.rs, crates/kubiq/src/state/board.rs, crates/kubiq/src/ui/kit/mod.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/ui/kit/colour.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/ui/kit/canvas.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/kit/overlay.rs, crates/kubiq/src/state/overlay.rs, crates/kubiq/src/ui/kit/ribbon.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/src/ui/kit/popover.rs, crates/kubiq/src/ui/kit/strip.rs, crates/kubiq/tests/tool_strip.rs, crates/kubiq/tests/capture.rs, crates/kubiq/src/ui/git/mod.rs, crates/kubiq/src/ui/mission/wbs.rs, crates/kubiq/src/ui/tests.rs, crates/kubiq/src/ui/teams/mod.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/ui/sink/style.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/tests/dismiss.rs, crates/kubiq/src/ui/remote_hosts.rs]
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -739,6 +739,11 @@ selected row and `warning()` is what a thing that went wrong but still works is 
 `assets/icons/tab-pin.svg` sits before the label on any pinned tab, file, terminal or chat alike,
 tinted `theme::accent()` through the same `Window::paint_svg` path every icon takes: the colour is
 what accent means on every other surface, so the addition is a shape, not a shade.
+
+**The outline colours a symbol by its family.** `symbol_type`, `symbol_function`,
+`symbol_constructor`, `symbol_field`, `symbol_constant`, `symbol_entry` and `symbol_annotation` in
+`theme.rs` each take a token that both palettes have. `symbol_ground(ink)` is the thin fill
+behind a badge or a chip. The badge also shows a letter, so the colour is never the only sign.
 
 **The outline panel parses the buffer a second time.** The component library's `SyntaxHighlighter`
 holds a tree-sitter tree, with a public `tree()` accessor, but the instance sits inside a

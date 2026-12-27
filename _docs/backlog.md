@@ -5,8 +5,8 @@ kind: tech
 status: current
 summary: Every open question, known gap and deferred item across the project, in one register.
 read_when: you are planning the next piece of work, or you hit something unresolved and need somewhere to put it
-updated: 2026-12-24
-verified: 2026-12-15
+updated: 2026-12-27
+verified: 2026-12-27
 review_cycle: monthly
 ---
 
@@ -570,6 +570,9 @@ change what Kubiq does (here), or where a document lives (there)?
 | G658 | A space package signs with a key file, `spaces/author.key` or one given to `spaces-cli`. A lost or stolen key has no way back: a new key makes a new identity, with no data and no answers. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 | G659 | A space with `tasks = "write"` writes text that an agent reads and can follow. The comment names the space. | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 | G660 | A program that a space starts has no OS sandbox. The consent card names the program and its arguments, and the program can then read and write each file of the user. The worker of a space is locked completely on Linux only. The plan is `isol8` as a second wall: a hook in `HostOptions` that turns a command into a confined one, given by `kubiq-host` through `agent_manager::isolate`, so that `kubiq-spaces` stays a leaf. First for programs, with a list of folders in the manifest row that the card shows. Then around the worker on macOS. `isol8` does not replace the lock of the worker on Linux: its Linux backend limits files only, with no filter of system calls and no rule for the network, and it applies nothing when the policy has no grant. On Windows its hook can be bypassed (`G281`). | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G661 | The outline tree has no keyboard navigation. The arrow keys do not move between rows or fold one. A row answers only the pointer. | [`features/workbench-ide.md`](./features/workbench-ide.md) |
+| G662 | The outline does not mark a Markdown section that holds a broken link. The design shows a chip for it. The outline reads one buffer and cannot see if a target file exists. | [`features/workbench-ide.md`](./features/workbench-ide.md) |
+| G663 | The outline does not list some members: Rust tuple struct fields and associated types, TypeScript module-level values, C# events and operators, PHP promoted properties, Go embedded fields, and C `#define` names. | [`features/workbench-ide.md`](./features/workbench-ide.md) |
 
 ## Related docs
 

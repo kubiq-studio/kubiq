@@ -218,6 +218,12 @@ pub enum KubiqIcon {
     ToolSwitchMode,
     /// the harness reasoned without touching anything
     ToolThink,
+    /// a tree's rows are gathered under a heading for each kind — two headings with their rows indented between them
+    ViewByKind,
+    /// close every open branch of a tree — two arrows that meet
+    ViewCollapseAll,
+    /// open every closed branch of a tree — two arrows that part
+    ViewExpandAll,
     /// files arranged as a flat list, told apart from the keyboard settings page
     ViewList,
     /// files arranged as a tree, told apart from toggling the left region
@@ -333,6 +339,9 @@ impl IconNamed for KubiqIcon {
             Self::ToolMove => "icons/tool-move.svg",
             Self::ToolSwitchMode => "icons/tool-switch-mode.svg",
             Self::ToolThink => "icons/tool-think.svg",
+            Self::ViewByKind => "icons/view-by-kind.svg",
+            Self::ViewCollapseAll => "icons/view-collapse-all.svg",
+            Self::ViewExpandAll => "icons/view-expand-all.svg",
             Self::ViewList => "icons/view-list.svg",
             Self::ViewTree => "icons/view-tree.svg",
             Self::ViewWrap => "icons/view-wrap.svg",
@@ -445,6 +454,9 @@ pub const ALL: &[KubiqIcon] = &[
     KubiqIcon::ToolMove,
     KubiqIcon::ToolSwitchMode,
     KubiqIcon::ToolThink,
+    KubiqIcon::ViewByKind,
+    KubiqIcon::ViewCollapseAll,
+    KubiqIcon::ViewExpandAll,
     KubiqIcon::ViewList,
     KubiqIcon::ViewTree,
     KubiqIcon::ViewWrap,
@@ -567,6 +579,9 @@ pub fn bytes(path: &str) -> Option<&'static [u8]> {
         "icons/tool-move.svg" => ours!("tool-move"),
         "icons/tool-switch-mode.svg" => ours!("tool-switch-mode"),
         "icons/tool-think.svg" => ours!("tool-think"),
+        "icons/view-by-kind.svg" => ours!("view-by-kind"),
+        "icons/view-collapse-all.svg" => ours!("view-collapse-all"),
+        "icons/view-expand-all.svg" => ours!("view-expand-all"),
         "icons/view-list.svg" => ours!("view-list"),
         "icons/view-tree.svg" => ours!("view-tree"),
         "icons/view-wrap.svg" => ours!("view-wrap"),

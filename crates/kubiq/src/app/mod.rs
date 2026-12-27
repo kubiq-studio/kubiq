@@ -793,6 +793,9 @@ pub struct AppState {
     pub(super) pending_goto: Option<(String, Locus)>,
     /// The in-file navigation popover, when one is up (`app/code_nav.rs`).
     pub code_nav: Option<crate::state::editor::CodeNav>,
+    /// Whether the pointer is on a code buffer, so a `secondary` press underlines the name under it
+    /// (`ui::code_nav::modifiers_changed`).
+    pub code_nav_hovered: bool,
     /// A `FindDefinition` waiting on its answer (`app/code_nav.rs`).
     pub nav_pending: Option<crate::state::references::PendingDefinition>,
     /// The References panel (`ui/references.rs`).
@@ -1586,7 +1589,12 @@ pub struct AppState {
     pub outline_follow: bool,
     /// Whether the outline sorts siblings by name rather than by source order.
     pub outline_by_name: bool,
-    /// The folded outline nodes of the file in [`AppState::outline`], by name and line. Emptied
+    /// Whether the outline gathers siblings under a heading for each kind. `None` until the user
+    /// chooses, and then the language decides (`ui::outline::groups_by_default`).
+    pub outline_by_kind: Option<bool>,
+    /// The kinds the outline's chips hide. Emptied when the outline changes to another tab.
+    pub outline_hidden: HashSet<kubiq_code::DefKind>,
+    /// The folded outline nodes of the file in [`AppState::outline`], by `Item::fold_key`. Emptied
     /// when the outline changes to another tab.
     pub outline_folded: HashSet<(String, u32)>,
     /// The outline list's scroll position.

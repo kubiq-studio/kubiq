@@ -31,6 +31,10 @@ opens a new untitled file, which asks where to save it the first time. **⌘⌥K
 the caret is on; see [Bookmarks](workbench-bookmarks). Pasting a picture outside a text field opens
 it as an untitled image tab.
 
+Hold **⌘** / **Ctrl** with the pointer over a name in a code file, and the name becomes a link. Click
+a use of the name to go to its definition. Click the definition itself to open the list of its
+references.
+
 Vim keys are off until you switch them on in **Settings**, then **Editor**, then **Vim mode**; the **VIM** chip in the status bar turns
 them on and off as well, and shows the mode you are in.
 

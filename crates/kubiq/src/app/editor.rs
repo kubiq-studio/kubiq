@@ -1998,7 +1998,7 @@ impl AppState {
 
     /// Rebuild the outline once the typing stops.
     ///
-    /// The parse is a second one over the same bytes — see `kubiq_code::extract` — so it is worth
+    /// The parse is a second one over the same bytes — see `kubiq_code::outline` — so it is worth
     /// neither doing per keystroke nor doing at all while the panel is put away. The generation
     /// token is `md_reflow_gen`'s device: a debounce that lost the race installs nothing.
     pub(super) fn schedule_outline(&mut self, cx: &mut Context<Self>) {
@@ -2015,12 +2015,13 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(OUTLINE_DEBOUNCE).await;
             let defs = cx
-                .background_spawn(async move { kubiq_code::extract(&text, &ext) })
+                .background_spawn(async move { kubiq_code::outline(&text, &ext) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if token == this.outline_gen {
                     if key != this.outline_key {
                         this.outline_folded.clear();
+                        this.outline_hidden.clear();
                     }
                     this.outline = defs;
                     this.outline_key = key;
@@ -2043,9 +2044,10 @@ impl AppState {
             Some((key, _, _)) if key == self.outline_key => {}
             // The folds name a definition by name and line, which means nothing in another file.
             Some((key, text, ext)) => {
-                self.outline = kubiq_code::extract(&text, &ext);
+                self.outline = kubiq_code::outline(&text, &ext);
                 self.outline_key = key;
                 self.outline_folded.clear();
+                self.outline_hidden.clear();
                 cx.notify();
             }
             None => {
@@ -2053,6 +2055,7 @@ impl AppState {
                     self.outline = Vec::new();
                     self.outline_key = String::new();
                     self.outline_folded.clear();
+                    self.outline_hidden.clear();
                     cx.notify();
                 }
             }
