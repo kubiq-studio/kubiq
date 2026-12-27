@@ -194,9 +194,9 @@ Four new fields on `AgentDefinition`. Each has a default that changes nothing.
 1. **A project definition can never have the reach `kubiq`.** Such a definition can come from a
    cloned repository. The host reads the value from global definitions only. The other fields
    are in the fingerprint of `D230`, so a change by an agent needs approval.
-2. **`delegates` is the permission.** A child can have a wider mode or more servers than its parent.
-   The user accepts that when they add the definition to the list. The parent cannot choose a mode, an
-   account or a server.
+2. **`delegates` limits what an agent may ask for. The user approves the start (§6.1).** A child can
+   have a wider mode or more servers than its parent, and the approval card shows both. The parent
+   cannot choose a mode, an account or a server.
 3. **`accept_all` never passes to a child.**
 4. **A child's reach is never wider than its parent's.**
 5. **Transcripts are for ancestors.** Any agent in reach sees the state. Only an ancestor, or an agent
@@ -206,6 +206,43 @@ Four new fields on `AgentDefinition`. Each has a default that changes nothing.
 
 A token budget is not in the first version. The spend is visible for each family, and **Stop family**
 ends it.
+
+### 6.1 Approvals with a time limit
+
+An agent asks before it starts a child, and before it writes in another project. The card offers:
+
+> **Accept once** · **Accept for 15 minutes** · **Accept for 2 hours** · **Accept for 1 day** · **Don't accept**
+
+A choice with a time makes a **lease**. While the lease is valid, the same kind of action runs with no
+card.
+
+| Action | A lease covers |
+|---|---|
+| Start a child | This agent, this definition, this project |
+| Write tasks in another project | This agent, that project's board |
+| Write the wiki in another project | This agent, that project's wiki |
+| Another write there: a document reply, a test run, a message to an agent that is not its child | This agent, that server, that project |
+
+- **No approval is necessary** to read, to message its own parent or children, or to write in its own
+  project.
+- **A lease never covers** `project_open`, `project_create` or a harness's own permission prompt.
+  Each one asks every time. A delete in another project stays refused.
+- **A lease does not raise a limit.** Depth, `max_children`, the host total and `delegates` still
+  apply.
+- **The agent does not wait.** The tool files the action, answers "waiting for the user", and the card
+  opens when the turn ends. The host then runs the action and tells the agent the result as its next
+  turn. This is the flow of a database write (`D262`).
+- **One card holds every action of a turn.** Five new tasks for one board are one row that shows the
+  five titles. Each row has its own choice.
+- **The lease starts when the user accepts, and it uses the clock of the host.** When it ends, a
+  child that runs continues. Only the next action asks.
+- **Leases are in memory.** They end when Kubiq stops, when the agent is closed, and when the project
+  closes. A child does not inherit one.
+- **The user can see and end them.** The agent's menu lists each lease with the time that is left and
+  **Revoke**. Each action that ran under a lease goes in the notification history, without a sound.
+
+The card is new. An `AskQuestion` takes four options (`MAX_OPTIONS`) and this needs five. The armed
+table and the delivery at the end of the turn are the ones that exist.
 
 ## 7. The Kubiq agent
 
@@ -222,7 +259,7 @@ record and the stores).
 |---|---|
 | Make the project optional | Correct in theory. It changes the contract, each store and each screen |
 | Run it in a project the user picks | No new code. Its context and tasks mix with that project's |
-| **A system project, hidden from the picker** (recommended) | A folder under the config root, and a `system` flag on `ProjectRecord`. It gets its own board, wiki and history with no more code |
+| **A system project, hidden from the picker** (decided) | A folder under the config root, and a `system` flag on `ProjectRecord`. It gets its own board, wiki and history with no more code |
 
 It is not a git repository. With isolation on, the agent cannot read the folder of another project.
 That is intended: it learns about code from the agent that works there. With isolation off, only its
@@ -248,12 +285,12 @@ loop.
 
 | Server | From another open project |
 |---|---|
-| `manage-kubiq-tasks` | Read and write. No delete |
-| `kubiq-kb` (the wiki) | Read. Write where the source permits it |
-| `kubiq-doc` | Read plans and documents, reply to annotations |
+| `manage-kubiq-tasks` | Read. Write with an approval (§6.1). No delete |
+| `kubiq-kb` (the wiki) | Read. Write with an approval, where the source permits it. No delete |
+| `kubiq-doc` | Read plans and documents. Reply to annotations with an approval |
 | `project-info` | Read |
-| `kubiq-tests` | Read results. Start a run |
-| `kubiq-agents` | All tools |
+| `kubiq-tests` | Read results. Start a run with an approval |
+| `kubiq-agents` | List and inspect. Start, and message an agent that is not its child, with an approval |
 | `kubiq-items` | A later phase. It resolves from a workspace |
 | SQL, stores, API, browser, remote | **Not in the first version** |
 
@@ -314,18 +351,23 @@ project.
    the user. It cannot answer it.
 3. `project_open(api)` raises the dialog. The user chooses **Open**.
 4. `project_overview(api)` and a wiki read name the blocked task and its cause.
-5. `agent_spawn(definition: fixer, project: api, task: T-41)` starts a background child.
+5. `agent_spawn(definition: fixer, project: api, task: T-41)` raises a card. The user chooses **Accept
+   for 2 hours**, and a background child starts.
 6. The child reports `question`. The Kubiq agent answers from the wiki with `agent_send`.
-7. The child reports `done`. The Kubiq agent moves the task to *in review* and tells the user.
+7. The child reports `done`. The Kubiq agent moves the task to *in review*, after an approval for that
+   board, and tells the user.
 
 ## 8. How a spawn runs
 
 ```text
 agent ─ agent_spawn ─► listener ─ AgentAsk ─► run loop: reach, delegates, limits, project open?
+                                                 │ no lease: "waiting for the user", then the card (§6.1)
+                                                 │ a lease, or accepted
                                                  │ AgentLaunch, To::Client(the window with the project)
                                               window: mints the id, sends StartConversation{spawned_by}
                                                  │ AgentLaunched
-agent ◄── handle, id ────────────────────────────┘        the child works. Its report is a later turn
+agent ◄── handle, id ────────────────────────────┘        under a lease: the tool's result
+                                                          after a card: the next turn
 ```
 
 - **The window mints the agent**, as `D170` decided. It shares its body with
@@ -353,25 +395,36 @@ Each phase is useful alone.
 | # | Phase | Contents |
 |---|---|---|
 | 1 | **See** | `AgentDigest`, the PID in the bridge, `agent_list`, `agent_inspect`, the field `reach`. Read only |
-| 2 | **Talk** | The inbox, `agent_send`, hop limit, message headers, the inbox count on a card |
+| 2 | **Talk and approve** | The approval card and the leases, the inbox, `agent_send`, hop limit, message headers, the inbox count on a card |
 | 3 | **Start** | `agent_spawn`, `agent_report`, `agent_stop`, `interaction`, `delegates`, limits, lineage, edges in Teams |
 | 4 | **Every open project** | The `project` argument with the open check, `kubiq-projects`, `project_open`, `project_create` |
 | 5 | **The Kubiq agent** | The system project, the shipped definition, its chat in Control |
 | 6 | **Later** | SQL and stores across projects, token budgets, drone projects, the CLI |
 
-Phase 4 needs phase 1 only. If the Kubiq agent matters most, build
-1, 4 and 5 first: it then sees each open project and writes its tasks, and it cannot start agents.
+Phase 4 needs phase 1 and the approvals of phase 2. If the Kubiq agent matters most, build 1, the
+approvals, 4 and 5 first: it then sees each open project and writes its tasks, and it cannot start
+agents.
 
-## 10. Decisions to take
+## 10. Decisions
 
-| # | Question | Recommendation | Other choice |
-|---|---|---|---|
-| 1 | Home of the Kubiq agent | A hidden system project | A project that the user picks |
-| 2 | Default for a child | `background` | `interactive`, which opens a tab for each child |
-| 3 | Confirm each spawn? | No. `delegates` is the permission | A dialog for each new definition in a conversation |
-| 4 | Who answers a background child's permission prompt | The user only | The parent, for read-only tools |
-| 5 | Task and wiki writes in other projects | Permitted, no delete | Read only, with a dialog for each write |
-| 6 | Peers in one project may message each other | Only with the reach `project` | Never. Only parent and child |
+**Taken by the owner, 2026-12-27**
+
+| Question | Decision |
+|---|---|
+| Home of the Kubiq agent | A hidden system project |
+| Start of a child | Ask, with a lease of 15 minutes, 2 hours or 1 day |
+| Task and wiki writes in another project | The same |
+| Reach of the Kubiq agent | Open projects. A project in history is only listed |
+| New projects | The agent proposes, the user confirms |
+
+**Open.** The text above uses the recommendation.
+
+| Question | Recommendation | Other choice |
+|---|---|---|
+| Default for a child | `background` | `interactive`, which opens a tab for each child |
+| Who answers a background child's permission prompt | The user only | The parent, for read-only tools |
+| Peers in one project may message each other | Only with the reach `project` | Never. Only parent and child |
+| Leases after a restart | They end | Keep them until their time ends |
 
 ## Related docs
 
