@@ -317,7 +317,16 @@ fn bar(
         ))
         .child(load_button(&key, loading, cx));
 
-    row.child(address(app, tab, window, cx))
+    let driven = tab.driven_by.as_ref().map(|(name, _)| {
+        let size = theme::font(theme::Family::Chrome, theme::Role::Meta);
+        let text = format!("In use: {name}");
+        elided(eid("browser-driven", &key), text, theme::warning(), size)
+            .flex_none()
+            .max_w(gpui::relative(0.3))
+            .px_2()
+    });
+    row.children(driven)
+        .child(address(app, tab, window, cx))
         // Enter's twin, for a mouse that just pasted: goes to what the field says — the page
         // itself when nothing was changed, so it doubles as reload.
         .child(icon_button_if(

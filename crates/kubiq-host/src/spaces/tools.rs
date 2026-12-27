@@ -10,6 +10,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use kubiq_proto::bus::ClientId;
 use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::work::Level;
 use kubiq_spaces::dialogs::{AskUser, Confirm};
@@ -23,13 +24,13 @@ use serde_json::Value;
 use super::{Place, Shared, SpacesAsk};
 use crate::mcp::AgentFacts;
 use crate::mcp::catalogue::{
-    self, KUBIQ_ARCHIFY, KUBIQ_DOC, KUBIQ_HELP, KUBIQ_KB, KUBIQ_NAV, KUBIQ_NOTEBOOK, KUBIQ_RUNBOOK,
-    KUBIQ_SQL_READ, KUBIQ_TESTS, MANAGE_KUBIQ_TASKS, PROJECT_INFO,
+    self, KUBIQ_ARCHIFY, KUBIQ_BROWSER, KUBIQ_DOC, KUBIQ_HELP, KUBIQ_KB, KUBIQ_NAV, KUBIQ_NOTEBOOK,
+    KUBIQ_RUNBOOK, KUBIQ_SQL_READ, KUBIQ_TESTS, MANAGE_KUBIQ_TASKS, PROJECT_INFO,
 };
-use crate::mcp::space_user::{AskSpaceUser, Pickable, SpaceUser, Step};
+use crate::mcp::space_user::{AskSpaceUser, Held, Pickable, SpaceUser, Step};
 
 /// The user of the space, as a handler reaches them ([`AgentFacts::space_user`]).
-struct User(Arc<dyn AskUser>);
+struct User(Arc<dyn AskUser>, ClientId);
 
 impl AskSpaceUser for User {
     fn confirm(&self, step: Step) -> Result<(), String> {
@@ -44,8 +45,22 @@ impl AskSpaceUser for User {
         };
         self.0.confirm(step).map_err(|e| e.message)
     }
-    fn site(&self, origin: &str) -> Result<(), String> {
-        self.0.site(origin).map_err(|e| e.message)
+    fn site(&self, origin: &str, name_it: bool) -> Result<(), String> {
+        self.0.site(origin, name_it).map_err(|e| e.message)
+    }
+    fn browser(&self) -> Result<Held, String> {
+        let held = self.0.browser().map_err(|e| e.message)?;
+        Ok(Held {
+            tabs: held.tabs,
+            opened: held.opened,
+            sites: held.sites,
+        })
+    }
+    fn opened(&self, tab: &str) -> Result<(), String> {
+        self.0.opened(tab).map_err(|e| e.message)
+    }
+    fn window(&self) -> ClientId {
+        self.1
     }
     fn selected(&self, kind: Pickable) -> Result<Vec<String>, String> {
         let kind = match kind {
@@ -60,11 +75,12 @@ impl AskSpaceUser for User {
 
 pub struct Tools {
     shared: Arc<Shared>,
+    window: ClientId,
 }
 
 impl Tools {
-    pub fn new(shared: Arc<Shared>) -> Tools {
-        Tools { shared }
+    pub fn new(shared: Arc<Shared>, window: ClientId) -> Tools {
+        Tools { shared, window }
     }
 
     /// The place of the call. `None` without a project, for the one server that needs none.
@@ -99,7 +115,7 @@ impl Tools {
             key: format!("space:{}", caller.identity),
             name: format!("Space {name}"),
             harness: "Kubiq space".into(),
-            space_user: Some(SpaceUser(Arc::new(User(user)))),
+            space_user: Some(SpaceUser(Arc::new(User(user, self.window)))),
             ..AgentFacts::default()
         };
         if let Some(place) = place {
@@ -187,7 +203,12 @@ impl Tools {
         }
         let facts = self.facts(caller, user, place.as_ref())?;
         let folder = place.and_then(|p| p.folder);
-        let _lane = desk.lane(server)?;
+        // The browser takes its place for each command, because a dialog can stay open for minutes and
+        // the agents share these places.
+        let _lane = match server {
+            KUBIQ_BROWSER => None,
+            _ => desk.lane(server)?,
+        };
         match desk.call(server, tool, args, &facts) {
             Ok(mut answer) => {
                 if says_paths(server, tool) {

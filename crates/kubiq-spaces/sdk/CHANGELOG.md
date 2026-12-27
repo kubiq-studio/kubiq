@@ -23,6 +23,8 @@ What the user selects, and more of Kubiq. Each part has a table of its own in th
   `[[permissions.shell]]`.
 - **Tools.** `tools.list` and `tools.call` use the tools of the MCP servers of Kubiq.
   `[[permissions.tools]]`. `tools.pick` asks the user for a database, a store or a tab for them.
+- **Browser.** The tools of `kubiq-browser` work in tabs from `browser_open` and in selected ones, and only on
+  sites that the user allowed one by one. `browser_screenshot` is refused.
 - **What the user selects** holds until the space closes, also after a reload. With "Remember for this
   space" in the dialog it holds the next time too. The permissions of the space list it, with "Remove".
 

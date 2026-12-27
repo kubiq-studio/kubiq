@@ -14,7 +14,7 @@ use crate::ask::{AskClosed, AskOutcome, AskQuestion};
 use crate::assist::{
     AiModelList, AiProviderDraft, AiProviderInfo, AssistLimits, AssistReason, SuggestSubject,
 };
-use crate::browser::{BrowserCmd, BrowserHistoryEntry};
+use crate::browser::{BrowserCmd, BrowserHistoryEntry, SpaceReach};
 use crate::catalog::{
     CatalogMcp, RegistryMcpInfo, RemoteSkillInfo, SkillAdd, SkillInfo, SkillSourceInfo,
 };
@@ -2571,10 +2571,14 @@ pub enum Message {
     /// calling agent's conversation or pane, else one window that has the project open. Answered
     /// with exactly one [`Message::BrowserReply`] naming the same `req_id`, within
     /// [`crate::browser::BROWSER_TIMEOUT_SECS`].
+    ///
+    /// With `space` the caller is a space, and the window is the one that shows it.
     BrowserCommand {
         project_id: ProjectId,
         req_id: BrowserReqId,
         cmd: BrowserCmd,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<Box<SpaceReach>>,
     },
 
     // ── Publish family: UI → host ───────────────────────────────────

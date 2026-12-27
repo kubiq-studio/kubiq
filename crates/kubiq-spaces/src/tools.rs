@@ -149,6 +149,7 @@ pub const WRITES: Table = &[
         &["edit_cell", "insert_cell", "delete_cell", "move_cell"],
     ),
     ("kubiq-tests", RUN_CODE),
+    ("kubiq-browser", BROWSER),
     (
         "kubiq-items",
         &["propose_line_comment", "propose_reply", "propose_summary"],
@@ -157,6 +158,25 @@ pub const WRITES: Table = &[
         "kubiq-sql-read",
         &["save_plan", "show_plan", "annotate_plan"],
     ),
+];
+
+/// The browser of Kubiq, only in tabs of the space and on sites that the user allowed one by one. No
+/// one of them counts as a read, because what it reads is what the user sees after a sign-in. So the
+/// card has one row, and each site and tab is bound to it.
+const BROWSER: &[&str] = &[
+    "browser_list_tabs",
+    "browser_open",
+    "browser_navigate",
+    "browser_back",
+    "browser_forward",
+    "browser_reload",
+    "browser_stop",
+    "browser_close",
+    "browser_get_content",
+    "browser_eval",
+    "browser_info",
+    "browser_set_viewport",
+    "browser_wait_load",
 ];
 
 /// The tools of `kubiq-tests` that start a program of the project. The card says so.
@@ -210,6 +230,11 @@ pub const REFUSED: &[(&str, &[&str], &str)] = &[
         "kubiq-sql-read",
         &["export_table"],
         "it writes a file of any name, and the card would not say where. Use `query` and `fs`",
+    ),
+    (
+        "kubiq-browser",
+        &["browser_screenshot"],
+        "a picture also shows frames and pictures of sites that are not allowed. Use `browser_get_content`",
     ),
     (
         "kubiq-store-read",
@@ -271,7 +296,7 @@ mod engine {
     use crate::dialogs::{AskUser, Confirm};
     use crate::grants::tools_key;
     use crate::instances::{self, Instance, InstanceKind};
-    use crate::picks;
+    use crate::picks::{self, Browsing};
     use crate::powers::{CallError, Code, Env, text};
     use crate::proto::Verb;
     use crate::services::{self, Caller};
@@ -413,9 +438,16 @@ mod engine {
                     host.call(&caller, user, project.as_deref(), &server, &tool, &given)
                 };
                 let answer = in_time(place, WAIT, &name, handler, |want| match want {
-                    Want::Confirm(step) => picks::confirm(env, step).map(|()| Vec::new()),
-                    Want::Site(origin) => picks::site(env, &origin).map(|()| Vec::new()),
-                    Want::Instances(kind) => instances::need(env, kind),
+                    Want::Confirm(step) => picks::confirm(env, step).map(|()| Given::Yes),
+                    Want::Site(origin, name_it) => {
+                        picks::site(env, &origin, name_it).map(|()| Given::Yes)
+                    }
+                    Want::Instances(kind) => instances::need(env, kind).map(Given::Instances),
+                    Want::Browser => picks::browsing(env).map(Given::Browser),
+                    Want::Opened(tab) => {
+                        picks::opened(env, &tab);
+                        Ok(Given::Yes)
+                    }
                 })?;
                 if answer.to_string().len() > ANSWER_CAP {
                     return Err(CallError::new(
@@ -432,14 +464,23 @@ mod engine {
         }
     }
 
-    /// What a handler wants from the user.
+    /// What a handler wants from the user, or from what the user gave before.
     enum Want {
         Confirm(Confirm),
-        Site(String),
+        /// The origin, and if the error names it.
+        Site(String, bool),
         Instances(InstanceKind),
+        Browser,
+        Opened(String),
     }
 
-    type Got = Result<Vec<Instance>, CallError>;
+    enum Given {
+        Yes,
+        Instances(Vec<Instance>),
+        Browser(Browsing),
+    }
+
+    type Got = Result<Given, CallError>;
 
     /// What a handler says to the thread of its call.
     enum Word {
@@ -468,11 +509,23 @@ mod engine {
         fn confirm(&self, step: Confirm) -> Result<(), CallError> {
             self.ask(Want::Confirm(step)).map(|_| ())
         }
-        fn site(&self, origin: &str) -> Result<(), CallError> {
-            self.ask(Want::Site(origin.into())).map(|_| ())
+        fn site(&self, origin: &str, name_it: bool) -> Result<(), CallError> {
+            self.ask(Want::Site(origin.into(), name_it)).map(|_| ())
         }
-        fn instances(&self, kind: InstanceKind) -> Got {
-            self.ask(Want::Instances(kind))
+        fn instances(&self, kind: InstanceKind) -> Result<Vec<Instance>, CallError> {
+            Ok(match self.ask(Want::Instances(kind))? {
+                Given::Instances(all) => all,
+                _ => Vec::new(),
+            })
+        }
+        fn browser(&self) -> Result<Browsing, CallError> {
+            Ok(match self.ask(Want::Browser)? {
+                Given::Browser(now) => now,
+                _ => Browsing::default(),
+            })
+        }
+        fn opened(&self, tab: &str) -> Result<(), CallError> {
+            self.ask(Want::Opened(tab.into())).map(|_| ())
         }
     }
 
@@ -594,7 +647,7 @@ mod engine {
         let slow_user = |_: Want| {
             std::thread::sleep(wait * 2);
             assert_eq!(gate.0.load(Ordering::SeqCst), 1);
-            Ok(Vec::new())
+            Ok(Given::Yes)
         };
         let handler = move |user: Arc<dyn AskUser>| user.confirm(step()).map(|()| json!("ran"));
         let ran = in_time(gate.enter().unwrap(), wait, "t", handler, slow_user);
@@ -618,11 +671,11 @@ mod engine {
         let (tell, told) = std::sync::mpsc::channel();
         let late = move |user: Arc<dyn AskUser>| {
             let _ = wait.recv();
-            let _ = tell.send(user.site("https://example.com"));
+            let _ = tell.send(user.site("https://example.com", true));
             Ok(Value::Null)
         };
         let short = Duration::from_millis(20);
-        let e = in_time(gate.enter().unwrap(), short, "t", late, |_| Ok(Vec::new()));
+        let e = in_time(gate.enter().unwrap(), short, "t", late, |_| Ok(Given::Yes));
         assert_eq!(e.unwrap_err().code, Code::Timeout);
         go.send(()).unwrap();
         assert!(told.recv().unwrap().is_err());

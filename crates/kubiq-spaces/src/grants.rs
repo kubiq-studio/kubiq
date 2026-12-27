@@ -226,11 +226,15 @@ fn listed(names: &[String]) -> String {
     names.join(", ")
 }
 
-/// Where a space can send what it reads: the hosts of its manifest and its connections.
+/// The server of the browser of Kubiq.
+const BROWSER: &str = "kubiq-browser";
+
+/// Where a space can send what it reads: the hosts of its manifest, its connections and the sites of
+/// the browser.
 struct Outlets(Vec<String>);
 
 impl Outlets {
-    /// `but` is a connection that does not count, because the row is about it.
+    /// `but` is a connection or a server that does not count, because the row is about it.
     fn of(manifest: &Manifest, but: Option<&str>) -> Outlets {
         let p = &manifest.permissions;
         let http = p.http.iter().flat_map(|h| &h.hosts);
@@ -240,7 +244,11 @@ impl Outlets {
         let connections = (p.connections.iter())
             .filter(|c| Some(c.provider.as_str()) != but)
             .map(|c| format!("your {} connection", c.provider));
-        Outlets(hosts.cloned().chain(connections).collect())
+        let browser = (p.tools.iter())
+            .filter(|t| t.server == BROWSER && but != Some(BROWSER))
+            .map(|_| "each site that you allow in the browser".to_string());
+        let all = hosts.cloned().chain(connections);
+        Outlets(all.chain(browser).collect())
     }
 
     fn leak(&self, what: &str) -> String {
@@ -617,6 +625,21 @@ fn asks_0_5(
         None => "in the project that this window shows",
     };
     for row in &p.tools {
+        if row.server == BROWSER {
+            let to = Outlets::of(manifest, Some(BROWSER));
+            out.push(ask(
+                tools_key(BROWSER, false),
+                "tools",
+                format!(
+                    "Read and act on websites with your sign-ins, in the browser of Kubiq: {}. Only on sites that you allow one by one, and only in tabs that you select or that are opened for this. Data of one allowed site can go to another one.{}",
+                    listed(&row.tools),
+                    to.leak("what they answer")
+                ),
+                Risk::High,
+                &serde_json::json!(["tools", row.server, row.tools, false, scope, to.0]),
+            ));
+            continue;
+        }
         let (reads, writes): (Vec<String>, Vec<String>) =
             (row.tools.iter().cloned()).partition(|tool| crate::tools::reads(&row.server, tool));
         for (tools, read) in [(reads, true), (writes, false)] {
@@ -1025,6 +1048,30 @@ mod tests {
         assert!(!public("169.254.169.254".parse().unwrap()));
         assert!(!public("::ffff:10.0.0.1".parse().unwrap()));
         assert!(public("93.184.216.34".parse().unwrap()));
+    }
+
+    /// One row of high risk says all, and what a space reads elsewhere can go to an allowed site.
+    #[test]
+    fn the_browser_is_a_power_of_high_risk() {
+        let toml = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.5\"\n\
+            [permissions.http]\nhosts = [\"api.example.com\"]\n\
+            [permissions.kubiq]\nprojects = \"current\"\n\
+            [[permissions.tools]]\nserver = \"kubiq-browser\"\ntools = [\"browser_list_tabs\", \"browser_eval\"]\n";
+        let rows = asks(&Manifest::parse(toml).unwrap(), &Asker::default());
+        let rows: BTreeMap<_, _> = rows.iter().map(|r| (r.key.as_str(), r)).collect();
+        assert!(!rows.contains_key("tools:kubiq-browser:read"));
+        let row = rows["tools:kubiq-browser:write"];
+        assert_eq!(row.risk, Risk::High);
+        for part in [
+            "sign-ins",
+            "one by one",
+            "`browser_eval`",
+            "api.example.com",
+        ] {
+            assert!(row.text.contains(part), "{}", row.text);
+        }
+        let names = &rows[projects_key(Scope::Current)].text;
+        assert!(names.contains("1 more"), "{names}");
     }
 
     #[test]

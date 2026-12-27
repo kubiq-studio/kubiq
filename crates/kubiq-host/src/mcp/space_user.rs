@@ -12,6 +12,8 @@
 use std::fmt;
 use std::sync::Arc;
 
+use kubiq_proto::bus::ClientId;
+
 /// One step that runs only after a yes.
 pub struct Step {
     /// What happens, in the words of Kubiq. A name of the script in it stands in quotes.
@@ -31,13 +33,31 @@ pub enum Pickable {
     Tab,
 }
 
+/// What the space may use of the browser now.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    /// The tabs that the space opened or the user selected, the last one at the end.
+    pub tabs: Vec<String>,
+    /// The ones of `tabs` that the space opened.
+    pub opened: Vec<String>,
+    /// The origins that the user allowed.
+    pub sites: Vec<String>,
+}
+
 pub trait AskSpaceUser: Send + Sync {
     /// Ask each time. Nothing is remembered.
     fn confirm(&self, step: Step) -> Result<(), String>;
     /// May the space use this origin in the browser? Asks when the user did not say so before.
-    fn site(&self, origin: &str) -> Result<(), String>;
+    /// With `name_it`, the error for the script names the origin.
+    fn site(&self, origin: &str, name_it: bool) -> Result<(), String>;
     /// The ids that the user selected, the last one selected at the end. Asks when there are none.
     fn selected(&self, kind: Pickable) -> Result<Vec<String>, String>;
+    /// The tabs and the sites. It asks nobody.
+    fn browser(&self) -> Result<Held, String>;
+    /// The space opened this tab, so it may use it until it closes.
+    fn opened(&self, tab: &str) -> Result<(), String>;
+    /// The window that shows the space.
+    fn window(&self) -> ClientId;
 }
 
 /// The user of the space behind one call.

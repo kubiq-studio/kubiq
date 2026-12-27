@@ -563,11 +563,16 @@ fn the_manifest_may_not_name_a_refused_tool() {
         )))
     };
     assert!(parse("kubiq-tests", "tests_run").is_ok());
+    assert!(parse("kubiq-browser", "browser_eval").is_ok());
     for (server, tool, want) in [
         ("kubiq-spaces", "space_eval", "may not use the server"),
         ("kubiq-mission", "start_task", "may not use the server"),
         ("use-task", "change_state", "may not use the server"),
-        ("kubiq-browser", "browser_eval", "may not use the server"),
+        (
+            "kubiq-browser",
+            "browser_screenshot",
+            "sites that are not allowed",
+        ),
         ("kubiq-sql-write", "execute", "may not use the server"),
         ("kubiq-store-write", "presign", "may not use the server"),
         (

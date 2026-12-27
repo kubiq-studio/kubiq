@@ -2442,7 +2442,12 @@ impl Coordinator {
         let Some(caller) = self.browser_commands.caller(req_id) else {
             return;
         };
-        match self.browser_target(&caller, project_id) {
+        // The window of a space is the one that shows it, and no other window stands in for it.
+        let target = match self.browser_commands.window(req_id) {
+            Some(window) => Some(window).filter(|w| self.spaces.serves(*w)),
+            None => self.browser_target(&caller, project_id),
+        };
+        match target {
             Some(owner) => {
                 self.browser_commands.sent_to(req_id, owner);
                 self.host.send(To::Client(owner), message);
@@ -5889,6 +5894,7 @@ impl Coordinator {
                 project_id,
                 req_id,
                 cmd,
+                space,
             } => {
                 if !client.is_host_voice() {
                     tracing::warn!("{client} sent a BrowserCommand, which only the host says");
@@ -5901,6 +5907,7 @@ impl Coordinator {
                         project_id,
                         req_id,
                         cmd,
+                        space,
                     },
                 );
             }
@@ -14646,6 +14653,36 @@ mod tests {
             commands.wait(req_id, &waiting, Duration::from_secs(1)),
             Err(crate::browser::NO_WINDOW.to_string())
         );
+    }
+
+    /// A command of a space goes to the window of the space, and to nobody when that one is gone. An
+    /// agent still gets a window that shows the project.
+    #[test]
+    fn a_browser_command_of_a_space_goes_to_no_other_window() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, project_id) = seed_live_conversation(&mut coordinator, &client, 0);
+        while client.from_host().try_recv().is_ok() {}
+        let commands = coordinator.browser_commands.clone();
+        let command = |req_id| Message::BrowserCommand {
+            project_id,
+            req_id,
+            cmd: kubiq_proto::browser::BrowserCmd::ListTabs,
+            space: None,
+        };
+        // This window owns the agent and has no space.
+        let (req_id, waiting) = commands.raise_in(&agent_id.to_string(), Some(client.id()));
+        coordinator.ask_one_window(project_id, req_id, command(req_id));
+        assert_eq!(
+            commands.wait(req_id, &waiting, Duration::from_secs(1)),
+            Err(crate::browser::NO_WINDOW.to_string())
+        );
+        assert!(client.from_host().try_recv().is_err());
+        let (req_id, _waiting) = commands.raise(&agent_id.to_string());
+        coordinator.ask_one_window(project_id, req_id, command(req_id));
+        assert!(matches!(
+            client.from_host().try_recv(),
+            Ok(Message::BrowserCommand { req_id: asked, .. }) if asked == req_id
+        ));
     }
 
     /// Both of Kubiq's own flags make the same round trip the persistence one does: the durable

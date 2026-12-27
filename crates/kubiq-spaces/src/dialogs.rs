@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::instances::{Instance, InstanceKind};
+use crate::picks::Browsing;
 use crate::powers::{CallError, Code};
 use crate::proto::{Chosen, PickAsk, Setup, Verb};
 
@@ -50,9 +51,14 @@ pub trait AskUser: Send + Sync {
     /// Ask each time. Nothing is remembered.
     fn confirm(&self, step: Confirm) -> Result<(), CallError>;
     /// May the space use this origin in the browser? Asks when the user did not say so before.
-    fn site(&self, origin: &str) -> Result<(), CallError>;
+    /// With `name_it`, the error names the origin.
+    fn site(&self, origin: &str, name_it: bool) -> Result<(), CallError>;
     /// The ones that the user selected, the last one selected at the end. Asks when there are none.
     fn instances(&self, kind: InstanceKind) -> Result<Vec<Instance>, CallError>;
+    /// The tabs and the sites of the browser that the space may use now. Asks nobody.
+    fn browser(&self) -> Result<Browsing, CallError>;
+    /// The space opened this tab, so it may use it until it closes.
+    fn opened(&self, tab: &str) -> Result<(), CallError>;
 }
 
 /// How a call comes to its dialog.

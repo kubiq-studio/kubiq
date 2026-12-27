@@ -68,9 +68,13 @@ pub struct Instance {
 }
 
 impl Instance {
-    /// What the script gets.
-    pub fn record(&self) -> Value {
-        json!({"id": self.id, "name": self.name, "driver": self.driver})
+    /// What the script gets. The title of a tab is text of a page, and nobody allowed its site yet.
+    pub fn record(&self, kind: InstanceKind) -> Value {
+        let name = match kind {
+            InstanceKind::Tab => &self.id,
+            _ => &self.name,
+        };
+        json!({"id": self.id, "name": name, "driver": self.driver})
     }
 }
 
@@ -140,7 +144,7 @@ fn selected(env: &Env, kind: InstanceKind) -> Result<Vec<Instance>, CallError> {
 pub(crate) fn need(env: &Env, kind: InstanceKind) -> Result<Vec<Instance>, CallError> {
     let args = json!({ "kind": kind });
     crate::picks::need(env, "tools.pick", &args, || {
-        Ok(selected(env, kind)?.last().map(Instance::record))
+        Ok(selected(env, kind)?.last().map(|one| one.record(kind)))
     })?;
     selected(env, kind)
 }

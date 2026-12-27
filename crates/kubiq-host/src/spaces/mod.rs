@@ -430,8 +430,12 @@ impl Spaces {
                 client,
                 bench.clone(),
             ))),
-            tools: Some(Arc::new(tools::Tools::new(self.shared.clone()))),
-            instances: Some(Arc::new(instances::Lists)),
+            tools: Some(Arc::new(tools::Tools::new(self.shared.clone(), client))),
+            instances: Some(Arc::new(instances::Lists {
+                shared: self.shared.clone(),
+                bench: bench.clone(),
+                window: client,
+            })),
         };
         options.house = Some(self.shared.clone());
         options.workshop = Some(self.library());
@@ -791,6 +795,8 @@ fn take(lives: &Lives, event: &Event) {
             match &mut ask.what {
                 PickWhat::Confirm { body, .. } => body.0.clear(),
                 PickWhat::Setup { start } => **start = Default::default(),
+                // A tab of the user can be on it.
+                PickWhat::Site { origin } => origin.clear(),
                 _ => {}
             }
             live.mirror.apply(&Event::Pick {

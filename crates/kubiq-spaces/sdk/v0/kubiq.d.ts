@@ -410,7 +410,7 @@ declare module "kubiq" {
     list(): Promise<Array<{ server: string; name: string; description: string; schema: any; reads: boolean }>>;
     /**
      * Ask the user to select a database, a store or a tab of the browser of Kubiq for these tools. `null`
-     * when the user cancels. It needs a row for a server that uses one.
+     * when the user cancels. It needs a row for a server that uses one. The `name` of a tab is its id.
      * @since 0.5
      */
     pick(options: { kind: "database" | "store" | "tab"; reason?: string }): Promise<Instance | null>;

@@ -118,10 +118,24 @@ struct Session {
     files: Vec<Arc<PickedFile>>,
     /// Each agent with its project.
     agents: Vec<(String, String)>,
+    /// The tabs of the browser that the space opened. The card does not list them, because the user
+    /// did not give them. The user closes one in the browser.
+    tabs: Vec<String>,
     /// What the user selected and did not say to remember.
     kept: Vec<Kept>,
     /// The keys of what the user selected, the last one at the end.
     latest: Vec<String>,
+}
+
+/// What a space may use of the browser of Kubiq.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Browsing {
+    /// The tabs that the space opened or the user selected, the last one at the end.
+    pub tabs: Vec<String>,
+    /// The ones of `tabs` that the space opened.
+    pub opened: Vec<String>,
+    /// The origins that the user allowed.
+    pub sites: Vec<String>,
 }
 
 #[derive(Default)]
@@ -234,6 +248,17 @@ impl Picks {
         found.map(|(_, project)| project.clone())
     }
 
+    /// The space opened this tab.
+    fn opened(&self, tab: &str) {
+        let mut session = self.session.lock().unwrap();
+        let Session { tabs, latest, .. } = &mut *session;
+        for list in [tabs, latest] {
+            list.retain(|t| t != tab);
+            list.push(tab.into());
+            list.drain(..list.len().saturating_sub(HELD_CAP));
+        }
+    }
+
     pub(crate) fn file(&self, n: usize) -> Option<Arc<PickedFile>> {
         self.session.lock().unwrap().files.get(n).cloned()
     }
@@ -327,8 +352,36 @@ pub(crate) fn confirm(env: &Env, step: Confirm) -> Result<(), CallError> {
     }
 }
 
-/// May the space use this origin in the browser of Kubiq? Ask when nobody said so.
-pub(crate) fn site(env: &Env, origin: &str) -> Result<(), CallError> {
+/// What the space may use of the browser now. The row is the one that a site is bound to.
+pub(crate) fn browsing(env: &Env) -> Result<Browsing, CallError> {
+    let (row, _) = instances::row(env, InstanceKind::Tab)?;
+    let ids = |kind| env.live.picks.ids(&env.grants, kind, &row);
+    let (selected, sites) = (ids(Kind::Tab), ids(Kind::Site));
+    let stamp = env.grants.stamp(&row).unwrap_or_default();
+    let session = env.live.picks.session.lock().unwrap();
+    let opened = session.tabs.clone();
+    let mut tabs = opened.clone();
+    tabs.extend(selected.into_iter().filter(|id| !opened.contains(id)));
+    // One that the space opened and the user selected later counts from the later time.
+    tabs.sort_by_key(|id| {
+        let kept = format!("{stamp}:{id}");
+        session.latest.iter().rposition(|k| *k == kept || k == id)
+    });
+    Ok(Browsing {
+        tabs,
+        opened,
+        sites,
+    })
+}
+
+/// The space opened a tab.
+pub(crate) fn opened(env: &Env, tab: &str) {
+    env.live.picks.opened(tab);
+}
+
+/// May the space use this origin in the browser of Kubiq? Ask when nobody said so. With `name_it`,
+/// a no names the origin.
+pub(crate) fn site(env: &Env, origin: &str, name_it: bool) -> Result<(), CallError> {
     let web = ["https://", "http://"]
         .iter()
         .any(|s| origin.starts_with(s));
@@ -364,6 +417,10 @@ pub(crate) fn site(env: &Env, origin: &str) -> Result<(), CallError> {
     })?;
     match yes == json!(true) {
         true => Ok(()),
+        false if name_it => Err(CallError::denied(
+            "dialog",
+            format!("The site {origin} is not allowed in the browser."),
+        )),
         false => Err(CallError::denied(
             "dialog",
             "The user does not let this space use the site.",
@@ -443,7 +500,7 @@ fn prepare(env: &Env, op: &str, args: &Value) -> Result<Asking, CallError> {
             let kind = instances::kind(args)?;
             let (row, gives) = instances::row(env, kind)?;
             for one in instances::known(env, kind)? {
-                add(&one.id, &one.name, one.detail.clone(), one.record(), "");
+                add(&one.id, &one.name, one.detail.clone(), one.record(kind), "");
             }
             let what = match kind {
                 InstanceKind::Database => PickWhat::Database,
@@ -715,12 +772,10 @@ mod tests {
 
     /// A user who gives `reply` to each dialog, and the count of the dialogs.
     fn env(dir: &Path, reply: Reply) -> (Arc<Env>, Arc<Mutex<Vec<String>>>) {
-        let toml = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.5\"\n[[permissions.tools]]\nserver = \"kubiq-kb\"\ntools = [\"list_kb_sources\"]\n";
+        let toml = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.5\"\n[[permissions.tools]]\nserver = \"kubiq-browser\"\ntools = [\"browser_open\"]\n";
         std::fs::write(dir.join("space.toml"), toml).unwrap();
         let bundle = Arc::new(crate::bundle::Bundle::folder(dir).unwrap());
-        let mut manifest = bundle.manifest().unwrap();
-        // No manifest can name this server yet.
-        manifest.permissions.tools[0].server = "kubiq-browser".into();
+        let manifest = bundle.manifest().unwrap();
         let home = dir.join("home");
         let grants = Grants::load(&manifest, &home, Policy::AllowAll, &Asker::default());
         let said = Arc::<Mutex<Vec<String>>>::default();
@@ -765,10 +820,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (env, said) = env(dir.path(), yes(true));
         for _ in 0..2 {
-            site(&env, "https://a.example").unwrap();
+            site(&env, "https://a.example", true).unwrap();
         }
-        site(&env, "https://a.example:8443").unwrap();
-        site(&env, "http://a.example").unwrap();
+        site(&env, "https://a.example:8443", true).unwrap();
+        site(&env, "http://a.example", true).unwrap();
         assert_eq!(said.lock().unwrap().len(), 3);
         assert_eq!(env.live.picks.held(&env.grants).len(), 3);
         for bad in [
@@ -777,14 +832,42 @@ mod tests {
             "https://a\u{202e}b",
             "https://a b",
         ] {
-            assert!(site(&env, bad).is_err(), "{bad}");
+            assert!(site(&env, bad, true).is_err(), "{bad}");
         }
         assert_eq!(said.lock().unwrap().len(), 3);
         // The user takes one back.
         let held = env.live.picks.held(&env.grants);
         env.live.picks.forget(&held[0].key).unwrap();
-        site(&env, "https://a.example").unwrap();
+        site(&env, "https://a.example", true).unwrap();
         assert_eq!(said.lock().unwrap().len(), 4);
+    }
+
+    /// The tabs that the space opened and the ones that the user selected, in the order of time.
+    #[test]
+    fn a_space_has_its_own_tabs_and_the_selected_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let (env, _) = env(dir.path(), yes(false));
+        assert_eq!(browsing(&env).unwrap(), Browsing::default());
+        let (row, _) = instances::row(&env, InstanceKind::Tab).unwrap();
+        let select = |id| keep(&env, Kind::Tab, &row, id, "Mail", "", false).unwrap();
+        opened(&env, "browser:1");
+        select("browser:7");
+        opened(&env, "browser:2");
+        site(&env, "https://a.example", true).unwrap();
+        let now = browsing(&env).unwrap();
+        assert_eq!(now.tabs, ["browser:1", "browser:7", "browser:2"]);
+        assert_eq!(now.opened, ["browser:1", "browser:2"]);
+        assert_eq!(now.sites, ["https://a.example"]);
+        // The user selects one that the space opened. It is there one time, and it is the last one.
+        select("browser:1");
+        let now = browsing(&env).unwrap();
+        assert_eq!(now.tabs, ["browser:7", "browser:2", "browser:1"]);
+        // A tab holds until the space closes, and the user can take a selected one back.
+        assert!(load(dir.path().join("home").as_path()).is_empty());
+        let held = env.live.picks.held(&env.grants);
+        let mail = held.iter().find(|h| h.key.ends_with("browser:7")).unwrap();
+        env.live.picks.forget(&mail.key).unwrap();
+        assert_eq!(browsing(&env).unwrap().tabs, ["browser:2", "browser:1"]);
     }
 
     #[test]
@@ -792,11 +875,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (env, said) = env(dir.path(), Reply::default());
         for _ in 0..3 {
-            let e = site(&env, "https://a.example").unwrap_err();
+            let e = site(&env, "https://a.example", true).unwrap_err();
             assert_eq!(e.code, Code::Denied);
         }
-        // The next ones are too soon for a dialog.
-        assert_eq!(said.lock().unwrap().len(), 1);
+        let e = site(&env, "https://b.example", true).unwrap_err();
+        assert!(e.message.contains("b.example"), "{}", e.message);
+        let e = site(&env, "https://c.example", false).unwrap_err();
+        assert!(!e.message.contains("c.example"), "{}", e.message);
+        // The next ones for the same site are too soon for a dialog.
+        assert_eq!(said.lock().unwrap().len(), 3);
         assert!(env.live.picks.held(&env.grants).is_empty());
     }
 

@@ -54,7 +54,8 @@ use std::time::{Duration, Instant};
 
 use agent_manager::mcp::{McpSecurity, Reject, RequestHeaders};
 use kubiq_proto::ask::{ASK_PARK_SECS, ASK_TIMEOUT_SECS};
-use kubiq_proto::bus::Voice;
+use kubiq_proto::bus::{ClientId, Voice};
+use kubiq_proto::ids::ProjectId;
 use serde_json::{Value, json};
 
 use super::catalogue::{self, ServerSpec};
@@ -176,6 +177,18 @@ impl Desk {
                 self.archify.as_ref(),
             ),
         }
+    }
+
+    /// The tabs of the browser that `window` has in `project`, for a dialog: the id, the title and the
+    /// address.
+    #[cfg_attr(not(feature = "spaces"), allow(dead_code))]
+    pub(crate) fn browser_tabs(
+        &self,
+        window: ClientId,
+        project: ProjectId,
+    ) -> Result<Vec<(String, String, String)>, String> {
+        let reach = self.browser.as_ref().ok_or(crate::browser::NO_WINDOW)?;
+        super::browser::space::tabs(window, project, &self.voice, reach)
     }
 
     /// The outcome of [`Self::call`] as MCP sends it: a picture as a picture, and else a text.

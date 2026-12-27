@@ -21,6 +21,7 @@ use kubiq_host::store::memory::{
     MemoryPreferenceStore, MemoryProjectStore, MemorySettingsStore, MemoryTaskStore,
 };
 use kubiq_host::work::Work;
+use kubiq_proto::browser::{BrowserCmd, NEEDS_SITE};
 use kubiq_proto::bus::{self, Client, ClientId, Hub, To};
 use kubiq_proto::connectors::ProviderId;
 use kubiq_proto::conversation::{ConvContent, ConvUpdate};
@@ -38,7 +39,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 fn main() {
     kubiq_host::spaces::main_if_worker();
-    let tests: [(&str, fn()); 7] = [
+    let tests: [(&str, fn()); 8] = [
         (
             "a_window_runs_a_space_of_its_project",
             a_window_runs_a_space_of_its_project,
@@ -50,6 +51,10 @@ fn main() {
         (
             "a_space_calls_the_tools_of_the_agents",
             a_space_calls_the_tools_of_the_agents,
+        ),
+        (
+            "a_space_uses_the_browser_after_a_yes",
+            a_space_uses_the_browser_after_a_yes,
         ),
         (
             "an_agent_makes_tests_and_uses_a_space",
@@ -776,6 +781,152 @@ fn a_space_calls_the_tools_of_the_agents() {
         std::fs::read_to_string(window._folder.path().join("a.md")).unwrap(),
         "Title A\n"
     );
+}
+
+const BROWSER_TOML: &str = r#"manifest = 1
+[space]
+id = "test.board"
+name = "Board"
+version = "1.0.0"
+api = "0.5"
+[[permissions.tools]]
+server = "kubiq-browser"
+tools = ["browser_list_tabs", "browser_open", "browser_navigate", "browser_eval", "browser_get_content"]
+"#;
+
+const BROWSER_SCRIPT: &str = r#"
+import { tools } from "kubiq";
+const say = async (name: string, tool: string, args: any = {}) => {
+  try { console.log(name, "gave", JSON.stringify(await tools.call("kubiq-browser", tool, args))); }
+  catch (e: any) { console.log(name, "threw", e.code, e.message); }
+};
+const run = async () => {
+  await say("file", "browser_open", { url: "file:///etc/passwd" });
+  await say("local", "browser_open", { url: "http://localhost:4000" });
+  await say("stranger", "browser_eval", { tab: "browser:7", script: "1" });
+  await say("refused", "browser_open", { url: "https://b.example" });
+  await say("opened", "browser_open", { url: "https://A.example/x" });
+  await say("moved", "browser_eval", { tab: "browser:1", script: "1" });
+  const picked = await tools.pick({ kind: "tab" });
+  console.log("picked", JSON.stringify(picked));
+  await say("other", "browser_get_content", { tab: "browser:7" });
+  console.log("end");
+};
+run().catch((e) => console.error("failed", e.message));
+"#;
+
+/// The dialogs and the commands of a space reach its own window, and the script hears of no tab and of
+/// no address that is not its own.
+fn a_space_uses_the_browser_after_a_yes() {
+    let window = Window::open();
+    write(
+        window._folder.path(),
+        &[
+            ("spaces/board/space.toml", BROWSER_TOML),
+            ("spaces/board/src/main.ts", BROWSER_SCRIPT),
+        ],
+    );
+    window.start_any();
+    let asked = window.consent();
+    assert_eq!(asked, ["tools:kubiq-browser:write"]);
+    let dialog = |yes: Option<&str>| {
+        let (pick, ask) = window.event("the dialog", |e| match e {
+            Event::Pick { pick, ask, .. } => Some((*pick, ask.clone())),
+            _ => None,
+        });
+        window.send(Request::Picked {
+            instance: 1,
+            pick,
+            chosen: Chosen(yes.iter().map(|s| s.to_string()).collect()),
+            remember: false,
+            setup: None,
+        });
+        ask
+    };
+    let command = || {
+        window.wait("the command", |m| match m {
+            Message::BrowserCommand {
+                req_id, cmd, space, ..
+            } => Some((*req_id, cmd.clone(), space.clone())),
+            _ => None,
+        })
+    };
+    let reply = |req_id, result: Value| {
+        window.ui.send(Message::BrowserReply {
+            project_id: window.project,
+            req_id,
+            result: Ok(result.to_string()),
+        });
+    };
+    let site = |origin: &str| PickWhat::Site {
+        origin: origin.into(),
+    };
+    for name in ["file", "local", "stranger"] {
+        let line = window.line(&format!("{name} "));
+        assert!(line.contains("threw failed"), "{line}");
+    }
+    assert_eq!(dialog(None).what, site("https://b.example"));
+    let line = window.line("refused ");
+    assert!(
+        line.contains("threw denied") && line.contains("https://b.example"),
+        "{line}"
+    );
+
+    assert_eq!(dialog(Some("yes")).what, site("https://a.example"));
+    let (req, cmd, space) = command();
+    assert!(matches!(cmd, BrowserCmd::Open { url, .. } if url == "https://a.example/x"));
+    let space = space.unwrap();
+    assert!(space.tabs.is_empty());
+    assert_eq!(space.sites, ["https://a.example"]);
+    reply(
+        req,
+        json!({"tab": "browser:1", "url": "https://a.example/x", "new_tab": true}),
+    );
+    window.line("opened gave");
+
+    // The page went to another site. The window did nothing, and the user says no.
+    let (req, _, space) = command();
+    assert_eq!(space.unwrap().tabs, ["browser:1"]);
+    reply(
+        req,
+        json!({ NEEDS_SITE: "https://c.example", "tab": "browser:1" }),
+    );
+    assert_eq!(dialog(None).what, site("https://c.example"));
+    let line = window.line("moved ");
+    assert!(line.contains("https://c.example"), "{line}");
+
+    // The dialog has the title and the address. The script gets the id.
+    let (req, cmd, space) = command();
+    assert!(matches!(cmd, BrowserCmd::ListTabs) && space.is_none());
+    let tab = |id: &str, title: &str, url: &str| json!({"tab": id, "title": title, "url": url});
+    let tabs = [
+        tab("browser:7", "My \u{202e}bank", "https://bank.example/ann"),
+        tab("browser:8", "Kubiq", "http://127.0.0.1:4000/"),
+    ];
+    reply(req, json!({ "tabs": tabs }));
+    let ask = dialog(Some("browser:7"));
+    assert_eq!(ask.candidates.len(), 1, "{ask:?}");
+    assert_eq!(ask.candidates[0].label, "My bank");
+    assert_eq!(ask.candidates[0].detail, "https://bank.example/ann");
+    let line = window.line("picked ");
+    assert!(
+        line.contains("browser:7") && !line.contains("bank"),
+        "{line}"
+    );
+
+    let (req, _, space) = command();
+    assert_eq!(space.unwrap().tabs, ["browser:1", "browser:7"]);
+    reply(
+        req,
+        json!({ NEEDS_SITE: "https://bank.example", "tab": "browser:7" }),
+    );
+    assert_eq!(dialog(None).what, site("https://bank.example"));
+    let line = window.line("other ");
+    assert!(
+        line.contains("threw denied") && !line.contains("bank"),
+        "{line}"
+    );
+    window.line("end");
 }
 
 type Views = Arc<Mutex<Vec<(Option<String>, u32)>>>;

@@ -72,6 +72,9 @@ notify-rust = { version = "4", default-features = false, features = ["z"], optio
 # = false` drops its gzip and cookie machinery; `tls` is the rustls backend the pin verifier below
 # plugs into. Draws nothing. Behind `listener`.
 ureq = { version = "2.12", default-features = false, features = ["tls", "json"], optional = true }
+# Addresses as a browser reads them, for the sites that a space may use in the internal browser. The
+# version that `ureq` brings already. Behind `harness`, as `mcp` is.
+url = { version = "2", optional = true }
 # TLS itself, named rather than inherited: the pin verifier is a `ServerCertVerifier`, and every
 # site names the `aws-lc-rs` provider (`connectors::tls::provider`), so a missing process default
 # cannot become a runtime panic. `aws-lc-rs` because it alone has the hybrid post-quantum key
@@ -214,7 +217,7 @@ index = ["dep:tantivy", "dep:kubiq-code"]
 #
 # `agent-manager/mcp-auth` is the MCP OAuth sign-in, its grant and its refresh (`D247`), which the
 # host's grant store and proxy route build on (`D248`).
-harness = ["dep:agent-manager", "agent-manager/remote", "agent-manager/mcp-auth", "dep:rusqlite", "dep:kubiq-archify", "dep:kubiq-figure", "dep:sha2"]
+harness = ["dep:agent-manager", "agent-manager/remote", "agent-manager/mcp-auth", "dep:rusqlite", "dep:kubiq-archify", "dep:kubiq-figure", "dep:sha2", "dep:url"]
 # The remote listener and everything that answers on it: `remote`, `connectors`, `web_assets`.
 # `links` stays out: it is a byte scanner with no dependency of its own, so a lean build carries
 # it for nothing rather than forking `pty`'s read loop around it.
