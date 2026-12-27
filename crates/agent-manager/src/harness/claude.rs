@@ -611,6 +611,17 @@ impl Harness for Claude {
         Some("bypassPermissions")
     }
 
+    fn asking_mode(&self) -> Option<&'static str> {
+        Some("manual")
+    }
+
+    /// A classifier answers for the user in `auto`, so it counts too.
+    fn skips_permissions(&self, mode: &str) -> bool {
+        ["bypassPermissions", "auto"]
+            .iter()
+            .any(|it| it.eq_ignore_ascii_case(mode))
+    }
+
     /// The native `claude` only: the ACP adapter takes no argv, so `--tools` does not reach it.
     fn mcp_only(&self) -> bool {
         !self.acp

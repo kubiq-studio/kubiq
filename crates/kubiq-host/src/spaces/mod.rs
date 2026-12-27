@@ -7,7 +7,7 @@
 //! It keeps a copy of what each running space holds ([`Live`]). So an agent can look at a space
 //! while the user works with it, and drive it (`crate::mcp::spaces`).
 
-mod agent_runs;
+pub(crate) mod agent_runs;
 mod bench;
 mod connections;
 mod secrets;
@@ -26,6 +26,7 @@ use kubiq_proto::projects::ProjectSnapshot;
 use kubiq_proto::spaces::{
     Event, InstanceId, Picture, Request, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
+use kubiq_proto::work::AgentId;
 use kubiq_spaces::host::{self, HostOptions, House};
 use kubiq_spaces::html::HtmlMode;
 use kubiq_spaces::mirror::Mirror;
@@ -87,6 +88,17 @@ pub enum SpacesAsk {
         project: ProjectId,
         answer: flume::Sender<bool>,
     },
+    /// Start an agent for a space. The error is a sentence for the script.
+    StartAgent(Box<agent_runs::NewAgent>, flume::Sender<Result<(), String>>),
+    /// Give a running agent of this project a text, or stop its turn with `None`.
+    TellAgent {
+        project: ProjectId,
+        agent: AgentId,
+        text: Option<String>,
+        answer: flume::Sender<Result<(), String>>,
+    },
+    /// End these agents, when a space started them.
+    EndAgents(Vec<AgentId>),
 }
 
 /// What the engines and the tools of the agents share.
@@ -99,17 +111,35 @@ pub struct Shared {
     wake: Voice,
     work: WorkAccess,
     missions: crate::mission::Handle,
+    /// The agents that spaces started and still follow. The run loop puts an ear on the
+    /// conversation, and closes it when the conversation goes.
+    pub(crate) ears: Mutex<HashMap<AgentId, Arc<agent_runs::Ear>>>,
     /// The tools of the agents. The listener starts after the spaces, and owns them.
     desk: OnceLock<Weak<Desk>>,
 }
 
 impl Shared {
+    /// Say it to the run loop and wait for nothing.
+    fn tell(&self, ask: SpacesAsk) {
+        if self.asks.send(ask).is_ok() {
+            self.wake.say(Message::Ping { nonce: 0 });
+        }
+    }
+
     fn ask<T>(&self, make: impl FnOnce(flume::Sender<T>) -> SpacesAsk) -> Result<T, String> {
+        self.ask_for(WAIT, make)
+    }
+
+    fn ask_for<T>(
+        &self,
+        wait: Duration,
+        make: impl FnOnce(flume::Sender<T>) -> SpacesAsk,
+    ) -> Result<T, String> {
         let (answer, answered) = flume::bounded(1);
         let gone = "Kubiq is closing.";
         self.asks.send(make(answer)).map_err(|_| gone)?;
         self.wake.say(Message::Ping { nonce: 0 });
-        answered.recv_timeout(WAIT).map_err(|e| match e {
+        answered.recv_timeout(wait).map_err(|e| match e {
             flume::RecvTimeoutError::Timeout => "Kubiq did not answer in time.".into(),
             flume::RecvTimeoutError::Disconnected => gone.into(),
         })
@@ -274,6 +304,7 @@ impl Spaces {
             wake,
             work,
             missions,
+            ears: Mutex::default(),
             desk: OnceLock::new(),
         };
         Spaces {
@@ -291,6 +322,21 @@ impl Spaces {
 
     pub fn shared(&self) -> &Arc<Shared> {
         &self.shared
+    }
+
+    /// What follows this agent, when a space started it.
+    pub(crate) fn ear(&self, agent: AgentId) -> Option<Arc<agent_runs::Ear>> {
+        self.shared.ears.lock().get(&agent).cloned()
+    }
+
+    /// The window is there and has spaces.
+    pub(crate) fn serves(&self, client: ClientId) -> bool {
+        self.engines.lock().contains_key(&client)
+    }
+
+    /// A space started this agent, and it has no tab.
+    pub(crate) fn headless(&self, agent: AgentId) -> bool {
+        self.ear(agent).is_some_and(|ear| ear.headless)
     }
 
     /// The message of a window. It never waits.
@@ -375,7 +421,11 @@ impl Spaces {
                 self.shared.store.clone(),
             ))),
             vault: Some(Arc::new(secrets::Vault::new(self.shared.store.clone()))),
-            agents: Some(Arc::new(agent_runs::Agents::new(self.shared.clone()))),
+            agents: Some(Arc::new(agent_runs::Agents::new(
+                self.shared.clone(),
+                client,
+                bench.clone(),
+            ))),
             tools: Some(Arc::new(tools::Tools::new(self.shared.clone()))),
         };
         options.house = Some(self.shared.clone());

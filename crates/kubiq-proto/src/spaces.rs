@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::ProjectId;
+use crate::ids::{ProjectId, SessionId};
 use crate::work::{Activity, AgentId};
 
 pub use kubiq_spaces::manifest::Manifest;
@@ -56,6 +56,11 @@ pub struct Look {
     /// The project in front. For a linked workspace it is the project that owns it.
     pub project: Option<ProjectId>,
     pub agents: Vec<LookAgent>,
+    /// The session of the window, for an agent that a space starts in it.
+    pub session: Option<SessionId>,
+    /// The roots that the window holds, the one in front first. An agent can start only in one of
+    /// them, because the window shows no other.
+    pub open: Vec<ProjectId>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -83,6 +88,12 @@ pub enum SpacesEvent {
     /// the engine to end the space.
     Stop {
         instance: InstanceId,
+    },
+    /// A space starts this agent. [`crate::messages::Message::ConversationStarted`] follows. A
+    /// headless one gets no tab, and is in the lists of the agents as any other.
+    Agent {
+        agent: AgentId,
+        headless: bool,
     },
     /// An agent asks for a picture of a space of its project. The window brings the view to the
     /// front and answers with [`SpacesRequest::Picture`] and this ticket.

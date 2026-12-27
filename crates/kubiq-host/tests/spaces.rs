@@ -22,7 +22,8 @@ use kubiq_host::store::memory::{
 use kubiq_host::work::Work;
 use kubiq_proto::bus::{self, Client, ClientId, Hub, To};
 use kubiq_proto::connectors::ProviderId;
-use kubiq_proto::ids::{ConnectionId, PaneId, ProjectId};
+use kubiq_proto::conversation::{ConvContent, ConvUpdate};
+use kubiq_proto::ids::{ConnectionId, PaneId, ProjectId, SessionId};
 use kubiq_proto::messages::{Message, TaskField};
 use kubiq_proto::settings::{HostSettings, SettingsLayer};
 use kubiq_proto::spaces::{
@@ -36,7 +37,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 fn main() {
     kubiq_host::spaces::main_if_worker();
-    let tests: [(&str, fn()); 6] = [
+    let tests: [(&str, fn()); 7] = [
         (
             "a_window_runs_a_space_of_its_project",
             a_window_runs_a_space_of_its_project,
@@ -56,6 +57,10 @@ fn main() {
         (
             "an_agent_sees_reads_evaluates_and_stops_a_space",
             an_agent_sees_reads_evaluates_and_stops_a_space,
+        ),
+        (
+            "a_space_starts_agents_that_ask_and_end",
+            a_space_starts_agents_that_ask_and_end,
         ),
         (
             "a_space_uses_a_connection_and_a_secret",
@@ -245,12 +250,18 @@ impl Window {
             .send(Message::Spaces(SpacesRequest::Engine { request }));
     }
 
-    /// Find the space of the project as the library does, and open it.
     fn start(&self) {
+        assert!(self.start_any().contains(&SpaceScope::Proc));
+    }
+
+    /// Find the space of the project as the library does, and open it. The answer is what it asks.
+    fn start_any(&self) -> Vec<SpaceScope> {
         self.ui.send(Message::Spaces(SpacesRequest::Look {
             look: Look {
                 project: Some(self.project),
-                agents: Vec::new(),
+                session: Some(SessionId::generate()),
+                open: vec![self.project],
+                ..Look::default()
             },
         }));
         self.send(Request::Work {
@@ -267,12 +278,12 @@ impl Window {
         });
         assert!(listed.len() > 8, "the examples are there too");
         let board = listed.iter().find(|s| s.id == "test.board").unwrap();
-        assert!(board.scopes.contains(&SpaceScope::Proc));
         self.send(Request::Open {
             instance: 1,
             path: board.path.clone(),
             project: Some(self.project.to_string()),
         });
+        board.scopes.to_vec()
     }
 
     fn consent(&self) -> Vec<String> {
@@ -337,6 +348,217 @@ fn the_settings_end_a_space_and_a_scope() {
     assert!(reason.contains("off in the settings"), "{reason}");
     window.set(|_| {});
     window.line("proc hi granted");
+}
+
+const STARTER_TOML: &str = r#"manifest = 1
+[space]
+id = "test.board"
+name = "Board"
+version = "1.0.0"
+api = "0.5"
+[permissions.kubiq]
+projects = "current"
+agents = "message"
+[permissions.agents]
+chat = true
+headless = true
+mcps = ["kubiq-notebook", "no-such-server"]
+definitions = ["loose"]
+"#;
+
+const STARTER: &str = r#"
+import * as k from "kubiq";
+const g = globalThis as any;
+g.say = (name: string, p: Promise<any>) => {
+  p.then((v) => console.log(name, "gave", JSON.stringify(v)), (e) => console.log(name, "threw", e.message));
+};
+g.start = async (name: string, options: any) => {
+  const run = await k.agents.start({ prompt: "/clear " + name, harness: "claude-code", ...options });
+  g[name] = run;
+  run.on("text", (t) => console.log(name, "text", t));
+  run.on("end", (e) => console.log(name, "end", JSON.stringify(e)));
+  console.log(name, "runs", run.agent);
+};
+g.k = k;
+console.log("up");
+"#;
+
+/// A harness with the wire of Claude Code. Each prompt is one turn, and a turn asks to run a
+/// command and then says what the answer was. It writes down its options and each line that it got.
+const HARNESS: &str = r#"#!/bin/sh
+# Kubiq asks for the version and for the models with a process of its own.
+case "$*" in *--version*|*--max-turns*) exit 0 ;; esac
+log="$(dirname "$0")/log"
+echo "ARGS $*" >> "$log"
+echo '{"type":"system","subtype":"init","session_id":"s-1"}'
+while IFS= read -r line; do
+  echo "$line" >> "$log"
+  case "$line" in
+  *'"type":"user"'*)
+    echo '{"type":"assistant","message":{"id":"m1","content":[{"type":"thinking","thinking":"a secret thought"}]}}'
+    echo '{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"echo hi"},"description":"echo hi","tool_use_id":"tool-1"}}'
+    IFS= read -r answer
+    echo "ANSWER $answer" >> "$log"
+    case "$answer" in *'"allow"'*) said=allowed ;; *) said=refused ;; esac
+    echo '{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"It was '$said'"}]}}'
+    echo '{"type":"result","subtype":"success","result":"x","is_error":false,"usage":{},"modelUsage":{}}'
+    ;;
+  esac
+done
+echo "ENDED" >> "$log"
+"#;
+
+impl Window {
+    fn eval(&self, source: &str) {
+        self.send(Request::Eval {
+            instance: 1,
+            source: source.into(),
+            ask: None,
+        });
+    }
+
+    /// The next agent that a space starts, and what the window hears of it.
+    fn agent(&self) -> (AgentId, bool, Option<String>) {
+        let (agent, headless) = self.wait("agent", |m| match m {
+            Message::SpacesEvent(SpacesEvent::Agent { agent, headless }) => {
+                Some((*agent, *headless))
+            }
+            _ => None,
+        });
+        let title = self.wait("the title", |m| match m {
+            Message::AgentChanged { agent: a, .. } if a.id == agent && a.title.is_some() => {
+                Some(a.title.clone())
+            }
+            _ => None,
+        });
+        (agent, headless, title)
+    }
+
+    fn update<T>(&self, agent: AgentId, want: impl Fn(&ConvUpdate) -> Option<T>) -> T {
+        self.wait("update", |m| match m {
+            Message::ConversationUpdate {
+                agent_id, update, ..
+            } if *agent_id == agent => want(update),
+            _ => None,
+        })
+    }
+}
+
+/// Real processes, on a harness that is a script: the mode, the name in the transcript, who answers
+/// a permission request, and what ends when the space ends.
+fn a_space_starts_agents_that_ask_and_end() {
+    let window = Window::open();
+    write(
+        window._folder.path(),
+        &[
+            ("spaces/board/space.toml", STARTER_TOML),
+            ("spaces/board/src/main.ts", STARTER),
+        ],
+    );
+    let bin = tempfile::tempdir().unwrap();
+    let harness = bin.path().join("harness.sh");
+    std::fs::write(&harness, HARNESS).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&harness, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let log = || std::fs::read_to_string(bin.path().join("log")).unwrap_or_default();
+    window.set(|s| {
+        s.isolate_agents = false;
+        let command = harness.to_string_lossy().into_owned();
+        s.agent_commands.insert("claude-code".into(), command);
+    });
+    window.start_any();
+    window.consent();
+    window.line("up");
+    let user = |u: &ConvUpdate| match u {
+        ConvUpdate::UserChunk {
+            content: ConvContent::Text(text),
+            ..
+        } => Some(text.clone()),
+        _ => None,
+    };
+    let from = "[This message comes from the space \"Board\", not from the user.]\n\n";
+
+    // ── headless: each question gets a no, and nobody is asked ──
+    window.eval("start('one', {kind: 'headless', name: 'quiet'})");
+    let (one, headless, title) = window.agent();
+    assert!(headless);
+    assert_eq!(title.as_deref(), Some("Board: quiet"));
+    assert_eq!(window.update(one, user), format!("{from}/clear one"));
+    let mut heard = [window.line("one text"), window.line("one end")];
+    heard.sort();
+    assert_eq!(
+        heard[0],
+        "one end {\"ok\":true,\"text\":\"It was refused\"}"
+    );
+    assert_eq!(heard[1], "one text It was refused");
+    let said = log();
+    assert!(said.contains("--permission-mode manual"), "{said}");
+    assert!(!said.contains("bypassPermissions"), "{said}");
+    window.eval("one.send('more')");
+    assert_eq!(window.update(one, user), format!("{from}more"));
+
+    // ── a chat: the user answers, and the script cannot ──
+    window.eval("start('two', {})");
+    let (two, headless, _) = window.agent();
+    assert!(!headless);
+    let (request_id, option_id) = window.update(two, |u| match u {
+        ConvUpdate::PermissionRequest {
+            request_id,
+            options,
+            ..
+        } => Some((request_id.clone(), options[0].option_id.clone())),
+        _ => None,
+    });
+    window.ui.send(Message::AnswerPermission {
+        agent_id: two,
+        request_id,
+        option_id,
+    });
+    window.line("two text It was allowed");
+
+    // ── what a script does not get ──
+    for (options, want) in [
+        ("harness: 'nothing'", "there is no harness"),
+        (
+            "harness: 'claude-code', mcps: ['no-such-server']",
+            "there is no MCP server",
+        ),
+        ("definition: 'loose'", "there is no agent definition"),
+    ] {
+        window.eval(&format!(
+            "say('no', k.agents.start({{prompt: 'x', {options}}}))"
+        ));
+        let line = window.line("no ");
+        assert!(line.contains(want), "{options}: {line}");
+    }
+
+    // ── the end ──
+    window.eval("start('three', {kind: 'headless'})");
+    let (three, ..) = window.agent();
+    window.line("three end");
+    let gone = |m: &Message, agent: AgentId| matches!(m, Message::ConversationDeleted { agent_id } if *agent_id == agent);
+    // The user ends one, and the space hears it.
+    window.ui.send(Message::EndConversation { agent_id: three });
+    window.wait("the end of three", |m| gone(m, three).then_some(()));
+    window.eval("say('late', three.send('x'))");
+    window.line("late threw");
+    window.send(Request::Close { instance: 1 });
+    window.wait("the end of one", |m| gone(m, one).then_some(()));
+    // The chat is there for the user.
+    window.ui.send(Message::PromptAgent {
+        agent_id: two,
+        text: "from the user".into(),
+    });
+    assert_eq!(window.update(two, user), "from the user");
+    let end = Instant::now() + PATIENCE;
+    while log().matches("ENDED").count() < 2 {
+        assert!(Instant::now() < end, "{}", log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(log().matches("ENDED").count(), 2);
 }
 
 const TOOLS_TOML: &str = r#"manifest = 1
@@ -641,6 +863,8 @@ fn agent() -> Agent {
                     }
                     let _ = answer.send(shows);
                 }
+                // These spaces start no agent. A dropped question is an error for who asked.
+                _ => {}
             }
         }
     });

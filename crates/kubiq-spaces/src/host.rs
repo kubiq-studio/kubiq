@@ -950,6 +950,9 @@ impl Instance {
             .collect();
         let line = prepared.line;
         let unversioned = prepared.manifest.space.api.is_none();
+        if !prepared.grants.allowed(crate::grants::AGENTS_HEADLESS) {
+            home.live.runs.end_headless(&self.common.options.services);
+        }
         let env = Arc::new(Env {
             bundle: prepared.bundle,
             line,
@@ -1531,6 +1534,10 @@ impl Instance {
             // The process, the programs and the pages of the runtime end here.
             drop(slot);
             self.common.watch(self.id, false);
+        }
+        // No code is there to look after the agents that it started.
+        if let Some(home) = &self.home {
+            home.live.close(&self.common.options.services);
         }
         self.crashed = true;
         // Its card is gone from the screen, so no answer to it counts.

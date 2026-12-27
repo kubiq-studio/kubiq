@@ -389,7 +389,7 @@ fn a_selected_project_is_seen_beside_the_current_one() {
     give(&h, 1, pick, &["a2"]);
     h.line("pick gave");
     run(&h, 1, "say('send', k.agents.send('a2', 'hi'))");
-    h.line("agents.send is not built yet");
+    h.line("send gave");
     // It did not start this one.
     run(&h, 1, "say('stop', k.agents.stop('a2'))");
     h.line("stop threw not-granted agents");
@@ -770,10 +770,6 @@ fn the_stubs_check_before_they_answer() {
         (
             "k.tools.call('manage-kubiq-tasks', 'list_tags', {}, {project: 'p2'})",
             "not-granted kubiq",
-        ),
-        (
-            "k.agents.start({prompt: 'x'})",
-            "failed - agents.start is not built yet",
         ),
         (
             "k.agents.start({prompt: 'x', kind: 'headless'})",

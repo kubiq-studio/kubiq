@@ -27,7 +27,8 @@ class AgentRun {
   async #listen(first: (end: any) => void): Promise<void> {
     let after = 0;
     for (;;) {
-      const { events, gone } = await call("agents.next", { agent: this.agent, after });
+      const { events, gone, dropped } = await call("agents.next", { agent: this.agent, after });
+      if (dropped) console.warn(`The space did not listen in time, and old news of the agent ${this.agent} are gone.`);
       for (const { n, type, ...said } of events) {
         after = n;
         if (type === "end") first(said);

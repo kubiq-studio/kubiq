@@ -12,6 +12,7 @@ use gpui::{App, AppContext as _, Context, Entity, Window};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::messages::Message;
 use kubiq_proto::spaces::{Event, InstanceId, Look, LookAgent, SpacesEvent, SpacesRequest};
+use kubiq_proto::work::AgentId;
 use kubiq_spaces::work::{WorkOp, WorkReply, of_project};
 
 use super::explorer::relative_to_root;
@@ -45,6 +46,8 @@ pub struct SpacesState {
     pub(super) arriving: Option<ProjectId>,
     /// What the host heard last.
     look: Option<Look>,
+    /// The agents that a space starts and that have not come yet. `true` for a headless one.
+    pub(super) agents: HashMap<AgentId, bool>,
 }
 
 /// A space that is to be written in the project of its own folder.
@@ -340,6 +343,9 @@ impl AppState {
                     app.show_space(path, project, window, cx)
                 });
             }
+            SpacesEvent::Agent { agent, headless } => {
+                self.spaces.agents.insert(agent, headless);
+            }
             // As the × of its tab. The docks follow the hub.
             SpacesEvent::Stop { instance } => {
                 if let Some(hub) = &self.spaces.hub {
@@ -425,6 +431,14 @@ impl AppState {
         (folders, unsaved)
     }
 
+    /// The roots of this machine that the window holds, `front` first.
+    fn roots_for_spaces(&self, front: Option<ProjectId>) -> Vec<ProjectId> {
+        let mut open: Vec<ProjectId> = self.projects.keys().copied().collect();
+        open.retain(|id| self.is_local(*id));
+        open.sort_by_key(|id| (Some(*id) != front, *id));
+        open
+    }
+
     /// Tell the hub and the host what the window shows, when it is not what they know.
     fn tell_spaces(&mut self, cx: &mut Context<Self>) {
         let Some(hub) = self.spaces.hub.clone() else {
@@ -448,6 +462,8 @@ impl AppState {
                         .collect()
                 })
                 .unwrap_or_default(),
+            session: Some(self.session),
+            open: self.roots_for_spaces(root),
         };
         let rules = &self.workbench.settings.host.spaces;
         let examples = self.offers(Tier::Dev);

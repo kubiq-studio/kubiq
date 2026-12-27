@@ -365,6 +365,18 @@ impl Harness for Grok {
         Some("bypassPermissions")
     }
 
+    fn asking_mode(&self) -> Option<&'static str> {
+        Some("default")
+    }
+
+    /// A structured run approves everything in `dontAsk` too, and a classifier answers for the user
+    /// in `auto`.
+    fn skips_permissions(&self, mode: &str) -> bool {
+        ["bypassPermissions", "dontAsk", "auto"]
+            .iter()
+            .any(|it| it.eq_ignore_ascii_case(mode))
+    }
+
     fn provision(&self, spec: &RunSpec, dir: &Path) -> Result<Launch> {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
 

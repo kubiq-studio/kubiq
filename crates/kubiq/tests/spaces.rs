@@ -21,6 +21,7 @@ use kubiq_proto::projects::{ProjectHealth, ProjectRecord, ProjectSnapshot};
 use kubiq_proto::spaces::{
     Event, Listed, Look, Request, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
+use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
 use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::proto::Source;
 use kubiq_spaces::proto::{Candidate, Held, PickAsk, PickWhat};
@@ -1255,5 +1256,69 @@ fn a_project(name: &str) -> ProjectSnapshot {
         open_panes: 0,
         ephemeral: false,
         workarea: "/tmp/kubiq-workarea".to_string(),
+    }
+}
+
+/// The host starts the agents of a space, so the window did not ask for either of these.
+#[gpui::test]
+fn the_agents_of_a_space_come_as_a_tab_or_only_in_the_lists(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.mode(RailMode::SPACES, cx);
+    let (_, looks) = f.said(cx);
+    let look = looks.last().expect("the window says what it shows");
+    assert_eq!(look.open.first(), Some(&f.front));
+    let session = look.session.expect("the session of the window");
+    for (headless, name) in [(true, "Board: quiet"), (false, "Board: loud")] {
+        let agent = AgentId::generate();
+        f.event(SpacesEvent::Agent { agent, headless }, cx);
+        let record = WorkAgent {
+            id: agent,
+            session,
+            task: None,
+            parent: None,
+            name: "claude".into(),
+            summary: None,
+            title: Some(name.into()),
+            definition: None,
+            activity: Activity::Thinking,
+            branch: String::new(),
+            tokens: 0.0,
+            harness: "Claude Code".into(),
+            account: String::new(),
+            model: String::new(),
+            context_pct: 0,
+            persistent: false,
+            accept_all: false,
+            restorable: false,
+            debug_dump: None,
+            run_dir: None,
+            config_dir: None,
+            thread: Vec::new(),
+        };
+        let session = WorkSession {
+            id: session,
+            name: "front".into(),
+            branch: String::new(),
+            worktree: false,
+        };
+        let started = Message::ConversationStarted {
+            project_id: f.front,
+            agent: Box::new(record),
+            session,
+            accepts_input: true,
+        };
+        f.host.send(To::Everyone, started);
+        cx.run_until_parked();
+        let (listed, live, tab) = f.state.read_with(cx, |app, cx| {
+            let open = app.open_project(cx).unwrap();
+            let named = |a: &WorkAgent| a.id == agent && a.title.as_deref() == Some(name);
+            (
+                open.work.agents.iter().any(named),
+                open.agents.live.contains(&agent),
+                open.chats.iter().any(|tab| tab.attached == Some(agent)),
+            )
+        });
+        assert!(listed && live, "{name} is in the lists");
+        assert_eq!(tab, !headless, "{name}");
     }
 }

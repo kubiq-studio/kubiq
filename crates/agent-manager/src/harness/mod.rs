@@ -787,6 +787,21 @@ pub trait Harness {
     fn unattended_mode(&self) -> Option<&'static str> {
         None
     }
+    /// Which of this harness's own [`Self::modes`] brings the questions that count to the user. A
+    /// caller names it for a run that must never go unattended, whatever a sandbox or the
+    /// configuration of the harness would select.
+    ///
+    /// Each harness with an [`Self::unattended_mode`] has one. Default `None`: the harness has no
+    /// permission modes.
+    fn asking_mode(&self) -> Option<&'static str> {
+        None
+    }
+    /// Whether a run in `mode` lets a tool run that the user would otherwise be asked about, with
+    /// nobody asked. Override where more modes than [`Self::unattended_mode`] do that.
+    fn skips_permissions(&self, mode: &str) -> bool {
+        self.unattended_mode()
+            .is_some_and(|it| it.eq_ignore_ascii_case(mode))
+    }
     /// Whether a run of this harness can lose every built-in tool and keep its MCP servers
     /// ([`RunSpec::mcp_only`]). Answer `true` only where the harness itself removes the tools. A
     /// sandbox mode that still gives a shell is not enough. Default `false`.
@@ -992,6 +1007,21 @@ mod tests {
                     h.id()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_harness_that_can_skip_the_questions_has_a_mode_that_asks_them() {
+        for h in all() {
+            let id = h.id();
+            let Some(unattended) = h.unattended_mode() else {
+                continue;
+            };
+            assert!(h.skips_permissions(unattended), "{id}");
+            assert!(h.skips_permissions(&unattended.to_uppercase()), "{id}");
+            let asking = h.asking_mode().unwrap_or_else(|| panic!("{id}"));
+            assert!(h.modes().iter().any(|m| m.id == asking), "{id}");
+            assert!(!h.skips_permissions(asking), "{id}");
         }
     }
 

@@ -317,6 +317,16 @@ fn union(mut saved: Vec<String>, picked: Vec<String>) -> Vec<String> {
     saved
 }
 
+/// What [`Agents::run_for_space`] found.
+#[derive(Debug, PartialEq)]
+pub(crate) struct SpaceRun {
+    pub agent_type: String,
+    pub account: Option<String>,
+    pub model: Option<String>,
+    pub thinking: Option<String>,
+    pub mode: Option<String>,
+}
+
 /// The agent types this machine can run, and the composer behind them.
 ///
 /// Held by the coordinator, one per process, because everything it owns —
@@ -1192,6 +1202,138 @@ impl Agents {
         let store =
             ScopedProfileStore::new(&global, scoped.as_ref().map(|it| it as &dyn ProfileStore));
         flattened(&store, id).filter(|record| record.disabled != Some(true))
+    }
+
+    /// How an agent runs that a space starts in `project`: with the definition and the defaults of
+    /// the user, and in a permission mode that asks. The error is a sentence for the script, so it
+    /// holds no path. `fallback` is the agent type of a start that names none.
+    ///
+    /// The mode is always a named one. Without a name, a confined run gets the unattended mode of
+    /// its harness ([`Self::compose_run`]), and the configuration of the harness could name one too.
+    pub(crate) fn run_for_space(
+        &self,
+        project: ProjectId,
+        local_agents: Option<&Path>,
+        start: &kubiq_spaces::agent_runs::Start,
+        fallback: Option<String>,
+    ) -> Result<SpaceRun, String> {
+        use kubiq_spaces::manifest::NO_MCPS;
+        let global_store = self.definition_store();
+        let project_store = self.project_definition_store(project);
+        let global = crate::trust::SnapshotProfiles::new(
+            crate::trust::read_definitions(&global_store.records_root),
+            &global_store,
+        );
+        let mut records = crate::trust::read_definitions(&project_store.records_root);
+        records.extend(crate::trust::local_records(local_agents, &records));
+        let own = crate::trust::SnapshotProfiles::new(records, &project_store);
+        let store = ScopedProfileStore::new(&global, Some(&own));
+
+        // `compose_run` selects `default` by itself for a run that names no definition.
+        let id = start.definition.as_deref().unwrap_or("default");
+        let record = flattened(&store, id);
+        if let Some(named) = &start.definition
+            && record.as_ref().is_none_or(|it| it.disabled == Some(true))
+        {
+            return Err(format!(
+                "there is no agent definition `{named}`, or it is off."
+            ));
+        }
+        // `compose_run` checks it again, on what it then uses.
+        let chain = agent_manager::profile::resolve_chain(&store, id).unwrap_or_default();
+        let untrusted = chain
+            .iter()
+            .filter_map(|link| own.profile(&link.id).ok().flatten())
+            .any(|it| !crate::trust::definition_trusted(&self.root, project, &it));
+        if untrusted {
+            return Err(format!(
+                "the user has not trusted the agent definition `{id}` of this project."
+            ));
+        }
+
+        let of_record = record.as_ref().and_then(|it| it.harness.clone());
+        let wanted = match &start.definition {
+            Some(_) => of_record.clone().or_else(|| start.harness.clone()),
+            None => start.harness.clone().or_else(|| of_record.clone()),
+        };
+        let wanted = wanted.or(fallback).ok_or("name a `harness`.")?;
+        let harness =
+            harness::resolve(&wanted).ok_or_else(|| format!("there is no harness `{wanted}`."))?;
+        if let Some(asked) = &start.harness
+            && !self.same_harness(asked, &wanted)
+        {
+            return Err(format!("the definition `{id}` is for another harness."));
+        }
+        let agent_type = harness.id();
+        let io = harness.io_support();
+        if !io.structured || !io.multi_turn {
+            return Err(format!(
+                "{} cannot hold a conversation.",
+                harness.display_name()
+            ));
+        }
+        // What the record says belongs to its own harness.
+        let record = record.filter(|_| {
+            of_record
+                .as_deref()
+                .is_none_or(|it| self.same_harness(it, &agent_type))
+        });
+
+        let mode = record
+            .as_ref()
+            .and_then(|it| it.mode.clone())
+            .filter(|mode| harness.accepts_mode(mode))
+            .or_else(|| harness.asking_mode().map(str::to_string));
+        match &mode {
+            Some(mode) if harness.skips_permissions(mode) => {
+                return Err(format!(
+                    "the definition `{id}` runs in the permission mode `{mode}`, which asks for nothing. A space cannot start such an agent."
+                ));
+            }
+            None if harness.unattended_mode().is_some() => {
+                return Err(format!(
+                    "{} has no permission mode that asks.",
+                    harness.display_name()
+                ));
+            }
+            _ => {}
+        }
+
+        let catalog = Catalog::new(&self.root).registry_for(Some(project));
+        for name in canonical_mcps(start.mcps.clone()) {
+            if NO_MCPS.contains(&name.as_str()) {
+                return Err(format!(
+                    "an agent of a space cannot have the server `{name}`."
+                ));
+            }
+            let known = crate::mcp::knows(&name)
+                || matches!(
+                    agent_manager::registry::Registry::mcp(&catalog, &name),
+                    Ok(Some(_))
+                );
+            if !known {
+                return Err(format!("there is no MCP server `{name}`."));
+            }
+        }
+        // `compose_run` gives a run the own servers of Kubiq only out of a definition with a name.
+        let brings = record.as_ref().filter(|_| start.definition.is_some());
+        let brings = brings.and_then(|it| it.defaults.mcps.clone());
+        let mut brings = canonical_mcps(brings.unwrap_or_default()).into_iter();
+        if let Some(name) = brings.find(|it| NO_MCPS.contains(&it.as_str())) {
+            return Err(format!(
+                "the definition `{id}` has the server `{name}`, which an agent of a space cannot have."
+            ));
+        }
+
+        let defaults = record.as_ref().map(|it| it.defaults.clone());
+        let defaults = defaults.unwrap_or_default();
+        Ok(SpaceRun {
+            agent_type,
+            account: record.and_then(|it| it.account),
+            model: start.model.clone().or(defaults.model),
+            thinking: defaults.thinking,
+            mode,
+        })
     }
 
     /// Whether an illustrator can run on `agent_type`: it answers over a bridge, and it can run
@@ -4388,6 +4530,88 @@ mod tests {
             "echo".to_string(),
         )]));
         agents
+    }
+
+    /// What a space may start: the account and the mode of the user, never a mode that asks for
+    /// nothing, a server that is refused, or a definition of the project that nobody trusts.
+    #[test]
+    fn a_space_starts_an_agent_with_the_defaults_of_the_user_and_a_mode_that_asks() {
+        use kubiq_spaces::agent_runs::Start;
+        let root = tempfile::TempDir::new().unwrap();
+        let agents = with_a_harness(root.path());
+        let project = ProjectId::generate();
+        let saved = |id: &str, change: &dyn Fn(&mut AgentDefinition)| {
+            let mut definition = a_definition(id);
+            change(&mut definition);
+            agents.save_definition(definition).unwrap();
+        };
+        saved("careful", &|it| {
+            it.mode = Some("plan".into());
+            it.account = Some("work".into());
+            it.model = Some("big".into());
+        });
+        saved("silent", &|_| {});
+        saved("bypass", &|it| it.mode = Some("bypassPermissions".into()));
+        saved("shouting", &|it| it.mode = Some("BYPASSPERMISSIONS".into()));
+        saved("classified", &|it| it.mode = Some("auto".into()));
+        saved("off", &|it| it.disabled = true);
+        saved("boss", &|it| it.mcps = vec!["kubiq-mission".into()]);
+        saved("driver", &|it| it.mcps = vec!["kubiq-spaces".into()]);
+        saved("theirs", &|it| it.project = Some(project));
+        let run = |change: &dyn Fn(&mut Start), fallback: Option<&str>| {
+            let mut start = Start::default();
+            change(&mut start);
+            agents.run_for_space(project, None, &start, fallback.map(str::to_string))
+        };
+        let of = |id: &str| run(&|it| it.definition = Some(id.into()), None);
+
+        let careful = of("careful").unwrap();
+        assert_eq!(careful.agent_type, "claude-code");
+        assert_eq!(careful.mode.as_deref(), Some("plan"));
+        assert_eq!(careful.account.as_deref(), Some("work"));
+        assert_eq!(careful.model.as_deref(), Some("big"));
+        // A mode is always named, or a confined run gets the unattended one.
+        let asks = |run: SpaceRun| run.mode.unwrap() == "manual";
+        assert!(asks(of("silent").unwrap()));
+        assert!(asks(run(&|_| {}, Some("claude-code")).unwrap()));
+        assert!(run(&|_| {}, None).is_err());
+        assert!(run(&|it| it.harness = Some("codex".into()), None).is_ok());
+
+        for (id, why) in [
+            ("bypass", "asks for nothing"),
+            ("shouting", "asks for nothing"),
+            ("classified", "asks for nothing"),
+            ("off", "is off"),
+            ("nobody", "no agent definition"),
+            ("boss", "kubiq-mission"),
+            ("driver", "kubiq-spaces"),
+        ] {
+            let error = of(id).unwrap_err();
+            assert!(error.contains(why), "{id}: {error}");
+        }
+        let error = run(
+            &|it| {
+                it.definition = Some("careful".into());
+                it.harness = Some("codex".into());
+            },
+            None,
+        );
+        assert!(error.unwrap_err().contains("another harness"));
+        for (name, ok) in [
+            ("kubiq-notebook", true),
+            ("nothing-here", false),
+            ("kubiq-spaces", false),
+            ("kubiq-discovery", false),
+            ("kubiq-canvas-page", false),
+        ] {
+            let found = run(&|it| it.mcps = vec![name.into()], Some("claude-code"));
+            assert_eq!(found.is_ok(), ok, "{name}: {found:?}");
+        }
+
+        // Kubiq wrote it, so it is trusted until something else changes it.
+        assert!(of("theirs").is_ok());
+        std::fs::remove_file(crate::trust::path(root.path(), project)).unwrap();
+        assert!(of("theirs").unwrap_err().contains("has not trusted"));
     }
 
     /// A bare definition of `id`, for the tests above: the one harness they all pin to, nothing
