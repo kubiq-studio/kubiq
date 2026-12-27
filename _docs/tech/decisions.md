@@ -6407,6 +6407,7 @@ says only that a click is worth trying.
 jumping. A reference to a name that the buffer defines never reaches the project, so a local
 definition hides one with the same name in another file. A click on a definition that the symbol
 table lists does reach the project, for its references. A click on a local or a parameter does not.
+The project answers from the files on disk, so a use that is not saved is not in that list.
 
 ### D259 — One leaf crate owns symbol extraction
 

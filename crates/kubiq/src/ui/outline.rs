@@ -104,7 +104,8 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
     let filtered = !filter.trim().is_empty() || !app.outline_hidden.is_empty();
     let count = match filtered {
         true => {
-            let shown: usize = rows.iter().filter(|row| !row.dim).map(symbols_in).sum();
+            // Counted with every fold open: a fold hides a symbol, and the filter still passes it.
+            let shown = passing(&tree_rows(&app.outline, &options, |_| false));
             format!("{shown} of {}", app.outline.len())
         }
         false => format!("{} symbols", app.outline.len()),
@@ -181,14 +182,12 @@ fn row_of(defs: &[Def], rows: &[TreeRow], mut index: usize) -> Option<usize> {
     }
 }
 
-/// How many symbols a row counts for. A heading counts none, and a set of overloads counts its
-/// members only while they have no rows of their own.
-fn symbols_in(row: &TreeRow) -> usize {
-    match row.item {
-        Item::Def(_) => 1,
-        Item::Overloads { count, .. } if !row.open => count,
-        Item::Overloads { .. } | Item::Group { .. } => 0,
-    }
+/// How many symbols pass the filter, from rows with every fold open. A group and a set of overloads
+/// are not symbols, and a dim row is there only for what is under it.
+fn passing(rows: &[TreeRow]) -> usize {
+    rows.iter()
+        .filter(|row| !row.dim && matches!(row.item, Item::Def(_)))
+        .count()
 }
 
 // ── Above the tree ──────────────────────────────────────────────────
@@ -748,7 +747,12 @@ fn chips(def: &Def, item: &Item) -> Vec<AnyElement> {
 
 /// An annotation without its arguments. The row's tooltip has them.
 fn short_annotation(text: &str) -> String {
-    text.split('(').next().unwrap_or(text).trim().to_string()
+    let Some((name, _)) = text.split_once('(') else {
+        return text.trim().to_string();
+    };
+    // Rust, C# and PHP write one in brackets: `#[derive(Debug)]`.
+    let close = if name.contains('[') { "]" } else { "" };
+    format!("{}{close}", name.trim())
 }
 
 fn chip(text: String, ink: Rgba) -> AnyElement {
@@ -1109,6 +1113,33 @@ public class NoticeService {
         };
         assert_eq!(codes(JAVA, "java"), ["m:", "c:", "@Service"]);
         assert_eq!(codes("# A\n\n```sql\nx\n```\n", "md"), ["#2", "code:"]);
+    }
+
+    #[test]
+    fn the_count_is_of_the_symbols_that_pass() {
+        let defs = kubiq_code::outline(JAVA, "java");
+        let count = |filter, hidden: &[DefKind]| {
+            let options = TreeOptions {
+                filter,
+                by_name: false,
+                by_kind: true,
+                hidden: &hidden.iter().copied().collect(),
+            };
+            passing(&tree_rows(&defs, &options, |_| false))
+        };
+        assert_eq!(count("", &[]), defs.len());
+        assert_eq!(count("of", &[]), 2, "both overloads, and not their set");
+        assert_eq!(count("", &[DefKind::Method]), defs.len() - 3);
+    }
+
+    #[test]
+    fn a_chip_closes_the_bracket_it_opens() {
+        assert_eq!(
+            short_annotation("@Transactional(readOnly = true)"),
+            "@Transactional"
+        );
+        assert_eq!(short_annotation("#[derive(Debug)]"), "#[derive]");
+        assert_eq!(short_annotation("[Serializable]"), "[Serializable]");
     }
 
     #[test]
