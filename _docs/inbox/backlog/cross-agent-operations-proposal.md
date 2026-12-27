@@ -3,7 +3,7 @@ id: inbox-cross-agent-operations
 title: Proposal — cross-agent operations, and one Kubiq agent over every project
 kind: proposal
 status: proposal
-summary: How a hosted agent starts, messages, inspects and stops other hosted agents on any harness, whether a child is interactive or runs in the background, and how one Kubiq-scoped agent reaches the tasks, wiki, runtime state and agents of every project and opens a closed project after the user confirms.
+summary: How a hosted agent starts, messages, inspects and stops other hosted agents on any harness, whether a child is interactive or runs in the background, and how one Kubiq-scoped agent reaches the tasks, wiki, runtime state and agents of each open project, lists the projects in history, and proposes to open one or to create a new one.
 read_when: you are deciding how one hosted agent starts, messages or inspects another, what a background agent is, or how an agent reaches a project it was not started in
 updated: 2026-12-27
 depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-portability, inbox-hitl-dialogs, inbox-message-queue-steering, inbox-conversation-record, inbox-mission, feat-workbench-teams, tech-transport, tech-decisions]
@@ -48,7 +48,8 @@ Four facts from the code shape the design:
 - **A conversation needs a window.** The pump ends when its window is gone. An agent can start only
   in a project that a window holds.
 - **Tasks and the wiki do not need a window.** `Work::tasks` and `Kb::sources` load by project id, so
-  they can answer for a closed project.
+  they can answer for a closed project. The Kubiq agent does not use this: a closed project is only
+  listed (§7.2).
 
 ### The precedent to respect
 
@@ -85,7 +86,11 @@ parent, because both share one identity.
 
 ## 3. Messages and results
 
-**One inbox for each agent, in the host.** `agent_send` appends a message and returns. The run loop
+**Delivery is automatic. An agent never reads an inbox, and there is no tool to read one.** The host
+pushes the messages in as a turn, the way a prompt from the user arrives. The harness needs no
+support for this, and a model cannot forget to look. The sender and the recipient do nothing more.
+
+**One inbox for each agent, in the host.** It is a waiting queue. `agent_send` appends a message and returns. The run loop
 delivers when the recipient is between turns. All the waiting messages go as one turn.
 
 ```text
@@ -204,7 +209,7 @@ ends it.
 
 ## 7. The Kubiq agent
 
-One agent coordinates the agents of each project. It is a **global definition with the reach
+One agent coordinates the agents of each open project. It is a **global definition with the reach
 `kubiq`**, and not a new kind of agent. Kubiq ships one, disabled, with a prompt that says: delegate,
 do not edit code.
 
@@ -233,19 +238,24 @@ For a caller with the reach `kubiq`, the listener does two things:
 2. `tools/call` removes the argument, resolves it by name or id, and replaces `facts.project`. The
    handler does not change.
 
+**Only an open project answers.** A project is open when a window holds it. For a project in history
+the call is refused, and the refusal names `project_open`. The user closed that project, so its tasks,
+its wiki and its agents are out of reach until the user opens it again. The host checks this on each
+call, so the access ends when the user closes the project.
+
 The coordinator publishes a snapshot of the catalogue for this, so a call does not wait for the run
 loop.
 
-| Server | From another project | Project closed |
-|---|---|---|
-| `manage-kubiq-tasks` | Read and write. No delete | Yes |
-| `kubiq-kb` (the wiki) | Read. Write where the source permits it | Yes |
-| `kubiq-doc` | Read plans and documents, reply to annotations | Yes |
-| `project-info` | Read | Yes, without live values |
-| `kubiq-tests` | Read results. Start a run | Results only |
-| `kubiq-items` | A later phase. It resolves from a workspace | — |
-| `kubiq-agents` | All tools | List only. A spawn needs an open project |
-| SQL, stores, API, browser, remote | **Not in the first version** | — |
+| Server | From another open project |
+|---|---|
+| `manage-kubiq-tasks` | Read and write. No delete |
+| `kubiq-kb` (the wiki) | Read. Write where the source permits it |
+| `kubiq-doc` | Read plans and documents, reply to annotations |
+| `project-info` | Read |
+| `kubiq-tests` | Read results. Start a run |
+| `kubiq-agents` | All tools |
+| `kubiq-items` | A later phase. It resolves from a workspace |
+| SQL, stores, API, browser, remote | **Not in the first version** |
 
 SQL and the stores stay out because their access level was a choice for the agents of one project.
 The Kubiq agent asks an agent in that project.
@@ -259,9 +269,12 @@ A second server, `kubiq-projects`, for the reach `kubiq` only:
 
 | Tool | Does |
 |---|---|
-| `project_list` | Each project: open, closed or missing, the last opening, task counts by status, live agents, agents that need the user |
-| `project_overview` | One project: the board, the mission phases, the wiki sources, the branch and its changes, the agents with their digest |
-| `project_open` | Opens a closed project, after the user confirms |
+| `project_list` | The open projects, with task counts by status, live agents and agents that need the user. The projects in history, with name, folder, last opening and whether the folder is there. Nothing else |
+| `project_overview` | One open project: the board, the mission phases, the wiki sources, the branch and its changes, the agents with their digest |
+| `project_open` | Proposes to open a project from history |
+| `project_create` | Proposes a new project |
+
+The last two are proposals. Nothing happens until the user confirms.
 
 **`project_open`**
 
@@ -273,20 +286,34 @@ A second server, `kubiq-projects`, for the reach `kubiq` only:
    opens and also activates, so this needs a variant that does not activate.
 5. The answer arrives as the next turn, and the agent can spawn there.
 
-It never takes a project from another window. It never answers the trust prompt of `D230`. A missing
+`project_open` never takes a project from another window. It never answers the trust prompt of `D230`. A missing
 folder, and a project on a drone, are refused in the first version. There is no tool that closes a
 project.
+
+**`project_create`** has the same dialog and one of three sources:
+
+| Source | On **Create** |
+|---|---|
+| A folder that exists | `AddProject`, as the picker does |
+| A repository URL | `CloneRepo`, with a connection that the user has |
+| A new folder | The host makes the folder, and `git init` if the proposal says so. This is new: `AddProject` refuses a path that does not exist, and never creates one |
+
+1. The proposal holds the name, the location, the source and the reason. It can also hold the first
+   tasks. The dialog shows all of it.
+2. The user can edit the name and the location before **Create**, or choose **Don't create**.
+3. A new folder must not exist or must be empty. Nothing is overwritten.
+4. The project opens behind the project on screen, and the first tasks go on its board.
+5. The answer arrives as the next turn. A clone answers when it ends. No agent starts by itself.
 
 ### 7.4 One example
 
 > *User:* "Find out why the release is late, and get the API fix going."
 
-1. `project_list` shows `web`, open, with an agent in `needs_you`, and `api`, closed, with two blocked
-   tasks.
+1. `project_list` shows `web`, open, with an agent in `needs_you`, and `api` in history.
 2. `agent_inspect(web/claude)` shows a permission prompt open for 40 minutes. The Kubiq agent tells
    the user. It cannot answer it.
-3. `project_overview(api)` and a wiki read name the blocked task and its cause.
-4. `project_open(api)` raises the dialog. The user chooses **Open**.
+3. `project_open(api)` raises the dialog. The user chooses **Open**.
+4. `project_overview(api)` and a wiki read name the blocked task and its cause.
 5. `agent_spawn(definition: fixer, project: api, task: T-41)` starts a background child.
 6. The child reports `question`. The Kubiq agent answers from the wiki with `agent_send`.
 7. The child reports `done`. The Kubiq agent moves the task to *in review* and tells the user.
@@ -328,12 +355,12 @@ Each phase is useful alone.
 | 1 | **See** | `AgentDigest`, the PID in the bridge, `agent_list`, `agent_inspect`, the field `reach`. Read only |
 | 2 | **Talk** | The inbox, `agent_send`, hop limit, message headers, the inbox count on a card |
 | 3 | **Start** | `agent_spawn`, `agent_report`, `agent_stop`, `interaction`, `delegates`, limits, lineage, edges in Teams |
-| 4 | **Every project** | The `project` argument, `kubiq-projects`, `project_open` |
+| 4 | **Every open project** | The `project` argument with the open check, `kubiq-projects`, `project_open`, `project_create` |
 | 5 | **The Kubiq agent** | The system project, the shipped definition, its chat in Control |
 | 6 | **Later** | SQL and stores across projects, token budgets, drone projects, the CLI |
 
 Phase 4 needs phase 1 only. If the Kubiq agent matters most, build
-1, 4 and 5 first: it then sees each project and writes tasks, and it cannot start agents.
+1, 4 and 5 first: it then sees each open project and writes its tasks, and it cannot start agents.
 
 ## 10. Decisions to take
 
