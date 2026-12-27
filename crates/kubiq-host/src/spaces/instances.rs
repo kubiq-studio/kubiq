@@ -53,7 +53,7 @@ impl Lists {
 
     #[cfg(feature = "db")]
     fn databases(&self) -> Result<Vec<Instance>, String> {
-        use crate::mcp::sql::space::{address, instance_id};
+        use crate::mcp::sql::space::{address, instance_id, opens};
         let Some(db) = self.shared.desk().and_then(|desk| desk.databases()) else {
             return Ok(Vec::new());
         };
@@ -61,11 +61,12 @@ impl Lists {
             let all = db.definitions(project, folder);
             let row = |c: &crate::db::store::StoredConnection| {
                 let driver = format!("{:?}", c.config.kind).to_lowercase();
+                let place = opens(c).into_iter().chain([address(c)]);
                 [
                     instance_id(project, c),
                     c.config.name.clone(),
                     driver,
-                    address(c),
+                    place.collect::<Vec<_>>().join(" · "),
                 ]
             };
             all.iter().map(row).collect()

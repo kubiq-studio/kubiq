@@ -42,9 +42,11 @@ impl InstanceKind {
     fn gives(self, server: &str) -> &'static str {
         match (self, server) {
             (InstanceKind::Database, "kubiq-sql-write") => {
-                "Read the selected database. Each change needs your confirmation."
+                "Read the selected database. A connection without a database opens all databases of the server that the account can read. Each change needs your confirmation."
             }
-            (InstanceKind::Database, _) => "Read the selected database.",
+            (InstanceKind::Database, _) => {
+                "Read the selected database. A connection without a database opens all databases of the server that the account can read."
+            }
             (InstanceKind::Store, "kubiq-store-write") => {
                 "Read the selected store. Each change needs your confirmation."
             }

@@ -9,8 +9,8 @@ use kubiq_proto::ids::ProjectId;
 use serde_json::Value;
 
 use super::confirm::{PendingWrite, Write};
-use super::{AgentFacts, SqlReach, Who, engine, run_write};
-use crate::db::agent::definition;
+use super::{AgentFacts, Args, SqlReach, Who, engine, resolve, run_write};
+use crate::db::agent::{AgentConn, definition};
 use crate::db::store::StoredConnection;
 use crate::mcp::space_user::{Pickable, SpaceUser, Step, one_line};
 
@@ -94,6 +94,78 @@ pub(super) fn scoped(
     }))
 }
 
+/// The database that binds a space on this connection. `None` when the connection names none, or is one
+/// file.
+fn own_database(kind: DbKind, database: Option<&str>) -> Option<&str> {
+    database.filter(|name| kind != DbKind::Sqlite && !name.is_empty())
+}
+
+/// Refuse another database of the same server than the one that the user selected.
+pub(super) fn same_database(conn: &AgentConn, wanted: Option<&str>) -> Result<(), String> {
+    match (own_database(conn.kind, conn.database.as_deref()), wanted) {
+        (Some(own), Some(other)) if own != other => Err(format!(
+            "not allowed: the database '{other}'. The selected connection '{}' is for the database '{own}' only",
+            conn.name
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The arguments of a call of a space, with the connection and the database that they mean written into
+/// them, or an error when they name another database of the server. `None` for an agent, and when the
+/// connection names no database.
+pub(super) fn on_its_database(
+    write: bool,
+    tool: &str,
+    who: &Who,
+    arguments: &Value,
+    reach: &SqlReach,
+) -> Result<Option<Value>, String> {
+    if !who.space {
+        return Ok(None);
+    }
+    let args = Args(arguments);
+    let named = args.optional("connection")?;
+    // A text that nobody ties to a connection stays without one.
+    if named.is_none() && matches!(tool, "preview_changes" | "analyze_plan") {
+        return Ok(None);
+    }
+    // Without a connection the tool gives the reason itself, or it needs none.
+    let Ok(conn) = resolve(write, who, reach, named) else {
+        return Ok(None);
+    };
+    let Some(own) = own_database(conn.kind, conn.database.as_deref()) else {
+        return Ok(None);
+    };
+    same_database(&conn, args.optional("database")?.as_deref())?;
+    // `object_properties` and `object_ddl` name a database as the object.
+    if arguments["kind"].as_str().map(str::trim) == Some("database") {
+        same_database(&conn, args.optional("name")?.as_deref())?;
+    }
+    let mut bound = arguments.clone();
+    if let Value::Object(map) = &mut bound {
+        map.insert("connection".into(), conn.id.to_string().into());
+        map.insert("database".into(), own.into());
+    }
+    Ok(Some(bound))
+}
+
+/// What a selection of this connection opens, for the user alone.
+pub(crate) fn opens(conn: &StoredConnection) -> Option<String> {
+    let c = &conn.config;
+    let own = own_database(c.kind, c.database.as_deref());
+    Some(match (c.kind, own) {
+        (DbKind::Sqlite, _) => return None,
+        (_, None) => "all databases of the server that the account can read".into(),
+        // One statement can name tables of each of them.
+        (DbKind::MySql | DbKind::MsSql | DbKind::Databricks, Some(own)) => format!(
+            "database {}, and SQL text can name the other databases that the account can read",
+            one_line(own)
+        ),
+        (_, Some(own)) => format!("database {}", one_line(own)),
+    })
+}
+
 /// Ask the user, and run exactly what the dialog showed. The answer is the one of the call.
 pub(super) fn confirmed(
     user: &SpaceUser,
@@ -111,7 +183,7 @@ pub(super) fn confirmed(
         Write::Maintenance { .. }
         | Write::Import { .. }
         | Write::Utility { .. }
-        | Write::File { .. } => return Err(format!("`{}` is not for a space.", write.tool)),
+        | Write::File { .. } => return Err(format!("not allowed in a space: `{}`.", write.tool)),
     };
     if write.conn.kind == DbKind::Sqlite {
         for sql in &write.preview {

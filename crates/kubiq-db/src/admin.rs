@@ -99,6 +99,47 @@ impl AdminBatch {
         }
     }
 
+    /// The database that the batch runs in, for a person to read before it runs: `named` by the
+    /// caller, else what the run takes with none named. For PostgreSQL that is
+    /// [`pg::objects::batch_database`], and for SQL Server a change can move the session
+    /// ([`mssql::change::batch_database`]). `configured` is the database of the connection. `None`: the
+    /// session keeps the one that it has. An error says why the batch cannot run.
+    pub fn runs_in(
+        &self,
+        named: Option<&str>,
+        configured: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let some = |name: Option<&str>| name.filter(|n| !n.is_empty()).map(str::to_string);
+        let (named, configured) = (some(named), some(configured));
+        match self {
+            AdminBatch::Pg(changes) => {
+                let own = || pg::objects::batch_database(changes).map(str::to_string);
+                Ok(named.or_else(own).or(configured))
+            }
+            AdminBatch::Ms(changes) => {
+                let current = named.or(configured);
+                let target = mssql::change::batch_database(changes, current.as_deref());
+                let target = target.map_err(|(at, e)| format!("change {}: {e}", at + 1))?;
+                Ok(target.or(current))
+            }
+        }
+    }
+
+    /// Each database that a change names, once.
+    pub fn databases(&self) -> Vec<&str> {
+        let all: Vec<_> = match self {
+            AdminBatch::Pg(all) => all.iter().filter_map(pg::objects::database_of).collect(),
+            AdminBatch::Ms(all) => all.iter().filter_map(mssql::change::database_of).collect(),
+        };
+        let mut out: Vec<&str> = Vec::new();
+        for name in all {
+            if !name.is_empty() && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+        out
+    }
+
     /// Whether the batch can run inside one transaction.
     pub fn is_transactional(&self) -> bool {
         match self {
@@ -204,6 +245,50 @@ mod tests {
                 ..IndexDef::default()
             },
         }
+    }
+
+    #[test]
+    fn a_batch_names_the_database_that_it_runs_in() {
+        let runs = |batch: &AdminBatch, named, own| batch.runs_in(named, own).unwrap();
+        let some = |name: &str| Some(name.to_string());
+        let table = AdminBatch::Pg(vec![concurrent()]);
+        assert_eq!(runs(&table, None, Some("shop")), some("shop"));
+        assert_eq!(runs(&table, Some("hr"), Some("shop")), some("hr"));
+        assert_eq!(runs(&table, Some(""), None), None);
+        assert!(table.databases().is_empty());
+        // A change of a database runs in the maintenance database, not in the one of the connection.
+        let of = |name: &str| PgChange::DropDatabase {
+            name: name.into(),
+            force: false,
+        };
+        let drop = AdminBatch::Pg(vec![of("old"), of("old")]);
+        assert_eq!(runs(&drop, None, Some("shop")), some("postgres"));
+        assert_eq!(runs(&drop, Some("hr"), Some("shop")), some("hr"));
+        assert_eq!(drop.databases(), ["old"]);
+        // SQL Server goes to the database whose names a change carries.
+        let add = |database: &str| MsChange::AddColumn {
+            table: mssql::change::TableTarget {
+                database: database.into(),
+                schema: "dbo".into(),
+                name: "t".into(),
+            },
+            column: mssql::change::ColumnDef {
+                name: "c".into(),
+                data_type: "int".into(),
+                ..Default::default()
+            },
+        };
+        let ms = AdminBatch::Ms(vec![add("hr")]);
+        assert_eq!(runs(&ms, None, Some("shop")), some("hr"));
+        assert_eq!(runs(&ms, Some("shop"), None), some("hr"));
+        assert_eq!(runs(&ms, None, Some("HR")), some("HR"));
+        assert_eq!(ms.databases(), ["hr"]);
+        let two = AdminBatch::Ms(vec![add("hr"), add("shop")]);
+        assert!(
+            two.runs_in(None, None)
+                .unwrap_err()
+                .starts_with("change 2: ")
+        );
     }
 
     #[test]

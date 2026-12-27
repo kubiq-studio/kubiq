@@ -295,6 +295,69 @@ enum Root {
     Picked(Arc<PickedFile>),
 }
 
+/// The folder in a project where Kubiq keeps its own files. Some of them say what runs without a
+/// question: the policy of a notebook, the evidence and the saved variables of a runbook.
+const OWN_FOLDER: &str = ".kubiq";
+const OWN_FILES: &str = "`.kubiq` holds the files of Kubiq. Only Kubiq and the user change them.";
+
+fn is_own(name: &std::ffi::OsStr) -> bool {
+    // Some systems compare names without case.
+    name.to_string_lossy().to_lowercase() == OWN_FOLDER
+}
+
+/// Refuse a change of `path` for a space when it is in [`OWN_FOLDER`], by its name or through a
+/// link, also when it is not there yet. Every power that writes, makes, renames or removes a file asks
+/// here. `base` is the project or the source that the call works in, and only what is under it counts:
+/// the source itself can be a clone that Kubiq keeps in that folder.
+pub fn not_own(base: Option<&Path>, path: &Path) -> Result<(), String> {
+    let root = base.and_then(|base| base.canonicalize().ok());
+    let under = |path: &Path| {
+        let mut bases = [base, root.as_deref()].into_iter().flatten();
+        let rest = bases.find_map(|base| path.strip_prefix(base).ok());
+        let mut parts = rest.unwrap_or(path).components();
+        parts.any(|part| matches!(part, Component::Normal(name) if is_own(name)))
+    };
+    // The deepest part that is there says where the rest will be.
+    let real = path.ancestors().find_map(|part| part.canonicalize().ok());
+    // The folder itself can be a link to a folder with another name.
+    let linked = root.as_ref().map(|root| root.join(OWN_FOLDER));
+    let linked = linked.and_then(|own| own.canonicalize().ok());
+    let inside =
+        |real: &PathBuf| under(real) || linked.as_ref().is_some_and(|own| real.starts_with(own));
+    match under(path) || real.as_ref().is_some_and(inside) {
+        true => Err(OWN_FILES.into()),
+        false => Ok(()),
+    }
+}
+
+/// [`not_own`] for a rename or a removal of a whole folder: nothing under it may be of Kubiq either.
+pub fn not_own_tree(base: Option<&Path>, path: &Path) -> Result<(), String> {
+    not_own(base, path)?;
+    let mut folders = vec![path.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        // A link in the tree goes, and what it leads to stays.
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            if is_own(&entry.file_name()) {
+                return Err(OWN_FILES.into());
+            }
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// [`not_own`] for the power `fs`. `$data` is of the space, wherever Kubiq keeps it.
+fn fs_not_own(env: &Env, path: &Path, root: &Root, shown: &str) -> Result<(), CallError> {
+    if matches!(root, Root::Data) {
+        return Ok(());
+    }
+    not_own(env.project.as_deref(), path).map_err(|why| {
+        CallError::not_granted("fs", format!("fs: not allowed: write `{shown}`. {why}"))
+    })
+}
+
 fn fs_denied(env: &Env, real: &Path, path: &str, write: bool) -> CallError {
     let mode = if write { "write" } else { "read" };
     if roots(env, false)
@@ -653,8 +716,11 @@ fn fs_write(env: &Env, path: &str, bytes: &[u8]) -> Answer {
                     at = now;
                 }
             }
+            // First by the given path, because its folder can be missing.
+            fs_not_own(env, &p, &root, path)?;
             let parent = parent.canonicalize().map_err(|e| io(path, e))?;
             let target = parent.join(name);
+            fs_not_own(env, &target, &root, path)?;
             covered(env, &target, &root, true, path)?;
             // The folder was checked. Every step from here goes through it as it is now open.
             let (_folder, through) = held(&parent, path)?;

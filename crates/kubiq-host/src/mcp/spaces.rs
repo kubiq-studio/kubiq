@@ -167,7 +167,7 @@ pub fn call(
                         Some(true) => Ok(json!({ "status": "stopped" })),
                         None => Ok(json!({ "status": "not running" })),
                         Some(false) => Err(format!(
-                            "The space did not end in {} s. Call space_state to see if it still runs.",
+                            "Not stopped after {} s. Call space_state to see the state.",
                             STOP.as_secs()
                         )),
                     }
@@ -184,7 +184,8 @@ pub fn call(
                         })
                     };
                     running.or_else(ended).ok_or_else(|| {
-                        "The space does not run, and no console of it is left. Start it with space_run.".into()
+                        "Not running, and no console is left. Start the space with space_run."
+                            .into()
                     })
                 }
                 "space_eval" => {
@@ -215,7 +216,7 @@ fn odd(reply: &WorkReply) -> String {
 fn mine(space: &Listed) -> Result<(), String> {
     match space.kind {
         Kind::Project | Kind::Mine => Ok(()),
-        _ => Err("This space is not of your project and not of the library. Make your own with space_new.".into()),
+        _ => Err("Not available: only spaces of your project and of the library are. Make your own with space_new.".into()),
     }
 }
 
@@ -225,7 +226,7 @@ fn mine(space: &Listed) -> Result<(), String> {
 fn own(space: &Listed) -> Result<(), String> {
     match space.kind {
         Kind::Project => Ok(()),
-        _ => Err("Code runs only in a space of your project. This one is not in it, and it can have permissions that the user gave to other code.".into()),
+        _ => Err("Not allowed: code runs only in a space of your project. This space is outside it, and can have permissions that the user gave to other code.".into()),
     }
 }
 
@@ -325,7 +326,7 @@ fn state(spaces: &Spaces, place: &Place, path: &str, part: &str) -> Result<Value
         )),
     };
     let found = spaces.with_live(place, path, |_, live, _| read(&live.mirror));
-    let value = found.ok_or("The space does not run. Start it with space_run.")??;
+    let value = found.ok_or("Not running. Start the space with space_run.")??;
     let mut text = serde_json::to_string(&value).map_err(|e| e.to_string())?;
     if text.len() > ANSWER {
         let whole = text.len();
@@ -481,7 +482,7 @@ fn act(spaces: &Spaces, place: &Place, space: &Listed, args: &Value) -> Result<V
 }
 
 fn one(spaces: &Spaces, place: &Place, path: &str, step: &Value) -> Result<(), String> {
-    let gone = "the space does not run. Start it with space_run";
+    let gone = "not running. Start the space with space_run";
     let (kind, body) = testing::parts(step)?;
     match kind {
         "wait" => {
@@ -490,10 +491,10 @@ fn one(spaces: &Spaces, place: &Place, path: &str, step: &Value) -> Result<(), S
         }
         "kubiq" => {
             return Err(
-                "the step `kubiq` is for a test, because a running space has the real Kubiq".into(),
+                "the step `kubiq` is only for a test. A running space uses the real Kubiq".into(),
             );
         }
-        "answer" => return Err("a dialog of a running space is for the user to answer".into()),
+        "answer" => return Err("only the user answers a dialog of a running space".into()),
         "pick" => {
             return Err("only the user selects something for a running space".into());
         }

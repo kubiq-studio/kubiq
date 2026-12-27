@@ -15,7 +15,7 @@ use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::work::Level;
 use kubiq_spaces::dialogs::{AskUser, Confirm};
 use kubiq_spaces::instances::InstanceKind;
-use kubiq_spaces::powers::CallError;
+use kubiq_spaces::powers::{CallError, not_own};
 use kubiq_spaces::proto::Verb;
 use kubiq_spaces::services::Caller;
 use kubiq_spaces::tools::{Tool, ToolHost, known, reads};
@@ -98,7 +98,7 @@ impl Tools {
         let place = self.shared.place(id, None);
         let place = place.ok_or("there is no such project.")?;
         if place.folder.is_none() {
-            return Err("the project is on another machine, and the tools do not reach it.".into());
+            return Err("the project is on another machine, out of reach of the tools.".into());
         }
         Ok(Some(place))
     }
@@ -136,7 +136,7 @@ impl Tools {
                 // A task in a mission can start an agent, and only `agents.start` asks for that.
                 for key in ["parent", "level", "assigned_to"] {
                     if server == MANAGE_KUBIQ_TASKS && given(key).is_some() {
-                        return Err(format!("a space may not set `{key}` of a task."));
+                        return Err(format!("not allowed in a space: `{key}` of a task."));
                     }
                 }
                 if let Some(task) = given("task_id") {
@@ -154,12 +154,15 @@ impl Tools {
                 }
             }
             KUBIQ_SQL_READ | KUBIQ_SQL_WRITE if given("panel").is_some() => {
-                return Err("a space may not open a query panel. Leave `panel` out.".into());
+                return Err("not allowed in a space: a query panel. Leave `panel` out.".into());
             }
             _ => {}
         }
         match &place.folder {
-            Some(folder) => paths_stay(folder, server, args),
+            Some(folder) => {
+                paths_stay(folder, server, args)?;
+                own_files_stay(folder, server, tool, args)
+            }
             None => Ok(()),
         }
     }
@@ -269,7 +272,7 @@ fn paths_stay(folder: &Path, server: &str, args: &Value) -> Result<(), String> {
         // The configuration of another repository is a text of the project, and git reads it.
         KUBIQ_ARCHIFY if given("repo_root").is_some() => {
             return Err(
-                "a space may not set `repo_root`. Without it, the project is the repository."
+                "not allowed in a space: `repo_root`. Without it, the project is the repository."
                     .into(),
             );
         }
@@ -312,6 +315,31 @@ fn paths_stay(folder: &Path, server: &str, args: &Value) -> Result<(), String> {
             }
         }
         _ => {}
+    }
+    Ok(())
+}
+
+/// Refuse a tool that would write into the files of Kubiq in the project. The knowledge base checks its
+/// own paths, because each source has its own folder.
+fn own_files_stay(folder: &Path, server: &str, tool: &str, args: &Value) -> Result<(), String> {
+    let writes = matches!(
+        server,
+        KUBIQ_RUNBOOK
+            | KUBIQ_NOTEBOOK
+            | KUBIQ_ARCHIFY
+            | KUBIQ_DOC
+            | KUBIQ_SQL_READ
+            | KUBIQ_SQL_WRITE
+    );
+    if !writes || reads(server, tool) {
+        return Ok(());
+    }
+    for key in ["path", "dir"] {
+        if let Some(path) = args.get(key).and_then(Value::as_str) {
+            for path in [path.to_string(), path.replace('\\', "/")] {
+                not_own(Some(folder), &folder.join(path))?;
+            }
+        }
     }
     Ok(())
 }
@@ -507,6 +535,61 @@ mod tests {
         ] {
             assert!(check(args.clone()).is_err(), "{args}");
         }
+    }
+
+    #[test]
+    fn no_tool_writes_into_the_files_of_kubiq() {
+        let project = tempfile::tempdir().unwrap();
+        let check = |server: &str, tool: &str, args: Value| {
+            own_files_stay(project.path(), server, tool, &args)
+        };
+        for made in [false, true] {
+            if made {
+                std::fs::create_dir_all(project.path().join(".kubiq/local")).unwrap();
+            }
+            for (server, tool, args) in [
+                (KUBIQ_ARCHIFY, "archify_new", json!({"dir": ".kubiq/local"})),
+                (KUBIQ_ARCHIFY, "archify_new", json!({"dir": "a\\.KUBIQ"})),
+                (
+                    KUBIQ_ARCHIFY,
+                    "archify_render",
+                    json!({"path": ".kubiq/a.archify"}),
+                ),
+                (
+                    KUBIQ_RUNBOOK,
+                    "write_runbook",
+                    json!({"path": ".Kubiq/a.runbook.md"}),
+                ),
+                (
+                    KUBIQ_RUNBOOK,
+                    "request_run",
+                    json!({"path": ".kubiq/a.runbook.md"}),
+                ),
+                (
+                    KUBIQ_NOTEBOOK,
+                    "run_cells",
+                    json!({"path": ".kubiq/a.ipynb"}),
+                ),
+                (KUBIQ_DOC, "write_doc", json!({"path": ".kubiq/plans/a.md"})),
+                (
+                    KUBIQ_SQL_READ,
+                    "save_plan",
+                    json!({"path": "./.kubiq/a.pgplan.md"}),
+                ),
+                (
+                    KUBIQ_SQL_WRITE,
+                    "save_plan",
+                    json!({"path": ".kubiq/a.pgplan.md"}),
+                ),
+            ] {
+                let why = check(server, tool, args.clone()).unwrap_err();
+                assert!(why.contains(".kubiq"), "{tool} {args}: {why}");
+            }
+        }
+        let read = json!({"path": ".kubiq/a.runbook.md"});
+        check(KUBIQ_RUNBOOK, "read_runbook", read).unwrap();
+        check(KUBIQ_ARCHIFY, "archify_new", json!({"dir": "docs/new"})).unwrap();
+        check(KUBIQ_SQL_READ, "save_plan", json!({})).unwrap();
     }
 
     /// The test program gets each id as an argument.

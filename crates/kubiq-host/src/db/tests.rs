@@ -3373,3 +3373,147 @@ fn a_long_value_goes_with_its_connection() {
     *fake.ids.lock().unwrap() = selected(&rig, &["secret"]);
     assert!(space_tool(false, "get_blob", blob, &facts, &reach).is_err());
 }
+
+/// Nothing listens there: a call that is allowed fails at the connection, and a refusal comes before.
+#[cfg(feature = "spaces")]
+fn far_connection(rig: &Rig, name: &str, kind: DbKind, database: Option<&str>) {
+    let mut config = ConnectionConfig::new(kind);
+    config.name = name.into();
+    config.host = Some("127.0.0.1".into());
+    config.port = Some(1);
+    config.user = Some("u".into());
+    config.database = database.map(str::to_string);
+    rig.send(Message::SaveDbConnection {
+        project_id: rig.project,
+        id: None,
+        config: Box::new(config),
+        password: SecretEdit::Set(Secret::new("p")),
+        remember: true,
+        agent: Some(agent(DbAgentAccess::Rw, true, "")),
+        ssh: None,
+        advanced: true,
+    });
+    rig.listed();
+}
+
+#[cfg(feature = "spaces")]
+#[test]
+fn a_space_stays_in_the_database_that_the_connection_names() {
+    use crate::mcp::space_user::Fake;
+    use serde_json::json;
+    let rig = Rig::new();
+    far_connection(&rig, "shop", DbKind::Postgres, Some("shop"));
+    far_connection(&rig, "ms", DbKind::MsSql, Some("shop"));
+    far_connection(&rig, "all", DbKind::Postgres, None);
+    let (reach, _) = plan_reach(&rig);
+    let ids = selected(&rig, &["shop", "ms", "all"]);
+    assert_eq!(ids.len(), 3);
+    let (fake, user) = Fake::user(ids, || Err("Dialog cancelled.".into()));
+    let facts = space_facts(&rig, user);
+    let call = |write, tool: &str, conn: &str, mut args: serde_json::Value| {
+        args["connection"] = conn.into();
+        space_tool(write, tool, args, &facts, &reach).unwrap_err()
+    };
+    for conn in ["shop", "ms"] {
+        for (write, tool, args) in [
+            (false, "query", json!({"sql": "SELECT 1", "database": "hr"})),
+            (
+                false,
+                "query",
+                json!({"sql": "SELECT 1", "database": " hr "}),
+            ),
+            (false, "list_objects", json!({"database": "hr"})),
+            (
+                false,
+                "describe_table",
+                json!({"table": "t", "database": "hr"}),
+            ),
+            (
+                false,
+                "object_ddl",
+                json!({"kind": "database", "name": "hr"}),
+            ),
+            (
+                false,
+                "object_properties",
+                json!({"kind": " database", "name": "hr"}),
+            ),
+            (
+                true,
+                "execute",
+                json!({"statements": ["DELETE FROM t"], "database": "hr"}),
+            ),
+            (
+                true,
+                "apply_changes",
+                json!({"changes": [], "database": "hr"}),
+            ),
+        ] {
+            let why = call(write, tool, conn, args.clone());
+            assert!(
+                why.contains("not allowed: the database 'hr'"),
+                "{conn} {tool} {args}: {why}"
+            );
+        }
+        // Its own name, and no name, go on.
+        for args in [
+            json!({"sql": "SELECT 1", "database": "shop"}),
+            json!({"sql": "SELECT 1"}),
+        ] {
+            let why = call(false, "query", conn, args);
+            assert!(!why.contains("not allowed"), "{why}");
+        }
+    }
+    // A change that names another database in itself.
+    let drop = json!({"changes": [{"DropDatabase": {"name": "hr", "force": false}}]});
+    let why = call(true, "apply_changes", "shop", drop);
+    assert!(why.contains("not allowed: the database 'hr'"), "{why}");
+    assert!(fake.dialogs().is_empty());
+    // A connection without a database is for the whole server, as its row says.
+    let why = call(
+        false,
+        "query",
+        "all",
+        json!({"sql": "SELECT 1", "database": "hr"}),
+    );
+    assert!(!why.contains("not allowed"), "{why}");
+
+    let all = rig.agents().definitions(rig.project, &rig.project_path());
+    let opens = |name: &str| {
+        let conn = all.iter().find(|c| c.config.name == name).unwrap();
+        crate::mcp::sql::space::opens(conn).unwrap()
+    };
+    assert_eq!(opens("shop"), "database shop");
+    assert!(opens("ms").starts_with("database shop, and SQL text can name"));
+    assert!(opens("all").starts_with("all databases of the server"));
+}
+
+/// An agent can keep a plan of another database of the same server.
+#[cfg(feature = "spaces")]
+#[test]
+fn a_plan_of_another_database_is_not_for_a_space() {
+    use crate::mcp::space_user::Fake;
+    use serde_json::json;
+    let rig = Rig::new();
+    far_connection(&rig, "shop", DbKind::Postgres, Some("shop"));
+    let (reach, _) = plan_reach(&rig);
+    let conn = rig.agents().definitions(rig.project, &rig.project_path())[0].id;
+    let (_, user) = Fake::user(selected(&rig, &["shop"]), || Ok(()));
+    let facts = space_facts(&rig, user);
+    let raw = r#"[{"Plan": {"Node Type": "Result", "Total Cost": 0.01, "Plan Rows": 1}}]"#;
+    for (database, good) in [("shop", true), ("hr", false)] {
+        let plan = kubiq_proto::db::DbPlanShared {
+            id: kubiq_proto::ids::DbPlanId::generate(),
+            title: "p".into(),
+            conn: Some(conn),
+            database: Some(database.into()),
+            sql: String::new(),
+            raw: raw.into(),
+            redacted: false,
+        };
+        let id = reach.plans.keep(rig.project, plan).unwrap();
+        let args = json!({"plan": id.to_string()});
+        let got = space_tool(false, "read_plan", args, &facts, &reach);
+        assert_eq!(got.is_ok(), good, "{got:?}");
+    }
+}

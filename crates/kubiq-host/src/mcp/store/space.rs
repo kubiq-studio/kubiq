@@ -145,7 +145,15 @@ impl Frozen {
         // Never through a link that leaves the project, also one made after the call began.
         let source = crate::files::path::resolve(project, src)
             .map_err(|_| format!("'{src}' cannot be read"))?;
-        let from = File::open(&source).map_err(unreadable)?;
+        // Before the open too, because the open of a pipe waits for its other end.
+        if !std::fs::metadata(&source).map_err(unreadable)?.is_file() {
+            return Err(format!("'{src}' is not a file"));
+        }
+        let mut open = File::options();
+        open.read(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut open, libc::O_NONBLOCK);
+        let from = open.open(&source).map_err(unreadable)?;
         if !from.metadata().map_err(unreadable)?.is_file() {
             return Err(format!("'{src}' is not a file"));
         }

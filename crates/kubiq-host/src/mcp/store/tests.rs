@@ -438,6 +438,15 @@ fn a_space_uploads_the_bytes_that_the_dialog_was_about() {
         std::os::unix::fs::symlink(&secret, rig.project_path().join("link")).unwrap();
         outside.push("link");
     }
+    #[cfg(unix)]
+    {
+        // The open of a pipe that nobody writes to does not come back.
+        let pipe = rig.project_path().join("pipe");
+        let name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+        // SAFETY: `name` is a C string that lives over the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        outside.extend(["pipe", "."]);
+    }
     for path in outside {
         let args = json!({"path": path, "root": "su-r", "key": "x"});
         assert!(run(&reach, &facts, true, "upload", args).is_err(), "{path}");

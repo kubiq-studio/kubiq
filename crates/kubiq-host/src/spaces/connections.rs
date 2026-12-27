@@ -95,7 +95,7 @@ fn authorization(
 ) -> Result<String, CallError> {
     if connection.auth == AuthKind::Cli || connection.own_cli {
         return Err(fail(
-            "this connection uses the sign-in of a command line tool. A space cannot use it.",
+            "this connection uses the sign-in of a command line tool, which is not available in a space.",
         ));
     }
     let token = refresh::access_token(settings, store, connection);
@@ -137,7 +137,7 @@ fn unreachable(error: &ureq::Transport, seen: &tls::Seen, late: bool) -> CallErr
 fn timed_out() -> CallError {
     CallError::new(
         Code::Timeout,
-        "connections: the server did not answer in time.",
+        "connections: no answer from the server in time.",
     )
 }
 
@@ -166,7 +166,7 @@ impl Connections {
         let connection = all
             .find(|c| c.id.to_string() == id)
             .ok_or_else(|| CallError::new(Code::NotFound, "connections: this one is gone."))?;
-        let bad = || fail("the address of this connection is not one that a space can use.");
+        let bad = || fail("the address of this connection is not available in a space.");
         let api = Api::of(connection).ok_or_else(bad)?;
         let instance = connection.instance.as_deref();
         let url = providers::api_url(connection.provider, instance, &request.path);

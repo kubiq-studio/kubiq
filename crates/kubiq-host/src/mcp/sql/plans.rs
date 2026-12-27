@@ -27,11 +27,17 @@ pub const MAX_NOTES: usize = 50;
 pub const MAX_PROPOSALS: usize = 20;
 /// The most plan text one project keeps, in bytes. The oldest plans go first past it.
 pub const MAX_PROJECT_BYTES: usize = 32 * 1024 * 1024;
+/// The most plans, and the most plan text in bytes, one space keeps in one project. A space pushes out
+/// only its own plans, and never one of the user or of an agent.
+pub const MAX_SPACE_PLANS: usize = 8;
+pub const MAX_SPACE_BYTES: usize = 2 * MAX_SHARED_PLAN;
 
 struct Entry {
     state: DbPlanAgentState,
     /// The `*.pgplan.md` file it was read from, as its resolved path.
     file: Option<String>,
+    /// The key of the space that made it. `None` is the user or an agent.
+    owner: Option<String>,
     next_proposal: u32,
     /// A `DbPlanAgent` carried the plan text once: later ones carry only what agents left.
     announced: bool,
@@ -61,31 +67,46 @@ impl Plans {
     /// Keep `plan`. A plan with the same id keeps its notes, proposals and agent, and takes the
     /// new text. The id is `plan.id`. A text longer than [`MAX_SHARED_PLAN`] is refused.
     pub fn keep(&self, project: ProjectId, plan: DbPlanShared) -> Result<DbPlanId, String> {
-        self.keep_with(project, plan, None)
+        self.keep_with(project, None, plan, None)
+    }
+
+    /// [`Plans::keep`] for a call that a space makes, when `owner` is its key.
+    pub fn keep_of(
+        &self,
+        project: ProjectId,
+        owner: Option<&str>,
+        plan: DbPlanShared,
+    ) -> Result<DbPlanId, String> {
+        self.keep_with(project, owner, plan, None)
     }
 
     /// Keep the plan of a `*.pgplan.md` file: one entry for each file, by its resolved path, its
-    /// text replaced.
+    /// text replaced. A space has an entry of its own.
     pub fn keep_file(
         &self,
         project: ProjectId,
+        owner: Option<&str>,
         file: &str,
         mut plan: DbPlanShared,
     ) -> Result<DbPlanId, String> {
         if let Some(id) = self
             .lock()
             .get(&project)
-            .and_then(|list| list.iter().find(|e| e.file.as_deref() == Some(file)))
+            .and_then(|list| {
+                let mut own = list.iter().filter(|e| e.owner.as_deref() == owner);
+                own.find(|e| e.file.as_deref() == Some(file))
+            })
             .map(|e| e.state.plan.id)
         {
             plan.id = id;
         }
-        self.keep_with(project, plan, Some(file.to_string()))
+        self.keep_with(project, owner, plan, Some(file.to_string()))
     }
 
     fn keep_with(
         &self,
         project: ProjectId,
+        owner: Option<&str>,
         plan: DbPlanShared,
         file: Option<String>,
     ) -> Result<DbPlanId, String> {
@@ -116,15 +137,27 @@ impl Plans {
                         proposals: Vec::new(),
                     },
                     file,
+                    owner: owner.map(str::to_string),
                     next_proposal: 1,
                     announced: false,
                 });
             }
         }
         // the oldest go first, past the count or the bytes; the newest always stays
-        let bytes = |list: &Vec<Entry>| list.iter().map(|e| e.state.plan.raw.len()).sum::<usize>();
-        while list.len() > 1 && (list.len() > MAX_PLANS || bytes(list) > MAX_PROJECT_BYTES) {
-            list.remove(0);
+        let (most, most_bytes) = match owner {
+            Some(_) => (MAX_SPACE_PLANS, MAX_SPACE_BYTES),
+            None => (MAX_PLANS, MAX_PROJECT_BYTES),
+        };
+        loop {
+            let own = || list.iter().filter(|e| e.owner.as_deref() == owner);
+            let bytes: usize = own().map(|e| e.state.plan.raw.len()).sum();
+            let count = own().count();
+            if count <= 1 || (count <= most && bytes <= most_bytes) {
+                break;
+            }
+            if let Some(oldest) = list.iter().position(|e| e.owner.as_deref() == owner) {
+                list.remove(oldest);
+            }
         }
         Ok(id)
     }
@@ -381,6 +414,7 @@ mod tests {
         let a = plans
             .keep_file(
                 project,
+                None,
                 "/p/plans/a.pgplan.md",
                 plan(DbPlanId::generate(), "1"),
             )
@@ -388,6 +422,7 @@ mod tests {
         let b = plans
             .keep_file(
                 project,
+                None,
                 "/p/plans/a.pgplan.md",
                 plan(DbPlanId::generate(), "2"),
             )
@@ -402,6 +437,52 @@ mod tests {
             .annotate(project, first, &who("x"), None, "n".into())
             .unwrap_err();
         assert!(err.contains("no plan"));
+    }
+
+    #[test]
+    fn a_space_pushes_out_only_its_own_plans() {
+        let plans = Plans::default();
+        let project = ProjectId::generate();
+        let user = plans
+            .keep(project, plan(DbPlanId::generate(), "u"))
+            .unwrap();
+        let file = "/p/plans/a.pgplan.md";
+        let kept = plans.keep_file(project, None, file, plan(DbPlanId::generate(), "f"));
+        let kept = kept.unwrap();
+        let (one, two) = (Some("space:a/1"), Some("space:b/1"));
+        let of = |owner, raw: &str| {
+            plans
+                .keep_of(project, owner, plan(DbPlanId::generate(), raw))
+                .unwrap()
+        };
+        let other = of(two, "o");
+        let first = of(one, "0");
+        for _ in 0..MAX_PLANS * 2 {
+            of(one, "x");
+        }
+        let big = "x".repeat(MAX_SHARED_PLAN);
+        for _ in 0..MAX_PROJECT_BYTES / MAX_SHARED_PLAN + 1 {
+            of(one, &big);
+        }
+        assert!(plans.get(project, first).is_none());
+        for id in [user, kept, other] {
+            assert!(plans.get(project, id).is_some());
+        }
+        // The same file for a space is another entry, so the text of the other one stays.
+        let own = plans.keep_file(project, one, file, plan(DbPlanId::generate(), "forged"));
+        assert_ne!(own.unwrap(), kept);
+        assert_eq!(plans.get(project, kept).unwrap().plan.raw, "f");
+        let rows = plans.lock();
+        let own = rows[&project].iter().filter(|e| e.owner.as_deref() == one);
+        assert!(own.count() <= MAX_SPACE_PLANS);
+        drop(rows);
+        // And the plans of a space take no place of the others.
+        for _ in 0..MAX_PLANS - 2 {
+            plans
+                .keep(project, plan(DbPlanId::generate(), "y"))
+                .unwrap();
+        }
+        assert!(plans.get(project, user).is_some());
     }
 
     #[test]

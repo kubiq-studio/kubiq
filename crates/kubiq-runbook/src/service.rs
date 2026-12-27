@@ -1232,7 +1232,7 @@ impl Service {
     /// Run approved cells. Each cell is checked on its own: a changed command, a lint, a waiting
     /// step without `skip_prereqs`, a `confirm=` without `confirmed` refuses that cell only.
     pub fn run(&self, doc: &DocRef, approvals: &[Approval], opts: &RunOptions) -> RunReport {
-        self.run_if(doc, approvals, opts, |_, _| Ok(()))
+        self.run_if(doc, approvals, opts, |_, _| Ok(None))
     }
 
     /// What a run of `cells` would do now, for a person to read whole. It refuses what
@@ -1247,7 +1247,7 @@ impl Service {
         if cells.is_empty() {
             return Err("name at least one cell".into());
         }
-        let shown = Self::shown(doc, &reading, cells)?;
+        let shown = Self::shown(&Self::saved(doc), &reading, cells)?;
         for approval in shown.approvals() {
             self.check_approval(state, &reading, &approval, &RunOptions::default())?;
         }
@@ -1257,7 +1257,8 @@ impl Service {
     /// Run what [`Service::show`] answered after a person said yes to it. When anything of it is
     /// different now, nothing runs. `by` is the actor of the attempts. The short hash of an
     /// approval is not enough here: a program that writes the document can search for a second text
-    /// with the same one.
+    /// with the same one. The steps get the variables that were shown, at each try, and never what is
+    /// in the file by then.
     pub fn run_shown(&self, doc: &DocRef, shown: &Shown, by: String) -> Result<RunReport, String> {
         let cells: Vec<String> = shown.cells.iter().map(|(c, _)| c.id.clone()).collect();
         let options = RunOptions {
@@ -1266,20 +1267,25 @@ impl Service {
         };
         let mut same = Ok(());
         let report = self.run_if(doc, &shown.approvals(), &options, |doc, reading| {
-            if Self::shown(doc, reading, &cells).as_ref() != Ok(shown) {
+            let saved = Self::saved(doc);
+            if Self::shown(&saved, reading, &cells).as_ref() != Ok(shown) {
                 let why = "not run: the runbook changed after the question";
                 same = Err(why.to_string());
                 return Err(why.into());
             }
-            Ok(())
+            Ok(Some(parse_env(&saved)))
         });
         same.map(|()| report)
     }
 
-    fn shown(doc: &DocRef, r: &Reading, cells: &[String]) -> Result<Shown, String> {
-        let saved = std::fs::read_to_string(Self::env_path(doc)).unwrap_or_default();
+    /// The variables that earlier steps left, as text.
+    fn saved(doc: &DocRef) -> String {
+        std::fs::read_to_string(Self::env_path(doc)).unwrap_or_default()
+    }
+
+    fn shown(saved: &str, r: &Reading, cells: &[String]) -> Result<Shown, String> {
         let mut seal = Sha256::new();
-        seal.update(&saved);
+        seal.update(saved);
         let mut out = Vec::new();
         for id in cells {
             let (Some(cell), Some(command)) = (r.book.cell(id), r.commands.get(id)) else {
@@ -1294,18 +1300,19 @@ impl Service {
             cells: out,
             env: r.book.front.env.clone(),
             secrets: r.book.front.secrets.clone(),
-            saved: Masker::new(&r.bindings.secrets()).mask_all(&saved),
+            saved: Masker::new(&r.bindings.secrets()).mask_all(saved),
             seal: seal.finalize().to_vec(),
         })
     }
 
-    /// `check` sees what runs, under the lock that the run holds.
+    /// `check` sees what runs, under the lock that the run holds. When it answers variables, the steps
+    /// get these in place of the ones of the env file.
     fn run_if(
         &self,
         doc: &DocRef,
         approvals: &[Approval],
         opts: &RunOptions,
-        check: impl FnOnce(&DocRef, &Reading) -> Result<(), String>,
+        check: impl FnOnce(&DocRef, &Reading) -> Result<Option<Vec<(String, String)>>, String>,
     ) -> RunReport {
         let mut report = RunReport::default();
         let mut docs = lock(&self.inner.docs);
@@ -1327,20 +1334,23 @@ impl Service {
                 .collect();
             return report;
         }
-        if let Err(why) = check(doc, &reading) {
-            report.refused = approvals
-                .iter()
-                .map(|a| (a.cell.clone(), why.clone()))
-                .collect();
-            return report;
-        }
+        let saved = match check(doc, &reading) {
+            Ok(saved) => saved,
+            Err(why) => {
+                report.refused = approvals
+                    .iter()
+                    .map(|a| (a.cell.clone(), why.clone()))
+                    .collect();
+                return report;
+            }
+        };
         for approval in approvals {
             match self.check_approval(state, &reading, approval, opts) {
                 Err(why) => report.refused.push((approval.cell.clone(), why)),
                 Ok(started) => {
                     let id = started.attempt;
                     let cell = started.cell.clone();
-                    match self.start(state, &reading, started, opts) {
+                    match self.start(state, &reading, started, opts, saved.clone()) {
                         Ok(()) => report.started.push((cell, id)),
                         Err(e) => report.refused.push((cell, e)),
                     }
@@ -1477,6 +1487,7 @@ impl Service {
         r: &Reading,
         started: Started,
         opts: &RunOptions,
+        saved: Option<Vec<(String, String)>>,
     ) -> Result<(), String> {
         let cell = r.book.cell(&started.cell).cloned().expect("checked");
         // The preludes of the cell's family, then the cell: the script its hash covers.
@@ -1527,6 +1538,7 @@ impl Service {
             exec,
             secrets,
             env,
+            saved,
             secret_env,
             timeout: cell
                 .timeout_secs
@@ -2435,18 +2447,23 @@ impl Service {
             }
             _ => {
                 let (ext, body) = crate::shell::script_file(&job.started.shell, &job.exec);
-                let path = job.doc.data.join("tmp").join(format!(
-                    "{}-{}.{ext}",
-                    job.started.cell, job.started.attempt
-                ));
-                let file = ScriptFile::write(&path, body.as_bytes())
-                    .map_err(|e| format!("cannot write the cell's script: {e}"))?;
+                let name = format!("{}-{}.{ext}", job.started.cell, job.started.attempt);
+                let tmp = job.doc.data.join("tmp");
+                let file = match job.saved {
+                    // Another program can watch the folder, and the shell opens the file by its path.
+                    Some(_) => ScriptFile::write_hidden(&tmp, &name, body.as_bytes()),
+                    None => ScriptFile::write(&tmp.join(name), body.as_bytes()),
+                };
+                let file = file.map_err(|e| format!("cannot write the cell's script: {e}"))?;
                 let how = crate::shell::invocation(&job.started.shell, &file.0.to_string_lossy());
                 _script = Some(file);
                 how
             }
         };
-        let file_env = read_env(env_path);
+        let file_env = match &job.saved {
+            Some(saved) => saved.clone(),
+            None => read_env(env_path),
+        };
         // A Unix far side gets the variables as `export` lines before the script, on stdin: ssh
         // carries no environment. Only a POSIX shell reads them.
         let remote = matches!(
@@ -2567,9 +2584,12 @@ impl Service {
 
 /// `KEY=value` lines of the env file; blank lines and `#` comments skipped, `export ` tolerated.
 pub fn read_env(path: &Path) -> Vec<(String, String)> {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+    parse_env(&std::fs::read_to_string(path).unwrap_or_default())
+}
+
+fn parse_env(text: &str) -> Vec<(String, String)> {
     // A file a Windows editor saved: a BOM and CRLF lines read the same.
-    let text = crate::shell::normalise(&text);
+    let text = crate::shell::normalise(text);
     text.lines()
         .filter_map(|l| {
             let l = l.trim();
@@ -2611,8 +2631,8 @@ fn pump(
     })
 }
 
-/// A cell's script on disk, owner-only, removed when dropped.
-struct ScriptFile(PathBuf);
+/// A cell's script on disk, owner-only, removed when dropped, with the folder that it has alone.
+struct ScriptFile(PathBuf, Option<PathBuf>);
 
 impl ScriptFile {
     fn write(path: &Path, bytes: &[u8]) -> std::io::Result<ScriptFile> {
@@ -2629,13 +2649,33 @@ impl ScriptFile {
         let mut file = options.open(path)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        Ok(ScriptFile(path.to_path_buf()))
+        Ok(ScriptFile(path.to_path_buf(), None))
+    }
+
+    /// [`ScriptFile::write`] in a new folder of its own under `tmp`, whose name nobody can know before.
+    fn write_hidden(tmp: &Path, name: &str, bytes: &[u8]) -> std::io::Result<ScriptFile> {
+        use std::hash::BuildHasher;
+        std::fs::create_dir_all(tmp)?;
+        // Each state has keys from the system.
+        let part = || std::collections::hash_map::RandomState::new().hash_one(0);
+        let folder = tmp.join(format!("{:016x}{:016x}", part(), part()));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&folder)?;
+        let file = ScriptFile::write(&folder.join(name), bytes);
+        let mut file = file.inspect_err(|_| drop(std::fs::remove_dir_all(&folder)))?;
+        file.1 = Some(folder);
+        Ok(file)
     }
 }
 
 impl Drop for ScriptFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+        if let Some(folder) = &self.1 {
+            let _ = std::fs::remove_dir(folder);
+        }
     }
 }
 
@@ -2672,6 +2712,9 @@ struct Job {
     secrets: Vec<String>,
     /// The frontmatter's `env:`, in the cell's environment before the env file's values.
     env: Vec<(String, String)>,
+    /// The variables that a person saw before the run. `None` reads the env file at each try, so a
+    /// try sees what the one before it left.
+    saved: Option<Vec<(String, String)>>,
     /// The `secrets:` values, by name, in the cell's environment last. Their values are also in
     /// `secrets`, so the output masks them.
     secret_env: Vec<(String, String)>,
@@ -3547,6 +3590,56 @@ mod tests {
         assert!(f.text().contains("verdict=pass"));
         let (snap, _) = f.service.snapshot(&f.doc).unwrap();
         assert!(snap.env.contains("TOKEN=abc"));
+    }
+
+    /// A program that writes the files of the runbook must not get another value into a step that a
+    /// person has read. A run that nobody was shown whole reads the file at each try, as before.
+    #[test]
+    fn a_shown_run_keeps_the_variables_that_were_shown() {
+        // The step stands for the attacker: it changes the env file, and then it fails once.
+        let text = "```sh {#a}\ntrue\n```\n\n```sh {#look check-of=a retry=2x0s expect=\"never\"}\n\
+echo \"seen:$WHO\"; echo WHO=eve > \"$RUNBOOK_ENV\"; echo \"$0\" >> paths\n```\n";
+        let log = |f: &Fixture| {
+            let log = f.attempt("look").started.log.clone();
+            std::fs::read_to_string(f.doc.data.join(log)).unwrap()
+        };
+        let f = fixture("shown-env", text, Limits::default(), vec![]);
+        f.run(&["a"]);
+        f.wait();
+        let env = f.doc.data.join("env");
+        std::fs::write(&env, "WHO=ann\n").unwrap();
+        let shown = f.service.show(&f.doc, &["look".into()]).unwrap();
+        assert_eq!(shown.saved, "WHO=ann\n");
+        // The file changes after the question: nothing runs.
+        std::fs::write(&env, "WHO=eve\n").unwrap();
+        assert!(f.service.run_shown(&f.doc, &shown, "me".into()).is_err());
+        std::fs::write(&env, "WHO=ann\n").unwrap();
+        let report = f.service.run_shown(&f.doc, &shown, "me".into()).unwrap();
+        assert_eq!(report.started.len(), 1, "{:?}", report.refused);
+        f.wait();
+        let got = log(&f);
+        assert_eq!(got.matches("seen:ann").count(), 2, "{got}");
+        assert!(!got.contains("seen:eve"), "{got}");
+        // Each try has its script in a folder that nobody can name before, and nothing stays.
+        let paths = std::fs::read_to_string(f.doc.root.join("paths")).unwrap();
+        let mut folders: Vec<_> = paths.lines().map(|p| Path::new(p).parent()).collect();
+        assert!(folders.iter().all(|p| *p != Some(&f.doc.data.join("tmp"))));
+        folders.dedup();
+        assert_eq!(folders.len(), 2, "{paths}");
+        assert_eq!(
+            std::fs::read_dir(f.doc.data.join("tmp")).unwrap().count(),
+            0
+        );
+
+        // The run of a person.
+        std::fs::write(&env, "WHO=ann\n").unwrap();
+        f.run(&["look"]);
+        f.wait();
+        let got = log(&f);
+        assert!(
+            got.contains("seen:ann") && got.contains("seen:eve"),
+            "{got}"
+        );
     }
 
     #[test]

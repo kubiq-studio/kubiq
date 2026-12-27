@@ -550,6 +550,15 @@ fn a_folder_and_a_save() {
     h.line("write threw not-found");
     assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 3);
 
+    // The user selected the place, and the files of Kubiq in it stay as they are.
+    let own = out.path().join("project/.kubiq");
+    std::fs::create_dir_all(&own).unwrap();
+    pick(&mut h, "{kind: 'save'}", &[text(&own.join("env"))]);
+    h.line("pick gave");
+    run(&h, 1, "say('write', k.fs.write(got[0].path, 'x'))");
+    h.line("write threw not-granted fs");
+    assert!(!own.join("env").exists());
+
     // A path that is not one that a dialog gives.
     for wrong in ["report.bin", "/no/such/folder/x", "/tmp/../etc/passwd"] {
         pick(&mut h, "{kind: 'save'}", &[wrong]);

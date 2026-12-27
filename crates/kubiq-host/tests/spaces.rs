@@ -816,8 +816,8 @@ fn a_space_calls_the_tools_of_the_agents() {
         ("places", "not a git repository"),
         ("make", "By a tool"),
         ("find", "By a tool"),
-        ("parent", "may not set `parent`"),
-        ("assign", "may not set `assigned_to`"),
+        ("parent", "not allowed in a space: `parent`"),
+        ("assign", "not allowed in a space: `assigned_to`"),
         ("mission", "of a mission"),
         ("lower", "of a mission"),
         ("plan", "of a mission"),
@@ -1321,7 +1321,7 @@ fn an_agent_makes_tests_and_uses_a_space() {
     let mut other = agent.facts.clone();
     other.project.id = ProjectId::generate().to_string();
     let unseen = agent.call_as(&other, "space_state", shared.clone());
-    assert!(unseen.unwrap_err().contains("does not run"));
+    assert!(unseen.unwrap_err().contains("ot running"));
 
     // A space that asks waits for the user, and the agent cannot answer.
     write(
@@ -1337,7 +1337,7 @@ fn an_agent_makes_tests_and_uses_a_space() {
     assert!(
         call("space_act", act)
             .unwrap_err()
-            .contains("waits for the user")
+            .contains("the user must answer it")
     );
 
     // What came from elsewhere is not the agent's to drive.
@@ -1345,7 +1345,7 @@ fn an_agent_makes_tests_and_uses_a_space() {
     let rows = listed["spaces"].as_array().unwrap();
     let example = rows.iter().find(|r| r["kind"] == "example").unwrap();
     let refused = call("space_run", json!({ "path": example["path"] }));
-    assert!(refused.unwrap_err().contains("not of your project"));
+    assert!(refused.unwrap_err().contains("only spaces of your project"));
 
     *agent.shows.lock().unwrap() = false;
     assert!(call("space_run", at).unwrap_err().contains("No window"));
@@ -1405,9 +1405,9 @@ fn an_agent_sees_reads_evaluates_and_stops_a_space() {
     );
     for tool in ["space_screenshot", "space_logs"] {
         let error = call(tool, at.clone()).unwrap_err();
-        assert!(error.contains("does not run"), "{tool}: {error}");
+        assert!(error.contains("ot running"), "{tool}: {error}");
     }
-    assert!(eval("1").unwrap_err().contains("does not run"));
+    assert!(eval("1").unwrap_err().contains("ot running"));
 
     assert_eq!(call("space_run", at.clone()).unwrap()["status"], "ready");
 
@@ -1453,7 +1453,7 @@ fn an_agent_sees_reads_evaluates_and_stops_a_space() {
         let wait = Duration::from_millis(wait);
         agent.spaces.picture(&agent.place(), &path, None, 100, wait)
     };
-    assert!(shoot(50).unwrap_err().contains("gave no picture"));
+    assert!(shoot(50).unwrap_err().contains("no picture from the window"));
 
     // ── code ──
     assert_eq!(eval("count + 1").unwrap(), json!({ "value": "42" }));
@@ -1549,7 +1549,7 @@ fn an_agent_sees_reads_evaluates_and_stops_a_space() {
         ("space_eval", json!({ "path": "talks", "code": "1" })),
     ] {
         let error = agent.call_as(&other, tool, args).unwrap_err();
-        assert!(error.contains("does not run"), "{tool}: {error}");
+        assert!(error.contains("ot running"), "{tool}: {error}");
     }
     let stopped = agent.call_as(&other, "space_stop", at.clone()).unwrap();
     assert_eq!(stopped["status"], "not running");
@@ -1577,7 +1577,7 @@ fn an_agent_sees_reads_evaluates_and_stops_a_space() {
         ("space_eval", json!({ "path": "board", "code": "1" })),
     ] {
         let error = call(tool, args).unwrap_err();
-        assert!(error.contains("waits for the user"), "{tool}: {error}");
+        assert!(error.contains("the user must answer it"), "{tool}: {error}");
     }
 
     // ── the end ──
@@ -1590,12 +1590,12 @@ fn an_agent_sees_reads_evaluates_and_stops_a_space() {
     );
     let code = "setInterval(() => { while (true) {} }, 1); new Promise(() => {})";
     let error = eval(code).unwrap_err();
-    assert!(error.contains("the space stopped"), "{error}");
+    assert!(error.contains("stopped: "), "{error}");
     let after = logs(json!({ "limit": 5 })).unwrap();
     assert_eq!(after["status"], "stopped");
     assert!(after["reason"].is_string(), "{after}");
     let error = call("space_screenshot", at.clone()).unwrap_err();
-    assert!(error.contains("the space stopped"), "{error}");
+    assert!(error.contains("stopped: "), "{error}");
     assert_eq!(
         agent.views.lock().unwrap().len(),
         before,
@@ -1606,7 +1606,7 @@ fn an_agent_sees_reads_evaluates_and_stops_a_space() {
     assert_eq!(call("space_run", at.clone()).unwrap()["status"], "ready");
     assert_eq!(eval("count").unwrap()["value"], "41");
     assert_eq!(call("space_stop", at.clone()).unwrap()["status"], "stopped");
-    assert!(eval("1").unwrap_err().contains("does not run"));
+    assert!(eval("1").unwrap_err().contains("ot running"));
     // The console outlives it.
     let kept = logs(json!({ "limit": 500 })).unwrap();
     assert_eq!(kept["status"], "not running");
@@ -1625,7 +1625,7 @@ fn an_agent_sees_reads_evaluates_and_stops_a_space() {
         }
         agent.spaces.client_gone(agent.client);
         let error = waits.join().unwrap().unwrap_err();
-        assert!(error.contains("window of the space closed"), "{error}");
+        assert!(error.contains("closed before the picture"), "{error}");
     });
 }
 

@@ -154,9 +154,10 @@ pub fn call(
         return Err(format!("unknown tool: {tool}"));
     }
     let who = Who::new(facts)?;
-    let args = Args(arguments);
     let scoped = space::scoped(facts, &who, reach, tool)?;
     let reach = scoped.as_ref().unwrap_or(reach);
+    let bound = space::on_its_database(write, tool, &who, arguments, reach)?;
+    let args = Args(bound.as_ref().unwrap_or(arguments));
     match tool {
         "list_connections" => list_connections(write, &who, reach),
         "list_objects" => list_objects(write, &who, &args, reach),
@@ -884,6 +885,9 @@ pub fn file_write(
         ));
     }
     let who = Who::new(facts)?;
+    if who.space {
+        space::same_database(&conn, database.as_deref())?;
+    }
     let caller = who.caller()?;
     let scoped = space::scoped(facts, &who, reach, tool)?;
     let reach = scoped.as_ref().unwrap_or(reach);
@@ -1824,13 +1828,24 @@ fn apply_changes(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, Stri
     let preview = changes
         .render(Render::Preview)
         .map_err(|error| format!("invalid change: {error}"))?;
+    let database = args.optional("database")?;
+    // The dialog names this one ([`PendingWrite::database_label`]), so a batch that has none is
+    // refused now.
+    let target = changes
+        .runs_in(database.as_deref(), conn.database.as_deref())
+        .map_err(|error| format!("invalid change: {error}"))?;
+    if who.space {
+        for name in target.as_deref().into_iter().chain(changes.databases()) {
+            space::same_database(&conn, Some(name))?;
+        }
+    }
     file(
         reach,
         PendingWrite {
             caller,
             tool: "apply_changes",
             conn,
-            database: args.optional("database")?,
+            database,
             preview,
             write: Write::Changes { changes, timeout },
             decision: None,

@@ -54,7 +54,7 @@ const CONSOLE_KEPT: usize = 500;
 const TOASTS_KEPT: usize = 50;
 /// How many closed spaces of a window keep their console.
 const ENDED_KEPT: usize = 8;
-const NOT_RUNNING: &str = "the space does not run. Start it with space_run";
+const NOT_RUNNING: &str = "not running. Start the space with space_run";
 /// How often a call looks whether the space has started.
 const LOOK_EVERY: Duration = Duration::from_millis(50);
 
@@ -231,10 +231,10 @@ impl Live {
     /// Why nothing can be done with the space now. The card is for the user alone.
     pub fn refuses(&self) -> Option<String> {
         if !self.asks.is_empty() {
-            return Some("the space waits for the user, who must answer its card".into());
+            return Some("the permission card is open, and the user must answer it".into());
         }
         let reason = self.mirror.crashed.as_ref()?;
-        Some(format!("the space stopped: {reason}"))
+        Some(format!("stopped: {reason}"))
     }
 
     /// The window can have opened it under the project that owns the workspace of the agent.
@@ -583,7 +583,7 @@ impl Spaces {
             answer,
         };
         if !self.shared.ask(ask)? {
-            let why = "No window shows this agent, so the space cannot run in one. Use space_test.";
+            let why = "No window shows this agent, so there is no place to run the space. Use space_test.";
             return Err(why.into());
         }
         let end = Instant::now() + wait;
@@ -623,7 +623,7 @@ impl Spaces {
             if let Some(why) = live.refuses() {
                 return Err(why);
             }
-            let (client, window) = live.window.as_ref().ok_or("the space has no window")?;
+            let (client, window) = live.window.as_ref().ok_or("no window shows the space")?;
             let client = *client;
             self.pictures.lock().insert(ticket, Owed { client, answer });
             window.send(Message::SpacesEvent(SpacesEvent::Picture {
@@ -641,9 +641,9 @@ impl Spaces {
         result.unwrap_or_else(|e| {
             Err(match e {
                 flume::RecvTimeoutError::Timeout => {
-                    format!("the window gave no picture in {} s", wait.as_secs())
+                    format!("no picture from the window in {} s", wait.as_secs())
                 }
-                flume::RecvTimeoutError::Disconnected => "the window of the space closed".into(),
+                flume::RecvTimeoutError::Disconnected => "closed before the picture".into(),
             })
         })
     }
@@ -684,7 +684,7 @@ impl Spaces {
                 return Err(why);
             }
             if !live.mirror.ready {
-                return Err("the space still loads".into());
+                return Err("still loading".into());
             }
             live.evals.insert(ask, answer);
             let _ = client.send(Request::Eval {
@@ -702,12 +702,12 @@ impl Spaces {
             });
             match (e, why) {
                 (flume::RecvTimeoutError::Timeout, Some(_)) => format!(
-                    "the code gave no answer in {} s. What it started can still run",
+                    "no answer from the code in {} s. What it started can still run",
                     wait.as_secs()
                 ),
-                (_, None) => "the space closed before the code gave an answer".into(),
+                (_, None) => "closed before an answer from the code".into(),
                 (_, Some(Some(why))) => why,
-                (_, Some(None)) => "the space started again before the code gave an answer".into(),
+                (_, Some(None)) => "started again before an answer from the code".into(),
             }
         })
     }

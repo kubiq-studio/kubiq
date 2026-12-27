@@ -931,7 +931,7 @@ fn table_of_mut(change: &mut MsChange) -> Option<&mut TableTarget> {
 
 /// The database a change runs in: its table's, or its database principal's. `None` for a login
 /// or a server role, which are server-wide. An empty name is the session's current database.
-fn database_of(change: &MsChange) -> Option<&str> {
+pub fn database_of(change: &MsChange) -> Option<&str> {
     use MsChange::*;
     match change {
         CreateUser { database, .. }
