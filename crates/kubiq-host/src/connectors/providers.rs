@@ -71,7 +71,7 @@ const GITHUB: Provider = Provider {
 };
 
 const GITLAB: Provider = Provider {
-    cloud_api: "https://gitlab.com",
+    cloud_api: "https://gitlab.com/api/v4",
     cloud_web: "https://gitlab.com",
     api_base: "/api/v4",
     scopes: "read_user api",
