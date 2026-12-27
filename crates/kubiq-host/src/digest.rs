@@ -126,6 +126,10 @@ impl Digest {
         let starts = self.turn_since.is_none();
         self.prompted = true;
         self.turn_since.get_or_insert_with(now_ms);
+        // A harness that dies inside the turn must not leave the end of the one before it.
+        if starts {
+            self.last_stop = None;
+        }
         starts
     }
 
@@ -286,6 +290,14 @@ impl Digest {
             }
         }
         self.last_event = Some(now);
+    }
+
+    /// The agent's last message, with no user message after it.
+    pub fn last_reply(&self) -> Option<&str> {
+        self.entries.iter().rev().find_map(|entry| match entry {
+            Entry::Said { by, text, .. } => Some((*by == Speaker::Agent).then_some(text.as_str())),
+            _ => None,
+        })?
     }
 
     fn entry_of(&mut self, tool: &str) -> Option<&mut Entry> {

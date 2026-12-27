@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: Editor-like chat tabs — many, movable to any dockable region, each a view onto a host-owned conversation or onto none, drawn by the composer, transcript and tool blocks the whole window shares.
 read_when: you are changing a chat tab, the control that starts or attaches a conversation, or which conversation a tab shows
-updated: 2026-12-22
+updated: 2026-12-27
 verified: 2026-12-15
-code_anchors: [crates/kubiq/src/ui/chat/mod.rs, crates/kubiq/src/ui/chat/sidebar.rs, crates/kubiq/src/state/chat.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/app/chat.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/boot.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/conversation/info.rs, crates/kubiq/src/ui/conversation/find.rs, crates/kubiq/src/ui/conversation/figure.rs, crates/kubiq/src/ui/conversation/fence.rs, crates/kubiq/src/ui/conversation/canvas.rs, crates/kubiq/src/state/canvas.rs, crates/kubiq/src/app/canvas.rs, crates/kubiq/tests/canvas.rs, crates/kubiq/src/state/figures.rs, crates/kubiq/src/app/figures.rs, crates/kubiq/tests/figures.rs, crates/kubiq/src/state/transcript_find.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/ask.rs, crates/kubiq/src/app/ask.rs, crates/kubiq/src/ui/ask.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq/src/state/html_engine.rs, crates/kubiq/src/state/html_engine/takumi.rs, crates/kubiq/src/state/html_engine/raster.rs]
+code_anchors: [crates/kubiq/src/ui/chat/mod.rs, crates/kubiq/src/ui/chat/sidebar.rs, crates/kubiq/src/state/chat.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/app/chat.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/boot.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/conversation/info.rs, crates/kubiq/src/ui/conversation/lineage.rs, crates/kubiq/src/ui/conversation/find.rs, crates/kubiq/src/ui/conversation/figure.rs, crates/kubiq/src/ui/conversation/fence.rs, crates/kubiq/src/ui/conversation/canvas.rs, crates/kubiq/src/state/canvas.rs, crates/kubiq/src/app/canvas.rs, crates/kubiq/tests/canvas.rs, crates/kubiq/src/state/figures.rs, crates/kubiq/src/app/figures.rs, crates/kubiq/tests/figures.rs, crates/kubiq/src/state/transcript_find.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/ask.rs, crates/kubiq/src/app/ask.rs, crates/kubiq/src/ui/ask.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq/src/state/html_engine.rs, crates/kubiq/src/state/html_engine/takumi.rs, crates/kubiq/src/state/html_engine/raster.rs]
 depends_on: [feat-workbench]
 review_cycle: monthly
 ---
@@ -140,6 +140,30 @@ transcript's scroll carry over in both directions. One chat is focused at a time
 shortcut and a click outside the modal each put the chat back, and so does closing the tab or benching or
 closing the column the focus follows. Its
 `Layer::ChatFocus` rung sits between the task-import dialog and the feedback modal.
+
+### Agents that another agent controls
+
+**A line at the head of the chat says who the agent works for** (`D319`). It reads "Background agent,
+controlled by `boss`", or only "Controlled by `boss`" when the agent is not in the background. A click on
+the handle goes to that agent, in another open project too. The line also says how many messages from
+other agents wait. An agent with none of these has no line.
+
+**The composer of a background agent is closed.** A sentence takes its place and says to take over. The
+window sends no prompt to that agent, from the keyboard also. **Take over** on the line sends
+`SetConversationBackground`, and the composer opens when the host's record says so. The agent's menu can
+give the agent back ([Agents mode](./workbench-agents.md)).
+
+**An agent that another agent started takes no focus.** Its `ConversationStarted` attaches to no chat,
+opens no tab and leaves the user's own waiting start alone. The chat menu and the sidebar list it.
+
+**A turn that another agent sent carries the name of its sender.** It has a neutral ground, not the
+accent and indent of the user's own turn. The header line that the host writes on the message is not
+drawn. When the host joins several messages in one turn, the headers after the first stay in the text.
+
+**A question or a permission prompt of a background agent reaches the user.** The bell rings when its
+chat is not on screen, and the bell goes to the agent's own project. The agent's marks say that it needs
+the user until the question ends. The end of its turn does not ring, because that is news for the agent
+that controls it.
 
 ### The transcript
 
@@ -650,6 +674,14 @@ A canvas arrives as `ConvUpdate::Canvas`, and changes through `CanvasEvent`. Eve
 `TextView` bodies call `AppState::follow_agent_link` in `crates/kubiq/src/app/editor.rs`. It resolves the
 conversation's owning project at click time, then uses the same destination routing, file-path and
 web-link policy as `follow_link`; an absolute path needs no project. `crates/kubiq/tests/chat.rs` covers cross-project, expired and project-less clicks.
+
+**Agent lineage** (`crates/kubiq/src/ui/conversation/lineage.rs`). `head_line()` draws the line at the
+head, `closed_composer()` the sentence in place of the composer, and `sender()` the name on a turn.
+`AppState::in_background` (`app/agents.rs`) stops `prompt_agent` and `send_or_enqueue`. `mail_sender`
+(`crates/kubiq-proto/src/work.rs`) reads the sender, and `user_source` (`state/transcript_find.rs`) leaves
+the header out for the row and for the find bar. `Conversation::needs_you` counts the permission prompts
+and the open questions, for `activity()` and `state/status.rs`. `app/ask.rs` writes the agent's record
+again when a question opens or ends.
 
 **Figures.** `Conversation::upsert_figure` places a figure, and `insert_block` moves every index that the record
 holds into `blocks`. `visible_blocks()` mirrors a subagent's figures into the main transcript, where their rows

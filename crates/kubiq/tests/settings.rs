@@ -994,6 +994,7 @@ fn a_definition(id: &str, project: Option<ProjectId>) -> kubiq_proto::messages::
     kubiq_proto::messages::AgentDefinition {
         may_create_workspace: false,
         reach: Default::default(),
+        delegates: Default::default(),
         override_system_prompt: false,
         id: id.to_string(),
         description: None,
@@ -1142,6 +1143,7 @@ fn a_tagged_definition(
     kubiq_proto::messages::AgentDefinition {
         may_create_workspace: false,
         reach: Default::default(),
+        delegates: Default::default(),
         override_system_prompt: false,
         tags: tags.iter().map(|it| it.to_string()).collect(),
         ..a_definition(id, project)
@@ -3055,4 +3057,34 @@ fn a_hidden_dev_section_falls_back_to_the_first_offered(cx: &mut TestAppContext)
         assert_ne!(shown.id, ids::EXT_DEMO_SETTINGS, "the hidden section is not drawn");
         assert!(state.workbench.settings.ui.offers(shown.tier));
     });
+}
+
+/// The definition form writes the definitions whose agents its runs may start. It offers the others
+/// in scope, and an id that no definition has any more keeps its row and its place in the save.
+#[gpui::test]
+fn the_definition_form_keeps_its_delegates(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let mut boss = a_definition("boss", None);
+    boss.delegates = vec!["gone".to_string()];
+    fixture.with(cx, |state, window, cx| {
+        state.workbench.settings.definitions = vec![boss.clone(), a_definition("reviewer", None)];
+        state.open_definition_form(Some(boss), None, window, cx);
+        state.toggle_new_agent_list(kubiq::state::new_agent::OpenList::Delegates, window, cx);
+    });
+    let (rows, saved) = fixture.with(cx, |state, _, cx| {
+        state.toggle_new_agent_delegate("reviewer".to_string(), cx);
+        let form = state.workbench.settings.definition_form.as_ref().unwrap();
+        let rows: Vec<(String, bool)> = form
+            .delegate_rows(state.workbench.settings.definitions_in(None))
+            .into_iter()
+            .map(|(id, held)| (id, held.is_some()))
+            .collect();
+        (rows, form.as_definition("boss".to_string()).delegates)
+    });
+    assert_eq!(
+        rows,
+        [("reviewer".to_string(), true), ("gone".to_string(), false)],
+        "the form does not offer itself, and the missing one says so"
+    );
+    assert_eq!(saved, ["gone", "reviewer"]);
 }

@@ -334,7 +334,19 @@ impl AppState {
             ask_id: dialog.ask_id,
             outcome: AskOutcome::Answered(answers),
         });
+        self.settle_asked(dialog.agent_id);
         self.close_ask(window, cx);
+    }
+
+    /// Write "needs you" again after a question ended.
+    fn settle_asked(&mut self, agent_id: AgentId) {
+        if let Some(open) = self
+            .projects
+            .values_mut()
+            .find(|open| open.conversations.contains_key(&agent_id))
+        {
+            refresh_agent_record(open, agent_id);
+        }
     }
 
     /// "Chat about this": end the ask with no answer to any question and let the user type. A
@@ -355,6 +367,7 @@ impl AppState {
             ask_id: dialog.ask_id,
             outcome: AskOutcome::Chat,
         });
+        self.settle_asked(dialog.agent_id);
         self.close_ask(window, cx);
     }
 
@@ -438,6 +451,8 @@ impl AppState {
                 ask_id, questions, at_block, subagent, batch_at, batch_of,
             ));
         }
+        // The sidebar and Teams read "needs you" off the record.
+        refresh_agent_record(open, agent_id);
 
         // A dialog already up counts as "the agent is not visible": whatever the user is doing,
         // they are not looking at this transcript, and taking their modal away to ask them
@@ -479,6 +494,7 @@ impl AppState {
         {
             record.stage = AskStage::Ended(why);
         }
+        self.settle_asked(agent_id);
         // The dialog stays up if it was up, now read-only: it is the same question, and closing it
         // under the user would take away the only thing on screen that says what happened. Its
         // two fields stop being drawn, so nothing has to be written back into them.

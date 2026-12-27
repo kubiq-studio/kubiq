@@ -395,6 +395,7 @@ fn an_agent(id: AgentId, name: &str) -> WorkAgent {
         debug_dump: None,
         run_dir: None,
         config_dir: None,
+        control: Default::default(),
         thread: Vec::new(),
     }
 }
@@ -764,4 +765,96 @@ fn an_ask_is_filed_against_the_agent_that_raised_it(cx: &mut TestAppContext) {
         filed_against(&fixture, cx),
         vec![None, Some("t1".to_string())],
     );
+}
+
+/// An approval has five options. The keyboard reaches the fifth, and it goes back by its label.
+#[gpui::test]
+fn an_approval_with_five_options_is_answered_by_keyboard(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.show(cx);
+    let ask = AskId::generate();
+    let mut question = a_question("Approve", false);
+    question.options = [
+        "Accept once",
+        "Accept for 15 minutes",
+        "Accept for 2 hours",
+        "Accept for 1 day",
+        "Don't accept",
+    ]
+    .map(option)
+    .to_vec();
+    fixture.asks(ask, vec![question], cx);
+    fixture.said();
+
+    fixture.with_window(cx, |state, window, cx| {
+        assert!(state.open_ask(cx).is_some(), "the dialog is up");
+        state.move_ask_cursor(4, cx);
+        state.toggle_ask_cursor(cx);
+        state.confirm_ask(window, cx);
+    });
+    let chosen = fixture.said().into_iter().find_map(|message| match message {
+        Message::AnswerAsk {
+            outcome: AskOutcome::Answered(answers),
+            ..
+        } => Some(answers[0].chosen.clone()),
+        _ => None,
+    });
+    assert_eq!(chosen, Some(vec!["Don't accept".to_string()]));
+}
+
+/// A background agent whose chat is not open rings the bell with its question, and its row says that
+/// it needs the user until the question has an answer.
+#[gpui::test]
+fn a_background_agents_question_reaches_the_user(cx: &mut TestAppContext) {
+    use kubiq::state::status::{Doing, agent_status};
+
+    let fixture = Fixture::open(cx);
+    let child = AgentId::generate();
+    let mut started = an_agent(child, "child");
+    started.parent = Some(fixture.agent);
+    started.control.background = true;
+    fixture.started(started, cx);
+    fixture.said();
+
+    let doing = |cx: &mut TestAppContext| {
+        fixture.state.read_with(cx, |state, cx| {
+            let record = state.teams_agent(child, cx).unwrap();
+            (
+                agent_status(record, state.teams_conversation(child, cx)).doing,
+                record.activity,
+            )
+        })
+    };
+    let ask = AskId::generate();
+    fixture.host.send(
+        To::Everyone,
+        Message::AskUser {
+            agent_id: child,
+            ask_id: ask,
+            questions: vec![a_question("Approve", false)],
+            batch_at: 0,
+            batch_of: 0,
+        },
+    );
+    cx.run_until_parked();
+    assert_eq!(doing(cx), (Doing::NeedsYou, Activity::NeedsYou));
+    assert!(
+        fixture.said().iter().any(|message| matches!(
+            message,
+            Message::RaiseNotification { request } if request.category.as_deref() == Some("ask")
+        )),
+        "the bell rings"
+    );
+
+    fixture.host.send(
+        To::Everyone,
+        Message::AskEnded {
+            agent_id: child,
+            ask_id: ask,
+            why: AskClosed::Timeout,
+        },
+    );
+    cx.run_until_parked();
+    assert_ne!(doing(cx).0, Doing::NeedsYou);
+    assert_ne!(doing(cx).1, Activity::NeedsYou);
 }

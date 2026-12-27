@@ -102,6 +102,8 @@ pub enum OpenList {
     Skills,
     /// The sandbox policies checklist, on the MCP one's terms.
     Policies,
+    /// The **Agents it can start** checklist, on the MCP one's terms.
+    Delegates,
     /// The workspace a start runs in (D252).
     Workspace,
     /// The project a start is aimed at. Drawn only when [`NewAgentForm::pick_project`] is set.
@@ -116,7 +118,10 @@ impl OpenList {
     /// field would be — so opening it must leave the keyboard where it was: focusing a field
     /// nothing draws is a keyboard nobody owns, and the window's own Escape never arrives at it.
     pub fn has_filter(self) -> bool {
-        !matches!(self, Self::Mcps | Self::Skills | Self::Policies)
+        !matches!(
+            self,
+            Self::Mcps | Self::Skills | Self::Policies | Self::Delegates
+        )
     }
 }
 
@@ -161,6 +166,8 @@ pub struct NewAgentForm {
     /// Which agents this definition's runs see through the `kubiq-agents` MCP server —
     /// [`AgentDefinition::reach`]. Drawn only under [`Purpose::AgentDefinition`].
     pub reach: AgentReach,
+    /// The definitions whose agents its runs may ask to start: [`AgentDefinition::delegates`].
+    pub delegates: Vec<String>,
     /// Whether the agent prompt replaces the harness system prompt —
     /// [`AgentDefinition::override_system_prompt`]. Drawn only under [`Purpose::AgentDefinition`];
     /// a start carries the definition's answer.
@@ -499,6 +506,7 @@ impl NewAgentForm {
             mission_assistant: false,
             may_create_workspace: false,
             reach: Default::default(),
+            delegates: Default::default(),
             override_system_prompt: false,
             tags: Vec::new(),
             disabled: false,
@@ -572,6 +580,7 @@ impl NewAgentForm {
             mission_assistant: definition.mission_assistant.unwrap_or(false),
             may_create_workspace: definition.may_create_workspace,
             reach: definition.reach,
+            delegates: definition.delegates.clone(),
             override_system_prompt: definition.override_system_prompt,
             tags: definition.tags.clone(),
             disabled: definition.disabled,
@@ -592,6 +601,7 @@ impl NewAgentForm {
         AgentDefinition {
             may_create_workspace: self.may_create_workspace,
             reach: self.reach,
+            delegates: self.delegates.clone(),
             override_system_prompt: self.override_system_prompt,
             id,
             description: (!self.description.trim().is_empty())
@@ -680,6 +690,40 @@ impl NewAgentForm {
             }
             None => self.skills.push(id.to_string()),
         }
+    }
+
+    /// Tick or untick one definition whose agents the runs may ask to start, by id. Ticked order is
+    /// kept, like [`Self::mcps`].
+    pub fn toggle_delegate(&mut self, id: &str) {
+        match self.delegates.iter().position(|it| it == id) {
+            Some(at) => {
+                self.delegates.remove(at);
+            }
+            None => self.delegates.push(id.to_string()),
+        }
+    }
+
+    /// The rows of the **Agents it can start** checklist: the other definitions in `scope`, then
+    /// each ticked id that `scope` does not hold, with `None`. A definition that is gone or renamed
+    /// keeps its row, so a save does not drop it without a word.
+    pub fn delegate_rows(
+        &self,
+        scope: Vec<AgentDefinition>,
+    ) -> Vec<(String, Option<AgentDefinition>)> {
+        let missing: Vec<_> = self
+            .delegates
+            .iter()
+            .filter(|id| !scope.iter().any(|it| &it.id == *id))
+            .map(|id| (id.clone(), None))
+            .collect();
+        scope
+            .into_iter()
+            .filter(|it| {
+                self.original_id.as_ref() != Some(&it.id) || self.delegates.contains(&it.id)
+            })
+            .map(|it| (it.id.clone(), Some(it)))
+            .chain(missing)
+            .collect()
     }
 
     /// Tick or untick one policy, by name. Ticked order is kept, like [`Self::mcps`].
@@ -1120,6 +1164,7 @@ mod tests {
         AgentDefinition {
             may_create_workspace: false,
             reach: Default::default(),
+            delegates: Default::default(),
             override_system_prompt: false,
             id: "reviewer".to_string(),
             description: None,

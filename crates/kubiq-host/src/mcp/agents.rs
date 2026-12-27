@@ -1,4 +1,4 @@
-//! The `kubiq-agents` server: how one agent sees the others. Read only.
+//! The `kubiq-agents` server: how one agent sees the others, starts one, and talks to it.
 //!
 //! Each call asks the run loop for the rows of the caller's scope ([`AgentsAsk`]), as
 //! [`super::workspaces`] does, and does the slow part on its own thread: the process table, git and
@@ -11,6 +11,12 @@
 //! holds. An agent outside it is answered as one that does not exist. The transcript is narrower
 //! than the rest: only the agent itself, an agent that started it, and the widest reach read it. The
 //! title of a tool call follows the same rule, because it can hold a whole command.
+//!
+//! # The acts
+//!
+//! `agent_start`, `agent_send`, `agent_report` and `agent_stop` go to the coordinator as an [`Act`]
+//! (`coordinator/crew.rs`), which checks the limits and asks the user where that is due. No call
+//! waits for the user or for another agent.
 //!
 //! # What is never answered
 //!
@@ -25,12 +31,13 @@ use kubiq_proto::bus::Voice;
 use kubiq_proto::conversation::{PlanStatus, StopReason, ToolKind, ToolStatus};
 use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::messages::{AgentReach, Message};
-use kubiq_proto::work::Status;
+use kubiq_proto::work::{AgentId, Status};
 use serde_json::{Map, Value, json};
 
 use super::ServiceReach;
 use super::catalogue::KUBIQ_AGENTS;
 use super::registry::AgentFacts;
+use crate::crew::MAX_MESSAGE;
 use crate::digest::{Digest, Entry, Shared, Speaker};
 
 /// The longest a call waits for the run loop.
@@ -41,12 +48,53 @@ const MAX_CHILDREN: usize = 40;
 const DEFAULT_ENTRIES: usize = 10;
 
 /// One call, as the coordinator receives it.
-pub struct AgentsAsk {
-    /// The caller's project.
-    pub project: ProjectId,
-    /// Also every other project that a window holds.
-    pub everywhere: bool,
-    pub answer: flume::Sender<Vec<AgentRow>>,
+pub enum AgentsAsk {
+    Rows {
+        /// The caller, when it is a conversation or a pane with an id of its own.
+        caller: Option<AgentId>,
+        /// The caller's project.
+        project: ProjectId,
+        /// Also every other project that a window holds.
+        everywhere: bool,
+        answer: flume::Sender<Listing>,
+    },
+    Act {
+        caller: AgentId,
+        act: Act,
+        answer: flume::Sender<Result<Value, String>>,
+    },
+}
+
+pub struct Listing {
+    pub rows: Vec<AgentRow>,
+    /// The definitions that the caller may ask to start, each with its description.
+    pub can_start: Vec<(String, Option<String>)>,
+}
+
+/// What a call asks the coordinator to do. The agents it names are in the caller's reach.
+#[derive(Clone, Debug)]
+pub enum Act {
+    Send {
+        to: AgentId,
+        text: String,
+    },
+    Report {
+        status: String,
+        message: String,
+    },
+    Stop {
+        agent: AgentId,
+        unload: bool,
+    },
+    Start {
+        definition: String,
+        /// By name or id. `None` is where the caller works.
+        project: Option<String>,
+        prompt: String,
+        title: Option<String>,
+        background: bool,
+        task: Option<TaskId>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,16 +150,114 @@ pub fn reach(asks: flume::Sender<AgentsAsk>, wake: Voice) -> ServiceReach {
     ServiceReach {
         slug: KUBIQ_AGENTS,
         call: Arc::new(move |tool, arguments, facts| {
-            if !matches!(tool, "agent_list" | "agent_inspect") {
-                return Err(format!("unknown tool '{tool}'"));
-            }
-            let rows = visible(facts, rows(facts, &asks, &wake)?);
+            let listing = || {
+                rows(facts, &asks, &wake).map(|it| (visible(facts, it.rows), it.can_start))
+            };
             match tool {
-                "agent_list" => list(arguments, facts, &rows),
-                _ => inspect(arguments, facts, &rows),
+                "agent_list" => {
+                    let (rows, can_start) = listing()?;
+                    list(arguments, facts, &rows, &can_start)
+                }
+                "agent_inspect" => inspect(arguments, facts, &listing()?.0),
+                "agent_send" => {
+                    let text = message(arguments, "message")?;
+                    let to = named(arguments, facts, &listing()?.0)?;
+                    act(facts, &asks, &wake, Act::Send { to, text })
+                }
+                "agent_stop" => {
+                    let agent = named(arguments, facts, &listing()?.0)?;
+                    let unload = arguments.get("unload").and_then(Value::as_bool) == Some(true);
+                    act(facts, &asks, &wake, Act::Stop { agent, unload })
+                }
+                "agent_report" => {
+                    let status = text(arguments, "status").unwrap_or("done");
+                    if !matches!(status, "done" | "blocked" | "question" | "progress") {
+                        return Err(format!(
+                            "unknown status '{status}': use done, blocked, question or progress"
+                        ));
+                    }
+                    let report = Act::Report {
+                        status: status.to_string(),
+                        message: message(arguments, "message")?,
+                    };
+                    act(facts, &asks, &wake, report)
+                }
+                "agent_start" => act(facts, &asks, &wake, start(arguments)?),
+                _ => Err(format!("unknown tool '{tool}'")),
             }
         }),
     }
+}
+
+/// A text of an agent for an agent, inside the limit.
+fn message(arguments: &Value, name: &str) -> Result<String, String> {
+    let found = text(arguments, name).ok_or(format!("needs a non-empty '{name}' argument"))?;
+    match found.chars().count() > MAX_MESSAGE {
+        true => Err(format!(
+            "'{name}' is longer than {MAX_MESSAGE} characters: write a file and name it"
+        )),
+        false => Ok(found.to_string()),
+    }
+}
+
+/// The conversation that the `agent` argument names.
+fn named(arguments: &Value, facts: &AgentFacts, rows: &[AgentRow]) -> Result<AgentId, String> {
+    let name = text(arguments, "agent").ok_or("needs a non-empty 'agent' argument")?;
+    let row = resolve(name, facts, rows)?;
+    if row.kind == Kind::Terminal {
+        return Err("that agent runs in a terminal pane: Kubiq cannot send to it".to_string());
+    }
+    row.id.parse().map_err(|_| "that agent has no id".to_string())
+}
+
+fn start(arguments: &Value) -> Result<Act, String> {
+    let background = match text(arguments, "interaction").unwrap_or("background") {
+        "background" => true,
+        "interactive" => false,
+        other => {
+            return Err(format!(
+                "unknown interaction '{other}': use background or interactive"
+            ));
+        }
+    };
+    let task = match text(arguments, "task") {
+        Some(id) => Some(id.parse().map_err(|_| format!("'{id}' is not a task id"))?),
+        None => None,
+    };
+    Ok(Act::Start {
+        definition: text(arguments, "definition")
+            .ok_or("needs a non-empty 'definition' argument: agent_list names them")?
+            .to_string(),
+        project: text(arguments, "project").map(str::to_string),
+        prompt: message(arguments, "prompt")?,
+        title: text(arguments, "title").map(|it| it.chars().take(80).collect()),
+        background,
+        task,
+    })
+}
+
+/// Hand an act to the run loop and wait for what became of it. It never waits for the user.
+fn act(
+    facts: &AgentFacts,
+    asks: &flume::Sender<AgentsAsk>,
+    wake: &Voice,
+    act: Act,
+) -> Result<Value, String> {
+    let caller = facts
+        .key
+        .parse()
+        .map_err(|_| "this run is not an agent of Kubiq".to_string())?;
+    let (answer, answered) = flume::bounded(1);
+    asks.send(AgentsAsk::Act {
+        caller,
+        act,
+        answer,
+    })
+    .map_err(|_| "this host has no agents for agents to reach".to_string())?;
+    wake.say(Message::Ping { nonce: 0 });
+    answered
+        .recv_timeout(WAIT)
+        .map_err(|_| "the host did not answer in time. The action can still happen.".to_string())?
 }
 
 /// Ask the run loop for the rows of the caller's scope.
@@ -119,14 +265,15 @@ fn rows(
     facts: &AgentFacts,
     asks: &flume::Sender<AgentsAsk>,
     wake: &Voice,
-) -> Result<Vec<AgentRow>, String> {
+) -> Result<Listing, String> {
     let project = facts
         .project
         .id
         .parse()
         .map_err(|_| "this agent is not in a project".to_string())?;
     let (answer, answered) = flume::bounded(1);
-    asks.send(AgentsAsk {
+    asks.send(AgentsAsk::Rows {
+        caller: facts.key.parse().ok(),
         project,
         everywhere: facts.reach == AgentReach::Kubiq,
         answer,
@@ -252,7 +399,12 @@ fn task_of(row: &AgentRow) -> Value {
     }
 }
 
-fn list(arguments: &Value, facts: &AgentFacts, rows: &[AgentRow]) -> Result<Value, String> {
+fn list(
+    arguments: &Value,
+    facts: &AgentFacts,
+    rows: &[AgentRow],
+    can_start: &[(String, Option<String>)],
+) -> Result<Value, String> {
     let project = text(arguments, "project");
     let wanted = text(arguments, "state");
     let agents: Vec<Value> = rows
@@ -302,7 +454,20 @@ fn list(arguments: &Value, facts: &AgentFacts, rows: &[AgentRow]) -> Result<Valu
             ]))
         })
         .collect();
-    Ok(json!({"reach": facts.reach.as_str(), "agents": agents}))
+    let can_start: Vec<Value> = can_start
+        .iter()
+        .map(|(id, description)| {
+            object([
+                ("definition", json!(id)),
+                ("description", json!(description)),
+            ])
+        })
+        .collect();
+    Ok(json!({
+        "reach": facts.reach.as_str(),
+        "agents": agents,
+        "can_start": can_start,
+    }))
 }
 
 /// The one agent `name` says: an id, a handle in the caller's project, `<project>/<handle>`, or a

@@ -31,10 +31,10 @@
 
 use gpui::{
     App, AppContext as _, Context, DragMoveEvent, Entity, InteractiveElement, IntoElement,
-    ParentElement, PinchEvent, Render, Rgba, ScrollWheelEvent, SharedString,
+    MouseButton, ParentElement, PinchEvent, Render, Rgba, ScrollWheelEvent, SharedString,
     StatefulInteractiveElement, Styled, Window, div, point, px,
 };
-use gpui_component::{Icon, Sizable as _};
+use gpui_component::{Icon, Sizable as _, tooltip::Tooltip};
 
 use kubiq_proto::ids::TaskId;
 use kubiq_proto::work::{AgentId, TaskRecord, WorkAgent};
@@ -48,12 +48,13 @@ use crate::state::teams::{
 };
 use crate::state::work;
 use crate::state::work::{AgentLabel, WorkState};
-use crate::state::{TeamsHeld, TeamsSelection};
+use crate::state::{RailMode, TeamsHeld, TeamsSelection};
 use crate::theme;
 use crate::theme::{Family, Role};
+use crate::ui::conversation::lineage;
 use crate::ui::kit::blocks::{self, Board, Fence, Look, Word};
 use crate::ui::kit::canvas::{self, Link};
-use crate::ui::kit::{elided_with, harness_icon, mono, progress_ring_in};
+use crate::ui::kit::{KubiqIcon, elided_with, harness_icon, mono, progress_ring_in};
 use crate::ui::mark;
 use crate::ui::project_face::{ProjectFace, project_face};
 use crate::ui::teams::status::{card_colour, project_chip, status_chip, status_mark};
@@ -79,6 +80,99 @@ impl Render for Empty {
 /// The margin the board counts past the outermost thing on it. The canvas has no edge to scroll
 /// to now, so this only sizes the board's own box.
 const GRAPH_MARGIN: f32 = 60.0;
+
+/// How far outside a background agent's card its dashed edge is, at 100% zoom. Less than the
+/// padding of every fence, so the edge touches none of them.
+const BACKGROUND_EDGE: f32 = 4.0;
+
+/// What a card says about the other agents: who controls it, and what waits for it.
+struct Marks {
+    /// It works for its parent and not for the user.
+    background: bool,
+    /// The agent that started it, with its handle.
+    parent: Option<(AgentId, SharedString)>,
+    /// The messages from other agents that it has not got yet.
+    waiting: Option<String>,
+}
+
+impl Marks {
+    /// The parent is looked for in every project that the window holds and not only in the work on
+    /// the canvas: in the `Teams` of one project, the mark is what names a parent that is elsewhere.
+    fn of(app: &AppState, agent: &WorkAgent) -> Self {
+        Marks {
+            background: agent.control.background,
+            parent: app
+                .controller_of(agent)
+                .map(|parent| (parent.id, SharedString::from(parent.name.clone()))),
+            waiting: lineage::waiting_label(agent.control.waiting),
+        }
+    }
+}
+
+/// Go to the agent that controls a card. One of another project has no card in the `Teams` of this
+/// project, so the window goes to `All Teams`, which has it.
+fn go_to_parent(app: &mut AppState, parent: AgentId, cx: &mut Context<AppState>) {
+    if app.teams_span() == TeamsSpan::Project && app.project_of_agent(parent, cx) != app.project(cx)
+    {
+        app.set_rail_mode(RailMode::TEAMS_ALL, cx);
+    }
+    app.select_in_teams(TeamsSelection::Agent(parent), cx);
+}
+
+/// A mark: an icon and its word, in the quiet colour. The colours on a card say the activity.
+fn mark_words(icon: Icon, words: impl Into<SharedString>, zoom: f32) -> gpui::Div {
+    div()
+        .flex()
+        .min_w(px(0.))
+        .items_center()
+        .gap(px(3.0 * zoom))
+        .child(
+            icon.with_size(theme::icon_sm() * zoom)
+                .flex_none()
+                .text_color(theme::text_muted()),
+        )
+        .child(
+            mono(words, theme::text_muted())
+                .text_size(theme::font(Family::Chrome, Role::Micro) * zoom)
+                .min_w(px(0.))
+                .truncate(),
+        )
+}
+
+/// The row that says who an agent works for: **Background**, and **Controlled by**, which goes there.
+fn control_row(
+    id: AgentId,
+    background: bool,
+    parent: Option<(AgentId, SharedString)>,
+    zoom: f32,
+    cx: &mut Context<AppState>,
+) -> gpui::Div {
+    let background =
+        background.then(|| mark_words(lineage::background_icon(), "Background", zoom).flex_none());
+    let parent = parent.map(|(parent, handle)| {
+        let words = SharedString::from(format!("Controlled by {handle}"));
+        let tip = SharedString::from(format!("{words}\nGo to this agent"));
+        mark_words(lineage::controlled_icon(), words, zoom)
+            .id(eid("teams-card-parent", id))
+            .cursor_pointer()
+            .hover(|this| this.bg(theme::hover()))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            // The press is the mark's own: it neither selects nor picks up the card.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .debug_selector(move || format!("teams-card-parent-{id}"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                go_to_parent(this, parent, cx);
+            }))
+    });
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.0 * zoom))
+        .children(background)
+        .children(parent)
+}
 
 /// A task's outline: the record the box is drawn for, and the rectangle it came out as.
 type TaskBox<'a> = (&'a TaskRecord, (f32, f32, f32, f32));
@@ -286,25 +380,29 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     // A delegate is joined to the card that spawned it the same way one card is joined to another —
     // it is drawn inside its parent's fence, and the line is what says whose it is once it has been
     // dragged somewhere else in that fence.
-    let mut links: Vec<Link> = visible
-        .iter()
-        .filter_map(|agent| {
-            let parent = work.agent(agent.parent?)?;
-            if !graph.visible(parent) {
-                return None;
-            }
-            let from = graph.at(parent);
-            let to = graph.at(agent);
-            Some(Link {
-                from: point(
-                    (from.0 + CARD_WIDTH / 2.0) * zoom,
-                    (from.1 + TEAMS_CARD_HEIGHT) * zoom,
-                ),
-                to: point((to.0 + CARD_WIDTH / 2.0) * zoom, to.1 * zoom),
-                colour: theme::fade(activity_colour(agent.activity), 0.5),
-            })
-        })
-        .collect();
+    //
+    // Which cards are joined, and which line is dashed, is `TeamsView::ties`'s answer. The work is
+    // the merged one under the window span, so a parent in another project is found like any other.
+    let mut links: Vec<Link> = Vec::new();
+    for tie in graph.ties(&work, chrono::Utc::now().timestamp_millis()) {
+        let (Some(parent), Some(agent)) = (work.agent(tie.from), work.agent(tie.to)) else {
+            continue;
+        };
+        let (from, to) = (graph.at(parent), graph.at(agent));
+        let link = Link {
+            from: point(
+                (from.0 + CARD_WIDTH / 2.0) * zoom,
+                (from.1 + TEAMS_CARD_HEIGHT) * zoom,
+            ),
+            to: point((to.0 + CARD_WIDTH / 2.0) * zoom, to.1 * zoom),
+            colour: theme::fade(activity_colour(agent.activity), 0.5),
+        };
+        if tie.leased {
+            board.dashed_link(link);
+        } else {
+            links.push(link);
+        }
+    }
     for (_, at, delegates, spots) in &rings {
         for (tab, spot) in delegates.iter().zip(spots) {
             links.push(Link {
@@ -331,6 +429,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     // neither reaches: no task on the canvas, and not spanning the window.
     let enclosed = |id: AgentId| {
         work.agent(id)
+            .filter(|agent| !graph.overall(agent))
             .and_then(|agent| agent.task)
             .is_some_and(|task| boxed_tasks.contains(&task))
             || (spanning && loose.contains(&id))
@@ -408,6 +507,21 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 )
             });
         let at = graph.at(agent);
+        let status = agent_status(agent, conversation);
+        // A background agent wears a dashed edge round its card, because the word on the card is
+        // too small to read at a low zoom.
+        if agent.control.background {
+            board.inner_fence(Fence::new(
+                (
+                    at.0 - BACKGROUND_EDGE,
+                    at.1 - BACKGROUND_EDGE,
+                    CARD_WIDTH + BACKGROUND_EDGE * 2.0,
+                    TEAMS_CARD_HEIGHT + BACKGROUND_EDGE * 2.0,
+                ),
+                card_colour(status),
+                false,
+            ));
+        }
         board.block(
             (at.0, at.1, CARD_WIDTH, TEAMS_CARD_HEIGHT),
             agent_card(
@@ -419,7 +533,8 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                     .map(|task| SharedString::from(task.title.clone())),
                 // The live conversation is the better witness of what a card is doing than the
                 // host's periodic reading of it, and this mode draws no card without one.
-                agent_status(agent, conversation),
+                status,
+                Marks::of(app, agent),
                 context,
                 spend,
                 project,
@@ -728,6 +843,7 @@ fn agent_card(
     label: AgentLabel,
     task: Option<SharedString>,
     status: Status,
+    marks: Marks,
     context: Option<u8>,
     spend: Option<(u64, u64)>,
     project: Option<ProjectFace>,
@@ -744,6 +860,7 @@ fn agent_card(
     // thing in colour and another in words.
     let colour = card_colour(status);
     let view = view.clone();
+    let marked = marks.background || marks.parent.is_some();
 
     let body = blocks::block(
         eid("teams-card", id),
@@ -797,12 +914,22 @@ fn agent_card(
                     .flex_1()
                     .min_w(px(0.))
                     .truncate(),
-            ),
+            )
+            // The messages that wait for it, at the end of a row that the card always has. The
+            // identity gives way, and the name's tooltip has it in full.
+            .children(marks.waiting.map(|words| {
+                mark_words(Icon::new(KubiqIcon::BoardComment), words, zoom).flex_none()
+            })),
     )
-    // Row 3: the task it is assigned, where it has one — never its name, only a line of its own.
+    // Row 3: how it stands to the other agents, where it has a parent or works in the background.
+    //
+    // **It takes the place of the task's row and not one under it.** The card has a fixed height
+    // and four rows fill it. The outline round the card already has the task's title.
+    .children(marked.then(|| control_row(id, marks.background, marks.parent, zoom, cx)))
+    // Or the task it is assigned, where it has one — never its name, only a line of its own.
     // The activity is the corner chip's. Drawn only where there is a task, on the same rule the
     // delegate card's own third row follows, so a card with none carries no blank line.
-    .children(task.map(|task| {
+    .children(task.filter(|_| !marked).map(|task| {
         div()
             .flex_none()
             .text_size(theme::font(Family::Chrome, Role::Label) * zoom)
@@ -821,6 +948,7 @@ fn agent_card(
     // still one fixed size for every card.
     .child(
         div()
+            .debug_selector(move || format!("teams-card-footer-{id}"))
             .flex()
             .flex_none()
             .min_w(px(0.))
@@ -895,5 +1023,6 @@ fn agent_card(
         },
     );
 
-    body.into_any_element()
+    body.debug_selector(move || format!("teams-card-{id}"))
+        .into_any_element()
 }

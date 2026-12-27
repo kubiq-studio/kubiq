@@ -2026,7 +2026,7 @@ impl AppState {
             background_roots: HashSet::new(),
             pending_workspace: None,
             task_workspace: None,
-            teams_window: TeamsView::default(),
+            teams_window: TeamsView::over_window(),
             teams_owner: HashMap::new(),
             session: SessionId::generate(),
             bus,

@@ -1496,8 +1496,11 @@ impl AppState {
     /// The way from a card to the conversation with the agent holding it: the **agents** screen,
     /// that agent in a column of its own. The conversation is what was asked for, and the columns
     /// are where a conversation is had — the graph is the map, not the transcript.
+    ///
+    /// It goes to the project that holds the agent, which is not always the one on screen: a bell
+    /// rings for an agent of any open project.
     pub fn open_task_chat(&mut self, agent: AgentId, cx: &mut Context<Self>) {
-        let Some(project) = self.project(cx) else {
+        let Some(project) = self.project_of_agent(agent, cx).or_else(|| self.project(cx)) else {
             return;
         };
         self.navigate(Destination::new(project, View::Agents { agent }), cx);

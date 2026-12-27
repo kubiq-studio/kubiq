@@ -144,6 +144,60 @@ impl AppState {
         }
     }
 
+    // ── agents that another agent started (`D319`) ────────────────────
+
+    /// Whether this agent works for another agent and not for the user, which closes its composer.
+    pub fn in_background(&self, agent: AgentId, cx: &App) -> bool {
+        self.teams_agent(agent, cx)
+            .is_some_and(|agent| agent.control.background)
+    }
+
+    /// The agent that started this one, where this window holds it. It can be in another open
+    /// project, so every project is read.
+    pub fn controller_of(
+        &self,
+        agent: &kubiq_proto::work::WorkAgent,
+    ) -> Option<&kubiq_proto::work::WorkAgent> {
+        let parent = agent.parent?;
+        self.projects
+            .values()
+            .find_map(|open| open.work.agent(parent))
+    }
+
+    /// Show an agent of any project this window holds: on the surface the mode has where the agent
+    /// is in the project on screen, and on the agents screen of its own project where it is not.
+    pub fn go_to_agent(&mut self, agent: AgentId, cx: &mut Context<Self>) {
+        // Focus mode covers the window, so what is revealed would stay behind it.
+        self.close_chat_focus(cx);
+        match self.project_of_agent(agent, cx) {
+            Some(project) if self.project(cx) != Some(project) => {
+                self.navigate(Destination::new(project, View::Agents { agent }), cx)
+            }
+            _ => self.reveal_agent_for_mode(agent, cx),
+        }
+    }
+
+    /// Take over an agent that works for another agent, or give it back. Nothing is drawn
+    /// optimistically: the marks move when the host's record does.
+    pub fn set_agent_background(
+        &mut self,
+        agent_id: AgentId,
+        background: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.bus.send(Message::SetConversationBackground {
+            agent_id,
+            background,
+        });
+        cx.notify();
+    }
+
+    /// End every approval with a time limit that this agent holds.
+    pub fn revoke_agent_leases(&mut self, agent_id: AgentId, cx: &mut Context<Self>) {
+        self.bus.send(Message::RevokeAgentLeases { agent_id });
+        cx.notify();
+    }
+
     /// Add an agent to one column's strip. What a column's `+` does — grouping it with whatever is
     /// already there rather than widening the row.
     pub fn group_agent_into(&mut self, column: usize, agent: AgentId, cx: &mut Context<Self>) {
@@ -494,7 +548,7 @@ impl AppState {
         let Some(conversation) = self.teams_conversation(agent_id, cx) else {
             return;
         };
-        if !conversation.accepts_input {
+        if !conversation.accepts_input || self.in_background(agent_id, cx) {
             return;
         }
         // Attachments are composed into the one prompt text as `@path` mentions — nothing new
@@ -526,6 +580,10 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The composer of a background agent is closed, and its Enter key too.
+        if self.in_background(agent_id, cx) {
+            return;
+        }
         // A harness that steers (`AgentTypeInfo::steers`) takes the prompt into the turn in flight,
         // so a running turn is no reason to hold it: it goes out now, exactly as an idle send does.
         let working = self

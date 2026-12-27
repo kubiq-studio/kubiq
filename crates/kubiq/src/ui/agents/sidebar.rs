@@ -739,8 +739,10 @@ fn agent_row(
     let conversation = app.conversation(id, cx);
     let status = crate::state::status::agent_status(agent, conversation);
     let colour = crate::ui::teams::status::card_colour(status);
+    // Who the agent works for goes on a line under the row, because the row has no room for words.
+    let marks = crate::ui::conversation::lineage::sidebar_marks(app, agent, cx);
 
-    div()
+    let row = div()
         .id(eid("agents-row", id))
         .h(px(26.))
         .pl_5()
@@ -807,8 +809,17 @@ fn agent_row(
                     cx,
                 ))
         }))
-        .on_click(cx.listener(move |this, _, _, cx| this.reveal_agent(id, cx)))
-        .into_any_element()
+        .on_click(cx.listener(move |this, _, _, cx| this.reveal_agent(id, cx)));
+    match marks {
+        None => row.into_any_element(),
+        Some(marks) => div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .child(row)
+            .child(marks)
+            .into_any_element(),
+    }
 }
 
 /// The worst thing happening in a group: an error over a wait over movement over nothing. A folded

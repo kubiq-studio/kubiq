@@ -4417,8 +4417,7 @@ pub enum Message {
         /// The agent that asked for this one. It becomes [`crate::work::WorkAgent::parent`], which
         /// the Teams spawn connector draws off. Always `None` from a mission launch.
         ///
-        /// It is a fact about who asked, not about who the agent works for:
-        /// `Work::assign_agent` clears `parent` on every reassignment.
+        /// It stays through an assignment: the parent gets the reports, whatever the task (`D319`).
         #[serde(default)]
         spawned_by: Option<AgentId>,
         /// Extra folders this one launch may write when isolation is on, on top of the
@@ -4575,6 +4574,19 @@ pub enum Message {
     SetConversationAcceptAll {
         agent_id: AgentId,
         accept_all: bool,
+    },
+    /// Take over an agent that works for another agent, or give it back (`D319`). `false` stops the
+    /// automatic report at the end of each turn. No effect on an agent that no agent started. The
+    /// answer is an `AgentChanged`.
+    SetConversationBackground {
+        agent_id: AgentId,
+        background: bool,
+    },
+    /// End every approval with a time limit that this agent holds
+    /// ([`AgentControl::leases`](crate::work::AgentControl::leases)). The answer is an
+    /// `AgentChanged`.
+    RevokeAgentLeases {
+        agent_id: AgentId,
     },
     /// Give a conversation a new name, from a window that asked to. Written onto
     /// [`WorkAgent::title`](crate::work::WorkAgent::title) on the host's live record and broadcast
@@ -6235,6 +6247,10 @@ pub struct AgentDefinition {
     /// definition that belongs to a project at [`AgentReach::Project`].
     #[serde(default, skip_serializing_if = "AgentReach::is_default")]
     pub reach: AgentReach,
+    /// The definitions, by id, whose agents its runs may ask to start through `agent_start`. Empty
+    /// is none. The user approves each start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delegates: Vec<String>,
     /// When true, the agent prompt replaces the harness system prompt where the harness allows
     /// it (see [`AgentTypeInfo::system_prompt`]), and is appended to it otherwise. Default off:
     /// the prompt is appended.

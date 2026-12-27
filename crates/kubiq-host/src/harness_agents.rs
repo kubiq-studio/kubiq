@@ -30,6 +30,7 @@ const MISSION_ASSISTANT: &str = "mission-assistant";
 const DISABLED: &str = "disabled";
 const MAY_CREATE_WORKSPACE: &str = "may-create-workspace";
 const REACH: &str = "reach";
+const DELEGATES: &str = "delegates";
 const OVERRIDE_SYSTEM_PROMPT: &str = "override-system-prompt";
 
 fn list_of(value: Option<&String>) -> Vec<String> {
@@ -81,6 +82,10 @@ pub fn to_content(definition: &AgentDefinition) -> AgentContent {
         (!reach.is_default()).then(|| reach.as_str().to_string()),
     );
     put(
+        DELEGATES,
+        (!definition.delegates.is_empty()).then(|| definition.delegates.join(", ")),
+    );
+    put(
         OVERRIDE_SYSTEM_PROMPT,
         definition.override_system_prompt.then(|| "true".to_string()),
     );
@@ -115,6 +120,7 @@ pub fn to_definition(agent: &Found, project: ProjectId, fallback: &str) -> Agent
             .map(|word| AgentReach::parse(&word))
             .unwrap_or_default()
             .min(AgentReach::Project),
+        delegates: list_of(kubiq.get(DELEGATES)),
         override_system_prompt: text(OVERRIDE_SYSTEM_PROMPT).as_deref() == Some("true"),
         id: agent.content.name.clone(),
         agent_type: harness,
@@ -171,6 +177,7 @@ fn record_of(content: &AgentContent, folder_harness: Option<&str>) -> Profile {
         may_create_workspace: (text(MAY_CREATE_WORKSPACE).as_deref() == Some("true"))
             .then_some(true),
         reach: text(REACH),
+        delegates: Some(list_of(kubiq.get(DELEGATES))).filter(|ids| !ids.is_empty()),
         override_system_prompt: (text(OVERRIDE_SYSTEM_PROMPT).as_deref() == Some("true"))
             .then_some(true),
         defaults: ProfileDefaults {
@@ -277,6 +284,7 @@ mod tests {
         AgentDefinition {
             may_create_workspace: false,
             reach: Default::default(),
+            delegates: Default::default(),
             override_system_prompt: false,
             id: id.to_string(),
             agent_type: "codex".into(),
@@ -319,6 +327,7 @@ mod tests {
         let allowed = AgentDefinition {
             may_create_workspace: true,
             reach: AgentReach::Kubiq,
+            delegates: Default::default(),
             ..definition("maker", project)
         };
         assert_eq!(

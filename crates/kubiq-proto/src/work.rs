@@ -23,6 +23,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{CommentId, SessionId, StepId, TaskId, WorkspaceId};
+use crate::messages::AgentReach;
 use crate::mission::{MissionSettings, RunEvent, satisfies};
 
 /// One agent, which is one workspace: a single running harness with one terminal.
@@ -873,10 +874,54 @@ pub struct WorkAgent {
     /// all, which a window draws as a dead control rather than an empty one.
     #[serde(default)]
     pub config_dir: Option<String>,
+    /// How this agent stands to the other agents (`D319`).
+    #[serde(default)]
+    pub control: AgentControl,
     /// What has been said to and by this agent. Nothing answers it, which is what the thread says
     /// in as many words: a fabricated reply is the one thing a screen with no live agent must not
     /// draw.
     pub thread: Vec<Turn>,
+}
+
+/// What an agent has to do with the other agents: who it works for, what it may see, and what the
+/// user let it do for a time. [`WorkAgent::parent`] says who controls it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgentControl {
+    /// It works for its parent and not for the user: a turn that ends without a report gives one
+    /// to the parent. The user can take it over.
+    #[serde(default)]
+    pub background: bool,
+    /// Which agents it sees. [`AgentReach::Kubiq`] is an agent over every open project.
+    #[serde(default)]
+    pub reach: AgentReach,
+    /// The messages from other agents that it has not got yet.
+    #[serde(default)]
+    pub waiting: u32,
+    /// What the user accepted for a time. An entry past its [`AgentLease::until`] allows nothing.
+    #[serde(default)]
+    pub leases: Vec<AgentLease>,
+}
+
+/// One approval with a time limit. It is in memory only, on the host.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentLease {
+    /// What it allows, for the user to read: `Start agents from "Reviewer"`.
+    pub what: String,
+    /// The agent that it lets this one message, when that is what it allows.
+    #[serde(default)]
+    pub to: Option<AgentId>,
+    /// Unix milliseconds, on the host's clock.
+    pub until: i64,
+}
+
+/// The first words of a turn that another agent sent. The host writes the line, so an agent cannot
+/// pass for the user, and [`mail_sender`] reads the name back.
+pub const MAIL_PREFIX: &str = "[Kubiq] Message from agent \"";
+
+/// The name of the agent that sent this turn, or `None` for a turn of the user.
+pub fn mail_sender(text: &str) -> Option<&str> {
+    let (name, _) = text.strip_prefix(MAIL_PREFIX)?.split_once('"')?;
+    Some(name)
 }
 
 impl WorkAgent {

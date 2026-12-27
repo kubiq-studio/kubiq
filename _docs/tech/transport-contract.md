@@ -2309,6 +2309,8 @@ is what multiplexes several of them down one channel.
 | `ResumeConversation` | UI → host | `agent_id` | `ConvUpdate::Started`, or nothing if already live |
 | `SetConversationPersistent` | UI → host | `agent_id`, `persistent` | `AgentChanged` |
 | `SetConversationAcceptAll` | UI → host | `agent_id`, `accept_all` | `AgentChanged` |
+| `SetConversationBackground` | UI → host | `agent_id`, `background` | `AgentChanged`. `false` is **Take over**. No effect on an agent that no agent started (`D319`) |
+| `RevokeAgentLeases` | UI → host | `agent_id` | `AgentChanged` |
 | `SetConversationDebugDump` | UI → host | `agent_id`, `debug_dump` | `AgentChanged` |
 | `RenameConversation` | UI → host | `agent_id`, `name` | `AgentChanged` |
 | `ReviveConversation` | UI → host | `source`, `agent_id`, `project_id`, `session_id`, `remote` (`serde(default)`: the drone serving the project; `None` keeps the live recipe's binding) | `ConversationStarted` or `ConversationError` |
@@ -2813,7 +2815,7 @@ Forty-seven records travel inside payloads.
 | `Comment` | `id`, `author`, `text`, `created_at`, `plugin?` |
 | `TaskField` | one of `Shape?`, `Kind?`, `Level?`, `Parent?`, `References[]`, `Prerequisites[]`, `Attachments[]`, `Complexity?`, `AssignedTo?`, `Key?`, `Link?`, `Labels[]`, `Colour?` |
 | `WorkSession` | `id`, `name`, `branch`, `worktree` |
-| `WorkAgent` | `id`, `session`, `task?`, `parent?`, `name`, `title?`, `definition?`, `summary?`, `activity`, `branch`, `tokens`, `harness`, `model`, `context_pct`, `persistent`, `restorable`, `accept_all`, `debug_dump?`, `run_dir?`, `config_dir?`, `thread[]` |
+| `WorkAgent` | `id`, `session`, `task?`, `parent?`, `name`, `title?`, `definition?`, `summary?`, `activity`, `branch`, `tokens`, `harness`, `model`, `context_pct`, `persistent`, `restorable`, `accept_all`, `debug_dump?`, `run_dir?`, `config_dir?`, `control`, `thread[]` |
 | `Turn` | `from`, `text` |
 
 | `ConvUpdate` | one of: `Started` (`session_id?`, `model?`, `mode?`, `tools[]`, `agents[]`, `steers` — `serde(default)`: a prompt mid-turn steers this run, the bridge's runtime answer beside `AgentTypeInfo::steers`, `D234`), `UserChunk` (`content`, `message_id?`, `at?`), `AgentChunk` (`content`, `message_id?`, `subagent?`, `at?`), `ThoughtChunk`, `ToolCall`, `ToolCallUpdate`, `Plan`, `ConfigOptions`, `ModeChanged`, `Title`, `Usage`, `RateLimit`, `PermissionRequest`, `TurnEnded`, `Compacted`, `Figure` (`figure`, `tool_call?`, `subagent?`), `Canvas` (`CanvasRecord`) |
@@ -3587,6 +3589,16 @@ to the definition's runs (`D252`). The library records it on the profile and nev
 `reach` is an `AgentReach`: `Family` (the default), `Project` or `Kubiq`. It says which agents the
 definition's runs see through the `kubiq-agents` server (`D318`). The host caps a definition that
 belongs to a project at `Project`, when it reads one and when it saves one.
+`delegates` holds the ids of the definitions whose agents the runs may ask to start. Empty is none.
+
+**`WorkAgent::control` is an `AgentControl`** (`D319`): `background`, `reach`, `waiting` (the messages of
+other agents that it has not got) and `leases`. An `AgentLease` holds `what`, `to?` and `until`, in Unix
+milliseconds on the host's clock. The window compares `until` with its own clock, because the host sends no
+message when a lease ends. A turn that another agent sent starts with `MAIL_PREFIX`, and `mail_sender` reads
+the name from it.
+
+**The host can start a conversation that no window asked for.** `ConversationStarted` then carries an agent with a
+`parent`, and it goes to the window that holds the project.
 
 **`description` is written for another agent, not for the host.** It is free-form prose — what this
 setup is for and which MCP servers it carries — and nothing in `crates/kubiq-host` reads it to

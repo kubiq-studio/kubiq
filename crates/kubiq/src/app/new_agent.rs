@@ -730,6 +730,15 @@ impl AppState {
         cx.notify();
     }
 
+    /// Tick or untick one definition of the definition form's **Agents it can start** row. The list
+    /// stays down, like the MCP one.
+    pub fn toggle_new_agent_delegate(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(form) = self.new_agent_form_mut() {
+            form.toggle_delegate(&id);
+        }
+        cx.notify();
+    }
+
     /// Flip the definition form's **Local agent** tick (`D233`). Only a project-scoped form
     /// whose project shows its harness agents takes it: anywhere else a local agent would be
     /// written where nothing lists it.

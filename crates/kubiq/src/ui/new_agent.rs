@@ -773,6 +773,74 @@ fn policy_panel(app: &AppState, view: &Entity<AppState>) -> AnyElement {
     checklist_panel("new-agent-policies-panel", rows, view)
 }
 
+/// The trigger of the definition form's **Agents it can start** row, with its checklist. The count
+/// rides in the label. A form with no other definition to tick draws it inert.
+fn delegates_button(app: &AppState, live: bool, cx: &mut Context<AppState>) -> AnyElement {
+    let view = cx.entity();
+    let Some(form) = app.new_agent_form() else {
+        return div().into_any_element();
+    };
+    let rows = form.delegate_rows(app.workbench.settings.definitions_in(form.project));
+    let offered = live && !rows.is_empty();
+    let label = match (form.delegates.len(), rows.is_empty()) {
+        (_, true) => "No other definitions".to_string(),
+        (0, false) => "None".to_string(),
+        (n, false) => format!("Agents \u{00b7} {n}"),
+    };
+    let open = form.open == Some(OpenList::Delegates);
+    let toggle = cx.listener(move |this, _, window, cx| {
+        if offered {
+            this.toggle_new_agent_list(OpenList::Delegates, window, cx);
+        }
+    });
+    let button = ghost_button("new-agent-delegates", None, label, toggle).relative();
+
+    div()
+        .when(!offered, |this| this.opacity(0.5))
+        .child(match offered && open {
+            true => button.child(delegates_panel(form, rows, &view)),
+            false => button,
+        })
+        .into_any_element()
+}
+
+/// The checklist of the other definitions in scope. A ticked one that is not there says so, and a
+/// click on it removes the tick.
+fn delegates_panel(
+    form: &NewAgentForm,
+    offered: Vec<(String, Option<kubiq_proto::messages::AgentDefinition>)>,
+    view: &Entity<AppState>,
+) -> AnyElement {
+    let rows = offered
+        .into_iter()
+        .map(|(id, definition)| {
+            let description = match definition {
+                Some(definition) => definition
+                    .description
+                    .unwrap_or_else(|| definition.agent_type.clone()),
+                None => "Missing: no definition has this name here.".to_string(),
+            };
+            let checked = form.delegates.contains(&id);
+            let named = McpInfo {
+                name: id.clone(),
+                title: id,
+                description,
+                tools: Vec::new(),
+            };
+            check_row(
+                "new-agent-delegate",
+                &named,
+                checked,
+                false,
+                ROLE_NOTE,
+                view,
+                |this, id, cx| this.toggle_new_agent_delegate(id, cx),
+            )
+        })
+        .collect();
+    checklist_panel("new-agent-delegates-panel", rows, view)
+}
+
 /// How wide the MCP checklist is drawn. Wider than a dropdown, because its rows carry a sentence.
 const MCP_PANEL_WIDTH: f32 = 340.;
 
@@ -1234,6 +1302,22 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
                             }
                         },
                     ))
+                    .into_any_element(),
+            )),
+        );
+
+        rows = rows.child(
+            div().when(!live, |this| this.opacity(0.5)).child(hint_row(
+                "new-agent-delegates-hint",
+                "Agents it can start",
+                "The definitions its runs may ask to start through the kubiq-agents MCP server. You \
+                 approve each start. Tick that server below to use it.",
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_end()
+                    .w(px(CONTROL_WIDTH))
+                    .child(delegates_button(app, live, cx))
                     .into_any_element(),
             )),
         );

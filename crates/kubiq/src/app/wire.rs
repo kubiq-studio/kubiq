@@ -2677,6 +2677,7 @@ impl AppState {
                 let id = agent.id;
                 let harness = agent.harness.clone();
                 let account = agent.account.clone();
+                let started_by_agent = agent.parent.is_some();
                 // The session first: the sidebar lists agents under one, so an agent applied
                 // before its heading exists is an agent drawn nowhere.
                 open.work.apply_session(session);
@@ -2698,30 +2699,36 @@ impl AppState {
                 // agent form aimed the start at itself — see `AppState::aim_start` — and anything
                 // else comes on the agents screen's field rather than onto the bench: unlike an
                 // agent that merely changed, this one was asked for.
-                match (
-                    self.pending_chat_attach.take(),
-                    std::mem::take(&mut self.pending_chat_open),
-                    std::mem::take(&mut self.sink.messages.pending_attach),
-                ) {
-                    (Some(chat), _, _) => self.attach_chat(chat, Some(id), cx),
-                    // The chat strip's `+`: **this** is where the tab comes into being, so a form
-                    // that was dismissed instead left no empty tab behind.
-                    // A slot band with nothing left in it is not a reason to show nothing: the
-                    // strip's `+` asked for a *new* view and there is no room for one, so the
-                    // conversation takes whatever view the mode can give it instead of vanishing
-                    // (`T-275`).
-                    (None, true, _) => match self.open_chat_tab_now(cx) {
-                        Some(chat) => self.attach_chat(chat, Some(id), cx),
-                        None => self.reveal_agent_for_mode(id, cx),
-                    },
-                    (None, false, true) => self.sink.messages.agent = Some(id),
-                    // Nothing else claimed it — the New agent dialog's own Start, or an
-                    // attach-menu row with no chat asking. `reveal_agent_for_mode` puts it
-                    // wherever the mode on screen can actually show it: the agents columns in
-                    // `RailMode::AGENTS`, a chat panel in the dock otherwise — landing it in the
-                    // columns unconditionally left Start looking like it did nothing in every
-                    // other mode (`T-266`, `T-275`).
-                    (None, false, false) => self.reveal_agent_for_mode(id, cx),
+                //
+                // An agent that another agent started (`D319`) was not asked for by a click. It
+                // takes no claim, because the claim waits for the user's own start, and it is not
+                // revealed: the sidebar and the chat menu list it.
+                if !started_by_agent {
+                    match (
+                        self.pending_chat_attach.take(),
+                        std::mem::take(&mut self.pending_chat_open),
+                        std::mem::take(&mut self.sink.messages.pending_attach),
+                    ) {
+                        (Some(chat), _, _) => self.attach_chat(chat, Some(id), cx),
+                        // The chat strip's `+`: **this** is where the tab comes into being, so a
+                        // form that was dismissed instead left no empty tab behind.
+                        // A slot band with nothing left in it is not a reason to show nothing: the
+                        // strip's `+` asked for a *new* view and there is no room for one, so the
+                        // conversation takes whatever view the mode can give it instead of
+                        // vanishing (`T-275`).
+                        (None, true, _) => match self.open_chat_tab_now(cx) {
+                            Some(chat) => self.attach_chat(chat, Some(id), cx),
+                            None => self.reveal_agent_for_mode(id, cx),
+                        },
+                        (None, false, true) => self.sink.messages.agent = Some(id),
+                        // Nothing else claimed it — the New agent dialog's own Start, or an
+                        // attach-menu row with no chat asking. `reveal_agent_for_mode` puts it
+                        // wherever the mode on screen can actually show it: the agents columns in
+                        // `RailMode::AGENTS`, a chat panel in the dock otherwise — landing it in
+                        // the columns unconditionally left Start looking like it did nothing in
+                        // every other mode (`T-266`, `T-275`).
+                        (None, false, false) => self.reveal_agent_for_mode(id, cx),
+                    }
                 }
                 // A launch composed for a mission, or a task assignment's Start, owes one assignment, parked until there is a
                 // `WorkAgent` to assign — see `WorkbenchState::agent_assignments`. Spent here,
@@ -2869,10 +2876,10 @@ impl AppState {
                 let on_screen = elsewhere || shown;
                 // Read before `open`'s borrow ends below — the bell, per `G198`. A permission ask
                 // is worth the interruption whoever it is for, a delegate included: it still
-                // blocks a turn somebody has to answer. A turn ending is the *main* agent's alone
-                // — a delegate's turns fold into the transcript rather than closing with their
-                // own `TurnEnded`, so `parent` is what tells the two apart — and it is the bell
-                // for the conversation nobody has on screen.
+                // blocks a turn somebody has to answer. A turn ending is news for the one the
+                // agent works for, so a background agent (`D319`) rings for its parent and not for
+                // the user. After Take over it rings as any agent. It is the bell for the
+                // conversation nobody has on screen.
                 let agent_name = open.work.agent(agent_id).map(|a| {
                     crate::state::work::AgentLabel::of(a, None)
                         .title
@@ -2881,7 +2888,7 @@ impl AppState {
                 let is_delegate = open
                     .work
                     .agent(agent_id)
-                    .is_some_and(|a| a.parent.is_some());
+                    .is_some_and(|a| a.control.background);
                 if on_screen {
                     self.draw_conversation(agent_id, streaming, cx);
                 }

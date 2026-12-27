@@ -116,6 +116,10 @@ pub struct Profile {
     /// embedder's words. Recorded only, never read by the library, the same posture as `disabled`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach: Option<String>,
+    /// The profiles whose agents a run of this one may ask the embedder to start. Recorded only, as
+    /// `reach` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegates: Option<Vec<String>>,
     /// Whether the agent prompt replaces the harness system prompt (`true`) or is appended to
     /// it. Never read by the library: the embedder composes the prompt and picks the mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -733,6 +737,9 @@ pub fn flatten(chain: &[Profile]) -> Profile {
         }
         if profile.reach.is_some() {
             acc.reach = profile.reach.clone();
+        }
+        if profile.delegates.is_some() {
+            acc.delegates = profile.delegates.clone();
         }
         if profile.override_system_prompt.is_some() {
             acc.override_system_prompt = profile.override_system_prompt;

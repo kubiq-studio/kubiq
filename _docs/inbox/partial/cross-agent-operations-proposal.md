@@ -11,36 +11,43 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 
 # Proposal — cross-agent operations, and one Kubiq agent over every project
 
-> **Implementation status, 2026-12-27: partially implemented.** Phase 1 (See) is built. Phases 2 to 6
-> are not. Where the text below states another status, this block is correct.
+> **Implementation status, 2026-12-27: partially implemented.** Phases 1 to 3 are built. Phases 4
+> to 6 are not, except where the list says so. Where the text below states another status, this block is
+> correct.
 >
-> **Done** (`D318`)
->
-> - The `kubiq-agents` server with `agent_list` and `agent_inspect` (`mcp/agents.rs`).
-> - The digest of each conversation (`digest.rs`) and the process tree.
-> - `AgentDefinition::reach`, its row in the definition form, and the cap for a project definition.
-> - `ProjectsHeld`, which tells the host the open projects. §7.2 needs it.
+> **Done** (`D318`, `D319`)
+> - `agent_list`, `agent_inspect`, the digest, the process tree and `AgentDefinition::reach`.
+> - `agent_start`, `agent_send`, `agent_report` and `agent_stop`. The inbox on disk, the automatic report, the
+>   limits and the lineage (`crew.rs`).
+> - The approval card, the leases and **Revoke approvals**.
+> - `AgentDefinition::delegates`, and **Take over**.
+> - The marks of §5.1 in the chat, the sidebar and Teams. The agent over all projects on top of All Teams.
+> - From phase 4: `agent_start` takes a `project`, for the reach `kubiq` and an open project.
 >
 > **Different from the text**
->
-> - `run_dir` is not answered, because the harness's login is in it.
-> - The title of an open tool call follows the rule of the transcript. It can hold a whole command.
-> - A state `not_started` and a state `terminal` exist beside the six of §4.
+> - The tool is `agent_start` and not `agent_spawn`. An interactive child opens no tab by itself.
+> - `run_dir` is not answered, because the harness's login is in it. The title of an open tool call follows the
+>   rule of the transcript. The states `not_started` and `terminal` exist beside the six of §4.
 > - The exit code, the isolation and the servers of the definition itself are not in `launch`.
+> - The card uses the dialog that exists, with five options. One action is one dialog of the batch.
+> - A lease for a message covers one reader and not a server and a project.
+> - Lineage is in `crew.json` and not on `ConversationRecord`. An assignment keeps the parent.
+> - The hop limit is 20 and not 8, so a parent can work with three children for some rounds. Over it, the
+>   message waits for the user's next prompt, with a count on the agent.
+> - `max_children` is a constant (3) and not a field. `interaction` is only an argument of the start.
+> - A background child keeps `ask_user_question`, and the question goes to the user. It unloads by the normal
+>   idle rule and not after its report.
 >
 > **Missing**
 >
-> - Messages, approvals, spawn, stop and lineage. Until `spawned_by` has a caller, a `family` reach
->   sees only the agent itself.
-> - The `project` argument, `kubiq-projects`, the system project and the shipped definition.
+> - The `project` argument of the task, wiki and other servers, `kubiq-projects`, the system project and the
+>   shipped definition.
+> - **Stop family**, and the notification for each action that ran under a lease.
 > - The inspector in the interface.
-
-> **Implementation status, 2026-12-27: proposed only.** No agent can list, start, message, inspect
-> or stop another. The parts this design builds on are in the tree, and §1 names them.
 
 **The proposal in five lines**
 
-1. A new built-in MCP server, `kubiq-agents`, holds six tools: list, inspect, spawn, send, report
+1. A new built-in MCP server, `kubiq-agents`, holds six tools: list, inspect, start, send, report
    and stop.
 2. Nothing blocks. A tool returns at once, and a result arrives as the next turn of the parent.
 3. A child is a real conversation with a harness of its own. It is `interactive` or `background`,

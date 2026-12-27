@@ -127,6 +127,15 @@ pub struct Link {
 /// points pulled vertically, so a link leaves its parent downwards and arrives at its child from
 /// above however far apart the two are.
 pub fn links(links: Vec<Link>) -> impl IntoElement {
+    curves(links, false)
+}
+
+/// The same curves, dashed: a link of a weaker kind, told apart by its shape and not by its colour.
+pub fn dashed_links(links: Vec<Link>) -> impl IntoElement {
+    curves(links, true)
+}
+
+fn curves(links: Vec<Link>, dashed: bool) -> impl IntoElement {
     layer().child(
         canvas(
             |_, _, _| {},
@@ -138,6 +147,9 @@ pub fn links(links: Vec<Link>) -> impl IntoElement {
                     let (c1, c2) = (point(a.x, a.y + lift), point(b.x, b.y - lift));
 
                     let mut path = gpui::PathBuilder::stroke(px(1.25));
+                    if dashed {
+                        path = path.dash_array(&[px(6.0), px(5.0)]);
+                    }
                     let steps = 24;
                     for step in 0..=steps {
                         let t = step as f32 / steps as f32;

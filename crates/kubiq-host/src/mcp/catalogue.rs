@@ -1103,7 +1103,7 @@ pub const SERVERS: &[ServerSpec] = &[
     ServerSpec {
         name: KUBIQ_AGENTS,
         title: "Agents",
-        description: "The other agents that Kubiq runs: what each one does now, its process, context, spend and tasks. The agent definition's reach says which agents it covers: its family, its project, or every open project. Read only.",
+        description: "The other agents that Kubiq runs: what each one does now, its process, context, spend and tasks. The agent definition's reach says which agents it covers: its family, its project, or every open project. An agent can also message another one, and start one that its definition permits, after the user accepts.",
         tools: &[
             ToolSpec {
                 name: "agent_list",
@@ -1133,6 +1133,58 @@ pub const SERVERS: &[ServerSpec] = &[
                             "description": "Default: runtime, context and tasks."
                         },
                         "entries": {"type": "integer", "minimum": 1, "maximum": 60, "default": 10, "description": "The number of transcript entries, from the last."}
+                    },
+                    "required": ["agent"]
+                }"#,
+            },
+            ToolSpec {
+                name: "agent_start",
+                description: "Start an agent from a definition that agent_list shows in can_start. The user must accept, unless they accepted this for a time. The call does not wait: end your turn, and the result arrives as your next message. A background agent works for you, and its report arrives as a message. An interactive agent works with the user.",
+                schema: r#"{
+                    "type": "object",
+                    "properties": {
+                        "definition": {"type": "string", "description": "A definition from can_start."},
+                        "prompt": {"type": "string", "description": "All that the new agent must know. It does not see your conversation."},
+                        "title": {"type": "string", "description": "A short name for the work."},
+                        "interaction": {"type": "string", "enum": ["background", "interactive"], "default": "background"},
+                        "project": {"type": "string", "description": "An open project, by name or id, when your reach is every open project. Default: the folder that you work in."},
+                        "task": {"type": "string", "description": "The id of a task of that project to give it."}
+                    },
+                    "required": ["definition", "prompt"]
+                }"#,
+            },
+            ToolSpec {
+                name: "agent_send",
+                description: "Send a message to another agent. It gets the message between two turns. The agent that started you, and the agents that you started, need no approval. For another agent the user must accept. The call does not wait for an answer: an answer arrives as a message to you.",
+                schema: r#"{
+                    "type": "object",
+                    "properties": {
+                        "agent": {"type": "string", "description": "Its name (codex 2), its project and name (api/codex 2), or its id."},
+                        "message": {"type": "string"}
+                    },
+                    "required": ["agent", "message"]
+                }"#,
+            },
+            ToolSpec {
+                name: "agent_report",
+                description: "Report to the agent that started you. done: the work is complete. blocked: you cannot continue. question: you need an answer, which arrives as a message. progress: news, and you continue.",
+                schema: r#"{
+                    "type": "object",
+                    "properties": {
+                        "status": {"type": "string", "enum": ["done", "blocked", "question", "progress"], "default": "done"},
+                        "message": {"type": "string", "description": "The result, with the paths of the files that matter."}
+                    },
+                    "required": ["message"]
+                }"#,
+            },
+            ToolSpec {
+                name: "agent_stop",
+                description: "Cancel the turn of an agent that you started. With unload, its harness stops too. The conversation stays, and a message starts it again.",
+                schema: r#"{
+                    "type": "object",
+                    "properties": {
+                        "agent": {"type": "string", "description": "Its name or its id."},
+                        "unload": {"type": "boolean", "default": false}
                     },
                     "required": ["agent"]
                 }"#,

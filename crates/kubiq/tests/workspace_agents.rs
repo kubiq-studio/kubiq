@@ -426,6 +426,7 @@ fn an_agent(id: AgentId, session: &WorkSession) -> WorkAgent {
         debug_dump: None,
         run_dir: None,
         config_dir: None,
+        control: Default::default(),
         thread: Vec::new(),
     }
 }
@@ -511,6 +512,7 @@ fn launch_mission(
             definitions: vec![AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 id: "worker".to_string(),
                 description: None,

@@ -7477,6 +7477,32 @@ knew that. A closed project stays closed to agents.
 **Cost:** each chunk takes one more lock, and each conversation holds up to 60 entries of 8,000 characters.
 The state is derived twice, in the window and in the host.
 
+### D319 — An agent starts and messages other agents, and the user approves with a time limit
+
+The `kubiq-agents` server also has `agent_start`, `agent_send`, `agent_report` and `agent_stop`. The state is
+in `crates/kubiq-host/src/crew.rs` and the acts are in `crates/kubiq-host/src/coordinator/crew.rs`.
+
+- **Nothing waits.** A tool returns at once. The host delivers a message as a turn, when the reader is between
+  turns. No tool reads an inbox. The inbox is on disk, in `crew.json` beside `conversation.json`.
+- **The host writes the header of each message.** It names the sender and says that the user did not write it.
+- **A start, and a message outside the family, need the user.** The card is an armed dialog with **Accept once**,
+  15 minutes, 2 hours, 1 day and **Don't accept**. A time makes a lease for one agent and one scope: a definition in a
+  project, or one reader. A lease is in memory only.
+- **`AgentDefinition::delegates` names what a run may ask to start.** Empty is nothing.
+- **A background child reports without a request.** When its turn ends with no `agent_report`, the host sends its last
+  message to the parent. **Take over** ends this.
+- **Limits:** 3 loaded children for each agent, 8 for the host, 2 levels, and 20 deliveries in a row with no word from the
+  user. The reach of a child is never wider than the reach of its parent.
+- **The user stops everything.** A stopped agent gets no message until the user prompts it.
+- **An assignment keeps `WorkAgent::parent`.** The parent gets the reports, whatever task the child works on. An
+  earlier rule cleared it.
+
+**Why:** a harness ends a slow tool call, so a call cannot wait for a child or for a person (`D175`). An approval for
+each step makes a coordinator useless, and an approval with no end is a permission that nobody remembers.
+
+**Cost:** an agent must end its turn to get an answer. An accepted time covers actions that the user does not see
+first. A background child that needs the user's permission still asks the user.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

@@ -213,6 +213,7 @@ fn an_agent(id: AgentId, name: &str) -> WorkAgent {
         debug_dump: None,
         run_dir: None,
         config_dir: None,
+        control: Default::default(),
         thread: Vec::new(),
     }
 }
@@ -1216,5 +1217,169 @@ fn ticking_a_state_narrows_the_canvas_without_closing_the_menu(cx: &mut TestAppC
         let teams = state.teams(cx).expect("the project's Teams view");
         assert_eq!(teams.buckets, Bucket::all().to_vec());
         assert!(!teams.filtered(), "Show everything puts the whole set back");
+    });
+}
+
+/// The Teams screen alone in a window of its own, so a test can measure what a card draws.
+struct Canvas(Entity<AppState>);
+
+impl gpui::Render for Canvas {
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{IntoElement as _, ParentElement as _, Styled as _};
+        let screen = self.0.update(cx, |state, cx| {
+            kubiq::ui::teams::render(state, window, cx).into_any_element()
+        });
+        gpui::div().flex().size_full().child(screen)
+    }
+}
+
+/// A background card with every mark keeps its fixed height at each zoom, and its **Controlled by**
+/// mark goes to the parent: on this canvas where the parent is here, and on All Teams where it is
+/// in another project.
+#[gpui::test]
+fn a_controlled_card_fits_its_marks_and_its_mark_goes_to_the_parent(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let second = fixture.hold_a_second(cx);
+    let (boss, far, child, other) = (
+        AgentId::generate(),
+        AgentId::generate(),
+        AgentId::generate(),
+        AgentId::generate(),
+    );
+    fixture.started(an_agent(boss, "boss"), cx);
+    fixture.started_in(second, an_agent(far, "far"), cx);
+    let task = fixture.a_task_in(fixture.project, "a task", cx);
+    for (id, parent) in [(child, boss), (other, far)] {
+        let mut agent = an_agent(id, "worker");
+        agent.parent = Some(parent);
+        agent.task = Some(task);
+        agent.context_pct = 40;
+        agent.control.background = true;
+        agent.control.waiting = 2;
+        fixture.started(agent, cx);
+    }
+
+    // The arrangement does not lay out the container of a task with no session, and the fixture's
+    // task has none. Put the cards apart, so that none covers another.
+    fixture.state.update(cx, |state, cx| {
+        let work = state.teams_work(cx).expect("the work");
+        let teams = state.teams_mut(cx).expect("the project's view");
+        teams.place(&work, child, (1_000.0, 0.0));
+        teams.place(&work, other, (1_000.0, 1_000.0));
+    });
+
+    let state = fixture.state.clone();
+    let window = cx.add_window(move |_, _| Canvas(state));
+    let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+    vcx.simulate_resize(gpui::size(gpui::px(4000.), gpui::px(4000.)));
+    for zoom in [0.25, 0.5, 0.8, 1.0, 2.0, 4.0] {
+        fixture.state.update(&mut vcx, |state, cx| {
+            let teams = state.teams_mut(cx).expect("the project's view");
+            teams.zoom = zoom;
+            // The card at the corner, so a high zoom keeps it in the window.
+            let work = state.teams_work(cx).expect("the work");
+            let teams = state.teams_mut(cx).expect("the project's view");
+            let at = teams.at_id(&work, child).expect("a place");
+            teams.pan = (-at.0 * zoom, -at.1 * zoom);
+            cx.notify();
+        });
+        window
+            .update(&mut vcx, |_, _, cx| cx.notify())
+            .expect("the window is open");
+        vcx.run_until_parked();
+        let mut bounds = |what: &str| {
+            let name: &'static str =
+                Box::leak(format!("teams-card-{what}{child}").into_boxed_str());
+            vcx.debug_bounds(name)
+                .unwrap_or_else(|| panic!("{name} is drawn at {zoom}"))
+        };
+        let (card, mark, footer) = (bounds(""), bounds("parent-"), bounds("footer-"));
+        assert!(
+            (f32::from(card.size.height) - TEAMS_CARD_HEIGHT * zoom).abs() < 1.0,
+            "{zoom}: the card is {:?}",
+            card.size
+        );
+        assert!(mark.bottom() <= footer.top(), "{zoom}: the rows overlap");
+        assert!(
+            footer.bottom() <= card.bottom() && mark.right() <= card.right(),
+            "{zoom}: {footer:?} or {mark:?} is outside {card:?}"
+        );
+    }
+
+    let mark = vcx
+        .debug_bounds(Box::leak(
+            format!("teams-card-parent-{child}").into_boxed_str(),
+        ))
+        .expect("the mark");
+    vcx.simulate_click(
+        mark.origin + gpui::point(gpui::px(8.), gpui::px(8.)),
+        gpui::Modifiers::none(),
+    );
+    fixture.state.update(&mut vcx, |state, cx| {
+        assert_eq!(state.teams_span(), TeamsSpan::Project);
+        let teams = state.teams_mut(cx).expect("the project's view");
+        assert_eq!(teams.selection, Some(TeamsSelection::Agent(boss)));
+        assert!(teams.carry.is_none(), "the press did not pick the card up");
+        teams.zoom = 1.0;
+        let work = state.teams_work(cx).expect("the work");
+        let teams = state.teams_mut(cx).expect("the project's view");
+        let at = teams.at_id(&work, other).expect("a place");
+        teams.pan = (-at.0, -at.1);
+    });
+    window
+        .update(&mut vcx, |_, _, cx| cx.notify())
+        .expect("the window is open");
+    vcx.run_until_parked();
+    let mark = vcx
+        .debug_bounds(Box::leak(
+            format!("teams-card-parent-{other}").into_boxed_str(),
+        ))
+        .expect("a parent in another project has a mark");
+    vcx.simulate_click(mark.center(), gpui::Modifiers::none());
+    fixture.state.read_with(&vcx, |state, cx| {
+        assert_eq!(state.teams_span(), TeamsSpan::Window);
+        assert_eq!(
+            state.teams(cx).expect("the window's view").selection,
+            Some(TeamsSelection::Agent(far))
+        );
+    });
+}
+
+/// All Teams joins an overall agent to its child in another project, and one project does not.
+#[gpui::test]
+fn all_teams_joins_a_parent_to_a_child_in_another_project(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let second = fixture.hold_a_second(cx);
+    let (boss, child) = (AgentId::generate(), AgentId::generate());
+    let mut overall = an_agent(boss, "kubiq");
+    overall.control.reach = kubiq_proto::messages::AgentReach::Kubiq;
+    fixture.started(overall, cx);
+    let mut agent = an_agent(child, "child");
+    agent.parent = Some(boss);
+    fixture.started_in(second, agent, cx);
+
+    let ties = |cx: &TestAppContext| {
+        fixture.state.read_with(cx, |state, cx| {
+            let work = state.teams_work(cx).expect("the work");
+            state.teams(cx).expect("the view").ties(&work, 0)
+        })
+    };
+    assert!(ties(cx).is_empty(), "the parent is not in this project");
+    fixture.state.update(cx, |state, _| {
+        state.workbench.rail_mode = RailMode::TEAMS_ALL
+    });
+    let drawn = ties(cx);
+    assert_eq!(drawn.len(), 1);
+    assert_eq!((drawn[0].from, drawn[0].to), (boss, child));
+    assert!(!drawn[0].leased);
+    fixture.state.read_with(cx, |state, cx| {
+        let work = state.teams_work(cx).expect("the work");
+        let teams = state.teams(cx).expect("the window's view");
+        assert_eq!(teams.fenced_alone(&work, TeamsSpan::Window), vec![child]);
+        assert!(teams.at_id(&work, boss).unwrap().1 < teams.at_id(&work, child).unwrap().1);
     });
 }

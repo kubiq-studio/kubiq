@@ -1845,6 +1845,14 @@ the opened definition, so a save never clears it.
 writes `AgentDefinition::reach`, which says what a run reads through the `kubiq-agents` MCP server.
 The server itself is a tick in the MCPs panel. A project definition is not offered `Open projects`.
 
+**An `Agents it can start` row sits under it** (`D319`). It is a checklist of the other definitions in
+scope, and it writes `AgentDefinition::delegates`. A run may ask to start an agent of a ticked
+definition through the `kubiq-agents` MCP server. The user approves each start. The hint says to tick
+that server in the MCPs panel. A saved id that no definition in scope has keeps a ticked row that says
+`Missing`. The id stays in the save until the user clears the tick. `NewAgentForm::delegate_rows`
+(`state/new_agent.rs`) builds the rows, `AppState::toggle_new_agent_delegate` (`app/new_agent.rs`)
+writes a tick, and `delegates_button` (`ui/new_agent.rs`) draws the row.
+
 **A `Tags` block and a `Disabled` checkbox sit under it, and they are the record's own answers.**
 The block draws the standard tags (`coordinator`, `planner`, `worker`) as toggle pills, any custom
 tag as a removable chip, and a free-text `Add`; the settings rows of the definitions list show a

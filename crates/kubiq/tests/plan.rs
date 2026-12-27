@@ -398,6 +398,7 @@ fn open_plan_binds_the_planner(cx: &mut TestAppContext) {
                 debug_dump: None,
                 run_dir: None,
                 config_dir: None,
+                control: Default::default(),
                 thread: Vec::new(),
             }],
             tasks: vec![a_task(second, Some(Level::Mission))],
@@ -1489,6 +1490,7 @@ fn a_started_agent_is_bound_to_its_document(cx: &mut TestAppContext) {
         debug_dump: None,
         run_dir: None,
         config_dir: None,
+        control: Default::default(),
         thread: Vec::new(),
     };
     fixture.deliver(

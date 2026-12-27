@@ -1041,12 +1041,19 @@ impl Conversation {
         Arc::clone(&self.index().visible)
     }
 
+    /// Whether something here waits for the user: a permission prompt, or a question with no
+    /// answer. A question can open after the turn ended, so the run state does not say it.
+    pub fn needs_you(&self) -> bool {
+        !self.pending.is_empty()
+            || (self.run != Run::Ended && self.asks.iter().any(|ask| ask.live()))
+    }
+
     /// The badge the sidebar and the column header draw.
     ///
     /// Derived rather than carried: an activity is a reading of the last
     /// thing that happened, and the stream already says what that was.
     pub fn activity(&self) -> Activity {
-        if !self.pending.is_empty() {
+        if self.needs_you() {
             return Activity::NeedsYou;
         }
         match (self.run, self.stop_reason) {

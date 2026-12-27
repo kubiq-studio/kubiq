@@ -50,6 +50,7 @@ fn agent(id: AgentId, session: SessionId, name: &str, activity: Activity) -> Wor
         debug_dump: None,
         run_dir: None,
         config_dir: None,
+        control: Default::default(),
         thread: Vec::new(),
     }
 }

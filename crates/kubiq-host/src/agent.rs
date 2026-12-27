@@ -1068,6 +1068,7 @@ impl Agents {
                     disabled: record.disabled.unwrap_or(false),
                     may_create_workspace: record.may_create_workspace.unwrap_or(false),
                     reach: capped_reach(record.reach.as_deref(), project.is_some()),
+                    delegates: record.delegates.clone().unwrap_or_default(),
                     override_system_prompt: record.override_system_prompt.unwrap_or(false),
                     grants: record
                         .extra_rw
@@ -1357,6 +1358,7 @@ impl Agents {
                 ))
                 .filter(|reach| !reach.is_default())
                 .map(|reach| reach.as_str().to_string()),
+                delegates: Some(definition.delegates.clone()).filter(|ids| !ids.is_empty()),
                 override_system_prompt: definition.override_system_prompt.then_some(true),
                 extra_rw: definition
                     .grants
@@ -1558,6 +1560,7 @@ impl Agents {
             self.save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 id: id.to_string(),
                 description: Some(description.to_string()),
@@ -3469,6 +3472,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 project: Some(project),
                 ..a_definition("taken2")
@@ -3527,6 +3531,7 @@ mod tests {
         let info = |id: &str, project: Option<ProjectId>| AgentDefinition {
             may_create_workspace: false,
             reach: Default::default(),
+            delegates: Default::default(),
             override_system_prompt: false,
             project,
             ..a_definition(id)
@@ -3599,6 +3604,7 @@ mod tests {
         let info = |mcps: &[&str], project: Option<ProjectId>| AgentDefinition {
             may_create_workspace: false,
             reach: Default::default(),
+            delegates: Default::default(),
             override_system_prompt: false,
             mcps: mcps.iter().map(|it| it.to_string()).collect(),
             project,
@@ -3643,6 +3649,7 @@ mod tests {
         let info = |paths: &[&str], project: Option<ProjectId>| AgentDefinition {
             may_create_workspace: false,
             reach: Default::default(),
+            delegates: Default::default(),
             override_system_prompt: false,
             grants: paths.iter().map(|path| grant(path)).collect(),
             project,
@@ -3689,6 +3696,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 project: Some(project),
                 ..a_definition("review")
@@ -3728,6 +3736,7 @@ mod tests {
         let definition = AgentDefinition {
             may_create_workspace: false,
             reach: Default::default(),
+            delegates: Default::default(),
             override_system_prompt: false,
             grants: ["/work/demo/target", "/data/a"]
                 .iter()
@@ -3772,6 +3781,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 skills: vec!["pdf".to_string(), "review".to_string()],
                 ..a_definition("wrote")
@@ -3781,6 +3791,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 skills: vec!["local".to_string()],
                 project: Some(project),
@@ -3842,6 +3853,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 skills: vec!["review".to_string()],
                 ..a_definition("setup")
@@ -3983,6 +3995,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 skills: vec!["x".to_string()],
                 ..a_definition("parent")
@@ -4081,6 +4094,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 tags: vec![
                     TAG_COORDINATOR.to_string(),
@@ -4119,6 +4133,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 tags: vec![TAG_DOC.to_string()],
                 mcps: vec!["kubiq-help".to_string()],
@@ -4141,6 +4156,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 description: Some("Reviews pull requests against the style guide.".to_string()),
                 ..a_definition("reviewer")
@@ -4173,6 +4189,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 disabled: true,
                 ..a_definition("retired")
@@ -4227,6 +4244,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: true,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 ..a_definition("builder")
             })
@@ -4258,6 +4276,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 mcps: vec!["kubiq-kb".to_string()],
                 tags: vec![TAG_WORKER.to_string()],
@@ -4411,6 +4430,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 mode: Some("plan".to_string()),
                 ..worker
@@ -4513,6 +4533,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 disabled: true,
                 ..scoped[0].clone()
@@ -4550,6 +4571,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 project: Some(project),
                 prompt: Some("be brief".to_string()),
@@ -4568,6 +4590,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 project: Some(project),
                 agent_type: "codex".to_string(),
@@ -4590,6 +4613,7 @@ mod tests {
         AgentDefinition {
             may_create_workspace: false,
             reach: Default::default(),
+            delegates: Default::default(),
             override_system_prompt: false,
             id: id.to_string(),
             description: None,
@@ -4769,6 +4793,7 @@ mod tests {
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
                 reach: Default::default(),
+                delegates: Default::default(),
                 override_system_prompt: false,
                 grants: vec![Grant {
                     path: at("from-definition"),

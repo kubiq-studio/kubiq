@@ -172,7 +172,7 @@ It also links `libX11-xcb.so` into `target/headless-libs/` when only `libX11-xcb
 because GPUI links `-lX11-xcb`. The first run compiles GPUI. A later run takes about 20 seconds. To
 photograph another state, add its host messages to `seed` and a `shot` or `crop` call to `capture`.
 The connectors, the project providers and the Tasks mode over them have their own scenes, in
-`tests/capture/providers.rs` (`providers_capture`) and `tests/capture/work.rs` (`work_capture`).
+`agent_family_capture` (agents that work with other agents), `tests/capture/providers.rs` (`providers_capture`) and `tests/capture/work.rs` (`work_capture`).
 It is tested on Linux only.
 
 ### Screenshots on macOS

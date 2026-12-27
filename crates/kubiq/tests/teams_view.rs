@@ -20,13 +20,14 @@ use std::time::{Duration, Instant};
 use kubiq::state::layout::{CARD_GAP_X, CARD_GAP_Y};
 use kubiq::state::teams::{
     Algo, CARD_WIDTH, GRAIN_CEILING, GRAIN_LIFE, GROUP_LABEL, RING_PAD, TEAMS_CARD_HEIGHT,
-    TeamsHeld, TeamsSelection, TeamsView, ZOOM_MAX, ZOOM_MIN,
+    TeamsHeld, TeamsSelection, TeamsSpan, TeamsView, ZOOM_MAX, ZOOM_MIN,
 };
 use kubiq::state::work::WorkProjection;
 use kubiq_proto::ids::{SessionId, TaskId};
+use kubiq_proto::messages::AgentReach;
 use kubiq_proto::work::{
-    Activity, AgentId, Bucket, Priority, Shape, Status, Step, StepState, TaskRecord, WorkAgent,
-    WorkSession,
+    Activity, AgentId, AgentLease, Bucket, Priority, Shape, Status, Step, StepState, TaskRecord,
+    WorkAgent, WorkSession,
 };
 
 fn session(id: SessionId, name: &str) -> WorkSession {
@@ -61,6 +62,7 @@ fn agent(id: AgentId, session: SessionId, task: Option<TaskId>, name: &str) -> W
         debug_dump: None,
         run_dir: None,
         config_dir: None,
+        control: Default::default(),
         thread: Vec::new(),
     }
 }
@@ -906,4 +908,239 @@ fn pan_is_unbounded_and_zoom_holds_the_point_under_the_pointer() {
     assert_eq!(f.view.zoom, ZOOM_MAX);
     f.view.zoom_at(1.0e-6, anchor);
     assert_eq!(f.view.zoom, ZOOM_MIN);
+}
+
+// ── The overall agents of All Teams (`D319`) ───────────────────
+
+const NOW: i64 = 1_000_000;
+
+fn copy_of(work: &WorkProjection) -> WorkProjection {
+    WorkProjection {
+        sessions: work.sessions.clone(),
+        agents: work.agents.clone(),
+        tasks: work.tasks.clone(),
+        loaded: work.loaded,
+    }
+}
+
+/// An agent that sees every open project, in a session of its own as its own project has.
+fn an_overall(work: &mut WorkProjection, name: &str) -> AgentId {
+    let id = AgentId::generate();
+    let mut record = agent(id, SessionId::generate(), None, name);
+    record.control.reach = AgentReach::Kubiq;
+    work.agents.push(record);
+    id
+}
+
+fn lease(to: AgentId, until: i64) -> AgentLease {
+    AgentLease {
+        what: "Message an agent".to_string(),
+        to: Some(to),
+        until,
+    }
+}
+
+/// The left, the top and the right of everything that All Teams fences.
+fn fences(view: &TeamsView, work: &WorkProjection) -> (f32, f32, f32) {
+    let boxes = work
+        .tasks
+        .iter()
+        .filter_map(|task| view.bounds_of(work, task.id));
+    let alone = view.fenced_alone(work, TeamsSpan::Window);
+    let alone = alone
+        .iter()
+        .map(|id| view.solo_bounds(*id, view.at_id(work, *id).unwrap()));
+    boxes
+        .chain(alone)
+        .fold((f32::MAX, f32::MAX, f32::MIN), |held, (x, y, w, _)| {
+            (held.0.min(x), held.1.min(y), held.2.max(x + w))
+        })
+}
+
+fn is_above_and_centred(view: &TeamsView, work: &WorkProjection, row: &[AgentId], why: &str) {
+    let (left, top, right) = fences(view, work);
+    let spots: Vec<(f32, f32)> = row
+        .iter()
+        .map(|id| view.at_id(work, *id).unwrap())
+        .collect();
+    for spot in &spots {
+        assert!(
+            spot.1 + TEAMS_CARD_HEIGHT < top,
+            "{why}: a card is not above {top}"
+        );
+        assert_eq!(spot.1, spots[0].1, "{why}: the cards are not in one row");
+    }
+    let middle = (spots[0].0 + spots[spots.len() - 1].0 + CARD_WIDTH) / 2.0;
+    assert!(
+        (middle - (left + right) / 2.0).abs() < 0.1,
+        "{why}: the row is centred on {middle}, the fences on {}",
+        (left + right) / 2.0
+    );
+    for pair in spots.windows(2) {
+        assert!(
+            pair[0].0 + CARD_WIDTH < pair[1].0,
+            "{why}: two cards overlap"
+        );
+    }
+}
+
+/// In every arrangement, the overall agents stand above all the fences, and no fence moves for them.
+#[test]
+fn an_overall_agent_stands_above_every_fence_in_every_arrangement() {
+    let f = seeded();
+    for algo in Algo::ALL {
+        let mut plain = TeamsView::over_window();
+        plain.set_algo(algo, &f.work);
+
+        let mut work = copy_of(&f.work);
+        let first = an_overall(&mut work, "kubiq");
+        // A task does not put it in a container.
+        edit_agent(&mut work, first, |agent| agent.task = Some(f.plumbing));
+        let mut view = TeamsView::over_window();
+        view.set_algo(algo, &work);
+        is_above_and_centred(&view, &work, &[first], algo.label());
+        assert!(!view.fenced_alone(&work, TeamsSpan::Window).contains(&first));
+
+        let second = an_overall(&mut work, "kubiq 2");
+        view.relayout(&work);
+        is_above_and_centred(&view, &work, &[first, second], algo.label());
+
+        for record in &f.work.agents {
+            assert_eq!(view.at(record), plain.at(record), "{}", algo.label());
+        }
+        for task in &f.work.tasks {
+            assert_eq!(
+                view.bounds_of(&work, task.id),
+                plain.bounds_of(&f.work, task.id)
+            );
+        }
+    }
+}
+
+/// Cards arrive one at a time, and the overall agent can be the first. It follows the fences until
+/// the user moves it. A dragged fence does not pull it along, and it is in view when the screen opens.
+#[test]
+fn an_overall_agent_that_arrives_first_ends_above_the_fences() {
+    let f = seeded();
+    let mut work = copy_of(&f.work);
+    work.agents.clear();
+    let boss = an_overall(&mut work, "kubiq");
+    let mut view = TeamsView::over_window();
+    view.absorb_new(&work);
+    for record in &f.work.agents {
+        work.agents.push(record.clone());
+        view.absorb_new(&work);
+    }
+    is_above_and_centred(&view, &work, &[boss], "arrived first");
+    let at = view.at_id(&work, boss).unwrap();
+    assert!(at.1 * view.zoom + view.pan.1 >= 0.0, "the card is in view");
+
+    view.place(&work, f.loose, (5_000.0, -5_000.0));
+    view.absorb_new(&work);
+    assert_eq!(view.at_id(&work, boss), Some(at), "a drag does not move it");
+
+    view.place(&work, boss, (7.0, 9.0));
+    view.pan = (3.0, 4.0);
+    work.agents
+        .push(agent(AgentId::generate(), f.refit, None, "late"));
+    view.absorb_new(&work);
+    assert_eq!(view.at_id(&work, boss), Some((7.0, 9.0)));
+    assert_eq!(view.pan, (3.0, 4.0), "the pan is the user's");
+}
+
+/// A solid line to each child in any session, a dashed one for a lease that still has time, and
+/// none for an agent that is only seen, for a lease that ended, or to a card that is hidden.
+#[test]
+fn an_overall_agent_has_a_line_only_to_what_it_controls() {
+    let mut f = seeded();
+    let boss = an_overall(&mut f.work, "kubiq");
+    edit_agent(&mut f.work, f.writer, |agent| agent.parent = Some(boss));
+    edit_agent(&mut f.work, f.loose, |agent| agent.parent = Some(boss));
+    edit_agent(&mut f.work, boss, |agent| {
+        agent.control.leases = vec![
+            lease(f.waiter, NOW + 1),
+            lease(f.waiter, NOW + 2),
+            lease(f.writer, NOW + 1),
+            lease(f.stopped, NOW),
+            AgentLease {
+                what: "Start agents".to_string(),
+                to: None,
+                until: NOW + 1,
+            },
+        ];
+    });
+    let mut view = TeamsView::over_window();
+    view.relayout(&f.work);
+    let from_boss = |view: &TeamsView, now| -> Vec<(AgentId, bool)> {
+        view.ties(&f.work, now)
+            .into_iter()
+            .filter(|tie| tie.from == boss)
+            .map(|tie| (tie.to, tie.leased))
+            .collect()
+    };
+    assert_eq!(
+        from_boss(&view, NOW),
+        vec![(f.writer, false), (f.loose, false), (f.waiter, true)]
+    );
+    assert_eq!(
+        from_boss(&view, NOW + 2),
+        vec![(f.writer, false), (f.loose, false)],
+        "a lease that ended has no line"
+    );
+
+    // The filters hide the cards and the lines to them, and never the overall agent.
+    view.toggle_session(f.spike);
+    assert!(view.visible(f.work.agent(boss).unwrap()));
+    assert_eq!(from_boss(&view, NOW), vec![(f.loose, false)]);
+    view.buckets = vec![Bucket::Error];
+    assert!(view.visible(f.work.agent(boss).unwrap()));
+    assert!(from_boss(&view, NOW).is_empty());
+}
+
+/// No container takes an overall agent, whatever it is dropped on.
+#[test]
+fn an_overall_agent_is_never_filed_into_a_task() {
+    let mut f = seeded();
+    let boss = an_overall(&mut f.work, "kubiq");
+    let mut view = TeamsView::over_window();
+    view.relayout(&f.work);
+    let (x, y, w, h) = view.bounds_of(&f.work, f.parser).unwrap();
+    let inside = (
+        x + (w - CARD_WIDTH) / 2.0,
+        y + (h - TEAMS_CARD_HEIGHT) / 2.0,
+    );
+    view.start_carry(TeamsHeld::Agent(boss), (0.0, 0.0));
+    view.carry_to(&f.work, inside, None, Instant::now(), None);
+    assert_eq!(view.carry.as_ref().unwrap().over, None);
+    assert_eq!(view.end_carry(&f.work), None);
+    assert_eq!(view.at_id(&f.work, boss), Some(inside));
+}
+
+/// In the `Teams` of one project an agent of that reach is a card like any other: packed, filtered,
+/// and with no dashed line.
+#[test]
+fn the_teams_of_one_project_treats_an_overall_agent_as_any_card() {
+    let mut f = seeded();
+    let boss = an_overall(&mut f.work, "kubiq");
+    edit_agent(&mut f.work, f.writer, |agent| agent.parent = Some(boss));
+    let mut ordinary = copy_of(&f.work);
+    edit_agent(&mut f.work, boss, |agent| {
+        agent.control.leases = vec![lease(f.waiter, NOW + 1)]
+    });
+    edit_agent(&mut ordinary, boss, |agent| {
+        agent.control = Default::default()
+    });
+
+    for algo in Algo::ALL {
+        f.view.set_algo(algo, &f.work);
+        let mut before = TeamsView::default();
+        before.set_algo(algo, &ordinary);
+        for record in &ordinary.agents {
+            assert_eq!(f.view.at_id(&f.work, record.id), Some(before.at(record)));
+        }
+        assert_eq!(f.view.ties(&f.work, NOW), before.ties(&ordinary, NOW));
+    }
+    assert_eq!(f.view.pan, (0.0, 0.0));
+    f.view.toggle_session(f.refit);
+    assert!(!f.view.visible(f.work.agent(boss).unwrap()));
 }

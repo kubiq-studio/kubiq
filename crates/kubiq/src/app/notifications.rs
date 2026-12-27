@@ -98,8 +98,7 @@ impl AppState {
             KubiqLink::Pane(pane) => self.focus_pane(pane, cx),
             KubiqLink::Project(project) => self.activate_project(project, cx),
             // The agents screen, that agent in a column of its own — the same way a task card
-            // reaches the conversation behind it. It arrives in the project on screen, which is
-            // the only one this window can name an agent inside.
+            // reaches the conversation behind it. It arrives in the project that holds the agent.
             KubiqLink::Agent(agent) => self.open_task_chat(agent, cx),
             KubiqLink::File { project, path } => self.navigate(
                 Destination::new(

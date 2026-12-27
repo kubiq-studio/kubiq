@@ -411,7 +411,10 @@ crates/kubiq-host/src/
 ├── spaces/
 │   ├── bench.rs
 │   └── mod.rs
-└── digest.rs
+├── digest.rs
+├── coordinator/
+│   └── crew.rs
+└── crew.rs
 
 crates/kubiq/src/
 ├── state/
@@ -681,7 +684,8 @@ crates/kubiq/src/
 │   │   ├── find.rs
 │   │   ├── fence.rs
 │   │   ├── figure.rs
-│   │   └── canvas.rs
+│   │   ├── canvas.rs
+│   │   └── lineage.rs
 │   ├── languages/
 │   │   ├── csharp/
 │   │   │   └── highlights.scm
@@ -1818,6 +1822,7 @@ the documents in its row.
 | `crates/kubiq/src/ui/conversation/figure.rs` | [`features/chat.md`](../features/chat.md) |
 | `crates/kubiq/src/ui/conversation/find.rs` | [`features/chat.md`](../features/chat.md) |
 | `crates/kubiq/src/ui/conversation/info.rs` | [`features/chat.md`](../features/chat.md) |
+| `crates/kubiq/src/ui/conversation/lineage.rs` | [`features/chat.md`](../features/chat.md), [`features/workbench-agents.md`](../features/workbench-agents.md) |
 | `crates/kubiq/src/ui/conversation/mod.rs` | [`features/chat.md`](../features/chat.md), [`features/workbench-agents.md`](../features/workbench-agents.md), [`inbox/completed/agent-setup.md`](../inbox/completed/agent-setup.md), [`inbox/completed/agent-vocabulary.md`](../inbox/completed/agent-vocabulary.md), [`inbox/completed/subagent-status-dictionaries-and-hexagon.md`](../inbox/completed/subagent-status-dictionaries-and-hexagon.md), [`components.md`](./components.md), [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/db/admin.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq/src/ui/db/analyzer.rs` | [`features/workbench-db-plan.md`](../features/workbench-db-plan.md) |
@@ -2090,6 +2095,8 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/canvas/tests.rs` |
 | `crates/kubiq-host/src/config.rs` |
 | `crates/kubiq-host/src/connectors/http.rs` |
+| `crates/kubiq-host/src/coordinator/crew.rs` |
+| `crates/kubiq-host/src/crew.rs` |
 | `crates/kubiq-host/src/data/cred.rs` |
 | `crates/kubiq-host/src/data/mod.rs` |
 | `crates/kubiq-host/src/data/registry.rs` |
