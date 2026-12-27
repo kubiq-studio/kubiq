@@ -59,6 +59,8 @@ message in `crates/kubiq-proto/src/messages.rs`. `just ui` enforces it.
   supported: <why>`. No "this install cannot…", no "you", no consequence sentence.
 - **A row is one line.** Use `kit::elided` — it truncates and carries the whole string as a
   tooltip, which is why it takes an element id.
+- **A message never speaks for a thing.** `<Name> requires permission:` and then the permission, never "wants",
+  "asks" or "says". Text of an author is a labelled field with no quotation marks (`_docs/_meta/authoring.md` §8).
 - **An icon-only or otherwise unlabelled action always carries a tooltip.** No control's meaning
   may live in its icon alone. `kit::icon_button` takes the `tip` as a required argument, so the
   compiler enforces it. `icon_button_if` adds `enabled`. Known gap: `G444` (`_docs/backlog.md`).

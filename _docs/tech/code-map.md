@@ -231,7 +231,8 @@ crates/kubiq-host/src/
 │   │   └── tests.rs
 │   ├── figure.rs
 │   ├── canvas.rs
-│   └── spaces.rs
+│   ├── spaces.rs
+│   └── space_user.rs
 ├── web_assets/
 │   ├── manifest.rs
 │   ├── mod.rs
@@ -413,7 +414,8 @@ crates/kubiq-host/src/
     ├── agent_runs.rs
     ├── connections.rs
     ├── secrets.rs
-    └── tools.rs
+    ├── tools.rs
+    └── instances.rs
 
 crates/kubiq/src/
 ├── state/
@@ -949,7 +951,9 @@ crates/kubiq/src/
 │       ├── checks.rs
 │       ├── tsx.rs
 │       ├── places.rs
-│       └── pick.rs
+│       ├── pick.rs
+│       ├── setup.rs
+│       └── step.rs
 ├── lib.rs
 ├── theme.rs
 ├── web_export/
@@ -2138,6 +2142,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/host_path.rs` |
 | `crates/kubiq-host/src/mcp/archify.rs` |
 | `crates/kubiq-host/src/mcp/discovery.rs` |
+| `crates/kubiq-host/src/mcp/space_user.rs` |
 | `crates/kubiq-host/src/mcp/sql/blobs.rs` |
 | `crates/kubiq-host/src/mcp/sql/encode.rs` |
 | `crates/kubiq-host/src/mcp/sql/mod.rs` |
@@ -2156,6 +2161,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/search/ceiling.rs` |
 | `crates/kubiq-host/src/search/fallback.rs` |
 | `crates/kubiq-host/src/search/mod.rs` |
+| `crates/kubiq-host/src/spaces/instances.rs` |
 | `crates/kubiq-host/src/store/browser_history.rs` |
 | `crates/kubiq-host/src/tasksrc/scenario.rs` |
 | `crates/kubiq-host/src/tests/run.rs` |
@@ -2315,8 +2321,10 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/ui/spaces/panels.rs` |
 | `crates/kubiq/src/ui/spaces/results.rs` |
 | `crates/kubiq/src/ui/spaces/running.rs` |
+| `crates/kubiq/src/ui/spaces/setup.rs` |
 | `crates/kubiq/src/ui/spaces/shell.rs` |
 | `crates/kubiq/src/ui/spaces/stats.rs` |
+| `crates/kubiq/src/ui/spaces/step.rs` |
 | `crates/kubiq/src/ui/spaces/surface.rs` |
 | `crates/kubiq/src/ui/spaces/tone.rs` |
 | `crates/kubiq/src/ui/spaces/tsx.rs` |
