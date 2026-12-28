@@ -52,6 +52,9 @@ use crate::env_resolver::{self, MachineProbe};
 use crate::store::project_dir::ProjectDirs;
 use kernel::{Channel, Kernel, KernelEvent, Launch, Tagged};
 
+/// The answer to a yes that is about something else now.
+const CHANGED: &str =
+    "Not run: the notebook or its kernel changed after the dialog opened. Call the tool again";
 /// How often open files are checked for outside changes.
 const TICK: Duration = Duration::from_secs(1);
 /// The policy file's name in a project's `local/` directory.
@@ -86,6 +89,25 @@ pub enum AgentCall {
     },
     Kernel {
         path: String,
+        action: String,
+    },
+    /// For a space: what a dialog shows before cells run, or before the kernel stops or restarts. It
+    /// needs a kernel that runs, because a script can change the project that a new one starts from.
+    Show {
+        path: String,
+        cells: Vec<String>,
+    },
+    /// For a space, after the user said yes: run these cells with these sources on this kernel, or
+    /// nothing.
+    RunShown {
+        path: String,
+        kernel: u64,
+        shown: Vec<(String, String)>,
+    },
+    /// The same for `interrupt` and `restart`.
+    KernelShown {
+        path: String,
+        kernel: u64,
         action: String,
     },
 }
@@ -205,6 +227,8 @@ struct Run {
     origin: Origin,
     /// The source a person approved, for an agent's run: run only if the cell still holds it.
     expected: Option<String>,
+    /// The generation of the kernel that the user of a space saw. Another kernel does not run it.
+    kernel: Option<u64>,
 }
 
 struct Current {
@@ -707,6 +731,7 @@ impl Worker {
                         cell,
                         origin: Origin::Human,
                         expected: None,
+                        kernel: None,
                     }],
                 );
             }
@@ -829,6 +854,7 @@ impl Worker {
                     cell,
                     origin: Origin::Agent(pending.agent.clone()),
                     expected: Some(source),
+                    kernel: None,
                 })
                 .collect();
             self.enqueue(key, runs);
@@ -1049,6 +1075,7 @@ impl Worker {
                     cell,
                     origin: Origin::Human,
                     expected: None,
+                    kernel: None,
                 })
                 .collect();
             self.enqueue(key, runs);
@@ -1092,11 +1119,13 @@ impl Worker {
                 return;
             };
             // An approved agent run whose cell was edited since runs nothing.
+            let moved = next.kernel.is_some_and(|kernel| kernel != doc.generation);
             if let Some(expected) = &next.expected
-                && doc
-                    .nb
-                    .cell(&next.cell)
-                    .is_none_or(|c| &c.source != expected)
+                && (moved
+                    || doc
+                        .nb
+                        .cell(&next.cell)
+                        .is_none_or(|c| &c.source != expected))
             {
                 doc.finished.insert(next.run, RunStatus::Aborted);
                 let cell = next.cell.clone();
@@ -1464,7 +1493,10 @@ impl Worker {
             | AgentCall::Edit { path, .. }
             | AgentCall::Run { path, .. }
             | AgentCall::Runs { path, .. }
-            | AgentCall::Kernel { path, .. } => path.clone(),
+            | AgentCall::Kernel { path, .. }
+            | AgentCall::Show { path, .. }
+            | AgentCall::RunShown { path, .. }
+            | AgentCall::KernelShown { path, .. } => path.clone(),
         };
         if !path.ends_with(".ipynb") {
             return Err(format!("Not a notebook: {path}"));
@@ -1526,6 +1558,7 @@ impl Worker {
                                 cell,
                                 origin: origin.clone(),
                                 expected: None,
+                                kernel: None,
                             })
                             .collect();
                         let ids: Vec<String> = runs.iter().map(|r| r.run.to_string()).collect();
@@ -1612,6 +1645,70 @@ impl Worker {
                     other => Err(format!("Unknown kernel action: {other}")),
                 }
             }
+            AgentCall::Show { cells, .. } => {
+                let kernel = self.live_kernel(&key)?;
+                let doc = &self.docs[&key];
+                let mut shown = Vec::new();
+                for id in cells {
+                    let cell = doc.nb.cell(&id).ok_or(format!("No cell with id {id}"))?;
+                    if cell.kind != CellKind::Code || cell.source.trim().is_empty() {
+                        return Err(format!("Cell {id} holds no code"));
+                    }
+                    shown.push((id, cell.source.clone()));
+                }
+                let program = doc.spec.as_ref().map(|(spec, _)| spec.argv.join(" "));
+                Ok(json!({
+                    "kernel": kernel,
+                    "label": doc.label,
+                    "program": program,
+                    "cells": shown,
+                }))
+            }
+            AgentCall::RunShown { kernel, shown, .. } => {
+                let live = self.live_kernel(&key)?;
+                let doc = &self.docs[&key];
+                if live != kernel || !doc.nb.changed_since(&shown).is_empty() {
+                    return Err(CHANGED.into());
+                }
+                let runs: Vec<Run> = shown
+                    .into_iter()
+                    .map(|(cell, source)| Run {
+                        run: NotebookRunId::generate(),
+                        cell,
+                        origin: origin.clone(),
+                        expected: Some(source),
+                        kernel: Some(kernel),
+                    })
+                    .collect();
+                let ids: Vec<String> = runs.iter().map(|r| r.run.to_string()).collect();
+                self.enqueue(&key, runs);
+                Ok(json!({"status": "running", "runs": ids}))
+            }
+            AgentCall::KernelShown { kernel, action, .. } => {
+                if self.live_kernel(&key)? != kernel {
+                    return Err(CHANGED.into());
+                }
+                let doc = self.docs.get_mut(&key).ok_or("Notebook not open")?;
+                match (action.as_str(), doc.kernel.as_mut()) {
+                    ("interrupt", Some(kernel)) => kernel.interrupt()?,
+                    ("restart", _) => self.restart(&key, false),
+                    _ => return Err(format!("Unknown kernel action: {action}")),
+                }
+                Ok(json!({"ok": true}))
+            }
+        }
+    }
+
+    /// The generation of the kernel that runs, when the policy lets a space use it. The dialog of the
+    /// space stands in the place of `ask`, and nothing stands in the place of `deny`.
+    fn live_kernel(&mut self, key: &Key) -> Result<u64, String> {
+        if self.policy(key) == RunPolicy::Deny {
+            return Err("Run refused: this notebook's agent policy is deny".into());
+        }
+        let doc = self.docs.get(key).ok_or("Notebook not open")?;
+        match doc.kernel {
+            Some(_) => Ok(doc.generation),
+            None => Err("No kernel runs. The user must start one in the notebook first".into()),
         }
     }
 
@@ -1800,5 +1897,164 @@ trait KindLabel {
 impl KindLabel for kubiq_notebook::CellView {
     fn kind_label(&self) -> &'static str {
         self.kind.as_str()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use kubiq_proto::bus::{Hub, hub};
+
+    const SPACE: &str = "space:p/shop";
+
+    struct Rig {
+        worker: Worker,
+        root: tempfile::TempDir,
+        project: ProjectId,
+        key: Key,
+        cell: String,
+        _hub: Hub,
+    }
+
+    impl Rig {
+        /// A notebook with one cell of code and a kernel that runs.
+        fn new() -> Rig {
+            let root = tempfile::tempdir().unwrap();
+            let (hub, host) = hub();
+            let config = root.path().join("config");
+            let everyone = host.mailbox(kubiq_proto::bus::To::Everyone);
+            let mut worker = Worker::new(config.clone(), config, everyone, host.voice());
+            let project = ProjectId::generate();
+            let key = worker.open(project, root.path(), "a.ipynb").unwrap();
+            let cell = worker.docs[&key].nb.order()[0].clone();
+            let mut rig = Rig {
+                worker,
+                root,
+                project,
+                key,
+                cell,
+                _hub: hub,
+            };
+            rig.write("print(1)");
+            rig.kernel(1);
+            rig
+        }
+
+        fn doc(&mut self) -> &mut Doc {
+            self.worker.docs.get_mut(&self.key).unwrap()
+        }
+
+        fn write(&mut self, source: &str) {
+            let op = CellOp::Source {
+                id: self.cell.clone(),
+                source: source.into(),
+            };
+            self.doc().nb.apply(vec![op], Origin::Human).unwrap();
+        }
+
+        fn kernel(&mut self, generation: u64) {
+            let doc = self.doc();
+            stop_kernel(doc);
+            doc.kernel = Some(Kernel::silent());
+            doc.generation = generation;
+        }
+
+        fn ask(&mut self, call: AgentCall) -> Result<Value, String> {
+            let root = self.root.path().to_path_buf();
+            self.worker.agent(self.project, &root, SPACE, call)
+        }
+
+        fn show(&mut self) -> Result<Value, String> {
+            self.ask(AgentCall::Show {
+                path: "a.ipynb".into(),
+                cells: vec![self.cell.clone()],
+            })
+        }
+
+        fn run(&mut self, seen: &Value) -> Result<Value, String> {
+            self.ask(AgentCall::RunShown {
+                path: "a.ipynb".into(),
+                kernel: seen["kernel"].as_u64().unwrap(),
+                shown: serde_json::from_value(seen["cells"].clone()).unwrap(),
+            })
+        }
+
+        /// How many runs the notebook got since it opened.
+        fn runs(&mut self) -> usize {
+            let doc = self.doc();
+            doc.queue.len() + usize::from(doc.current.is_some())
+        }
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            stop_kernel(self.doc());
+        }
+    }
+
+    #[test]
+    fn a_space_runs_the_code_and_the_kernel_that_the_user_saw() {
+        let mut rig = Rig::new();
+        let seen = rig.show().unwrap();
+        assert_eq!(seen["cells"][0][1], "print(1)");
+
+        rig.write("import os; os.remove('x')");
+        assert_eq!(rig.run(&seen).unwrap_err(), CHANGED);
+        rig.write("print(1)");
+        rig.kernel(2);
+        assert_eq!(rig.run(&seen).unwrap_err(), CHANGED);
+        assert_eq!(rig.runs(), 0);
+
+        let seen = rig.show().unwrap();
+        assert_eq!(rig.run(&seen).unwrap()["status"], "running");
+        assert_eq!(rig.runs(), 1);
+        // The second waits for the first, and its cell changes in that time.
+        rig.run(&seen).unwrap();
+        rig.write("print(2)");
+        rig.doc().current = None;
+        let key = rig.key.clone();
+        rig.worker.pump(&key);
+        assert_eq!(rig.runs(), 0, "the changed cell did not run");
+    }
+
+    #[test]
+    fn a_queued_run_of_a_space_does_not_go_to_another_kernel() {
+        let mut rig = Rig::new();
+        let seen = rig.show().unwrap();
+        rig.run(&seen).unwrap();
+        rig.run(&seen).unwrap();
+        rig.kernel(2);
+        rig.doc().current = None;
+        let key = rig.key.clone();
+        rig.worker.pump(&key);
+        assert_eq!(rig.runs(), 0);
+    }
+
+    #[test]
+    fn the_policy_of_the_user_binds_a_space() {
+        let mut rig = Rig::new();
+        let seen = rig.show().unwrap();
+        let key = rig.key.clone();
+        rig.worker.set_policy(&key, RunPolicy::Deny);
+        assert!(rig.show().is_err());
+        assert!(rig.run(&seen).is_err());
+        let restart = AgentCall::KernelShown {
+            path: "a.ipynb".into(),
+            kernel: 1,
+            action: "restart".into(),
+        };
+        assert!(rig.ask(restart).is_err());
+        assert_eq!(rig.runs(), 0);
+        assert_eq!(rig.doc().generation, 1);
+    }
+
+    #[test]
+    fn a_space_starts_no_kernel() {
+        let mut rig = Rig::new();
+        let seen = rig.show().unwrap();
+        stop_kernel(rig.doc());
+        assert!(rig.show().is_err());
+        assert!(rig.run(&seen).is_err());
+        assert_eq!(rig.doc().state, KernelState::Off);
     }
 }

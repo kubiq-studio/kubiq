@@ -42,11 +42,11 @@
 
 use std::path::PathBuf;
 
-use serde_json::{Value, json};
 use kubiq_proto::files::{EntryKind, FileError};
 use kubiq_proto::ids::{KbSourceId, ProjectId};
 use kubiq_proto::kb::{KbOrigin, KbSource, KbSourceState, KbSourceStatus, KbStore};
 use kubiq_proto::messages::Message;
+use serde_json::{Value, json};
 
 use super::KbReach;
 use super::registry::AgentFacts;
@@ -159,6 +159,7 @@ fn read_document(arguments: &Value, facts: &AgentFacts, reach: &KbReach) -> Resu
 fn write_document(arguments: &Value, facts: &AgentFacts, reach: &KbReach) -> Result<Value, String> {
     let at = resolve(required_str(arguments, "path")?, facts, reach)?;
     let contents = required_str(arguments, "contents")?;
+    at.not_own(facts, &at.rel_path, false)?;
     ops::write_file(&at.base, &at.source, &at.rel_path, contents, None)
         .map_err(|error| at.say(error))?;
     at.changed(reach, &at.rel_path);
@@ -176,6 +177,7 @@ fn create_entry(arguments: &Value, facts: &AgentFacts, reach: &KbReach) -> Resul
         "folder" | "dir" | "directory" => EntryKind::Dir,
         other => return Err(format!("unknown kind '{other}': use file or folder")),
     };
+    at.not_own(facts, &at.rel_path, false)?;
     ops::create(&at.base, &at.source, &at.rel_path, kind, None).map_err(|error| at.say(error))?;
     at.changed(reach, &at.rel_path);
     Ok(json!({
@@ -191,6 +193,9 @@ fn create_entry(arguments: &Value, facts: &AgentFacts, reach: &KbReach) -> Resul
 fn rename_entry(arguments: &Value, facts: &AgentFacts, reach: &KbReach) -> Result<Value, String> {
     let at = resolve(required_str(arguments, "path")?, facts, reach)?;
     let new_name = required_str(arguments, "new_name")?;
+    at.not_own(facts, &at.rel_path, true)?;
+    let to = files::path::child(&ops::parent_of(&at.rel_path), new_name);
+    at.not_own(facts, &to, false)?;
     let new_rel = ops::rename(&at.base, &at.source, &at.rel_path, new_name, None)
         .map_err(|error| at.say(error))?;
     at.changed(reach, &at.rel_path);
@@ -204,6 +209,7 @@ fn rename_entry(arguments: &Value, facts: &AgentFacts, reach: &KbReach) -> Resul
 /// Delete one entry. A folder goes with everything under it, on [`ops::delete`]'s own rule.
 fn delete_entry(arguments: &Value, facts: &AgentFacts, reach: &KbReach) -> Result<Value, String> {
     let at = resolve(required_str(arguments, "path")?, facts, reach)?;
+    at.not_own(facts, &at.rel_path, true)?;
     ops::delete(&at.base, &at.source, &at.rel_path, None).map_err(|error| at.say(error))?;
     at.changed(reach, &at.rel_path);
     Ok(json!({"deleted": true, "path": at.address()}))
@@ -274,6 +280,23 @@ impl Address {
     /// itself names no source, and a model calling seven tools needs to know which one failed.
     fn say(&self, error: FileError) -> String {
         format!("{}: {error}", self.address())
+    }
+
+    /// Refuse a change of the files of Kubiq for a space. `tree` is a rename or a removal, which takes
+    /// what is under `rel_path` with it. An agent goes on as before.
+    fn not_own(&self, facts: &AgentFacts, rel_path: &str, tree: bool) -> Result<(), String> {
+        #[cfg(feature = "spaces")]
+        if facts.space_user.is_some() {
+            let path = self.base.join(rel_path);
+            let check = match tree {
+                true => kubiq_spaces::powers::not_own_tree,
+                false => kubiq_spaces::powers::not_own,
+            };
+            return check(Some(&self.base), &path)
+                .map_err(|why| format!("{}: {why}", self.address()));
+        }
+        let _ = (facts, rel_path, tree);
+        Ok(())
     }
 
     /// Tell every window the folder holding `rel_path` changed, naming its parent — the directory
@@ -449,5 +472,95 @@ fn required_str<'a>(arguments: &'a Value, key: &str) -> Result<&'a str, String> 
         Some(Value::String(value)) => Ok(value.as_str()),
         None | Some(Value::Null) => Err(format!("{key} is required")),
         Some(_) => Err(format!("{key} must be a string")),
+    }
+}
+
+#[cfg(all(test, feature = "spaces"))]
+mod tests {
+    use std::sync::Arc;
+
+    use kubiq_proto::bus::{To, hub};
+    use kubiq_proto::kb::KbAccess;
+
+    use super::*;
+    use crate::mcp::registry::ProjectFacts;
+    use crate::mcp::space_user::Fake;
+
+    /// A source can be the project itself, and `.kubiq` is then in it.
+    #[test]
+    fn a_space_changes_no_file_of_kubiq_through_a_source() {
+        let (root, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let project = ProjectId::generate();
+        let own = folder.path().join("app/.kubiq/local");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("notebook-policy.json"), "ask").unwrap();
+        std::fs::create_dir(folder.path().join("free")).unwrap();
+        let (_hub, host) = hub();
+        let kb = Arc::new(crate::kb::Kb::new(root.path().to_path_buf()));
+        let source = KbSource {
+            id: KbSourceId::generate(),
+            name: "All".into(),
+            origin: KbOrigin::Folder {
+                path: folder.path().display().to_string(),
+            },
+            filter: String::new(),
+            access: KbAccess::ReadWrite,
+            protected: false,
+        };
+        let everyone = host.mailbox(To::Everyone);
+        kb.set_sources(project, vec![source], everyone.clone(), folder.path());
+        let reach = KbReach { kb, everyone };
+        let mut facts = AgentFacts {
+            project: ProjectFacts {
+                id: project.to_string(),
+                path: folder.path().display().to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (_, user) = Fake::user(vec![], || Ok(()));
+        facts.space_user = Some(user);
+        let policy = "All/app/.kubiq/local/notebook-policy.json";
+        for (tool, args) in [
+            (
+                "write_kb_document",
+                json!({"path": policy, "contents": "allow"}),
+            ),
+            (
+                "write_kb_document",
+                json!({"path": "All/.KUBIQ", "contents": "x"}),
+            ),
+            (
+                "create_kb_entry",
+                json!({"path": "All/free/.kubiq", "kind": "folder"}),
+            ),
+            (
+                "rename_kb_entry",
+                json!({"path": "All/app/.kubiq", "new_name": "x"}),
+            ),
+            (
+                "rename_kb_entry",
+                json!({"path": "All/app", "new_name": "x"}),
+            ),
+            (
+                "rename_kb_entry",
+                json!({"path": "All/free", "new_name": ".Kubiq"}),
+            ),
+            ("delete_kb_entry", json!({"path": "All/app"})),
+            ("delete_kb_entry", json!({"path": policy})),
+        ] {
+            let why = call(tool, &args, &facts, &reach).unwrap_err();
+            assert!(why.contains("`.kubiq` holds"), "{tool} {args}: {why}");
+        }
+        let kept = std::fs::read_to_string(own.join("notebook-policy.json")).unwrap();
+        assert_eq!(kept, "ask");
+        let good = json!({"path": "All/free/a.md", "contents": "x"});
+        call("write_kb_document", &good, &facts, &reach).unwrap();
+        let good = json!({"path": "All/free", "new_name": "used"});
+        call("rename_kb_entry", &good, &facts, &reach).unwrap();
+        // An agent goes on as before.
+        facts.space_user = None;
+        let forged = json!({"path": policy, "contents": "allow"});
+        call("write_kb_document", &forged, &facts, &reach).unwrap();
     }
 }

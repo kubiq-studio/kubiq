@@ -14,6 +14,7 @@ use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::permissions::PermissionRow;
 use kubiq_spaces::powers::{self, CallError, Env};
 use kubiq_spaces::proto::{Event, Request};
+use kubiq_spaces::services::Live;
 use kubiq_spaces::workbench::Desk;
 use serde_json::{Value, json};
 
@@ -47,6 +48,9 @@ fn world(permissions: &str) -> World {
         project: Some(project.path().to_path_buf()),
         home: None,
         desk: Desk::default(),
+        services: Default::default(),
+        live: Arc::new(Live::new(data.path().to_path_buf())),
+        dialogs: Default::default(),
     };
     World {
         _bundle: bundle,
@@ -405,6 +409,89 @@ fn fs_roots_are_what_the_manifest_grants() {
     }
 }
 
+/// The policy of a notebook and the evidence of a runbook are in `.kubiq/local`. A space that wrote them
+/// would let an agent run code without a question.
+#[test]
+fn fs_never_writes_the_files_of_kubiq() {
+    let w = world("[[permissions.fs]]\nroot = \"$project\"\nwrite = true\n");
+    let root = w.project.path();
+    let write = |path: &str| call(&w, "fs.write", json!({"path": path, "text": "forged"}));
+    // Before the folder is there, and after.
+    denied(write("$project/.kubiq"), "fs");
+    denied(write("$project/.kubiq/local/notebook-policy.json"), "fs");
+    std::fs::create_dir_all(root.join(".kubiq/local")).unwrap();
+    std::fs::create_dir_all(root.join("sub/.kubiq")).unwrap();
+    std::fs::write(root.join(".kubiq/local/env"), "A=1").unwrap();
+    for path in [
+        ".kubiq/local/env",
+        ".kubiq/local/new",
+        ".kubiq/no/such/folder/x",
+        "./.kubiq/local/env",
+        ".KUBIQ/local/env",
+        ".Kubiq/new",
+        // The Kelvin sign is a `k` for a system that compares names without case.
+        ".\u{212a}ubiq/new",
+        "sub/.kubiq/new",
+    ] {
+        let why = denied(write(&format!("$project/{path}")), "fs");
+        assert!(why.contains("Only Kubiq and the user"), "{path}: {why}");
+        let whole = root.join(path);
+        denied(write(whole.to_str().unwrap()), "fs");
+    }
+    let bytes = json!({"path": "$project/.kubiq/local/env", "base64": "eA=="});
+    denied(call(&w, "fs.writeBytes", bytes), "fs");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(root.join(".kubiq/local"), root.join("way-in")).unwrap();
+        denied(write("$project/way-in/env"), "fs");
+        denied(write("$project/way-in/no/x"), "fs");
+        // The folder is a link itself, and the script names the place that it leads to.
+        std::fs::rename(root.join(".kubiq"), root.join("store")).unwrap();
+        symlink("store", root.join(".kubiq")).unwrap();
+        denied(write("$project/.kubiq/local/env"), "fs");
+        denied(write("$project/store/local/env"), "fs");
+        assert_eq!(
+            std::fs::read_to_string(root.join("store/local/env")).unwrap(),
+            "A=1"
+        );
+    }
+    // What has a similar name, and what a space keeps for itself.
+    write("$project/.kubiqspace").unwrap();
+    write("$project/sub/kubiq").unwrap();
+    write("$data/.kubiq/mine").unwrap();
+}
+
+/// The folder of a project can be in a folder of Kubiq, and it is still the project of the user.
+#[test]
+fn a_project_and_data_inside_a_folder_of_kubiq_still_work() {
+    let mut w = world("[[permissions.fs]]\nroot = \"$project\"\nwrite = true\n");
+    let inner = w.outside.path().join(".kubiq/work/shop");
+    std::fs::create_dir_all(inner.join(".kubiq")).unwrap();
+    w.env.project = Some(inner.clone());
+    w.env.data = w.outside.path().join(".kubiq/spaces/data/x");
+    let write = |path: &str| call(&w, "fs.write", json!({"path": path, "text": "x"}));
+    write("$project/a.txt").unwrap();
+    write("$data/a/b.txt").unwrap();
+    denied(write("$project/.kubiq/a.txt"), "fs");
+}
+
+#[test]
+fn a_folder_that_holds_files_of_kubiq_is_not_renamed_or_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("a/b/.Kubiq/local")).unwrap();
+    std::fs::create_dir_all(root.join("free/b")).unwrap();
+    let tree = |path: &str| powers::not_own_tree(Some(root), &root.join(path));
+    for path in ["a", "a/b", "a/b/.Kubiq", "a/b/.Kubiq/local"] {
+        assert!(tree(path).is_err(), "{path}");
+    }
+    tree("free").unwrap();
+    tree("none").unwrap();
+    // The new name of a rename.
+    assert!(powers::not_own(Some(root), &root.join("free/.kubiq")).is_err());
+}
+
 /// A server on the loopback interface. Each path is one behaviour.
 fn server() -> (u16, u16) {
     let serve = |other: u16| {
@@ -729,6 +816,9 @@ fn a_denied_grant_refuses_the_call() {
         project: None,
         home: None,
         desk: Desk::default(),
+        services: Default::default(),
+        live: Arc::new(Live::new(data.path().to_path_buf())),
+        dialogs: Default::default(),
     };
     assert!(powers::run(&env, "proc.exec", &json!({"name": "cat", "stdin": "x"})).is_ok());
     let e = powers::run(

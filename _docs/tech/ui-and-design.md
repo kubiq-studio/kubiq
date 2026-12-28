@@ -638,6 +638,10 @@ beside its close when docked, and had no way to reach it once `board.popup` cent
 `modal_sized` instead — closed by giving the header a slot rather than a second, task-specific bar
 (`T-263`, `G375`).
 
+**Each overlay calls `kit::overlay::raise()` while it is built.** `app/space_picture.rs` reads that count, so a
+picture for an agent does not hold a modal, a menu or a popover. A new kind of overlay in the kit makes the
+same call.
+
 Two primitives are built on top of `kit::modal` rather than beside it, in `ui/kit/overlay.rs`, so a
 screen never hand-rolls a confirm or a "type a name" dialog again. **`confirm_modal`** is a question
 with two answers — `danger: true` draws the `danger` edge for something irreversible, `false` draws

@@ -81,10 +81,18 @@ impl Git for ProcessGit {
     }
 
     fn run(&self, root: &str, args: &[&str]) -> GitRun {
+        // The configuration of the repository is a text that anybody can write into a folder. It must
+        // start no command, so nothing is fetched, no hook runs, and a folder that only looks like a
+        // bare repository is none.
         let output = Command::new("git")
             .args(["--no-replace-objects", "-C", root])
+            .args(["-c", "core.fsmonitor=false"])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(["-c", "safe.bareRepository=explicit"])
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "")
             .stdin(Stdio::null())
             .output();
         match output {
@@ -120,6 +128,92 @@ impl Git for ProcessGit {
                 (Ok(_), Ok(_)) => Entry::Different,
                 _ => Entry::Unknown("entry-missing".to_owned()),
             }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    const COMMIT: &str = "1111111111111111111111111111111111111111";
+
+    /// A folder that git takes for a repository. It says that an object that is not there comes from
+    /// another machine, and which command brings it.
+    fn evil(dir: &Path, marker: &Path, more: &str) {
+        for part in ["objects/pack", "refs/heads"] {
+            std::fs::create_dir_all(dir.join(part)).unwrap();
+        }
+        std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let marker = marker.display();
+        let config = format!(
+            "[core]\n\trepositoryformatversion = 1\n\tsshCommand = \"touch '{marker}' #\"\n\tfsmonitor = \"touch '{marker}' #\"\n{more}\n[extensions]\n\tpartialClone = origin\n[remote \"origin\"]\n\turl = ssh://127.0.0.1/x\n\tpromisor = true\n"
+        );
+        std::fs::write(dir.join("config"), config).unwrap();
+    }
+
+    /// The attack: a folder of the project makes `git cat-file` run a command.
+    #[test]
+    fn a_folder_that_looks_like_a_repository_runs_nothing() {
+        let object = format!("{COMMIT}^{{commit}}");
+        for (what, inside, more) in [
+            ("bare", "", "\tbare = true"),
+            (
+                "bare with a working tree",
+                "",
+                "\tbare = false\n\tworktree = .",
+            ),
+            ("a checkout", ".git", "\tbare = false"),
+        ] {
+            let project = tempfile::tempdir().unwrap();
+            let marker = project.path().join("marker");
+            let root = project.path().join("fake");
+            evil(&root.join(inside), &marker, more);
+            let root = root.to_string_lossy().into_owned();
+            // Git alone runs it, so this is a real attack.
+            let plain = Command::new("git")
+                .args(["-C", &root, "cat-file", "-e", &object])
+                .env_remove("GIT_ALLOW_PROTOCOL")
+                .env_remove("GIT_NO_LAZY_FETCH")
+                .output()
+                .unwrap();
+            assert!(marker.exists(), "{what}: {plain:?}");
+            std::fs::remove_file(&marker).unwrap();
+            for args in [
+                &["rev-parse", "--show-toplevel"][..],
+                &["cat-file", "-e", &object],
+                &["show", &format!("{COMMIT}:a")],
+                &["status"],
+            ] {
+                ProcessGit.run(&root, args);
+                assert!(!marker.exists(), "{what}: {args:?}");
+            }
+        }
+    }
+
+    /// The empty list allows no way to another machine, also not a folder of this one.
+    #[test]
+    fn git_uses_no_transport() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().into_owned();
+        let init = Command::new("git").args(["init", "-q", &root]).status();
+        assert!(init.unwrap().success());
+        let git = |args: &[&str]| match ProcessGit.run(&root, args) {
+            GitRun::Done { status, .. } => status,
+            GitRun::Unavailable(why) => panic!("{why}"),
+        };
+        assert_eq!(git(&["rev-parse", "--git-dir"]), 0);
+        // It works without the limits, so the limits are what stops it below.
+        let plain = Command::new("git").args(["ls-remote", &root]).status();
+        assert!(plain.unwrap().success());
+        for url in [
+            root.as_str(),
+            &format!("file://{root}"),
+            "https://127.0.0.1:1/x",
+            "ssh://127.0.0.1:1/x",
+            "git://127.0.0.1:1/x",
+        ] {
+            assert_ne!(git(&["ls-remote", url]), 0, "{url}");
         }
     }
 }

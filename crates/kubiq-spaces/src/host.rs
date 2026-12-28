@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 
 use crate::api::{self, Line};
 use crate::bundle::{self, Bundle};
+use crate::canvas::Tone;
+use crate::dialogs::{Dialogs, Reply};
 pub use crate::grants::Policy;
 use crate::grants::{Asker, Grants, sha256_hex};
 pub use crate::html::HtmlMode;
@@ -20,10 +22,12 @@ use crate::html::{self, HtmlHost, HtmlMessage, HtmlSink};
 use crate::manifest::Manifest;
 use crate::powers::{self, CallError, Env};
 pub use crate::process::WorkerMode;
-use crate::proto::{ConsoleLine, Event, InstanceId, Level, Request, Source};
+use crate::proto::{ConsoleLine, Event, Held, InstanceId, Level, Request, Source};
 use crate::remote::{Lost, Remote, RemoteOptions};
 use crate::runtime::{Entry, StateStore};
 use crate::scopes::Effective;
+use crate::secrets;
+use crate::services::{Caller, Live, Services};
 use crate::testing::Setup;
 use crate::wire::ToHost;
 use crate::workbench::{Desk, Workbench};
@@ -91,6 +95,8 @@ pub struct HostOptions {
     pub cpu_burst: Duration,
     /// Kubiq itself: projects, tasks and agents. Without one each call of that power fails.
     pub workbench: Option<Arc<dyn Workbench>>,
+    /// What stands behind the powers of API 0.5. Without one of them each call of it fails.
+    pub services: Services,
     /// Where the spaces of the user are. Without it each `Request::Work` is refused.
     pub workshop: Option<workshop::Config>,
 }
@@ -110,6 +116,7 @@ impl HostOptions {
             cpu_share: CPU_SHARE,
             cpu_burst: CPU_BURST,
             workbench: None,
+            services: Services::default(),
             workshop: None,
         }
     }
@@ -149,9 +156,13 @@ enum Msg {
     Answer(u64, Result<Value, CallError>),
     /// A program of the space has output, or a list of Kubiq changed (`Remote::output`).
     Output(u64),
+    /// A dialog of Kubiq opened, or nobody waits for it now (`Remote::show_dialogs`).
+    Dialogs,
     /// A frame of the worker of one generation, or the end of its pipe, and its bytes.
     Worker(u64, usize, Result<ToHost, Lost>),
     Changed,
+    /// The keychain did not remove a secret, and why.
+    Stays(String),
     Stop,
 }
 
@@ -271,6 +282,8 @@ fn instance_of(request: &Request) -> Option<InstanceId> {
         | Request::Layout { instance, .. }
         | Request::Command { instance, .. }
         | Request::Answer { instance, .. }
+        | Request::Picked { instance, .. }
+        | Request::Unpick { instance, .. }
         | Request::Eval { instance, .. }
         | Request::HtmlSize { instance, .. }
         | Request::HtmlInput { instance, .. }
@@ -433,6 +446,8 @@ fn route(common: &Arc<Common>, table: &Table, request: Request) {
             | Request::Consent { .. }
             | Request::Permissions { .. }
             | Request::Answer { .. }
+            | Request::Picked { .. }
+            | Request::Unpick { .. }
     );
     if !control && handle.queued.load(Ordering::Relaxed) >= INBOX_CAP {
         handle.dropped.fetch_add(1, Ordering::Relaxed);
@@ -461,9 +476,13 @@ fn shared_state(dir: &Path) -> Arc<Mutex<StateStore>> {
 #[derive(Clone)]
 struct Home {
     dir: PathBuf,
+    caller: Caller,
     /// The fingerprint of the signer, for the inspector.
     signer: Option<String>,
     state: Arc<Mutex<StateStore>>,
+    /// The instances that the user selected, and the agents of the space. Other code does not get
+    /// them, because it has another home.
+    live: Arc<Live>,
 }
 
 /// A loaded or loading runtime of the instance.
@@ -485,6 +504,8 @@ struct Prepared {
     manifest: Manifest,
     line: &'static Line,
     grants: Grants,
+    /// What the user selected for the space before, for the card.
+    held: Vec<Held>,
     /// A person opened the card again. They can close it with no change.
     review: bool,
     reload: bool,
@@ -626,6 +647,9 @@ impl Instance {
         // The card on the screen asks under the old rules, so a new one follows.
         let waited = self.awaiting.take().is_some();
         // One that a person has to start again stays as it is until then.
+        if let Some(slot) = &self.current {
+            self.retire(slot);
+        }
         let ran = self.current.take().is_some() || waited || !self.crashed || !old.enabled;
         self.save_state();
         if ran {
@@ -678,7 +702,7 @@ impl Instance {
                 .is_none_or(|t| t.elapsed() > Duration::from_secs(5))
             {
                 self.slow_said = Some(now);
-                self.say(Level::System, format!("The space sends more than {EVENTS_PER_SECOND} messages or {} MiB each second. It is slowed down.", BYTES_PER_SECOND as usize >> 20));
+                self.say(Level::System, format!("More than {EVENTS_PER_SECOND} messages or {} MiB in one second. The messages are slowed down.", BYTES_PER_SECOND as usize >> 20));
             }
             let until = now + Duration::from_secs_f64(debt);
             while Instant::now() < until && !self.kill.load(Ordering::Relaxed) {
@@ -736,7 +760,7 @@ impl Instance {
                 .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
             {
                 self.cpu_said = Some(now);
-                self.say(Level::System, format!("The space used more than {} % of one processor for a long time. It is slowed down to that share.", (share * 100.) as u32));
+                self.say(Level::System, format!("More than {} % of one processor used for a long time. The script is slowed down to that share.", (share * 100.) as u32));
             }
         }
     }
@@ -767,11 +791,15 @@ impl Instance {
             Err(e) => return self.load_failed(format!("{e:#}"), reload),
         };
         let source = bundle.source();
+        let options = &self.common.options;
+        let identity = bundle.identity();
+        let dir = data_dir(&options.data_root, &manifest.space.id, &identity);
         self.emit(Event::Opened {
             instance: self.id,
             manifest: Box::new(manifest.clone()),
             source,
             signer: bundle.signer().map(|s| s.fingerprint()),
+            keeps: !secrets::held(&dir, &manifest).is_empty(),
         });
         let rules = self.rules_for(&manifest.space.id);
         self.rules = Some((manifest.space.id.clone(), rules.clone()));
@@ -779,22 +807,24 @@ impl Instance {
             let why = "This space is off in the settings of Kubiq. Turn it on in Settings, Spaces, and reload it.";
             // Not even the last version that loaded may go on.
             self.next = None;
-            self.current = None;
+            if let Some(slot) = self.current.take() {
+                self.retire(&slot);
+            }
             return self.load_failed(why.into(), false);
         }
         let options = &self.common.options;
-        let identity = bundle.identity();
-        let dir = data_dir(&options.data_root, &manifest.space.id, &identity);
         let home = match &self.home {
             // The same code as before, or the same folder: the new runtime goes on with its state.
             Some(home) if home.dir == dir => home.clone(),
             _ => {
                 let others = dir.parent().and_then(|id| std::fs::read_dir(id).ok());
                 if !dir.exists() && others.is_some_and(|mut o| o.next().is_some()) {
-                    self.say(Level::System, "Other code with this space id has data on this machine. This code starts with none of it and asks for its own permissions.");
+                    self.say(Level::System, "Other code with this space id has data on this machine. This code starts with none of it and requires its own permissions.");
                 }
                 Home {
                     state: shared_state(&dir),
+                    live: Arc::new(Live::new(dir.clone())),
+                    caller: Caller::at(&manifest.space, &dir),
                     dir,
                     signer: bundle.signer().map(|s| s.fingerprint()),
                 }
@@ -814,6 +844,8 @@ impl Instance {
             .map(|(this, newest)| (this.to_string(), newest.to_string()));
         let mut grants = Grants::load(&manifest, &home.dir, self.common.options.grants, &asker);
         grants.turn_off(rules.off);
+        let mut held = home.live.picks.held(&grants);
+        held.extend(secrets::held(&home.dir, &manifest));
         if review {
             grants.reopen();
         }
@@ -824,11 +856,13 @@ impl Instance {
             manifest,
             line,
             grants,
+            held,
             review,
             reload,
             began,
         };
-        if open.is_empty() {
+        // A person can also open the card to remove a secret that no row asks for now.
+        if open.is_empty() && !(review && !prepared.held.is_empty()) {
             self.launch(prepared);
         } else {
             self.awaiting = Some(prepared);
@@ -847,6 +881,7 @@ impl Instance {
             instance: self.id,
             rows,
             proxy,
+            held: prepared.held.clone(),
         });
     }
 
@@ -901,7 +936,7 @@ impl Instance {
         let version = &prepared.manifest.space.version;
         if prepared.grants.refused_start() {
             let why = format!(
-                "Version {version} is older than the one that ran here before. It was not started, because nobody allowed it."
+                "Version {version} is older than the one that ran here before. Not started without this permission."
             );
             return self.load_failed(why, prepared.reload);
         }
@@ -914,7 +949,7 @@ impl Instance {
                 powers::write_atomic(&home.dir.join(NEWEST), this.to_string().as_bytes())
             });
             if let Err(e) = saved {
-                self.say(Level::System, format!("The version was not saved: {e}. An older one will start without a question."));
+                self.say(Level::System, format!("The version was not saved: {e}. An older one will start without a confirmation."));
             }
         }
         let settings = self.settings(&prepared.manifest, &home.dir);
@@ -927,6 +962,15 @@ impl Instance {
             .collect();
         let line = prepared.line;
         let unversioned = prepared.manifest.space.api.is_none();
+        if !prepared.grants.allowed(crate::grants::AGENTS_HEADLESS) {
+            home.live.runs.end_headless(&self.common.options.services);
+        }
+        self.generation += 1;
+        let inbox = self.inbox.clone();
+        let notice = Arc::new(move || {
+            let _ = inbox.send(Msg::Dialogs);
+        });
+        let dialogs = Dialogs::new(home.dir.clone(), self.generation, notice);
         let env = Arc::new(Env {
             bundle: prepared.bundle,
             line,
@@ -936,8 +980,10 @@ impl Instance {
             project: self.project_folder(),
             home: std::env::var_os("HOME").map(PathBuf::from),
             desk: Desk::new(self.common.options.workbench.clone()),
+            services: self.common.options.services.clone(),
+            live: home.live.clone(),
+            dialogs: Arc::new(dialogs),
         });
-        self.generation += 1;
         let (inbox, output, heard) = (self.inbox.clone(), self.inbox.clone(), self.inbox.clone());
         let (reload, began) = (prepared.reload, prepared.began);
         let generation = self.generation;
@@ -968,7 +1014,7 @@ impl Instance {
         };
         if unversioned {
             remote.system(&format!(
-                "{} The space runs with API {}, the newest one. `pack` refuses it.",
+                "{} Running with API {}, the newest one. `pack` refuses it.",
                 api::missing(line),
                 line.version
             ));
@@ -989,6 +1035,7 @@ impl Instance {
         } else {
             self.common.html.live(self.id, generation);
             self.crashed = false;
+            self.leave_home(Some(&slot.home));
             self.home = Some(slot.home.clone());
             self.current = Some(slot);
             self.common.watch(self.id, self.watch.0);
@@ -998,13 +1045,85 @@ impl Instance {
     fn load_failed(&mut self, reason: String, reload: bool) {
         if self.current.is_some() && reload {
             self.say(Level::Error, format!("The reload failed: {reason}"));
-            self.say(Level::System, "The last version that loaded still runs.");
+            self.say(
+                Level::System,
+                "The last version that loaded is still running.",
+            );
         } else {
             self.say(Level::Error, reason.clone());
             self.crashed = true;
             self.emit(Event::Crashed {
                 instance: self.id,
                 reason,
+            });
+        }
+    }
+
+    /// Take back one selected instance or a secret. The check of the next call looks again.
+    fn unpick(&mut self, key: &str) {
+        let Home {
+            dir, caller, live, ..
+        } = match (&mut self.awaiting, &self.home) {
+            (Some(prepared), _) => {
+                prepared.held.retain(|h| h.key != key);
+                prepared.home.clone()
+            }
+            (None, Some(home)) => home.clone(),
+            _ => return,
+        };
+        if let Some(name) = secrets::name_of(key) {
+            return self.forget_secret(name.to_string(), caller, dir);
+        }
+        if let Err(e) = live.picks.forget(key) {
+            self.say(
+                Level::Error,
+                format!("The selection was not removed: {}", e.kind()),
+            );
+        }
+    }
+
+    /// Remove a secret on a thread, because the keychain can wait for a person.
+    fn forget_secret(&self, name: String, caller: Caller, dir: PathBuf) {
+        let Some(vault) = self.common.options.services.vault.clone() else {
+            return;
+        };
+        let inbox = self.inbox.clone();
+        let spawned = std::thread::Builder::new()
+            .name("space-secret".into())
+            .spawn(move || {
+                if let Err(why) = secrets::forget(&vault, &caller, &dir, &name) {
+                    let _ = inbox.send(Msg::Stays(why));
+                }
+            });
+        if let Err(e) = spawned {
+            let _ = self.inbox.send(Msg::Stays(e.kind().to_string()));
+        }
+    }
+
+    /// A secret that the user removed is still there. The card gets its line back.
+    fn secret_stays(&mut self, why: &str) {
+        let text = format!("The secret was not removed: {why}");
+        self.say(Level::Error, text.clone());
+        self.emit(Event::Toast {
+            instance: self.id,
+            tone: Tone::Danger,
+            text,
+            id: None,
+        });
+        if let Some(prepared) = &mut self.awaiting {
+            prepared.held.retain(|h| secrets::name_of(&h.key).is_none());
+            let secrets = secrets::held(&prepared.home.dir, &prepared.manifest);
+            prepared.held.extend(secrets);
+            self.ask();
+        }
+    }
+
+    /// The runtime of `slot` goes, so its open dialog has nobody who waits.
+    fn retire(&self, slot: &Slot) {
+        if let Some(pick) = slot.remote.open_pick() {
+            self.emit(Event::PickOver {
+                instance: self.id,
+                pick,
             });
         }
     }
@@ -1023,7 +1142,7 @@ impl Instance {
                     .as_ref()
                     .is_some_and(|p| p.grants.stale(&grants))
                 {
-                    self.say(Level::System, "The space changed what it asks for while the question was open. The answer was not used.");
+                    self.say(Level::System, "The permissions in the manifest changed while the card was open. The answer was not used.");
                     self.ask();
                 } else if let Some(mut prepared) = self.awaiting.take() {
                     let dir = prepared.home.dir.clone();
@@ -1063,11 +1182,30 @@ impl Instance {
             Request::Answer { dialog, value, .. } => {
                 let value = value.unwrap_or(Value::Null);
                 for slot in self.current.iter_mut().chain(self.next.iter_mut()) {
-                    if slot.remote.answer(dialog, Ok(value.clone())) {
+                    if slot.remote.answer_dialog(dialog, value.clone()) {
                         break;
                     }
                 }
             }
+            Request::Picked {
+                pick,
+                chosen,
+                remember,
+                setup,
+                ..
+            } => {
+                let reply = Reply {
+                    chosen,
+                    remember,
+                    setup,
+                };
+                for slot in self.current.iter_mut().chain(self.next.iter_mut()) {
+                    if slot.remote.picked(pick, reply.clone()) {
+                        break;
+                    }
+                }
+            }
+            Request::Unpick { key, .. } => self.unpick(&key),
             Request::Inspect { .. } => match &mut self.current {
                 // The worker answers with its part. `settle` sends the whole.
                 Some(slot) => {
@@ -1118,7 +1256,7 @@ impl Instance {
                     Request::Command { id, .. } => {
                         slot.remote.deliver("command", &json!({"id": id}));
                     }
-                    Request::Eval { source, .. } => slot.remote.eval(&source),
+                    Request::Eval { source, ask, .. } => slot.remote.eval(&source, ask),
                     _ => {}
                 }
             }
@@ -1130,12 +1268,18 @@ impl Instance {
         match msg {
             Msg::Stop => return false,
             Msg::Ui(request) => return self.request(request),
+            Msg::Stays(why) => self.secret_stays(&why),
             Msg::Changed => self.reload_at = Some(Instant::now() + RELOAD_DEBOUNCE),
             Msg::Answer(call, result) => {
                 for slot in self.current.iter_mut().chain(self.next.iter_mut()) {
                     if slot.remote.answer(call, result.clone()) {
                         break;
                     }
+                }
+            }
+            Msg::Dialogs => {
+                for slot in self.current.iter_mut().chain(self.next.iter_mut()) {
+                    slot.remote.show_dialogs();
                 }
             }
             Msg::Output(program) => {
@@ -1211,6 +1355,14 @@ impl Instance {
             at = at.min(t);
         }
         at
+    }
+
+    /// The code of the old home is gone, unless `next` is the same one. What it started ends.
+    fn leave_home(&self, next: Option<&Home>) {
+        let Some(home) = &self.home else { return };
+        if next.is_none_or(|next| !Arc::ptr_eq(&home.live, &next.live)) {
+            home.live.close(&self.common.options.services);
+        }
     }
 
     fn save_state(&mut self) {
@@ -1312,7 +1464,7 @@ impl Instance {
             slot.buffer_bytes += bytes;
             let entry = match entry {
                 Entry::Loading if slot.buffer_bytes > LOAD_BYTES_CAP => Entry::Failed(format!(
-                    "The space sent more than {} MiB before it had loaded.",
+                    "More than {} MiB of messages before the end of the load.",
                     LOAD_BYTES_CAP >> 20
                 )),
                 entry => entry,
@@ -1362,6 +1514,7 @@ impl Instance {
                                     surface,
                                 });
                             }
+                            self.retire(&old);
                             // The process of the old runtime ends here.
                             drop(old);
                         }
@@ -1369,6 +1522,7 @@ impl Instance {
                         self.send_all(buffer);
                         // The state of the old runtime goes to its own folder before the new one counts.
                         self.save_state();
+                        self.leave_home(Some(&new.home));
                         self.home = Some(new.home.clone());
                         self.common.html.live(self.id, new.remote.generation());
                         self.emit(Event::Ready {
@@ -1406,7 +1560,7 @@ impl Instance {
 
         let dropped = self.dropped.swap(0, Ordering::Relaxed);
         if dropped > 0 {
-            self.say(Level::System, format!("{dropped} events from the interface were dropped: the space was busy and {INBOX_CAP} were waiting."));
+            self.say(Level::System, format!("{dropped} events from the interface were dropped: the script was busy and {INBOX_CAP} were waiting."));
         }
         if self.reload_at.is_some_and(|t| t <= Instant::now()) {
             self.reload_at = None;
@@ -1455,15 +1609,20 @@ impl Instance {
                 instance: self.id,
                 stats,
             });
+            self.retire(&slot);
             // The process, the programs and the pages of the runtime end here.
             drop(slot);
             self.common.watch(self.id, false);
+        }
+        // No code is there to look after the agents that it started.
+        if let Some(home) = &self.home {
+            home.live.close(&self.common.options.services);
         }
         self.crashed = true;
         // Its card is gone from the screen, so no answer to it counts.
         self.awaiting = None;
         self.save_state();
-        self.say(Level::Error, format!("The space stopped: {reason}"));
+        self.say(Level::Error, format!("Stopped: {reason}"));
         self.emit(Event::Crashed {
             instance: self.id,
             reason,
@@ -1578,6 +1737,7 @@ impl Instance {
             self.forward(out);
         }
         self.save_state();
+        self.leave_home(None);
     }
 }
 

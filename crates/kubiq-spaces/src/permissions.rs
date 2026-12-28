@@ -10,10 +10,14 @@ use crate::scopes::SpaceScope;
 pub struct PermissionRow {
     /// Stable for the same ask: `http:api.github.com`, `proc:kubectl-get`, `fs:$project:read`.
     pub key: String,
-    /// `http`, `web`, `proc`, `fs`, `kubiq`.
+    /// `http`, `web`, `proc`, `fs`, `kubiq`, `pick`, `connections`, `secrets`, `agents`, `shell`,
+    /// `tools`.
     pub namespace: String,
     /// The ask in one sentence, for a person.
     pub text: String,
+    /// What the author calls it. It is not a text of Kubiq, so the card shows it as a field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub risk: Risk,
     /// The scopes that the row needs. When one of them is off in the settings, the row is off.
     #[serde(default)]
@@ -28,6 +32,10 @@ pub struct PermissionRow {
     /// The answer that counts now, when a person opens the card again to change it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered: Option<bool>,
+    /// The person answered the asks of this space before, and exactly this one is not among them. The
+    /// card starts it with a no.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 impl PermissionRow {

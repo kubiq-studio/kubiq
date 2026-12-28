@@ -40,6 +40,11 @@ pub(super) fn actor(who: &Who) -> Actor {
     }
 }
 
+/// The space whose plans a call keeps. It has its own few places, beside the ones of the project.
+fn owner<'a>(who: &'a Who) -> Option<&'a str> {
+    who.space.then_some(who.key)
+}
+
 /// `Plan · <first words>`'s words: the statement's first line, at most 48 characters.
 pub fn title_of(sql: &str) -> String {
     let line = sql.trim().lines().next().unwrap_or_default().trim();
@@ -62,8 +67,9 @@ pub(super) fn keep(
     sql: &str,
     raw: String,
 ) -> Result<DbPlanId, String> {
-    let id = reach.plans.keep(
+    let id = reach.plans.keep_of(
         who.project,
+        owner(who),
         DbPlanShared {
             id: DbPlanId::generate(),
             title: title_of(sql),
@@ -146,9 +152,15 @@ pub(super) fn resolve_plan(
         .plans
         .get(who.project, id)
         .ok_or_else(|| no_plan(id))?;
-    if let Some(conn) = state.plan.conn
-        && !eligible(false, who, reach).iter().any(|c| c.id == conn)
+    let seen = eligible(false, who, reach);
+    let conn = |id| seen.iter().find(|c| c.id == id);
+    // An agent can have made it on another database of the server.
+    if who.space
+        && let Some(conn) = state.plan.conn.and_then(conn)
     {
+        super::space::same_database(conn, state.plan.database.as_deref())?;
+    }
+    if state.plan.conn.is_some_and(|id| conn(id).is_none()) {
         return Err(
             "this plan was captured on a connection that is not open to agents. Ask the user to \
              give agents access in the connection's Agents section"
@@ -177,6 +189,7 @@ fn from_file(who: &Who, reach: &SqlReach, rel: &str) -> Result<DbPlanId, String>
     let title = parsed.title.unwrap_or_else(|| title_of(&sql));
     let id = reach.plans.keep_file(
         who.project,
+        owner(who),
         &path.to_string_lossy(),
         DbPlanShared {
             id: DbPlanId::generate(),
@@ -329,7 +342,7 @@ pub(super) fn try_index(who: &Who, args: &Args, reach: &SqlReach) -> Result<Valu
     shared.id = DbPlanId::generate();
     shared.title = title_of(&format!("what-if · {}", plan.title));
     shared.raw = after.raw;
-    let id = reach.plans.keep(who.project, shared)?;
+    let id = reach.plans.keep_of(who.project, owner(who), shared)?;
     reach.plans.bind(who.project, id, &actor(who));
     let mut value = answer::comparison(&c);
     if let Value::Object(map) = &mut value {

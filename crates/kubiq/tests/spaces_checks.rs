@@ -132,6 +132,7 @@ impl Fixture {
             manifest: Box::new(manifest),
             source: Source::Folder,
             signer: None,
+            keeps: false,
         };
         self.send(event, cx);
     }

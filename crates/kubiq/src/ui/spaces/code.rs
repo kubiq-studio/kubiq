@@ -89,6 +89,9 @@ pub struct Code {
 
 impl EventEmitter<Did> for Code {}
 
+/// The key context of a dialog that Escape closes.
+pub(crate) const DIALOG: &str = "SpaceDialog";
+
 /// The keys of the dialogs.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -639,7 +642,7 @@ pub fn overlay(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option
         div()
             .absolute()
             .inset_0()
-            .key_context("SpaceDialog")
+            .key_context(DIALOG)
             .track_focus(&focus)
             .on_action(move |_: &CloseDialog, _, cx| this.update(cx, |code, cx| code.cancel(cx)))
             .child(dialog)
@@ -655,7 +658,7 @@ fn same_space(taken: &Taken) -> String {
             taken.id
         ),
         None => format!(
-            "The id `{}` was published before, and Kubiq does not know from which folder.",
+            "The id `{}` was published before, from an unknown folder.",
             taken.id
         ),
     };
@@ -928,7 +931,7 @@ fn stop_button(stopping: bool, stop: impl Fn(&mut Window, &mut App) + 'static) -
         None,
         "Cancel",
         !stopping,
-        "The publish stops",
+        "Stopping the publish",
         move |_, window, cx| stop(window, cx),
     )
     .into_any_element()

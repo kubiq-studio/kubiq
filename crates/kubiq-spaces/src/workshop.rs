@@ -250,7 +250,7 @@ fn free(package: &Path, version: &str) -> Result2<()> {
             "Version {version} is published, and a version never changes. Pick a higher one."
         ),
         Err(why) => refuse!(
-            "The registry has a package of version {version} that does not open, and Kubiq does not write over it. Pick a higher version. {}: {why:#}",
+            "The registry has a package of version {version} that does not open, and that file is never replaced. Pick a higher version. {}: {why:#}",
             package.display()
         ),
     }
@@ -1077,7 +1077,7 @@ fn read(bundle: &Bundle, file: &str) -> Result2<Text> {
     let size = size.map_err(|e| anyhow::anyhow!("Cannot read `{rel}`: {e}"))?;
     let too_large = || {
         anyhow::anyhow!(
-            "`{rel}` is larger than {} MiB, so the editor does not open it.",
+            "`{rel}` is larger than {} MiB, which is too large for the editor.",
             MAX_TEXT >> 20
         )
     };

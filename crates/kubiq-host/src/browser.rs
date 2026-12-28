@@ -162,6 +162,8 @@ struct Row {
     /// The URL segment of the agent that called — an `AgentId` or a `PaneId` as a string, which
     /// is what the coordinator resolves the owning window from.
     caller: String,
+    /// The window that must carry it out, when the caller has one: the one of a space.
+    window: Option<ClientId>,
     /// The window it was sent to, once the coordinator has addressed it. A reply from any other
     /// window is dropped.
     target: Option<ClientId>,
@@ -183,12 +185,22 @@ impl Commands {
     /// File a command for the agent whose URL segment is `caller`, and hand back the id the
     /// message carries and the end the calling thread waits on.
     pub fn raise(&self, caller: &str) -> (BrowserReqId, Receiver<Outcome>) {
+        self.raise_in(caller, None)
+    }
+
+    /// [`Self::raise`] for a caller that belongs to one window.
+    pub fn raise_in(
+        &self,
+        caller: &str,
+        window: Option<ClientId>,
+    ) -> (BrowserReqId, Receiver<Outcome>) {
         let req_id = BrowserReqId::generate();
         let (reply, waiting) = channel();
         self.lock().insert(
             req_id,
             Row {
                 caller: caller.to_string(),
+                window,
                 target: None,
                 reply,
             },
@@ -199,6 +211,11 @@ impl Commands {
     /// Who filed this command, if it is still waiting.
     pub fn caller(&self, req_id: BrowserReqId) -> Option<String> {
         self.lock().get(&req_id).map(|row| row.caller.clone())
+    }
+
+    /// The one window that may carry this command out, when its caller belongs to one.
+    pub fn window(&self, req_id: BrowserReqId) -> Option<ClientId> {
+        self.lock().get(&req_id).and_then(|row| row.window)
     }
 
     /// Note which window the command went to.

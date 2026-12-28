@@ -22,6 +22,7 @@ use std::sync::{Arc, RwLock};
 use kubiq_proto::ids::TaskId;
 
 use super::proxy::{ProxyTarget, Upstream};
+use super::space_user::SpaceUser;
 
 /// Everything the built-in servers can say about one running agent.
 ///
@@ -68,6 +69,8 @@ pub struct AgentFacts {
     /// [`kubiq_proto::messages::AgentDefinition::may_create_workspace`]). False for a pane and
     /// for a run with no definition.
     pub may_create_workspace: bool,
+    /// The caller is a space, and this is how a handler asks its user. `None` for a real agent.
+    pub space_user: Option<SpaceUser>,
 }
 
 /// The project half of the same snapshot, as `project_info` answers it.

@@ -22,8 +22,11 @@ This guide is for an agent that writes spaces. Read this page, then only the pag
 3. `space_check {path}`: problems with file and line.
 4. `space_test {path}`: the tests in `tests/`, with no window.
 5. `space_run {path}`: the space opens in the user's window.
-6. `space_state {path}` and `space_act {path, steps}`: read it and use it.
-7. Fix. A save reloads the running space by itself.
+6. `space_screenshot {path}`: look at it. Give `view` for one panel. Look again after each change of how
+   it looks.
+7. `space_state {path}` and `space_logs {path}` read it. `space_act {path, steps}` and
+   `space_eval {path, code}` use it.
+8. Fix. A save reloads the running space by itself. `space_stop {path}` ends it.
 
 ## A complete space
 
@@ -112,20 +115,22 @@ browser and a bridge. Use one for the single view that needs it, and keep its co
 * A surface id, a node id and a row key are stable names from your data. An index is not a name.
 * Never block. A step that runs longer than `limits.step_ms` is stopped. Split long work with a timer.
 * Say what happened when a power is missing or refused. An empty panel is a bug.
+* A call can open a dialog of Kubiq, and a run or a write does so each time. Make such a call from an action
+  of the user, and catch `denied`.
 * If a type and this guide disagree, `kubiq.d.ts` and `a2ui.d.ts` are right.
 
 ## Pages
 
 | Page | Read it for |
 |---|---|
-| [program.md](reference/program.md) | State, events, refresh and binding, timers, layout, commands, files of a large space |
+| [program.md](reference/program.md) | State, events, refresh and binding, timers, layout, shell lines, commands, files of a large space |
 | [a2ui.md](reference/a2ui.md) | Which component for which job, tables, trees, charts, forms |
 | [canvas.md](reference/canvas.md) | Nodes, groups as lanes and fences, edges, drag, undo |
 | [html.md](reference/html.md) | A page, its limits, the bridge, the theme, libraries in a page |
 | [compose.md](reference/compose.md) | Surfaces inside surfaces, one selection across all of them |
-| [permissions.md](reference/permissions.md) | Files, network, processes, consent, what the safe mode blocks |
+| [permissions.md](reference/permissions.md) | Files, network, processes, connections, secrets, consent, what the safe mode blocks |
 | [scopes.md](reference/scopes.md) | What the user can turn off in the settings, and how a space degrades |
-| [kubiq.md](reference/kubiq.md) | The projects, tasks and agents of Kubiq itself |
+| [kubiq.md](reference/kubiq.md) | The projects, tasks, agents and tools of Kubiq itself |
 | [package.md](reference/package.md) | The manifest, libraries, pack and verify |
 | [versions.md](reference/versions.md) | The `api` key, what a refusal means, deprecated names, moving to a new version |
 | [verify.md](reference/verify.md) | Check, test, run, read and use the running space, debug |

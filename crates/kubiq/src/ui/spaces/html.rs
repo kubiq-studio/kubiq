@@ -142,10 +142,10 @@ fn live(
             // The address has the port and the token, so no other page has this key.
             let key = format!("space:{url}");
             let opened = match (chain.len(), scope(&url)) {
-                _ if !web_view::SUPPORTED => Err("this system has no browser for a window"),
+                _ if !web_view::SUPPORTED => Err("no browser for a window on this system"),
                 (1, Some(scope)) => web_view::open_guarded(&key, &url, &scope, window, cx)
-                    .map_err(|_| "the browser of the system did not start"),
-                _ => Err("it stands inside another surface"),
+                    .map_err(|_| "no start of the browser of the system"),
+                _ => Err("inside another surface"),
             };
             space.update(cx, |s, cx| {
                 let way = match opened {
@@ -153,7 +153,7 @@ fn live(
                     Err(_) => Way::Picture,
                 };
                 if let Err(why) = opened {
-                    let text = format!("The live page is shown as pictures, because {why}.");
+                    let text = format!("The live page is shown as pictures: {why}.");
                     s.warn_once(format!("{id} live"), id, &text, cx);
                 }
                 if let Some(page) = s.pages.get_mut(id.as_ref()) {

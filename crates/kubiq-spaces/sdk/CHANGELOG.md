@@ -3,6 +3,39 @@
 One section for each version, the newest first. `docs/api-versioning.md` says which number goes up.
 A section names each thing that changed or went away, with the before and the after.
 
+## 0.5.0
+
+What the user selects, and more of Kubiq. Each part has a table of its own in the manifest and a scope.
+
+- **Files.** `fs.pick(options)` asks the user for files anywhere on the disk, with `[permissions.pick]`. The
+  answer has paths under `$picked`, which work in each call of `fs`. `fs.readBytes` and `fs.writeBytes` are
+  for files that are not text.
+- **Connections.** `connections.pick`, `list` and `fetch` send requests with a connection of the user. The
+  user selects which one, and the space never sees the credential. `[[permissions.connections]]`.
+  `connections.use` asks only when nothing is selected, and `fetch` takes the name of a provider and then
+  does the same.
+- **Secrets.** `secrets.ask`, `set`, `has`, `delete` and `use` keep a key and put it into a header of
+  `http.fetch`. No call gives one back. `[[permissions.secrets]]`, with `body = true` for the body.
+- **Agents.** `agents.pick`, `send` and `cancel` reach an agent that the user selected, with
+  `agents = "message"`. `agents.start` starts one, and `agents.stop` ends it, with `[permissions.agents]`.
+  The user confirms each start in a dialog and can change its setup. In a test, the step `start` answers it.
+- **Projects.** `projects.pick` asks the user for one more project.
+- **Shell.** `shell.run` and `shell.spawn` run lines that the manifest writes down.
+  `[[permissions.shell]]`.
+- **Tools.** `tools.list` and `tools.call` use the tools of the MCP servers of Kubiq.
+  `[[permissions.tools]]`. `tools.pick` asks the user for a database, a store or a tab for them.
+- **Browser.** The tools of `kubiq-browser` work in tabs from `browser_open` and in selected ones, and only on
+  sites that the user allowed one by one. `browser_screenshot` is refused.
+- **Tools that run or write.** `run_cells` and `kernel` of `kubiq-notebook`, `request_run` and `request_check`
+  of `kubiq-runbook`, `kubiq-sql-write` and `kubiq-store-write` each need a yes of the user for each call.
+- **What the user selects** holds until the space closes, also after a reload. With "Remember"
+  in the dialog it holds the next time too. The setup of an agent holds only with "Remember". The
+  permissions of the space list it, with "Remove".
+
+`PermissionError.permission` has new words: `pick`, `connections`, `secrets`, `agents`, `shell`, `tools` and
+`dialog`.
+No name changed and nothing went away, so a space moves from 0.4 with one edit: `api = "0.5"`.
+
 ## 0.4.0
 
 - **Scopes.** `scopes.list()`, `scopes.state(id)` and `scopes.has(id)` say which parts of the API this run

@@ -3,11 +3,16 @@
 //!
 //! The agent writes files with its own tools, in its project. These tools do what a file cannot:
 //! the guide, the engine's checks, a run without a window, and a run in the window of the user.
-//! The agent and the user look at the same running space.
+//! The agent and the user look at the same running space, so a picture (`space_screenshot`) comes
+//! from that window and holds the space alone.
 //!
 //! **A tool never answers the consent card.** `space_run` says that the space waits for the user,
 //! and a test gets only what the user has allowed for that space before
 //! (`kubiq_spaces::testing::Setup::saved`).
+//!
+//! **Code of an agent runs only in a space that the agent can write** ([`own`]). A space of the
+//! library can have powers that the user gave to the code in it, and other code must not borrow
+//! them.
 //!
 //! **No tool signs.** `space_pack` writes a package with no signature. A signed version keeps the
 //! answers and the data of the one before, so only the user publishes (`WorkOp::Publish`).
@@ -16,17 +21,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::spaces::work::{Kind, Listed, Place as Home};
-use kubiq_proto::spaces::{WorkOp, WorkReply, manifest_edit};
+use kubiq_proto::spaces::{InstanceId, WorkOp, WorkReply, manifest_edit};
 use kubiq_spaces::mirror::Mirror;
+use kubiq_spaces::proto::Level;
 use kubiq_spaces::{assets, testing};
 use serde_json::{Value, json};
 
 use super::ServiceReach;
 use super::catalogue::KUBIQ_SPACES;
 use super::registry::AgentFacts;
-use crate::spaces::{Place, Spaces};
+use crate::spaces::{Live, Place, Spaces};
 
 /// How long `space_run` waits for the space to load.
 const START: Duration = Duration::from_secs(20);
@@ -39,6 +46,18 @@ const LONGEST_WAIT: u64 = 10_000;
 const STEPS: usize = 50;
 /// The longest text that one answer holds.
 const ANSWER: usize = 60_000;
+/// How long the window has for a picture. It gives up by itself before that.
+const PICTURE: Duration = Duration::from_secs(15);
+/// The longest side of a picture in pixels: the usual one, and what an agent can ask for.
+const SIDE: u64 = 1568;
+const SIDES: (u64, u64) = (64, 4096);
+/// How long the space has to end after `space_stop`.
+const STOP: Duration = Duration::from_secs(10);
+/// How long the code of `space_eval` has for its answer.
+const EVAL: Duration = Duration::from_secs(10);
+/// The console lines of one `space_logs`: the usual number, and the most.
+const LINES: u64 = 100;
+const MOST_LINES: u64 = 500;
 
 pub fn reach(spaces: Spaces) -> ServiceReach {
     ServiceReach {
@@ -96,7 +115,8 @@ pub fn call(
             }
         }
         "space_check" | "space_test" | "space_pin_libs" | "space_pack" | "space_run"
-        | "space_state" | "space_act" => {
+        | "space_state" | "space_act" | "space_screenshot" | "space_stop" | "space_logs"
+        | "space_eval" => {
             let space = find(spaces, &place, need(args, "path")?)?;
             let path = space.path.clone();
             match tool {
@@ -137,9 +157,48 @@ pub fn call(
                     mine(&space)?;
                     state(spaces, &place, &path, text(args, "part").unwrap_or("all"))
                 }
+                "space_screenshot" => {
+                    mine(&space)?;
+                    screenshot(spaces, &place, &path, args)
+                }
+                "space_stop" => {
+                    mine(&space)?;
+                    match spaces.stop(&place, &path, STOP) {
+                        Some(true) => Ok(json!({ "status": "stopped" })),
+                        None => Ok(json!({ "status": "not running" })),
+                        Some(false) => Err(format!(
+                            "Not stopped after {} s. Call space_state to see the state.",
+                            STOP.as_secs()
+                        )),
+                    }
+                }
+                "space_logs" => {
+                    mine(&space)?;
+                    let ask = Ask::read(args)?;
+                    let running = spaces.with_live(&place, &path, |id, live, _| {
+                        logs(id, live, word(live, true), &ask)
+                    });
+                    let ended = || {
+                        spaces.with_ended(&place, &path, |id, live| {
+                            logs(id, live, "not running", &ask)
+                        })
+                    };
+                    running.or_else(ended).ok_or_else(|| {
+                        "Not running, and no console is left. Start the space with space_run."
+                            .into()
+                    })
+                }
+                "space_eval" => {
+                    own(&space)?;
+                    let code = need(args, "code")?.to_string();
+                    Ok(match spaces.eval(&place, &path, code, EVAL)? {
+                        Ok(value) => json!({ "value": value }),
+                        Err(error) => json!({ "error": error }),
+                    })
+                }
                 _ => {
                     mine(&space)?;
-                    act(spaces, &place, &path, args)
+                    act(spaces, &place, &space, args)
                 }
             }
         }
@@ -157,7 +216,17 @@ fn odd(reply: &WorkReply) -> String {
 fn mine(space: &Listed) -> Result<(), String> {
     match space.kind {
         Kind::Project | Kind::Mine => Ok(()),
-        _ => Err("This space is not of your project and not of the library. Make your own with space_new.".into()),
+        _ => Err("Not available: only spaces of your project and of the library are. Make your own with space_new.".into()),
+    }
+}
+
+/// An agent runs code of its own only in a space of its project, whose files it can write. There
+/// the user allows what the agent wrote. A space of the library can have powers that the user gave
+/// to other code.
+fn own(space: &Listed) -> Result<(), String> {
+    match space.kind {
+        Kind::Project => Ok(()),
+        _ => Err("Not allowed: code runs only in a space of your project. This space is outside it, and can have permissions that the user gave to other code.".into()),
     }
 }
 
@@ -219,18 +288,22 @@ fn find(spaces: &Spaces, place: &Place, path: &str) -> Result<Listed, String> {
         .ok_or_else(|| format!("`{path}` is no space. A space of the project is a folder in `spaces/` with a space.toml, or the project itself, which is `.`. space_list has them all."))
 }
 
+/// How a running space goes, in the words of the answers.
+fn word(live: &Live, settled: bool) -> &'static str {
+    match () {
+        _ if !live.asks.is_empty() => "waits for the user",
+        _ if live.mirror.crashed.is_some() => "stopped",
+        _ if settled && live.mirror.ready => "ready",
+        _ => "loading",
+    }
+}
+
 /// What a caller needs to know after a start.
 fn status(spaces: &Spaces, place: &Place, path: &str, settled: bool) -> Value {
     let found = spaces.with_live(place, path, |_, live, _| {
         let console: Vec<_> = live.mirror.console.iter().rev().take(10).rev().collect();
-        let status = match () {
-            _ if !live.asks.is_empty() => "waits for the user",
-            _ if live.mirror.crashed.is_some() => "stopped",
-            _ if settled && live.mirror.ready => "ready",
-            _ => "loading",
-        };
         json!({
-            "status": status,
+            "status": word(live, settled),
             "reason": live.mirror.crashed,
             "asks": live.asks,
             "surfaces": live.mirror.surfaces.keys().collect::<Vec<_>>(),
@@ -253,7 +326,7 @@ fn state(spaces: &Spaces, place: &Place, path: &str, part: &str) -> Result<Value
         )),
     };
     let found = spaces.with_live(place, path, |_, live, _| read(&live.mirror));
-    let value = found.ok_or("The space does not run. Start it with space_run.")??;
+    let value = found.ok_or("Not running. Start the space with space_run.")??;
     let mut text = serde_json::to_string(&value).map_err(|e| e.to_string())?;
     if text.len() > ANSWER {
         let whole = text.len();
@@ -268,21 +341,148 @@ fn state(spaces: &Spaces, place: &Place, path: &str, part: &str) -> Result<Value
     Ok(value)
 }
 
-fn act(spaces: &Spaces, place: &Place, path: &str, args: &Value) -> Result<Value, String> {
+fn screenshot(spaces: &Spaces, place: &Place, path: &str, args: &Value) -> Result<Value, String> {
+    let view = text(args, "view").map(str::to_string);
+    let max = args["max"].as_u64().unwrap_or(SIDE);
+    let max = max.clamp(SIDES.0, SIDES.1) as u32;
+    let what = match &view {
+        Some(view) => format!("The view `{view}`"),
+        None => "The whole space".into(),
+    };
+    let picture = spaces.picture(place, path, view, max, PICTURE)?;
+    let mut says = vec![format!(
+        "{what}: {} \u{d7} {} pixels, {:.2} pixels of the picture for each logical pixel.",
+        picture.width, picture.height, picture.scale
+    )];
+    says.extend(picture.notes);
+    let png = base64::engine::general_purpose::STANDARD.encode(&picture.png);
+    Ok(json!({ "png_base64": png, "text": says.join(" ") }))
+}
+
+/// What `space_logs` asks for.
+struct Ask {
+    level: u8,
+    after: Option<(InstanceId, u64)>,
+    limit: usize,
+}
+
+impl Ask {
+    fn read(args: &Value) -> Result<Ask, String> {
+        let level = match text(args, "level").unwrap_or("debug") {
+            "debug" => 0,
+            "info" => 1,
+            "warn" => 2,
+            "error" => 3,
+            other => {
+                return Err(format!(
+                    "`level` is debug, info, warn or error, not `{other}`"
+                ));
+            }
+        };
+        let cursor = |t: &str| {
+            let (id, line) = t.split_once(':')?;
+            Some((id.parse().ok()?, line.parse().ok()?))
+        };
+        let after = text(args, "after")
+            .map(|t| cursor(t).ok_or("`after` is the `cursor` of an answer before this one"))
+            .transpose()?;
+        let limit = args["limit"].as_u64().unwrap_or(LINES);
+        Ok(Ask {
+            level,
+            after,
+            limit: limit.clamp(1, MOST_LINES) as usize,
+        })
+    }
+}
+
+fn weight(level: Level) -> u8 {
+    match level {
+        Level::Debug => 0,
+        Level::Info | Level::System | Level::Eval => 1,
+        Level::Warn => 2,
+        Level::Error => 3,
+    }
+}
+
+/// The console of a space, the oldest line first. A cursor is the number of the space and of the
+/// next line. Without a cursor the answer has the newest lines, and with one the lines after it.
+fn logs(id: InstanceId, live: &Live, status: &str, ask: &Ask) -> Value {
+    let end = live.dropped + live.mirror.console.len() as u64;
+    // The space was opened again, so the cursor says nothing about this console.
+    let after = ask.after.map(|(of, line)| match of == id {
+        true => line.min(end),
+        false => 0,
+    });
+    let from = after.unwrap_or(0);
+    let numbered = (live.dropped..).zip(&live.mirror.console);
+    let rows: Vec<_> = numbered
+        .filter(|(n, line)| *n >= from && weight(line.level) >= ask.level)
+        .map(|(n, line)| (n, json!(line)))
+        .collect();
+    let all = rows.len();
+    let mut room = ANSWER;
+    let mut first = true;
+    let mut fits = |row: &(u64, Value)| {
+        let size = row.1.to_string().len();
+        let fits = first || size <= room;
+        first = false;
+        room = room.saturating_sub(size);
+        fits
+    };
+    let taken: Vec<_> = match after {
+        Some(_) => rows
+            .into_iter()
+            .take(ask.limit)
+            .take_while(|row| fits(row))
+            .collect(),
+        None => {
+            let newest = rows.into_iter().rev().take(ask.limit);
+            let mut newest: Vec<_> = newest.take_while(|row| fits(row)).collect();
+            newest.reverse();
+            newest
+        }
+    };
+    let left = all - taken.len();
+    let (earlier, later) = match after {
+        Some(_) => (0, left),
+        None => (left, 0),
+    };
+    let next = match (later, taken.last()) {
+        (1.., Some((n, _))) => n + 1,
+        _ => end,
+    };
+    json!({
+        "status": status,
+        "reason": live.mirror.crashed,
+        "cursor": format!("{id}:{next}"),
+        // Gone before anyone read them, because the copy holds only so many.
+        "dropped": live.dropped.saturating_sub(from),
+        "earlier": earlier,
+        "more": later,
+        "opened_again": ask.after.is_some_and(|(of, _)| of != id),
+        "lines": taken.into_iter().map(|(_, line)| line).collect::<Vec<_>>(),
+    })
+}
+
+fn act(spaces: &Spaces, place: &Place, space: &Listed, args: &Value) -> Result<Value, String> {
     let steps = args["steps"]
         .as_array()
         .ok_or("`steps` is a list of steps")?;
     if steps.len() > STEPS {
         return Err(format!("One call takes {STEPS} steps at most."));
     }
+    let path = &space.path;
     for (i, step) in steps.iter().enumerate() {
-        one(spaces, place, path, step).map_err(|why| format!("Step {}: {why}", i + 1))?;
+        let evals = testing::parts(step).is_ok_and(|(kind, _)| kind == "eval");
+        let may = if evals { own(space) } else { Ok(()) };
+        may.and_then(|_| one(spaces, place, path, step))
+            .map_err(|why| format!("Step {}: {why}", i + 1))?;
     }
     Ok(status(spaces, place, path, true))
 }
 
 fn one(spaces: &Spaces, place: &Place, path: &str, step: &Value) -> Result<(), String> {
-    let gone = "the space does not run. Start it with space_run";
+    let gone = "not running. Start the space with space_run";
     let (kind, body) = testing::parts(step)?;
     match kind {
         "wait" => {
@@ -291,10 +491,15 @@ fn one(spaces: &Spaces, place: &Place, path: &str, step: &Value) -> Result<(), S
         }
         "kubiq" => {
             return Err(
-                "the step `kubiq` is for a test, because a running space has the real Kubiq".into(),
+                "the step `kubiq` is only for a test. A running space uses the real Kubiq".into(),
             );
         }
-        "answer" => return Err("a dialog of a running space is for the user to answer".into()),
+        "answer" => return Err("only the user answers a dialog of a running space".into()),
+        "pick" => {
+            return Err("only the user selects something for a running space".into());
+        }
+        "start" => return Err("only the user starts an agent for a running space".into()),
+        "confirm" => return Err("only the user confirms a step of a running space".into()),
         "expect" => {
             let end = Instant::now() + EXPECT;
             loop {
@@ -309,10 +514,10 @@ fn one(spaces: &Spaces, place: &Place, path: &str, step: &Value) -> Result<(), S
         }
         _ => {
             let sent = spaces.with_live(place, path, |id, live, client| {
-                if !live.asks.is_empty() {
-                    return Err(
-                        "the space waits for the user, who must answer its card".to_string()
-                    );
+                if !live.asks.is_empty()
+                    && let Some(why) = live.refuses()
+                {
+                    return Err(why);
                 }
                 let request = testing::act(&live.mirror, id, step)?;
                 if let Some(request) = request {

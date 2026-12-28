@@ -886,6 +886,7 @@ impl RenderOnce for ToolStrip {
             .map(|at| {
                 let dismiss = on_dismiss.clone();
                 let button = state.clone();
+                super::overlay::raise();
                 deferred(
                     anchored()
                         .position(point(px(at.0), px(at.1)))

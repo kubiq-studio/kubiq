@@ -346,6 +346,12 @@ impl Harness for Codex {
         Some("danger-full-access")
     }
 
+    /// `workspace-write` changes files with no question. In `read-only` the agent asks for a write,
+    /// because every mode but `danger-full-access` runs with the approval policy `on-request`.
+    fn asking_mode(&self) -> Option<&'static str> {
+        Some("read-only")
+    }
+
     /// Everything [`map_sandbox_mode`] accepts, which is [`Self::modes`] **plus** the documented
     /// `restricted` alias for `read-only`. The alias is a real value a profile or a `[presets]`
     /// block may carry (settings' own sample uses it), so validation must not drop it even

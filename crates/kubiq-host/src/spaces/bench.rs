@@ -44,6 +44,10 @@ impl Bench {
         }
     }
 
+    pub fn seen(&self) -> Look {
+        self.look.lock().clone()
+    }
+
     fn owner(&self, project: &str) -> Result<ProjectId, String> {
         let project = id(project)?;
         let place = self.shared.place(project, None);

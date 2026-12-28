@@ -35,6 +35,7 @@ pub fn popover(
     on_dismiss: Option<Action>,
     children: impl IntoIterator<Item = AnyElement>,
 ) -> AnyElement {
+    super::overlay::raise();
     deferred(
         anchored()
             .anchor(MENU_ANCHOR_UP)
@@ -57,6 +58,7 @@ pub fn popover_at(
     on_dismiss: Option<Action>,
     children: impl IntoIterator<Item = AnyElement>,
 ) -> AnyElement {
+    super::overlay::raise();
     deferred(
         anchored()
             .position(at)

@@ -213,6 +213,7 @@ impl DbReach {
             activity_pid: Default::default(),
             ms_server: Default::default(),
             workspace: None,
+            pin: None,
             bound: Default::default(),
         };
         let (connection, tunnel, server, config) = session::dial(&origin)?;

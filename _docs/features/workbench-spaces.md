@@ -5,9 +5,9 @@ kind: feature
 status: current
 summary: Spaces, the small TypeScript applications that run inside Kubiq — the Spaces mode that runs them, the project in which each one is written, the registry of signed versions, the consent card and the scopes that the settings turn off, the manifest editor, the tests of a space, and the `kubiq-spaces` tools of an agent.
 read_when: you are changing how a space runs, what it may do, the Spaces mode, how a space is edited or published, the settings of spaces, the manifest editor, the space API, a space test or the `kubiq-spaces` tools
-updated: 2026-12-26
-verified: 2026-12-26
-code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs]
+updated: 2026-12-27
+verified: 2026-12-27
+code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/app/space_picture.rs, crates/kubiq/src/ui/spaces/places.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs, crates/kubiq-spaces/src/picks.rs, crates/kubiq-spaces/src/connections.rs, crates/kubiq-spaces/src/secrets.rs, crates/kubiq-spaces/src/shell.rs, crates/kubiq-spaces/src/tools.rs, crates/kubiq-spaces/src/agent_runs.rs, crates/kubiq-spaces/src/grants.rs, crates/kubiq-host/src/spaces/connections.rs, crates/kubiq-host/src/spaces/secrets.rs, crates/kubiq-host/src/spaces/tools.rs, crates/kubiq-host/src/spaces/agent_runs.rs, crates/kubiq/src/ui/spaces/pick.rs, crates/kubiq/src/ui/spaces/setup.rs, crates/kubiq/src/ui/spaces/step.rs, crates/kubiq-spaces/src/dialogs.rs, crates/kubiq-spaces/src/instances.rs, crates/kubiq-host/src/spaces/instances.rs, crates/kubiq-host/src/mcp/space_user.rs, crates/kubiq-host/src/mcp/sql/space.rs, crates/kubiq-host/src/mcp/store/space.rs, crates/kubiq-host/src/mcp/browser/space.rs, crates/kubiq/src/app/browser/space.rs]
 depends_on: [tech-transport, tech-architecture, feat-workbench]
 review_cycle: monthly
 ---
@@ -41,7 +41,7 @@ Both can be open at the same time. They have separate data and separate answers.
 - A space opens in the project that holds it, or else in the project in front, and stays in that project.
   `$project` in its manifest is that folder.
 - Before the script runs, the **consent card** shows each power that the manifest asks for. A row with no
-  answer is a no. Kubiq asks again when the ask, the code source or the project changes.
+  answer is denied. Kubiq asks again when the ask, the code source or the project changes.
 - A folder reloads on each save. The old runtime runs until the new one has loaded, and the state stays.
 - A space that stops keeps its last picture and shows the reason.
 - Spaces run on the machine of the window. They do not run on a drone.
@@ -51,8 +51,7 @@ Both can be open at the same time. They have separate data and separate answers.
 A space that runs is a tab of the window, with its icon and a mark for its state. Under the tab there is one
 row, with the name of the space, its commands and its buttons.
 
-- **The manifest names the side.** `pane` is `centre`, `left`, `right` or `bottom`. A space in a side dock is a
-  companion of what is in the main view. A space whose manifest is not read yet has no tab.
+- **The manifest names the side.** `pane` is `centre`, `left`, `right` or `bottom`. A space in a side dock stands beside the main view. A space whose manifest is not read yet has no tab.
 - **The tab is in the Spaces, IDE and Explorer modes.** The Spaces mode shows each space that runs. The other
   two show the spaces of the project in front. A project with one space of its own that runs has it in the
   main view there, beside the files.
@@ -84,6 +83,128 @@ with its manifest, what it asks for and its signature, before it runs.
 - A space can ask with `scopes.has("proc")` and adapt.
 
 A scope never gives a power. It only takes one away, so the consent card stays necessary.
+
+### What the user selects
+
+A space never names a connection, a project, a database, a store, a site, an agent or a file. It asks, and a
+dialog of Kubiq lists the choices. The choice of the user is the permission for that one instance (`D318`).
+The host takes only an entry of its own list. An agent cannot answer the dialog.
+
+| Selection | Opened by | Without **Remember** | With **Remember** |
+|---|---|---|---|
+| Connection | `connections.pick`, and `use` or a provider name in `fetch` when none is selected | Until the space closes | Kept |
+| Project | `projects.pick` | Until the space closes | Kept |
+| Database, store | `tools.pick`, and a tool call that needs one | Until the space closes | Kept |
+| Site of the browser | A browser command for a site that is not allowed | Until the space closes | Kept |
+| Agent setup | `agents.start` | This start only | Kept for the same request |
+| Agent, file, browser tab | `agents.pick`, `fs.pick`, `tools.pick` | Until the space closes | No tick |
+| Secret | `secrets.ask` | Kept in the keychain | No tick |
+
+- A choice that counts until the space closes also counts after a reload.
+- A kept choice is in `picks.json` beside the answers. It holds for one source of code, one project and one ask.
+- The permission dialog lists the choices and the secrets under **Access given**, each with a
+  **Remove** button. Agents, files and the tabs that the space opened are not on it.
+- A dialog for a file is one of Kubiq first. Its button opens the dialog of the system.
+- A space sees a picked file under `$picked/<n>/<name>`, never its path on the disk. A pick holds 64 files at
+  most, a space 512, and a file 16 MiB.
+- The user selects only databases and stores that are open to agents, in projects that the space sees. The
+  script gets the id, the name and the driver, and no address. A changed definition is another entry, so the
+  user selects again.
+- A connection with a database binds the space to that database. A connection without one opens all databases
+  of the server that the account can read.
+
+### The dialogs of a permission
+
+- Each title is `<Name> requires permission:`, with the permission below it. A text of the author or of the
+  script is a labelled field, such as `Reason`, `Description` or `Instructions`.
+- One dialog is open at a time. A second `pick` of the script fails. A dialog that a call needs waits in a
+  line of 8, for 10 minutes, and then 10 minutes for the answer.
+- The yes button takes no click for half a second from the first frame that shows the dialog. The same holds for
+  the button and each **Allow** of the consent card.
+- All that a script shows is under these dialogs and the card, and waits until the answer. A window has one of
+  them in front. The one of another space waits.
+- On the consent card, a row with a high risk starts at **Deny**. When the user answered a card of this code
+  before, each new or changed row starts there too. A row names the places where its data can go: 5 at most, and
+  the number of the others.
+- A dialog of the script itself (`ui.confirm`, `ui.prompt`) has the header `Message from <Name>`, and only its
+  buttons close it. After 3 cancels in a row in one minute, the next ones fail for one minute with `denied` and
+  the permission `dialog`. This count is separate from the calm rule.
+- No space can have the name `Kubiq`, so no title shows a space as the application.
+- A cancel gives `null`, `[]` or `false` to a `pick`, and the error `denied` with the permission `dialog` to a
+  call that needs the answer.
+- **The calm rule.** After a cancel, the same dialog does not open by itself for 30 seconds. After 3 cancels
+  in a row in one minute, no dialog opens for one minute. A reload or a second window does not reset the count.
+
+### The dialog that starts an agent
+
+`agents.start` opens one dialog for each start. It shows the whole prompt as `Instructions`, the name, the
+project and the type. The user sets the saved agent or the harness, the account, the model, the thinking
+effort, the mode and the MCP servers. It offers no mode that skips permissions. It offers only the MCP servers
+that the script asked for, and a saved agent keeps its own. One line above **Start** sums up the setup. The host checks the answer against
+its own offer. With **Remember**, a later start with the same definition, harness, model, MCP servers, type and
+project opens no dialog, also with other instructions. A changed definition or a missing account asks again.
+
+- A start with a harness and no saved agent takes nothing from the definition `default`. The host keeps this as
+  `ConversationRecord::bare`, so it also holds after a restart of Kubiq and for a fork.
+- The dialog names the MCP servers that each agent has, and what a saved agent allows without a confirmation.
+- A failed or cancelled start counts in the 20 starts of an hour.
+- When the requested agent cannot start, the script gets one fixed error. The log of Kubiq has the reason.
+
+### The confirm of a step
+
+A tool that runs code or changes a database or a store opens a confirm (`D322`). The dialog shows the whole
+text of what runs or changes, and the button is **Run** or **Apply**. Kubiq never remembers a yes. A hidden
+character shows as `⟨U+202E⟩`. A text over 256 KiB is refused.
+
+| Tools | What the dialog shows, and what holds |
+|---|---|
+| `run_cells`, `kernel` (`interrupt`, `restart`) | The notebook, the kernel, its program and the code of each cell. A changed cell or kernel does not run. A space starts no kernel except by a confirmed `restart`. The notebook policy `deny` refuses, and `allow` does not remove the confirm |
+| `request_run` | Each step with its preludes, target, shell, variables, names of secrets and tries. All tries use the saved variables that the dialog showed. Steps with `confirm=`, waiting steps, manual checks and preludes are refused |
+| `request_check` | The check. The user still gives the verdict in the runbook |
+| `execute`, `apply_changes`, `edit_rows`, `edit_documents`, `cancel_backend`, `terminate_backend`, `explain` with `analyze` | The statements and the database. Each write runs on a session of its own, and the call gives the result |
+| `upload`, `delete`, `copy`, `mkdir` | The store and the paths. An upload sends a private copy made before the dialog, 256 MiB at most |
+
+SQLite refuses `ATTACH`, `VACUUM INTO` and `database_list` for a space, because SQLite runs inside Kubiq.
+
+### The browser
+
+`kubiq-browser` works on the tabs that the space opened and the tabs that the user selected. Each site needs a
+yes of the user (`D323`).
+
+- Only `https` and `http` pages of public addresses. A user name in the address and an address of this machine
+  are refused.
+- The page checks its own origin in the same script that acts. So a redirect cannot move the act to a site
+  that is not allowed.
+- `browser_open` always opens a new tab, 8 at most. `browser_list_tabs` gives the id and the loading state only.
+- `browser_screenshot` is refused, because a picture also shows frames and images of other sites.
+- The tab bar shows `In use: Space <name>` for 10 seconds after a command. The tabs stay open when the space
+  closes.
+
+### More of Kubiq
+
+Each power needs a row in the manifest, a yes on the consent card and a scope that is on. API 0.5 adds them.
+
+| Power | What it gives | What bounds it |
+|---|---|---|
+| `connections` | Requests with a connection that the user selected | The origin and base path of its API. `read` is `GET` and `HEAD`. 8 MiB an answer |
+| `secrets` | A key that Kubiq keeps in the keychain | No read back (`D319`). A header of `http.fetch` for its hosts, the body with `body = true`. 32 values |
+| `shell` | A line of the manifest, run by `/bin/sh -c` | A parameter is a variable that matches its expression. Not on Windows |
+| `tools` | Tools of the MCP servers of Kubiq and of an edition | Each tool by name. The rules of agents (`D320`). Paths and links are checked. Runs and writes need a confirm |
+| `agents` | Texts to a selected agent, and own agents | A dialog for each start. A harness with a mode that asks (`D321`). 4 at once, 20 starts an hour |
+
+- **An agent of a space** runs on the same conversation code as a chat of the user. Its title is the name of
+  the space. A chat is a tab that stays. A headless agent has no tab, answers no to each permission request,
+  and ends when the space closes, crashes or loses the permission.
+- **A definition of the user can allow edits** with no question, such as `acceptEdits` or `workspace-write`.
+- **Some tools are refused,** for example `export_table`, `download`, `presign`, `restore_database` and the
+  editor tools. `tools::REFUSED` gives the reason of each one.
+- **A tool that needs a conversation is refused.** So is a task of a mission, and a change of the parent or the
+  assignee of a task.
+- **A space never writes into `.kubiq` of a project,** also not in a folder that the user selected. Those files
+  say what runs with no question. A space cannot rename or delete a folder that holds `.kubiq`.
+- **A space keeps 8 plans (8 MiB)** in a project, and a new one removes only its own oldest one.
+- **A test has fakes** for connections, secrets, agents, tools, instances and the dialogs. Shell and HTTP are
+  real.
 
 ### Making one
 
@@ -129,14 +250,28 @@ the file at its line. The space under test is the one that the user uses, so eac
 ### The agent
 
 The MCP server `kubiq-spaces` gives an agent the guide, the types and the examples (`space_docs`), and the
-loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `space_state`, `space_act`,
-`space_pin_libs`, `space_pack`, `space_list`. The agent and the user look at the same running space.
+loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `space_screenshot`,
+`space_state`, `space_logs`, `space_act`, `space_eval`, `space_stop`, `space_pin_libs`, `space_pack`,
+`space_list`. The agent and the user look at the same running space.
 
+- **`space_screenshot` gives a picture of the space, or of one panel or surface.** The space and the view come
+  to the front first. The picture holds the space alone, because the rest of the window can show another
+  project. There is no picture while a card, a dialog or a menu covers the window, while the user looks at
+  another project, or while the window capture is off in the settings. The text of the answer names each part
+  that is blank, as a live page is.
+- **`space_run` starts a space that runs again**, and `space_stop` closes it with its tab.
+- **`space_logs` reads the console** from a cursor, so an agent gets each line one time. It says how many lines
+  are gone and why the space stopped. The console of a closed space stays until its window closes.
+- **`space_eval` runs code and answers its value.** It works only in a space of the project of the agent, whose
+  files the agent can write. A space of the library can have powers that the user gave to other code. The same
+  rule holds for the `eval` step of `space_act`. The code is no action of the user, so a power that needs a
+  click throws. No code runs while the card waits.
 - **An agent never signs and never publishes.** `space_pack` writes a package with no signature.
 - **`space_new` makes a space in `spaces/` of the project of the agent.** Its sandbox lets it write there.
 - **An agent never answers the consent card.** `space_run` answers that the space waits for the user.
 - **A step is only what the user does inside the space.** `testing::act` holds the list of steps, for a test
-  and for `space_act`. The answer to a card, the files of spaces and the rules of the settings are not on it.
+  and for `space_act`. The answer to a card or to a dialog of Kubiq, the files of spaces and the rules of
+  the settings are not on it.
 - **A test is no way around the card.** A test in Kubiq gets a power only when its file allows it and the
   user has allowed the same ask for that space before. Projects, tasks and agents are made up by the test.
 - An agent tests, runs, reads and drives only spaces of its project and of the library, and only one that
@@ -144,18 +279,20 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
 - A link in `spaces/` or in the library that leads out of it makes no space there. A space from elsewhere
   can have powers that the user gave to it.
 - A built-in example is read-only, because its folder goes with the build. The user clones it.
-- An agent never answers a dialog of a running space. A test answers its own.
+- An agent never answers a dialog of Kubiq for a running space. A test answers its own.
 
 ## Contract
 
 - **Messages.** `Spaces` and `SpacesEvent` (`kubiq-proto/src/spaces.rs`). They carry the message set of the
   engine whole. An instance number belongs to one window. The rows are in
-  [the transport contract](../tech/transport-contract.md).
+  [the transport contract](../tech/transport-contract.md). `SpacesEvent::Agent` comes before the start of an
+  agent of a space.
 - **Settings.** `HostSettings::spaces`: the rules of the application and of each project, by the id of the
   owner project.
 - **Files.** `spaces/` under the config root: `library/`, `examples/<hash>/`, `data/<id>/<source>/` and
   `author.key`. The registry is `library/packages/<id>-<version>.kubiqspace`. The first publish makes the key.
-  `library/publishers.json` has the folder that published each id last.
+  `library/publishers.json` has the folder that published each id last. `picks.json`, beside `grants.json`, has the
+  choices that the user told Kubiq to remember. A secret is in the keychain, under the key kind `space`.
   On macOS and Linux only the user can read the file.
 - **The space API** has a version of its own. Its rules, the package
   format, the pages and the safe mode have notes in the folder `docs` of `crates/kubiq-spaces`.
@@ -169,8 +306,31 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
 - **Host.** `kubiq-host/src/spaces/mod.rs`: `Spaces` holds one engine for each window, from its first request
   until `client_gone()`. `Shared` is the engine's `House`: it answers rules and project folders. It asks the
   run loop through `SpacesAsk`. `bench.rs` gives projects, tasks and agents.
+- **The powers of API 0.5.** `kubiq-spaces/src/` checks each call in `picks.rs`, `connections.rs`,
+  `secrets.rs`, `shell.rs`, `tools.rs`, `instances.rs` and `agent_runs.rs`. The host does the work in
+  `spaces/connections.rs`, `spaces/secrets.rs`, `spaces/tools.rs`, `spaces/instances.rs` and
+  `spaces/agent_runs.rs`.
+- **Tools.** A call goes through `mcp::server::Desk`, the dispatch of the MCP listener. The tables `READS`,
+  `WRITES` and `REFUSED` in `tools.rs` classify each tool, and a test of the host compares them with the
+  catalogue.
+- **Dialogs.** `kubiq-spaces/src/dialogs.rs` holds the line of dialogs and the calm rule.
+- **The user of a tool call.** `kubiq-host/src/mcp/space_user.rs` is how a handler asks: `confirm`, `site` and
+  `selected`. It is `None` for an agent. The handlers of a space are in `mcp/sql/space.rs`, `mcp/store/space.rs`,
+  `mcp/browser/space.rs`, `mcp/notebook.rs` and `mcp/runbook.rs`. The window runs a browser command in
+  `app/browser/space.rs`.
+- **Agents.** `Agents::run_for_space()` chooses harness, account and mode. The coordinator starts the
+  conversation as for a window. An `Ear` on the conversation keeps 200 events or 512 KiB for the script.
+- **The dialogs** are `ui/spaces/pick.rs`, `ui/spaces/setup.rs` (the start of an agent) and `ui/spaces/step.rs`
+  (the text of a confirm).
 - **A copy of what runs.** The thread that forwards events also keeps a `Mirror` of each space. The tools read
-  and drive the space through it.
+  and drive the space through it. It keeps the last 500 lines of the console, and the consoles of the last 8
+  spaces of a window that closed.
+- **A picture.** The host sends `SpacesEvent::Picture` to the window of the space and waits on the thread of the
+  tool, for 15 s at most. `app/space_picture.rs` draws the window and cuts the space out of the same frame.
+  `ui/spaces/places.rs` has the box of each surface from that draw. `kit::overlay::raise()` counts what covers
+  the window. The capture of the operating system is no fallback, because it sees other windows.
+- **An answer of an eval.** `Request::Eval` carries `ask`, and `Event::Evaluated` gives it back with the value
+  or the error. It goes to the tool that asked and not to the window.
 - **Editing.** `AppState::edit_space()` sends `AddProject` to the local host and opens the project that comes
   back. `workshop.rs` does the publish.
 - **Docks.** `ui/spaces/docks.rs` says which tabs and panels the spaces have in the mode that is in front, and
@@ -186,17 +346,25 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
 | A worker dies | The same. Its programs end. The other spaces go on |
 | A manifest does not read | The list shows the space with the reason. The editor shows the problem at its line |
 | A publish is refused | The dialog says why. The registry and the manifest do not change |
+| A selected connection is removed | The next call of it is refused |
+| The user cancels a dialog that a call needs | The call fails with `denied` and the permission `dialog`. Nothing changes |
+| What a confirm showed changes before the yes | It does not run |
+| The harness of an own agent does not start | `agents.start` fails with a sentence. The harness error stays in the transcript |
+| No keychain, or it is locked | `secrets` fails and says so. A secret is kept nowhere else |
 | No browser on the machine | A page of an HTML surface is a picture that says so |
+| The window gives no picture for an agent | The tool answers the reason, and what the user can do |
+| The code of an eval gives no answer in 10 s | The tool says so. What the code started can still run |
 | The window closes | Each of its spaces ends, with each program that it started |
 
 ## Related docs
 
 - [Transport contract](../tech/transport-contract.md) — the message rows
-- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314` and `D317`
+- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`
 - [Workbench](./workbench.md) — the modes and the panels
 
 ## Next steps
 
 - Lock the worker on macOS and Windows as on Linux.
+- Run the browser of a space in a real web view.
 - Run live pages on macOS and Windows.
 - Let a user install a package from a web address.

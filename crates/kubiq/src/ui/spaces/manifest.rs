@@ -21,7 +21,7 @@ use gpui_component::IconName;
 use gpui_component::input::{EditorState, InputEvent, InputState, Position};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::spaces::SpaceSettings;
-use kubiq_spaces::manifest::{Access, Limits, Manifest, Pane, Proc, Scope};
+use kubiq_spaces::manifest::{Access, AgentAccess, Limits, Manifest, Pane, Proc, Scope};
 use kubiq_spaces::manifest_edit::{self, Diagnosis, diagnose, entry};
 use kubiq_spaces::permissions::PermissionRow;
 use kubiq_spaces::scopes::{Effective, wanted};
@@ -257,7 +257,7 @@ fn line(label: &str, note: &str, control: AnyElement, faults: Vec<AnyElement>) -
         .into_any_element()
 }
 
-/// The box around one folder, one program or one library.
+/// The box around one folder, one program or one library. A field in it is darker, as in a modal.
 fn boxed(rows: Vec<AnyElement>) -> AnyElement {
     div()
         .w(relative(1.))
@@ -265,7 +265,7 @@ fn boxed(rows: Vec<AnyElement>) -> AnyElement {
         .flex()
         .flex_col()
         .gap_3()
-        .bg(theme::surface())
+        .bg(theme::surface_raised())
         .border_l(px(theme::accent_edge()))
         .border_color(theme::border_focus())
         .children(rows)
@@ -321,7 +321,7 @@ impl ManifestForm {
         &self.seen.problems
     }
 
-    /// What the user will be asked, for the text as it is now.
+    /// Permissions on the card, for the text as it is now.
     pub fn asks(&self) -> &[PermissionRow] {
         &self.seen.asks
     }
@@ -558,6 +558,23 @@ impl ManifestForm {
         })
     }
 
+    /// The button under a whole row or a whole table. It says what it removes.
+    fn remove_all(
+        &self,
+        path: &[String],
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let id = SharedString::from(format!("manifest-remove-{}", path.join("/")));
+        let path = path.to_vec();
+        self.live.then(|| {
+            let gone =
+                cx.listener(move |this, _, window, cx| this.act(&path, &Value::Null, window, cx));
+            let button = ghost_button(id, Some(IconName::Close), label, gone);
+            div().flex().child(button).into_any_element()
+        })
+    }
+
     /// The entries of a list, each in a field, and a field for one more.
     fn list(
         &mut self,
@@ -594,7 +611,7 @@ impl ManifestForm {
     /// A closed set of values. Each option writes its value at its path.
     fn choice(
         &self,
-        id: &'static str,
+        id: impl Into<gpui::ElementId>,
         options: Vec<(&'static str, Vec<String>, Value)>,
         selected: usize,
         cx: &mut Context<Self>,
@@ -610,9 +627,20 @@ impl ManifestForm {
 
     /// A boolean that is off when the key is absent.
     fn tick(&self, path: Vec<String>, on: bool, cx: &mut Context<Self>) -> AnyElement {
+        self.tick_off(path, on, Value::Null, cx)
+    }
+
+    /// A boolean that `off` turns off. It is `false` for a key that is on when it is absent.
+    fn tick_off(
+        &self,
+        path: Vec<String>,
+        on: bool,
+        off: Value,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = SharedString::from(format!("manifest-{}", path.join("/")));
         let flip = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-            let value = if on { Value::Null } else { json!(true) };
+            let value = if on { off.clone() } else { json!(true) };
             this.act(&path, &value, window, cx)
         });
         check_box_if(id, on, self.live, "The form is read-only", flip).into_any_element()
@@ -644,7 +672,8 @@ impl ManifestForm {
         let s = &m.space;
         let api = s.api.as_deref().unwrap_or_default();
         let icon = s.icon.as_deref().unwrap_or_default();
-        const ID: &str = "Lower-case words joined with dots. The rules and the data go by it.";
+        const ID: &str =
+            "Lower-case words joined with dots. The settings and the data belong to this id.";
         const API: &str = "The oldest version of the API that you tested with.";
         let rows = [
             ("id", "Id", ID, How::Must, &*s.id, "studio.kubiq.demo"),
@@ -656,7 +685,7 @@ impl ManifestForm {
                 "",
                 How::May,
                 &s.description,
-                "What the space does",
+                "What it is for",
             ),
             (
                 "icon",
@@ -680,7 +709,7 @@ impl ManifestForm {
         let mut rows: Vec<AnyElement> = rows.into();
         let path = owned(&["space", "tags"]);
         let tags = self.list(&path, &s.tags, "monitoring", window, cx);
-        let note = "Words that the list of spaces shows.";
+        let note = "Words shown in the list of spaces.";
         rows.push(line("Tags", note, tags, self.faults("space.tags", &[])));
         rows.push(self.pane(s.pane, cx));
         rows
@@ -698,7 +727,7 @@ impl ManifestForm {
         let selected = sides.iter().position(|(side, ..)| *side == pane);
         let options = sides.map(|(_, label, value)| (label, path.clone(), value));
         let choice = self.choice("manifest-pane", options.into(), selected.unwrap_or(0), cx);
-        let note = "A space in a side dock is a companion of what is in the main view.";
+        let note = "A space in a side dock stands beside the main view.";
         line("Opens in", note, choice, self.faults("space.pane", &[]))
     }
 
@@ -747,9 +776,9 @@ impl ManifestForm {
             let write = self.tick(under(&row, "write"), fs.write, cx);
             let note = "`$project`, `$home/\u{2026}` or an absolute path.";
             let mut rows = vec![line("Folder", note, root, Vec::new())];
-            let note = "The space can also change and make files there.";
+            let note = "Also change and make files there.";
             rows.push(line("Write", note, write, Vec::new()));
-            rows.extend(self.remove(&row, "Remove the folder", cx));
+            rows.extend(self.remove_all(&row, "Remove the folder", cx));
             out.push(boxed(rows));
         }
         let next = under(&base, entry(m.permissions.fs.len()));
@@ -795,7 +824,7 @@ impl ManifestForm {
             (
                 "name",
                 "Name",
-                "The script calls the program by this name.",
+                "The name of the program in the script.",
                 How::Must,
                 &*proc.name,
                 "git-status",
@@ -849,7 +878,7 @@ impl ManifestForm {
         let stream = line("Long-running", note, stream, Vec::new());
         let mut rows = vec![name, program, args, extra, max, env, timeout, stream];
         rows.extend(self.faults(&format!("permissions.proc.{}", proc.name), &[]));
-        rows.extend(self.remove(row, "Remove the program", cx));
+        rows.extend(self.remove_all(row, "Remove the program", cx));
         boxed(rows)
     }
 
@@ -869,8 +898,7 @@ impl ManifestForm {
             Some(Scope::All) => 2,
         };
         let projects = self.choice("manifest-kubiq-projects", projects, chosen, cx);
-        let note =
-            "The projects that the space sees. Tasks and agents are those of these projects.";
+        let note = "The allowed projects. Tasks and agents are those of these projects.";
         let mut rows = vec![line("Projects", note, projects, Vec::new())];
         if m.permissions.kubiq.is_some() {
             let tasks = vec![
@@ -888,14 +916,268 @@ impl ManifestForm {
             let agents = vec![
                 ("None", at("agents"), Value::Null),
                 ("Read", at("agents"), json!("read")),
+                ("Message", at("agents"), json!("message")),
             ];
-            let chosen = usize::from(now.agents.is_some());
+            let chosen = match now.agents {
+                None => 0,
+                Some(AgentAccess::Read) => 1,
+                Some(AgentAccess::Message) => 2,
+            };
             let agents = self.choice("manifest-kubiq-agents", agents, chosen, cx);
-            let note = "Their names, activity and models. Not what they say.";
+            let note = "Their names, activity and models. Not their conversations. Message includes Read, and sends texts to an agent that the user selects.";
             rows.push(line("Agents", note, agents, Vec::new()));
         }
         rows.extend(self.faults("permissions.kubiq", &[]));
         rows
+    }
+
+    fn picks(&self, m: &Manifest, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let table = owned(&["permissions", "pick"]);
+        let read = m.permissions.pick.as_ref().is_some_and(|p| p.read);
+        let write = m.permissions.pick.as_ref().is_some_and(|p| p.write);
+        let read = self.tick_off(under(&table, "read"), read, json!(false), cx);
+        let write = self.tick(under(&table, "write"), write, cx);
+        let note = "Files that the user selects with `fs.pick`, also outside the project.";
+        let mut rows = vec![line("Read", note, read, Vec::new())];
+        let note = "Also change what the user selects.";
+        rows.push(line("Write", note, write, Vec::new()));
+        rows.extend(self.faults("permissions.pick", &[]));
+        rows.extend(
+            m.permissions
+                .pick
+                .as_ref()
+                .and_then(|_| self.remove_all(&table, "Remove the permission", cx)),
+        );
+        rows
+    }
+
+    fn connections(
+        &mut self,
+        m: &Manifest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let base = owned(&["permissions", "connections"]);
+        let mut out = Vec::new();
+        for (ix, one) in m.permissions.connections.iter().enumerate() {
+            let row = under(&base, entry(ix));
+            let at = |key: &str| under(&row, key);
+            let provider = self.field(
+                at("provider"),
+                How::Must,
+                &one.provider,
+                "github",
+                window,
+                cx,
+            );
+            let access = vec![
+                ("Read", at("access"), json!("read")),
+                ("Write", at("access"), json!("write")),
+            ];
+            let chosen = usize::from(one.access == Access::Write);
+            let id = SharedString::from(format!("manifest-connection-{ix}"));
+            let access = self.choice(id, access, chosen, cx);
+            let paths = self.list(&at("paths"), &one.paths, "/repos/acme/.*", window, cx);
+            let mut rows = vec![
+                line(
+                    "Provider",
+                    "The user selects which connection.",
+                    provider,
+                    Vec::new(),
+                ),
+                line(
+                    "Access",
+                    "Read sends GET and HEAD only.",
+                    access,
+                    Vec::new(),
+                ),
+                line(
+                    "Paths",
+                    "Expressions that the whole path must match. Empty is each path.",
+                    paths,
+                    Vec::new(),
+                ),
+            ];
+            rows.extend(self.remove_all(&row, "Remove the connection", cx));
+            out.push(boxed(rows));
+        }
+        let next = under(&base, entry(m.permissions.connections.len()));
+        let row = json!({"provider": "github"});
+        out.extend(self.add_row("manifest-add-connection", "Add connection", next, row, cx));
+        out.extend(self.faults("permissions.connections", &[]));
+        out
+    }
+
+    fn secrets(
+        &mut self,
+        m: &Manifest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let base = owned(&["permissions", "secrets"]);
+        let secrets = &m.permissions.secrets;
+        let mut out = Vec::new();
+        for (ix, one) in secrets.iter().enumerate() {
+            let row = under(&base, entry(ix));
+            let at = |key: &str| under(&row, key);
+            let label = one.label.as_deref().unwrap_or_default();
+            let name = self.field(at("name"), How::Must, &one.name, "openai", window, cx);
+            let label = self.field(at("label"), How::May, label, "OpenAI key", window, cx);
+            let hosts = self.list(&at("hosts"), &one.hosts, "api.example.com", window, cx);
+            let body = self.tick(at("body"), one.body, cx);
+            let note = "The only hosts that get the value.";
+            let mut rows = vec![
+                line(
+                    "Name",
+                    "The name of the secret in the script.",
+                    name,
+                    Vec::new(),
+                ),
+                line("Label", "Shown to the user.", label, Vec::new()),
+                line("Hosts", note, hosts, Vec::new()),
+                line(
+                    "In the body",
+                    "The value can also go into the body of a request. A service can keep that, and a later answer can bring it back.",
+                    body,
+                    Vec::new(),
+                ),
+            ];
+            rows.extend(self.remove_all(&row, "Remove the secret", cx));
+            out.push(boxed(rows));
+        }
+        let mut names = (1..).map(|n| format!("secret-{n}"));
+        let name = names.find(|name| !secrets.iter().any(|s| s.name == *name));
+        let next = under(&base, entry(secrets.len()));
+        let row = json!({"name": name, "hosts": ["api.example.com"]});
+        out.extend(self.add_row("manifest-add-secret", "Add secret", next, row, cx));
+        out.extend(self.faults("permissions.secrets", &[]));
+        out
+    }
+
+    fn agents(
+        &mut self,
+        m: &Manifest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let table = owned(&["permissions", "agents"]);
+        let at = |key: &str| under(&table, key);
+        let now = m.permissions.agents.as_ref();
+        let chat = now.is_some_and(|a| a.chat);
+        let chat = self.tick_off(at("chat"), chat, json!(false), cx);
+        let note = "`agents.start` opens a chat that the user sees.";
+        let mut rows = vec![line("Chats", note, chat, Vec::new())];
+        let headless = self.tick(at("headless"), now.is_some_and(|a| a.headless), cx);
+        let note = "Also start agents with no tab. They end when the space closes.";
+        rows.push(line("Headless", note, headless, Vec::new()));
+        if let Some(now) = now {
+            let mcps = self.list(&at("mcps"), &now.mcps, "manage-kubiq-tasks", window, cx);
+            let note = "The MCP servers that a started agent can get.";
+            rows.push(line("MCP servers", note, mcps, Vec::new()));
+            let list = &now.definitions;
+            let definitions = self.list(&at("definitions"), list, "reviewer", window, cx);
+            let note = "The agent definitions that can start.";
+            rows.push(line("Definitions", note, definitions, Vec::new()));
+            rows.extend(self.remove_all(&table, "Remove the permission", cx));
+        }
+        rows.extend(self.faults("permissions.agents", &[]));
+        rows
+    }
+
+    fn shell(
+        &mut self,
+        m: &Manifest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let base = owned(&["permissions", "shell"]);
+        let lines = &m.permissions.shell;
+        let mut out = Vec::new();
+        for (ix, one) in lines.iter().enumerate() {
+            let row = under(&base, entry(ix));
+            let at = |key: &str| under(&row, key);
+            let time = one.timeout_ms.map(|n| n.to_string()).unwrap_or_default();
+            let name = self.field(at("name"), How::Must, &one.name, "count-lines", window, cx);
+            let hint = "wc -l \"$file\"";
+            let command = self.field(at("command"), How::Must, &one.command, hint, window, cx);
+            let time = self.field(at("timeout_ms"), How::Number, &time, "Default", window, cx);
+            let env = self.list(&at("env"), &one.env, "AWS_PROFILE", window, cx);
+            let stream = self.tick(at("stream"), one.stream, cx);
+            let params: Vec<String> = (one.params.iter())
+                .map(|(name, re)| format!("{name} = {re}"))
+                .collect();
+            let params = match params.is_empty() {
+                true => "None".to_string(),
+                false => params.join(", "),
+            };
+            let params = mono(params, theme::text_muted()).into_any_element();
+            let note = "One line for `sh`. A parameter is a variable in it.";
+            let of_params = "The variables, each with its expression. Change them in Source.";
+            let of_env = "The names of the variables of the user that the line gets.";
+            let of_stream = "`shell.spawn` can start it, and it runs until the space closes.";
+            let mut rows = vec![
+                line(
+                    "Name",
+                    "The name of the line in the script.",
+                    name,
+                    Vec::new(),
+                ),
+                line("Command", note, command, Vec::new()),
+                line("Parameters", of_params, params, Vec::new()),
+                line("Variables", of_env, env, Vec::new()),
+                line(
+                    "Time limit",
+                    "In milliseconds, for `shell.run`.",
+                    time,
+                    Vec::new(),
+                ),
+                line("Long-running", of_stream, stream, Vec::new()),
+            ];
+            rows.extend(self.remove_all(&row, "Remove the line", cx));
+            out.push(boxed(rows));
+        }
+        let mut names = (1..).map(|n| format!("line-{n}"));
+        let name = names.find(|name| !lines.iter().any(|s| s.name == *name));
+        let next = under(&base, entry(lines.len()));
+        let row = json!({"name": name, "command": "true"});
+        out.extend(self.add_row("manifest-add-shell", "Add line", next, row, cx));
+        out.extend(self.faults("permissions.shell", &[]));
+        out
+    }
+
+    fn tools(
+        &mut self,
+        m: &Manifest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let base = owned(&["permissions", "tools"]);
+        let mut out = Vec::new();
+        for (ix, one) in m.permissions.tools.iter().enumerate() {
+            let row = under(&base, entry(ix));
+            let at = |key: &str| under(&row, key);
+            let server = self.field(
+                at("server"),
+                How::Must,
+                &one.server,
+                "manage-kubiq-tasks",
+                window,
+                cx,
+            );
+            let tools = self.list(&at("tools"), &one.tools, "list_tags", window, cx);
+            let note = "The only tools of the server that are allowed.";
+            let mut rows = vec![
+                line("Server", "An MCP server of Kubiq.", server, Vec::new()),
+                line("Tools", note, tools, Vec::new()),
+            ];
+            rows.extend(self.remove_all(&row, "Remove the server", cx));
+            out.push(boxed(rows));
+        }
+        let next = under(&base, entry(m.permissions.tools.len()));
+        let row = json!({"server": "manage-kubiq-tasks", "tools": ["list_tags"]});
+        out.extend(self.add_row("manifest-add-tools", "Add server", next, row, cx));
+        out.extend(self.faults("permissions.tools", &[]));
+        out
     }
 
     fn web(
@@ -943,14 +1225,14 @@ impl ManifestForm {
                 .into_any_element(),
             };
             let title = mono(name.clone(), theme::text()).into_any_element();
-            let note = "The script imports it by this name.";
+            let note = "The name of the library in an `import`.";
             let mut rows = vec![
                 line("Name", note, title, Vec::new()),
                 line("File", "", file, Vec::new()),
                 line("SHA-256", "", hash, Vec::new()),
             ];
             rows.extend(self.faults(&format!("libs.{name}"), &[]));
-            rows.extend(self.remove(&row, "Remove the library", cx));
+            rows.extend(self.remove_all(&row, "Remove the library", cx));
             out.push(boxed(rows));
         }
         let rows: Vec<String> = m.libs.keys().map(|name| format!("libs.{name}")).collect();
@@ -1013,11 +1295,11 @@ impl ManifestForm {
     /// The consent card as the user will see it, for the text as it is now.
     fn consent(&self, m: &Manifest, rules: &Effective) -> Vec<AnyElement> {
         if self.seen.errors() > 0 {
-            let words = "Correct the errors to see what the user will be asked.";
+            let words = "Correct the errors to see the permissions on the card.";
             return vec![section_note(words)];
         }
         if self.seen.asks.is_empty() {
-            let words = "Nothing. The space asks for no permission.";
+            let words = "No permission required.";
             return vec![section_note(words)];
         }
         let off = |row: &PermissionRow| row.scopes.iter().any(|s| rules.off.contains(s));
@@ -1083,11 +1365,17 @@ impl ManifestForm {
         vec![
             form_group("Space", self.space(m, window, cx)),
             form_group("Entry", self.entry_module(m, window, cx)),
-            form_group("What the user will be asked", self.consent(m, rules)),
+            form_group("Permissions on the card", self.consent(m, rules)),
             form_group("Permissions: HTTP", self.http(m, window, cx)),
             form_group("Permissions: files", self.files(m, window, cx)),
             form_group("Permissions: programs", self.programs(m, window, cx)),
             form_group("Permissions: Kubiq", self.kubiq(m, cx)),
+            form_group("Permissions: selected files", self.picks(m, cx)),
+            form_group("Permissions: connections", self.connections(m, window, cx)),
+            form_group("Permissions: secrets", self.secrets(m, window, cx)),
+            form_group("Permissions: start agents", self.agents(m, window, cx)),
+            form_group("Permissions: shell", self.shell(m, window, cx)),
+            form_group("Permissions: tools", self.tools(m, window, cx)),
             form_group("Web", self.web(m, window, cx)),
             form_group("Libraries", self.libs(m, window, cx)),
             form_group("Limits", self.limits(m, window, cx)),
@@ -1114,8 +1402,8 @@ impl Render for ManifestForm {
         }
         if !reads {
             let words = match self.good {
-                Some(_) => "The text does not read. The form shows the last text that did.",
-                None => "The text does not read. Correct it in Source.",
+                Some(_) => "The text is not a valid manifest. The form shows the last valid one.",
+                None => "The text is not a valid manifest. Correct it in Source.",
             };
             body.push(kit::banner("manifest-broken", Status::Error, words, None));
         }

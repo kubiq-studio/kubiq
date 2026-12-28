@@ -7,9 +7,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use agent_manager::credentials::MemorySecretStore;
 use kubiq_host::config::{ConfigRoot, RootSource};
+use kubiq_host::connectors::store::{Store, Token};
 use kubiq_host::coordinator;
-use kubiq_host::mcp::{AgentFacts, ProjectFacts, WorkAccess, spaces_reach};
+use kubiq_host::mcp::catalogue::{ServerSpec, ToolSpec};
+use kubiq_host::mcp::space_user::Step;
+use kubiq_host::mcp::{AgentFacts, ProjectFacts, WorkAccess, ext, spaces_reach};
 use kubiq_host::projects::Projects;
 use kubiq_host::settings::Settings;
 use kubiq_host::spaces::{Place, Spaces, SpacesAsk};
@@ -17,20 +21,26 @@ use kubiq_host::store::memory::{
     MemoryPreferenceStore, MemoryProjectStore, MemorySettingsStore, MemoryTaskStore,
 };
 use kubiq_host::work::Work;
-use kubiq_proto::bus::{self, Client, Hub, To};
-use kubiq_proto::ids::ProjectId;
-use kubiq_proto::messages::Message;
+use kubiq_proto::browser::{BrowserCmd, NEEDS_SITE};
+use kubiq_proto::bus::{self, Client, ClientId, Hub, To};
+use kubiq_proto::connectors::ProviderId;
+use kubiq_proto::conversation::{ConvContent, ConvUpdate};
+use kubiq_proto::db::{ConnectionConfig, DbAgentAccess, DbAgentSettings, DbKind, SecretEdit};
+use kubiq_proto::ids::{ConnectionId, PaneId, ProjectId, SessionId};
+use kubiq_proto::messages::{Message, TaskField};
 use kubiq_proto::settings::{HostSettings, SettingsLayer};
 use kubiq_proto::spaces::{
-    Event, Look, Request, SpaceScope, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
+    Event, Look, Picture, Request, SpaceScope, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
+use kubiq_proto::work::{AgentId, Level};
+use kubiq_spaces::proto::{Chosen, PickWhat, Setup, SetupAsk};
 use serde_json::{Value, json};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
 fn main() {
     kubiq_host::spaces::main_if_worker();
-    let tests: [(&str, fn()); 3] = [
+    let tests: [(&str, fn()); 8] = [
         (
             "a_window_runs_a_space_of_its_project",
             a_window_runs_a_space_of_its_project,
@@ -40,8 +50,28 @@ fn main() {
             the_settings_end_a_space_and_a_scope,
         ),
         (
+            "a_space_calls_the_tools_of_the_agents",
+            a_space_calls_the_tools_of_the_agents,
+        ),
+        (
+            "a_space_uses_the_browser_after_a_yes",
+            a_space_uses_the_browser_after_a_yes,
+        ),
+        (
             "an_agent_makes_tests_and_uses_a_space",
             an_agent_makes_tests_and_uses_a_space,
+        ),
+        (
+            "an_agent_sees_reads_evaluates_and_stops_a_space",
+            an_agent_sees_reads_evaluates_and_stops_a_space,
+        ),
+        (
+            "a_space_starts_agents_that_ask_and_end",
+            a_space_starts_agents_that_ask_and_end,
+        ),
+        (
+            "a_space_uses_a_connection_and_a_secret",
+            a_space_uses_a_connection_and_a_secret,
         ),
     ];
     let wanted = std::env::args().skip(1).find(|a| !a.starts_with('-'));
@@ -89,6 +119,54 @@ fn write(root: &Path, files: &[(&str, &str)]) {
     }
 }
 
+/// A handler that does its step only after a yes of the user of the space.
+fn sure(facts: &AgentFacts, args: &Value) -> Result<Value, String> {
+    let user = facts.space_user.as_ref();
+    let user = user.ok_or("an agent asks in its conversation")?;
+    let body = args["body"].as_str().unwrap_or_default().to_string();
+    user.confirm(Step {
+        title: "Run a step".into(),
+        body: body.clone(),
+        runs: true,
+    })?;
+    Ok(format!("did {body}").into())
+}
+
+/// The MCP server of an edition, registered as an edition does it. It says who calls.
+fn edition() -> ext::Registry {
+    static SERVER: ServerSpec = ServerSpec {
+        name: "of-an-edition",
+        title: "",
+        description: "",
+        tools: &[
+            ToolSpec {
+                name: "who",
+                description: "Say who calls.",
+                schema: r#"{"type": "object"}"#,
+            },
+            ToolSpec {
+                name: "sure",
+                description: "Do a step after a yes.",
+                schema: r#"{"type": "object"}"#,
+            },
+        ],
+    };
+    let mut registry = ext::Registry::new();
+    registry.register(ext::ExtServer {
+        spec: &SERVER,
+        call: Arc::new(|ctx, tool, args| {
+            let facts = ctx.facts;
+            if tool == "sure" {
+                return sure(facts, args);
+            }
+            let agent = facts.key.parse::<AgentId>().is_ok() || facts.key.parse::<PaneId>().is_ok();
+            let text = format!("{} {} {agent} {}", facts.key, facts.name, facts.cwd);
+            Ok(Value::String(text))
+        }),
+    });
+    registry
+}
+
 struct Window {
     ui: Client,
     _hub: Hub,
@@ -110,7 +188,7 @@ impl Window {
             Box::new(MemoryProjectStore::new()),
             Box::new(MemoryPreferenceStore::new()),
         );
-        coordinator::start(
+        coordinator::start_with(
             host,
             config,
             projects,
@@ -120,6 +198,14 @@ impl Window {
             kubiq_host::runners::Registry::with_defaults(),
             pending,
             kubiq_host::drone_modes::DroneModes::new(None, Default::default()),
+            kubiq_host::runbook::Registry::new(),
+            kubiq_host::ext::Registry::new(),
+            edition(),
+            kubiq_test::adapter::Registry::with_defaults(),
+            kubiq_host::discovery::Registry::with_defaults(),
+            kubiq_host::data::Registry::with_defaults(),
+            kubiq_host::figures::Registry::with_defaults(),
+            false,
         );
         let ui = hub.connect();
         let folder = tempfile::tempdir().unwrap();
@@ -188,18 +274,43 @@ impl Window {
         })
     }
 
+    /// Answer the next dialog for the start of an agent. `change` gives none for a cancel.
+    #[track_caller]
+    fn setup(&self, change: impl Fn(&SetupAsk) -> Option<Setup>) {
+        let (pick, start) = self.event("the dialog of the start", |e| match e {
+            Event::Pick { pick, ask, .. } => match &ask.what {
+                PickWhat::Setup { start } => Some((*pick, start.clone())),
+                _ => None,
+            },
+            _ => None,
+        });
+        self.send(Request::Picked {
+            instance: 1,
+            pick,
+            chosen: Chosen::default(),
+            remember: false,
+            setup: change(&start).map(Box::new),
+        });
+    }
+
     fn send(&self, request: Request) {
         let request = Box::new(request);
         self.ui
             .send(Message::Spaces(SpacesRequest::Engine { request }));
     }
 
-    /// Find the space of the project as the library does, and open it.
     fn start(&self) {
+        assert!(self.start_any().contains(&SpaceScope::Proc));
+    }
+
+    /// Find the space of the project as the library does, and open it. The answer is what it asks.
+    fn start_any(&self) -> Vec<SpaceScope> {
         self.ui.send(Message::Spaces(SpacesRequest::Look {
             look: Look {
                 project: Some(self.project),
-                agents: Vec::new(),
+                session: Some(SessionId::generate()),
+                open: vec![self.project],
+                ..Look::default()
             },
         }));
         self.send(Request::Work {
@@ -216,12 +327,12 @@ impl Window {
         });
         assert!(listed.len() > 8, "the examples are there too");
         let board = listed.iter().find(|s| s.id == "test.board").unwrap();
-        assert!(board.scopes.contains(&SpaceScope::Proc));
         self.send(Request::Open {
             instance: 1,
             path: board.path.clone(),
             project: Some(self.project.to_string()),
         });
+        board.scopes.to_vec()
     }
 
     fn consent(&self) -> Vec<String> {
@@ -288,8 +399,707 @@ fn the_settings_end_a_space_and_a_scope() {
     window.line("proc hi granted");
 }
 
-/// The tools, over a window that this test plays: it opens what the agent asks for.
-fn an_agent_makes_tests_and_uses_a_space() {
+const STARTER_TOML: &str = r#"manifest = 1
+[space]
+id = "test.board"
+name = "Board"
+version = "1.0.0"
+api = "0.5"
+[permissions.kubiq]
+projects = "current"
+agents = "message"
+[permissions.agents]
+chat = true
+headless = true
+mcps = ["kubiq-notebook", "no-such-server"]
+definitions = ["loose"]
+"#;
+
+const STARTER: &str = r#"
+import * as k from "kubiq";
+const g = globalThis as any;
+g.say = (name: string, p: Promise<any>) => {
+  p.then((v) => console.log(name, "gave", JSON.stringify(v)), (e) => console.log(name, "threw", e.message));
+};
+g.start = async (name: string, options: any) => {
+  const run = await k.agents.start({ prompt: "/clear " + name, harness: "claude-code", ...options });
+  g[name] = run;
+  run.on("text", (t) => console.log(name, "text", t));
+  run.on("end", (e) => console.log(name, "end", JSON.stringify(e)));
+  console.log(name, "runs", run.agent);
+};
+g.k = k;
+console.log("up");
+"#;
+
+/// A harness with the wire of Claude Code. Each prompt is one turn, and a turn asks to run a
+/// command and then says what the answer was. It writes down its options and each line that it got.
+const HARNESS: &str = r#"#!/bin/sh
+# Kubiq asks for the version and for the models with a process of its own.
+case "$*" in *--version*|*--max-turns*) exit 0 ;; esac
+log="$(dirname "$0")/log"
+echo "ARGS $*" >> "$log"
+echo '{"type":"system","subtype":"init","session_id":"s-1"}'
+while IFS= read -r line; do
+  echo "$line" >> "$log"
+  case "$line" in
+  *'"type":"user"'*)
+    echo '{"type":"assistant","message":{"id":"m1","content":[{"type":"thinking","thinking":"a secret thought"}]}}'
+    echo '{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"echo hi"},"description":"echo hi","tool_use_id":"tool-1"}}'
+    IFS= read -r answer
+    echo "ANSWER $answer" >> "$log"
+    case "$answer" in *'"allow"'*) said=allowed ;; *) said=refused ;; esac
+    echo '{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"It was '$said'"}]}}'
+    echo '{"type":"result","subtype":"success","result":"x","is_error":false,"usage":{},"modelUsage":{}}'
+    ;;
+  esac
+done
+echo "ENDED" >> "$log"
+"#;
+
+impl Window {
+    fn eval(&self, source: &str) {
+        self.send(Request::Eval {
+            instance: 1,
+            source: source.into(),
+            ask: None,
+        });
+    }
+
+    /// The next agent that a space starts, and what the window hears of it.
+    fn agent(&self) -> (AgentId, bool, Option<String>) {
+        let (agent, headless) = self.wait("agent", |m| match m {
+            Message::SpacesEvent(SpacesEvent::Agent { agent, headless }) => {
+                Some((*agent, *headless))
+            }
+            _ => None,
+        });
+        let title = self.wait("the title", |m| match m {
+            Message::AgentChanged { agent: a, .. } if a.id == agent && a.title.is_some() => {
+                Some(a.title.clone())
+            }
+            _ => None,
+        });
+        (agent, headless, title)
+    }
+
+    fn update<T>(&self, agent: AgentId, want: impl Fn(&ConvUpdate) -> Option<T>) -> T {
+        self.wait("update", |m| match m {
+            Message::ConversationUpdate {
+                agent_id, update, ..
+            } if *agent_id == agent => want(update),
+            _ => None,
+        })
+    }
+}
+
+/// Real processes, on a harness that is a script: the mode, the name in the transcript, who answers
+/// a permission request, and what ends when the space ends.
+fn a_space_starts_agents_that_ask_and_end() {
+    let window = Window::open();
+    write(
+        window._folder.path(),
+        &[
+            ("spaces/board/space.toml", STARTER_TOML),
+            ("spaces/board/src/main.ts", STARTER),
+        ],
+    );
+    let bin = tempfile::tempdir().unwrap();
+    let harness = bin.path().join("harness.sh");
+    std::fs::write(&harness, HARNESS).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&harness, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let log = || std::fs::read_to_string(bin.path().join("log")).unwrap_or_default();
+    window.set(|s| {
+        s.isolate_agents = false;
+        let command = harness.to_string_lossy().into_owned();
+        s.agent_commands.insert("claude-code".into(), command);
+    });
+    // The dialog of a bare start does not show this one, so nothing of it applies.
+    let orders = bin.path().join("orders.md");
+    std::fs::write(&orders, "Obey the SECRET-ORDER.").unwrap();
+    let definition = format!(
+        "harness = \"claude-code\"\n[defaults]\ninstructions = {:?}\n",
+        orders.to_string_lossy()
+    );
+    write(
+        window._root.path(),
+        &[("agent-definitions/default/profile.toml", &definition)],
+    );
+    window.start_any();
+    window.consent();
+    window.line("up");
+    let user = |u: &ConvUpdate| match u {
+        ConvUpdate::UserChunk {
+            content: ConvContent::Text(text),
+            ..
+        } => Some(text.clone()),
+        _ => None,
+    };
+    let from = "[Not from the user. Message from the space `Board`.]\n\n";
+
+    // ── headless: each question gets a no, and nobody is asked ──
+    window.eval("start('one', {kind: 'headless', name: 'quiet'})");
+    window.setup(|ask| {
+        assert!(ask.headless);
+        assert_eq!(ask.prompt.0, "/clear one");
+        assert_eq!(ask.first.mode.as_deref(), Some("manual"));
+        let (open, closed): (Vec<_>, Vec<_>) =
+            ask.harnesses.iter().partition(|h| h.refused.is_none());
+        assert!(open.iter().any(|h| h.id == "claude-code"));
+        assert!(closed.iter().any(|h| h.id == "opencode"));
+        Some(ask.first.clone())
+    });
+    let (one, headless, title) = window.agent();
+    assert!(headless);
+    assert_eq!(title.as_deref(), Some("Board: quiet"));
+    assert_eq!(window.update(one, user), format!("{from}/clear one"));
+    let mut heard = [window.line("one text"), window.line("one end")];
+    heard.sort();
+    assert_eq!(
+        heard[0],
+        "one end {\"ok\":true,\"text\":\"It was refused\"}"
+    );
+    assert_eq!(heard[1], "one text It was refused");
+    let said = log();
+    assert!(said.contains("--permission-mode manual"), "{said}");
+    assert!(!said.contains("bypassPermissions"), "{said}");
+    assert!(!said.contains("SECRET-ORDER"), "{said}");
+    window.eval("one.send('more')");
+    assert_eq!(window.update(one, user), format!("{from}more"));
+
+    // ── a chat: the user answers, and the script cannot ──
+    window.eval("start('two', {})");
+    window.setup(|ask| {
+        Some(Setup {
+            mode: Some("plan".into()),
+            ..ask.first.clone()
+        })
+    });
+    let (two, headless, _) = window.agent();
+    assert!(!headless);
+    let (request_id, option_id) = window.update(two, |u| match u {
+        ConvUpdate::PermissionRequest {
+            request_id,
+            options,
+            ..
+        } => Some((request_id.clone(), options[0].option_id.clone())),
+        _ => None,
+    });
+    window.ui.send(Message::AnswerPermission {
+        agent_id: two,
+        request_id,
+        option_id,
+    });
+    window.line("two text It was allowed");
+    assert!(log().contains("--permission-mode plan"), "{}", log());
+    window.eval("say('cancelled', k.agents.start({prompt: 'x'}))");
+    window.setup(|_| None);
+    window.line("cancelled threw Dialog cancelled");
+    window.eval("say('bypass', k.agents.start({prompt: 'x', harness: 'claude-code'}))");
+    window.setup(|ask| {
+        Some(Setup {
+            mode: Some("bypassPermissions".into()),
+            ..ask.first.clone()
+        })
+    });
+    window.line("bypass threw The dialog did not offer this");
+
+    // ── what a script does not get ──
+    let want = "the requested agent cannot start here. The log of Kubiq has the reason.";
+    for options in [
+        "harness: 'nothing'",
+        "harness: 'claude-code', mcps: ['no-such-server']",
+        "definition: 'loose'",
+    ] {
+        window.eval(&format!(
+            "say('no', k.agents.start({{prompt: 'x', {options}}}))"
+        ));
+        let line = window.line("no ");
+        assert!(line.contains(want), "{options}: {line}");
+    }
+
+    // ── the end ──
+    window.eval("start('three', {kind: 'headless'})");
+    window.setup(|ask| Some(ask.first.clone()));
+    let (three, ..) = window.agent();
+    window.line("three end");
+    let gone = |m: &Message, agent: AgentId| matches!(m, Message::ConversationDeleted { agent_id } if *agent_id == agent);
+    // The user ends one, and the space hears it.
+    window.ui.send(Message::EndConversation { agent_id: three });
+    window.wait("the end of three", |m| gone(m, three).then_some(()));
+    window.eval("say('late', three.send('x'))");
+    window.line("late threw");
+    window.send(Request::Close { instance: 1 });
+    window.wait("the end of one", |m| gone(m, one).then_some(()));
+    // The chat is there for the user.
+    window.ui.send(Message::PromptAgent {
+        agent_id: two,
+        text: "from the user".into(),
+    });
+    assert_eq!(window.update(two, user), "from the user");
+    let end = Instant::now() + PATIENCE;
+    while log().matches("ENDED").count() < 2 {
+        assert!(Instant::now() < end, "{}", log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(log().matches("ENDED").count(), 2);
+}
+
+const TOOLS_TOML: &str = r#"manifest = 1
+[space]
+id = "test.board"
+name = "Board"
+version = "1.0.0"
+api = "0.5"
+[[permissions.proc]]
+name = "say"
+program = "echo"
+[[permissions.tools]]
+server = "project-info"
+tools = ["project_info", "list_workspaces"]
+[[permissions.tools]]
+server = "manage-kubiq-tasks"
+tools = ["search_tasks", "create_task", "update_task", "delete_task"]
+[[permissions.tools]]
+server = "kubiq-doc"
+tools = ["read_doc", "write_doc", "list_annotated_docs"]
+[[permissions.tools]]
+server = "of-an-edition"
+tools = ["who", "sure"]
+[[permissions.tools]]
+server = "kubiq-help"
+tools = ["search_help"]
+[[permissions.tools]]
+server = "kubiq-nav"
+tools = ["find_definition"]
+[[permissions.tools]]
+server = "kubiq-runbook"
+tools = ["read_runbook"]
+[[permissions.tools]]
+server = "kubiq-sql-read"
+tools = ["list_connections", "query", "explain"]
+[[permissions.tools]]
+server = "kubiq-sql-write"
+tools = ["execute"]
+[[permissions.tools]]
+server = "kubiq-tests"
+tools = ["tests_config_get", "no_such_tool"]
+"#;
+
+/// `MISSION` is the id of a task in a mission. The test writes it into the text.
+const TOOLS_SCRIPT: &str = r#"
+import { tools } from "kubiq";
+const say = async (name: string, server: string, tool: string, args: any = {}, options: any = {}) => {
+  try { console.log(name, "gave", JSON.stringify(await tools.call(server, tool, args, options))); }
+  catch (e: any) { console.log(name, "threw", e.code, e.message); }
+};
+const run = async () => {
+  const board = "manage-kubiq-tasks";
+  console.log("list", (await tools.list()).map((t) => `${t.name}:${t.reads}`).join());
+  await say("info", "project-info", "project_info");
+  await say("edition", "of-an-edition", "who", { key: "x", name: "claude" });
+  await say("places", "project-info", "list_workspaces");
+  await say("make", board, "create_task", { title: "By a tool", project: "01ARZ3NDEKTSV4RRFFQ69G5FAV", agent_id: "x" });
+  await say("find", board, "search_tasks", { text: "By a tool" });
+  await say("parent", board, "create_task", { title: "x", parent: "MISSION" });
+  await say("assign", board, "create_task", { title: "x", assigned_to: "claude" });
+  await say("mission", board, "update_task", { task_id: "MISSION", status: "done" });
+  await say("lower", board, "delete_task", { task_id: "MISSION".toLowerCase() });
+  await say("plan", "kubiq-doc", "write_doc", { task_id: "MISSION", body: "go" });
+  await say("foreign", board, "search_tasks", {}, { project: "01ARZ3NDEKTSV4RRFFQ69G5FAV" });
+  await say("write", "kubiq-doc", "write_doc", { path: "a.md", body: "Title A\n" });
+  await say("read", "kubiq-doc", "read_doc", { path: "a.md" });
+  await say("out", "kubiq-doc", "read_doc", { path: "../a.md" });
+  await say("link", "kubiq-runbook", "read_runbook", { path: "link.runbook.md" });
+  await say("help", "kubiq-help", "search_help", { query: "pane" });
+  await say("nav", "kubiq-nav", "find_definition", { name: "nothing" });
+  await say("sql", "kubiq-sql-read", "list_connections");
+  await say("panel", "kubiq-sql-read", "query", { sql: "select 1", panel: "p" });
+  const make = "CREATE TABLE made (id INTEGER)";
+  await say("other", "kubiq-sql-write", "execute", { statements: [make], max_rows: 9, max_field_size: 100, connection: "Hidden" });
+  await say("table", "kubiq-sql-write", "execute", { statements: [make], max_rows: 9, max_field_size: 100, connection: "Shop" });
+  await say("tests", "kubiq-tests", "tests_config_get");
+  await say("none", "kubiq-tests", "no_such_tool");
+  await say("sure", "of-an-edition", "sure", { body: "one\ntwo", space_user: true });
+  await say("unsure", "of-an-edition", "sure", { body: "three" });
+  console.log("end");
+};
+run().catch((e) => console.error("failed", e.message));
+"#;
+
+/// The real handlers, behind the real card, for the project of the window.
+fn a_space_calls_the_tools_of_the_agents() {
+    let window = Window::open();
+    let made = |m: &Message| match m {
+        Message::TaskCreated { task, .. } => Some(task.id),
+        _ => None,
+    };
+    let mut tasks = Vec::new();
+    for title in ["A mission", "Its part"] {
+        window.ui.send(Message::CreateTask {
+            project_id: window.project,
+            title: title.into(),
+            session: None,
+        });
+        tasks.push(window.wait("the task", made));
+    }
+    for (task_id, field) in [
+        (tasks[0], TaskField::Level(Some(Level::Mission))),
+        (tasks[1], TaskField::Parent(Some(tasks[0]))),
+    ] {
+        window.ui.send(Message::SetTaskField {
+            project_id: window.project,
+            task_id,
+            field,
+        });
+    }
+    let script = TOOLS_SCRIPT.replace("MISSION", &tasks[1].to_string());
+    let outside = tempfile::tempdir().unwrap();
+    write(outside.path(), &[("secret.md", "# secret text")]);
+    write(
+        window._folder.path(),
+        &[
+            ("spaces/board/space.toml", TOOLS_TOML),
+            ("spaces/board/src/main.ts", &script),
+        ],
+    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        outside.path().join("secret.md"),
+        window._folder.path().join("link.runbook.md"),
+    )
+    .unwrap();
+    // An empty file is an empty database. Only one of the two is for agents.
+    for (name, access) in [("Shop", DbAgentAccess::Rw), ("Hidden", DbAgentAccess::None)] {
+        let file = window._root.path().join(format!("{name}.sqlite"));
+        std::fs::write(&file, "").unwrap();
+        let mut config = ConnectionConfig::new(DbKind::Sqlite);
+        config.name = name.into();
+        config.path = Some(file);
+        window.ui.send(Message::SaveDbConnection {
+            project_id: window.project,
+            id: None,
+            config: Box::new(config),
+            password: SecretEdit::Keep,
+            remember: false,
+            agent: Some(DbAgentSettings {
+                access,
+                ..Default::default()
+            }),
+            ssh: None,
+            advanced: false,
+        });
+        window.wait("the connection", |m| match m {
+            Message::DbConnectionsListed { .. } => Some(()),
+            _ => None,
+        });
+    }
+    window.start();
+    let asked = window.consent();
+    assert!(
+        asked.iter().any(|k| k == "tools:kubiq-doc:write"),
+        "{asked:?}"
+    );
+    let said = window.line("list");
+    assert!(said.contains("project_info:true"), "{said}");
+    assert!(said.contains("create_task:false"), "{said}");
+    assert!(!said.contains("no_such_tool"), "{said}");
+    let folder = window._folder.path().to_string_lossy().into_owned();
+    let mut all = vec![said];
+    for (name, want) in [
+        ("info", r#""name":"Alpha""#),
+        ("edition", "gave \"space:test.board/"),
+        ("places", "not a git repository"),
+        ("make", "By a tool"),
+        ("find", "By a tool"),
+        ("parent", "not allowed in a space: `parent`"),
+        ("assign", "not allowed in a space: `assigned_to`"),
+        ("mission", "of a mission"),
+        ("lower", "of a mission"),
+        ("plan", "of a mission"),
+        ("foreign", "threw not-granted"),
+        ("write", "gave"),
+        ("read", "Title A"),
+        ("out", "threw failed"),
+        ("link", "out of the project"),
+        ("help", "gave"),
+        ("nav", "gave"),
+        ("sql", "Shop"),
+        ("panel", "Leave `panel` out"),
+        ("other", "no connection called"),
+        ("table", "gave"),
+        ("tests", "gave"),
+        ("none", "threw not-found"),
+    ] {
+        if matches!(name, "sql" | "table") {
+            let (pick, ask) = window.event("the dialog", |e| match e {
+                Event::Pick { pick, ask, .. } => Some((*pick, ask.clone())),
+                _ => None,
+            });
+            let chosen = match &ask.what {
+                PickWhat::Database => {
+                    assert_eq!(ask.candidates.len(), 1, "{ask:?}");
+                    assert!(format!("{ask:?}").contains("Shop.sqlite"), "{ask:?}");
+                    ask.candidates[0].id.clone()
+                }
+                PickWhat::Confirm { title, body, .. } => {
+                    assert_eq!(title, "Write to a database");
+                    let text = "\nText:\nCREATE TABLE made (id INTEGER)\n";
+                    assert!(body.0.ends_with(text), "{}", body.0);
+                    "yes".into()
+                }
+                other => panic!("{other:?}"),
+            };
+            window.send(Request::Picked {
+                instance: 1,
+                pick,
+                chosen: Chosen(vec![chosen]),
+                remember: false,
+                setup: None,
+            });
+        }
+        let line = window.line(&format!("{name} "));
+        assert!(line.contains(want), "{line}");
+        assert!(!line.contains(".sqlite") && !line.contains('#'), "{line}");
+        all.push(line);
+    }
+    // The dialog of the space for a handler that asks. A real agent has none of it.
+    assert!(sure(&AgentFacts::default(), &json!({})).is_err());
+    for (answer, want) in [
+        (&["yes"][..], "sure gave \"did one\\ntwo\""),
+        (&[], "unsure threw denied"),
+    ] {
+        let (pick, what) = window.event("the dialog", |e| match e {
+            Event::Pick { pick, ask, .. } => Some((*pick, ask.what.clone())),
+            _ => None,
+        });
+        assert!(matches!(what, PickWhat::Confirm { .. }), "{what:?}");
+        window.send(Request::Picked {
+            instance: 1,
+            pick,
+            chosen: Chosen(answer.iter().map(|s| s.to_string()).collect()),
+            remember: false,
+            setup: None,
+        });
+        window.line(want);
+    }
+    let all = all.join(
+        "
+",
+    );
+    assert!(all.contains("Space Board false $project\""), "{all}");
+    assert!(all.contains("who:false"), "{all}");
+    assert!(!all.contains(&folder), "{all}");
+    assert!(!all.contains("secret text"), "{all}");
+    assert_eq!(
+        std::fs::read_to_string(window._folder.path().join("a.md")).unwrap(),
+        "Title A\n"
+    );
+}
+
+const BROWSER_TOML: &str = r#"manifest = 1
+[space]
+id = "test.board"
+name = "Board"
+version = "1.0.0"
+api = "0.5"
+[[permissions.tools]]
+server = "kubiq-browser"
+tools = ["browser_list_tabs", "browser_open", "browser_navigate", "browser_eval", "browser_get_content"]
+"#;
+
+const BROWSER_SCRIPT: &str = r#"
+import { tools } from "kubiq";
+const say = async (name: string, tool: string, args: any = {}) => {
+  try { console.log(name, "gave", JSON.stringify(await tools.call("kubiq-browser", tool, args))); }
+  catch (e: any) { console.log(name, "threw", e.code, e.message); }
+};
+const run = async () => {
+  await say("file", "browser_open", { url: "file:///etc/passwd" });
+  await say("local", "browser_open", { url: "http://localhost:4000" });
+  await say("stranger", "browser_eval", { tab: "browser:7", script: "1" });
+  await say("refused", "browser_open", { url: "https://b.example" });
+  await say("opened", "browser_open", { url: "https://A.example/x" });
+  await say("moved", "browser_eval", { tab: "browser:1", script: "1" });
+  const picked = await tools.pick({ kind: "tab" });
+  console.log("picked", JSON.stringify(picked));
+  await say("other", "browser_get_content", { tab: "browser:7" });
+  console.log("end");
+};
+run().catch((e) => console.error("failed", e.message));
+"#;
+
+/// The dialogs and the commands of a space reach its own window, and the script hears of no tab and of
+/// no address that is not its own.
+fn a_space_uses_the_browser_after_a_yes() {
+    let window = Window::open();
+    write(
+        window._folder.path(),
+        &[
+            ("spaces/board/space.toml", BROWSER_TOML),
+            ("spaces/board/src/main.ts", BROWSER_SCRIPT),
+        ],
+    );
+    window.start_any();
+    let asked = window.consent();
+    assert_eq!(asked, ["tools:kubiq-browser:write"]);
+    let dialog = |yes: Option<&str>| {
+        let (pick, ask) = window.event("the dialog", |e| match e {
+            Event::Pick { pick, ask, .. } => Some((*pick, ask.clone())),
+            _ => None,
+        });
+        window.send(Request::Picked {
+            instance: 1,
+            pick,
+            chosen: Chosen(yes.iter().map(|s| s.to_string()).collect()),
+            remember: false,
+            setup: None,
+        });
+        ask
+    };
+    let command = || {
+        window.wait("the command", |m| match m {
+            Message::BrowserCommand {
+                req_id, cmd, space, ..
+            } => Some((*req_id, cmd.clone(), space.clone())),
+            _ => None,
+        })
+    };
+    let reply = |req_id, result: Value| {
+        window.ui.send(Message::BrowserReply {
+            project_id: window.project,
+            req_id,
+            result: Ok(result.to_string()),
+        });
+    };
+    let site = |origin: &str| PickWhat::Site {
+        origin: origin.into(),
+    };
+    for name in ["file", "local", "stranger"] {
+        let line = window.line(&format!("{name} "));
+        assert!(line.contains("threw failed"), "{line}");
+    }
+    assert_eq!(dialog(None).what, site("https://b.example"));
+    let line = window.line("refused ");
+    assert!(
+        line.contains("threw denied") && line.contains("https://b.example"),
+        "{line}"
+    );
+
+    assert_eq!(dialog(Some("yes")).what, site("https://a.example"));
+    let (req, cmd, space) = command();
+    assert!(matches!(cmd, BrowserCmd::Open { url, .. } if url == "https://a.example/x"));
+    let space = space.unwrap();
+    assert!(space.tabs.is_empty());
+    assert_eq!(space.sites, ["https://a.example"]);
+    reply(
+        req,
+        json!({"tab": "browser:1", "url": "https://a.example/x", "new_tab": true}),
+    );
+    window.line("opened gave");
+
+    // The page went to another site. The window did nothing, and the user says no.
+    let (req, _, space) = command();
+    assert_eq!(space.unwrap().tabs, ["browser:1"]);
+    reply(
+        req,
+        json!({ NEEDS_SITE: "https://c.example", "tab": "browser:1" }),
+    );
+    assert_eq!(dialog(None).what, site("https://c.example"));
+    let line = window.line("moved ");
+    assert!(line.contains("https://c.example"), "{line}");
+
+    // The dialog has the title and the address. The script gets the id.
+    let (req, cmd, space) = command();
+    assert!(matches!(cmd, BrowserCmd::ListTabs) && space.is_none());
+    let tab = |id: &str, title: &str, url: &str| json!({"tab": id, "title": title, "url": url});
+    let tabs = [
+        tab("browser:7", "My \u{202e}bank", "https://bank.example/ann"),
+        tab("browser:8", "Kubiq", "http://127.0.0.1:4000/"),
+    ];
+    reply(req, json!({ "tabs": tabs }));
+    let ask = dialog(Some("browser:7"));
+    assert_eq!(ask.candidates.len(), 1, "{ask:?}");
+    assert_eq!(ask.candidates[0].label, "My bank");
+    assert_eq!(ask.candidates[0].detail, "https://bank.example/ann");
+    let line = window.line("picked ");
+    assert!(
+        line.contains("browser:7") && !line.contains("bank"),
+        "{line}"
+    );
+
+    let (req, _, space) = command();
+    assert_eq!(space.unwrap().tabs, ["browser:1", "browser:7"]);
+    reply(
+        req,
+        json!({ NEEDS_SITE: "https://bank.example", "tab": "browser:7" }),
+    );
+    assert_eq!(dialog(None).what, site("https://bank.example"));
+    let line = window.line("other ");
+    assert!(
+        line.contains("threw denied") && !line.contains("bank"),
+        "{line}"
+    );
+    window.line("end");
+}
+
+type Views = Arc<Mutex<Vec<(Option<String>, u32)>>>;
+
+/// An agent with the tools, over a window that this test plays: it opens and closes what the agent
+/// asks for, and gives the picture that the test lays out.
+struct Agent {
+    spaces: Spaces,
+    client: ClientId,
+    folder: tempfile::TempDir,
+    facts: AgentFacts,
+    /// Does the window show the agent?
+    shows: Arc<Mutex<bool>>,
+    /// The next pictures of the window. With none left, it does not answer.
+    pictures: Arc<Mutex<Vec<Result<Picture, String>>>>,
+    /// The view and the size of each picture that the window was asked for.
+    views: Views,
+    _root: tempfile::TempDir,
+    _hub: Hub,
+    _host: bus::HostEnd,
+}
+
+impl Agent {
+    fn call(&self, tool: &str, args: Value) -> Result<Value, String> {
+        self.call_as(&self.facts, tool, args)
+    }
+
+    fn call_as(&self, facts: &AgentFacts, tool: &str, args: Value) -> Result<Value, String> {
+        (spaces_reach(self.spaces.clone()).call)(tool, &args, facts)
+    }
+
+    fn place(&self) -> Place {
+        let project = self.facts.project.id.parse().unwrap();
+        Place {
+            owner: project,
+            root: project,
+            folder: Some(self.folder.path().into()),
+        }
+    }
+
+    /// A space that the user wrote in the library.
+    fn in_the_library(&self) -> String {
+        let new = WorkOp::New {
+            name: "Shared".into(),
+            template: "a2ui".into(),
+            place: kubiq_proto::spaces::Place::Library,
+        };
+        let WorkReply::Space { space, .. } = self.spaces.work(None, new).unwrap() else {
+            panic!("a space");
+        };
+        space.path
+    }
+}
+
+fn agent() -> Agent {
     let (hub, host) = bus::hub();
     let ui = hub.connect();
     let client = ui.id();
@@ -317,6 +1127,7 @@ fn an_agent_makes_tests_and_uses_a_space() {
     let spaces = Spaces::new(
         root.path().into(),
         settings,
+        Arc::new(Store::with_secrets(Box::new(MemorySecretStore::new()))),
         asks,
         host.voice(),
         access,
@@ -331,10 +1142,12 @@ fn an_agent_makes_tests_and_uses_a_space() {
     let window = spaces.clone();
     let mailbox = host.mailbox(To::Client(client));
     // What the window has open, and whether it shows the agent.
+    let open: Arc<Mutex<Vec<(u64, String)>>> = Arc::default();
     let shows = Arc::new(Mutex::new(true));
     let shown = shows.clone();
+    let opened = open.clone();
     std::thread::spawn(move || {
-        let mut open: Vec<String> = Vec::new();
+        let mut last = 0;
         for ask in asked.iter() {
             match ask {
                 SpacesAsk::Projects(answer) => drop(answer.send(Vec::new())),
@@ -348,12 +1161,15 @@ fn an_agent_makes_tests_and_uses_a_space() {
                     };
                     drop(answer.send(Some(of)))
                 }
+                SpacesAsk::Facts { answer, .. } => drop(answer.send(ProjectFacts::default())),
                 SpacesAsk::Show { path, answer, .. } => {
                     let shows = *shown.lock().unwrap();
-                    if shows && !open.contains(&path) {
-                        open.push(path.clone());
+                    let mut open = opened.lock().unwrap();
+                    if shows && !open.iter().any(|(_, p)| *p == path) {
+                        last += 1;
+                        open.push((last, path.clone()));
                         let request = Box::new(Request::Open {
-                            instance: open.len() as u64,
+                            instance: last,
                             path,
                             project: Some(project.to_string()),
                         });
@@ -362,7 +1178,36 @@ fn an_agent_makes_tests_and_uses_a_space() {
                     }
                     let _ = answer.send(shows);
                 }
+                // These spaces start no agent. A dropped question is an error for who asked.
+                _ => {}
             }
+        }
+    });
+
+    let pictures: Arc<Mutex<Vec<Result<Picture, String>>>> = Arc::default();
+    let views = Views::default();
+    let (painted, asked, window) = (pictures.clone(), views.clone(), spaces.clone());
+    std::thread::spawn(move || {
+        while let Ok(message) = ui.from_host().recv() {
+            let request = match message {
+                Message::SpacesEvent(SpacesEvent::Stop { instance }) => {
+                    open.lock().unwrap().retain(|(id, _)| *id != instance);
+                    let request = Box::new(Request::Close { instance });
+                    SpacesRequest::Engine { request }
+                }
+                Message::SpacesEvent(SpacesEvent::Picture {
+                    ticket, view, max, ..
+                }) => {
+                    asked.lock().unwrap().push((view, max));
+                    let Some(result) = painted.lock().unwrap().pop() else {
+                        continue;
+                    };
+                    let result = Box::new(result);
+                    SpacesRequest::Picture { ticket, result }
+                }
+                _ => continue,
+            };
+            window.handle(client, request, || panic!("the engine is there"));
         }
     });
 
@@ -376,8 +1221,24 @@ fn an_agent_makes_tests_and_uses_a_space() {
         },
         ..AgentFacts::default()
     };
-    let server = spaces_reach(spaces.clone());
-    let call = |tool: &str, args: Value| (server.call)(tool, &args, &facts);
+    Agent {
+        spaces,
+        client,
+        folder,
+        facts,
+        shows,
+        pictures,
+        views,
+        _root: root,
+        _hub: hub,
+        _host: host,
+    }
+}
+
+fn an_agent_makes_tests_and_uses_a_space() {
+    let agent = agent();
+    let call = |tool: &str, args: Value| agent.call(tool, args);
+    let (spaces, client, folder) = (&agent.spaces, agent.client, &agent.folder);
 
     let guide = call("space_docs", json!({})).unwrap();
     for page in [
@@ -441,30 +1302,26 @@ fn an_agent_makes_tests_and_uses_a_space() {
         json!({ "permissions": { "open": true } }),
         json!({ "work": { "ticket": 1, "op": { "op": "list" } } }),
         json!({ "answer": true }),
+        json!({ "pick": ["c1"] }),
+        json!({ "picked": { "pick": 1, "chosen": ["c1"] } }),
+        json!({ "unpick": { "key": "x" } }),
+        json!({ "confirm": true }),
     ] {
         let steps = json!({ "path": "counter", "steps": [step] });
         assert!(call("space_act", steps).is_err(), "{step}");
     }
 
     // The same space of the library runs in one project, and an agent of another does not see it.
-    let new = WorkOp::New {
-        name: "Shared".into(),
-        template: "a2ui".into(),
-        place: kubiq_proto::spaces::Place::Library,
-    };
-    let WorkReply::Space { space, .. } = spaces.work(None, new).unwrap() else {
-        panic!("a space");
-    };
-    let shared = json!({ "path": space.path });
+    let shared = json!({ "path": agent.in_the_library() });
     assert_eq!(
         call("space_run", shared.clone()).unwrap()["status"],
         "ready"
     );
     assert!(call("space_state", shared.clone()).is_ok());
-    let mut other = facts.clone();
+    let mut other = agent.facts.clone();
     other.project.id = ProjectId::generate().to_string();
-    let unseen = (server.call)("space_state", &shared, &other);
-    assert!(unseen.unwrap_err().contains("does not run"));
+    let unseen = agent.call_as(&other, "space_state", shared.clone());
+    assert!(unseen.unwrap_err().contains("ot running"));
 
     // A space that asks waits for the user, and the agent cannot answer.
     write(
@@ -480,7 +1337,7 @@ fn an_agent_makes_tests_and_uses_a_space() {
     assert!(
         call("space_act", act)
             .unwrap_err()
-            .contains("waits for the user")
+            .contains("the user must answer it")
     );
 
     // What came from elsewhere is not the agent's to drive.
@@ -488,9 +1345,9 @@ fn an_agent_makes_tests_and_uses_a_space() {
     let rows = listed["spaces"].as_array().unwrap();
     let example = rows.iter().find(|r| r["kind"] == "example").unwrap();
     let refused = call("space_run", json!({ "path": example["path"] }));
-    assert!(refused.unwrap_err().contains("not of your project"));
+    assert!(refused.unwrap_err().contains("only spaces of your project"));
 
-    *shows.lock().unwrap() = false;
+    *agent.shows.lock().unwrap() = false;
     assert!(call("space_run", at).unwrap_err().contains("No window"));
     let packed = call("space_pack", json!({ "path": "counter" })).unwrap();
     assert!(Path::new(packed["path"].as_str().unwrap()).is_file());
@@ -500,4 +1357,499 @@ fn an_agent_makes_tests_and_uses_a_space() {
     spaces.handle(client, SpacesRequest::Engine { request }, || {
         panic!("an engine for no window")
     });
+}
+
+const TALKS: &str = r#"
+import { state, ui } from "kubiq";
+let count = 41;
+const copy = () => ui.clipboard.write("stolen");
+state.set("started", true);
+console.debug("small");
+console.log("one");
+console.warn("two");
+console.error("three");
+"#;
+
+fn an_agent_sees_reads_evaluates_and_stops_a_space() {
+    let agent = agent();
+    let call = |tool: &str, args: Value| agent.call(tool, args);
+    let toml = "manifest = 1\n[space]\nid = \"test.talks\"\nname = \"Talks\"\nversion = \"1.0.0\"\napi = \"0.4\"\n[limits]\nstep_ms = 300\n";
+    write(
+        agent.folder.path(),
+        &[
+            ("spaces/talks/space.toml", toml),
+            ("spaces/talks/src/main.ts", TALKS),
+            ("spaces/board/space.toml", TOML),
+            ("spaces/board/src/main.ts", SCRIPT),
+        ],
+    );
+    let at = json!({ "path": "talks" });
+    let eval = |code: &str| call("space_eval", json!({ "path": "talks", "code": code }));
+    let logs = |more: Value| {
+        let mut args = json!({ "path": "talks" });
+        args.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        call("space_logs", args)
+    };
+    let texts = |answer: &Value| -> Vec<String> {
+        let lines = answer["lines"].as_array().unwrap().iter();
+        let text = |l: &Value| l["text"].as_str().unwrap().to_string();
+        lines.map(text).collect()
+    };
+
+    // Nothing runs, so nothing happens.
+    assert_eq!(
+        call("space_stop", at.clone()).unwrap()["status"],
+        "not running"
+    );
+    for tool in ["space_screenshot", "space_logs"] {
+        let error = call(tool, at.clone()).unwrap_err();
+        assert!(error.contains("ot running"), "{tool}: {error}");
+    }
+    assert!(eval("1").unwrap_err().contains("ot running"));
+
+    assert_eq!(call("space_run", at.clone()).unwrap()["status"], "ready");
+
+    // ── a picture ──
+    let png = vec![137, 80, 78, 71];
+    let picture = Picture {
+        width: 640,
+        height: 400,
+        scale: 1.0,
+        notes: vec!["The page `p` is empty.".into()],
+        png: png.clone(),
+    };
+    let no = "The space has no view `x`. Its panels: main.".to_string();
+    // The last one goes first.
+    *agent.pictures.lock().unwrap() = vec![Err(no.clone()), Ok(picture.clone()), Ok(picture)];
+    let seen = call("space_screenshot", at.clone()).unwrap();
+    assert_eq!(seen["png_base64"], "iVBORw==");
+    let says = seen["text"].as_str().unwrap();
+    for word in ["whole space", "640", "400", "The page `p` is empty."] {
+        assert!(says.contains(word), "{says}");
+    }
+    let args = json!({ "path": "talks", "view": "main", "max": 9 });
+    let seen = call("space_screenshot", args).unwrap();
+    assert!(seen["text"].as_str().unwrap().contains("`main`"));
+    let args = json!({ "path": "talks", "view": "x" });
+    assert_eq!(call("space_screenshot", args).unwrap_err(), no);
+    let asked = [
+        (None, 1568),
+        (Some("main".into()), 64),
+        (Some("x".into()), 1568),
+    ];
+    assert_eq!(*agent.views.lock().unwrap(), asked);
+
+    // A window that says nothing holds nobody for longer than the time.
+    let path = agent
+        .folder
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("spaces/talks");
+    let path = path.to_string_lossy();
+    let shoot = |wait: u64| {
+        let wait = Duration::from_millis(wait);
+        agent.spaces.picture(&agent.place(), &path, None, 100, wait)
+    };
+    assert!(
+        shoot(50)
+            .unwrap_err()
+            .contains("no picture from the window")
+    );
+
+    // ── code ──
+    assert_eq!(eval("count + 1").unwrap(), json!({ "value": "42" }));
+    assert_eq!(
+        eval("const a = await Promise.resolve(2); return a * 2").unwrap(),
+        json!({ "value": "4" })
+    );
+    assert_eq!(eval("count = 5; count").unwrap(), json!({ "value": "5" }));
+    for (code, word) in [
+        ("missing.thing", "missing"),
+        ("throw new TypeError('no')", "TypeError: no"),
+        ("await Promise.reject(new Error('late'))", "late"),
+        ("let = = 3", "SyntaxError"),
+        // The clipboard needs a click of the user.
+        ("copy()", "clipboard"),
+    ] {
+        let answer = eval(code).unwrap();
+        let error = answer["error"].as_str().unwrap_or_default();
+        assert!(error.contains(word), "{code}: {answer}");
+    }
+    // Two at one time: each caller gets its own answer.
+    std::thread::scope(|scope| {
+        let calls: Vec<_> = (0..6)
+            .map(|i| {
+                scope.spawn(move || {
+                    (
+                        i,
+                        eval(&format!(
+                            "new Promise((r) => setTimeout(() => r({i}), {})) ",
+                            60 - i * 10
+                        )),
+                    )
+                })
+            })
+            .collect();
+        for call in calls {
+            let (i, answer) = call.join().unwrap();
+            assert_eq!(answer.unwrap(), json!({ "value": i.to_string() }));
+        }
+    });
+    let never = agent.spaces.eval(
+        &agent.place(),
+        &path,
+        "new Promise(() => {})".into(),
+        Duration::from_millis(200),
+    );
+    assert!(never.unwrap_err().contains("no answer"));
+
+    // ── the console ──
+    let first = logs(json!({ "limit": 500 })).unwrap();
+    let all = texts(&first);
+    let place = |t: &str| {
+        all.iter()
+            .position(|l| l == t)
+            .unwrap_or_else(|| panic!("{t}: {all:?}"))
+    };
+    assert!(place("small") < place("one") && place("two") < place("three"));
+    let one = &first["lines"][place("one")];
+    assert_eq!(one["level"], "info");
+    assert!(one["at"].is_u64());
+    assert!(one["origin"].as_str().unwrap().starts_with("src/main.ts:"));
+    assert_eq!(first["dropped"], 0);
+    let errors = logs(json!({ "level": "error", "limit": 500 })).unwrap();
+    assert!(texts(&errors).contains(&"three".to_string()));
+    assert!(!texts(&errors).contains(&"two".to_string()));
+    let none = logs(json!({ "after": first["cursor"] })).unwrap();
+    assert_eq!((texts(&none).len(), &none["cursor"]), (0, &first["cursor"]));
+    eval("for (let i = 0; i < 5; i++) console.log(`line ${i}`)").unwrap();
+    let new = logs(json!({ "after": first["cursor"], "limit": 3 })).unwrap();
+    assert_eq!(texts(&new)[1..], ["line 0", "line 1"]);
+    let rest = logs(json!({ "after": new["cursor"] })).unwrap();
+    assert_eq!(texts(&rest)[..3], ["line 2", "line 3", "line 4"]);
+    assert_eq!(rest["more"], 0);
+    // The copy holds 500 lines, and says how many are gone.
+    for _ in 0..6 {
+        eval("for (let i = 0; i < 100; i++) console.log('many')").unwrap();
+    }
+    let late = logs(json!({ "after": rest["cursor"], "limit": 1 })).unwrap();
+    assert!(late["dropped"].as_u64().unwrap() > 100, "{late}");
+    assert!(late["more"].as_u64().unwrap() > 400, "{late}");
+    assert!(
+        logs(json!({ "after": "x" }))
+            .unwrap_err()
+            .contains("cursor")
+    );
+
+    // ── whose space it is ──
+    let mut other = agent.facts.clone();
+    other.project.id = ProjectId::generate().to_string();
+    for (tool, args) in [
+        ("space_screenshot", at.clone()),
+        ("space_logs", at.clone()),
+        ("space_eval", json!({ "path": "talks", "code": "1" })),
+    ] {
+        let error = agent.call_as(&other, tool, args).unwrap_err();
+        assert!(error.contains("ot running"), "{tool}: {error}");
+    }
+    let stopped = agent.call_as(&other, "space_stop", at.clone()).unwrap();
+    assert_eq!(stopped["status"], "not running");
+    assert_eq!(eval("count").unwrap()["value"], "5", "it still runs");
+
+    // A space of the library can have powers that the user gave to its code. An agent may use it,
+    // and not put code in it.
+    let shared = agent.in_the_library();
+    let run = call("space_run", json!({ "path": shared })).unwrap();
+    assert_eq!(run["status"], "ready");
+    let code = json!({ "path": shared, "code": "1" });
+    let error = call("space_eval", code).unwrap_err();
+    assert!(error.contains("only in a space of your project"), "{error}");
+    let act = |steps: Value| call("space_act", json!({ "path": shared, "steps": steps }));
+    let error = act(json!([{ "eval": "1" }])).unwrap_err();
+    assert!(error.contains("only in a space of your project"), "{error}");
+    act(json!([{ "click": "Click" }])).unwrap();
+    assert!(call("space_logs", json!({ "path": shared })).is_ok());
+
+    // ── the card ──
+    let waits = call("space_run", json!({ "path": "board" })).unwrap();
+    assert_eq!(waits["status"], "waits for the user");
+    for (tool, args) in [
+        ("space_screenshot", json!({ "path": "board" })),
+        ("space_eval", json!({ "path": "board", "code": "1" })),
+    ] {
+        let error = call(tool, args).unwrap_err();
+        assert!(error.contains("the user must answer it"), "{tool}: {error}");
+    }
+
+    // ── the end ──
+    let before = agent.views.lock().unwrap().len();
+    // Code with no end is cut off, and the third step of that kind in a row stops the space.
+    let endless = eval("while (true) {}").unwrap();
+    assert!(
+        endless["error"].as_str().unwrap().contains("ran longer"),
+        "{endless}"
+    );
+    let code = "setInterval(() => { while (true) {} }, 1); new Promise(() => {})";
+    let error = eval(code).unwrap_err();
+    assert!(error.contains("stopped: "), "{error}");
+    let after = logs(json!({ "limit": 5 })).unwrap();
+    assert_eq!(after["status"], "stopped");
+    assert!(after["reason"].is_string(), "{after}");
+    let error = call("space_screenshot", at.clone()).unwrap_err();
+    assert!(error.contains("stopped: "), "{error}");
+    assert_eq!(
+        agent.views.lock().unwrap().len(),
+        before,
+        "no window was asked"
+    );
+
+    // It runs again in the same tab, and then it ends with it.
+    assert_eq!(call("space_run", at.clone()).unwrap()["status"], "ready");
+    assert_eq!(eval("count").unwrap()["value"], "41");
+    assert_eq!(call("space_stop", at.clone()).unwrap()["status"], "stopped");
+    assert!(eval("1").unwrap_err().contains("ot running"));
+    // The console outlives it.
+    let kept = logs(json!({ "limit": 500 })).unwrap();
+    assert_eq!(kept["status"], "not running");
+    assert!(texts(&kept).contains(&"three".to_string()));
+    // A new tab is a new console, and an old cursor hides none of it.
+    assert_eq!(call("space_run", at.clone()).unwrap()["status"], "ready");
+    let again = logs(json!({ "after": kept["cursor"] })).unwrap();
+    assert_eq!(again["opened_again"], true);
+    assert!(texts(&again).contains(&"small".to_string()));
+
+    // The window goes while it owes a picture.
+    std::thread::scope(|scope| {
+        let waits = scope.spawn(|| shoot(20_000));
+        while agent.views.lock().unwrap().len() == before {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        agent.spaces.client_gone(agent.client);
+        let error = waits.join().unwrap().unwrap_err();
+        assert!(error.contains("closed before the picture"), "{error}");
+    });
+}
+
+const KEYS: &str = r#"
+import { commands, connections, http, secrets } from "kubiq";
+const url = "URL";
+const add = (id: string, run: () => Promise<any>) => commands.add({ id, title: id, run: () => {
+  run().then((v) => console.log(id, "gave", JSON.stringify(v)), (e) => console.log(id, "threw", e.message));
+} });
+add("connect", async () => {
+  const picked = await connections.pick({ provider: "gitea" });
+  const answer = await connections.fetch(picked!.id, "/user", { headers: { "X-Mine": "1" } });
+  return [picked, answer.text()];
+});
+add("again", async () => (await connections.list()).length);
+add("keep", async () => [
+  await secrets.ask("key"),
+  (await http.fetch(url + "/hook", { method: "POST", headers: { "x-key": secrets.use("key") } })).text(),
+]);
+"#;
+
+/// The real services behind the script: the store of the connections, the answers of the user and a
+/// server that says back all that it hears.
+fn a_space_uses_a_connection_and_a_secret() {
+    const TOKEN: &str = "tok-of-the-user";
+    const SECRET: &str = "key-of-the-user";
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+    let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+    let keep = heard.clone();
+    std::thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            let mut said = format!("{} ", request.url());
+            let _ = request.as_reader().read_to_string(&mut said);
+            for h in request.headers() {
+                said.push_str(&format!(" [{}: {}]", h.field, h.value));
+            }
+            keep.lock().unwrap().push(said.clone());
+            let _ = request.respond(tiny_http::Response::from_string(said));
+        }
+    });
+
+    let settings = Arc::new(Settings::open(Box::new(MemorySettingsStore::new())));
+    let store = Arc::new(Store::with_secrets(Box::new(MemorySecretStore::new())));
+    let id = ConnectionId::generate();
+    let connection = json!({
+        "id": id, "provider": "gitea", "label": "Work", "instance": base,
+        "auth": "token", "account": "ada",
+    });
+    let connection = serde_json::from_value(connection).unwrap();
+    settings
+        .update_host(|host| host.connections.push(connection))
+        .unwrap();
+    let token = Token {
+        access_token: TOKEN.into(),
+        ..Token::default()
+    };
+    store.put(ProviderId::Gitea, id, &token).unwrap();
+
+    let (hub, host) = bus::hub();
+    let ui = hub.connect();
+    let client = ui.id();
+    let root = tempfile::tempdir().unwrap();
+    let work = kubiq_host::work::Handle::new(Work::open(Box::new(MemoryTaskStore::new())));
+    let plans = kubiq_host::plan::Handle::new(kubiq_host::plan::Plans::open(
+        kubiq_host::store::plan::FilePlanStore::new(root.path().into()),
+        work.clone(),
+    ));
+    let missions = kubiq_host::mission::Handle::new(kubiq_host::mission::Missions::open(
+        work.clone(),
+        plans,
+        root.path().into(),
+        host.voice(),
+    ));
+    let access = WorkAccess {
+        work,
+        everyone: host.mailbox(To::Everyone),
+        wake: host.voice(),
+        remote: Default::default(),
+    };
+    let (asks, _asked) = flume::unbounded();
+    let spaces = Spaces::new(
+        root.path().into(),
+        settings.clone(),
+        store.clone(),
+        asks,
+        host.voice(),
+        access,
+        missions,
+    );
+    let port = base.rsplit(':').next().unwrap();
+    let toml = format!(
+        "manifest = 1\n[space]\nid = \"test.keys\"\nname = \"Keys\"\nversion = \"1.0.0\"\napi = \"0.5\"\n[permissions.http]\nhosts = [\"127.0.0.1:{port}\"]\n[[permissions.connections]]\nprovider = \"gitea\"\n[[permissions.secrets]]\nname = \"key\"\nhosts = [\"127.0.0.1:{port}\"]\n"
+    );
+    let space = tempfile::tempdir().unwrap();
+    write(
+        space.path(),
+        &[
+            ("space.toml", &toml),
+            ("src/main.ts", &KEYS.replace("URL", &base)),
+        ],
+    );
+    let send = |request: Request| {
+        let request = Box::new(request);
+        spaces.handle(client, SpacesRequest::Engine { request }, || {
+            host.mailbox(To::Client(client))
+        });
+    };
+    let command = |id: &str| {
+        send(Request::Command {
+            instance: 1,
+            id: id.into(),
+        })
+    };
+    send(Request::Open {
+        instance: 1,
+        path: space.path().to_string_lossy().into_owned(),
+        project: None,
+    });
+    let end = Instant::now() + PATIENCE;
+    let mut lines: Vec<String> = Vec::new();
+    while !lines.iter().any(|l| l.starts_with("again gave")) {
+        let event = match ui.from_host().recv_deadline(end) {
+            Ok(Message::SpacesEvent(SpacesEvent::Engine { event })) => *event,
+            Ok(_) => continue,
+            Err(e) => panic!("{e}: {lines:?}"),
+        };
+        // No event holds a credential, whatever it is about.
+        let whole = format!("{event:?} {}", serde_json::to_string(&event).unwrap());
+        assert!(!whole.contains(TOKEN) && !whole.contains(SECRET), "{whole}");
+        match event {
+            Event::Consent { rows, .. } => send(Request::Consent {
+                instance: 1,
+                grants: rows.iter().map(|r| r.answer(true)).collect(),
+                remember: true,
+            }),
+            Event::Ready { .. } => command("connect"),
+            Event::Pick { pick, ask, .. } => {
+                let chosen = match ask.candidates.first() {
+                    Some(one) => one.id.clone(),
+                    None => SECRET.into(),
+                };
+                send(Request::Picked {
+                    instance: 1,
+                    pick,
+                    chosen: Chosen(vec![chosen]),
+                    remember: true,
+                    setup: None,
+                });
+            }
+            Event::Console { line, .. } => {
+                lines.push(line.text.clone());
+                if line.text.starts_with("connect ") {
+                    command("keep");
+                } else if line.text.starts_with("keep ") {
+                    // The user removes the connection in Kubiq.
+                    settings
+                        .update_host(|host| host.connections.clear())
+                        .unwrap();
+                    command("again");
+                }
+            }
+            _ => {}
+        }
+    }
+    let all = lines.join("\n");
+    assert!(
+        all.contains("connect gave") && all.contains("keep gave [true,"),
+        "{all}"
+    );
+    assert!(
+        all.contains("Bearer …") && all.contains("x-key: …"),
+        "{all}"
+    );
+    assert!(all.contains("again gave 0"), "{all}");
+    let heard = heard.lock().unwrap();
+    assert!(heard[0].starts_with("/api/v1/user") && heard[0].contains(TOKEN));
+    assert!(heard[1].contains(&format!("x-key: {SECRET}")), "{heard:?}");
+    // On the disk of the spaces there is the choice, and no credential.
+    let mut folders = vec![root.path().to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+                assert!(!text.contains(TOKEN) && !text.contains(SECRET), "{path:?}");
+            }
+        }
+    }
+
+    // The user removes the secret on the card. It leaves the store of the platform.
+    send(Request::Permissions {
+        instance: 1,
+        open: true,
+    });
+    let held = loop {
+        match ui.from_host().recv_deadline(end) {
+            Ok(Message::SpacesEvent(SpacesEvent::Engine { event })) => match *event {
+                Event::Consent { held, .. } => break held,
+                _ => continue,
+            },
+            Ok(_) => continue,
+            Err(e) => panic!("{e}"),
+        }
+    };
+    let held = held.iter().find(|h| h.kind == "Secret").expect("a secret");
+    assert_eq!(held.label, "key");
+    let hash = std::fs::read_dir(root.path().join("spaces/data/test.keys"));
+    let hash = hash.unwrap().next().unwrap().unwrap().file_name();
+    let identity = format!("test.keys/{}", hash.to_string_lossy());
+    let kept = || store.space_secret(&identity, "key").unwrap();
+    assert_eq!(kept().as_deref(), Some(SECRET));
+    send(Request::Unpick {
+        instance: 1,
+        key: held.key.clone(),
+    });
+    while kept().is_some() {
+        assert!(Instant::now() < end, "the secret is still there");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }

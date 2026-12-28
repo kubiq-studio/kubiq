@@ -49,6 +49,7 @@ mod docs;
 pub mod encode;
 pub mod plan_tools;
 pub mod plans;
+pub(crate) mod space;
 mod utility;
 
 use std::sync::Arc;
@@ -68,6 +69,7 @@ use kubiq_proto::work::AgentId;
 use serde_json::{Map, Value, json};
 
 use super::registry::AgentFacts;
+use super::space_user::SpaceUser;
 use crate::armed::Armed;
 use crate::db::agent::{AgentConn, AgentDb, AgentRun, StmtResult, split};
 use crate::db::editors::{EditMode, EditedBy, EditorReport};
@@ -103,6 +105,8 @@ pub struct SqlReach {
     /// The plans agents can name (§12 of the PostgreSQL plan): `explain`'s, `analyze_plan`'s and
     /// the window's "Ask agent".
     pub plans: Arc<plans::Plans>,
+    /// The user of the space that calls. `db` then holds only what this user selected.
+    space: Option<SpaceUser>,
 }
 
 /// A claimed place among the [`MAX_CALLS`]; released on drop.
@@ -123,6 +127,7 @@ impl SqlReach {
             armed,
             writes: Arc::new(Writes::default()),
             plans: Arc::new(plans::Plans::default()),
+            space: None,
         }
     }
 
@@ -149,7 +154,10 @@ pub fn call(
         return Err(format!("unknown tool: {tool}"));
     }
     let who = Who::new(facts)?;
-    let args = Args(arguments);
+    let scoped = space::scoped(facts, &who, reach, tool)?;
+    let reach = scoped.as_ref().unwrap_or(reach);
+    let bound = space::on_its_database(write, tool, &who, arguments, reach)?;
+    let args = Args(bound.as_ref().unwrap_or(arguments));
     match tool {
         "list_connections" => list_connections(write, &who, reach),
         "list_objects" => list_objects(write, &who, &args, reach),
@@ -222,6 +230,7 @@ struct Who<'a> {
     title: &'a str,
     project: ProjectId,
     path: std::path::PathBuf,
+    space: bool,
 }
 
 impl<'a> Who<'a> {
@@ -236,17 +245,22 @@ impl<'a> Who<'a> {
             title: &facts.name,
             project,
             path: std::path::PathBuf::from(&facts.project.path),
+            space: facts.space_user.is_some(),
         })
     }
 
     /// The caller as a write keeps it. A write is confirmed in the calling conversation's own
-    /// dialog, so a terminal pane, which has none, cannot write.
+    /// dialog, so a terminal pane, which has none, cannot write. A space asks in its window, and its
+    /// write is never filed for an agent.
     fn caller(&self) -> Result<Caller, String> {
-        let agent: AgentId = self.key.parse().map_err(|_| {
-            "a database write needs the user's confirmation in the calling conversation, and this \
-             agent is a terminal pane with no conversation to ask in"
-                .to_string()
-        })?;
+        let agent: AgentId = match self.space {
+            true => AgentId::generate(),
+            false => self.key.parse().map_err(|_| {
+                "a database write needs the user's confirmation in the calling conversation, and \
+                 this agent is a terminal pane with no conversation to ask in"
+                    .to_string()
+            })?,
+        };
         Ok(Caller {
             agent,
             key: self.key.to_string(),
@@ -256,12 +270,22 @@ impl<'a> Who<'a> {
         })
     }
 
+    /// Whose blobs the results of `conn` are. What a space reads is bound to the connection, so it is
+    /// gone when the user takes the connection away.
+    fn blobs(&self, conn: DbConnId) -> String {
+        match self.space {
+            true => format!("{}#{conn}", self.key),
+            false => self.key.to_string(),
+        }
+    }
+
     fn of(caller: &'a Caller) -> Self {
         Self {
             key: &caller.key,
             title: &caller.title,
             project: caller.project,
             path: caller.path.clone(),
+            space: caller.key.parse::<AgentId>().is_err(),
         }
     }
 }
@@ -678,7 +702,7 @@ fn answer(
         &statements,
         limits.max_field_size,
         &reach.blobs,
-        who.key,
+        &who.blobs(conn.id),
     );
     if failed {
         Err(text)
@@ -733,6 +757,9 @@ fn query(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Value,
         _ => {}
     }
     let database = args.optional("database")?;
+    if who.space && conn.kind == DbKind::Sqlite {
+        space::sqlite_stays(&sql)?;
+    }
     let panel =
         panel.map(|name| panel_session(who, reach, &name, &conn, database.clone(), sql.clone()));
     let results = reach.db.run(
@@ -807,7 +834,12 @@ fn execute(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
 }
 
 /// File a write for the user's confirmation and tell the agent what happens next.
+///
+/// For a space there is no turn to end: the user answers now, and the call gives the result.
 fn file(reach: &SqlReach, write: PendingWrite) -> Result<Value, String> {
+    if let Some(user) = &reach.space {
+        return space::confirmed(user, reach, &write);
+    }
     let statements = write.preview.len();
     let ask_id = reach.writes.file(&reach.armed, write)?;
     toon_of(&json!({
@@ -829,7 +861,8 @@ pub fn resolve_conn(
     named: Option<String>,
 ) -> Result<AgentConn, String> {
     let who = Who::new(facts)?;
-    resolve(write, &who, reach, named)
+    let scoped = space::scoped(facts, &who, reach, "")?;
+    resolve(write, &who, scoped.as_ref().unwrap_or(reach), named)
 }
 
 /// File `write` on `conn` for the user's confirmation, as a write tool of the SQL servers does
@@ -851,7 +884,13 @@ pub fn file_write(
             conn.name
         ));
     }
-    let caller = Who::new(facts)?.caller()?;
+    let who = Who::new(facts)?;
+    if who.space {
+        space::same_database(&conn, database.as_deref())?;
+    }
+    let caller = who.caller()?;
+    let scoped = space::scoped(facts, &who, reach, tool)?;
+    let reach = scoped.as_ref().unwrap_or(reach);
     // A file write shows exactly the text it writes, whatever preview the tool gave.
     let preview = match &write {
         Write::File { text, .. } => vec![text.clone()],
@@ -876,6 +915,13 @@ pub fn file_write(
 /// Run one write the user applied, and say how it went. Called on the coordinator's settling
 /// thread ([`confirm::settle`]), never on the coordinator itself: it blocks on the database.
 pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
+    match run_write(reach, write) {
+        Ok(text) | Err(text) => text,
+    }
+}
+
+/// [`run_confirmed`], with a failure as an error.
+fn run_write(reach: &SqlReach, write: &PendingWrite) -> Result<String, String> {
     let who = Who::of(&write.caller);
     let conn = &write.conn;
     match &write.write {
@@ -926,14 +972,14 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
                 },
             );
             match answer(conn, false, results, &limits, &who, reach) {
-                Ok(Value::String(text)) => text,
-                Ok(other) => other.to_string(),
+                Ok(Value::String(text)) => Ok(text),
+                Ok(other) => Ok(other.to_string()),
                 // One statement (a DO block, say) either ran or did not, so the
                 // partial-apply note is true only for two or more.
-                Err(text) if statements.len() == 1 => format!("The statement failed.\n{text}"),
-                Err(text) => {
-                    format!("A statement failed. What ran before it stays applied.\n{text}")
-                }
+                Err(text) if statements.len() == 1 => Err(format!("The statement failed.\n{text}")),
+                Err(text) => Err(format!(
+                    "A statement failed. What ran before it stays applied.\n{text}"
+                )),
             }
         }
         Write::Changes { changes, timeout } => {
@@ -946,13 +992,13 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
                 changes.clone(),
                 *timeout,
             ) {
-                Ok(n) => format!("Done: {n} statements ran."),
-                Err(failure) => confirm::failed_batch(
+                Ok(n) => Ok(format!("Done: {n} statements ran.")),
+                Err(failure) => Err(confirm::failed_batch(
                     &failure,
                     changes.is_transactional(),
                     "change",
                     &failure_text(&failure.failure),
-                ),
+                )),
             }
         }
         Write::Rows {
@@ -968,10 +1014,16 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             edits.clone(),
             *timeout,
         ) {
-            Ok(n) => format!("Done: {} edits ran, {n} rows changed.", edits.len()),
-            Err(failure) => {
-                confirm::failed_batch(&failure, true, "edit", &failure_text(&failure.failure))
-            }
+            Ok(n) => Ok(format!(
+                "Done: {} edits ran, {n} rows changed.",
+                edits.len()
+            )),
+            Err(failure) => Err(confirm::failed_batch(
+                &failure,
+                true,
+                "edit",
+                &failure_text(&failure.failure),
+            )),
         },
         Write::Docs {
             coll,
@@ -994,9 +1046,11 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             backend_start.clone(),
             *timeout,
         ) {
-            Ok(true) => format!("Done: the server signalled pid {pid}."),
-            Ok(false) => format!("No signal sent: pid {pid} is not a session of this server now."),
-            Err(failure) => format!("The signal failed: {}", failure_text(&failure)),
+            Ok(true) => Ok(format!("Done: the server signalled pid {pid}.")),
+            Ok(false) => Err(format!(
+                "No signal sent: pid {pid} is not a session of this server now."
+            )),
+            Err(failure) => Err(format!("The signal failed: {}", failure_text(&failure))),
         },
         Write::Explain {
             sql,
@@ -1031,18 +1085,18 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
                 plan_tools::digest_answer(&a, id, Some(&conn.name))
             });
             match answer {
-                Ok(Value::String(text)) => {
-                    format!("Done: the statement ran and was rolled back.\n{text}")
-                }
-                Ok(other) => other.to_string(),
-                Err(text) => format!("The explain failed: {text}"),
+                Ok(Value::String(text)) => Ok(format!(
+                    "Done: the statement ran and was rolled back.\n{text}"
+                )),
+                Ok(other) => Ok(other.to_string()),
+                Err(text) => Err(format!("The explain failed: {text}")),
             }
         }
         Write::Maintenance {
             target,
             action,
             timeout,
-        } => maintenance_report(&reach.db.maintenance(
+        } => Ok(maintenance_report(&reach.db.maintenance(
             who.project,
             &who.path,
             conn.id,
@@ -1050,7 +1104,7 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             target.clone(),
             action.clone(),
             *timeout,
-        )),
+        ))),
         // The bytes are hashed as they are sent: a file that changed after the confirm fails the
         // `COPY` at its end, and nothing it sent goes in.
         Write::Import {
@@ -1059,7 +1113,7 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             digest,
             timeout,
             ..
-        } => copy::import_report(&reach.db.copy(
+        } => Ok(copy::import_report(&reach.db.copy(
             who.project,
             &who.path,
             conn.id,
@@ -1068,13 +1122,13 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             path.clone(),
             Some(digest.clone()),
             *timeout,
-        )),
+        ))),
         Write::Utility {
             task,
             file,
             digest,
             timeout,
-        } => utility::run(
+        } => Ok(utility::run(
             reach,
             &who,
             conn.id,
@@ -1083,13 +1137,13 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             file,
             digest.as_deref(),
             *timeout,
-        ),
+        )),
         Write::File { file, text } => match crate::files::path::resolve_for_create(&who.path, file)
             .map_err(|e| e.to_string())
             .and_then(|path| std::fs::write(path, text).map_err(|e| e.to_string()))
         {
-            Ok(()) => format!("Wrote '{file}' ({} bytes).", text.len()),
-            Err(error) => format!("'{file}' was not written: {error}"),
+            Ok(()) => Ok(format!("Wrote '{file}' ({} bytes).", text.len())),
+            Err(error) => Err(format!("'{file}' was not written: {error}")),
         },
     }
 }
@@ -1488,29 +1542,37 @@ fn explain(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Valu
                 conn.name
             ));
         }
+        // The consent card of the read server says that it only reads.
+        if who.space && !write && check.needs_confirm() {
+            return Err(format!(
+                "this statement is classed \"{}\", and `analyze` runs it. Use `explain` of `kubiq-sql-write`",
+                check.class.label()
+            ));
+        }
         let caller = who.caller()?;
         let preview = vec![format!(
             "EXPLAIN (ANALYZE{}) {sql}",
             if buffers { ", BUFFERS" } else { "" }
         )];
-        let request = reach.writes.file(
-            &reach.armed,
-            PendingWrite {
-                caller,
-                tool: "explain",
-                conn,
-                database,
-                preview,
-                write: Write::Explain {
-                    sql,
-                    buffers,
-                    class: check.class.label(),
-                    read_only: !check.needs_confirm(),
-                    timeout,
-                },
-                decision: None,
+        let pending = PendingWrite {
+            caller,
+            tool: "explain",
+            conn,
+            database,
+            preview,
+            write: Write::Explain {
+                sql,
+                buffers,
+                class: check.class.label(),
+                read_only: !check.needs_confirm(),
+                timeout,
             },
-        )?;
+            decision: None,
+        };
+        if let Some(user) = &reach.space {
+            return space::confirmed(user, reach, &pending);
+        }
+        let request = reach.writes.file(&reach.armed, pending)?;
         return toon_of(&json!({
             "status": "awaiting_confirmation",
             "request": request.to_string(),
@@ -1766,13 +1828,24 @@ fn apply_changes(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, Stri
     let preview = changes
         .render(Render::Preview)
         .map_err(|error| format!("invalid change: {error}"))?;
+    let database = args.optional("database")?;
+    // The dialog names this one ([`PendingWrite::database_label`]), so a batch that has none is
+    // refused now.
+    let target = changes
+        .runs_in(database.as_deref(), conn.database.as_deref())
+        .map_err(|error| format!("invalid change: {error}"))?;
+    if who.space {
+        for name in target.as_deref().into_iter().chain(changes.databases()) {
+            space::same_database(&conn, Some(name))?;
+        }
+    }
     file(
         reach,
         PendingWrite {
             caller,
             tool: "apply_changes",
             conn,
-            database: args.optional("database")?,
+            database,
             preview,
             write: Write::Changes { changes, timeout },
             decision: None,
@@ -1933,7 +2006,14 @@ fn get_blob(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
         .integer("length", 1, MAX_BLOB_LENGTH as u64)?
         .map(|n| n as usize)
         .unwrap_or(DEFAULT_BLOB_LENGTH);
-    let slice = reach.blobs.slice(who.key, id, offset, length).ok_or_else(|| {
+    let owners = match who.space {
+        true => (eligible(false, who, reach).iter())
+            .map(|conn| who.blobs(conn.id))
+            .collect(),
+        false => vec![who.key.to_string()],
+    };
+    let mut slices = (owners.iter()).filter_map(|who| reach.blobs.slice(who, id, offset, length));
+    let slice = slices.next().ok_or_else(|| {
         format!(
             "no blob '{id}': it expired or never existed. Blobs are kept a few minutes after you \
              last read them; run the query again to get a fresh id"

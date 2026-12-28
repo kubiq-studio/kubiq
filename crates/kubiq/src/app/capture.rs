@@ -87,15 +87,10 @@ impl AppState {
             self.shoot_display(window, cx, then);
             return;
         }
-        let mut base = match window.render_to_image() {
-            Ok(base) if base.width() > 0 && base.height() > 0 => base,
-            Ok(_) => {
-                tracing::warn!("window render failed: the window has not been painted");
-                self.shoot_display(window, cx, then);
-                return;
-            }
+        let mut base = match scene(window) {
+            Ok(base) => base,
             Err(error) => {
-                tracing::warn!("window render failed: {error:#}");
+                tracing::warn!("window render failed: {error}");
                 self.shoot_display(window, cx, then);
                 return;
             }
@@ -201,6 +196,65 @@ impl AppState {
     }
 }
 
+/// The last frame of the window, rendered again off the screen at device pixels. It is
+/// premultiplied, and a webview is a hole in it.
+pub(super) fn scene(window: &Window) -> Result<RgbaImage, String> {
+    match window.render_to_image() {
+        Ok(base) if base.width() > 0 && base.height() > 0 => Ok(base),
+        Ok(_) => Err("the window has not been painted".into()),
+        Err(error) => Err(format!("{error:#}")),
+    }
+}
+
+/// These parts of a [`scene`] in one picture, each where it stands, flattened onto `bg`. The
+/// picture is the smallest box round them, and what lies between them is plain `bg`. `None` when no
+/// part is in the frame.
+pub(super) fn cut_out(
+    scene: &RgbaImage,
+    parts: &[gpui::Bounds<gpui::Pixels>],
+    scale: f32,
+    bg: gpui::Rgba,
+) -> Option<RgbaImage> {
+    let at = |v: gpui::Pixels, most: u32| ((f32::from(v) * scale).round().max(0.) as u32).min(most);
+    let parts: Vec<_> = parts
+        .iter()
+        .map(|part| {
+            let (x, y) = (
+                at(part.left(), scene.width()),
+                at(part.top(), scene.height()),
+            );
+            let right = at(part.right(), scene.width());
+            let bottom = at(part.bottom(), scene.height());
+            (x, y, right, bottom)
+        })
+        .filter(|(x, y, right, bottom)| right > x && bottom > y)
+        .collect();
+    let left = parts.iter().map(|p| p.0).min()?;
+    let top = parts.iter().map(|p| p.1).min()?;
+    let (right, bottom) = (
+        parts.iter().map(|p| p.2).max()?,
+        parts.iter().map(|p| p.3).max()?,
+    );
+    let mut out = RgbaImage::new(right - left, bottom - top);
+    for (x, y, right, bottom) in parts {
+        let part = image::imageops::crop_imm(scene, x, y, right - x, bottom - y).to_image();
+        image::imageops::replace(&mut out, &part, (x - left).into(), (y - top).into());
+    }
+    flatten(&mut out, bg);
+    Some(out)
+}
+
+/// The picture with no side longer than `most` pixels.
+pub(super) fn shrink(img: RgbaImage, most: u32) -> RgbaImage {
+    let longest = img.width().max(img.height());
+    if longest <= most {
+        return img;
+    }
+    let side = |n: u32| ((n as f32 * most as f32 / longest as f32).round() as u32).max(1);
+    let (w, h) = (side(img.width()), side(img.height()));
+    image::imageops::resize(&img, w, h, image::imageops::FilterType::Triangle)
+}
+
 /// Flatten a premultiplied read-back onto `bg`: a translucent or blurred window background has
 /// alpha below 255 there, and a PNG of it would show whatever the viewer puts behind.
 fn flatten(img: &mut RgbaImage, bg: gpui::Rgba) {
@@ -237,7 +291,7 @@ fn paste(base: &mut RgbaImage, page: &RgbaImage, bounds: gpui::Bounds<gpui::Pixe
 }
 
 /// The whole picture as PNG. `None` is an encode that failed.
-fn encode_png(img: &RgbaImage) -> Option<Vec<u8>> {
+pub(super) fn encode_png(img: &RgbaImage) -> Option<Vec<u8>> {
     let mut png = Vec::new();
     img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .map_err(|error| tracing::warn!("window capture failed: {error}"))
@@ -661,6 +715,47 @@ mod tests {
             img.into_raw(),
             vec![10, 20, 30, 255, 255, 255, 255, 255, 227, 127, 127, 255]
         );
+    }
+
+    /// A picture of two parts has nothing of what stands between them, and a part that leaves the
+    /// frame ends at its edge.
+    #[test]
+    fn cut_out_holds_only_the_parts() {
+        let mut scene = RgbaImage::from_pixel(20, 10, image::Rgba([200, 0, 0, 255]));
+        for (x, _, px) in scene.enumerate_pixels_mut() {
+            if !(6..14).contains(&x) {
+                *px = image::Rgba([0, x as u8, 0, 255]);
+            }
+        }
+        let part = |x: f32, y: f32, w: f32, h: f32| gpui::Bounds {
+            origin: gpui::point(gpui::px(x), gpui::px(y)),
+            size: gpui::size(gpui::px(w), gpui::px(h)),
+        };
+        let bg = gpui::Rgba {
+            r: 0.,
+            g: 0.,
+            b: 1.,
+            a: 1.,
+        };
+        // Logical pixels, at a scale of 2.
+        let parts = [part(1., 1., 2., 3.), part(7., 0., 9., 2.)];
+        let out = cut_out(&scene, &parts, 2.0, bg).unwrap();
+        assert_eq!(out.dimensions(), (18, 8));
+        assert_eq!(out.get_pixel(0, 2).0, [0, 2, 0, 255]);
+        assert_eq!(out.get_pixel(17, 0).0, [0, 19, 0, 255]);
+        // Between the parts, and beside the second one.
+        assert_eq!(out.get_pixel(8, 2).0, [0, 0, 255, 255]);
+        assert_eq!(out.get_pixel(17, 6).0, [0, 0, 255, 255]);
+        assert!(out.pixels().all(|px| px.0[0] == 0), "the middle leaked");
+        assert!(cut_out(&scene, &[part(30., 0., 5., 5.)], 2.0, bg).is_none());
+        assert!(cut_out(&scene, &[], 2.0, bg).is_none());
+    }
+
+    #[test]
+    fn shrink_keeps_the_shape() {
+        let small = shrink(RgbaImage::new(400, 100), 200);
+        assert_eq!(small.dimensions(), (200, 50));
+        assert_eq!(shrink(RgbaImage::new(40, 10), 200).dimensions(), (40, 10));
     }
 
     /// A webview's rectangle at 2x lands at twice its logical origin, resized to fit.

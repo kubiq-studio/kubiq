@@ -679,6 +679,8 @@ struct PendingConversation {
     /// `resolve` at launch. Its model and mode are *also* copied into the `chosen_*` fields
     /// below, because those outrank a definition inside `resolve`.
     definition: Option<String>,
+    /// As [`ConverseOptions::bare`].
+    bare: bool,
     cwd: PathBuf,
     /// Set by a `SetAgentConfig{config_id: "model", ..}` before launch. `None`, or an empty
     /// string, both mean "whatever this harness defaults to" — no `--model` flag at all.
@@ -1466,11 +1468,14 @@ impl Coordinator {
         let workspace_asks = flume::unbounded();
         // The agents' code navigation tools reach the run loop through this one.
         let code_asks = flume::unbounded();
+        // The connections, whose store the spaces use too.
+        let connectors = Connectors::new(settings.clone(), &root.path);
         // The spaces, built before the listener so `kubiq-spaces` reaches the engines of the windows.
         let (spaces_ask, spaces_asks) = flume::unbounded();
         let spaces = crate::spaces::Spaces::new(
             root.path.clone(),
             settings.clone(),
+            connectors.store(),
             spaces_ask,
             host.voice(),
             crate::mcp::WorkAccess {
@@ -1489,6 +1494,7 @@ impl Coordinator {
             crate::mcp::SqlReach::new(db.agent_handle(host.mailbox(To::Everyone)), armed.clone());
         // The object-store servers' reach, on the same footing: a storage change is confirmed.
         let store_mcp = crate::mcp::store::StoreReach::new(data.agent_handle(), armed.clone());
+        spaces.serve_stores(data.agent_handle());
         let mcp = crate::mcp::start(
             mcp_agents.clone(),
             host.voice(),
@@ -1550,6 +1556,9 @@ impl Coordinator {
             tracing::warn!("Kubiq's own MCP servers are not available: {error:#}");
         })
         .ok();
+        if let Some(mcp) = &mcp {
+            spaces.serve_tools(mcp.desk());
+        }
 
         // A run directory outlives its pane only when Kubiq did not get to close it, and no pane
         // from a previous process is still running, so the sweep happens once here.
@@ -1585,7 +1594,6 @@ impl Coordinator {
         {
             tracing::warn!("the default agent definitions could not be written: {error:#}");
         }
-        let connectors = Connectors::new(settings.clone(), &root.path);
         let repos = Repos::new(settings.clone(), connectors.store());
         // The grants of remote MCP servers, in the connector family's store (`D248`). The proxy
         // route spends them, and the composition reads their index, which is read here, before
@@ -1733,6 +1741,7 @@ impl Coordinator {
                         agent_type: row.agent_type,
                         account: row.account,
                         definition: row.definition,
+                        bare: row.bare,
                         cwd: row.cwd,
                         chosen_model: row.model,
                         chosen_thinking: row.thinking,
@@ -1997,6 +2006,7 @@ impl Coordinator {
             self.name_conversations();
             self.adopt_harness_titles();
             self.reap_conversations();
+            self.reap_space_agents();
             self.flush_doc_queue();
             self.collect_settled_writes();
             self.flush_held_answers();
@@ -2233,6 +2243,11 @@ impl Coordinator {
             .collect();
         for agent_id in talking {
             tracing::info!("{client} has gone; stopping agent {agent_id}");
+            // The agent of a space has nothing that the user could come back to.
+            if self.spaces.headless(agent_id) {
+                self.dispatch(client, Message::EndConversation { agent_id });
+                continue;
+            }
             self.end_conversation(agent_id, StopReason::Cancelled);
         }
         // Again, after the agents: ending them woke the runner, and a launch that pass addressed
@@ -2431,7 +2446,12 @@ impl Coordinator {
         let Some(caller) = self.browser_commands.caller(req_id) else {
             return;
         };
-        match self.browser_target(&caller, project_id) {
+        // The window of a space is the one that shows it, and no other window stands in for it.
+        let target = match self.browser_commands.window(req_id) {
+            Some(window) => Some(window).filter(|w| self.spaces.serves(*w)),
+            None => self.browser_target(&caller, project_id),
+        };
+        match target {
             Some(owner) => {
                 self.browser_commands.sent_to(req_id, owner);
                 self.host.send(To::Client(owner), message);
@@ -4982,6 +5002,22 @@ impl Coordinator {
                 batch_at,
                 batch_of,
             } => {
+                // The headless agent of a space has nobody to ask, so nothing is allowed and no
+                // question has an answer.
+                if self.spaces.headless(agent_id)
+                    && let Some((owner, _)) = self.conversation_owners.get(&agent_id).copied()
+                {
+                    let outcome = kubiq_proto::ask::AskOutcome::Chat;
+                    self.dispatch(
+                        owner,
+                        Message::AnswerAsk {
+                            agent_id,
+                            ask_id,
+                            outcome,
+                        },
+                    );
+                    return;
+                }
                 match self.conversation_owners.get(&agent_id) {
                     Some((owner, _)) => self.host.send(
                         To::Client(*owner),
@@ -5862,6 +5898,7 @@ impl Coordinator {
                 project_id,
                 req_id,
                 cmd,
+                space,
             } => {
                 if !client.is_host_voice() {
                     tracing::warn!("{client} sent a BrowserCommand, which only the host says");
@@ -5874,6 +5911,7 @@ impl Coordinator {
                         project_id,
                         req_id,
                         cmd,
+                        space,
                     },
                 );
             }
@@ -6496,6 +6534,8 @@ impl Coordinator {
                 agent_type: agent_type.clone(),
                 account,
                 definition,
+                // `start_space_agent` and a revive set it.
+                bare: false,
                 cwd,
                 chosen_model,
                 chosen_thinking,
@@ -6723,6 +6763,7 @@ impl Coordinator {
             mission,
             remote: pending.remote.as_ref().map(|binding| binding.id.clone()),
             may_create_workspace,
+            space_user: None,
         });
 
         let (composed, bridge) = match self.agents.converse(
@@ -6735,6 +6776,7 @@ impl Coordinator {
                 thinking: thinking.clone(),
                 mode,
                 definition: pending.definition.clone(),
+                bare: pending.bare,
                 // Which definitions this run can even see: the project's own, over the global
                 // ones. A conversation always belongs to a project, so this is never absent.
                 project: Some(pending.project_id),
@@ -6864,6 +6906,9 @@ impl Coordinator {
             held.as_ref().is_some_and(|row| row.accept_all),
             held.as_ref().is_some_and(|row| row.debug_dump),
         );
+        if let Some(ear) = self.spaces.ear(agent_id) {
+            flags.listen(ear);
+        }
         // The capture the launch just opened, so the window can say where it is. Nothing else
         // reports it: the flag was set while the conversation had no process to open a file.
         let dump_path = flags.dump_path();
@@ -7543,6 +7588,11 @@ impl Coordinator {
             return;
         };
 
+        let bare = match self.pending_conversations.get(&source) {
+            Some(pending) => pending.bare,
+            None => conversation_record::load(&self.sessions(), source).is_some_and(|row| row.bare),
+        };
+
         let forking = source != agent_id;
         if forking {
             if !self.agents.forkable(&agent_type) {
@@ -7707,6 +7757,7 @@ impl Coordinator {
             // id would put both conversations on one thread. A harness whose store *is* the
             // directory ignores it.
             pending.fork = forking;
+            pending.bare = bare;
             // A revived conversation's window holds no transcript, re-attach or fork: the history
             // a bridge replays on loading the session is what draws it.
             pending.redraw = true;
@@ -8306,6 +8357,7 @@ impl Coordinator {
             cwd: pending.cwd.clone(),
             account: pending.account.clone(),
             definition: pending.definition.clone(),
+            bare: pending.bare,
             model: pending.chosen_model.clone(),
             thinking: pending.chosen_thinking.clone(),
             mode: pending.chosen_mode.clone(),
@@ -8316,7 +8368,7 @@ impl Coordinator {
             accept_all: held.as_ref().is_some_and(|row| row.accept_all),
             // Recomputed rather than carried: the harness's own answer, which a first launch is
             // what discovers — `launch` writes the row again once it has.
-            restorable: self.loads_sessions(&pending.agent_type),
+            restorable: self.loads_sessions(&pending.agent_type) && !self.spaces.headless(agent_id),
             debug_dump: held.as_ref().is_some_and(|row| row.debug_dump),
             forked_from: held.and_then(|row| row.forked_from),
             // What the run was composed under, read from the settings rather than from `Agents`.
@@ -11407,7 +11459,9 @@ impl Coordinator {
                 } => {
                     let owner = self.projects.project_of(project);
                     let root = match cwd {
-                        Some(cwd) => self.projects.root_holding(owner, std::path::Path::new(&cwd)),
+                        Some(cwd) => self
+                            .projects
+                            .root_holding(owner, std::path::Path::new(&cwd)),
                         None => project,
                     };
                     let place = self.projects.record(root).map(|record| Place {
@@ -11417,6 +11471,9 @@ impl Coordinator {
                         folder: (record.runs_on.is_none()).then(|| PathBuf::from(&record.path)),
                     });
                     let _ = answer.send(place);
+                }
+                SpacesAsk::Facts { project, answer } => {
+                    let _ = answer.send(self.project_facts(project));
                 }
                 SpacesAsk::Show {
                     key,
@@ -11436,7 +11493,202 @@ impl Coordinator {
                     }
                     let _ = answer.send(client.is_some());
                 }
+                SpacesAsk::OfferSetup {
+                    project,
+                    open,
+                    start,
+                    answer,
+                } => {
+                    let offer = self.space_root(project, &open).and_then(|_| {
+                        let fallback = self.settings.host().default_agent.map(|it| it.agent_type);
+                        let owner = self.projects.project_of(project);
+                        let local = self.local_agents(owner);
+                        let known = self.agents.space_definitions(owner, local.as_deref());
+                        self.agents.offer_for_space(owner, &known, &start, fallback)
+                    });
+                    let _ = answer.send(offer);
+                }
+                SpacesAsk::MarkSetup {
+                    project,
+                    start,
+                    setup,
+                    answer,
+                } => {
+                    let run = self.space_run(project, &start, &setup);
+                    let _ = answer.send(run.map(|run| run.mark));
+                }
+                SpacesAsk::StartAgent(new, answer) => {
+                    let _ = answer.send(self.start_space_agent(*new));
+                }
+                SpacesAsk::TellAgent {
+                    project,
+                    agent,
+                    text,
+                    answer,
+                } => {
+                    let _ = answer.send(self.tell_agent(project, agent, text));
+                }
+                SpacesAsk::EndAgents(agents) => {
+                    for agent in agents {
+                        self.end_space_agent(agent);
+                    }
+                }
             }
+        }
+    }
+
+    /// The root of `project` that the window holds in front, on this machine.
+    fn space_root(&self, project: ProjectId, open: &[ProjectId]) -> Result<ProjectId, String> {
+        let owner = self.projects.project_of(project);
+        let held = open.iter().copied();
+        let root = held
+            .filter(|root| self.projects.project_of(*root) == owner)
+            .find_map(|root| self.projects.record(root).map(|it| (root, it)));
+        let (root, record) = root.ok_or("the window does not show this project.")?;
+        match record.runs_on.is_some() {
+            true => Err("the project is on another machine.".into()),
+            false => Ok(root),
+        }
+    }
+
+    /// How an agent of a space runs with what the user selected.
+    fn space_run(
+        &self,
+        project: ProjectId,
+        start: &kubiq_spaces::agent_runs::Start,
+        setup: &kubiq_spaces::proto::Setup,
+    ) -> Result<crate::agent::SpaceRun, String> {
+        let owner = self.projects.project_of(project);
+        let local = self.local_agents(owner);
+        let known = self.agents.space_definitions(owner, local.as_deref());
+        self.agents.answer_for_space(owner, &known, start, setup)
+    }
+
+    /// Start an agent for a space, as the window that shows the space would do it. The error is a
+    /// sentence for the script, so it holds nothing out of the harness.
+    fn start_space_agent(
+        &mut self,
+        new: crate::spaces::agent_runs::NewAgent,
+    ) -> Result<(), String> {
+        let (client, agent_id) = (new.client, new.agent);
+        // Its last words can come after its end.
+        if !self.spaces.serves(client) {
+            return Err("the window closed.".into());
+        }
+        let root = self.space_root(new.project, &new.open)?;
+        let run = self.space_run(new.project, &new.start, &new.setup)?;
+        let bare = new.setup.definition.is_none();
+        if run.mark != new.mark {
+            return Err("the agent definition changed.".into());
+        }
+        let headless = new.ear.headless;
+        self.spaces.shared().ears.lock().insert(agent_id, new.ear);
+        // First, so the window knows what to do with the agent when it hears of it.
+        let event = kubiq_proto::spaces::SpacesEvent::Agent {
+            agent: agent_id,
+            headless,
+        };
+        self.host
+            .send(To::Client(client), Message::SpacesEvent(event));
+        self.dispatch(
+            client,
+            Message::StartConversation {
+                agent_id,
+                project_id: root,
+                session_id: new.session,
+                rel_path: None,
+                agent_type: run.agent_type,
+                account: run.account,
+                definition: new.setup.definition,
+                model: run.model,
+                thinking: run.thinking,
+                mode: run.mode,
+                mcps: new.setup.mcps,
+                skills: Vec::new(),
+                spawned_by: None,
+                grants: Vec::new(),
+                policies: Vec::new(),
+                remote: None,
+                workspace: None,
+                system_prompt: None,
+            },
+        );
+        // `reap_space_agents` cleans up after a start that failed.
+        let failed = "the agent did not start. Kubiq shows why.";
+        let Some(pending) = self.pending_conversations.get_mut(&agent_id) else {
+            return Err(failed.into());
+        };
+        // The user saw no definition, so none adds something.
+        pending.bare = bare;
+        self.remember_conversation(agent_id);
+        self.rename_conversation(client, agent_id, new.title);
+        let text = new.text;
+        self.dispatch(client, Message::PromptAgent { agent_id, text });
+        match self.conversations.contains_key(&agent_id) {
+            true => Ok(()),
+            false => Err(failed.into()),
+        }
+    }
+
+    /// Give a running agent a text of a space, or stop its turn. It starts no harness, and it closes
+    /// no dialog that waits for the user.
+    fn tell_agent(
+        &mut self,
+        project: ProjectId,
+        agent_id: AgentId,
+        text: Option<String>,
+    ) -> Result<(), String> {
+        /// The texts that wait for the end of a turn.
+        const WAITING: usize = 8;
+        let project = self.projects.project_of(project);
+        let runs = self
+            .conversations
+            .get(&agent_id)
+            .is_some_and(Conversation::accepts_input);
+        let owner = self.conversation_owners.get(&agent_id).copied();
+        let Some((client, _)) = owner.filter(|(_, of)| runs && *of == project) else {
+            return Err("the agent does not run.".into());
+        };
+        let Some(text) = text else {
+            self.drive(client, agent_id, |conversation| conversation.cancel());
+            return Ok(());
+        };
+        let waiting = self.held_answers.get(&agent_id);
+        if waiting.is_some_and(|(_, texts)| texts.len() >= WAITING) {
+            return Err(format!(
+                "the agent is busy, and {WAITING} texts wait for it. Send this one later."
+            ));
+        }
+        conversation_record::append_prompt(&self.sessions(), agent_id, now_ms(), &text);
+        self.answer_as_turn(client, agent_id, text);
+        Ok(())
+    }
+
+    /// End an agent that a space started. A chat keeps its transcript, which is the user's.
+    fn end_space_agent(&mut self, agent_id: AgentId) {
+        let Some(ear) = self.spaces.ear(agent_id) else {
+            return;
+        };
+        ear.close();
+        if let Some((client, _)) = self.conversation_owners.get(&agent_id).copied() {
+            match ear.headless {
+                true => self.dispatch(client, Message::EndConversation { agent_id }),
+                false => self.unload_conversation(client, agent_id),
+            }
+        }
+        self.spaces.shared().ears.lock().remove(&agent_id);
+    }
+
+    /// The agents of spaces whose harness is gone, whoever ended it. The space hears it, and
+    /// nothing stays of a headless one.
+    fn reap_space_agents(&mut self) {
+        let gone: Vec<AgentId> = {
+            let ears = self.spaces.shared().ears.lock();
+            let ended = |id: &&AgentId| !self.conversations.contains_key(id);
+            ears.keys().filter(ended).copied().collect()
+        };
+        for agent_id in gone {
+            self.end_space_agent(agent_id);
         }
     }
 
@@ -11552,6 +11804,7 @@ impl Coordinator {
             thinking: picks.thinking,
             mode: picks.mode,
             definition: picks.definition,
+            bare: false,
             // A terminal pane runs in a project's folder, so a definition scoped to that project
             // resolves here exactly as it does for a conversation. A linked workspace's pane
             // reads its project's definitions, and its grants resolve against its own folder.
@@ -11632,6 +11885,7 @@ impl Coordinator {
                 // Nor is it ever bound to a remote: only a conversation is (`D226`).
                 remote: None,
                 may_create_workspace: false,
+                space_user: None,
             });
         }
 
@@ -13432,6 +13686,7 @@ mod tests {
                 agent_type: "not-a-real-harness".to_string(),
                 account: None,
                 definition: None,
+                bare: false,
                 cwd: std::path::PathBuf::from("."),
                 chosen_model: None,
                 chosen_thinking: None,
@@ -14460,6 +14715,36 @@ mod tests {
             commands.wait(req_id, &waiting, Duration::from_secs(1)),
             Err(crate::browser::NO_WINDOW.to_string())
         );
+    }
+
+    /// A command of a space goes to the window of the space, and to nobody when that one is gone. An
+    /// agent still gets a window that shows the project.
+    #[test]
+    fn a_browser_command_of_a_space_goes_to_no_other_window() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, project_id) = seed_live_conversation(&mut coordinator, &client, 0);
+        while client.from_host().try_recv().is_ok() {}
+        let commands = coordinator.browser_commands.clone();
+        let command = |req_id| Message::BrowserCommand {
+            project_id,
+            req_id,
+            cmd: kubiq_proto::browser::BrowserCmd::ListTabs,
+            space: None,
+        };
+        // This window owns the agent and has no space.
+        let (req_id, waiting) = commands.raise_in(&agent_id.to_string(), Some(client.id()));
+        coordinator.ask_one_window(project_id, req_id, command(req_id));
+        assert_eq!(
+            commands.wait(req_id, &waiting, Duration::from_secs(1)),
+            Err(crate::browser::NO_WINDOW.to_string())
+        );
+        assert!(client.from_host().try_recv().is_err());
+        let (req_id, _waiting) = commands.raise(&agent_id.to_string());
+        coordinator.ask_one_window(project_id, req_id, command(req_id));
+        assert!(matches!(
+            client.from_host().try_recv(),
+            Ok(Message::BrowserCommand { req_id: asked, .. }) if asked == req_id
+        ));
     }
 
     /// Both of Kubiq's own flags make the same round trip the persistence one does: the durable

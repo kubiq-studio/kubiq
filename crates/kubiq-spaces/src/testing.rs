@@ -22,8 +22,9 @@ use crate::grants::{Asker, Grants};
 use crate::host::{self, Client, HostOptions, House, HtmlMode, Policy};
 use crate::mirror::{Mirror, Surface};
 use crate::process::WorkerMode;
-use crate::proto::{Event, InstanceId, Level, Request};
+use crate::proto::{Chosen, Event, FileSelect, InstanceId, Level, PickAsk, PickWhat, Request};
 use crate::scopes::Effective;
+use crate::services::Services;
 use crate::work::{TestCase, TestReport};
 use crate::workbench::{self, Fake, Workbench};
 
@@ -75,6 +76,10 @@ pub struct Setup {
     /// The settings, and the project that they are for.
     pub house: Option<(Arc<dyn House>, Option<String>)>,
 }
+
+/// The rows that open something of Kubiq. A test stands for Kubiq itself, so nothing real is behind
+/// them. A file that a test selects comes out of the space.
+const FAKED: [&str; 6] = ["kubiq", "connections", "secrets", "agents", "tools", "pick"];
 
 /// The rules of the real house, for a run that names no project.
 struct Fixed(Effective);
@@ -217,7 +222,7 @@ pub(crate) fn run_cases(
             Err(why) => TestCase {
                 name: file.clone(),
                 file,
-                failures: vec![format!("The test does not read: {why}")],
+                failures: vec![format!("The test is not readable: {why}")],
                 ..TestCase::default()
             },
         });
@@ -258,7 +263,7 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup, cancel: &Arc<AtomicBo
         Some(value) => match Fake::parse(&value.to_string()) {
             Ok(fake) => Some(Arc::new(fake)),
             Err(why) => {
-                out.failures.push(format!("`kubiq` does not read: {why}"));
+                out.failures.push(format!("`kubiq` is not readable: {why}"));
                 return out;
             }
         },
@@ -291,9 +296,13 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup, cancel: &Arc<AtomicBo
             saved = Some(Grants::load(&manifest, &dir, Policy::Ask, &asker));
         }
     }
+    options.services = fake.as_ref().map(Services::fake).unwrap_or_default();
     options.workbench = fake.clone().map(|f| f as Arc<dyn Workbench>);
     let mut run = Run {
         client: host::spawn(options),
+        bundle: Bundle::open(path).ok(),
+        files: scratch.0.join("selected"),
+        picks: 0,
         mirror: Mirror::default(),
         allow: test.allow,
         saved,
@@ -334,11 +343,11 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup, cancel: &Arc<AtomicBo
     }
     for text in &run.refused {
         out.console.push(format!(
-            "Not allowed in this test: {text} Run the space and allow it there first."
+            "Not allowed in this test: {text} Run the space and allow this there first."
         ));
     }
     if let Some(reason) = &run.mirror.crashed {
-        out.failures.push(format!("The space stopped: {reason}"));
+        out.failures.push(format!("Stopped: {reason}"));
     }
     for line in &run.mirror.console {
         let at = line.origin.as_deref();
@@ -361,6 +370,10 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup, cancel: &Arc<AtomicBo
 
 struct Run {
     client: Client,
+    /// The files that a step selects are copies out of the space, in this folder.
+    bundle: Option<Bundle>,
+    files: PathBuf,
+    picks: usize,
     mirror: Mirror,
     allow: Allow,
     saved: Option<Grants>,
@@ -387,8 +400,7 @@ impl Run {
                 };
                 let mut grants = Vec::new();
                 for row in &rows {
-                    // The test stands for Kubiq itself, so nothing real is behind those rows.
-                    let known = row.namespace == "kubiq"
+                    let known = FAKED.contains(&row.namespace.as_str())
                         || self.saved.as_ref().is_none_or(|s| s.covers(row));
                     if yes(&row.key) && !known {
                         self.refused.push(row.text.clone());
@@ -453,6 +465,63 @@ impl Run {
                 fake.set(body)?;
                 self.until(workbench::EVENT_GAP * 2, |r| r.closed);
             }
+            "pick" => {
+                let (pick, ask) = self.patient(|mirror| {
+                    let open = mirror.pick.as_ref();
+                    let other =
+                        |what: &PickWhat| yes_or_no(what) || matches!(what, PickWhat::Setup { .. });
+                    let open = open.filter(|p| !other(&p.ask.what));
+                    let open = open.ok_or("no dialog for a selection is open")?;
+                    Ok((open.id, open.ask.clone()))
+                })?;
+                let chosen = self.chosen(&ask, body)?;
+                let request = Request::Picked {
+                    instance: 1,
+                    pick,
+                    chosen: Chosen(chosen),
+                    remember: false,
+                    setup: None,
+                };
+                self.mirror.typed(&request);
+                self.send(request);
+            }
+            "start" => {
+                let yes = body.as_bool().ok_or("`start` takes `true` or `false`")?;
+                let (pick, first) = self.patient(|mirror| {
+                    let open = mirror.pick.as_ref();
+                    let found = open.and_then(|p| match &p.ask.what {
+                        PickWhat::Setup { start } => Some((p.id, start.first.clone())),
+                        _ => None,
+                    });
+                    found.ok_or("no dialog for the start of an agent is open".into())
+                })?;
+                let request = Request::Picked {
+                    instance: 1,
+                    pick,
+                    chosen: Chosen::default(),
+                    remember: false,
+                    setup: yes.then(|| Box::new(first)),
+                };
+                self.mirror.typed(&request);
+                self.send(request);
+            }
+            "confirm" => {
+                let yes = body.as_bool().ok_or("`confirm` takes `true` or `false`")?;
+                let pick = self.patient(|mirror| {
+                    let open = mirror.pick.as_ref().filter(|p| yes_or_no(&p.ask.what));
+                    let open = open.ok_or("no dialog for a confirmation is open")?;
+                    Ok(open.id)
+                })?;
+                let request = Request::Picked {
+                    instance: 1,
+                    pick,
+                    chosen: Chosen(yes.then(|| "yes".to_string()).into_iter().collect()),
+                    remember: false,
+                    setup: None,
+                };
+                self.mirror.typed(&request);
+                self.send(request);
+            }
             "expect" => return self.patient(|mirror| met(mirror, body)),
             _ => {
                 // What it needs can still be on its way, as for an expectation.
@@ -465,6 +534,40 @@ impl Run {
         }
         self.settle();
         Ok(())
+    }
+
+    /// The answer of a step `pick`: ids of the list, the value of a secret, or paths in the space. An
+    /// empty list cancels.
+    fn chosen(&mut self, ask: &PickAsk, body: &Value) -> Result<Vec<String>, String> {
+        let names: Vec<String> = match body {
+            Value::String(one) => vec![one.clone()],
+            _ => serde_json::from_value(body.clone())
+                .map_err(|_| "`pick` takes a list of names. An empty list cancels")?,
+        };
+        let PickWhat::File { select, .. } = &ask.what else {
+            return Ok(names);
+        };
+        let bundle = self
+            .bundle
+            .as_ref()
+            .ok_or("the files of the space are not readable")?;
+        let mut out = Vec::new();
+        for name in names {
+            self.picks += 1;
+            let folder = self.files.join(self.picks.to_string());
+            let last = name.trim_end_matches('/').rsplit('/').next();
+            let last = last.filter(|n| !["", ".", ".."].contains(n) && !n.contains('\\'));
+            let to = folder.join(last.ok_or_else(|| format!("`{name}` is not a file name"))?);
+            match select {
+                FileSelect::Save => std::fs::create_dir_all(&folder),
+                FileSelect::Folder => copy(bundle, name.trim_end_matches('/'), &to),
+                _ => std::fs::create_dir_all(&folder)
+                    .and_then(|_| std::fs::write(&to, bundle.read(&name)?)),
+            }
+            .map_err(|e| format!("`{name}` cannot be selected: {e}"))?;
+            out.push(to.to_string_lossy().into_owned());
+        }
+        Ok(out)
     }
 
     /// Try until it works, for a short time.
@@ -486,6 +589,24 @@ impl Run {
             }
         }
     }
+}
+
+/// Does the dialog ask for a yes, and for no entry of a list?
+fn yes_or_no(what: &PickWhat) -> bool {
+    matches!(what, PickWhat::Confirm { .. } | PickWhat::Site { .. })
+}
+
+/// Copy a folder out of a space. The bundle says no to a path that leaves it.
+fn copy(bundle: &Bundle, from: &str, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in bundle.list(from)? {
+        let (from, to) = (format!("{from}/{}", entry.name), to.join(&entry.name));
+        match entry.dir {
+            true => copy(bundle, &from, &to)?,
+            false => std::fs::write(to, bundle.read(&from)?)?,
+        }
+    }
+    Ok(())
 }
 
 /// Every text that a surface shows, with the bindings of an A2UI surface resolved.
@@ -544,7 +665,7 @@ pub fn met(mirror: &Mirror, want: &Value) -> Result<(), String> {
     ];
     let map = want.as_object().ok_or("`expect` needs an object")?;
     if let Some(key) = map.keys().find(|k| !known.contains(&k.as_str())) {
-        return Err(format!("`expect` does not know `{key}`"));
+        return Err(format!("`expect` has no key `{key}`"));
     }
     if map.keys().all(|k| k == "surface") {
         return match mirror.surfaces.contains_key(surface.unwrap_or_default()) {
@@ -566,18 +687,18 @@ pub fn met(mirror: &Mirror, want: &Value) -> Result<(), String> {
     if let Some(text) = want["toast"].as_str()
         && !mirror.toasts.iter().any(|t| t.contains(text))
     {
-        return Err(format!("no toast says `{text}`"));
+        return Err(format!("no toast with the text `{text}`"));
     }
     if let Some(text) = want["console"].as_str()
         && !mirror.console.iter().any(|l| l.text.contains(text))
     {
-        return Err(format!("no console line says `{text}`"));
+        return Err(format!("no console line with the text `{text}`"));
     }
     if let Some(text) = want["dialog"].as_str() {
         let front = serde_json::to_value(mirror.dialogs.first()).unwrap_or_default();
         let says = |key: &str| front[key].as_str().is_some_and(|t| t.contains(text));
         if !says("title") && !says("text") {
-            return Err(format!("no open dialog says `{text}`"));
+            return Err(format!("no dialog with the text `{text}` is open"));
         }
     }
     if let Some(at) = want["at"].as_str() {

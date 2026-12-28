@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::dialogs::{Reply, Show};
 use crate::html::{HtmlHost, HtmlOpen};
+use crate::picks;
 use crate::powers::{self, CallError, Env};
 use crate::process::{Life, WorkerMode};
 use crate::programs::{Notice, Programs};
@@ -23,8 +25,8 @@ use crate::proto::{
     self, ConsoleLine, Event, HostStats, InstanceId, Level, PowerStats, Stats, WorkerStats,
 };
 use crate::runtime::{
-    self, Book, Boot, CALL_ARGS_CAP, CONSOLE_LINE_CAP, CONSOLE_LINES_PER_STEP, EVENT_NAME_CAP,
-    Entry, HOT_CAP, MESSAGE_CAP, PENDING_CALLS_CAP, STACK_FRAMES, STACK_LINE_CAP, STATE_CAP,
+    self, Book, Boot, CONSOLE_LINE_CAP, CONSOLE_LINES_PER_STEP, EVAL_CAP, EVENT_NAME_CAP, Entry,
+    HOT_CAP, MESSAGE_CAP, PENDING_CALLS_CAP, STACK_FRAMES, STACK_LINE_CAP, STATE_CAP,
     STEP_BYTES_CAP, STEP_MESSAGES_CAP, StateStore, TIMERS_CAP, cut, loader,
 };
 use crate::scopes::SpaceScope;
@@ -138,8 +140,9 @@ struct Step {
 
 /// A call that waits for its answer.
 struct Call {
-    /// `fs`, `http`, `proc` or `kubiq`, for the counts. Empty for anything else.
+    /// `fs`, `http` and so on ([`power_of`]), for the counts. Empty for anything else.
     power: &'static str,
+    dialog: bool,
     began: Instant,
 }
 
@@ -223,7 +226,13 @@ fn power_of(op: &str) -> &'static str {
         Some("fs") => "fs",
         Some("http") => "http",
         Some("proc") => "proc",
-        Some("kubiq") => "kubiq",
+        // The picker of a project and of an agent is a part of this one.
+        Some("kubiq" | "projects") => "kubiq",
+        Some("connections") => "connections",
+        Some("secrets") => "secrets",
+        Some("agents") => "agents",
+        Some("shell") => "shell",
+        Some("tools") => "tools",
         _ => "",
     }
 }
@@ -414,6 +423,7 @@ impl Remote {
         self.credit.close();
         self.programs.stop();
         self.watcher.stop();
+        self.env.dialogs.close();
         for (surface, kind) in std::mem::take(&mut self.book.surfaces) {
             if kind == "html" {
                 self.html.close(self.instance, self.generation, &surface);
@@ -455,7 +465,7 @@ impl Remote {
     fn stage(&mut self, event: Event, bytes: usize) {
         if self.staged.len() >= STEP_MESSAGES_CAP || self.staged_bytes + bytes > STEP_BYTES_CAP {
             return self.fail(format!(
-                "The space sent more than {STEP_MESSAGES_CAP} messages or {} MiB in one step.",
+                "More than {STEP_MESSAGES_CAP} messages or {} MiB in one step.",
                 STEP_BYTES_CAP >> 20
             ));
         }
@@ -498,9 +508,7 @@ impl Remote {
                 return None;
             }
             Err(Lost::Broke(what)) => {
-                self.fail(format!(
-                    "The process of the space {what}. The host ended it."
-                ));
+                self.fail(format!("The process of the space was ended: {what}."));
                 return None;
             }
             Err(Lost::Closed) => {
@@ -531,9 +539,7 @@ impl Remote {
             }
             ToHost::Begin { .. } if self.step.is_some() => {
                 // A second start would give the step a new clock and a new count of lines.
-                self.fail(
-                    "The process of the space started a step inside a step. The host ended it.",
-                );
+                self.fail("The process of the space was ended: a step inside a step.");
             }
             ToHost::Begin { seq } => {
                 let by_user = self.owed.get(&seq).copied().unwrap_or(false);
@@ -618,7 +624,7 @@ impl Remote {
                     if self.staged_bytes + size > STEP_BYTES_CAP {
                         return {
                             self.fail(format!(
-                                "The space sent more than {} MiB in one step.",
+                                "More than {} MiB in one step.",
                                 STEP_BYTES_CAP >> 20
                             ));
                             None
@@ -695,7 +701,7 @@ impl Remote {
                 // The worker waits for each answer. One that asks again before the answer has
                 // left does not, and its answers would fill the memory of the host.
                 if self.replying.swap(true, Ordering::Relaxed) {
-                    self.fail("The process of the space asked again before it took the answer. The host ended it.");
+                    self.fail("The process of the space was ended: a second request before the answer to the first one was read.");
                     return None;
                 }
                 let began = Instant::now();
@@ -727,6 +733,17 @@ impl Remote {
                     self.inspected =
                         Some(serde_json::from_str(&text).unwrap_or_else(|_| json!({})));
                 }
+            }
+            ToHost::Evaluated { ask, ok, text } => {
+                let text = self.clean(cut(&text, EVAL_CAP));
+                let bytes = text.len();
+                let event = Event::Evaluated {
+                    instance: self.instance,
+                    ask,
+                    ok,
+                    text,
+                };
+                self.stage(event, bytes);
             }
             ToHost::Report { text } => {
                 if text.len() <= REPORT_CAP
@@ -768,12 +785,12 @@ impl Remote {
                 ),
             );
         }
-        if text.len() > CALL_ARGS_CAP || op.len() > 64 {
+        if text.len() > runtime::args_cap(&op) || op.len() > 64 {
             return refuse(
                 self,
                 format!(
                     "The arguments of a call are larger than {} MiB.",
-                    CALL_ARGS_CAP >> 20
+                    runtime::args_cap(&op) >> 20
                 ),
             );
         }
@@ -787,11 +804,15 @@ impl Remote {
             id,
             Call {
                 power,
+                dialog: op == "ui.dialog",
                 began: Instant::now(),
             },
         );
         let args: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if op == "ui.dialog" {
+            if let Err(e) = self.env.dialogs.may_open_own() {
+                return (self.answers)(id, Err(e));
+            }
             let spec = runtime::frame_ok("dialog", &args).and_then(|_| {
                 serde_json::from_value::<proto::Dialog>(args).map_err(|e| e.to_string())
             });
@@ -815,34 +836,80 @@ impl Remote {
             let result = self.watcher.watch(&self.env, &args, notice);
             let result = result.map_err(|e| powers::explain(&self.env, &op, e));
             (self.answers)(id, result);
-        } else if op == "proc.spawn" {
+        } else if picks::is_pick(&op) {
+            self.pick(id, op, args);
+        } else if op == "proc.spawn" || op == "shell.spawn" {
+            let prepare = match op.as_str() {
+                "proc.spawn" => powers::proc_ready,
+                _ => crate::shell::ready,
+            };
             let answers = self.answers.clone();
             let env = self.env.clone();
             let end = Box::new(move |result: Result<Value, CallError>| {
-                answers(
-                    id,
-                    result.map_err(|e| powers::explain(&env, "proc.spawn", e)),
-                )
+                answers(id, result.map_err(|e| powers::explain(&env, &op, e)))
             });
-            self.programs
-                .spawn(id, self.env.clone(), args, self.output.clone(), end);
+            let (env, output) = (self.env.clone(), self.output.clone());
+            self.programs.spawn(id, env, args, prepare, output, end);
         } else {
-            let (env, answers) = (self.env.clone(), self.answers.clone());
-            let spawned = std::thread::Builder::new()
-                .name("space-call".into())
-                .spawn(move || {
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        powers::run(&env, &op, &args)
-                    }))
+            let env = self.env.clone();
+            self.on_thread(id, move || powers::run(&env, &op, &args));
+        }
+    }
+
+    /// Do `work` off the loop of the instance. Its answer goes to the call `id`.
+    fn on_thread(&self, id: u64, work: impl FnOnce() -> Result<Value, CallError> + Send + 'static) {
+        let answers = self.answers.clone();
+        let spawned = std::thread::Builder::new()
+            .name("space-call".into())
+            .spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
                     .unwrap_or_else(|_| Err(CallError::fail("The call failed inside the host.")));
-                    answers(id, result);
-                });
-            if spawned.is_err() {
-                (self.answers)(
-                    id,
-                    Err(CallError::fail("The host cannot start a worker thread.")),
-                );
-            }
+                answers(id, result);
+            });
+        if spawned.is_err() {
+            (self.answers)(
+                id,
+                Err(CallError::fail("The host cannot start a worker thread.")),
+            );
+        }
+    }
+
+    /// A call that opens a dialog of Kubiq. It takes its turn here, so the first call is the first one,
+    /// and waits on its thread.
+    fn pick(&mut self, id: u64, op: String, args: Value) {
+        let env = self.env.clone();
+        let turn = match picks::claim(&env, &op, &args) {
+            Ok(turn) => turn,
+            Err(e) => return (self.answers)(id, Err(e)),
+        };
+        self.on_thread(id, move || {
+            let result = picks::run(&env, turn, &op, &args);
+            result.map_err(|e| powers::explain(&env, &op, e))
+        });
+    }
+
+    /// The answer of the user to the dialog `pick`. An answer to another one does nothing.
+    pub fn picked(&mut self, pick: u64, reply: Reply) -> bool {
+        self.env.dialogs.answer(pick, reply)
+    }
+
+    /// The dialog that the window shows for this runtime.
+    pub fn open_pick(&self) -> Option<u64> {
+        self.env.dialogs.open()
+    }
+
+    /// Tell the window about the dialogs that opened, and about the ones that nobody waits for.
+    pub fn show_dialogs(&mut self) {
+        for show in self.env.dialogs.take() {
+            let instance = self.instance;
+            self.out.push(match show {
+                Show::Open(pick, ask) => Event::Pick {
+                    instance,
+                    pick,
+                    ask,
+                },
+                Show::Over(pick) => Event::PickOver { instance, pick },
+            });
         }
     }
 
@@ -871,7 +938,7 @@ impl Remote {
                     ));
                 }
                 if self.book.surfaces.get(&surface).map(String::as_str) != Some("html") {
-                    return Err(format!("\"{}\" is no HTML surface.", cut(&surface, 128)));
+                    return Err(format!("`{}` is no HTML surface.", cut(&surface, 128)));
                 }
                 let page = crate::paths::normalize(&page)
                     .filter(|p| !p.is_empty())
@@ -956,6 +1023,16 @@ impl Remote {
         });
     }
 
+    /// The answer to `ui.dialog`. It reaches no other call: the answer of a power is the host's own.
+    pub fn answer_dialog(&mut self, dialog: u64, value: Value) -> bool {
+        if !self.calls.get(&dialog).is_some_and(|c| c.dialog) {
+            return false;
+        }
+        let yes = !matches!(value, Value::Null | Value::Bool(false));
+        self.env.dialogs.answered_own(yes);
+        self.answer(dialog, Ok(value))
+    }
+
     /// The answer of a power call or of a dialog. False when this runtime did not ask.
     pub fn answer(&mut self, call: u64, result: Result<Value, CallError>) -> bool {
         let Some(asked) = self.calls.remove(&call) else {
@@ -1007,11 +1084,12 @@ impl Remote {
         Some(bytes)
     }
 
-    /// The console's prompt. The answer goes to the console as an `Eval` line.
-    pub fn eval(&mut self, source: &str) {
+    /// The console's prompt. The answer goes to the console as an `Eval` line, and to `ask`.
+    pub fn eval(&mut self, source: &str, ask: Option<u64>) {
         let seq = self.ask(false);
         self.tell(ToWorker::Eval {
             seq,
+            ask: ask.unwrap_or(0),
             source: source.into(),
         });
     }
@@ -1183,7 +1261,7 @@ impl Remote {
                 + MEMORY_MARGIN;
             if self.life.rss().is_some_and(|rss| rss > most) {
                 return self.fail(format!(
-                    "The process of the space used more than {} MiB of memory. The host ended it.",
+                    "The process of the space was ended: more than {} MiB of memory used.",
                     most >> 20
                 ));
             }
@@ -1196,7 +1274,7 @@ impl Remote {
         }
         if self.unread.load(Ordering::Relaxed) > UNREAD_CAP {
             return self.fail(
-                "The process of the space does not read what the host sends. The host ended it.",
+                "The process of the space was ended: the messages of the host were not read.",
             );
         }
         let late = match &self.step {
@@ -1217,7 +1295,7 @@ impl Remote {
             let ms = limit.as_millis();
             self.fail(match self.step.is_some() {
                 true => format!("A step did not end. The limit of a step is {ms} ms, and the host ended the process of the space {} ms after it.", STEP_MARGIN.as_millis()),
-                false => "The process of the space did not answer. The host ended it.".into(),
+                false => "The process of the space was ended: no answer from it.".into(),
             });
         }
     }
@@ -1286,14 +1364,14 @@ fn read_frame(reader: &mut Box<dyn Read + Send>) -> (usize, Result<ToHost, Lost>
     match wire::read(reader, wire::FRAME_CAP) {
         Ok(body) => {
             let frame = ToHost::decode(&body)
-                .map_err(|_| Lost::Broke("sent a frame that the host cannot read".into()));
+                .map_err(|_| Lost::Broke("a frame that is not readable".into()));
             (body.len() + 4, frame)
         }
         Err(ReadError::TooLarge(n)) => {
             let what = match n {
-                0 => "sent an empty frame".to_string(),
+                0 => "an empty frame".to_string(),
                 n => format!(
-                    "sent a frame of {} KiB, and a frame holds {} KiB",
+                    "a frame of {} KiB, and the limit is {} KiB",
                     n >> 10,
                     wire::FRAME_CAP >> 10
                 ),

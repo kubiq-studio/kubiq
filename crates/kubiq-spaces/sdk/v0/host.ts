@@ -21,7 +21,10 @@ export interface Host {
   htmlAnswer(surface: string, call: number, ok: boolean, json: string): void;
   now(): number;
   uuid(): string;
+  toBase64(bytes: Uint8Array): string | null | undefined;
+  fromBase64(text: string): Uint8Array;
   info(): string;
+  evaluated(ask: number, ok: boolean, text: string): void;
   setDispatch(dispatch: Function, evaluate: Function): void;
 }
 

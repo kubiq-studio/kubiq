@@ -47,14 +47,15 @@
 //! remote MCP server that needs a sign-in, with a token the harness never holds. Its refusals are
 //! 403s, never 401s, and no `/.well-known/*` path is served at all. [`super::proxy`] owns it.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use agent_manager::mcp::{McpSecurity, Reject, RequestHeaders};
 use kubiq_proto::ask::{ASK_PARK_SECS, ASK_TIMEOUT_SECS};
-use kubiq_proto::bus::Voice;
+use kubiq_proto::bus::{ClientId, Voice};
+use kubiq_proto::ids::ProjectId;
 use serde_json::{Value, json};
 
 use super::catalogue::{self, ServerSpec};
@@ -72,6 +73,144 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// names, because it implements the same subset.
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
+/// Every handler behind the listener, and the one place that decides which of them answers a call.
+///
+/// An agent reaches it through the listener. A space reaches it through the power `tools`
+/// (`crate::spaces`), so both get the same handler and the same rules.
+pub struct Desk {
+    voice: Voice,
+    work: Option<WorkAccess>,
+    plan: Option<PlanReach>,
+    mission: Option<MissionReach>,
+    kb: Option<KbReach>,
+    help: Option<HelpReach>,
+    ask: Option<AskReach>,
+    #[cfg_attr(not(feature = "db"), allow(dead_code))]
+    sql: Option<SqlReach>,
+    archify: Option<ArchifyReach>,
+    browser: Option<BrowserReach>,
+    remote: Option<RemoteReach>,
+    services: Vec<ServiceReach>,
+}
+
+/// What a call that must not run on the listener's thread holds while it runs: its slot, for a
+/// server that takes only so many calls at once.
+pub(crate) struct Lane {
+    _slot: Option<Box<dyn std::any::Any + Send>>,
+}
+
+impl Desk {
+    /// Where a call to `server` runs: `None` on the thread of the caller, a [`Lane`] on a thread of
+    /// its own. The error says that the server is busy: the call is refused rather than queued.
+    ///
+    /// - A service (`ServiceReach`: the runbooks, …) may read a log or take its own lock.
+    /// - A diagram can compile for a second (`D138`, `D202`). Its reach is a mailbox, so there is
+    ///   nothing to bound.
+    /// - A browser call waits on a window, a remote call on a drone, and a SQL call on a database.
+    ///   Each has a cap (`D202`, `D226`).
+    pub(crate) fn lane(&self, server: &str) -> Result<Option<Lane>, String> {
+        let free = Ok(Some(Lane { _slot: None }));
+        let held = |slot: Box<dyn std::any::Any + Send>| Ok(Some(Lane { _slot: Some(slot) }));
+        let busy = |cap: usize, what: &str| {
+            Err(format!(
+                "busy: {cap} {what} calls are already running; wait for one to finish and retry"
+            ))
+        };
+        if self.services.iter().any(|s| s.slug == server) {
+            return free;
+        }
+        match server {
+            catalogue::KUBIQ_ARCHIFY if self.archify.is_some() => free,
+            catalogue::KUBIQ_BROWSER => match self.browser.as_ref().map(BrowserReach::claim) {
+                None => Ok(None),
+                Some(Some(slot)) => held(Box::new(slot)),
+                Some(None) => busy(super::browser::MAX_CALLS, "browser"),
+            },
+            catalogue::KUBIQ_REMOTE => match self.remote.as_ref().map(RemoteReach::claim) {
+                None => Ok(None),
+                Some(Some(slot)) => held(Box::new(slot)),
+                Some(None) => busy(super::remote::MAX_CALLS, "remote"),
+            },
+            #[cfg(feature = "db")]
+            catalogue::KUBIQ_SQL_READ | catalogue::KUBIQ_SQL_WRITE => {
+                match self.sql.as_ref().map(SqlReach::claim) {
+                    None => Ok(None),
+                    Some(Some(slot)) => held(Box::new(slot)),
+                    Some(None) => busy(super::sql::MAX_CALLS, "SQL"),
+                }
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The databases, for the list that the user of a space selects from.
+    #[cfg(all(feature = "db", feature = "spaces"))]
+    pub(crate) fn databases(&self) -> Option<crate::db::AgentDb> {
+        self.sql.as_ref().map(|sql| sql.db.clone())
+    }
+
+    /// Run the handler of one tool on this thread. The caller holds the [`Lane`] of the server.
+    pub(crate) fn call(
+        &self,
+        server: &str,
+        tool: &str,
+        arguments: &Value,
+        facts: &AgentFacts,
+    ) -> Result<Value, String> {
+        if let Some(service) = self.services.iter().find(|s| s.slug == server) {
+            return (service.call)(tool, arguments, facts);
+        }
+        match (server, &self.browser, &self.remote) {
+            (catalogue::KUBIQ_BROWSER, Some(reach), _) => {
+                super::browser::call(tool, arguments, facts, &self.voice, reach)
+            }
+            (catalogue::KUBIQ_REMOTE, _, Some(reach)) => {
+                super::remote::call(tool, arguments, facts, &self.voice, reach)
+            }
+            _ => super::tools::call(
+                server,
+                tool,
+                arguments,
+                facts,
+                &self.voice,
+                self.work.as_ref(),
+                self.plan.as_ref(),
+                self.mission.as_ref(),
+                self.kb.as_ref(),
+                self.help.as_ref(),
+                self.ask.as_ref(),
+                self.sql.as_ref(),
+                self.archify.as_ref(),
+            ),
+        }
+    }
+
+    /// The tabs of the browser that `window` has in `project`, for a dialog: the id, the title and the
+    /// address.
+    #[cfg_attr(not(feature = "spaces"), allow(dead_code))]
+    pub(crate) fn browser_tabs(
+        &self,
+        window: ClientId,
+        project: ProjectId,
+    ) -> Result<Vec<(String, String, String)>, String> {
+        let reach = self.browser.as_ref().ok_or(crate::browser::NO_WINDOW)?;
+        super::browser::space::tabs(window, project, &self.voice, reach)
+    }
+
+    /// The outcome of [`Self::call`] as MCP sends it: a picture as a picture, and else a text.
+    fn shape(&self, server: &str, tool: &str, result: Result<Value, String>) -> Value {
+        let service = self.services.iter().any(|s| s.slug == server);
+        let picture = match &result {
+            Ok(value) if service => value.get("png_base64").is_some(),
+            _ => server == catalogue::KUBIQ_BROWSER && tool == "browser_screenshot",
+        };
+        match picture {
+            true => image_result(result),
+            false => tool_result_for(server, result),
+        }
+    }
+}
+
 /// The running listener: where it is bound, and the thread serving it.
 ///
 /// Held by the coordinator for the life of the process, the way [`crate::files::Files`] and the
@@ -81,6 +220,7 @@ pub struct Serving {
     port: u16,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
+    desk: Weak<Desk>,
 }
 
 impl Serving {
@@ -92,6 +232,12 @@ impl Serving {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// The handlers, for a caller inside this process. The thread of the listener owns them, so they
+    /// go with it, and a service among them can hold this.
+    pub fn desk(&self) -> Weak<Desk> {
+        self.desk.clone()
     }
 }
 
@@ -145,34 +291,31 @@ pub fn start(
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = Arc::clone(&stop);
+    let desk = Arc::new(Desk {
+        voice,
+        work,
+        plan,
+        mission,
+        kb,
+        help,
+        ask,
+        sql,
+        archify,
+        browser,
+        remote,
+        services,
+    });
+    let held = Arc::downgrade(&desk);
     let handle = std::thread::Builder::new()
         .name("kubiq-mcp".to_string())
-        .spawn(move || {
-            serve(
-                http,
-                port,
-                registry,
-                voice,
-                work,
-                plan,
-                mission,
-                kb,
-                help,
-                ask,
-                sql,
-                archify,
-                browser,
-                remote,
-                services,
-                stop_thread,
-            )
-        })
+        .spawn(move || serve(http, port, registry, desk, stop_thread))
         .expect("the MCP listener thread");
 
     Ok(Serving {
         port,
         stop,
         handle: Some(handle),
+        desk: held,
     })
 }
 
@@ -183,44 +326,16 @@ pub fn start(
 /// **Except one.** `kubiq-ask`'s tool waits for a person, and a request that waits here is every
 /// other agent's tool calls waiting behind it. [`handle`] moves that one request onto a thread of
 /// its own and comes straight back, which is what keeps this loop the cheap thing it is (`D138`).
-#[allow(clippy::too_many_arguments)]
 fn serve(
     http: tiny_http::Server,
     port: u16,
     registry: Registry,
-    voice: Voice,
-    work: Option<WorkAccess>,
-    plan: Option<PlanReach>,
-    mission: Option<MissionReach>,
-    kb: Option<KbReach>,
-    help: Option<HelpReach>,
-    ask: Option<AskReach>,
-    sql: Option<SqlReach>,
-    archify: Option<ArchifyReach>,
-    browser: Option<BrowserReach>,
-    remote: Option<RemoteReach>,
-    services: Vec<ServiceReach>,
+    desk: Arc<Desk>,
     stop: Arc<AtomicBool>,
 ) {
     while !stop.load(Ordering::SeqCst) {
         match http.recv_timeout(POLL_INTERVAL) {
-            Ok(Some(request)) => handle(
-                request,
-                port,
-                &registry,
-                &voice,
-                work.as_ref(),
-                plan.as_ref(),
-                mission.as_ref(),
-                kb.as_ref(),
-                help.as_ref(),
-                ask.as_ref(),
-                sql.as_ref(),
-                archify.as_ref(),
-                browser.as_ref(),
-                remote.as_ref(),
-                &services,
-            ),
+            Ok(Some(request)) => handle(request, port, &registry, &desk),
             Ok(None) => continue,
             Err(_) => break,
         }
@@ -229,24 +344,7 @@ fn serve(
 
 /// Resolve the address, then speak the protocol. Never panics on anything a client sent: the worst
 /// a malformed request gets is a parse error, and the worst a wrong address gets is a 404.
-#[allow(clippy::too_many_arguments)]
-fn handle(
-    mut request: tiny_http::Request,
-    port: u16,
-    registry: &Registry,
-    voice: &Voice,
-    work: Option<&WorkAccess>,
-    plan: Option<&PlanReach>,
-    mission: Option<&MissionReach>,
-    kb: Option<&KbReach>,
-    help: Option<&HelpReach>,
-    ask: Option<&AskReach>,
-    sql: Option<&SqlReach>,
-    archify: Option<&ArchifyReach>,
-    browser: Option<&BrowserReach>,
-    remote: Option<&RemoteReach>,
-    services: &[ServiceReach],
-) {
+fn handle(mut request: tiny_http::Request, port: u16, registry: &Registry, desk: &Arc<Desk>) {
     // Host and Origin first: a browser learns nothing, not even whether the path has a shape.
     if let Err(reject) = check_caller(&request, port) {
         tracing::debug!("an MCP request was refused: {reject}");
@@ -323,7 +421,7 @@ fn handle(
         && spec.name == catalogue::KUBIQ_ASK
         && method == "tools/call"
         && params.get("name").and_then(Value::as_str) == Some("ask_user_question_parked")
-        && let Some(reach) = ask
+        && let Some(reach) = &desk.ask
     {
         // **Whether this client can be told the call is still alive.** MCP's progress
         // notifications travel on the stream the request was made on, so both halves have to be
@@ -343,7 +441,7 @@ fn handle(
             asks: Arc::clone(&reach.asks),
             armed: Arc::clone(&reach.armed),
         };
-        let voice = voice.clone();
+        let voice = desk.voice.clone();
         let arguments = params
             .get("arguments")
             .cloned()
@@ -360,223 +458,37 @@ fn handle(
         return;
     }
 
-    // A service's call (`ServiceReach`: the runbooks, …) is answered by the service, on a thread of
-    // its own: it may read a log or take the service's lock, and the listener must stay free.
-    if method == "tools/call"
-        && let Some(service) = services.iter().find(|s| s.slug == spec.name)
-    {
-        let service = service.clone();
-        let name = params
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let arguments = params
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        let spawned = std::thread::Builder::new()
-            .name(format!("{}-call", service.slug))
-            .spawn(move || {
-                let result = (service.call)(&name, &arguments, &facts);
-                let result = match &result {
-                    Ok(value) if value.get("png_base64").is_some() => image_result(result),
-                    _ => tool_result_for(service.slug, result),
-                };
-                let _ = request.respond(json_response(&envelope(&id, result)));
-            });
-        if let Err(error) = spawned {
-            tracing::error!("a service call could not be served on a thread of its own: {error}");
-        }
-        return;
-    }
-
-    // A diagram call can compile for a second, so it is served on a thread of its own as well
-    // (`D138`, `D202`); its reach is a mailbox, so there is nothing to bound.
-    if spec.name == catalogue::KUBIQ_ARCHIFY
-        && method == "tools/call"
-        && let Some(reach) = archify
-    {
-        let reach = reach.clone();
-        let voice = voice.clone();
-        let name = params
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let arguments = params
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        let spawned = std::thread::Builder::new()
-            .name("kubiq-archify-call".to_string())
-            .spawn(move || {
-                let result = super::tools::call(
-                    catalogue::KUBIQ_ARCHIFY,
-                    &name,
-                    &arguments,
-                    &facts,
-                    &voice,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    Some(&reach),
-                );
-                let _ = request.respond(json_response(&envelope(&id, tool_result(result))));
-            });
-        if let Err(error) = spawned {
-            tracing::error!("a diagram call could not be served on a thread of its own: {error}");
-        }
-        return;
-    }
-
-    // A browser call waits on a window's reply, up to `BROWSER_TIMEOUT_SECS` (and a
-    // `browser_wait_load` for longer), so it is served on a thread of its own like the diagram
-    // calls, at most [`browser::MAX_CALLS`] at once; beyond that it is refused as busy, the SQL
-    // servers' rule (`D202`).
-    if spec.name == catalogue::KUBIQ_BROWSER
-        && method == "tools/call"
-        && let Some(reach) = browser
-    {
-        let Some(slot) = reach.claim() else {
-            let busy = tool_error(&format!(
-                "busy: {} browser calls are already running; wait for one to finish and retry",
-                super::browser::MAX_CALLS
-            ));
-            let _ = request.respond(json_response(&envelope(&id, busy)));
-            return;
+    // A call that can take long is served on a thread of its own, because the listener must stay free
+    // ([`Desk::lane`]).
+    if method == "tools/call" {
+        let lane = match desk.lane(spec.name) {
+            Ok(lane) => lane,
+            Err(busy) => {
+                let _ = request.respond(json_response(&envelope(&id, tool_error(&busy))));
+                return;
+            }
         };
-        let reach = reach.clone();
-        let voice = voice.clone();
-        let name = params
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let arguments = params
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        let spawned = std::thread::Builder::new()
-            .name("kubiq-browser-call".to_string())
-            .spawn(move || {
-                let _slot = slot;
-                let result = super::browser::call(&name, &arguments, &facts, &voice, &reach);
-                let result = match name.as_str() {
-                    "browser_screenshot" => image_result(result),
-                    _ => tool_result(result),
-                };
-                let _ = request.respond(json_response(&envelope(&id, result)));
-            });
-        if let Err(error) = spawned {
-            tracing::error!("a browser call could not be served on a thread of its own: {error}");
-        }
-        return;
-    }
-
-    // A remote call waits on a drone through a window — a `remote_run` for as long as its own
-    // timeout — so it is served exactly as a browser call is: a thread of its own, at most
-    // [`remote::MAX_CALLS`] at once, the next refused as busy (`D202`, `D226`).
-    if spec.name == catalogue::KUBIQ_REMOTE
-        && method == "tools/call"
-        && let Some(reach) = remote
-    {
-        let Some(slot) = reach.claim() else {
-            let busy = tool_error(&format!(
-                "busy: {} remote calls are already running; wait for one to finish and retry",
-                super::remote::MAX_CALLS
-            ));
-            let _ = request.respond(json_response(&envelope(&id, busy)));
+        if let Some(lane) = lane {
+            let desk = Arc::clone(desk);
+            let server = spec.name;
+            let (name, arguments) = called(&params);
+            let spawned = std::thread::Builder::new()
+                .name(format!("{server}-call"))
+                .spawn(move || {
+                    let _lane = lane;
+                    let result = desk.call(server, &name, &arguments, &facts);
+                    let result = desk.shape(server, &name, result);
+                    let _ = request.respond(json_response(&envelope(&id, result)));
+                });
+            if let Err(error) = spawned {
+                // The request went into the closure and is dropped with it, closing the connection.
+                tracing::error!(mcp = %server, "a call could not be served on a thread of its own: {error}");
+            }
             return;
-        };
-        let reach = reach.clone();
-        let voice = voice.clone();
-        let name = params
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let arguments = params
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        let spawned = std::thread::Builder::new()
-            .name("kubiq-remote-call".to_string())
-            .spawn(move || {
-                let _slot = slot;
-                let result = super::remote::call(&name, &arguments, &facts, &voice, &reach);
-                let _ = request.respond(json_response(&envelope(&id, tool_result(result))));
-            });
-        if let Err(error) = spawned {
-            tracing::error!("a remote call could not be served on a thread of its own: {error}");
         }
-        return;
     }
 
-    // The SQL servers' calls wait on a database, so each is served on a thread of its own, at most
-    // [`sql::MAX_CALLS`] at once; beyond that the call is refused as busy rather than queued (`D202`).
-    #[cfg(feature = "db")]
-    if matches!(
-        spec.name,
-        catalogue::KUBIQ_SQL_READ | catalogue::KUBIQ_SQL_WRITE
-    ) && method == "tools/call"
-        && let Some(reach) = sql
-    {
-        let Some(slot) = reach.claim() else {
-            let busy = tool_error(&format!(
-                "busy: {} SQL calls are already running; wait for one to finish and retry",
-                super::sql::MAX_CALLS
-            ));
-            let _ = request.respond(json_response(&envelope(&id, busy)));
-            return;
-        };
-        let reach = reach.clone();
-        let voice = voice.clone();
-        let server = spec.name;
-        let name = params
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let arguments = params
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        let spawned = std::thread::Builder::new()
-            .name("kubiq-sql-call".to_string())
-            .spawn(move || {
-                let _slot = slot;
-                let result = super::tools::call(
-                    server,
-                    &name,
-                    &arguments,
-                    &facts,
-                    &voice,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    Some(&reach),
-                    None,
-                );
-                let _ = request.respond(json_response(&envelope(&id, tool_result(result))));
-            });
-        if let Err(error) = spawned {
-            // The request went into the closure and is dropped with it, closing the connection.
-            tracing::error!("a SQL call could not be served on a thread of its own: {error}");
-        }
-        return;
-    }
-
-    let response = match dispatch(
-        method, params, spec, &facts, voice, work, plan, mission, kb, help, ask, sql, archify,
-    ) {
+    let response = match dispatch(method, params, spec, &facts, desk) {
         Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
         Err((code, message)) => {
             json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
@@ -629,21 +541,12 @@ fn route(url: &str) -> Option<(String, String)> {
 /// A failing *tool* is not an error here: it comes back as `isError` inside a normal result,
 /// because that is the failure a model is meant to read and correct. A method this server does not
 /// implement is `-32601`, which is a client that is speaking a protocol we do not.
-#[allow(clippy::too_many_arguments)]
 fn dispatch(
     method: &str,
     params: Value,
     spec: &ServerSpec,
     facts: &AgentFacts,
-    voice: &Voice,
-    work: Option<&WorkAccess>,
-    plan: Option<&PlanReach>,
-    mission: Option<&MissionReach>,
-    kb: Option<&KbReach>,
-    help: Option<&HelpReach>,
-    ask: Option<&AskReach>,
-    sql: Option<&SqlReach>,
-    archify: Option<&ArchifyReach>,
+    desk: &Desk,
 ) -> Result<Value, (i64, String)> {
     match method {
         "initialize" => Ok(json!({
@@ -653,18 +556,22 @@ fn dispatch(
         })),
         "tools/list" => Ok(json!({"tools": spec.tool_list()})),
         "tools/call" => {
-            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let arguments = params
-                .get("arguments")
-                .cloned()
-                .unwrap_or_else(|| json!({}));
-            Ok(tool_result_for(spec.name, super::tools::call(
-                spec.name, name, &arguments, facts, voice, work, plan, mission, kb, help, ask, sql,
-                archify,
-            )))
+            let (name, arguments) = called(&params);
+            let result = desk.call(spec.name, &name, &arguments, facts);
+            Ok(desk.shape(spec.name, &name, result))
         }
         _ => Err((-32601, format!("method not found: {method}"))),
     }
+}
+
+/// The tool and the arguments that a `tools/call` names.
+fn called(params: &Value) -> (String, Value) {
+    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    let arguments = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    (name.to_string(), arguments)
 }
 
 /// A JSON-RPC parse error (`-32700`). Nothing recoverable identifies the call, so `id` is null,
@@ -1019,6 +926,7 @@ mod tests {
             mission: None,
             remote: None,
             may_create_workspace: false,
+            space_user: None,
             key: KEY.to_string(),
             name: "claude 1".to_string(),
             harness: "Claude Code".to_string(),

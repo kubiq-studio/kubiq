@@ -21,10 +21,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::settings::AgentHome;
 use kubiq_proto::work::AgentId;
+use serde::{Deserialize, Serialize};
 
 /// The file, inside a conversation's own directory under the sessions root.
 const FILE: &str = "conversation.json";
@@ -56,6 +56,9 @@ pub struct ConversationRecord {
     /// this was called `profile` (`D174`), so a resumed conversation keeps what it started from.
     #[serde(default, alias = "profile")]
     pub definition: Option<String>,
+    /// As [`crate::agent::ConverseOptions::bare`].
+    #[serde(default)]
+    pub bare: bool,
     /// What the pickers settled on. Empty and absent both mean "whatever the harness defaults to",
     /// which is the convention the coordinator's `chosen_*` fields already read by.
     #[serde(default)]
@@ -331,6 +334,7 @@ mod tests {
             cwd: PathBuf::from("/tmp/project"),
             account: Some("work".to_string()),
             definition: None,
+            bare: false,
             model: Some("sonnet".to_string()),
             thinking: None,
             mode: None,

@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::ProjectId;
+use crate::ids::{ProjectId, SessionId};
 use crate::work::{Activity, AgentId};
 
 pub use kubiq_spaces::manifest::Manifest;
@@ -28,6 +28,26 @@ pub enum SpacesRequest {
     /// What the window shows now. A space may see the current project and the state of its agents,
     /// and only the window reads that out of a conversation.
     Look { look: Look },
+    /// The answer to [`SpacesEvent::Picture`]. The error is a sentence for the agent.
+    Picture {
+        ticket: u64,
+        result: Box<Result<Picture, String>>,
+    },
+}
+
+/// A picture of a space, or of one view of it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Picture {
+    /// In pixels of the picture.
+    pub width: u32,
+    pub height: u32,
+    /// The pixels of the picture for each logical pixel of the interface.
+    pub scale: f32,
+    /// What the picture does not show, in sentences.
+    pub notes: Vec<String>,
+    #[serde(with = "serde_bytes")]
+    pub png: Vec<u8>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -36,6 +56,11 @@ pub struct Look {
     /// The project in front. For a linked workspace it is the project that owns it.
     pub project: Option<ProjectId>,
     pub agents: Vec<LookAgent>,
+    /// The session of the window, for an agent that a space starts in it.
+    pub session: Option<SessionId>,
+    /// The roots that the window holds, the one in front first. An agent can start only in one of
+    /// them, because the window shows no other.
+    pub open: Vec<ProjectId>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -58,6 +83,27 @@ pub enum SpacesEvent {
     Show {
         path: String,
         project: ProjectId,
+    },
+    /// An agent stops a space of its project. The window closes the tab, as the × does, and asks
+    /// the engine to end the space.
+    Stop {
+        instance: InstanceId,
+    },
+    /// A space starts this agent. [`crate::messages::Message::ConversationStarted`] follows. A
+    /// headless one gets no tab, and is in the lists of the agents as any other.
+    Agent {
+        agent: AgentId,
+        headless: bool,
+    },
+    /// An agent asks for a picture of a space of its project. The window brings the view to the
+    /// front and answers with [`SpacesRequest::Picture`] and this ticket.
+    Picture {
+        ticket: u64,
+        instance: InstanceId,
+        /// The id of a panel or of a surface. `None` is the whole space.
+        view: Option<String>,
+        /// The longest side of the picture, in pixels.
+        max: u32,
     },
 }
 
@@ -124,5 +170,29 @@ mod tests {
             panic!()
         };
         assert!(matches!(*event, Event::HtmlFrame { png, .. } if *png == [0, 159, 146, 150]));
+
+        let sent = Picture {
+            width: 2,
+            height: 3,
+            scale: 1.5,
+            notes: vec!["A part is blank.".into()],
+            png: vec![0, 159, 146, 150],
+        };
+        for result in [Ok(sent), Err("No picture.".to_string())] {
+            let answer = SpacesRequest::Picture {
+                ticket: 7,
+                result: Box::new(result.clone()),
+            };
+            let bytes = rmp_serde::to_vec_named(&answer).unwrap();
+            let back: SpacesRequest = rmp_serde::from_slice(&bytes).unwrap();
+            let SpacesRequest::Picture {
+                ticket: 7,
+                result: heard,
+            } = back
+            else {
+                panic!()
+            };
+            assert_eq!(*heard, result);
+        }
     }
 }

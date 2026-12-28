@@ -1162,6 +1162,7 @@ impl Inner {
             project,
             conn,
             session,
+            None,
             job,
         );
     }
@@ -1178,11 +1179,22 @@ impl Inner {
         session: Option<DbSessionId>,
         job: Job,
     ) {
-        self.submit_in(reply, project_path, None, key, project, conn, session, job);
+        self.submit_in(
+            reply,
+            project_path,
+            None,
+            key,
+            project,
+            conn,
+            session,
+            None,
+            job,
+        );
     }
 
     /// [`Self::submit_to`] in one workspace. A session whose dial bound a workspace serves that
-    /// workspace only: a job from another one closes it, and the next dial binds again (§11).
+    /// workspace only: a job from another one closes it, and the next dial binds again (§11). A new
+    /// session with a `pin` dials only a connection that still has this definition.
     #[allow(clippy::too_many_arguments)]
     fn submit_in(
         &self,
@@ -1193,6 +1205,7 @@ impl Inner {
         project: ProjectId,
         conn: DbConnId,
         session: Option<DbSessionId>,
+        pin: Option<Box<store::StoredConnection>>,
         mut job: Job,
     ) {
         let folder = workspace.as_ref().map(|ws| ws.folder.clone());
@@ -1217,6 +1230,7 @@ impl Inner {
             ms_server: Default::default(),
             workspace: workspace.clone(),
             bound: Default::default(),
+            pin: pin.clone(),
         };
         for _ in 0..2 {
             let sent = {

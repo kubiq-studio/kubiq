@@ -14,9 +14,11 @@ pub fn pages() -> Vec<(&'static str, &'static str)> {
     guide
         .chain(line.types.iter().copied())
         .chain([("space.schema.json", crate::manifest_edit::SCHEMA)])
-        .chain(EXAMPLE_PAGES.iter().filter_map(|(name, at)| {
-            Some((*name, std::str::from_utf8(EXAMPLES[*at].1).ok()?))
-        }))
+        .chain(
+            EXAMPLE_PAGES
+                .iter()
+                .filter_map(|(name, at)| Some((*name, std::str::from_utf8(EXAMPLES[*at].1).ok()?))),
+        )
         .collect()
 }
 

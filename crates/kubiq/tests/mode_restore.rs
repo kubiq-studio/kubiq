@@ -304,9 +304,51 @@ impl Fixture {
                     url: url.to_string(),
                     new_tab: true,
                 },
+                space: None,
             },
             cx,
         );
+    }
+
+    /// A space sends a command, with the tabs that it may use. The answer of the window comes back.
+    fn space_says(
+        &self,
+        cmd: kubiq_proto::browser::BrowserCmd,
+        tabs: &[&str],
+        cx: &mut TestAppContext,
+    ) -> Result<serde_json::Value, String> {
+        let req_id = kubiq_proto::ids::BrowserReqId::generate();
+        let space = kubiq_proto::browser::SpaceReach {
+            name: "Board".to_string(),
+            tabs: tabs.iter().map(|tab| tab.to_string()).collect(),
+            sites: vec!["https://a.test".to_string()],
+        };
+        self.deliver(
+            Message::BrowserCommand {
+                project_id: self.project,
+                req_id,
+                cmd,
+                space: Some(Box::new(space)),
+            },
+            cx,
+        );
+        while let Ok(event) = self
+            .host
+            .recv_timeout(std::time::Duration::from_millis(500))
+        {
+            if let bus::FromClient::Said {
+                message:
+                    Message::BrowserReply {
+                        req_id: of, result, ..
+                    },
+                ..
+            } = event
+                && of == req_id
+            {
+                return result.map(|text| serde_json::from_str(&text).expect("JSON"));
+            }
+        }
+        panic!("the window gave no answer");
     }
 
     /// Long enough for a full screen state to count as settled.
@@ -1854,6 +1896,105 @@ fn a_page_opened_in_the_background_waits_for_its_project(cx: &mut TestAppContext
     assert!(fixture.sees(&PanelKind::item("src/z.rs"), cx));
     fixture.activate(first, cx);
     assert!(!fixture.holds("kubiq.browser", cx));
+}
+
+/// A space reaches the tabs of its list and no other tab of the user, whatever it asks for.
+#[gpui::test]
+fn a_space_uses_only_the_tabs_of_its_list(cx: &mut TestAppContext) {
+    use kubiq_proto::browser::{BrowserCmd, BrowserContentFormat, NEEDS_TAB, SPACE_TABS_MAX};
+    let fixture = Fixture::open(cx);
+    fixture.switch_to(RailMode::IDE, cx);
+    let bank = fixture.open_page("https://bank.test/account", cx);
+    let bank = bank.browser_key().unwrap().to_string();
+    let every = |tab: Option<String>| {
+        vec![
+            BrowserCmd::Navigate {
+                tab: tab.clone(),
+                url: "https://a.test/".to_string(),
+            },
+            BrowserCmd::Back { tab: tab.clone() },
+            BrowserCmd::Forward { tab: tab.clone() },
+            BrowserCmd::Reload { tab: tab.clone() },
+            BrowserCmd::Stop { tab: tab.clone() },
+            BrowserCmd::Close { tab: tab.clone() },
+            BrowserCmd::GetContent {
+                tab: tab.clone(),
+                format: BrowserContentFormat::Html,
+            },
+            BrowserCmd::Eval {
+                tab: tab.clone(),
+                script: "1".to_string(),
+            },
+            BrowserCmd::Info { tab: tab.clone() },
+            BrowserCmd::Screenshot {
+                tab: tab.clone(),
+                max_dimension: 100,
+            },
+            BrowserCmd::SetViewport {
+                tab,
+                width: Some(400),
+            },
+        ]
+    };
+    for cmd in every(Some(bank.clone())) {
+        let name = cmd.name();
+        let why = fixture.space_says(cmd, &[], cx).expect_err(name);
+        assert!(!why.contains("bank"), "{name}: {why}");
+    }
+    // The tab on screen is one of the user, so a command that names none does not take it.
+    for cmd in every(None) {
+        let name = cmd.name();
+        let said = fixture.space_says(cmd, &["browser:gone"], cx);
+        assert_eq!(said, Ok(serde_json::json!({ NEEDS_TAB: true })), "{name}");
+    }
+    let tabs = |cx: &mut TestAppContext| {
+        fixture
+            .state
+            .read_with(cx, |state, cx| state.browser_tabs(cx))
+    };
+    let now = tabs(cx);
+    assert_eq!(now.len(), 1);
+    assert_eq!(now[0].url, "https://bank.test/account");
+
+    let open = |url: &str| BrowserCmd::Open {
+        url: url.to_string(),
+        new_tab: false,
+    };
+    for url in ["file:///etc/passwd", "javascript:alert(1)", "words"] {
+        assert!(fixture.space_says(open(url), &[], cx).is_err(), "{url}");
+    }
+    // A space opens a tab of its own also without `new_tab`.
+    let said = fixture.space_says(open("https://a.test/x"), &[], cx);
+    let own = said.unwrap()["tab"].as_str().unwrap().to_string();
+    assert_ne!(own, bank);
+    let all = tabs(cx);
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].url, "https://bank.test/account");
+
+    let listed = fixture.space_says(BrowserCmd::ListTabs, &[&own], cx);
+    let listed = listed.unwrap();
+    assert_eq!(listed["tabs"].as_array().unwrap().len(), 1);
+    assert!(!listed.to_string().contains("test"), "{listed}");
+    // While a page loads, the address is not known, so nobody hears one.
+    let info = fixture.space_says(BrowserCmd::Info { tab: None }, &[&own], cx);
+    let info = info.unwrap();
+    assert_eq!(info["loading"], true);
+    assert!(!info.to_string().contains("a.test"), "{info}");
+    let eval = BrowserCmd::Eval {
+        tab: None,
+        script: "1".to_string(),
+    };
+    assert!(fixture.space_says(eval, &[&own], cx).is_err());
+
+    let mut mine = vec![own];
+    while mine.len() < SPACE_TABS_MAX {
+        let tabs: Vec<&str> = mine.iter().map(String::as_str).collect();
+        let said = fixture.space_says(open("https://a.test/"), &tabs, cx);
+        mine.push(said.unwrap()["tab"].as_str().unwrap().to_string());
+    }
+    let tabs: Vec<&str> = mine.iter().map(String::as_str).collect();
+    let why = fixture.space_says(open("https://a.test/"), &tabs, cx);
+    assert!(why.unwrap_err().contains("browser_close"));
 }
 
 /// A mode with no saved layout has nothing that names the tab, and the tab still comes back.

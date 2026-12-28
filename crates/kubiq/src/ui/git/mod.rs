@@ -208,6 +208,7 @@ fn branch_button(app: &AppState, live: bool, cx: &mut Context<AppState>) -> AnyE
             cx.listener(|this, _, window, cx| this.open_git_branch_popover(window, cx)),
         ))
         .when(open, |this| {
+            crate::ui::kit::overlay::raise();
             this.child(
                 deferred(
                     anchored()

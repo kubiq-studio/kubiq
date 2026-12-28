@@ -111,3 +111,18 @@ impl Socket {
         let _ = self.stream.shutdown(std::net::Shutdown::Both);
     }
 }
+
+#[cfg(test)]
+impl Socket {
+    /// A socket that swallows what is sent, for a test without a kernel.
+    pub fn sink() -> Socket {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut far, _) = listener.accept().unwrap();
+        std::thread::spawn(move || io::copy(&mut far, &mut io::sink()));
+        Socket {
+            stream,
+            buf: Vec::new(),
+        }
+    }
+}

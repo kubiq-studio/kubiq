@@ -20,6 +20,7 @@
 //! Answers are TOON, as the SQL servers' are; `read_text` answers the text itself.
 
 pub mod confirm;
+pub(crate) mod space;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -35,11 +36,13 @@ use serde_json::{Value, json};
 use super::ServiceReach;
 use super::catalogue::{KUBIQ_STORE_READ, KUBIQ_STORE_WRITE};
 use super::registry::AgentFacts;
+use super::space_user::SpaceUser;
 use super::sql::confirm::Caller;
 use super::sql::encode::OUTPUT_CAP;
 use crate::armed::Armed;
 use crate::data::agent::AgentData;
 use confirm::{Change, StoreWrite, StoreWrites};
+use space::Act;
 
 /// The most store calls served at once; the next is refused as busy.
 pub const MAX_CALLS: usize = 8;
@@ -60,6 +63,8 @@ pub struct StoreReach {
     /// The changes waiting for the user. The coordinator decides and takes them.
     pub writes: Arc<StoreWrites>,
     inflight: Arc<AtomicUsize>,
+    /// The user of the space that calls. `data` then holds only what this user selected.
+    space: Option<SpaceUser>,
 }
 
 impl StoreReach {
@@ -69,7 +74,20 @@ impl StoreReach {
             armed,
             writes: Arc::new(StoreWrites::default()),
             inflight: Arc::new(AtomicUsize::new(0)),
+            space: None,
         }
+    }
+
+    /// A place for one more call.
+    fn claim(&self) -> Result<Slot, String> {
+        if self.inflight.fetch_add(1, Ordering::SeqCst) >= MAX_CALLS {
+            self.inflight.fetch_sub(1, Ordering::SeqCst);
+            return Err(format!(
+                "busy: {MAX_CALLS} storage calls are already running; wait for one to finish and \
+                 retry"
+            ));
+        }
+        Ok(Slot(Arc::clone(&self.inflight)))
     }
 
     /// The two servers, as the listener serves them.
@@ -109,14 +127,22 @@ pub fn call(
     if !write && write_only(tool) {
         return Err(format!("unknown tool: {tool}"));
     }
-    if reach.inflight.fetch_add(1, Ordering::SeqCst) >= MAX_CALLS {
-        reach.inflight.fetch_sub(1, Ordering::SeqCst);
-        return Err(format!(
-            "busy: {MAX_CALLS} storage calls are already running; wait for one to finish and retry"
-        ));
-    }
-    let _slot = Slot(Arc::clone(&reach.inflight));
-    let who = Who::new(facts)?;
+    let slot = reach.claim()?;
+    // A space gives its place back while its user reads a dialog.
+    let (_slot, facts) = match facts.space_user.clone() {
+        None => (Some(slot), facts.clone()),
+        Some(user) => {
+            let again = reach.clone();
+            let facts = AgentFacts {
+                space_user: Some(user.holding(slot, move || again.claim())),
+                ..facts.clone()
+            };
+            (None, facts)
+        }
+    };
+    let who = Who::new(&facts)?;
+    let scoped = space::scoped(&facts, &who, reach)?;
+    let reach = scoped.as_ref().unwrap_or(reach);
     let args = Args(arguments);
     match tool {
         "connections" => connections(write, &who, reach),
@@ -490,7 +516,8 @@ fn project_path(path: &str) -> Result<String, String> {
 
 // ── the write server's tools ──────────────────────────────────────────────────────────────────
 
-/// File `change` for the user's confirmation and say so.
+/// File `change` for the user's confirmation and say so. A space gets the result at once, because its
+/// user answers now.
 fn file(
     who: &Who,
     reach: &StoreReach,
@@ -498,6 +525,9 @@ fn file(
     conn: StoreConnection,
     change: Change,
 ) -> Result<Value, String> {
+    if let Some(user) = &reach.space {
+        return space::confirmed(user, who, reach, &conn, Act::Do(change));
+    }
     let write = StoreWrite {
         caller: who.caller()?,
         tool,
@@ -570,6 +600,9 @@ fn copy(who: &Who, args: &Args, reach: &StoreReach) -> Result<Value, String> {
 fn mkdir(who: &Who, args: &Args, reach: &StoreReach) -> Result<Value, String> {
     let conn = writable(who, args, reach)?;
     let at = args.object()?;
+    if let Some(user) = &reach.space {
+        return space::confirmed(user, who, reach, &conn, Act::Make(at));
+    }
     reach
         .data
         .mkdir(who.project, &who.path, conn.id, at.clone())

@@ -66,6 +66,8 @@ pub struct Work {
     pub reply: Mailbox,
     /// The folder of the project (or linked workspace) the window shows: where a transfer's file is.
     pub project_path: PathBuf,
+    /// The connection as the user selected it for a space. The job runs on no other definition.
+    pub pin: Option<Box<StoreConnection>>,
 }
 
 pub enum Job {
@@ -250,6 +252,16 @@ fn lost(error: &StoreError) -> bool {
     }
 }
 
+/// Is this the same connection to the same place, with the same credential? The access of the agents is
+/// checked at each call.
+pub(super) fn same(a: &StoreConnection, b: &StoreConnection) -> bool {
+    let plain = |conn: &StoreConnection| StoreConnection {
+        agent: Default::default(),
+        ..conn.clone()
+    };
+    plain(a) == plain(b)
+}
+
 struct Worker {
     shared: Arc<Shared>,
     project: ProjectId,
@@ -258,6 +270,8 @@ struct Worker {
     conn: Option<StoreConnection>,
     store: Option<Box<dyn ObjectStore>>,
     consent: ConsentSlot,
+    /// [`Work::pin`] of the job that runs.
+    pin: Option<Box<StoreConnection>>,
 }
 
 impl Worker {
@@ -270,6 +284,7 @@ impl Worker {
             conn: None,
             store: None,
             consent: ConsentSlot::default(),
+            pin: None,
         }
     }
 
@@ -299,9 +314,14 @@ impl Worker {
 
     /// The connection as saved, read on the first job: a save ends the session, so it is fresh.
     fn conn(&mut self) -> Result<StoreConnection, StoreFailure> {
-        if let Some(conn) = &self.conn {
+        let pinned = |conn: &StoreConnection, pin: &Option<Box<StoreConnection>>| {
+            pin.as_ref().is_none_or(|pin| same(pin, conn))
+        };
+        if let Some(conn) = self.conn.as_ref().filter(|conn| pinned(conn, &self.pin)) {
             return Ok(conn.clone());
         }
+        self.conn = None;
+        self.store = None;
         let files = store::Files::of(&self.shared.root, &self.shared.dirs, self.project);
         let list = store::load(&files)
             .map_err(|error| StoreFailure::new(StoreErrorKind::Config, error.to_string()))?;
@@ -309,6 +329,7 @@ impl Worker {
             .into_iter()
             .find(|s| s.conn.id == self.id)
             .map(|s| s.conn)
+            .filter(|conn| pinned(conn, &self.pin))
             .ok_or_else(|| {
                 StoreFailure::new(StoreErrorKind::NotFound, "the connection no longer exists")
             })?;
@@ -372,7 +393,9 @@ impl Worker {
             job,
             reply,
             project_path,
+            pin,
         } = work;
+        self.pin = pin;
         let project_id = self.project;
         let conn = self.id;
         let done = |op: StoreOp, result| {

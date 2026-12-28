@@ -229,6 +229,7 @@ fn evaluate(s: &mut SpaceView, window: &mut Window, cx: &mut Context<SpaceView>)
         Request::Eval {
             instance: s.instance,
             source,
+            ask: None,
         },
         cx,
     );

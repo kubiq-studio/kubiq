@@ -61,6 +61,14 @@ fn an_instance_url_is_joined_not_rebuilt() {
         "https://api.github.com/user"
     );
     assert_eq!(
+        api_url(ProviderId::Gitlab, None, "/user").unwrap(),
+        "https://gitlab.com/api/v4/user"
+    );
+    assert_eq!(
+        api_url(ProviderId::Gitlab, Some("https://gitlab.com"), "/user").unwrap(),
+        "https://gitlab.com/api/v4/user"
+    );
+    assert_eq!(
         api_url(ProviderId::Github, Some("https://ghe.corp"), "/user").unwrap(),
         "https://ghe.corp/api/v3/user"
     );

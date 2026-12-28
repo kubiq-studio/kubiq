@@ -2256,6 +2256,8 @@ pub fn sweeper(suppressed: bool) -> AnyElement {
     {
         canvas(
             move |_, window: &mut Window, cx: &mut App| {
+                // A dialog of Kubiq for one space must not have the page of another one over it.
+                let suppressed = suppressed || crate::ui::spaces::front::taken(window, cx);
                 platform::sweep(window.window_handle().window_id(), suppressed, cx);
             },
             |_, _, _, _| {},

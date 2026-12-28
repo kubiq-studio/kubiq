@@ -900,7 +900,7 @@ impl Render for Metrics {
                     "stats-wait",
                     Some("Waiting for the first numbers"),
                 )),
-                _ => page.p_3().child(quiet("The space does not run.")),
+                _ => page.p_3().child(quiet("Not running.")),
             });
         };
         let stopped = matches!(phase, Phase::Crashed(_) | Phase::Closed);
@@ -923,15 +923,14 @@ impl Render for Metrics {
         crate::ui::kit::scroll_area(
             page.when(stopped, |this| {
                 this.child(small(
-                    "The space stopped. These are its last numbers.",
+                    "Stopped. These are the last numbers.",
                     theme::warning(),
                 ))
             })
             .child(self.overview(now))
             .child(
                 small(
-                    "The space reports busy time, timers, steps, handlers and heap about itself. \
-                 Kubiq measures the rest.",
+                    "Busy time, timers, steps, handlers and heap come from the process of the space itself. Kubiq measures the rest.",
                     theme::text_faint(),
                 )
                 .px_1(),

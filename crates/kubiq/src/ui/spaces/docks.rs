@@ -61,6 +61,12 @@ impl Docked {
         let of = self.view.read(cx).body == Body::Tool(Tool::Checks);
         of.then(|| self.space.clone())
     }
+
+    /// Does this panel show the panel `id` of the script of this space?
+    pub fn shows(&self, space: &Entity<SpaceView>, id: &str, cx: &App) -> bool {
+        let body = &self.view.read(cx).body;
+        self.space == *space && matches!(body, Body::Script(panel) if panel.id == id)
+    }
 }
 
 pub fn panel(reg: &mut Registry<ExtPanelSpec>) {

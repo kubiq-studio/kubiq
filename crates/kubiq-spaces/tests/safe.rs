@@ -81,6 +81,7 @@ fn a_stuck_instance_does_not_block_another() {
         h.send(Request::Eval {
             instance: 2,
             source: "x + 1".into(),
+            ask: None,
         });
         h.wait(|e| matches!(e, Event::Console { instance: 2, line } if line.text == "42"));
     }
@@ -118,7 +119,7 @@ s.on("grow", () => { try { for (;;) keep.push(new Array(1000).fill("x".repeat(10
     action(&h, 1, "grow");
     let reason = h.crashed(1);
     assert!(
-        reason.contains("memory limit of 16 MiB") || reason.contains("longer than"),
+        reason.contains("Memory limit of 16 MiB") || reason.contains("longer than"),
         "{reason}"
     );
     assert!(
@@ -205,7 +206,7 @@ s.on("toasts", () => { for (let i = 0; i < 100000; i++) { try { ui.toast("t" + i
     // A step that floods the interface ends the instance, with the reason.
     action(&h, 1, "toasts");
     let reason = h.crashed(1);
-    assert!(reason.contains("more than 2000 messages"), "{reason}");
+    assert!(reason.contains("More than 2000 messages"), "{reason}");
     let toasts = h
         .seen
         .iter()
@@ -346,14 +347,14 @@ for (const run of [() => fs.read("/etc/hostname"), () => http.fetch("https://api
         })
         .collect();
     assert_eq!(text.len(), 4, "{text:#?}");
-    assert!(text[0].starts_with("true PermissionError fs | fs: this space may not read `/etc/hostname`. Add `[[permissions.fs]]`"), "{}", text[0]);
+    assert!(text[0].starts_with("true PermissionError fs | fs: not allowed in the manifest: read `/etc/hostname`. Add `[[permissions.fs]]`"), "{}", text[0]);
     assert!(
         text[0].contains("(src/main.ts:"),
         "the stack names the call site: {}",
         text[0]
     );
-    assert!(text[1].starts_with("true PermissionError http | http: the host `api.example.com` is not granted. Add `hosts = [\"api.example.com\"]` under `[permissions.http]`"), "{}", text[1]);
-    assert!(text[2].starts_with("true PermissionError proc | proc: the command `ls` is not granted. Add `[[permissions.proc]]`"), "{}", text[2]);
+    assert!(text[1].starts_with("true PermissionError http | http: not allowed in the manifest: the host `api.example.com`. Add `hosts = [\"api.example.com\"]` under `[permissions.http]`"), "{}", text[1]);
+    assert!(text[2].starts_with("true PermissionError proc | proc: not allowed in the manifest: the command `ls`. Add `[[permissions.proc]]`"), "{}", text[2]);
     assert!(
         text[3].starts_with("true PermissionError fs | fs: $bundle is read-only"),
         "{}",

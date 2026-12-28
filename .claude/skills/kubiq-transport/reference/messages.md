@@ -320,7 +320,8 @@ answers nothing and the running reply ends `Cancelled`.
 
 `BrowserHistoryGet`, `BrowserHistoryAdd`, `BrowserHistoryClear`, `BrowserHistory` (the address
 field's history, one row per URL, 1000 at most) and `BrowserCommand`/`BrowserReply` (an agent's
-tool call carried out by a window). **Every variant names a project and none names a pane.** The
+tool call carried out by a window). A command of a space also has `space: SpaceReach` (name, tabs, sites),
+and its answers `needs_site` and `needs_tab` mean that nothing happened (`D323`). **Every variant names a project and none names a pane.** The
 records are `kubiq-proto/src/browser.rs`'s; the id is `BrowserReqId`, minted host-side. **A command
 goes to exactly one window, chosen by the host** (the calling agent's, else one with the project
 open, else the call fails) and is answered once within 30 seconds — the opposite of the archify
@@ -338,7 +339,12 @@ machine. Answered by `crates/kubiq-host/src/tests/`, `discovery/` and `exec/`. T
 
 `Spaces(SpacesRequest)` and `SpacesEvent(SpacesEvent)` (`crates/kubiq-proto/src/spaces.rs`). They carry
 the message set of the engine whole (`kubiq-spaces/src/proto.rs`), and each window has an engine of its
-own. No project id routes them. Answered by `crates/kubiq-host/src/spaces/`.
+own. No project id routes them. Answered by `crates/kubiq-host/src/spaces/`. For an agent, the host asks the
+window of a space with `Show`, `Stop` and `Picture`. The window answers `Picture` with a ticket.
+`SpacesEvent::Agent` comes before the `ConversationStarted` of an agent that a space starts. `Look` also has
+the `session` of the window and its `open` roots. A dialog of Kubiq for a space (`D318`, `D321`, `D322`) is
+`Event::Pick` and `PickOver` out, and `Request::Picked` (`chosen`, `remember`, `setup`) and `Unpick` in.
+`PickWhat` names the kind, also `Database`, `Store`, `Tab`, `Site`, `Setup` and `Confirm`.
 
 ### Project providers — remote items, pull requests and reviews
 

@@ -254,13 +254,39 @@ declare module "kubiq" {
 
   // ── powers: each call checks the grant ──────────────────────────────────────
 
-  /** `$bundle` (read, always granted), `$data` (read and write, always granted), and granted roots. */
+  /** `$bundle` (read, always granted), `$data` (read and write, always granted), granted roots, and `$picked`. */
   export const fs: {
     read(path: string): Promise<string>;
     write(path: string, text: string): Promise<void>;
     list(path: string): Promise<Array<{ name: string; dir: boolean; size: number }>>;
     exists(path: string): Promise<boolean>;
+    /**
+     * Ask the user for files, in a dialog of Kubiq. They can be anywhere on the disk. Needs
+     * `[permissions.pick]`. Empty when the user cancels. One dialog of Kubiq is open at a time.
+     * @since 0.5
+     */
+    pick(options?: {
+      /** `file` is the default. `save` gives one file that the space may write, and that may not exist yet. */
+      kind?: "file" | "files" | "folder" | "save";
+      /** What the space says in the dialog. */
+      title?: string;
+      /** `["csv", "tsv"]`. A help for the user, and no check. */
+      extensions?: string[];
+      /** The name that a `save` starts with. */
+      name?: string;
+    }): Promise<Picked[]>;
+    /** The bytes of a file. 16 MiB at most. @since 0.5 */
+    readBytes(path: string): Promise<Uint8Array>;
+    /** 16 MiB at most. @since 0.5 */
+    writeBytes(path: string, bytes: Uint8Array): Promise<void>;
   };
+
+  /**
+   * What the user selected. `path` works in each call of `fs` until the space closes, also after a
+   * reload. It is not the path on the disk. A folder opens all that is in it, and a file only itself.
+   * @since 0.5
+   */
+  interface Picked { readonly path: string; readonly name: string; readonly size: number; readonly dir: boolean }
 
   interface HttpResponse { status: number; ok: boolean; headers: Record<string, string>; text(): string; json<T = any>(): T }
   /** Only the hosts of `[permissions.http]`. */
@@ -287,6 +313,109 @@ declare module "kubiq" {
     /** No time limit. The row needs `stream = true`. Eight programs run at one time. */
     spawn(name: string, args?: string[]): Program;
     exec(name: string, args?: string[], options?: { stdin?: string; timeoutMs?: number }): Promise<{ code: number; stdout: string; stderr: string }>;
+  };
+
+  /**
+   * The lines of the shell of `[[permissions.shell]]`, by their `name`. Each parameter is a variable of
+   * the shell, so its value is never a part of the command. It must match its expression.
+   * Not on Windows yet.
+   * @since 0.5
+   */
+  export const shell: {
+    run(name: string, params?: Record<string, string | number>, options?: { stdin?: string; timeoutMs?: number }): Promise<{ code: number; stdout: string; stderr: string }>;
+    /** No time limit. The row needs `stream = true`. It counts as a program of `proc.spawn`. */
+    spawn(name: string, params?: Record<string, string | number>): Program;
+  };
+
+  // ── what the user selects or keeps ──────────────────────────────────────────
+
+  /**
+   * A connection of the user. No field holds a credential.
+   * @since 0.5
+   */
+  interface Connection {
+    readonly id: string;
+    readonly provider: string;
+    readonly label: string;
+    readonly account: string;
+    /** The address of a self-hosted service. */
+    readonly instance: string | null;
+  }
+
+  /**
+   * Requests with a connection of the user. Needs `[[permissions.connections]]`. The space sees only the
+   * connections that the user selected for it, and never a credential.
+   * @since 0.5
+   */
+  export const connections: {
+    /** The ones that the user selected for this space. */
+    list(): Promise<Connection[]>;
+    /**
+     * Ask the user to select one, each time. `null` when the user cancels. The answer holds until the
+     * space closes. When the user says so, Kubiq remembers it for this space.
+     */
+    pick(options: { provider: string; reason?: string }): Promise<Connection | null>;
+    /**
+     * The connection that the user selected last. When there is none, Kubiq asks the user. A cancel is an
+     * error with the code `denied`, and Kubiq then does not ask by itself again for 30 seconds.
+     * @since 0.5
+     */
+    use(options: { provider: string; reason?: string }): Promise<Connection>;
+    /**
+     * `connection` is the id of a connection, or the name of a provider. A provider does first what
+     * `use` does.
+     *
+     * `path` starts with `/` and is joined to the address of the API. With `access = "read"` only `GET`
+     * and `HEAD` go out. The host adds the credential, so a header for it is an error. A redirect that
+     * leaves the API is not followed: the answer has its status, and `location` without the query.
+     */
+    fetch(connection: string, path: string, init?: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number }): Promise<HttpResponse>;
+  };
+
+  /**
+   * Values that Kubiq keeps for this space. Needs `[[permissions.secrets]]`. No call gives one back, and
+   * the host takes a value that went out from here out of each later answer.
+   * @since 0.5
+   */
+  export const secrets: {
+    /** Kubiq asks the user in a dialog of its own. `false` when the user cancels. */
+    ask(name: string, options?: { reason?: string }): Promise<boolean>;
+    /** Keep a value that the script has. 4 characters at least, and 16 KiB at most. */
+    set(name: string, value: string): Promise<void>;
+    has(name: string): Promise<boolean>;
+    delete(name: string): Promise<void>;
+    /**
+     * A mark for the value of a header of `http.fetch`. The host puts the value in its place, for the
+     * hosts of the secret only. With `body = true` in the manifest the mark can also be in the body. In a
+     * body with a JSON `content-type` it stands inside a string:
+     * `JSON.stringify({ key: secrets.use("openai") })`. A mark in a URL is an error. One open space sends
+     * 32 different values at most.
+     */
+    use(name: string): string;
+  };
+
+  /**
+   * A database, a store or a tab that the user selected. `driver` is `postgres`, `s3` and so on. No field
+   * holds an address or an account.
+   * @since 0.5
+   */
+  interface Instance { readonly id: string; readonly name: string; readonly driver: string }
+
+  /**
+   * The tools of the MCP servers of Kubiq. Needs `[[permissions.tools]]`, which names each one.
+   * @since 0.5
+   */
+  export const tools: {
+    /** The ones that the user allowed. `schema` is the JSON Schema of `args`. `reads`: it changes nothing. */
+    list(): Promise<Array<{ server: string; name: string; description: string; schema: any; reads: boolean }>>;
+    /**
+     * Ask the user to select a database, a store or a tab of the browser of Kubiq for these tools. `null`
+     * when the user cancels. It needs a row for a server that uses one. The `name` of a tab is its id.
+     * @since 0.5
+     */
+    pick(options: { kind: "database" | "store" | "tab"; reason?: string }): Promise<Instance | null>;
+    /** Without `project` it is the current one. The answer is 1 MiB at most. Four calls at one time. */
+    call(server: string, tool: string, args?: object, options?: { project?: string }): Promise<any>;
   };
 
   // ── Kubiq itself: projects, tasks and agents ────────────────────────────────
@@ -353,6 +482,12 @@ declare module "kubiq" {
     current(): Promise<Project | null>;
     /** Called once soon after, and then for each change, also when the user switches. */
     on(name: "change", fn: (now: { current: string | null; projects: Project[] }) => void): Off;
+    /**
+     * Ask the user for one more project. The space then sees it beside the current one until it closes.
+     * When the user says so, Kubiq remembers it for this space. `null` when the user cancels.
+     * @since 0.5
+     */
+    pick(options?: { reason?: string }): Promise<Project | null>;
   };
 
   /**
@@ -384,7 +519,57 @@ declare module "kubiq" {
     list(project?: string): Promise<Agent[]>;
     /** As `tasks.on`. */
     on(name: "change", fn: (now: { project: string | null; agents: Agent[] }) => void, project?: string): Off;
+    /**
+     * Ask the user for an agent to send texts to. Needs `agents = "message"`. The answer holds until the
+     * space closes. `null` when the user cancels.
+     * @since 0.5
+     */
+    pick(options?: { reason?: string }): Promise<Agent | null>;
+    /** To an agent that the user selected or that the space started. 32 KiB at most. @since 0.5 */
+    send(agent: string, text: string): Promise<void>;
+    /** Stop the turn of such an agent. @since 0.5 */
+    cancel(agent: string): Promise<void>;
+    /** End an agent that the space started. @since 0.5 */
+    stop(agent: string): Promise<void>;
+    /**
+     * Start an agent with a text. Needs `[permissions.agents]`. The user confirms each start in a dialog
+     * and can select another harness, model or definition and fewer `mcps`. The answer has only the id.
+     * A cancel is a `PermissionError` with `permission` `dialog`. Four at one time, and 20 starts in an
+     * hour.
+     * @since 0.5
+     */
+    start(options: {
+      prompt: string;
+      /** `chat` is the default: a tab that the user sees and that stays. `headless` has no tab and ends with the space. */
+      kind?: "chat" | "headless";
+      /** Without it the current one. */
+      project?: string;
+      /** One of `definitions` of the manifest. */
+      definition?: string;
+      harness?: string;
+      model?: string;
+      /** Some of `mcps` of the manifest. */
+      mcps?: string[];
+      name?: string;
+    }): Promise<AgentRun>;
   };
+
+  /**
+   * An agent that the space started.
+   * @since 0.5
+   */
+  interface AgentRun {
+    readonly agent: string;
+    send(text: string): Promise<void>;
+    cancel(): Promise<void>;
+    stop(): Promise<void>;
+    /** What it says, what it does, and the end of each turn. */
+    on(name: "text", fn: (text: string) => void): Off;
+    on(name: "activity", fn: (activity: AgentActivity) => void): Off;
+    on(name: "end", fn: (end: { text: string; ok: boolean; reason?: string }) => void): Off;
+    /** The end of the first turn, with its last text. */
+    readonly done: Promise<{ text: string; ok: boolean; reason?: string }>;
+  }
 
   /**
    * `granted`: at least one row of the scope is allowed. `denied`: the user said no to each row.
@@ -395,7 +580,9 @@ declare module "kubiq" {
   type ScopeState = "granted" | "denied" | "not-asked" | "off";
   /**
    * The names of the scopes: `http`, `web`, `web-live`, `fs-read`, `fs-write`, `proc`, `proc-stream`,
-   * `projects`, `projects-all`, `tasks-read`, `tasks-write`, `agents-read`, `clipboard`.
+   * `projects`, `projects-all`, `tasks-read`, `tasks-write`, `agents-read`, `clipboard`. Since 0.5
+   * also `fs-pick`, `connections`, `connections-write`, `secrets`, `agents-message`, `agents-start`,
+   * `agents-headless`, `shell`, `tools-read`, `tools-write`.
    * @since 0.4
    */
   type ScopeId = string;
@@ -419,7 +606,12 @@ declare module "kubiq" {
    */
   type ErrorCode = "denied" | "not-granted" | "not-found" | "timeout" | "too-large" | "failed";
   type PowerError = Error & { readonly code: ErrorCode };
-  /** The error of the codes `denied` and `not-granted`. `permission` is `fs`, `http`, `proc` or `kubiq`. */
+  /**
+   * The error of the codes `denied` and `not-granted`. `permission` is `fs`, `http`, `proc` or `kubiq`,
+   * and since 0.5 also `pick`, `connections`, `secrets`, `agents`, `shell`, `tools`, or `dialog` for a
+   * dialog of Kubiq that the user cancelled. After three cancels in a row in one minute, each dialog of
+   * the space is refused for one minute.
+   */
   export class PermissionError extends Error {
     readonly permission: string;
     readonly code: "denied" | "not-granted";

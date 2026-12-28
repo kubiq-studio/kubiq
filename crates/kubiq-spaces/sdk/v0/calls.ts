@@ -1,6 +1,6 @@
 // The calls of the powers, and their answers. No space can import this module.
 
-import { host, stringify } from "./host";
+import { host, parse, stringify } from "./host";
 
 export class PermissionError extends Error {
   readonly permission: string;
@@ -41,6 +41,16 @@ export function answer(msg: { id: number; ok: boolean; value?: any; error?: any 
   error.stack = p.stack.split("\n").filter((l) => !l.includes("kubiq:internal/")).join("\n");
   p.reject(error);
 }
+
+/** An answer of `http.fetch` and of `connections.fetch`. */
+export const response = (r: any) => ({
+  status: r.status,
+  ok: r.status >= 200 && r.status < 300,
+  url: r.url,
+  headers: r.headers,
+  text: () => r.body,
+  json: () => parse(r.body),
+});
 
 export const str = (v: unknown, what: string): string => {
   if (typeof v !== "string") throw new TypeError(`${what} must be a string.`);

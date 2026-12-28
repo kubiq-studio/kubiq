@@ -9,11 +9,13 @@ use chrono::Utc;
 use gpui::{AppContext as _, Entity, TestAppContext, Window, WindowHandle};
 use gpui_component::Root;
 use kubiq::app::{AppState, BusHub};
+use kubiq::state::new_agent::{NewAgentTab, OpenList};
 use kubiq::state::{PanelKind, RailMode, WindowRegistry};
 use kubiq::ui::spaces::code::Code;
 use kubiq::ui::spaces::dev::Tool;
 use kubiq::ui::spaces::library::opens;
 use kubiq::ui::spaces::shell::Place;
+use kubiq::ui::spaces::view::{Phase, SpaceView};
 use kubiq_proto::bus::{self, FromClient, To};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::messages::Message;
@@ -21,8 +23,14 @@ use kubiq_proto::projects::{ProjectHealth, ProjectRecord, ProjectSnapshot};
 use kubiq_proto::spaces::{
     Event, Listed, Look, Request, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
+use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
 use kubiq_spaces::manifest::Manifest;
+use kubiq_spaces::permissions::{PermissionRow, Risk};
 use kubiq_spaces::proto::Source;
+use kubiq_spaces::proto::{
+    Candidate, Dialog, Held, PickAsk, PickWhat, Quoted, Setup, SetupAsk, SetupDefinition,
+    SetupHarness, Verb,
+};
 use kubiq_spaces::proto::{Layout, Panel, Region};
 use kubiq_spaces::work::{FileInfo, Files, Kind, Progress, Step, Taken};
 
@@ -97,6 +105,7 @@ impl Fixture {
                 match request {
                     SpacesRequest::Engine { request } => asked.push(*request),
                     SpacesRequest::Look { look } => looks.push(look),
+                    SpacesRequest::Picture { .. } => {}
                 }
             }
         }
@@ -148,6 +157,33 @@ impl Fixture {
         heard
     }
 
+    /// Ask for a picture as the host does, and wait as long as the window may take.
+    fn picture(&self, instance: u64, view: Option<&str>, cx: &mut TestAppContext) -> String {
+        self.said(cx);
+        let event = SpacesEvent::Picture {
+            ticket: 7,
+            instance,
+            view: view.map(str::to_string),
+            max: 1000,
+        };
+        self.event(event, cx);
+        for _ in 0..60 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+        }
+        let mut answers = Vec::new();
+        while let Ok(event) = self.host.recv_timeout(Duration::from_millis(20)) {
+            if let FromClient::Said { message, .. } = event
+                && let Message::Spaces(SpacesRequest::Picture { ticket, result }) = message
+            {
+                assert_eq!(ticket, 7);
+                answers.push(result.expect_err("a test window has no renderer"));
+            }
+        }
+        assert_eq!(answers.len(), 1, "{answers:?}");
+        answers.remove(0)
+    }
+
     fn show(&self, project: ProjectId, cx: &mut TestAppContext) {
         self.event(
             SpacesEvent::Show {
@@ -170,6 +206,7 @@ impl Fixture {
                 manifest: Box::new(manifest),
                 source: Source::Folder,
                 signer: None,
+                keeps: false,
             },
             cx,
         );
@@ -330,6 +367,1090 @@ fn a_space_of_another_project_does_not_take_the_screen(cx: &mut TestAppContext) 
         let toast = app.workbench.toasts.queue.last().expect("a toast");
         assert!(toast.text.contains("board") && toast.text.contains("other"));
     });
+}
+
+/// A space that runs, with the panels `main` and `side`.
+fn a_board(f: &Fixture, project: ProjectId, cx: &mut TestAppContext) -> u64 {
+    f.show(project, cx);
+    let instance = f.state.read_with(cx, |app, cx| {
+        app.spaces.hub().unwrap().read(cx).open.last().unwrap().0
+    });
+    f.read(instance, "", cx);
+    let region = |id: &str| {
+        let panel = Panel {
+            id: id.into(),
+            title: id.into(),
+            surface: format!("{id}-form"),
+            ..Panel::default()
+        };
+        Some(Region {
+            panels: vec![panel],
+            ..Region::default()
+        })
+    };
+    let layout = Layout {
+        centre: region("main"),
+        right: region("side"),
+        ..Layout::default()
+    };
+    f.engine(Event::Layout { instance, layout }, cx);
+    for id in ["main-form", "side-form"] {
+        let envelope = serde_json::json!({
+            "version": "v1.0",
+            "createSurface": { "surfaceId": id, "components": [
+                { "id": "root", "component": "Text", "text": "Hello" },
+            ] },
+        });
+        let surface = id.into();
+        let event = Event::A2ui {
+            instance,
+            surface,
+            envelope,
+        };
+        f.engine(event, cx);
+    }
+    ready(f, instance, cx);
+    instance
+}
+
+fn ready(f: &Fixture, instance: u64, cx: &mut TestAppContext) {
+    let event = Event::Ready {
+        instance,
+        ms: 1,
+        reload: false,
+    };
+    f.engine(event, cx);
+}
+
+/// The test window cannot give the pixels, so this error is the end of each way that is free.
+const NO_PIXELS: &str = "The window could not be drawn";
+
+#[gpui::test]
+fn an_agent_gets_a_picture_of_a_view_that_exists(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let id = a_board(&f, f.front, cx);
+    for view in [None, Some("main"), Some("side"), Some("side-form")] {
+        let no = f.picture(id, view, cx);
+        assert!(no.starts_with(NO_PIXELS), "{view:?}: {no}");
+    }
+    let no = f.picture(id, Some("x"), cx);
+    for word in ["`x`", "main, side", "main-form, side-form"] {
+        assert!(no.contains(word), "{no}");
+    }
+    assert!(f.picture(id + 9, None, cx).contains("no tab"));
+
+    // From a mode with no place for a space, the window goes to the spaces.
+    f.mode(RailMode::GIT, cx);
+    assert!(f.picture(id, None, cx).starts_with(NO_PIXELS));
+    assert_eq!(f.rail_mode(cx), RailMode::SPACES);
+}
+
+#[gpui::test]
+fn nothing_of_kubiq_gets_into_a_picture(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let id = a_board(&f, f.front, cx);
+    f.act(cx, |app, _, cx| app.toggle_settings(cx));
+    assert!(f.picture(id, None, cx).contains("stands over the window"));
+    f.act(cx, |app, _, cx| app.toggle_settings(cx));
+    let front = f.front;
+    f.act(cx, |app, _, cx| {
+        app.open_workspace_menu(front, (64., 110.), false, cx)
+    });
+    assert!(f.picture(id, None, cx).contains("stands over the window"));
+    f.act(cx, |app, _, cx| app.close_menu(cx));
+    // A message goes by itself, and the picture waits for that.
+    let done = kubiq::state::settings::Status::Ok;
+    f.act(cx, |app, _, cx| app.toast(done, "Saved", cx));
+    let no = f.picture(id, None, cx);
+    assert!(no.starts_with(NO_PIXELS), "{no}");
+
+    // The card is for the user.
+    let rows = Vec::new();
+    let card = Event::Consent {
+        instance: id,
+        rows,
+        proxy: false,
+        held: Vec::new(),
+    };
+    f.engine(card, cx);
+    assert!(f.picture(id, None, cx).contains("permission card is open"));
+    ready(&f, id, cx);
+    let reason = "too slow".to_string();
+    let end = Event::Crashed {
+        instance: id,
+        reason,
+    };
+    f.engine(end, cx);
+    assert!(f.picture(id, None, cx).contains("too slow"));
+}
+
+/// The dialog of the picker: what the user selects goes to the host, and to no other place.
+#[gpui::test]
+fn the_picker_gives_only_what_the_user_selects(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let id = a_board(&f, f.front, cx);
+    let view = |cx: &mut TestAppContext| {
+        f.state.read_with(cx, |app, cx| {
+            app.spaces.hub().unwrap().read(cx).front().unwrap().clone()
+        })
+    };
+    let ask = |pick, what, candidates: &[&str]| {
+        let candidates = candidates.iter().map(|id| Candidate {
+            id: id.to_string(),
+            label: format!("The {id}"),
+            detail: "me".into(),
+        });
+        Event::Pick {
+            instance: id,
+            pick,
+            ask: Box::new(PickAsk {
+                what,
+                gives: "Read the selected project.".into(),
+                reason: Some("For the list".into()),
+                candidates: candidates.collect(),
+            }),
+        }
+    };
+    let github = || PickWhat::Connection {
+        provider: "github".into(),
+    };
+    let secret = PickWhat::Secret {
+        name: "key".into(),
+        label: None,
+        hosts: vec!["example.com".into()],
+    };
+    let answers = |cx: &mut TestAppContext| -> Vec<(u64, Vec<String>)> {
+        let picked = |r: Request| match r {
+            Request::Picked { pick, chosen, .. } => Some((pick, chosen.0)),
+            _ => None,
+        };
+        f.said(cx).0.into_iter().filter_map(picked).collect()
+    };
+    f.engine(ask(1, github(), &["c1", "c2"]), cx);
+    assert!(f.picture(id, None, cx).contains("A dialog"));
+    let space = view(cx);
+    assert!(space.read_with(cx, |s, _| s.covered()));
+    f.act(cx, |_, window, cx| {
+        space.update(cx, |s, cx| s.choose(vec!["c2".into()], window, cx))
+    });
+    assert_eq!(answers(cx), [(1, vec!["c2".to_string()])]);
+
+    f.engine(ask(2, secret, &[]), cx);
+    f.act(cx, |_, window, cx| {
+        space.update(cx, |s, cx| {
+            // Nothing typed is no answer.
+            s.answer_secret(window, cx);
+            assert!(s.pick.is_some());
+            s.secret
+                .update(cx, |i, cx| i.set_value("very-secret", window, cx));
+            s.answer_secret(window, cx);
+            assert_eq!(s.secret.read(cx).value().as_ref(), "");
+        })
+    });
+    assert_eq!(answers(cx), [(2, vec!["very-secret".to_string()])]);
+    space.read_with(cx, |s, _| {
+        assert!(s.dev.messages.iter().any(|m| m.kind == "picked"));
+        assert!(
+            !s.dev
+                .messages
+                .iter()
+                .any(|m| m.body.contains("very-secret"))
+        );
+    });
+
+    // The runtime that asked is gone, and only its own dialog closes.
+    f.engine(ask(3, github(), &["c1"]), cx);
+    let over = |pick| Event::PickOver { instance: id, pick };
+    f.engine(over(2), cx);
+    assert!(space.read_with(cx, |s, _| s.pick.is_some()));
+    f.engine(over(3), cx);
+    assert!(space.read_with(cx, |s, _| s.pick.is_none() && !s.covered()));
+
+    // The card lists what was selected, and takes it back.
+    let held = Held {
+        key: "k1".into(),
+        kind: "Connection".into(),
+        label: "Work".into(),
+        detail: "me".into(),
+        until_close: true,
+    };
+    let card = Event::Consent {
+        instance: id,
+        rows: Vec::new(),
+        proxy: false,
+        held: vec![held],
+    };
+    f.engine(card, cx);
+    f.act(cx, |_, _, cx| {
+        space.update(cx, |s, cx| s.unpick("k1".into(), cx))
+    });
+    assert!(space.read_with(cx, |s, _| s.selected.is_empty()));
+    let (asked, _) = f.said(cx);
+    let unpicks = |r: &Request| matches!(r, Request::Unpick { key, .. } if key == "k1");
+    assert!(asked.iter().any(unpicks));
+}
+
+/// A space opens the dialog whenever it wants, so what the user types for another place must not
+/// get into it.
+#[gpui::test]
+fn the_picker_takes_no_key_that_was_for_another_place(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    cx.update(kubiq::ui::spaces::code::bind_keys);
+    f.mode(RailMode::SPACES, cx);
+    let id = a_board(&f, f.front, cx);
+    ready(&f, id, cx);
+    let space = f.state.read_with(cx, |app, cx| {
+        app.spaces.hub().unwrap().read(cx).front().unwrap().clone()
+    });
+    let ask = |pick, secret: bool| Event::Pick {
+        instance: id,
+        pick,
+        ask: Box::new(PickAsk {
+            what: match secret {
+                true => PickWhat::Secret {
+                    name: "key".into(),
+                    label: Some("Your password".into()),
+                    hosts: vec!["example.com".into()],
+                },
+                false => PickWhat::Project,
+            },
+            gives: "It is kept.".into(),
+            reason: None,
+            candidates: vec![Candidate {
+                id: "p1".into(),
+                label: "One".into(),
+                detail: String::new(),
+            }],
+        }),
+    };
+    let prompt = Event::Dialog {
+        instance: id,
+        dialog: 9,
+        spec: Dialog::Prompt {
+            title: "Name".into(),
+            text: String::new(),
+            value: String::new(),
+            placeholder: String::new(),
+        },
+    };
+    let answers = |cx: &mut TestAppContext| -> Vec<(u64, usize)> {
+        let answer = |r: Request| match r {
+            Request::Picked { pick, chosen, .. } => Some((pick, chosen.0.len())),
+            Request::Answer { dialog, value, .. } => Some((dialog, value.iter().count())),
+            _ => None,
+        };
+        f.said(cx).0.into_iter().filter_map(answer).collect()
+    };
+    let mut keys = gpui::VisualTestContext::from_window(f.window.into(), cx);
+
+    // The user types into a terminal beside the space.
+    let terminal = cx.update(|cx| cx.focus_handle());
+    f.act(cx, |_, window, cx| terminal.focus(window, cx));
+    for (pick, secret) in [(1, true), (2, false)] {
+        f.engine(ask(pick, secret), cx);
+        f.engine(prompt.clone(), cx);
+        keys.simulate_input("hunter22");
+        keys.simulate_keystrokes("enter escape");
+        assert_eq!(answers(cx), []);
+        f.act(cx, |_, window, cx| {
+            assert!(terminal.is_focused(window));
+            let s = space.read(cx);
+            assert!(s.pick.is_some() && s.marked.is_none());
+            assert_eq!(s.secret.read(cx).value().as_ref(), "");
+            assert_eq!(s.prompt.read(cx).value().as_ref(), "");
+        });
+    }
+
+    // The keyboard is in the space: the field does not take it, and Escape is a cancel.
+    let inside = space.read_with(cx, gpui::Focusable::focus_handle);
+    f.act(cx, |_, window, cx| inside.focus(window, cx));
+    f.engine(ask(3, true), cx);
+    keys.simulate_input("hunter22");
+    keys.simulate_keystrokes("enter");
+    assert_eq!(answers(cx), []);
+    keys.simulate_keystrokes("escape");
+    assert_eq!(answers(cx), [(3, 0)]);
+    // The prompt of the script was under the dialog, and gets its turn now.
+    f.act(cx, |_, window, cx| {
+        space.update(cx, |s, cx| {
+            assert!(gpui::Focusable::focus_handle(s.prompt.read(cx), cx).is_focused(window));
+            s.dialogs.clear();
+        })
+    });
+
+    // The user goes into the field.
+    f.engine(ask(4, true), cx);
+    let field = |cx: &mut TestAppContext| {
+        f.act(cx, |_, window, cx| {
+            space.update(cx, |s, cx| {
+                s.secret.update(cx, |input, cx| input.focus(window, cx))
+            })
+        })
+    };
+    field(cx);
+    keys.simulate_input("typed");
+    // The runtime closes its dialog and opens another one. The rest of the word is not for it.
+    f.engine(ask(5, true), cx);
+    keys.simulate_input("rest");
+    keys.simulate_keystrokes("enter");
+    assert_eq!(answers(cx), []);
+    field(cx);
+    keys.simulate_input("typed");
+    keys.simulate_keystrokes("enter");
+    assert_eq!(answers(cx), [(5, 1)]);
+    f.engine(ask(6, true), cx);
+    field(cx);
+    keys.simulate_keystrokes("escape");
+    assert_eq!(answers(cx), [(6, 0)]);
+}
+
+/// The yes of a dialog that a script opened: it needs a click of its own, it is not for longer than the
+/// user says, and a long text says that there is more.
+#[gpui::test]
+fn a_dialog_takes_a_yes_only_from_a_click_of_its_own(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    cx.update(kubiq::ui::spaces::code::bind_keys);
+    f.mode(RailMode::SPACES, cx);
+    let id = a_board(&f, f.front, cx);
+    ready(&f, id, cx);
+    let space = f.state.read_with(cx, |app, cx| {
+        app.spaces.hub().unwrap().read(cx).front().unwrap().clone()
+    });
+    let ask = |pick, what| Event::Pick {
+        instance: id,
+        pick,
+        ask: Box::new(PickAsk {
+            what,
+            gives: "Valid one time.".into(),
+            reason: None,
+            candidates: Vec::new(),
+        }),
+    };
+    let step = |body: String| PickWhat::Confirm {
+        title: "Run a cell.".into(),
+        body: Quoted(body),
+        verb: Verb::Run,
+    };
+    let site = || PickWhat::Site {
+        origin: "https://example.com".into(),
+    };
+    let answers = |cx: &mut TestAppContext| -> Vec<(u64, usize, bool)> {
+        let answer = |r: Request| match r {
+            Request::Picked {
+                pick,
+                chosen,
+                remember,
+                ..
+            } => Some((pick, chosen.0.len(), remember)),
+            _ => None,
+        };
+        f.said(cx).0.into_iter().filter_map(answer).collect()
+    };
+    let press = |cx: &mut TestAppContext| {
+        f.act(cx, |_, window, cx| {
+            kubiq::ui::spaces::pick::confirm(&space, window, cx)
+        })
+    };
+    let set = |event, cx: &mut TestAppContext| {
+        f.event(
+            SpacesEvent::Engine {
+                event: Box::new(event),
+            },
+            cx,
+        );
+        for _ in 0..200 {
+            if space.read_with(cx, |s, _| s.pick.is_some()) {
+                return;
+            }
+            cx.executor().advance_clock(Duration::from_millis(1));
+            cx.run_until_parked();
+        }
+        panic!("no dialog");
+    };
+    let mut keys = gpui::VisualTestContext::from_window(f.window.into(), cx);
+    // The keyboard is in the space, and no key is a yes.
+    let inside = space.read_with(cx, gpui::Focusable::focus_handle);
+    f.act(cx, |_, window, cx| inside.focus(window, cx));
+
+    // A click at once was for what stood there before.
+    set(ask(1, step("print(1)".into())), cx);
+    press(cx);
+    assert_eq!(answers(cx), []);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    keys.simulate_keystrokes("enter space tab enter space");
+    assert_eq!(answers(cx), []);
+    // A short text is whole on the screen.
+    assert!(space.read_with(cx, |s, _| s.step.as_ref().unwrap().seen()));
+    // A confirm is never remembered, whatever the state of the view says.
+    space.update(cx, |s, _| s.keep = true);
+    press(cx);
+    assert_eq!(answers(cx), [(1, 1, false)]);
+    // The Tab key took the keyboard out of the space.
+    f.act(cx, |_, window, cx| inside.focus(window, cx));
+
+    let long = (1..=500).map(|n| format!("row {n}\n")).collect();
+    f.engine(ask(2, step(long)), cx);
+    let seen = |cx: &mut TestAppContext| {
+        space.read_with(cx, |s, _| {
+            let step = s.step.as_ref().unwrap();
+            (step.lines(), step.seen())
+        })
+    };
+    assert_eq!(seen(cx), (500, false));
+    space.update(cx, |s, cx| {
+        s.step.as_ref().unwrap().to_end();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(seen(cx), (500, true));
+    keys.simulate_keystrokes("escape");
+    assert_eq!(answers(cx), [(2, 0, false)]);
+
+    // The tick is off in each dialog, and a cancel keeps nothing.
+    f.engine(ask(3, site()), cx);
+    space.update(cx, |s, _| {
+        assert!(!s.keep && s.step.is_none());
+        s.keep = true;
+    });
+    press(cx);
+    assert_eq!(answers(cx), [(3, 1, true)]);
+    f.engine(ask(4, site()), cx);
+    space.update(cx, |s, _| {
+        assert!(!s.keep);
+        s.keep = true;
+    });
+    keys.simulate_keystrokes("escape");
+    assert_eq!(answers(cx), [(4, 0, false)]);
+
+    // A setup with an open question has no yes.
+    let start = Default::default();
+    f.engine(ask(5, PickWhat::Setup { start }), cx);
+    press(cx);
+    assert_eq!(answers(cx), []);
+    keys.simulate_keystrokes("escape");
+    assert_eq!(answers(cx), [(5, 0, false)]);
+
+    // In a list nothing is selected at the start, also with one row, and the button gives nothing.
+    let tab = Candidate {
+        id: "t1".into(),
+        label: "One".into(),
+        ..Candidate::default()
+    };
+    f.engine(
+        Event::Pick {
+            instance: id,
+            pick: 6,
+            ask: Box::new(PickAsk {
+                what: PickWhat::Tab,
+                gives: String::new(),
+                reason: None,
+                candidates: vec![tab],
+            }),
+        },
+        cx,
+    );
+    assert!(space.read_with(cx, |s, _| s.marked.is_none()));
+    press(cx);
+    assert_eq!(answers(cx), []);
+    space.update(cx, |s, _| s.marked = Some("t1".into()));
+    press(cx);
+    assert_eq!(answers(cx), [(6, 1, false)]);
+}
+
+/// Two spaces side by side, each as the docks draw it.
+struct Both([Entity<SpaceView>; 2]);
+
+impl gpui::Render for Both {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement as _, Styled as _};
+        let half = |space: &Entity<SpaceView>| gpui::div().flex_1().h_full().child(space.clone());
+        gpui::div()
+            .size_full()
+            .flex()
+            .children(self.0.iter().map(half))
+    }
+}
+
+type Heard = std::sync::Arc<std::sync::Mutex<Vec<(u64, Request)>>>;
+
+struct Pair {
+    window: WindowHandle<Root>,
+    both: [Entity<SpaceView>; 2],
+    heard: Heard,
+}
+
+impl Pair {
+    fn open(cx: &mut TestAppContext) -> Self {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            kubiq::theme::set_mode(kubiq::app::boot_theme(), cx);
+        });
+        let heard = Heard::default();
+        let held: Rc<RefCell<Option<[Entity<SpaceView>; 2]>>> = Rc::default();
+        let (taken, all) = (held.clone(), heard.clone());
+        let window = cx.add_window(move |window, cx| {
+            let both = [0u64, 1].map(|id| {
+                let all = all.clone();
+                let send = Rc::new(move |r: Request| all.lock().unwrap().push((id, r)));
+                cx.new(|cx| SpaceView::new(id, "/x".into(), None, send, window, cx))
+            });
+            *taken.borrow_mut() = Some(both.clone());
+            let root = cx.new(|_| Both(both));
+            Root::new(root, window, cx)
+        });
+        cx.run_until_parked();
+        let both = held.borrow_mut().take().unwrap();
+        Self {
+            window,
+            both,
+            heard,
+        }
+    }
+
+    fn act<R>(
+        &self,
+        at: usize,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&mut SpaceView, &mut gpui::Window, &mut gpui::Context<SpaceView>) -> R,
+    ) -> R {
+        let space = self.both[at].clone();
+        let window = self.window.into();
+        let done = cx
+            .update_window(window, |_, window, cx| {
+                space.update(cx, |s, cx| f(s, window, cx))
+            })
+            .unwrap();
+        cx.run_until_parked();
+        done
+    }
+
+    fn take(&self, at: usize, event: Event, cx: &mut TestAppContext) {
+        self.act(at, cx, |s, window, cx| s.take(event, window, cx));
+    }
+
+    /// Open the dialog of a site.
+    fn ask(&self, at: usize, pick: u64, cx: &mut TestAppContext) {
+        let what = PickWhat::Site {
+            origin: "https://example.com".into(),
+        };
+        let ask = Box::new(PickAsk {
+            what,
+            gives: String::new(),
+            reason: None,
+            candidates: Vec::new(),
+        });
+        let instance = at as u64;
+        self.take(
+            at,
+            Event::Pick {
+                instance,
+                pick,
+                ask,
+            },
+            cx,
+        );
+    }
+
+    fn press(&self, at: usize, cx: &mut TestAppContext) {
+        let space = self.both[at].clone();
+        cx.update_window(self.window.into(), |_, window, cx| {
+            kubiq::ui::spaces::pick::confirm(&space, window, cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    /// The dialogs that got a yes, by space.
+    fn yes(&self) -> Vec<(u64, u64)> {
+        let all = std::mem::take(&mut *self.heard.lock().unwrap());
+        let yes = all.into_iter().filter_map(|(id, r)| match r {
+            Request::Picked { pick, chosen, .. } if !chosen.0.is_empty() => Some((id, pick)),
+            _ => None,
+        });
+        yes.collect()
+    }
+
+    /// How many layers a space draws over its panels.
+    fn layers(&self, at: usize, cx: &mut TestAppContext) -> usize {
+        self.act(at, cx, |s, window, cx| {
+            kubiq::ui::spaces::overlay::layers(s, window, cx).len()
+        })
+    }
+}
+
+fn later(cx: &mut TestAppContext, ms: u64) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.run_until_parked();
+}
+
+/// A script brings a toast, a menu and a dialog of its own at the moment of a dialog of Kubiq. None of
+/// them is drawn with it, and the toasts get their whole time after it.
+#[gpui::test]
+fn nothing_of_a_script_is_over_a_dialog_of_kubiq(cx: &mut TestAppContext) {
+    let p = Pair::open(cx);
+    let toast = |text: &str| Event::Toast {
+        instance: 0,
+        tone: Default::default(),
+        text: text.into(),
+        id: None,
+    };
+    let texts = |cx: &mut TestAppContext| -> Vec<String> {
+        p.act(0, cx, |s, _, _| {
+            s.toasts.iter().map(|t| t.text.clone()).collect()
+        })
+    };
+    let card = || Event::Consent {
+        instance: 0,
+        rows: Vec::new(),
+        proxy: false,
+        held: Vec::new(),
+    };
+    for by_card in [false, true] {
+        p.take(0, toast("before"), cx);
+        p.act(0, cx, |s, _, cx| {
+            s.menu = true;
+            cx.notify();
+        });
+        assert_eq!(p.layers(0, cx), 2, "the menu and the toast");
+        later(cx, 3000);
+        match by_card {
+            true => p.take(0, card(), cx),
+            false => p.ask(0, 1, cx),
+        }
+        let own = Dialog::Confirm {
+            title: "Go".into(),
+            text: String::new(),
+            ok: None,
+            danger: false,
+        };
+        p.take(
+            0,
+            Event::Dialog {
+                instance: 0,
+                dialog: 5,
+                spec: own,
+            },
+            cx,
+        );
+        for n in 0..4 {
+            p.take(0, toast(&format!("{n}")), cx);
+        }
+        // What stands under the dialog, and the dialog.
+        assert_eq!(p.layers(0, cx), 2);
+        assert!(!p.act(0, cx, |s, _, _| s.menu));
+        later(cx, 60_000);
+        assert_eq!(texts(cx), ["1", "2", "3"]);
+        p.act(0, cx, |s, window, cx| match by_card {
+            true => s.answer_consent(cx),
+            false => s.choose(Vec::new(), window, cx),
+        });
+        assert_eq!(
+            p.layers(0, cx),
+            2,
+            "the dialog of the script and the toasts"
+        );
+        later(cx, 3400);
+        assert_eq!(texts(cx).len(), 3);
+        later(cx, 200);
+        assert!(texts(cx).is_empty());
+        p.act(0, cx, |s, window, cx| s.answer(None, window, cx));
+    }
+}
+
+/// A dialog takes a yes only when the user had it on screen for a moment: not the one under a card,
+/// and not the one of a space that waits for the dialog of another space.
+#[gpui::test]
+fn the_time_of_a_dialog_starts_when_it_is_on_screen(cx: &mut TestAppContext) {
+    let p = Pair::open(cx);
+    // Under the card of the same space.
+    let card = Event::Consent {
+        instance: 0,
+        rows: Vec::new(),
+        proxy: false,
+        held: Vec::new(),
+    };
+    p.take(0, card, cx);
+    p.ask(0, 1, cx);
+    later(cx, 10_000);
+    p.press(0, cx);
+    assert_eq!(p.yes(), []);
+    p.act(0, cx, |s, _, cx| s.answer_consent(cx));
+    p.press(0, cx);
+    assert_eq!(p.yes(), [], "it is on screen only now");
+    later(cx, 600);
+    p.press(0, cx);
+    assert_eq!(p.yes(), [(0, 1)]);
+
+    // Two spaces: one dialog at a time.
+    for (first, second) in [(0, 1), (1, 0)] {
+        p.ask(first, 2, cx);
+        p.ask(second, 3, cx);
+        later(cx, 10_000);
+        assert_eq!((p.layers(first, cx), p.layers(second, cx)), (2, 0));
+        p.press(second, cx);
+        assert_eq!(p.yes(), []);
+        p.press(first, cx);
+        // A double click meets the other dialog.
+        p.press(second, cx);
+        assert_eq!(p.yes(), [(first as u64, 2)]);
+        assert_eq!(p.layers(second, cx), 2, "it came by itself");
+        later(cx, 600);
+        p.press(second, cx);
+        assert_eq!(p.yes(), [(second as u64, 3)]);
+    }
+
+    // A dialog that was away for a frame starts again.
+    p.ask(0, 4, cx);
+    later(cx, 600);
+    let hide = |shown: bool, cx: &mut TestAppContext| {
+        p.act(0, cx, |s, _, cx| {
+            s.phase = match shown {
+                true => Phase::Ready,
+                false => Phase::Consent,
+            };
+            cx.notify();
+        })
+    };
+    hide(false, cx);
+    hide(true, cx);
+    p.press(0, cx);
+    assert_eq!(p.yes(), []);
+    later(cx, 600);
+    p.press(0, cx);
+    assert_eq!(p.yes(), [(0, 4)]);
+}
+
+/// The card of the permissions: a click at once is not for it, and a row that is new or that changed
+/// does not come with a yes.
+#[gpui::test]
+fn a_card_that_comes_again_starts_its_new_rows_with_a_no(cx: &mut TestAppContext) {
+    let p = Pair::open(cx);
+    let row = |key: &str, hash: &str, risk: Risk| PermissionRow {
+        key: key.into(),
+        namespace: "http".into(),
+        text: key.into(),
+        description: None,
+        risk,
+        scopes: Vec::new(),
+        program: None,
+        hash: hash.into(),
+        answered: None,
+        again: false,
+    };
+    let show = |rows: Vec<PermissionRow>, cx: &mut TestAppContext| {
+        let event = Event::Consent {
+            instance: 0,
+            rows,
+            proxy: false,
+            held: Vec::new(),
+        };
+        p.take(0, event, cx)
+    };
+    let denied = |cx: &mut TestAppContext| -> Vec<String> {
+        let mut all: Vec<_> = p.act(0, cx, |s, _, _| s.denied.iter().cloned().collect());
+        all.sort();
+        all
+    };
+    let answered = |p: &Pair| {
+        let all = std::mem::take(&mut *p.heard.lock().unwrap());
+        all.iter()
+            .any(|(_, r)| matches!(r, Request::Consent { .. }))
+    };
+    let (low, high) = (Risk::Low, Risk::High);
+    show(vec![row("a", "1", low), row("b", "1", high)], cx);
+    assert_eq!(denied(cx), ["b"]);
+    p.act(0, cx, |s, _, cx| {
+        s.set_grant("b", true, cx);
+        s.press_consent(cx);
+    });
+    assert!(!answered(&p));
+    assert_eq!(denied(cx), ["b"]);
+    later(cx, 600);
+    p.act(0, cx, |s, _, cx| s.set_grant("b", true, cx));
+    assert!(denied(cx).is_empty());
+
+    // The manifest changes under the hand of the user.
+    show(
+        vec![row("a", "2", low), row("b", "1", high), row("c", "1", low)],
+        cx,
+    );
+    assert_eq!(denied(cx), ["a", "c"]);
+    p.act(0, cx, |s, _, cx| s.press_consent(cx));
+    assert!(!answered(&p), "the click was for the card before");
+    later(cx, 600);
+    p.act(0, cx, |s, _, cx| s.press_consent(cx));
+    assert!(answered(&p));
+
+    // The next version, in the same view and in a new one.
+    show(vec![row("a", "2", low), row("d", "1", low)], cx);
+    assert_eq!(denied(cx), ["a", "d"]);
+    let again = PermissionRow {
+        again: true,
+        ..row("d", "2", low)
+    };
+    p.take(
+        1,
+        Event::Consent {
+            instance: 1,
+            rows: vec![row("a", "2", low), again],
+            proxy: false,
+            held: Vec::new(),
+        },
+        cx,
+    );
+    let other = p.act(1, cx, |s, _, _| {
+        s.denied.iter().cloned().collect::<Vec<_>>()
+    });
+    assert_eq!(other, ["d"]);
+}
+
+/// The dialog of a start says that there is more below, as long as its end is not on screen.
+#[gpui::test]
+fn a_dialog_that_goes_on_below_says_it(cx: &mut TestAppContext) {
+    let p = Pair::open(cx);
+    let start = |servers: usize| Event::Pick {
+        instance: 0,
+        pick: 1,
+        ask: Box::new(PickAsk {
+            what: PickWhat::Setup {
+                start: Box::new(SetupAsk {
+                    prompt: Quoted("Say hi".into()),
+                    first: Setup {
+                        mcps: (0..servers).map(|n| format!("server-{n}")).collect(),
+                        ..Setup::default()
+                    },
+                    ..SetupAsk::default()
+                }),
+            },
+            gives: String::new(),
+            reason: None,
+            candidates: Vec::new(),
+        }),
+    };
+    let more = |cx: &mut TestAppContext| {
+        later(cx, 50);
+        p.act(0, cx, |s, _, _| {
+            (s.more_below(), s.step.as_ref().unwrap().seen())
+        })
+    };
+    p.take(0, start(60), cx);
+    assert_eq!(more(cx), (true, true));
+    let mut keys = gpui::VisualTestContext::from_window(p.window.into(), cx);
+    let size = keys.update(|window, _| window.viewport_size());
+    keys.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(size.width / 2., size.height / 2.),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-9000.))),
+        ..Default::default()
+    });
+    assert_eq!(more(cx), (false, true));
+}
+
+/// The dialog of a start answers with what is on screen, and offers nothing that the host refused.
+#[gpui::test]
+fn the_user_sets_how_an_agent_starts(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    cx.update(kubiq::ui::spaces::code::bind_keys);
+    f.mode(RailMode::SPACES, cx);
+    let id = a_board(&f, f.front, cx);
+    ready(&f, id, cx);
+    let space = f.state.read_with(cx, |app, cx| {
+        app.spaces.hub().unwrap().read(cx).front().unwrap().clone()
+    });
+    let some = |text: &str| Some(text.to_string());
+    let own = Setup {
+        harness: some("claude-code"),
+        mode: some("manual"),
+        ..Setup::default()
+    };
+    let harness = |id: &str, refused: Option<String>| SetupHarness {
+        id: id.into(),
+        label: id.into(),
+        accounts: vec!["work".into()],
+        bare: true,
+        modes: ["manual", "plan"]
+            .map(|id| Candidate {
+                id: id.into(),
+                ..Candidate::default()
+            })
+            .into(),
+        own: Setup {
+            harness: some(id),
+            ..own.clone()
+        },
+        refused,
+    };
+    let first = Setup {
+        mcps: vec!["kubiq-kb".into()],
+        ..own.clone()
+    };
+    let ask = |pick| Event::Pick {
+        instance: id,
+        pick,
+        ask: Box::new(PickAsk {
+            what: PickWhat::Setup {
+                start: Box::new(SetupAsk {
+                    prompt: Quoted("Say hi".into()),
+                    first: first.clone(),
+                    definitions: vec![SetupDefinition {
+                        id: "reviewer".into(),
+                        own: Setup {
+                            model: some("big"),
+                            ..own.clone()
+                        },
+                        bare: true,
+                        ..SetupDefinition::default()
+                    }],
+                    harnesses: vec![
+                        harness("claude-code", None),
+                        harness("codex", None),
+                        harness("opencode", some("No asking mode.")),
+                    ],
+                    ..SetupAsk::default()
+                }),
+            },
+            gives: String::new(),
+            reason: None,
+            candidates: Vec::new(),
+        }),
+    };
+    let answer = |cx: &mut TestAppContext| -> Vec<(bool, Option<Setup>)> {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        f.act(cx, |_, window, cx| {
+            kubiq::ui::spaces::pick::confirm(&space, window, cx)
+        });
+        let answer = |r: Request| match r {
+            Request::Picked {
+                remember, setup, ..
+            } => Some((remember, setup.map(|s| *s))),
+            _ => None,
+        };
+        f.said(cx).0.into_iter().filter_map(answer).collect()
+    };
+    let change = |cx: &mut TestAppContext,
+                  change: &dyn Fn(&mut SpaceView, &mut gpui::Context<SpaceView>)| {
+        space.update(cx, |s, cx| change(s, cx));
+        cx.run_until_parked();
+    };
+    let models = |harness: &str, account: Option<&str>| Message::HarnessCatalogue {
+        agent_type: harness.into(),
+        account: account.map(str::to_string),
+        models: Vec::new(),
+        last_model: String::new(),
+        last_thinking: String::new(),
+        error: None,
+    };
+
+    // As it is. The dialog asks for the models of the harness.
+    f.said(cx);
+    f.engine(ask(1), cx);
+    cx.run_until_parked();
+    let mut asked = false;
+    while let Ok(event) = f.host.recv_timeout(Duration::from_millis(20)) {
+        if let FromClient::Said { message, .. } = event
+            && let Message::ListHarnessCatalogue {
+                agent_type,
+                account,
+            } = message
+        {
+            asked |= agent_type == "claude-code" && account.is_none();
+        }
+    }
+    assert!(asked);
+    f.host.send(To::Everyone, models("claude-code", None));
+    assert_eq!(answer(cx), [(false, Some(first.clone()))]);
+
+    // Another account keeps the rest, and a refused or unknown row changes nothing.
+    f.engine(ask(2), cx);
+    change(cx, &|s, cx| {
+        s.keep = true;
+        s.pick_setup_pair(("opencode".into(), None), cx);
+        s.pick_setup_pair(("claude-code".into(), Some("work".into())), cx);
+        s.pick_setup_definition("other".into(), cx);
+    });
+    let mine = Setup {
+        account: some("work"),
+        ..first.clone()
+    };
+    assert_eq!(answer(cx), [(true, Some(mine))]);
+
+    // The saved agent comes with its model. Its tab with no agent selected has no yes.
+    f.engine(ask(3), cx);
+    change(cx, &|s, cx| s.set_setup_tab(NewAgentTab::Agents, cx));
+    assert_eq!(answer(cx), []);
+    change(cx, &|s, cx| s.pick_setup_definition("reviewer".into(), cx));
+    let saved = Setup {
+        definition: some("reviewer"),
+        model: some("big"),
+        ..first.clone()
+    };
+    assert_eq!(answer(cx), [(false, Some(saved))]);
+
+    // Back on the tab of the harnesses, the agent does not start.
+    f.engine(ask(4), cx);
+    change(cx, &|s, cx| {
+        s.set_setup_tab(NewAgentTab::Agents, cx);
+        s.pick_setup_definition("reviewer".into(), cx);
+        s.set_setup_tab(NewAgentTab::Harness, cx);
+        s.pick_setup_pair(("codex".into(), None), cx);
+    });
+    let codex = Setup {
+        harness: some("codex"),
+        ..first.clone()
+    };
+    assert_eq!(answer(cx), [(false, Some(codex))]);
+
+    // Escape closes the list first.
+    let mut keys = gpui::VisualTestContext::from_window(f.window.into(), cx);
+    let inside = space.read_with(cx, gpui::Focusable::focus_handle);
+    f.act(cx, |_, window, cx| inside.focus(window, cx));
+    f.engine(ask(5), cx);
+    change(cx, &|s, _| {
+        s.setup.as_mut().unwrap().open = Some(OpenList::Mode)
+    });
+    keys.simulate_keystrokes("escape");
+    assert!(space.read_with(cx, |s, _| s.pick.is_some()
+        && s.setup.as_ref().unwrap().open.is_none()));
+    keys.simulate_keystrokes("escape");
+    assert!(space.read_with(cx, |s, _| s.pick.is_none() && s.setup.is_none()));
+}
+
+#[gpui::test]
+fn a_picture_follows_the_settings_and_the_project_of_the_user(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let id = a_board(&f, f.other, cx);
+    let before = f.rail_mode(cx);
+    let front = |cx: &mut TestAppContext| {
+        f.state
+            .read_with(cx, |app, cx| app.spaces.hub().unwrap().read(cx).project())
+    };
+    let project = front(cx);
+    assert!(f.picture(id, None, cx).contains("Another project"));
+    assert_eq!((f.rail_mode(cx), front(cx)), (before, project));
+
+    let id = a_board(&f, f.front, cx);
+    f.act(cx, |app, _, _| {
+        app.workbench.settings.ui.capture_enabled = false
+    });
+    assert!(f.picture(id, None, cx).contains("window capture is off"));
+}
+
+#[gpui::test]
+fn an_agent_stops_a_space_with_its_tab(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let id = a_board(&f, f.front, cx);
+    f.said(cx);
+    f.event(SpacesEvent::Stop { instance: id + 9 }, cx);
+    assert_eq!(f.open_count(cx), 1);
+    f.event(SpacesEvent::Stop { instance: id }, cx);
+    assert_eq!(f.open_count(cx), 0);
+    let (asked, _) = f.said(cx);
+    let closes = |r: &&Request| matches!(r, Request::Close { instance } if *instance == id);
+    assert_eq!(asked.iter().filter(closes).count(), 1);
+    assert!(!f.panels(cx).contains(&"space-area".to_string()));
 }
 
 #[gpui::test]
@@ -971,5 +2092,69 @@ fn a_project(name: &str) -> ProjectSnapshot {
         open_panes: 0,
         ephemeral: false,
         workarea: "/tmp/kubiq-workarea".to_string(),
+    }
+}
+
+/// The host starts the agents of a space, so the window did not ask for either of these.
+#[gpui::test]
+fn the_agents_of_a_space_come_as_a_tab_or_only_in_the_lists(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.mode(RailMode::SPACES, cx);
+    let (_, looks) = f.said(cx);
+    let look = looks.last().expect("the window says what it shows");
+    assert_eq!(look.open.first(), Some(&f.front));
+    let session = look.session.expect("the session of the window");
+    for (headless, name) in [(true, "Board: quiet"), (false, "Board: loud")] {
+        let agent = AgentId::generate();
+        f.event(SpacesEvent::Agent { agent, headless }, cx);
+        let record = WorkAgent {
+            id: agent,
+            session,
+            task: None,
+            parent: None,
+            name: "claude".into(),
+            summary: None,
+            title: Some(name.into()),
+            definition: None,
+            activity: Activity::Thinking,
+            branch: String::new(),
+            tokens: 0.0,
+            harness: "Claude Code".into(),
+            account: String::new(),
+            model: String::new(),
+            context_pct: 0,
+            persistent: false,
+            accept_all: false,
+            restorable: false,
+            debug_dump: None,
+            run_dir: None,
+            config_dir: None,
+            thread: Vec::new(),
+        };
+        let session = WorkSession {
+            id: session,
+            name: "front".into(),
+            branch: String::new(),
+            worktree: false,
+        };
+        let started = Message::ConversationStarted {
+            project_id: f.front,
+            agent: Box::new(record),
+            session,
+            accepts_input: true,
+        };
+        f.host.send(To::Everyone, started);
+        cx.run_until_parked();
+        let (listed, live, tab) = f.state.read_with(cx, |app, cx| {
+            let open = app.open_project(cx).unwrap();
+            let named = |a: &WorkAgent| a.id == agent && a.title.as_deref() == Some(name);
+            (
+                open.work.agents.iter().any(named),
+                open.agents.live.contains(&agent),
+                open.chats.iter().any(|tab| tab.attached == Some(agent)),
+            )
+        });
+        assert!(listed && live, "{name} is in the lists");
+        assert_eq!(tab, !headless, "{name}");
     }
 }

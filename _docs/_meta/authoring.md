@@ -5,7 +5,7 @@ kind: meta
 status: current
 summary: What every agent and human owes this documentation when they change code, the small set of edits they may make, and the plain technical English that every new text and message uses.
 read_when: your change touched code, behaviour or a contract and you are not running a maintenance pass
-updated: 2026-11-28
+updated: 2026-12-27
 verified: 2026-08-31
 depends_on: [meta-librarian]
 review_cycle: quarterly
@@ -252,7 +252,16 @@ The rules apply to text you write or change. Do not rewrite untouched text only 
 **Messages**
 
 - *A UI label or button* starts with a verb: "Close tab", "Take screenshot".
-- *An error message* says what failed, then what the user can do: "The drone did not answer.
+- *Every message that Kubiq shows* states a fact, a permission or an action. It never speaks for a
+  thing. A space, an agent, a tool, a plugin or a file does not "want", "ask", "say", "see" or "try".
+  Write "Closed before an answer", not "The space closed before the user answered". A label or a status
+  can omit the subject, which is an exception to rule 5.
+- *A request for permission* has the title "`<Name>` requires permission:" and then the permission: "Use a
+  GitHub connection". The explanation says what it allows and starts with a verb: "Read with the selected
+  connection. The credential stays in Kubiq."
+- *Text of an author*, such as the reason for a request, is a labelled field: "Reason", then the text.
+  It has no quotation marks and a block of its own, so that nobody takes it for text of Kubiq.
+- *An error message* says what failed, then what the user can do: "No answer from the drone.
   Check the SSH profile, then try again."
 - *A commit subject* says what the change does, in 72 characters or fewer. The body gives one
   fact in each sentence.

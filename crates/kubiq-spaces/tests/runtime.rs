@@ -655,7 +655,7 @@ try { ui.html("gone", "web/none.html"); } catch (e: any) { console.log("no page:
         call: 8,
         result: Err("Error: no".into())
     }));
-    assert!(sent.iter().any(|s| matches!(s, Sent::Answer { call: 9, result: Err(e), .. } if e.contains("exposes no function"))));
+    assert!(sent.iter().any(|s| matches!(s, Sent::Answer { call: 9, result: Err(e), .. } if e.contains("no exposed function"))));
     assert!(matches!(sent.last(), Some(Sent::Close { .. })));
 }
 

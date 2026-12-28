@@ -173,30 +173,57 @@ pub struct PendingWrite {
 }
 
 impl PendingWrite {
-    /// The database as the dialog and the report name it.
+    /// The database as the dialog and the report name it: the one that the run selects.
     pub fn database_label(&self) -> String {
-        self.database
-            .clone()
-            .or_else(|| self.conn.database.clone())
-            .unwrap_or_else(|| "(the connection's default)".to_string())
+        let configured = self.conn.database.as_deref();
+        let database = match &self.write {
+            // Refused before the dialog when it is an error.
+            Write::Changes { changes, .. } => changes
+                .runs_in(self.database.as_deref(), configured)
+                .unwrap_or_default(),
+            _ => self.database.as_deref().or(configured).map(str::to_string),
+        };
+        let name = database.unwrap_or_else(|| "(the connection's default)".to_string());
+        // The run goes there when it cannot use `postgres` (`crate::db::jobs`).
+        if let Write::Changes { changes, .. } = &self.write
+            && let AdminBatch::Pg(pg) = changes
+            && !changes.databases().is_empty()
+            && let Some(other) = kubiq_db::pg::objects::fallback_database(pg, &name)
+        {
+            return format!("{name}, or {other} when {name} takes no connection");
+        }
+        name
     }
 
     /// What the write does, in a few words.
-    fn summary(&self) -> String {
+    pub(super) fn summary(&self) -> String {
         let n = self.preview.len();
         let plural =
             |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
         match &self.write {
             Write::Statements { .. } => format!("run {}", plural(n, "statement", "statements")),
-            Write::Changes { changes, .. } => format!(
-                "apply {} ({})",
-                plural(
-                    changes.len(),
-                    "schema or role change",
-                    "schema or role changes"
-                ),
-                plural(n, "statement", "statements")
-            ),
+            Write::Changes { changes, .. } => {
+                let mut text = format!(
+                    "apply {} ({})",
+                    plural(
+                        changes.len(),
+                        "schema or role change",
+                        "schema or role changes"
+                    ),
+                    plural(n, "statement", "statements")
+                );
+                // A change can act on another database than the one that the batch runs in.
+                let named = changes.databases();
+                if !named.is_empty() {
+                    let word = if named.len() == 1 {
+                        "database"
+                    } else {
+                        "databases"
+                    };
+                    text.push_str(&format!(" on the {word} {}", named.join(", ")));
+                }
+                text
+            }
             Write::Rows { table, edits, .. } => format!(
                 "edit rows of {}{} ({})",
                 table
@@ -527,6 +554,27 @@ mod tests {
             },
             decision: None,
         }
+    }
+
+    /// The dialog must not name the database of the connection when the batch runs in another one.
+    #[test]
+    fn a_batch_of_changes_names_the_database_that_it_runs_in() {
+        use kubiq_db::pg::change::PgChange;
+        let mut write = pending(AgentId::generate());
+        write.tool = "apply_changes";
+        write.write = Write::Changes {
+            changes: AdminBatch::Pg(vec![PgChange::DropDatabase {
+                name: "old".into(),
+                force: false,
+            }]),
+            timeout: Duration::from_secs(1),
+        };
+        assert!(write.database_label().starts_with("postgres, or template1"));
+        assert!(write.summary().ends_with(" on the database old"));
+        let question = format!("{:?}", write.question());
+        assert!(question.contains("postgres, or template1"), "{question}");
+        write.database = Some("hr".into());
+        assert_eq!(write.database_label(), "hr");
     }
 
     fn picked(label: &str) -> AskOutcome {

@@ -51,9 +51,20 @@ pub const TIMERS_PER_TURN: usize = 100;
 pub const TIMER_OPS_PER_STEP: usize = 20_000;
 /// The arguments of one power call, as JSON: the largest file `fs.write` takes, and its envelope.
 pub const CALL_ARGS_CAP: usize = (powers::FILE_CAP as usize) + (64 << 10);
+/// The same for `fs.writeBytes`, whose file is base64.
+pub const BYTES_ARGS_CAP: usize = (powers::FILE_CAP as usize).div_ceil(3) * 4 + (64 << 10);
+
+pub fn args_cap(op: &str) -> usize {
+    match op {
+        "fs.writeBytes" => BYTES_ARGS_CAP,
+        _ => CALL_ARGS_CAP,
+    }
+}
 /// The frames of one stack that reach the console, and the length of one frame.
 pub const STACK_FRAMES: usize = 50;
 pub const STACK_LINE_CAP: usize = 512;
+/// The answer to one `Request::Eval`. The SDK cuts a value at 16 000 characters.
+pub const EVAL_CAP: usize = 64 << 10;
 pub const EVENT_NAME_CAP: usize = 1 << 10;
 pub const SURFACE_ID_CHARS: usize = 128;
 /// The frame of a space is a few words: panel titles, status items, commands, a dialog. One text
@@ -395,7 +406,7 @@ impl Shared {
         let total = self.out_bytes.get() + bytes;
         if self.out_count.get() >= STEP_MESSAGES_CAP || total > STEP_BYTES_CAP {
             self.flooded.set(true);
-            return Err("The space sent too many messages in one step.".into());
+            return Err("Too many messages in one step.".into());
         }
         self.out_bytes.set(total);
         self.out_count.set(self.out_count.get() + 1);
@@ -642,7 +653,7 @@ pub fn send(book: &mut Book, instance: InstanceId, kind: &str, text: &str) -> Re
             let surfaces = &mut book.surfaces;
             if surfaces.len() >= SURFACES_CAP && !surfaces.contains_key(&surface) {
                 return Err(format!(
-                    "An instance holds {SURFACES_CAP} surfaces. Close one before you open \"{surface}\"."
+                    "An instance holds {SURFACES_CAP} surfaces. Close one before you open `{surface}`."
                 ));
             }
             surfaces.insert(surface, kind);
@@ -669,8 +680,8 @@ pub fn send(book: &mut Book, instance: InstanceId, kind: &str, text: &str) -> Re
         }
         "canvas" => {
             let mut ops: Vec<canvas::Op> = serde_json::from_value(value["ops"].take())
-                .map_err(|e| format!("A canvas operation of \"{surface}\" is not valid: {e}"))?;
-            note = limits::tidy(&mut ops).map(|what| format!("Canvas \"{surface}\": {what}"));
+                .map_err(|e| format!("A canvas operation of `{surface}` is not valid: {e}"))?;
+            note = limits::tidy(&mut ops).map(|what| format!("Canvas `{surface}`: {what}"));
             Event::Canvas {
                 instance,
                 surface,
@@ -705,7 +716,7 @@ pub fn send(book: &mut Book, instance: InstanceId, kind: &str, text: &str) -> Re
         }
         "clipboard" => {
             if !book.by_user {
-                return Err("ui.clipboard.write works only while the space handles an action of the user: a click, a key or a command. Call it before the first `await` that waits for something else.".into());
+                return Err("ui.clipboard.write works only in the handler of an action of the user: a click, a key or a command. Call it before the first `await` that waits for something else.".into());
             }
             let text = value.as_str().unwrap_or_default().to_string();
             if text.len() > CLIPBOARD_CAP {
@@ -754,6 +765,24 @@ fn uuid() -> String {
         &h[16..20],
         &h[20..32]
     )
+}
+
+/// Bytes as the text that a call carries. `None` for a value that is not an array of bytes, or that
+/// is larger than a call.
+fn to_base64(bytes: rquickjs::TypedArray<'_, u8>) -> Option<String> {
+    use base64::Engine;
+    // SAFETY: no script runs while this borrows the bytes, so nothing changes or detaches them.
+    let bytes = unsafe { bytes.as_bytes() }?;
+    (bytes.len() as u64 <= powers::FILE_CAP).then(|| base64::prelude::BASE64_STANDARD.encode(bytes))
+}
+
+fn from_base64<'js>(
+    ctx: Ctx<'js>,
+    text: String,
+) -> rquickjs::Result<rquickjs::TypedArray<'js, u8>> {
+    use base64::Engine;
+    let bytes = base64::prelude::BASE64_STANDARD.decode(text);
+    rquickjs::TypedArray::new(ctx, bytes.unwrap_or_default())
 }
 
 /// Build the `__host` object. The SDK takes it and deletes the global before any space code runs.
@@ -807,10 +836,10 @@ fn natives<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Object<
             s.next_call.set(id + 1);
             let over = s.open_calls.borrow().len() >= PENDING_CALLS_CAP;
             s.open_calls.borrow_mut().insert(id);
-            if text.len() > CALL_ARGS_CAP {
+            if text.len() > args_cap(&op) {
                 let e = CallError::fail(format!(
                     "The arguments of `{op}` are larger than {} MiB.",
-                    CALL_ARGS_CAP >> 20
+                    args_cap(&op) >> 20
                 ));
                 s.refused.borrow_mut().push_back((id, e));
             } else if over {
@@ -828,6 +857,15 @@ fn natives<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Object<
         "kill",
         Function::new(ctx.clone(), move |id: f64| {
             s.port.post(&ToHost::Kill { id: id as u64 })
+        })?,
+    )?;
+
+    let s = shared.clone();
+    host.set(
+        "evaluated",
+        Function::new(ctx.clone(), move |ask: f64, ok: bool, text: String| {
+            let ask = ask as u64;
+            s.port.post(&ToHost::Evaluated { ask, ok, text })
         })?,
     )?;
 
@@ -931,7 +969,7 @@ fn natives<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Object<
             move |surface: String, name: String, data: String| {
                 if data.len() > MESSAGE_CAP || name.len() > EVENT_NAME_CAP {
                     let name = cut(&name, 64);
-                    let text = format!("The event \"{name}\" for the page of \"{surface}\" is too large and was not sent. An event holds {} KiB.", MESSAGE_CAP >> 10);
+                    let text = format!("The event `{name}` for the page of `{surface}` is too large and was not sent. An event holds {} KiB.", MESSAGE_CAP >> 10);
                     s.line(Level::Error, &text, "\n");
                 } else if s.book.borrow().surfaces.get(&surface).map(String::as_str) == Some("html")
                 {
@@ -970,6 +1008,8 @@ fn natives<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Object<
         })?,
     )?;
     host.set("uuid", Function::new(ctx.clone(), uuid)?)?;
+    host.set("toBase64", Function::new(ctx.clone(), to_base64)?)?;
+    host.set("fromBase64", Function::new(ctx.clone(), from_base64)?)?;
     let s = shared.clone();
     host.set(
         "info",
@@ -1171,6 +1211,8 @@ pub struct Vm {
     memory_limit: usize,
     memory: u64,
     strikes: u32,
+    /// Who waits for the answer of the eval that runs. 0 is nobody.
+    asked: u64,
     fatal: Option<String>,
     /// The request of the host that the next step answers, and a name for that step.
     request: u64,
@@ -1276,6 +1318,7 @@ impl Vm {
             memory_limit,
             memory: 0,
             strikes: 0,
+            asked: 0,
             fatal: None,
             request: 0,
             label: "load".into(),
@@ -1396,7 +1439,16 @@ impl Vm {
             self.strikes += 1;
             let ms = self.step.as_millis();
             if stopped {
-                shared.line(Level::Error, &format!("A step ran longer than {ms} ms and was stopped. Raise `limits.step_ms` in space.toml, or do the work in smaller steps."), "\n");
+                let text = format!(
+                    "A step ran longer than {ms} ms and was stopped. Raise `limits.step_ms` in space.toml, or do the work in smaller steps."
+                );
+                shared.line(Level::Error, &text, "\n");
+                // The code of an eval was cut off, so it never says its answer.
+                let ask = std::mem::take(&mut self.asked);
+                if ask != 0 {
+                    let ok = false;
+                    shared.port.post(&ToHost::Evaluated { ask, ok, text });
+                }
             } else {
                 shared.system(&format!("A step ran {} ms, longer than the {ms} ms of `limits.step_ms`. {STRIKES} such steps in a row stop the space.", worked.as_millis()));
             }
@@ -1409,12 +1461,12 @@ impl Vm {
         }
         if shared.timer_flood.replace(false) {
             self.fatal.get_or_insert(format!(
-                "The space set or cleared more than {TIMER_OPS_PER_STEP} timers in one step."
+                "More than {TIMER_OPS_PER_STEP} timers set or cleared in one step."
             ));
         }
         if shared.flooded.replace(false) {
             self.fatal.get_or_insert(format!(
-                "The space sent more than {STEP_MESSAGES_CAP} messages or {} MiB in one step.",
+                "More than {STEP_MESSAGES_CAP} messages or {} MiB in one step.",
                 STEP_BYTES_CAP >> 20
             ));
         }
@@ -1425,7 +1477,7 @@ impl Vm {
             used = self.runtime.memory_usage().malloc_size as usize;
             if used > self.memory_limit / 10 * 9 {
                 self.fatal.get_or_insert(format!(
-                    "The space reached its memory limit of {} MiB. Raise `limits.memory_mb` in space.toml.",
+                    "Memory limit of {} MiB reached. Raise `limits.memory_mb` in space.toml.",
                     self.memory_limit >> 20
                 ));
             }
@@ -1660,8 +1712,9 @@ impl Vm {
         fired > 0
     }
 
-    /// The console's prompt. The answer goes to the console as an `Eval` line.
-    pub fn eval(&mut self, source: &str) {
+    /// The console's prompt. The answer goes to the console as an `Eval` line, and to `ask` when
+    /// that is not 0.
+    pub fn eval(&mut self, source: &str, ask: u64) {
         self.shared.port.post(&ToHost::Console {
             level: level_code(Level::Eval),
             text: format!("> {source}"),
@@ -1691,13 +1744,18 @@ impl Vm {
         }
         let Some(code) = code else {
             let e = refusal.map(|e| e.message).unwrap_or_default();
-            self.shared
-                .line(Level::Error, &format!("SyntaxError: {e}"), "\n");
+            let text = format!("SyntaxError: {e}");
+            self.shared.line(Level::Error, &text, "\n");
+            if ask != 0 {
+                let ok = false;
+                self.shared.port.post(&ToHost::Evaluated { ask, ok, text });
+            }
             self.shared.port.flush();
             self.done();
             return;
         };
         let hook = self.hook.clone();
+        self.asked = ask;
         self.run(|ctx, shared| {
             let Some(evaluate) = shared
                 .evaluate
@@ -1708,10 +1766,11 @@ impl Vm {
                 return;
             };
             let hook = hook.and_then(|h| h.restore(ctx).ok());
-            if let Err(e) = evaluate.call::<_, ()>((hook, code)) {
+            if let Err(e) = evaluate.call::<_, ()>((hook, code, ask as f64)) {
                 shared.report(ctx, e, "");
             }
         });
+        self.asked = 0;
     }
 
     pub fn fatal(&self) -> Option<&str> {

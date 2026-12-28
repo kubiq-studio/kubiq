@@ -2698,11 +2698,19 @@ impl AppState {
                 // agent form aimed the start at itself — see `AppState::aim_start` — and anything
                 // else comes on the agents screen's field rather than onto the bench: unlike an
                 // agent that merely changed, this one was asked for.
-                match (
-                    self.pending_chat_attach.take(),
-                    std::mem::take(&mut self.pending_chat_open),
-                    std::mem::take(&mut self.sink.messages.pending_attach),
-                ) {
+                // An agent that a space started answers no form, so it takes nothing of one.
+                let of_space = self.spaces.agents.remove(&id);
+                let aimed = match of_space {
+                    Some(_) => (None, false, false),
+                    None => (
+                        self.pending_chat_attach.take(),
+                        std::mem::take(&mut self.pending_chat_open),
+                        std::mem::take(&mut self.sink.messages.pending_attach),
+                    ),
+                };
+                match aimed {
+                    // A headless one has no tab. The lists of the agents have it.
+                    _ if of_space == Some(true) => {}
                     (Some(chat), _, _) => self.attach_chat(chat, Some(id), cx),
                     // The chat strip's `+`: **this** is where the tab comes into being, so a form
                     // that was dismissed instead left no empty tab behind.
@@ -3285,6 +3293,7 @@ impl AppState {
                     account.as_deref(),
                     &models,
                 );
+                self.tell_spaces_models(&agent_type, account.as_deref(), &models, cx);
                 let definition_model = self
                     .new_agent_form()
                     .and_then(|form| form.model.clone())

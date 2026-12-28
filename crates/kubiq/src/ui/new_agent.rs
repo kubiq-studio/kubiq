@@ -18,7 +18,7 @@ use gpui::{
     MouseButton, ParentElement, StatefulInteractiveElement as _, Styled, Window, anchored,
     deferred, div, px,
 };
-use gpui_component::input::Textarea;
+use gpui_component::input::{InputState, Textarea};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::mcp::{McpAuthStatus, McpInfo};
 use kubiq_proto::messages::{AgentTypeInfo, STANDARD_AGENT_TAGS, TAG_DOC};
@@ -39,7 +39,7 @@ use crate::ui::kit::{
     section_label, slab, status_line, toggle_pill,
 };
 use crate::ui::project_face::project_face;
-use crate::ui::{eid, handler, indexed};
+use crate::ui::{eid, handler};
 use kubiq_proto::workspace::WorkspaceRefusal;
 
 /// How wide every control in the right-hand column is drawn. One width for all of them, so the
@@ -2183,6 +2183,17 @@ fn picker_row<T: Clone + PartialEq + 'static>(
         cx,
         pick,
     );
+    control_row(id, label, note, enabled, picker)
+}
+
+/// A label with its hint on the left and a control of [`CONTROL_WIDTH`] on the right.
+pub fn control_row(
+    id: &str,
+    label: &str,
+    note: &str,
+    enabled: bool,
+    control: impl IntoElement,
+) -> AnyElement {
     div()
         .when(!enabled, |this| this.opacity(0.5))
         .child(hint_row(
@@ -2192,7 +2203,7 @@ fn picker_row<T: Clone + PartialEq + 'static>(
             div()
                 .flex_none()
                 .w(px(CONTROL_WIDTH))
-                .child(picker)
+                .child(control)
                 .into_any_element(),
         ))
         .into_any_element()
@@ -2221,10 +2232,44 @@ fn picker_of<T: Clone + PartialEq + 'static>(
     cx: &App,
     pick: impl Fn(&mut AppState, T, &mut Window, &mut Context<AppState>) + 'static,
 ) -> Picker {
-    let open = enabled && form.open == Some(list);
+    picker_in(
+        view,
+        &app.picker_search,
+        id,
+        placeholder,
+        rows,
+        chosen,
+        form.open == Some(list),
+        enabled,
+        window,
+        cx,
+        move |this, window, cx| this.toggle_new_agent_list(list, window, cx),
+        pick,
+        |this, window, cx| this.dismiss_new_agent_list(window, cx),
+    )
+}
+
+/// [`picker_of`] for a form of any view: the dialog of a space draws the same lists.
+#[allow(clippy::too_many_arguments)]
+pub fn picker_in<V: 'static, T: Clone + PartialEq + 'static>(
+    view: &Entity<V>,
+    search: &Entity<InputState>,
+    id: &'static str,
+    placeholder: &str,
+    rows: Vec<(String, Option<T>)>,
+    chosen: Option<T>,
+    open: bool,
+    enabled: bool,
+    window: &Window,
+    cx: &App,
+    toggle: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    pick: impl Fn(&mut V, T, &mut Window, &mut Context<V>) + 'static,
+    dismiss: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Picker {
+    let open = enabled && open;
     let trigger = trigger_label(&rows, &chosen, placeholder);
 
-    let needle = app.picker_search.read(cx).value().trim().to_lowercase();
+    let needle = search.read(cx).value().trim().to_lowercase();
     let shown: Vec<(String, Option<T>)> = if open && !needle.is_empty() {
         filtered_rows(rows, &needle)
     } else {
@@ -2261,24 +2306,17 @@ fn picker_of<T: Clone + PartialEq + 'static>(
         picker = picker.selected(selected);
     }
     if enabled {
-        let focused = app
-            .picker_search
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
+        let focused = search.read(cx).focus_handle(cx).is_focused(window);
+        let (on, of, off) = (view.clone(), view.clone(), view.clone());
         picker = picker
-            .search(&app.picker_search, focused)
-            .on_toggle(handler(view, move |this, window, cx| {
-                this.toggle_new_agent_list(list, window, cx)
-            }))
-            .on_pick(indexed(view, move |this, index, window, cx| {
+            .search(search, focused)
+            .on_toggle(move |window, cx| on.update(cx, |this, cx| toggle(this, window, cx)))
+            .on_pick(move |index, window, cx| {
                 if let Some(Some(value)) = values.get(index).cloned() {
-                    pick(this, value, window, cx);
+                    of.update(cx, |this, cx| pick(this, value, window, cx));
                 }
-            }))
-            .on_dismiss(handler(view, |this, window, cx| {
-                this.dismiss_new_agent_list(window, cx)
-            }));
+            })
+            .on_dismiss(move |window, cx| off.update(cx, |this, cx| dismiss(this, window, cx)));
     }
     picker
 }

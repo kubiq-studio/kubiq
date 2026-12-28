@@ -16,6 +16,7 @@ use kubiq_spaces::proto::{Event, InstanceId, Request};
 use kubiq_spaces::scopes::Effective;
 use kubiq_spaces::work::{Progress, WorkOp, WorkReply};
 
+use crate::ui::spaces::setup::Probe;
 use crate::ui::spaces::view::{Phase, Send, SpaceView};
 
 /// The time between two batches of events. The window draws at most once for each batch, whatever a
@@ -57,6 +58,8 @@ pub struct Hub {
     examples: bool,
     next: InstanceId,
     dark: Option<bool>,
+    /// Asks for the models of a harness, for the dialog of a start.
+    pub probe: Option<Probe>,
 }
 
 impl Hub {
@@ -78,6 +81,7 @@ impl Hub {
             examples: false,
             next: 1,
             dark: None,
+            probe: None,
         }
     }
 
@@ -197,7 +201,12 @@ impl Hub {
         let instance = self.next;
         self.next += 1;
         let send = self.send.clone();
-        let view = cx.new(|cx| SpaceView::new(instance, path.clone(), project, send, window, cx));
+        let probe = self.probe.clone();
+        let view = cx.new(|cx| {
+            let mut view = SpaceView::new(instance, path.clone(), project, send, window, cx);
+            view.probe = probe;
+            view
+        });
         self.open.push((instance, view.clone()));
         self.show(instance, cx);
         (self.send)(Request::Open {
