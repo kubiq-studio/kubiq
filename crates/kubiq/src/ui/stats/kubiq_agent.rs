@@ -42,7 +42,7 @@ pub(super) fn render(
     let view = cx.entity();
     let action = |id, icon, label, act: fn(&mut AppState, &mut Context<AppState>)| {
         primary_button(id, Some(icon), label, move |_, _, cx| {
-            view.update(cx, |this, cx| act(this, cx));
+            view.update(cx, act);
         })
         .into_any_element()
     };
