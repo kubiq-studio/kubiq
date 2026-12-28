@@ -220,13 +220,22 @@ impl Draw<'_> {
                     ));
                 }
                 let lines = report.lines.iter().filter(|line| !passed || !line.ok);
-                rows.extend(lines.map(|line| {
+                let provider = self
+                    .app
+                    .connection(self.page.binding.connection)
+                    .map_or("", |held| held.provider.label());
+                rows.extend(lines.enumerate().map(|(at, line)| {
                     let text = if line.note.is_empty() {
                         line.label.clone()
                     } else {
                         format!("{} \u{b7} {}", line.label, line.note)
                     };
-                    status_line(if line.ok { Status::Ok } else { Status::Error }, &text)
+                    crate::ui::connect::with_reach_link(
+                        format!("provider-test-line-{at}"),
+                        status_line(if line.ok { Status::Ok } else { Status::Error }, &text),
+                        provider,
+                        line,
+                    )
                 }));
                 rows
             }
@@ -297,6 +306,11 @@ impl Draw<'_> {
             .draw(self.app, &self.view, |this, at, _, cx| {
                 this.pick_provider_container(at, cx)
             }),
+        ));
+        rows.extend(crate::ui::connect::short_list_line(
+            self.app,
+            "provider-container-limit",
+            Some(self.page.binding.connection),
         ));
         if let Some(why) = &self.page.refused {
             rows.push(self.refused(&why.to_string()));

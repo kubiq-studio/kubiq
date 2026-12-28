@@ -26,8 +26,8 @@ use kubiq_host::mcp::sign_in::SignIns;
 use kubiq_host::settings::Settings;
 use kubiq_host::store::memory::MemorySettingsStore;
 use kubiq_proto::bus::{self, Client, FromClient, To};
-use kubiq_proto::connectors::{AuthKind, Connection, ProviderId};
-use kubiq_proto::ids::{ConnectionId, McpSignInId};
+use kubiq_proto::connectors::{AuthKind, Connection, OauthApp, ProviderId};
+use kubiq_proto::ids::{ConnectionId, McpSignInId, OauthAppId};
 use kubiq_proto::mcp::McpAuthStatus;
 use kubiq_proto::messages::LoginStatus;
 use kubiq_proto::messages::{Message, Secret};
@@ -985,4 +985,83 @@ fn a_rotated_connector_token_the_store_refuses_is_kept_and_stored_at_the_next_us
     let stored = store.token(connection.provider, connection.id).unwrap();
     assert_eq!(stored.refresh_token.as_deref(), Some("rt-2"));
     assert!(store.unsaved(connection.id).is_none());
+}
+
+/// GitHub answers a refused refresh with a 200 and a word of its own, and takes a refresh token
+/// once. The refresh of a GitHub App carries the client secret of the registration.
+#[test]
+fn a_github_app_token_is_refreshed_with_the_secret_of_its_registration() {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            count.fetch_add(1, Ordering::SeqCst);
+            let mut body = String::new();
+            let _ = request.as_reader().read_to_string(&mut body);
+            let fields = form(&body);
+            let field = |name: &str| fields.get(name).map(String::as_str);
+            let answer = if request.url() != "/login/oauth/access_token" {
+                json!({"error": "Not Found"})
+            } else if field("client_id") != Some("Iv1") || field("client_secret") != Some("right") {
+                json!({"error": "incorrect_client_credentials"})
+            } else if field("refresh_token") == Some("ghr_1") {
+                json!({"access_token": "ghu_2", "expires_in": 28800, "refresh_token": "ghr_2",
+                       "token_type": "bearer", "scope": ""})
+            } else {
+                json!({"error": "bad_refresh_token"})
+            };
+            let _ = request.respond(json_response(200, &answer));
+        }
+    });
+    let settings = Arc::new(Settings::open(Box::new(MemorySettingsStore::default())));
+    let store = store();
+    let app = OauthAppId::generate();
+    settings
+        .update_host(|host| {
+            host.oauth_apps.push(OauthApp {
+                id: app,
+                provider: ProviderId::Github,
+                name: "mine".into(),
+                origin: Some(base.clone()),
+                client_id: "Iv1".into(),
+                has_secret: true,
+            });
+        })
+        .unwrap();
+    store.set_app_secret(app, "right").unwrap();
+    let connection = Connection {
+        provider: ProviderId::Github,
+        client_id: Some("Iv1".into()),
+        oauth_app: Some(app),
+        ..gitlab(&base)
+    };
+    let hold = |refresh: &str| {
+        let token = Token {
+            access_token: "ghu_1".into(),
+            refresh_token: Some(refresh.into()),
+            expires_at: Some(now_ms() / 1000 + 10),
+            ..Token::default()
+        };
+        store
+            .put(connection.provider, connection.id, &token)
+            .unwrap();
+    };
+    let ask = || access_token(&settings, &store, &connection);
+    let held = || store.token(connection.provider, connection.id).unwrap();
+
+    hold("ghr_1");
+    assert_eq!(ask().as_deref(), Some("ghu_2"));
+    assert_eq!(held().refresh_token.as_deref(), Some("ghr_2"));
+
+    hold("used");
+    assert_eq!(ask().as_deref(), Some("ghu_1"));
+    assert_eq!(held().refresh_token, None);
+    ask();
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "a refused token is not sent again"
+    );
 }

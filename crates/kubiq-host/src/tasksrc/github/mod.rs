@@ -723,6 +723,198 @@ fn state_body(setup: &Setup, state: &str, labels: &[String]) -> Result<Value, Re
     Ok(body)
 }
 
+// ── what a sign-in can reach ─────────────────────────────────────────
+
+/// The row for the private repositories of a sign-in through a GitHub App.
+const PRIVATE: &str = "Private repositories";
+
+const ORG_HIDES: &str = "An organization can hide its private repositories until an owner approves \
+                         the application.";
+
+/// What made the token. GitHub says it in the first letters.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TokenKind {
+    /// A user token of a GitHub App (`ghu_`). It ignores scopes. It reaches private repositories
+    /// only where the App is installed, with the permissions of the App.
+    App,
+    /// A token of an OAuth App (`gho_`). An organization can refuse the application.
+    OauthApp,
+    /// A personal access token, or a token of a server that does not say.
+    Other,
+}
+
+impl TokenKind {
+    fn of(who: &Identity) -> Self {
+        match who.token.as_deref() {
+            Some(token) if token.starts_with("ghu_") => Self::App,
+            Some(token) if token.starts_with("gho_") => Self::OauthApp,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// One account where the GitHub App is installed, as this user sees it.
+struct Installation {
+    login: String,
+    /// The page of the installation, when it is on the server of the connection.
+    url: Option<String>,
+    /// Only some repositories, and not all of them.
+    selected: bool,
+    suspended: bool,
+    /// The permissions that Kubiq uses and the installation does not give.
+    missing: Vec<&'static str>,
+}
+
+fn installations(api: &Api) -> Result<Vec<Installation>, Refusal> {
+    let (rows, _) = api.all("/user/installations", "installations")?;
+    Ok(rows
+        .iter()
+        .map(|row| Installation {
+            login: text(row, "/account/login"),
+            url: Some(text(row, "/html_url"))
+                .filter(|url| url.starts_with(&format!("{}/", api.web))),
+            selected: text(row, "/repository_selection") == "selected",
+            suspended: row.get("suspended_at").is_some_and(|at| !at.is_null()),
+            missing: [
+                ("Contents", "/permissions/contents"),
+                ("Issues", "/permissions/issues"),
+                ("Pull requests", "/permissions/pull_requests"),
+            ]
+            .into_iter()
+            .filter(|(_, path)| text(row, path).is_empty())
+            .map(|(label, _)| label)
+            .collect(),
+        })
+        .collect())
+}
+
+/// The page with the GitHub Apps of the user. The page of one App needs its name, which GitHub
+/// gives only with an installation.
+fn apps(api: &Api) -> String {
+    format!("{}/settings/apps", api.web)
+}
+
+/// The page with the OAuth Apps that the user authorized, each with its organizations.
+fn applications(api: &Api) -> String {
+    format!("{}/settings/applications", api.web)
+}
+
+fn tried(label: &str, refused: Option<Refusal>) -> Reach {
+    Reach {
+        label: label.into(),
+        ok: refused.is_none(),
+        note: refused.map(|why| why.to_string()).unwrap_or_default(),
+        link: None,
+    }
+}
+
+/// The private repositories that a GitHub App reaches, and the permissions that it does not have.
+fn private_rows(api: &Api, held: &[Installation]) -> Vec<Reach> {
+    let live: Vec<&Installation> = held.iter().filter(|one| !one.suspended).collect();
+    if live.is_empty() {
+        let (note, link) = match held.first() {
+            Some(one) => (
+                format!(
+                    "The installation of the GitHub App for {} is suspended, so this sign-in \
+                     reaches public repositories only. Open the installation on GitHub and \
+                     unsuspend it. Then check again.",
+                    one.login
+                ),
+                one.url.clone(),
+            ),
+            None => (
+                "The GitHub App is not installed, so this sign-in reaches public repositories \
+                 only. Open the App on GitHub, press Install App and choose the repositories. \
+                 Then check again."
+                    .into(),
+                Some(apps(api)),
+            ),
+        };
+        return vec![Reach {
+            label: PRIVATE.into(),
+            ok: false,
+            note,
+            link,
+        }];
+    }
+    let accounts: Vec<String> = live
+        .iter()
+        .map(|one| {
+            let which = if one.selected { "selected" } else { "all" };
+            format!("{} ({which} repositories)", one.login)
+        })
+        .collect();
+    let mut selected = live.iter().filter(|one| one.selected);
+    let mut rows = vec![Reach {
+        label: PRIVATE.into(),
+        ok: true,
+        note: format!("The GitHub App is installed for {}.", accounts.join(", ")),
+        link: selected.next().and_then(|one| one.url.clone()),
+    }];
+    // One row has one link, so each further account with selected repositories has a row.
+    rows.extend(selected.map(|one| Reach {
+        label: format!("Private repositories of {}", one.login),
+        ok: true,
+        note: "Selected repositories only.".into(),
+        link: one.url.clone(),
+    }));
+    for one in live {
+        rows.extend(one.missing.iter().map(|label| {
+            Reach {
+                label: format!("{label} of {}", one.login),
+                ok: false,
+                note:
+                    "The GitHub App does not have this permission. Add it in the settings of the \
+                   App. Then accept it on the page of the installation."
+                        .into(),
+                link: one.url.clone(),
+            }
+        }));
+    }
+    rows
+}
+
+/// The row of a repository that GitHub answers with a 404, and where the right to it is given.
+fn unread_repo(api: &Api, kind: TokenKind, repo: &str) -> Reach {
+    let owner = repo.split('/').next().unwrap_or_default();
+    let (more, link) = match kind {
+        TokenKind::App => match installations(api) {
+            Ok(held) => match held
+                .iter()
+                .find(|one| one.login.eq_ignore_ascii_case(owner))
+            {
+                Some(one) if one.suspended => (
+                    format!(" The installation of the GitHub App for {owner} is suspended."),
+                    one.url.clone(),
+                ),
+                Some(one) => (
+                    " Add the repository to the installation of the GitHub App.".into(),
+                    one.url.clone(),
+                ),
+                None => (
+                    format!(
+                        " The GitHub App is not installed for {owner}. Open the App on GitHub, \
+                         press Install App and choose the repository."
+                    ),
+                    Some(apps(api)),
+                ),
+            },
+            Err(_) => (String::new(), None),
+        },
+        TokenKind::OauthApp => (format!(" {ORG_HIDES}"), Some(applications(api))),
+        TokenKind::Other => (String::new(), None),
+    };
+    Reach {
+        label: "Repository".into(),
+        ok: false,
+        note: format!(
+            "GitHub did not find {repo}. GitHub gives the same answer for a private repository \
+             that this sign-in cannot read.{more}"
+        ),
+        link,
+    }
+}
+
 impl TaskProvider for Github {
     fn id(&self) -> &'static str {
         ID
@@ -962,55 +1154,68 @@ impl TaskProvider for Github {
             label: format!("Signed in as {}", text(&user, "/login")),
             ok: true,
             note: String::new(),
+            link: None,
         }];
-        let mut row = |label: &str, refused: Option<String>| {
-            rows.push(Reach {
-                label: label.into(),
-                ok: refused.is_none(),
-                note: refused.unwrap_or_default(),
-            })
-        };
+        let kind = TokenKind::of(who);
         let Some(binding) = binding.filter(|binding| !binding.container.as_str().is_empty()) else {
-            // Only a classic token and an application say their scopes. A fine-grained token has
-            // no such header, and is tried on a repository later.
-            if let Some(scopes) = answer.headers.get("x-oauth-scopes") {
+            // A GitHub App has permissions and no scopes, and GitHub can still send the header.
+            if kind == TokenKind::App {
+                rows.extend(match installations(&api) {
+                    Ok(held) => private_rows(&api, &held),
+                    Err(refused) => vec![tried(PRIVATE, Some(refused))],
+                });
+            } else if let Some(scopes) = answer.headers.get("x-oauth-scopes") {
+                // Only a classic token and an OAuth App say their scopes. A fine-grained token has
+                // no such header, and is tried on a repository later.
                 let repo = scopes.split(',').any(|scope| scope.trim() == "repo");
-                row(
-                    "Issues, pull requests and contents",
-                    (!repo).then(|| {
-                        "The token has no `repo` scope, so it reaches public repositories only."
-                            .into()
-                    }),
-                );
+                let hides = repo && kind == TokenKind::OauthApp;
+                rows.push(Reach {
+                    label: "Issues, pull requests and contents".into(),
+                    ok: repo,
+                    note: match (repo, hides) {
+                        (false, _) => {
+                            "The token has no `repo` scope, so it reaches public repositories only."
+                                .into()
+                        }
+                        (true, true) => ORG_HIDES.into(),
+                        (true, false) => String::new(),
+                    },
+                    link: hides.then(|| applications(&api)),
+                });
             } else {
-                let repos = api.get("/user/repos?per_page=1");
-                row("Repositories", repos.err().map(|e| e.to_string()));
+                rows.push(tried(
+                    "Repositories",
+                    api.get("/user/repos?per_page=1").err(),
+                ));
             }
             return Ok(rows);
         };
         let repo = repo_path(binding.container.as_str())?;
         let held = match api.get(&repo) {
             Ok(held) => held,
+            Err(Refusal::Missing(_)) => {
+                rows.push(unread_repo(&api, kind, binding.container.as_str()));
+                return Ok(rows);
+            }
             Err(refused) => {
-                row("Repository", Some(refused.to_string()));
+                rows.push(tried("Repository", Some(refused)));
                 return Ok(rows);
             }
         };
         let issues = if held.get("has_issues").and_then(Value::as_bool) == Some(false) {
-            Some("Issues are off in this repository.".to_string())
+            Some(Refusal::Other(
+                "Issues are off in this repository.".to_string(),
+            ))
         } else {
-            api.get(&format!("{repo}/issues?per_page=1"))
-                .err()
-                .map(|e| e.to_string())
+            api.get(&format!("{repo}/issues?per_page=1")).err()
         };
-        row("Issues", issues);
+        rows.push(tried("Issues", issues));
         for (label, path) in [
             ("Pull requests", "pulls?per_page=1"),
             ("Contents", "commits?per_page=1"),
             ("Actions", "actions/runs?per_page=1"),
         ] {
-            let refused = api.get(&format!("{repo}/{path}")).err();
-            row(label, refused.map(|e| e.to_string()));
+            rows.push(tried(label, api.get(&format!("{repo}/{path}")).err()));
         }
         Ok(rows)
     }

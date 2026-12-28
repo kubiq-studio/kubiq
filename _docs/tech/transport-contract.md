@@ -4078,7 +4078,8 @@ what makes it the one place an existing connection's certificate can be confirme
 why `ConfirmCertificate` needs only a `connect_id` to say what to resume.
 
 **`CheckReach` tries what a connection can reach.** The host makes one read for each kind of thing
-that Kubiq uses, and answers the asker with one `Reach { label, ok, note }` for each. The first row
+that Kubiq uses, and answers the asker with one `Reach { label, ok, note, link? }` for each. `link` is
+the page at the provider where a person gives the right, and it is on the server of the connection. The first row
 is the sign-in. An empty list means that this build has nothing to try with that provider.
 `CheckReach` changes no status and does not ask about a certificate.
 

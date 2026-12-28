@@ -385,6 +385,7 @@ impl Projects {
                         label: "Sign-in".into(),
                         ok: false,
                         note: why.to_string(),
+                        link: None,
                     }]
                 });
             asker.send(Message::ConnectionReach { connection, reach });
@@ -700,7 +701,7 @@ impl Call {
         // A test starts from nothing: what was refused before can work now.
         self.shared.memory.lock().forget(binding.id);
         let me = side.me()?;
-        let lines = side.run(None, |at| at.provider.reach(&at.who, Some(&at.binding)))?;
+        let mut lines = side.run(None, |at| at.provider.reach(&at.who, Some(&at.binding)))?;
         let count = |whose: Vec<Whose>| -> Result<Option<u32>, Refusal> {
             let query = ItemQuery {
                 whose,
@@ -714,8 +715,16 @@ impl Call {
         };
         let (mut matches, mut mine) = (None, None);
         if binding.setup.tracker {
-            matches = count(Vec::new())?;
-            mine = count(vec![Whose::Me])?;
+            let counted = count(Vec::new()).and_then(|all| Ok((all, count(vec![Whose::Me])?)));
+            match counted {
+                Ok(counts) => (matches, mine) = counts,
+                // The refused lines have the page where the right is given. The refusal of the
+                // count has not. With no line that passed, the report is one of a failed test.
+                Err(_) if lines.iter().any(|line| !line.ok && line.link.is_some()) => {
+                    lines.retain(|line| !line.ok);
+                }
+                Err(why) => return Err(why),
+            }
         }
         Ok(TestReport {
             who: me.name,

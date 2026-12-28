@@ -12,7 +12,7 @@ use chrono::Utc;
 use gpui::{AppContext as _, Entity, TestAppContext, WindowHandle};
 use kubiq::app::{AppState, BusHub, WorkEnd};
 use kubiq::state::WindowRegistry;
-use kubiq::state::connect::ConnectField;
+use kubiq::state::connect::{ConnectField, short_list_row, sign_in_refused};
 use kubiq::state::providers_page::{Group, Need, Test, count_line, to_do};
 use kubiq::state::settings::{ConnectReturn, ConnectStep};
 use kubiq_proto::bus::{self, FromClient, To};
@@ -473,6 +473,7 @@ fn a_registration_edit_keeps_its_secret(cx: &mut TestAppContext) {
         label: "Browser login".into(),
         ok: true,
         note: String::new(),
+        link: None,
     }];
     fixture.hear(cx, Message::OauthAppChecked { check, rows });
     let shown = |cx: &TestAppContext| {
@@ -602,11 +603,13 @@ fn a_reconnect_renews_the_connection_and_checks_its_reach(cx: &mut TestAppContex
             label: "Signed in".into(),
             ok: true,
             note: String::new(),
+            link: None,
         },
         Reach {
             label: "Code".into(),
             ok: false,
             note: "No permission".into(),
+            link: None,
         },
     ];
     fixture.hear(
@@ -619,6 +622,57 @@ fn a_reconnect_renews_the_connection_and_checks_its_reach(cx: &mut TestAppContex
     fixture.state.read_with(cx, |state, _| {
         assert_eq!(state.workbench.settings.reach.get(&id), Some(&Some(reach)));
     });
+}
+
+/// A row with a page where a person gives the right has a button that opens it, on the last step of
+/// the connect page and on the row of the connection. A link that is no web address has none.
+#[gpui::test]
+fn a_right_that_is_missing_has_a_button_to_the_provider(cx: &mut TestAppContext) {
+    const PAGE: &str = "https://github.com/settings/apps";
+    let fixture = Fixture::open(cx);
+    let id = ConnectionId::generate();
+    fixture.hear(
+        cx,
+        Message::Connections {
+            connections: vec![held(id, ProviderId::Github)],
+            bundled: Vec::new(),
+        },
+    );
+    let row = |label: &str, ok, link: Option<&str>| Reach {
+        label: label.into(),
+        ok,
+        note: "A note.".into(),
+        link: link.map(str::to_string),
+    };
+    let reach = vec![
+        row("Signed in", true, None),
+        row("Contents", true, Some("file:///etc/passwd")),
+        row("Private repositories", false, Some(PAGE)),
+    ];
+    assert!(!sign_in_refused(&reach));
+    assert_eq!(short_list_row(&reach), Some(&reach[2]));
+    assert_eq!(short_list_row(&reach[..1]), None);
+
+    fixture.with(cx, |state, _, cx| {
+        state.workbench.settings.ui.experimental = true;
+        state.open_connectors_settings(cx);
+    });
+    fixture.hear(
+        cx,
+        Message::ConnectionReach {
+            connection: id,
+            reach,
+        },
+    );
+    let mut cx = gpui::VisualTestContext::from_window(fixture.window.into(), cx);
+    let button = |at: usize| -> &'static str {
+        Box::leak(format!("app-settings-connection-{id}-reach-{at}").into_boxed_str())
+    };
+    assert!(cx.debug_bounds(button(0)).is_none());
+    assert!(cx.debug_bounds(button(1)).is_none());
+    let at = cx.debug_bounds(button(2)).expect("the button is drawn");
+    cx.simulate_click(at.center(), gpui::Modifiers::none());
+    assert_eq!(cx.opened_url().as_deref(), Some(PAGE));
 }
 
 // ── Project providers ────────────────────────────────────────────────
@@ -717,6 +771,7 @@ fn passed() -> TestReport {
             label: "Issues".into(),
             ok: true,
             note: String::new(),
+            link: None,
         }],
         matches: Some(42),
         mine: Some(6),

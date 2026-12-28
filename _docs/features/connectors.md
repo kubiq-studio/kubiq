@@ -209,7 +209,9 @@ application at all and a self-hosted install must stay reachable without one reg
 
 **Deleting a registration leaves the connections made under it alone.** Each connection holds the
 client id it was made with, so it keeps working; what goes is the registration, its client secret,
-and the possibility of connecting under it again.
+and the possibility of connecting under it again. A token that needs the client secret for its
+refresh works until it expires. That is so for a **Browser login** through a GitHub App, whose token
+lasts 8 hours.
 
 **A personal access token is a first-class flow, not a fallback.** It is the only one that needs no
 registered application, no client id, no callback and no round trip beyond one validation call — and
@@ -226,6 +228,23 @@ authorization code only when the user pastes a redirect URL, and then only in a 
 **GitHub offers both browser flows** (`D324`). **Browser login** needs a registration with a client
 secret, because GitHub exchanges a code only with one (`ProviderId::needs_secret`). The form refuses the
 press without one. **Device code** needs no secret. The GitHub application must have *Device Flow* enabled.
+
+**A GitHub application is a GitHub App or an OAuth App, and they reach private repositories in
+different ways.** The check of a connection tells them apart by the first letters of the token.
+
+| Application | Token | Private repositories |
+|---|---|---|
+| GitHub App | `ghu_` | Only where the App is installed, with the permissions of the App. Scopes have no effect. Kubiq needs *Contents*, *Issues* and *Pull requests* |
+| OAuth App | `gho_` | With the `repo` scope. An organization can hide its repositories until an owner approves the application |
+
+For a GitHub App, the check lists the accounts where the App is installed. An App that is not installed, a
+suspended installation and a missing permission are each a row that failed. A row can have a link to the page
+at GitHub where a person gives the right, and the interface draws it as **Open GitHub**. The link always is on
+the server of the connection. The clone dialog and the repository setting of a project provider show the same
+row under the list, when a check found one since Kubiq started.
+
+**GitHub answers 404 for a private repository that a sign-in cannot read.** The test of a project provider
+says so, and links to the installation or to the approval.
 
 **A browser flow can finish by a pasted redirect.** The browser returns to the loopback port of the
 machine it runs on. When the host runs on another machine, nothing listens there, and the browser
@@ -255,7 +274,8 @@ broken. `Valid` means "not expired", not "will work".
 needs a token that expires within 60 seconds, and has a refresh token, refreshes it first. The new
 token replaces the stored one. Two calls that need the same token at the same time cause one
 refresh. A refresh that fails gives the old token to the call, and the connection reads `Expired`
-until the user reconnects it. A refresh that the provider refuses with `invalid_grant` drops the
+until the user reconnects it. A refresh that the provider refuses with `invalid_grant`, or GitHub
+with `bad_refresh_token`, drops the
 refresh token, so the row reads `Expired` and no later call asks the provider again. A refreshed
 token that the keychain does not take is kept in memory, because the provider may have replaced
 the refresh token, and the next call stores it. Deleting a connection takes its record away first. Then
@@ -387,7 +407,9 @@ answer by its `check` id, and keeps a hash of the values that it was about (`App
 `flow.rs`'s `needs_organization` is the refusal of an Azure DevOps flow with no URL, and
 `flow::reach` is the sign-in line of `CheckReach`. The coordinator asks the project providers first
 (`tasksrc::projects::Projects::reach`), and asks `Connectors::reach` when no provider signs in with
-that kind of connection. Each answers on a thread of its own. `providers::own_server` is the
+that kind of connection. Each answers on a thread of its own. `tasksrc/github/mod.rs`'s `private_rows` and
+`unread_repo` make the rows about private repositories. `ui/connect.rs`'s `with_reach_link` draws the link of a
+row, and `short_list_line` draws the row under a list of repositories. `providers::own_server` is the
 instance only when it is the user's own server, so a cloud organization URL does not move the
 sign-in endpoints.
 
@@ -446,7 +468,7 @@ token to `git2` once, and checks the URL again in the callback.
 - **The keychain refuses at use time.** The connection reads as having nothing stored, and the row
   offers to reconnect.
 - **A refresh is refused, or the provider does not answer.** The call uses the old token. A token
-  that expired fails at the provider, and the row reads `Expired`. A refusal with `invalid_grant`
+  that expired fails at the provider, and the row reads `Expired`. A refusal of the refresh token
   also drops the refresh token, so the row reads `Expired` at once.
 - **The Azure CLI is missing, for a connection that owns its sign-in.** The redeem fails with a line
   that says where `az` was looked for. It never falls back to the user's own sign-in.

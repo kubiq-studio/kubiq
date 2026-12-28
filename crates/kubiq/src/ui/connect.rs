@@ -15,10 +15,11 @@ use gpui_component::IconName;
 use kubiq_proto::connectors::{AuthKind, Connection, ProviderId, origin};
 use kubiq_proto::ids::ConnectionId;
 use kubiq_proto::messages::LoginStatus;
+use kubiq_proto::providers::Reach;
 
 use crate::app::AppState;
 use crate::state::connect::{
-    ConnectFaults, ConnectField, ConnectForm, reach_line, sign_in_refused,
+    ConnectFaults, ConnectField, ConnectForm, reach_line, short_list_row, sign_in_refused,
 };
 use crate::state::providers::named;
 use crate::state::settings::{ConnectApp, ConnectStep, describe_status};
@@ -88,6 +89,57 @@ pub(crate) fn new_sign_in_buttons(
             .into_any_element()
         })
         .collect()
+}
+
+/// `line` is what a check found, with a button beside it when the row has a page where a person
+/// gives the right.
+pub(crate) fn with_reach_link(
+    id: String,
+    line: AnyElement,
+    provider: &str,
+    row: &Reach,
+) -> AnyElement {
+    let Some(url) = row.link.clone().filter(|url| crate::app::is_web_url(url)) else {
+        return line;
+    };
+    let name = id.clone();
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(div().flex_1().min_w(px(0.)).child(line))
+        .child(
+            div()
+                .flex_none()
+                .debug_selector(move || name)
+                .child(row_verb(
+                    ElementId::Name(id.into()),
+                    format!("Open {provider}"),
+                    true,
+                    "",
+                    move |_, _, cx| cx.open_url(&url),
+                )),
+        )
+        .into_any_element()
+}
+
+/// Why the repositories of a connection can be a short list, from its last check. `None` when the
+/// check found no limit, or none ran since Kubiq started.
+pub(crate) fn short_list_line(
+    app: &AppState,
+    id: &str,
+    connection: Option<ConnectionId>,
+) -> Option<AnyElement> {
+    let connection = connection?;
+    let found = app.workbench.settings.reach.get(&connection)?.as_deref()?;
+    let row = short_list_row(found)?;
+    let provider = app.connection(connection)?.provider.label();
+    Some(with_reach_link(
+        id.to_string(),
+        faint(&format!("{}: {}", row.label, row.note)),
+        provider,
+        row,
+    ))
 }
 
 // ── The row ─────────────────────────────────────────────────────────
@@ -166,14 +218,21 @@ pub(super) fn connection_row(
     } else if let Some(status) = status.filter(|_| broken) {
         status_line(login_status_kind(status), &describe_status(status, now_ms))
     } else {
-        let missing = reach.unwrap_or_default().iter();
-        let missing = missing.filter(|row| !row.ok && !row.note.is_empty());
+        let rows = reach.unwrap_or_default().iter().enumerate();
+        let noted = rows.filter(|(_, row)| !row.note.is_empty());
         div()
             .child(status_line(
                 Status::Ok,
                 &reach_line(&connection.account, reach),
             ))
-            .children(missing.map(|row| faint(&format!("{}: {}", row.label, row.note))))
+            .children(noted.map(|(at, row)| {
+                with_reach_link(
+                    format!("app-settings-connection-{id}-reach-{at}"),
+                    faint(&format!("{}: {}", row.label, row.note)),
+                    product,
+                    row,
+                )
+            }))
             .into_any_element()
     };
 
@@ -816,10 +875,9 @@ fn form_footer(
 
 /// What the new connection can do, read once for each kind of thing.
 fn result(app: &AppState, id: ConnectionId, again: bool) -> Vec<AnyElement> {
-    let account = app
-        .connection(id)
-        .map(|held| held.account.clone())
-        .unwrap_or_default();
+    let held = app.connection(id);
+    let account = held.map(|held| held.account.clone()).unwrap_or_default();
+    let provider = held.map_or("", |held| held.provider.label());
     let mut body = vec![status_line(Status::Ok, &reach_line(&account, None))];
     match app.workbench.settings.reach.get(&id) {
         None | Some(None) => body.push(
@@ -832,14 +890,20 @@ fn result(app: &AppState, id: ConnectionId, again: bool) -> Vec<AnyElement> {
         Some(Some(found)) => {
             let rows: Vec<AnyElement> = found
                 .iter()
+                .enumerate()
                 .skip(usize::from(!sign_in_refused(found)))
-                .map(|row| {
+                .map(|(at, row)| {
                     let what = if row.ok { "can" } else { "cannot" };
                     let mut text = format!("{} \u{b7} {what}", row.label);
                     if !row.note.is_empty() {
                         text.push_str(&format!(". {}", row.note));
                     }
-                    status_line(if row.ok { Status::Ok } else { Status::Error }, &text)
+                    with_reach_link(
+                        format!("app-settings-connect-reach-{at}"),
+                        status_line(if row.ok { Status::Ok } else { Status::Error }, &text),
+                        provider,
+                        row,
+                    )
                 })
                 .collect();
             if !rows.is_empty() {
@@ -861,7 +925,22 @@ fn result_footer(app: &AppState, id: ConnectionId, cx: &mut Context<AppState>) -
         && app
             .connection(id)
             .is_some_and(|held| app.providers.info_for(held).is_some());
+    let limited = matches!(
+        app.workbench.settings.reach.get(&id),
+        Some(Some(found)) if found.iter().any(|row| !row.ok)
+    );
     let mut buttons = Vec::new();
+    if limited {
+        buttons.push(
+            ghost_button(
+                "app-settings-connect-check-again",
+                None,
+                "Check again",
+                cx.listener(move |this, _, _, cx| this.check_reach(id, cx)),
+            )
+            .into_any_element(),
+        );
+    }
     if offered {
         buttons.push(
             ghost_button(

@@ -282,6 +282,7 @@ pub trait TaskProvider: Send + Sync {
             label: format!("Signed in as {}", me.name),
             ok: true,
             note: String::new(),
+            link: None,
         }];
         if let Some(binding) = binding {
             let lanes = self.lanes(who, binding);
@@ -289,6 +290,7 @@ pub trait TaskProvider: Send + Sync {
                 label: self.traits().words.items,
                 ok: lanes.is_ok(),
                 note: lanes.err().map(|e| e.to_string()).unwrap_or_default(),
+                link: None,
             });
         }
         Ok(rows)
