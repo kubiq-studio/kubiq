@@ -126,7 +126,7 @@ impl Render for Host {
                     .on_mouse_down(MouseButton::Right, cx.listener(move |t, _, _, _| count(t)))
                     .on_mouse_up(MouseButton::Left, cx.listener(move |t, _, _, _| count(t)))
                     .on_click(cx.listener(move |t, _, _, _| count(t)))
-                    .on_scroll_wheel(cx.listener(move |t, _, _, _| count(t))),
+                    .on_scroll(cx.listener(move |t, _, _, _| count(t))),
             )
             .child(div().absolute().top_0().left_0().child(menu))
     }
