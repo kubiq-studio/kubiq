@@ -23,6 +23,12 @@ The feature `gpui-fast` compiles the same source on GPUI Fast (`D340`). Put a ca
 spell differently in `crates/kubiq/src/ui/engine.rs`. Give a match on `ScrollDelta` the `Pages` arm
 that only GPUI Fast has. A new test file that names `gpui` needs the `extern crate` rename.
 
+**A layout that uses a measurement of the last frame asks for the next frame.** GPUI drops a `refresh`
+or a `notify` that comes during a frame. Call `kit::settle`, which redraws after the frame, and only
+when the measurement changes the result. GPUI Fast keeps the old layout on the screen without that
+call, because it draws again only the parts that changed. `kit::scroll_area`, `kit::list_scrollbar`
+and `kit::ToolStrip` make the call themselves.
+
 Three properties shape how UI code reads:
 
 **Views are structs that render.** A type implementing `Render` owns its state and produces an

@@ -57,7 +57,7 @@ type OpenAt = Rc<dyn Fn((f32, f32), &mut Window, &mut App)>;
 const MORE_SQUARE: f32 = 30.0;
 /// The width of a rule: 1px and a 4px margin each side.
 const RULE_WIDTH: f32 = 9.0;
-/// How much a measurement must move before the strip asks for a new frame.
+/// How far two widths may differ and still count as one.
 const EPSILON: f32 = 0.5;
 
 // ── the split, as data ─────────────────────────────────────────────
@@ -580,9 +580,9 @@ fn state_for(window: &Window, id: &SharedString) -> Shared {
 }
 
 /// A canvas over its parent that reports the parent's bounds once laid out.
-fn measure(report: impl Fn(Bounds<Pixels>, &mut Window) + 'static) -> impl IntoElement {
+fn measure(report: impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static) -> impl IntoElement {
     canvas(
-        move |bounds, window: &mut Window, _: &mut App| report(bounds, window),
+        move |bounds, window: &mut Window, cx: &mut App| report(bounds, window, cx),
         |_, _, _: &mut Window, _: &mut App| {},
     )
     .absolute()
@@ -744,6 +744,8 @@ impl RenderOnce for ToolStrip {
             .map(|slot| matches!(slot, Slot::Item { .. }))
             .collect();
         let natural = width(&slots, &all, self.gap, always_more.then_some(more_width));
+        let (drawn, gap) = (split.clone(), self.gap);
+        let keys: Vec<SharedString> = self.items.iter().map(|item| item.key.clone()).collect();
 
         // A strip with nothing hidden draws no More button, so it has no place to open from.
         if !split.more {
@@ -852,7 +854,7 @@ impl RenderOnce for ToolStrip {
             }
             let report = state.clone();
             // Where the button is matters only at the next click: no new frame is asked for.
-            button = button.relative().child(measure(move |b, _| {
+            button = button.relative().child(measure(move |b, _, _| {
                 report.borrow_mut().more = Some(b);
             }));
             if let Some(decorate) = self.decorate_more {
@@ -944,12 +946,25 @@ impl RenderOnce for ToolStrip {
             .flex_shrink(self.shrink)
             .gap(px(self.gap))
             .children(shown)
-            .child(measure(move |bounds, window| {
-                let got = f32::from(bounds.size.width);
+            // After the controls, so their widths are this frame's. A new frame is worth its cost
+            // only when it draws other controls or asks for another width.
+            .child(measure(move |bounds, window, cx| {
+                let budget = f32::from(bounds.size.width);
                 let mut state = report.borrow_mut();
-                if state.budget.is_none_or(|was| (was - got).abs() > EPSILON) {
-                    state.budget = Some(got);
-                    window.refresh();
+                state.budget = Some(budget);
+                let slots: Vec<Slot> = slots
+                    .iter()
+                    .zip(&keys)
+                    .map(|(slot, key)| match (*slot, state.widths.get(key)) {
+                        (Slot::Item { pinned, .. }, Some(&width)) => Slot::Item { width, pinned },
+                        (slot, _) => slot,
+                    })
+                    .collect();
+                let now = width(&slots, &all, gap, always_more.then_some(more_width));
+                if fit(&slots, budget, gap, more_width, always_more) != drawn
+                    || (now - natural).abs() > EPSILON
+                {
+                    super::settle(window, cx);
                 }
             }))
             .children(panel);
@@ -991,7 +1006,7 @@ fn anchored_click(
 
 /// A canvas that keeps its parent's bounds in `cell`.
 fn keep_bounds(cell: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
-    measure(move |b, _| cell.set(Some(b)))
+    measure(move |b, _, _| cell.set(Some(b)))
 }
 
 /// One control as the strip draws it, wrapped so the strip can measure it.
@@ -1057,14 +1072,9 @@ fn strip_element(item: StripItem, flush: bool, state: &Shared) -> AnyElement {
         .items_center()
         .relative()
         .child(element)
-        .child(measure(move |bounds, window| {
+        .child(measure(move |bounds, _, _| {
             let got = f32::from(bounds.size.width);
-            let mut state = report.borrow_mut();
-            let was = state.widths.get(&key).copied();
-            if was.is_none_or(|was| (was - got).abs() > EPSILON) {
-                state.widths.insert(key.clone(), got);
-                window.refresh();
-            }
+            report.borrow_mut().widths.insert(key.clone(), got);
         }))
         .into_any_element()
 }

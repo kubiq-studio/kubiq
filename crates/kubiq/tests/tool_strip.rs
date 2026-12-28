@@ -4,8 +4,19 @@
 //! `kit::ToolStrip` is a `RenderOnce`. The decision worth asserting is the free function behind
 //! it, `kit::strip::fit`: widths and a budget in, the shown and the hidden slots out. The drawing
 //! is render-checked by `sink.rs`, which draws the style reference with the specimen on it.
+//!
+//! The last tests open a window and touch nothing. A strip and a scrolling body are laid out from
+//! the measurements of the frame before, so each has to ask for the frame that uses them.
 
-use kubiq::ui::kit::strip::{Fit, Slot, fit};
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
+use gpui::{
+    Context, InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement,
+    Styled, TestAppContext, Window, div, px,
+};
+use kubiq::ui::kit::scroll_area;
+use kubiq::ui::kit::strip::{Fit, Slot, StripItem, ToolStrip, fit, open_more};
 
 const B: Slot = Slot::Item {
     width: 30.,
@@ -129,4 +140,104 @@ fn a_strip_too_narrow_for_its_pins_moves_them_too() {
     let got = fit(&slots, 60., 0., 30., false);
     assert_eq!(got.shown, vec![1]);
     assert_eq!(got.hidden, vec![0, 2]);
+}
+
+// ── the second frame ────────────────────────────────────────────────
+
+/// How many times the window drew, and what it draws.
+struct Page {
+    frames: usize,
+    content: fn() -> gpui::AnyElement,
+}
+
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.frames += 1;
+        div().w(px(300.)).h(px(200.)).child((self.content)())
+    }
+}
+
+/// Open a window on `content` with bars that always show, and leave it alone.
+fn opened(
+    cx: &mut TestAppContext,
+    content: fn() -> gpui::AnyElement,
+) -> (gpui::Entity<Page>, &mut gpui::VisualTestContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        gpui_component::Theme::global_mut(cx).scrollbar_mode =
+            gpui_component::scroll::ScrollbarMode::Always;
+    });
+    let (page, cx) = cx.add_window_view(|_, _| Page { frames: 0, content });
+    cx.run_until_parked();
+    (page, cx)
+}
+
+/// Whether the page is at rest: more turns of the event loop draw nothing.
+fn at_rest(page: &gpui::Entity<Page>, cx: &mut gpui::VisualTestContext) -> bool {
+    let before = page.read_with(cx, |page, _| page.frames);
+    for _ in 0..5 {
+        cx.run_until_parked();
+    }
+    before < 6 && before == page.read_with(cx, |page, _| page.frames)
+}
+
+fn strip_of(count: usize) -> gpui::AnyElement {
+    let items = (0..count).map(|ix| {
+        // The estimate is too small on purpose: only the measured width shows what fits.
+        StripItem::element(format!("item-{ix}"), 1., div().w(px(80.)).h(px(20.)))
+    });
+    ToolStrip::new("strip").items(items).into_any_element()
+}
+
+#[gpui::test]
+fn a_strip_hides_what_does_not_fit_with_nothing_else_to_draw(cx: &mut TestAppContext) {
+    let (page, cx) = opened(cx, || strip_of(6));
+    assert!(at_rest(&page, cx));
+    assert!(cx.update(|window, _| open_more(window, "strip")));
+}
+
+#[gpui::test]
+fn a_strip_that_fits_has_no_more_button(cx: &mut TestAppContext) {
+    let (page, cx) = opened(cx, || strip_of(3));
+    assert!(at_rest(&page, cx));
+    assert!(!cx.update(|window, _| open_more(window, "strip")));
+}
+
+fn body(height: f32) -> gpui::AnyElement {
+    scroll_area(div().id("body").size_full().overflow_y_scroll())
+        .child(
+            div()
+                .debug_selector(|| "row".into())
+                .w_full()
+                .h(px(height))
+                .flex_none(),
+        )
+        .into_any_element()
+}
+
+#[gpui::test]
+fn a_body_that_overflows_keeps_room_for_its_bar(cx: &mut TestAppContext) {
+    let (page, cx) = opened(cx, || body(900.));
+    assert!(at_rest(&page, cx));
+    assert_eq!(cx.debug_bounds("row").unwrap().size.width, px(286.));
+}
+
+#[gpui::test]
+fn a_body_that_fits_keeps_its_full_width_and_draws_once(cx: &mut TestAppContext) {
+    let (page, cx) = opened(cx, || body(90.));
+    let frames = page.read_with(cx, |page, _| page.frames);
+    assert!(at_rest(&page, cx));
+    assert_eq!(cx.debug_bounds("row").unwrap().size.width, px(300.));
+    assert!(frames <= 2, "{frames} frames");
+}
+
+/// A picture as tall as it is wide overflows without the gutter and fits with it.
+#[gpui::test]
+fn a_body_that_fits_only_with_the_gutter_does_not_draw_for_ever(cx: &mut TestAppContext) {
+    let (page, cx) = opened(cx, || {
+        scroll_area(div().id("body").w_full().h(px(290.)).overflow_y_scroll())
+            .child(div().w_full().aspect_square().flex_none())
+            .into_any_element()
+    });
+    assert!(at_rest(&page, cx));
 }
