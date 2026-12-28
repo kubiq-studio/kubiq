@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::channel::Talk;
 use crate::dialogs::{Reply, Show};
 use crate::html::{HtmlHost, HtmlOpen};
 use crate::picks;
@@ -157,6 +158,8 @@ pub struct Remote {
     programs: Programs,
     /// The lists of Kubiq that the script listens to.
     watcher: Watcher,
+    /// What agents of Kubiq have of the script.
+    talk: Talk,
     opened: Instant,
     step_limit: Duration,
 
@@ -252,6 +255,7 @@ impl Remote {
             "settings": options.settings,
             "reloaded": options.reloaded,
             "theme": { "dark": options.theme.0, "tokens": options.theme.1 },
+            "channel": manifest.permissions.channel,
         })
         .to_string();
         let boot = Boot {
@@ -336,6 +340,7 @@ impl Remote {
             output: options.output,
             programs: Programs::default(),
             watcher: Watcher::default(),
+            talk: Talk::default(),
             opened: options.opened,
             to,
             unread,
@@ -575,6 +580,11 @@ impl Remote {
                 self.out.append(&mut self.staged);
             }
             ToHost::Send { kind, text } => {
+                // An agent gets no address of a page. A token has no character that JSON escapes.
+                let text = match kind.as_str() {
+                    "channel" | "called" | "emit" => self.clean(text),
+                    _ => text,
+                };
                 // The same check that the worker made. Only this answer counts.
                 match runtime::send(&mut self.book, self.instance, &kind, &text) {
                     Ok(sent) => {
@@ -588,6 +598,11 @@ impl Remote {
                                 self.heard_frames += 1;
                                 self.note("ui.clipboard.write: the scope `clipboard` is off for this space in the settings of Kubiq.".into());
                             }
+                            Some(
+                                event @ (Event::Channel { .. }
+                                | Event::Called { .. }
+                                | Event::Emitted { .. }),
+                            ) => self.talks(event, text.len()),
                             Some(event) => self.stage(event, text.len()),
                             None => self.heard_frames += 1,
                         }
@@ -1012,6 +1027,7 @@ impl Remote {
             "command" => format!("command {}", word("id")),
             "html" => format!("page {} {}", word("surface"), word("name")),
             "kubiq" => format!("kubiq {}", word("list")),
+            "call" => format!("call {}", word("function")),
             other => other.to_string(),
         };
         let seq = self.ask(user);
@@ -1022,6 +1038,69 @@ impl Remote {
             kind: kind.into(),
             text,
         });
+    }
+
+    /// A message of the script for agents. Only what the user allowed and what waits for it counts.
+    fn talks(&mut self, event: Event, bytes: usize) {
+        let instance = self.instance;
+        let (event, notes) = match event {
+            Event::Channel { channel, .. } => {
+                let (channel, notes) = self.talk.list(channel, &self.env.grants);
+                let event = channel.map(|channel| Event::Channel { instance, channel });
+                (event, notes)
+            }
+            Event::Called { ask, .. } if !self.talk.answers(ask) => (None, Vec::new()),
+            Event::Emitted {
+                event: name, data, ..
+            } => match self.talk.sends(&name) {
+                Ok(()) => {
+                    let event = Event::Emitted {
+                        instance,
+                        event: name,
+                        data,
+                    };
+                    (Some(event), Vec::new())
+                }
+                Err(note) => (None, note.into_iter().collect()),
+            },
+            other => (Some(other), Vec::new()),
+        };
+        match event {
+            Some(event) => self.stage(event, bytes),
+            None => self.heard_frames += 1,
+        }
+        for note in notes {
+            self.note(note);
+        }
+    }
+
+    /// An agent calls a function of the space. `Event::Called` brings the answer. An error is the
+    /// answer when the call does not reach the script. It is no action of the user.
+    pub fn call_function(
+        &mut self,
+        ask: u64,
+        function: &str,
+        args: Value,
+        agent: &str,
+    ) -> Result<(), String> {
+        let env = self.env.clone();
+        self.talk.ask(ask, function, &args, &env.grants)?;
+        let agent = picks::plain(&cut(agent, 256)).unwrap_or_default();
+        let shown = match agent.as_str() {
+            "" => "with no name",
+            name => name,
+        };
+        self.system(&format!("Agent {shown} called {function}."));
+        self.deliver(
+            "call",
+            &json!({"ask": ask.to_string(), "function": function, "args": args, "agent": agent}),
+        );
+        Ok(())
+    }
+
+    /// Does the space have something for agents now?
+    pub fn talks_to_agents(&self) -> bool {
+        !self.talk.is_empty()
     }
 
     /// The answer to `ui.dialog`. It reaches no other call: the answer of a power is the host's own.

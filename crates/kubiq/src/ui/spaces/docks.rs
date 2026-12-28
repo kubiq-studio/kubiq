@@ -3,9 +3,10 @@
 //!
 //! All of them are extension panels of the window, so the user moves and closes them as any other
 //! panel. The tab of a space stands in the mode of spaces for every space of the window, and in the
-//! IDE for the spaces of the project in front. A space says in its manifest on which side its tab
-//! opens. The panels of the layout of a script and the tools are those of the space in front. The panels
-//! that a script opens itself (`layout.dock`) stand beside the tab of their space in each mode.
+//! IDE for the spaces of the project in front and those of the application. A space says in its
+//! manifest on which side its tab opens. The panels of the layout of a script and the tools are those
+//! of the space in front. The panels that a script opens itself (`layout.dock`) stand beside the tab of
+//! their space in each mode.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -399,22 +400,27 @@ impl Docks {
                 })
                 .collect(),
             RailMode::IDE | RailMode::EXPLORER => {
-                let Some(front) = hub.project() else {
-                    return Vec::new();
-                };
+                let front = hub.project();
                 let registry = WindowRegistry::read(cx);
+                let of_app = |view: &Entity<SpaceView>| view.read(cx).is_app();
                 let here: Vec<_> = open
                     .filter(|view| {
                         let project = view.read(cx).project;
-                        project.map(|id| registry.project_of(id)) == Some(front)
+                        let owner = project.map(|id| registry.project_of(id));
+                        of_app(view) || (owner.is_some() && owner == front)
                     })
                     .collect();
-                // The one space that is written here is what the user works on.
-                let alone = here.len() == 1 && app.writes_space(&here[0].read(cx).path, cx);
-                here.into_iter()
-                    .filter(known)
+                // The one space of the project that is written here is what the user works on.
+                let mut own = here.iter().filter(|view| !of_app(view));
+                let alone = match (own.next(), own.next()) {
+                    (Some(one), None) => app.writes_space(&one.read(cx).path, cx),
+                    _ => false,
+                };
+                here.iter()
+                    .filter(|view| known(view))
+                    .cloned()
                     .map(|view| {
-                        let pane = match alone {
+                        let pane = match alone && !of_app(&view) {
                             true => Pane::Centre,
                             false => declared(&view),
                         };

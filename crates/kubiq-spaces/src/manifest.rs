@@ -57,6 +57,31 @@ pub struct Space {
     /// Where the window first shows the space. The user can drag it from there.
     #[serde(default, skip_serializing_if = "Pane::is_centre")]
     pub pane: Pane,
+    /// What the space belongs to. Since API 0.6.
+    #[serde(default, skip_serializing_if = "Bound::is_project")]
+    pub scope: Bound,
+}
+
+/// What a running space belongs to.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Bound {
+    /// The project that it opens in. `$project` is its folder, and the space closes with it.
+    #[default]
+    Project,
+    /// The application. It runs once in a window, for each project and for none, and `$project`
+    /// names nothing.
+    App,
+}
+
+impl Bound {
+    pub fn is_project(&self) -> bool {
+        *self == Bound::Project
+    }
+
+    pub fn is_app(&self) -> bool {
+        *self == Bound::App
+    }
 }
 
 /// A side of the window. A space in a side dock is a companion of what is in the centre.
@@ -133,6 +158,8 @@ pub struct Permissions {
     // Since API 0.6.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub oidc: Vec<Oidc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<Channel>,
 }
 
 impl Permissions {
@@ -273,6 +300,16 @@ impl Oidc {
             path: path.into(),
         })
     }
+}
+
+/// What the running space has for the agents of Kubiq.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Channel {
+    /// Agents call functions of the space.
+    pub functions: bool,
+    /// The space sends events to the agents that subscribed.
+    pub events: bool,
 }
 
 /// The start of agents. The table itself is the ask.
@@ -828,6 +865,9 @@ impl Manifest {
             + self.permissions.connections.len()
             + self.permissions.secrets.len()
             + self.permissions.oidc.len()
+            + self.permissions.channel.as_ref().map_or(0, |c| {
+                usize::from(c.functions) + usize::from(c.events)
+            })
             + self.permissions.agents.as_ref().map_or(0, |a| {
                 usize::from(a.chat) + usize::from(a.headless)
             })
@@ -837,6 +877,8 @@ impl Manifest {
             + 2 * self.permissions.tools.len();
         self.check_0_5(&mut out);
         self.check_oidc(&mut out);
+        self.check_channel(&mut out);
+        self.check_bound(&mut out);
         if let Some(kubiq) = &self.permissions.kubiq {
             if kubiq.projects.is_none() {
                 out.push("permissions.kubiq: `projects` is missing. Write `projects = \"current\"` or `projects = \"all\"`. It sets the projects that are allowed.".into());
@@ -943,7 +985,46 @@ impl Manifest {
         out
     }
 
-    /// The table that API 0.6 brought.
+    /// `scope = "app"` came with API 0.6, and such a space has no project.
+    fn check_bound(&self, out: &mut Vec<String>) {
+        if !self.space.scope.is_app() {
+            return;
+        }
+        let api = self.space.api.as_deref().and_then(crate::api::wanted);
+        if let Some((major, minor)) = api.filter(|api| *api < (0, 6)) {
+            out.push(format!(
+                "space.scope `app` needs API 0.6, and space.api is `{major}.{minor}`."
+            ));
+        }
+        for fs in &self.permissions.fs {
+            if fs.root == "$project" || fs.root.starts_with("$project/") {
+                out.push(format!(
+                    "permissions.fs: root `{}` names nothing, because a space with `scope = \"app\"` has no project. Write `$home/…` or an absolute path.",
+                    fs.root
+                ));
+            }
+        }
+    }
+
+    /// The table for agents, since API 0.6.
+    fn check_channel(&self, out: &mut Vec<String>) {
+        let Some(channel) = &self.permissions.channel else {
+            return;
+        };
+        let api = self.space.api.as_deref().and_then(crate::api::wanted);
+        if let Some((major, minor)) = api.filter(|api| *api < (0, 6)) {
+            out.push(format!(
+                "permissions.channel needs API 0.6, and space.api is `{major}.{minor}`."
+            ));
+        }
+        if !channel.functions && !channel.events {
+            out.push(
+                "permissions.channel: write `functions = true`, `events = true` or both.".into(),
+            );
+        }
+    }
+
+    /// The table for a sign-in, since API 0.6.
     fn check_oidc(&self, out: &mut Vec<String>) {
         let rows = &self.permissions.oidc;
         let api = self.space.api.as_deref().and_then(crate::api::wanted);
@@ -1247,6 +1328,7 @@ mod tests {
         // A key that is not set changes no text, so the answers of the user stay.
         let text = serde_json::to_string(&plain).unwrap();
         assert!(!text.contains("tags") && !text.contains("pane"));
+        assert!(plain.space.scope.is_project() && !text.contains("scope"));
 
         let full = read("tags = [\"docker\", \"logs\"]\npane = \"right\"").unwrap();
         assert_eq!(full.space.tags, ["docker", "logs"]);

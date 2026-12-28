@@ -80,7 +80,8 @@ pub struct Setup {
 
 /// The rows that open something of Kubiq. A test stands for Kubiq itself, so nothing real is behind
 /// them. A file that a test selects comes out of the space. The step `signIn` stands for the service.
-const FAKED: [&str; 7] = [
+/// The step `call` stands for an agent, and no agent gets an event of a test.
+const FAKED: [&str; 8] = [
     "kubiq",
     "connections",
     "secrets",
@@ -88,7 +89,24 @@ const FAKED: [&str; 7] = [
     "tools",
     "pick",
     "oidc",
+    "channel",
 ];
+
+/// The step `call`: what an agent does with a function of the space. It is not one of [`STEPS`],
+/// because an agent has a tool of its own for a space that runs.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Calling {
+    function: String,
+    #[serde(default)]
+    args: Value,
+    #[serde(default = "tester")]
+    agent: String,
+}
+
+fn tester() -> String {
+    "test".into()
+}
 
 /// The rules of the real house, for a run that names no project.
 struct Fixed(Effective);
@@ -296,12 +314,16 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup, cancel: &Arc<AtomicBo
     };
     {
         let id = &manifest.space.id;
+        // A space of the application has the rules and the answers of no project.
+        let app = manifest.space.scope.is_app();
         if let Some((house, project)) = &setup.house {
-            options.house = Some(Arc::new(Fixed(house.rules(id, project.as_deref()))));
+            let project = project.as_deref().filter(|_| !app);
+            options.house = Some(Arc::new(Fixed(house.rules(id, project))));
         }
         if let Some(root) = &setup.saved {
             let dir = host::data_dir(root, id, &identity);
-            let asker = Asker::new(identity, setup.project.as_deref());
+            let project = setup.project.as_deref().filter(|_| !app);
+            let asker = Asker::new(identity, project);
             saved = Some(Grants::load(&manifest, &dir, Policy::Ask, &asker));
         }
     }
@@ -312,6 +334,7 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup, cancel: &Arc<AtomicBo
         bundle: Bundle::open(path).ok(),
         files: scratch.0.join("selected"),
         picks: 0,
+        asks: 0,
         mirror: Mirror::default(),
         allow: test.allow,
         saved,
@@ -383,6 +406,8 @@ struct Run {
     bundle: Option<Bundle>,
     files: PathBuf,
     picks: usize,
+    /// The calls of the step `call`.
+    asks: u64,
     mirror: Mirror,
     allow: Allow,
     saved: Option<Grants>,
@@ -560,6 +585,18 @@ impl Run {
                 };
                 self.mirror.typed(&request);
                 self.send(request);
+            }
+            "call" => {
+                let call: Calling = serde_json::from_value(body.clone())
+                    .map_err(|e| format!("`call` takes `function`, `args` and `agent`: {e}"))?;
+                self.asks += 1;
+                self.send(Request::Call {
+                    instance: 1,
+                    ask: self.asks,
+                    function: call.function,
+                    args: call.args,
+                    agent: call.agent,
+                });
             }
             "expect" => return self.patient(|mirror| met(mirror, body)),
             _ => {

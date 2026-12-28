@@ -29,13 +29,15 @@ permission. The manifest asks, the user answers the card, and the scopes stand a
 | `tools-read` | Read with the tools of Kubiq | `tools` that only read |
 | `tools-write` | Change with the tools of Kubiq | `tools` that can change something |
 | `oidc` | Sign in at a service | `oidc` |
+| `channel` | Work with agents | `channel`. With the scope off it throws nothing, and agents see nothing |
 
 ## Who turns a scope off
 
 The user sets a scope for the application, for one project or for one space. For a project the value of
-the project wins over the value of the application. There are two switches: the general one, and the one
-of the space. Both must be on. So a general "on" does not turn on a space that the user turned off by name.
-The user can also turn off all spaces, or one space. Such a space does not run.
+the project wins over the value of the application. For a space with `scope = "app"` only the application
+counts. There are two switches: the general one, and the one of the space. Both must be on. So a
+general "on" does not turn on a space that the user turned off by name. The user can also turn off all
+spaces, or one space. Such a space does not run.
 
 A change of the settings starts a running space again.
 

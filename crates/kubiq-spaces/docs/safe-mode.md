@@ -153,6 +153,21 @@ is refused. `SSH_AUTH_SOCK` lets the program use the keys of the agent of the us
 - Kubiq does not check the ID token. The script compares the `nonce` claim.
 - Another program on this machine can take a fixed port first. Then the sign-in does not start.
 
+### Functions and events for agents
+
+- The host keeps the list of functions and events. It holds only what the user allowed: `channel:functions` and
+  `channel:events` are two rows with a high risk, and the scope `channel` is over both. The worker cannot add
+  to it.
+- A call reaches the script only for a function of that list. An event leaves only when it is in the list.
+- A call is no action of the user. The function has the permissions of the space and no more. A call that needs
+  a dialog of Kubiq still opens it, and the agent cannot answer it.
+- Each call has exactly one answer. The host gives it when the script does not run, stops, loads again or
+  closes. An answer counts only from the runtime that got the call.
+- The host checks each size and the rate of the events again, after the worker (`src/channel.rs`). It takes the
+  addresses of the pages of the space out of each answer and event.
+- `about`, results, errors and events are text of the space. An agent reads them and can follow them. The
+  arguments are text of an agent. The script must check them, because the host checks only their size.
+
 ### Agents and tools
 
 - An agent of a space runs in a named permission mode. A harness with no mode that asks is refused. A

@@ -130,6 +130,10 @@ pub mod server;
 pub mod sign_in;
 pub mod space_user;
 #[cfg(feature = "spaces")]
+pub(crate) mod format;
+#[cfg(feature = "spaces")]
+mod space_channel;
+#[cfg(feature = "spaces")]
 mod spaces;
 #[cfg(feature = "db")]
 pub mod sql;

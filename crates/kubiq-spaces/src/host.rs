@@ -14,12 +14,13 @@ use serde_json::{Value, json};
 use crate::api::{self, Line};
 use crate::bundle::{self, Bundle};
 use crate::canvas::Tone;
+use crate::channel::{self, Calls};
 use crate::dialogs::{Dialogs, Reply};
 pub use crate::grants::Policy;
 use crate::grants::{Asker, Grants, sha256_hex};
 pub use crate::html::HtmlMode;
 use crate::html::{self, HtmlHost, HtmlMessage, HtmlSink};
-use crate::manifest::Manifest;
+use crate::manifest::{Bound, Manifest};
 use crate::powers::{self, CallError, Env};
 pub use crate::process::WorkerMode;
 use crate::proto::{ConsoleLine, Event, Held, InstanceId, Level, Request, Source};
@@ -172,6 +173,7 @@ struct Handle {
     queued: Arc<AtomicUsize>,
     dropped: Arc<AtomicUsize>,
     kill: Arc<AtomicBool>,
+    calls: Arc<Calls>,
 }
 
 struct Common {
@@ -285,6 +287,7 @@ fn instance_of(request: &Request) -> Option<InstanceId> {
         | Request::Picked { instance, .. }
         | Request::Unpick { instance, .. }
         | Request::Eval { instance, .. }
+        | Request::Call { instance, .. }
         | Request::HtmlSize { instance, .. }
         | Request::HtmlInput { instance, .. }
         | Request::Inspect { instance }
@@ -393,6 +396,7 @@ fn route(common: &Arc<Common>, table: &Table, request: Request) {
             queued: Arc::default(),
             dropped: Arc::default(),
             kill: Arc::default(),
+            calls: Arc::new(Calls::new(instance, common.events.clone())),
         };
         let (path, project, common2, queued, dropped, kill) = (
             PathBuf::from(path),
@@ -403,13 +407,13 @@ fn route(common: &Arc<Common>, table: &Table, request: Request) {
             handle.kill.clone(),
         );
         let (events, table) = (common.events.clone(), table.clone());
-        let common3 = common.clone();
+        let (common3, calls, rest) = (common.clone(), handle.calls.clone(), handle.calls.clone());
         let spawned = std::thread::Builder::new()
             .name(format!("space-{instance}"))
             .spawn(move || {
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     Instance::new(
-                        instance, path, project, common2, inbox, queued, dropped, kill,
+                        instance, path, project, common2, inbox, queued, dropped, kill, calls,
                     )
                     .run(inbox_rx)
                 }));
@@ -421,6 +425,8 @@ fn route(common: &Arc<Common>, table: &Table, request: Request) {
                 }
                 common3.watch(instance, false);
                 table.lock().unwrap().remove(&instance);
+                // The router takes no more calls for it, so these are the last ones.
+                rest.end(None);
                 let _ = events.send(Event::Closed { instance });
             });
         match spawned {
@@ -436,9 +442,26 @@ fn route(common: &Arc<Common>, table: &Table, request: Request) {
         }
         return;
     }
-    let Some(handle) = table_guard.get(&instance) else {
+    let handle = table_guard.get(&instance);
+    if let Request::Call { ask, .. } = &request {
+        let why = match handle {
+            Some(h) if h.queued.load(Ordering::Relaxed) >= INBOX_CAP => {
+                Some("The space is busy: too many requests wait.")
+            }
+            Some(_) => None,
+            None => Some("The space is not open."),
+        };
+        if let Some(why) = why {
+            let _ = common.events.send(channel::failed(instance, *ask, why));
+            return;
+        }
+    }
+    let Some(handle) = handle else {
         return;
     };
+    if let Request::Call { ask, .. } = &request {
+        handle.calls.open(*ask);
+    }
     let control = matches!(
         request,
         Request::Close { .. }
@@ -516,7 +539,10 @@ struct Prepared {
 struct Instance {
     id: InstanceId,
     path: PathBuf,
-    project: Option<String>,
+    /// The project of `Request::Open`. [`Instance::project`] is the one that counts.
+    opened_in: Option<String>,
+    /// `space.scope` of the last manifest that read.
+    bound: Bound,
     /// `space.id` of the last manifest that read, and the rules that the runtime runs under.
     rules: Option<(String, Effective)>,
     common: Arc<Common>,
@@ -524,6 +550,7 @@ struct Instance {
     queued: Arc<AtomicUsize>,
     dropped: Arc<AtomicUsize>,
     kill: Arc<AtomicBool>,
+    calls: Arc<Calls>,
     opened: Instant,
 
     current: Option<Slot>,
@@ -568,12 +595,13 @@ impl Instance {
     fn new(
         id: InstanceId,
         path: PathBuf,
-        project: Option<String>,
+        opened_in: Option<String>,
         common: Arc<Common>,
         inbox: flume::Sender<Msg>,
         queued: Arc<AtomicUsize>,
         dropped: Arc<AtomicUsize>,
         kill: Arc<AtomicBool>,
+        calls: Arc<Calls>,
     ) -> Instance {
         let theme = common.theme.lock().unwrap().clone();
         let burst = common.options.cpu_burst.as_secs_f64();
@@ -581,13 +609,15 @@ impl Instance {
         Instance {
             id,
             path,
-            project,
+            opened_in,
+            bound: Bound::default(),
             rules: None,
             common,
             inbox,
             queued,
             dropped,
             kill,
+            calls,
             opened: now,
             current: None,
             next: None,
@@ -619,10 +649,18 @@ impl Instance {
         }
     }
 
+    /// The project that the space runs in. One with `scope = "app"` runs in none.
+    fn project(&self) -> Option<&str> {
+        self.opened_in.as_deref().filter(|_| !self.bound.is_app())
+    }
+
     /// `$project` of this instance.
     fn project_folder(&self) -> Option<PathBuf> {
+        if self.bound.is_app() {
+            return None;
+        }
         let options = &self.common.options;
-        match (&self.project, &options.house) {
+        match (self.project(), &options.house) {
             (Some(project), Some(house)) => house.folder(project),
             _ => options.project.clone(),
         }
@@ -631,7 +669,7 @@ impl Instance {
     fn rules_for(&self, id: &str) -> Effective {
         let house = self.common.options.house.as_ref();
         house
-            .map(|h| h.rules(id, self.project.as_deref()))
+            .map(|h| h.rules(id, self.project()))
             .unwrap_or_default()
     }
 
@@ -770,6 +808,12 @@ impl Instance {
 
     fn send_all(&self, events: Vec<Event>) {
         for event in events {
+            // One call has one answer.
+            if let Event::Called { ask, .. } = &event
+                && !self.calls.close(*ask)
+            {
+                continue;
+            }
             let _ = self.common.events.send(event);
         }
     }
@@ -793,6 +837,8 @@ impl Instance {
             Ok(x) => x,
             Err(e) => return self.load_failed(format!("{e:#}"), reload),
         };
+        // Before the rules, the folder and the grants, because each of them goes by the project.
+        self.bound = manifest.space.scope;
         let source = bundle.source();
         let options = &self.common.options;
         let identity = bundle.identity();
@@ -1129,6 +1175,29 @@ impl Instance {
                 pick,
             });
         }
+        self.calls.end(Some(slot.remote.generation()));
+        // The next runtime says what it has. Until then there is nothing.
+        if slot.remote.talks_to_agents() {
+            self.emit(Event::Channel {
+                instance: self.id,
+                channel: Default::default(),
+            });
+        }
+    }
+
+    /// Give the call of an agent to the script. What does not run gets its answer here.
+    fn call(&mut self, ask: u64, function: &str, args: Value, agent: &str) {
+        let given = match &mut self.current {
+            Some(slot) if slot.loading.is_none() => {
+                self.calls.given(ask, slot.remote.generation());
+                slot.remote.call_function(ask, function, args, agent)
+            }
+            Some(_) => Err("The space is not ready. It starts now.".into()),
+            None => Err("The space does not run.".into()),
+        };
+        if let Err(why) = given {
+            self.calls.fail(ask, &why);
+        }
     }
 
     /// Give a request to the runtime in use.
@@ -1209,6 +1278,13 @@ impl Instance {
                 }
             }
             Request::Unpick { key, .. } => self.unpick(&key),
+            Request::Call {
+                ask,
+                function,
+                args,
+                agent,
+                ..
+            } => self.call(ask, &function, args, &agent),
             Request::Inspect { .. } => match &mut self.current {
                 // The worker answers with its part. `settle` sends the whole.
                 Some(slot) => {
@@ -1789,6 +1865,7 @@ fn holds(msg: &Msg) -> bool {
                 | Request::Layout { .. }
                 | Request::Command { .. }
                 | Request::Eval { .. }
+                | Request::Call { .. }
                 | Request::Theme { .. }
         ),
         _ => false,

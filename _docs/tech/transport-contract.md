@@ -1183,7 +1183,9 @@ the asker. A project served by a drone is refused: kernels run on the host's own
 
 `QueueDocEvent { project_id, agent_id, event: DocEvent }` (UI → host, and posted by the host's own
 document workers into its inbox) queues a cell document's event for its bound agent on the doc
-queue, delivered with that agent's comment threads (`D207`, `D240`).
+queue, delivered with that agent's comment threads (`D207`, `D240`). With `DocEvent::server` =
+`kubiq-spaces` it is an event of a running space, and `doc` is the path of the space (`D339`). The host drops
+it when the conversation does not run, and it starts no harness for it.
 
 ## The runbook family
 
@@ -3777,6 +3779,11 @@ then answers. Two other parts of the message set carry API 0.6 of spaces. `Event
 **A picture is an answer to one window.** The host takes it only from the window that it asked, and an answer
 after the time limit does nothing. The PNG crosses as bytes, and the tape does not keep it.
 **The value of an `Eval` with an `ask` stays in the host,** for the agent that asked.
+**The channel for agents stays in the host too** (`D339`). `Request::Call` (`instance`, `ask`, `function`,
+`args`, `agent`) comes from a tool of an agent, and each one gets one `Event::Called` (`ask`, `ok`, `value`).
+`Event::Channel` has the whole list of functions and events at each change. `Event::Emitted` (`event`, `data`)
+is one event of the script. No window gets these three events. An event for a conversation goes on as
+`QueueDocEvent`.
 **An event goes only to the window whose engine it is.** The instance number in it belongs to that window.
 **The tape keeps the name of an engine message and not its body,** because a space can hold what a person
 typed. A change of `HostSettings::spaces` through `SetSettings` reaches each engine as `Rules`.

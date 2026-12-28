@@ -513,6 +513,7 @@ manifest = 1
 [space]
 tags = ["a"]
 pane = "left"
+scope = "app"
 id = "a.b"
 name = "B"
 version = "1.0.0"
@@ -544,6 +545,8 @@ hosts = ["a.com"]
 name = "a"
 hosts = ["a.com"]
 redirect = "http://127.0.0.1/a"
+[permissions.channel]
+functions = true
 [permissions.agents]
 [permissions.pick]
 [[permissions.shell]]

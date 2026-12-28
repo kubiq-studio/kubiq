@@ -14,6 +14,8 @@
 //! library can have powers that the user gave to the code in it, and other code must not borrow
 //! them.
 //!
+//! The tools for the functions and the events of a running space are in `super::space_channel`.
+//!
 //! **No tool signs.** `space_pack` writes a package with no signature. A signed version keeps the
 //! answers and the data of the one before, so only the user publishes (`WorkOp::Publish`).
 
@@ -45,7 +47,7 @@ const SETTLE: Duration = Duration::from_millis(150);
 const LONGEST_WAIT: u64 = 10_000;
 const STEPS: usize = 50;
 /// The longest text that one answer holds.
-const ANSWER: usize = 60_000;
+pub(super) const ANSWER: usize = 60_000;
 /// How long the window has for a picture. It gives up by itself before that.
 const PICTURE: Duration = Duration::from_secs(15);
 /// The longest side of a picture in pixels: the usual one, and what an agent can ask for.
@@ -66,11 +68,11 @@ pub fn reach(spaces: Spaces) -> ServiceReach {
     }
 }
 
-fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+pub(super) fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args[key].as_str().filter(|t| !t.trim().is_empty())
 }
 
-fn need<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+pub(super) fn need<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     text(args, key).ok_or_else(|| format!("`{key}` is required"))
 }
 
@@ -100,6 +102,9 @@ pub fn call(
     let place = spaces.shared().place(project, Some(facts.cwd.clone()));
     let place = place.ok_or("This agent's project is not in the catalogue.")?;
     let work = |op| spaces.work(Some(&place), op);
+    if let Some(done) = super::space_channel::call(spaces, &place, tool, args, facts) {
+        return done;
+    }
     match tool {
         "space_list" => list(spaces, &place),
         "space_new" => {
@@ -274,7 +279,7 @@ fn list(spaces: &Spaces, place: &Place) -> Result<Value, String> {
 }
 
 /// The space that `path` names: whole, in the project, or by its folder in `spaces/`.
-fn find(spaces: &Spaces, place: &Place, path: &str) -> Result<Listed, String> {
+pub(super) fn find(spaces: &Spaces, place: &Place, path: &str) -> Result<Listed, String> {
     let given = Path::new(path);
     let folder = place.folder.clone().unwrap_or_default();
     let tries: Vec<PathBuf> = match given.is_absolute() {
@@ -289,7 +294,7 @@ fn find(spaces: &Spaces, place: &Place, path: &str) -> Result<Listed, String> {
 }
 
 /// How a running space goes, in the words of the answers.
-fn word(live: &Live, settled: bool) -> &'static str {
+pub(super) fn word(live: &Live, settled: bool) -> &'static str {
     match () {
         _ if !live.asks.is_empty() => "waits for the user",
         _ if live.mirror.crashed.is_some() => "stopped",
@@ -359,6 +364,17 @@ fn screenshot(spaces: &Spaces, place: &Place, path: &str, args: &Value) -> Resul
     Ok(json!({ "png_base64": png, "text": says.join(" ") }))
 }
 
+/// The place that `after` names: the number of a space, and the next line or event of it.
+pub(super) fn cursor(args: &Value) -> Result<Option<(InstanceId, u64)>, String> {
+    let read = |t: &str| {
+        let (id, next) = t.split_once(':')?;
+        Some((id.parse().ok()?, next.parse().ok()?))
+    };
+    let bad = "`after` is the `cursor` of an answer before this one";
+    let after = text(args, "after").map(|t| read(t).ok_or(bad));
+    Ok(after.transpose()?)
+}
+
 /// What `space_logs` asks for.
 struct Ask {
     level: u8,
@@ -379,17 +395,10 @@ impl Ask {
                 ));
             }
         };
-        let cursor = |t: &str| {
-            let (id, line) = t.split_once(':')?;
-            Some((id.parse().ok()?, line.parse().ok()?))
-        };
-        let after = text(args, "after")
-            .map(|t| cursor(t).ok_or("`after` is the `cursor` of an answer before this one"))
-            .transpose()?;
         let limit = args["limit"].as_u64().unwrap_or(LINES);
         Ok(Ask {
             level,
-            after,
+            after: cursor(args)?,
             limit: limit.clamp(1, MOST_LINES) as usize,
         })
     }

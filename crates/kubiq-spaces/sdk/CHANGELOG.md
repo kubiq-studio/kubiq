@@ -5,7 +5,7 @@ A section names each thing that changed or went away, with the before and the af
 
 ## 0.6.0
 
-Sign-in at a service, files in the editor, and panels in the docks at any time.
+Sign-in at a service, files in the editor, panels in the docks at any time, and functions for agents.
 
 - **Sign-in.** `oidc.authorize(name, options)` signs the user in with OpenID Connect or OAuth 2.0, with the
   authorization code flow and PKCE, in the browser of the system. `[[permissions.oidc]]` and the scope `oidc`.
@@ -14,8 +14,13 @@ Sign-in at a service, files in the editor, and panels in the docks at any time.
   and for `<a>` in a page. `editor.open(path, line?)` opens the file in an action of the user. No permission.
 - **Docks.** `layout.dock(side, panel)` opens a panel in the docks of the window and brings it to the front,
   8 at most.
+- **The application.** `[space]` can have `scope = "app"`. The space then runs once in the window for all
+  projects, its tab stands under each of them, and `$project` names nothing. The default is `"project"`.
+- **Agents.** `channel.expose(name, options, run)` lets agents of Kubiq call a function of the running space,
+  and `channel.event(name, options)` sends events to the agents that subscribed. `[permissions.channel]` with
+  `functions` and `events`, and the scope `channel`. In a test, the step `call` stands for an agent.
 
-`PermissionError.permission` has a new word: `oidc`.
+`PermissionError.permission` has two new words: `oidc` and `channel`.
 No name changed and nothing went away, so a space moves from 0.5 with one edit: `api = "0.6"`.
 
 ## 0.5.0

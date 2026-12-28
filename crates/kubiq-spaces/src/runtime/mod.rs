@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::canvas;
+use crate::channel;
 use crate::limits;
 use crate::powers::{self, CallError};
 use crate::proto::{Event, HeapStats, Hot, InstanceId, Level, WorkerStats};
@@ -749,6 +750,12 @@ pub fn send(book: &mut Book, instance: InstanceId, kind: &str, text: &str) -> Re
             instance,
             commands: serde_json::from_value(value).map_err(bad)?,
         },
+        "channel" => Event::Channel {
+            instance,
+            channel: channel::listed(value)?,
+        },
+        "emit" => channel::emitted(instance, value)?,
+        "called" => channel::called(instance, value)?,
         other => return Err(format!("Unknown message `{}`.", cut(other, 64))),
     };
     Ok(Sent {
@@ -1226,6 +1233,8 @@ pub struct Vm {
     strikes: u32,
     /// Who waits for the answer of the eval that runs. 0 is nobody.
     asked: u64,
+    /// The call of an agent whose first step runs.
+    called: Option<String>,
     fatal: Option<String>,
     /// The request of the host that the next step answers, and a name for that step.
     request: u64,
@@ -1332,6 +1341,7 @@ impl Vm {
             memory: 0,
             strikes: 0,
             asked: 0,
+            called: None,
             fatal: None,
             request: 0,
             label: "load".into(),
@@ -1456,6 +1466,12 @@ impl Vm {
                     "A step ran longer than {ms} ms and was stopped. Raise `limits.step_ms` in space.toml, or do the work in smaller steps."
                 );
                 shared.line(Level::Error, &text, "\n");
+                // The same for a function that an agent called.
+                if let Some(ask) = self.called.take() {
+                    let text = json!({"ask": ask, "ok": false, "value": text}).to_string();
+                    let kind = "called".into();
+                    shared.port.post(&ToHost::Send { kind, text });
+                }
                 // The code of an eval was cut off, so it never says its answer.
                 let ask = std::mem::take(&mut self.asked);
                 if ask != 0 {
@@ -1554,6 +1570,10 @@ impl Vm {
         // The host decides again if a person started the step. This copy gives the script its
         // error at once.
         self.shared.book.borrow_mut().by_user = by_user;
+        if kind == "call" {
+            let msg: Value = serde_json::from_str(&text).unwrap_or_default();
+            self.called = msg["ask"].as_str().map(str::to_string);
+        }
         let shared = self.shared.clone();
         let out = self.run(|ctx, shared| {
             let dispatch = shared.dispatch.borrow().clone()?.restore(ctx).ok()?;
@@ -1566,6 +1586,7 @@ impl Vm {
             }
         });
         shared.book.borrow_mut().by_user = false;
+        self.called = None;
         out
     }
 

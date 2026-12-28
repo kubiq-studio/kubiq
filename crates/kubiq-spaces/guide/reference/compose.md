@@ -62,7 +62,8 @@ api = "0.4"
   brings it to the front. `side` is `left`, `right`, `bottom` or `centre`. A panel with the same `id` moves
   there.
 * The panel of `layout.dock` stands in the Spaces, IDE and Explorer modes. The IDE and the Explorer show it
-  for a space of the project in front. `layout.set` does not close it, unless it names the same `id`.
+  for a space of the project in front and for one with `scope = "app"`. `layout.set` does not close it, unless
+  it names the same `id`.
 * A space holds 8 panels of `layout.dock` at one time. `layout.close`, `focus`, `update` and `on("close")`
   work for them. `closable` is `true` when the panel does not say it.
 

@@ -223,9 +223,10 @@ declare module "kubiq" {
     /**
      * Open a panel in the docks of the Kubiq window, on that side, and bring it to the front. Call it at
      * any time, for example in the handler of a button. A panel with the same `id` moves there. The
-     * panel stands where the space has a tab: in Spaces, and in the IDE and the Explorer of its project,
-     * also when the space itself is not in front. `layout.set` closes it only when it has a panel with
-     * the same `id`. The user can close it, and then `on("close")` runs.
+     * panel stands where the space has a tab: in Spaces, and in the IDE and the Explorer of its project
+     * (of each project for a space with `scope = "app"`), also when the space itself is not in front.
+     * `layout.set` closes it only when it has a panel with the same `id`. The user can close it, and then
+     * `on("close")` runs.
      * `closable` is `true` when the panel does not say it. 8 panels at one time.
      * @since 0.6
      */
@@ -450,6 +451,7 @@ declare module "kubiq" {
   /**
    * Files of the project in the editor of Kubiq. It needs no permission, because the space gets nothing
    * back. A path is relative to the project: `src/main.ts`. `$project/src/main.ts` is the same.
+   * For a space with `scope = "app"` it is the project in front.
    * @since 0.6
    */
   export const editor: {
@@ -463,6 +465,40 @@ declare module "kubiq" {
      * user, as `ui.clipboard.write`.
      */
     open(path: string, line?: number): void;
+  };
+
+  /**
+   * What the running space has for the agents of Kubiq: functions that they call, and events that they
+   * subscribe to. An agent reaches them with the tools `space_functions`, `space_call`,
+   * `space_subscribe` and `space_events` of the MCP server `kubiq-spaces`. Needs
+   * `[permissions.channel]`. Without it each call here throws a `PermissionError`. When the user said no
+   * or turned the scope `channel` off, nothing throws, and no agent sees the function or the event.
+   *
+   * A name starts with a small letter and has letters, digits, `_`, `.` and `-`, 64 at most. `about`
+   * tells an agent what it is for, in 1000 characters at most. `input`, `output` and `data` describe a
+   * shape in any JSON value of 8 KiB at most: a sentence, an example or a JSON schema. Kubiq does not
+   * check values against them.
+   * @since 0.6
+   */
+  export const channel: {
+    /**
+     * Let agents call `run`. Its value, or the value of its promise, is the answer, 256 KiB as JSON at
+     * most. An error that it throws goes to the agent as a text. `args` is what the agent sent, so check
+     * it: it is a text or a value from outside. `call.agent` is the name of the agent. The call is no
+     * action of the user, so `editor.open` and `ui.clipboard.write` refuse in it. The same name again
+     * replaces the function. The answer removes it. 64 functions at most.
+     */
+    expose(
+      name: string,
+      options: { about: string; input?: unknown; output?: unknown },
+      run: (args: any, call: { readonly agent: string }) => unknown,
+    ): Off;
+    /**
+     * Declare an event, and get the function that sends it to the agents that subscribed. The data is
+     * 64 KiB as JSON at most. 20 events leave in one second, and 40 at one time after a pause. Kubiq
+     * drops what comes past that, and the console says so. 32 events at most.
+     */
+    event(name: string, options: { about: string; data?: unknown }): (data?: unknown) => void;
   };
 
   /**
@@ -653,7 +689,8 @@ declare module "kubiq" {
    * The names of the scopes: `http`, `web`, `web-live`, `fs-read`, `fs-write`, `proc`, `proc-stream`,
    * `projects`, `projects-all`, `tasks-read`, `tasks-write`, `agents-read`, `clipboard`. Since 0.5
    * also `fs-pick`, `connections`, `connections-write`, `secrets`, `agents-message`, `agents-start`,
-   * `agents-headless`, `shell`, `tools-read`, `tools-write`. Since 0.6 also `oidc`.
+   * `agents-headless`, `shell`, `tools-read`, `tools-write`. Since 0.6 also `oidc`
+   * and `channel`.
    * @since 0.4
    */
   type ScopeId = string;
@@ -680,7 +717,7 @@ declare module "kubiq" {
   /**
    * The error of the codes `denied` and `not-granted`. `permission` is `fs`, `http`, `proc` or `kubiq`,
    * and since 0.5 also `pick`, `connections`, `secrets`, `agents`, `shell`, `tools`, since 0.6 also
-   * `oidc`, or `dialog` for a dialog of Kubiq that the user cancelled. After three cancels in a row in one minute, each dialog of
+   * `oidc` and `channel`, or `dialog` for a dialog of Kubiq that the user cancelled. After three cancels in a row in one minute, each dialog of
    * the space is refused for one minute.
    */
   export class PermissionError extends Error {

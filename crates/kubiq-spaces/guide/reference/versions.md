@@ -33,9 +33,10 @@ regions and docks ([compose.md](compose.md)), live pages ([html.md](html.md)) an
 ([a2ui.md](a2ui.md)). Version 0.4 added
 `scopes` ([scopes.md](scopes.md)). Version 0.5 added what the user selects, `connections`, `secrets`, `shell`,
 `tools` and agents that a space writes to and starts ([permissions.md](permissions.md), [kubiq.md](kubiq.md)).
-Version 0.6 added `oidc` ([permissions.md](permissions.md)), `editor` ([kubiq.md](kubiq.md)) and `layout.dock`
-([compose.md](compose.md)). None changed anything else. A manifest with a table of 0.5 needs `api = "0.5"`, and
-one with `[[permissions.oidc]]` needs `api = "0.6"`.
+Version 0.6 added `oidc` ([permissions.md](permissions.md)), `editor` and `channel` ([kubiq.md](kubiq.md)), and
+`layout.dock` ([compose.md](compose.md)). None changed anything else. A manifest with a table of 0.5 needs
+`api = "0.5"`, and one with `[[permissions.oidc]]`, `[permissions.channel]` or `scope = "app"`
+([package.md](package.md#project-or-application)) needs `api = "0.6"`.
 
 ## Read it in the script
 

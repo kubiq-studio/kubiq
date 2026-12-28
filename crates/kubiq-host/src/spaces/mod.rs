@@ -11,7 +11,9 @@ pub(crate) mod agent_runs;
 mod bench;
 mod connections;
 mod instances;
+pub(crate) mod listen;
 mod secrets;
+pub mod talk;
 mod tools;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -54,7 +56,7 @@ const CONSOLE_KEPT: usize = 500;
 const TOASTS_KEPT: usize = 50;
 /// How many closed spaces of a window keep their console.
 const ENDED_KEPT: usize = 8;
-const NOT_RUNNING: &str = "not running. Start the space with space_run";
+pub(crate) const NOT_RUNNING: &str = "not running. Start the space with space_run";
 /// How often a call looks whether the space has started.
 const LOOK_EVERY: Duration = Duration::from_millis(50);
 
@@ -114,6 +116,13 @@ pub enum SpacesAsk {
         text: Option<String>,
         answer: flume::Sender<Result<(), String>>,
     },
+    /// The conversation with this key, when it runs in this project and can get a text between two
+    /// turns.
+    Conversation {
+        project: ProjectId,
+        key: String,
+        answer: flume::Sender<Option<AgentId>>,
+    },
     /// End these agents, when a space started them.
     EndAgents(Vec<AgentId>),
 }
@@ -131,6 +140,8 @@ pub struct Shared {
     /// The agents that spaces started and still follow. The run loop puts an ear on the
     /// conversation, and closes it when the conversation goes.
     pub(crate) ears: Mutex<HashMap<AgentId, Arc<agent_runs::Ear>>>,
+    /// The agents that hear the events of a space.
+    listeners: listen::Listeners,
     /// The tools of the agents. The listener starts after the spaces, and owns them.
     desk: OnceLock<Weak<Desk>>,
     /// The stores, for the list that the user selects from.
@@ -212,7 +223,14 @@ impl House for Shared {
 pub struct Live {
     pub path: String,
     pub project: Option<String>,
+    /// Its manifest has `scope = "app"`, so it is of no project and each one reaches it.
+    of_app: bool,
+    /// `space.id` and `space.name` of its manifest. Empty until the manifest was read.
+    pub id: String,
+    pub name: String,
     pub mirror: Mirror,
+    /// The calls of agents and the events for them.
+    pub talk: talk::Talk,
     /// What the consent card asks now. The space waits for the user.
     pub asks: Vec<String>,
     /// How often it became ready. A caller that waits for a reload counts.
@@ -240,7 +258,7 @@ impl Live {
     /// The window can have opened it under the project that owns the workspace of the agent.
     fn is_of(&self, place: &Place) -> bool {
         let project = self.project.as_ref().and_then(|p| p.parse().ok());
-        project.is_some_and(|p: ProjectId| p == place.root || p == place.owner)
+        self.of_app || project.is_some_and(|p: ProjectId| p == place.root || p == place.owner)
     }
 
     /// Do what an agent asks for, and let the window of the user show it.
@@ -329,6 +347,7 @@ impl Spaces {
             work,
             missions,
             ears: Mutex::default(),
+            listeners: Default::default(),
             desk: OnceLock::new(),
             #[cfg(feature = "data")]
             stores: OnceLock::new(),
@@ -475,13 +494,24 @@ impl Spaces {
         let lives = Lives::default();
         let (held, to) = (lives.clone(), mailbox.clone());
         let (notes, noted) = flume::unbounded();
+        let shared = self.shared.clone();
         let _ = std::thread::Builder::new()
             .name(format!("spaces-{client:?}"))
             .spawn(move || {
+                let say = |texts: Vec<Message>| texts.into_iter().for_each(|m| shared.wake.say(m));
                 let forward = |event: Box<Event>| {
-                    take(&held, &event);
-                    // The answer is for the agent that asked. The window has the console line.
-                    if !matches!(*event, Event::Evaluated { .. }) {
+                    if let (Some(heard), Some(id)) = (take(&held, &event), event.instance()) {
+                        let (at, all) = ((client, id), &shared.listeners);
+                        say(match heard {
+                            talk::Heard::Closed => all.closed(at),
+                            talk::Heard::Sent {
+                                event,
+                                data,
+                                calling,
+                            } => all.heard(at, &event, &data, &calling, Instant::now()),
+                        });
+                    }
+                    if !for_agents(&event) {
                         to.send(Message::SpacesEvent(SpacesEvent::Engine { event }));
                     }
                 };
@@ -497,14 +527,18 @@ impl Spaces {
                     match next {
                         Next::Note(Some(note)) => note_down(&held, note),
                         // The window is gone. The engine still says how its spaces end.
-                        Next::Note(None) => return rx.iter().map(Box::new).for_each(forward),
+                        Next::Note(None) => {
+                            rx.iter().map(Box::new).for_each(forward);
+                            break;
+                        }
                         Next::Event(Some(event)) => {
                             noted.try_iter().for_each(|n| note_down(&held, n));
                             forward(event);
                         }
-                        Next::Event(None) => return,
+                        Next::Event(None) => break,
                     }
                 }
+                say(shared.listeners.window_gone(client));
             });
         Engine {
             client: tx,
@@ -696,20 +730,35 @@ impl Spaces {
         });
         sent.ok_or(NOT_RUNNING)??;
         answered.recv_timeout(wait).map_err(|e| {
-            let why = self.with_live(place, path, |_, live, _| {
+            self.gave_up(place, path, e, wait, "the code", |live| {
                 live.evals.remove(&ask);
-                live.refuses()
-            });
-            match (e, why) {
-                (flume::RecvTimeoutError::Timeout, Some(_)) => format!(
-                    "no answer from the code in {} s. What it started can still run",
-                    wait.as_secs()
-                ),
-                (_, None) => "closed before an answer from the code".into(),
-                (_, Some(Some(why))) => why,
-                (_, Some(None)) => "started again before an answer from the code".into(),
-            }
+            })
         })
+    }
+
+    /// Why no answer came from `whom` in a running space. `forget` takes the question back.
+    fn gave_up(
+        &self,
+        place: &Place,
+        path: &str,
+        e: flume::RecvTimeoutError,
+        wait: Duration,
+        whom: &str,
+        forget: impl FnOnce(&mut Live),
+    ) -> String {
+        let why = self.with_live(place, path, |_, live, _| {
+            forget(live);
+            live.refuses()
+        });
+        match (e, why) {
+            (flume::RecvTimeoutError::Timeout, Some(_)) => format!(
+                "no answer from {whom} in {} s. What it started can still run",
+                wait.as_secs()
+            ),
+            (_, None) => format!("closed before an answer from {whom}"),
+            (_, Some(Some(why))) => why,
+            (_, Some(None)) => format!("started again before an answer from {whom}"),
+        }
     }
 
     /// Read what is left of the space at `path` that closed last in this project: its console, and
@@ -755,15 +804,19 @@ impl Spaces {
         None
     }
 
-    /// The paths that run in this project now.
-    pub fn running(&self, place: &Place) -> Vec<String> {
+    /// Read each space that runs in this project now.
+    pub fn each_live<T>(&self, place: &Place, read: impl Fn(&Live) -> T) -> Vec<T> {
         let mut out = Vec::new();
         for (lives, _) in self.windows() {
             let all = lives.lock();
-            let here = all.open.values().filter(|l| l.is_of(place));
-            out.extend(here.map(|l| l.path.clone()));
+            out.extend(all.open.values().filter(|l| l.is_of(place)).map(&read));
         }
         out
+    }
+
+    /// The paths that run in this project now.
+    pub fn running(&self, place: &Place) -> Vec<String> {
+        self.each_live(place, |live| live.path.clone())
     }
 }
 
@@ -786,23 +839,23 @@ fn note_down(lives: &Lives, note: Note) {
     }
 }
 
-/// Write an event into the copy.
-fn take(lives: &Lives, event: &Event) {
+/// Write an event into the copy. The answer is for the agents that subscribed, and the caller says
+/// it when the lock is free.
+fn take(lives: &Lives, event: &Event) -> Option<talk::Heard> {
     // A picture is large and frequent, and the copy does not hold it.
     if matches!(event, Event::HtmlFrame { .. } | Event::Work { .. }) {
-        return;
+        return None;
     }
-    let Some(id) = event.instance() else { return };
+    let id = event.instance()?;
     let mut all = lives.lock();
     if let Event::Closed { .. } = event {
         if let Some(live) = all.open.remove(&id) {
             all.keep(id, live);
         }
-        return;
+        return Some(talk::Heard::Closed);
     }
-    let Some(live) = all.open.get_mut(&id) else {
-        return;
-    };
+    let live = all.open.get_mut(&id)?;
+    // An answer that comes later finds nobody.
     if let Event::Evaluated { ask, ok, text, .. } = event {
         if let Some(answer) = live.evals.remove(ask) {
             let _ = answer.send(match ok {
@@ -810,7 +863,11 @@ fn take(lives: &Lives, event: &Event) {
                 false => Err(text.clone()),
             });
         }
-        return;
+        return None;
+    }
+    // Not for the mirror: each agent can read that one, and an answer is for the agent that asked.
+    if matches!(event, Event::Called { .. } | Event::Emitted { .. }) {
+        return live.talk.take(event);
     }
     match event {
         // An agent may know that the space asks. The list is for the user: it names connections and
@@ -845,6 +902,11 @@ fn take(lives: &Lives, event: &Event) {
     let extra = live.mirror.toasts.len().saturating_sub(TOASTS_KEPT);
     live.mirror.toasts.drain(..extra);
     match event {
+        Event::Opened { manifest, .. } => {
+            live.of_app = manifest.space.scope.is_app();
+            live.id = manifest.space.id.clone();
+            live.name = manifest.space.name.clone();
+        }
         Event::Consent { rows, .. } => {
             live.asks = rows.iter().map(|r| r.text.clone()).collect();
         }
@@ -860,6 +922,18 @@ fn take(lives: &Lives, event: &Event) {
         }
         _ => {}
     }
+    None
+}
+
+/// What the engine says to the agents alone. The window does nothing with it.
+fn for_agents(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Evaluated { .. }
+            | Event::Channel { .. }
+            | Event::Called { .. }
+            | Event::Emitted { .. }
+    )
 }
 
 impl Copies {
@@ -870,12 +944,58 @@ impl Copies {
         live.mirror.crashed = whole.crashed;
         live.asks.clear();
         live.evals.clear();
+        live.talk = Default::default();
         live.window = None;
-        let same = |l: &Live| l.path == live.path && l.project == live.project;
+        let same = |l: &Live| {
+            let one = l.project == live.project || (l.of_app && live.of_app);
+            l.path == live.path && one
+        };
         self.ended.retain(|(_, l)| !same(l));
         self.ended.push_back((id, live));
         if self.ended.len() > ENDED_KEPT {
             self.ended.pop_front();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kubiq_spaces::manifest::Manifest;
+
+    use super::*;
+
+    /// The manifest says that a space is of the application, and each load says it again.
+    #[test]
+    fn a_space_of_the_application_is_of_every_place() {
+        let place = || Place {
+            owner: ProjectId::generate(),
+            root: ProjectId::generate(),
+            folder: None,
+        };
+        let (own, other) = (place(), place());
+        let lives = Lives::default();
+        let live = Live {
+            project: Some(own.root.to_string()),
+            ..Live::default()
+        };
+        note_down(&lives, Note::Open(1, Box::new(live)));
+        let reaches = || {
+            let all = lives.lock();
+            [&own, &other].map(|place| all.open[&1].is_of(place))
+        };
+        for (scope, both) in [("project", false), ("app", true), ("project", false)] {
+            let text = format!(
+                "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1\"\nscope = \"{scope}\"\n"
+            );
+            let opened = Event::Opened {
+                instance: 1,
+                manifest: Box::new(Manifest::parse(&text).unwrap()),
+                source: kubiq_spaces::proto::Source::Folder,
+                signer: None,
+                keeps: false,
+            };
+            take(&lives, &opened);
+            assert_eq!(reaches(), [true, both], "{scope}");
         }
     }
 }

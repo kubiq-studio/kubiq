@@ -130,7 +130,7 @@ browser and a bridge. Use one for the single view that needs it, and keep its co
 | [compose.md](reference/compose.md) | Surfaces inside surfaces, one selection across all of them |
 | [permissions.md](reference/permissions.md) | Files, network, processes, connections, secrets, sign-in, consent, what the safe mode blocks |
 | [scopes.md](reference/scopes.md) | What the user can turn off in the settings, and how a space degrades |
-| [kubiq.md](reference/kubiq.md) | The projects, tasks, agents and tools of Kubiq itself, files in the editor |
+| [kubiq.md](reference/kubiq.md) | The projects, tasks, agents and tools of Kubiq itself, functions and events for agents, files in the editor |
 | [package.md](reference/package.md) | The manifest, libraries, pack and verify |
 | [versions.md](reference/versions.md) | The `api` key, what a refusal means, deprecated names, moving to a new version |
 | [verify.md](reference/verify.md) | Check, test, run, read and use the running space, debug |

@@ -66,8 +66,9 @@ const MESSAGES_MAX: usize = 200;
 /// The letters of a message that the Messages tab keeps.
 const BODY: usize = 4000;
 
-/// Opens a file of a project in the editor: the project, the path in it, and the line.
-pub type OpenFile = Rc<dyn Fn(ProjectId, String, Option<u32>, &mut App)>;
+/// Opens a file of a project in the editor: the project, the path in it, and the line. `None` is the
+/// project in front. `false` when there is no such project.
+pub type OpenFile = Rc<dyn Fn(Option<ProjectId>, String, Option<u32>, &mut App) -> bool>;
 pub type Send = Rc<dyn Fn(Request)>;
 
 /// The start of a message as JSON, and its whole size. The rest is counted and not kept.
@@ -136,8 +137,10 @@ impl Phase {
 pub struct SpaceView {
     pub instance: InstanceId,
     pub path: String,
-    /// The project that it runs under.
+    /// The project that it runs under. `None` for a space of the application.
     pub project: Option<ProjectId>,
+    /// The project that it was opened in, for a new start and for the work on its files.
+    pub opened_in: Option<ProjectId>,
     send: Send,
     pub focus: FocusHandle,
     pub phase: Phase,
@@ -340,6 +343,7 @@ impl SpaceView {
             instance,
             path,
             project,
+            opened_in: project,
             send,
             focus: cx.focus_handle(),
             phase: Phase::Loading,
@@ -411,6 +415,13 @@ impl SpaceView {
             ticking: false,
             next_toast: 0,
         }
+    }
+
+    /// Is it a space of the application, and so of no project? Its manifest says it, so nobody knows
+    /// it before that is read.
+    pub fn is_app(&self) -> bool {
+        let manifest = self.manifest.as_ref();
+        manifest.is_some_and(|m| m.space.scope.is_app())
     }
 
     pub fn name(&self) -> String {
@@ -587,6 +598,7 @@ impl SpaceView {
             } => {
                 self.signer = signer;
                 self.asks = keeps || !grants::asks(&manifest, &Default::default()).is_empty();
+                self.project = self.opened_in.filter(|_| !manifest.space.scope.is_app());
                 self.manifest = Some(manifest);
                 self.source = source;
                 self.reloading = self.phase == Phase::Ready;
@@ -755,7 +767,10 @@ impl SpaceView {
             | Event::Work { .. }
             | Event::WorkProgress { .. }
             // The host keeps the answer for the agent that asked.
-            | Event::Evaluated { .. } => {}
+            | Event::Evaluated { .. }
+            | Event::Channel { .. }
+            | Event::Called { .. }
+            | Event::Emitted { .. } => {}
             Event::Inspect { value, .. } => self.inspected = Some(value),
             Event::Crashed { reason, .. } => {
                 self.dialogs.clear();
@@ -1410,14 +1425,22 @@ impl SpaceView {
         cx.notify();
     }
 
-    /// Show a file of the project of this space in the editor.
+    /// Show a file in the editor: of the project of this space, or of the one in front for a space of
+    /// the application.
     pub fn open_file(&mut self, path: String, line: Option<u32>, cx: &mut Context<Self>) {
-        let (Some(files), Some(project)) = (self.files.clone(), self.project) else {
-            let text = format!("`{path}` cannot open. This space is open in no project.");
+        let project = self.project;
+        let text = format!("`{path}` cannot open. This space is open in no project.");
+        let files = self.files.clone();
+        let Some(files) = files.filter(|_| project.is_some() || self.is_app()) else {
             return self.log(Level::Warn, text, cx);
         };
+        let this = cx.weak_entity();
         // The window is in the middle of its own change, and the editor is a part of it.
-        cx.defer(move |cx| files(project, path, line, cx));
+        cx.defer(move |cx| {
+            if !files(project, path, line, cx) {
+                let _ = this.update(cx, |this, cx| this.log(Level::Warn, text, cx));
+            }
+        });
     }
 
     /// A click on a link in a text of the space. Only a link to a file does something.

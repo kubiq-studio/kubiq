@@ -29,6 +29,8 @@ pub mod assets;
 #[cfg(feature = "engine")]
 pub mod bundle;
 #[cfg(feature = "engine")]
+pub mod channel;
+#[cfg(feature = "engine")]
 pub mod connections;
 #[cfg(feature = "engine")]
 pub mod dialogs;

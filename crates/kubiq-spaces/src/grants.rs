@@ -203,6 +203,9 @@ pub fn agents_key(access: AgentAccess) -> &'static str {
 pub const PICK: &str = "pick:files";
 pub const AGENTS_CHAT: &str = "agents:chat";
 pub const AGENTS_HEADLESS: &str = "agents:headless";
+/// And of API 0.6.
+pub const CHANNEL_FUNCTIONS: &str = "channel:functions";
+pub const CHANNEL_EVENTS: &str = "channel:events";
 pub fn connection_key(provider: &str, access: Access) -> String {
     match access {
         Access::Read => format!("connections:{provider}:read"),
@@ -551,6 +554,25 @@ fn asks_0_5(
             &serde_json::json!(["oidc", oidc, outlets.0]),
         ));
     }
+    if let Some(channel) = &p.channel {
+        for (on, key, text) in [
+            (
+                channel.functions,
+                CHANNEL_FUNCTIONS,
+                "Let agents call the functions of this space, with no click of yours. A function can use each other permission of this space, and its result goes to the agent.",
+            ),
+            (
+                channel.events,
+                CHANNEL_EVENTS,
+                "Send texts to the agents that subscribed to the events of this space. An agent reads such a text and can act on it.",
+            ),
+        ] {
+            if on {
+                let whole = serde_json::json!([key]);
+                out.push(ask(key.into(), "channel", text.into(), Risk::High, &whole));
+            }
+        }
+    }
     if let Some(agents) = &p.agents {
         let kubiq = p.kubiq.as_ref();
         let all = kubiq.is_some_and(|k| k.projects == Some(Scope::All));
@@ -756,6 +778,7 @@ fn scopes_of(manifest: &Manifest, key: &str) -> Vec<SpaceScope> {
         "connections" => vec![Connections],
         "secrets" => vec![Secrets],
         "oidc" => vec![Oidc],
+        "channel" => vec![Channel],
         "agents" if key == AGENTS_HEADLESS => vec![Projects, AgentsStart, AgentsHeadless],
         "agents" => vec![Projects, AgentsStart],
         "shell" => vec![Shell],

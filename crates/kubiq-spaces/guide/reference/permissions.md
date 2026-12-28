@@ -21,6 +21,7 @@ again on each call.
 | Agents that the space starts | `[permissions.agents]`, from `api = "0.5"` | `agents.start`: [kubiq.md](kubiq.md#agents) |
 | The tools of Kubiq | `[[permissions.tools]]`, from `api = "0.5"` | `tools`: [kubiq.md](kubiq.md#tools) |
 | A sign-in at a service | `[[permissions.oidc]]`, from `api = "0.6"` | `oidc.authorize`: [below](#sign-in-at-a-service) |
+| Functions and events for agents | `[permissions.channel]`, from `api = "0.6"` | `channel`: [kubiq.md](kubiq.md#functions-and-events-for-agents) |
 | Files of the project in the editor | none | `editor.link`, `editor.open`: [kubiq.md](kubiq.md#files-in-the-editor) |
 | The clipboard, write only | none, in a step of the user | `ui.clipboard.write(text)` |
 

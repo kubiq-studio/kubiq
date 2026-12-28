@@ -237,6 +237,7 @@ pub fn lines() -> &'static [Line] {
                     file!("v0", "all.ts"),
                     file!("v0", "oidc.ts"),
                     file!("v0", "editor.ts"),
+                    file!("v0", "channel.ts"),
                     file!("v0", "space.ts"),
                 ],
             ),

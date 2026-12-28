@@ -167,7 +167,7 @@ impl Code {
                     Wish::Edit => this.edit(name, path, cx),
                     Wish::Agent => this.ask_agent(name, path, cx),
                     Wish::Publish => {
-                        let project = view.read(cx).project;
+                        let project = view.read(cx).opened_in;
                         this.publish(&name, path, project, cx)
                     }
                 }

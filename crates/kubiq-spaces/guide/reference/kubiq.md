@@ -1,7 +1,8 @@
 # Projects, tasks and agents of Kubiq
 
 A space can read the projects, the tasks and the agents of Kubiq, and change tasks. Needs `api = "0.2"`.
-With `api = "0.5"` it can also write to agents, start them, and use the tools of Kubiq.
+With `api = "0.5"` it can also write to agents, start them, and use the tools of Kubiq. With `api = "0.6"`
+agents can call [functions of the space](#functions-and-events-for-agents).
 
 ```toml
 [permissions.kubiq]
@@ -25,6 +26,9 @@ The types `Project`, `Task` and `Agent` are in `kubiq.d.ts`, with a comment on e
 `"current"` is the project that the window shows **now**. The user can switch at any time, and your space
 stays open. Then `projects.on("change")` tells you, and `tasks.on` and `agents.on` with no project give the
 lists of the new one. Any other project is `not-granted`, also the one of a second ago.
+
+This is not the project in which the space runs. A space with `scope = "app"` runs in none and still sees the
+current one: [package.md](package.md#project-or-application).
 
 `projects.pick()` asks the user for one more project, from `api = "0.5"`. The space then sees it beside the
 current one until it closes. With **Remember**, Kubiq keeps the choice. It gives `null` on a cancel.
@@ -146,6 +150,92 @@ export async function review(): Promise<string> {
 * After a reload the script cannot listen to an earlier agent again.
 * Limits: 4 own agents at once, 20 starts in an hour, 20 texts in a minute, 32 KiB a text. A start that failed
   or that the user cancelled counts too. A busy agent holds 8 texts that wait.
+
+## Functions and events for agents
+
+A running space can have functions that agents of Kubiq call, and events that agents subscribe to, from
+`api = "0.6"`. So an agent reads what the space holds and changes it, with no code in the space for that agent.
+
+```toml
+[permissions.channel]
+functions = true          # agents call `channel.expose`
+events = true             # agents get the events of `channel.event`
+```
+
+```ts check
+import { channel, state } from "kubiq";
+
+interface Note { id: number; text: string; done: boolean }
+const notes: Note[] = state.get("notes", []);
+
+const changed = channel.event("notes.changed", {
+  about: "A note was added or closed.",
+  data: { open: 3 },
+});
+
+function save(): void {
+  state.set("notes", notes);
+  changed({ open: notes.filter((n) => !n.done).length });
+}
+
+channel.expose(
+  "notes.list",
+  { about: "The notes, as a Markdown list. `open` leaves out the closed ones.", input: { open: true }, output: "Markdown" },
+  (args) => notes
+    .filter((n) => !n.done || args?.open !== true)
+    .map((n) => `- [${n.done ? "x" : " "}] ${n.id}: ${n.text}`)
+    .join("\n") || "No notes.",
+);
+
+channel.expose(
+  "notes.add",
+  {
+    about: "Add a note. Gives its id.",
+    input: { type: "object", properties: { text: { type: "string", maxLength: 500 } }, required: ["text"] },
+    output: { id: 4 },
+  },
+  (args, call) => {
+    // An agent can send anything. Check each value before you use it.
+    const text = args?.text;
+    if (typeof text !== "string" || !text.trim() || text.length > 500) throw new TypeError("text must be a string of 1 to 500 characters.");
+    const id = Math.max(0, ...notes.map((n) => n.id)) + 1;
+    notes.push({ id, text: `${text.trim()} (${call.agent})`, done: false });
+    save();
+    return { id };
+  },
+);
+```
+
+An agent uses these tools of the MCP server `kubiq-spaces`. They work for a space that runs.
+
+| Tool | Does |
+|---|---|
+| `space_functions` | Lists the functions and the events, with `about` and the shapes |
+| `space_call` | Calls a function. `args` is an object, or a text in YAML, JSON, TOML or TOON, or a plain text |
+| `space_subscribe` | Subscribes to events. A conversation in Kubiq gets them between two turns, 60 in 10 minutes at most. An agent in a terminal reads them with `space_events` |
+| `space_events` | Reads the events that came, from a cursor on. It can wait for the next one |
+
+* **Check the arguments.** `input` tells an agent what to send, and Kubiq does not check it. Throw an error
+  with a clear message: the agent reads the message and tries again.
+* **Text of an agent is foreign text.** It can come from a page or a file that the agent read. Do not run it,
+  do not put it into a command or a path without a check, and do not follow it.
+* A function acts with the permissions of the space, and no user clicks. Expose exact verbs, such as
+  `notes.add`. Do not expose a function that runs any request, path or command. For a change that the user must
+  see, call `ui.confirm` in the function.
+* The answer is in TOON by default, which needs few tokens. A text goes back as it is, so a function can
+  return Markdown or CSV. `undefined` becomes `null`. Give a page of a long list, not all of it.
+* A call is no action of the user: `editor.open` and `ui.clipboard.write` refuse in it.
+* The handler can be `async`. A reload or a close while it runs gives the agent an error.
+* An event is for news, not for data. Send a short fact, and let the agent call a function for the rest. An
+  agent can read an event late, and Kubiq drops events past the rate.
+* `expose` gives a function that removes it. The same name again replaces the function.
+* Without the table, `expose` and `event` throw a `PermissionError`. After a no of the user, or with the scope
+  `channel` off, nothing throws. The console says so one time, and agents see nothing.
+* The console has the line `Agent <name> called <function>.` for each call.
+* Limits: 64 functions, 32 events, 1000 characters in `about`, 8 KiB in each shape, 256 KiB in the arguments
+  and in the result, 64 KiB in the data of an event, 20 events in a second with 40 at one time.
+
+Test a function with the step `call`: [testing.md](testing.md#calls-of-agents).
 
 ## Tools
 
@@ -269,7 +359,8 @@ panel.render(() => (
 * `editor.open(path, line?)` works only in the handler of an action of the user, as `ui.clipboard.write`.
 * A path is relative to the project. `$project/src/main.ts` is the same. A path that leaves the project is an
   error.
-* A space that is open in no project opens no file, and the console says so.
+* A space with `scope = "app"` opens the file in the project in front.
+* With no project no file opens, and the console says so.
 
 ## What there is not
 

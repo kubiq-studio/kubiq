@@ -240,7 +240,9 @@ crates/kubiq-host/src/
 │   ├── agents.rs
 │   ├── cli.rs
 │   ├── cross.rs
-│   └── projects.rs
+│   ├── projects.rs
+│   ├── format.rs
+│   └── space_channel.rs
 ├── web_assets/
 │   ├── manifest.rs
 │   ├── mod.rs
@@ -423,7 +425,9 @@ crates/kubiq-host/src/
 │   ├── connections.rs
 │   ├── secrets.rs
 │   ├── tools.rs
-│   └── instances.rs
+│   ├── instances.rs
+│   ├── listen.rs
+│   └── talk.rs
 ├── coordinator/
 │   ├── crew.rs
 │   └── cross.rs
@@ -1366,6 +1370,7 @@ the documents in its row.
 | `crates/kubiq-host/src/mcp/code_nav.rs` | [`indexing.md`](./indexing.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/ext.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/figure.rs` | [`transport-contract.md`](./transport-contract.md) |
+| `crates/kubiq-host/src/mcp/format.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/mcp/help.rs` | [`wip/help.md`](../wip/help.md) |
 | `crates/kubiq-host/src/mcp/kb.rs` | [`wip/kb.md`](../wip/kb.md) |
 | `crates/kubiq-host/src/mcp/mission.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`transport-contract.md`](./transport-contract.md) |
@@ -1379,6 +1384,7 @@ the documents in its row.
 | `crates/kubiq-host/src/mcp/runbook.rs` | [`features/workbench-runbooks.md`](../features/workbench-runbooks.md) |
 | `crates/kubiq-host/src/mcp/server.rs` | [`inbox/completed/drone.md`](../inbox/completed/drone.md), [`agent-manager.md`](./agent-manager.md) |
 | `crates/kubiq-host/src/mcp/sign_in.rs` | [`transport-contract.md`](./transport-contract.md) |
+| `crates/kubiq-host/src/mcp/space_channel.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/mcp/space_user.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/mcp/spaces.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/mcp/sql/confirm.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
@@ -1436,8 +1442,10 @@ the documents in its row.
 | `crates/kubiq-host/src/spaces/bench.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/spaces/connections.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/spaces/instances.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq-host/src/spaces/listen.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/spaces/mod.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/spaces/secrets.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq-host/src/spaces/talk.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/spaces/tools.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-host/src/store/file.rs` | [`features/drone.md`](../features/drone.md), [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`architecture.md`](./architecture.md) |
 | `crates/kubiq-host/src/store/harness.rs` | [`inbox/completed/agent-vocabulary.md`](../inbox/completed/agent-vocabulary.md) |
@@ -1558,6 +1566,7 @@ the documents in its row.
 | `crates/kubiq-runbook/src/view.rs` | [`features/workbench-runbooks.md`](../features/workbench-runbooks.md) |
 | `crates/kubiq-spaces/src/agent_runs.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/assets.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq-spaces/src/channel.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/connections.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/dialogs.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/editor.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |

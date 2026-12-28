@@ -716,7 +716,7 @@ pub(crate) fn words(args: &Value, key: &str) -> Option<String> {
     plain(args.get(key)?.as_str()?)
 }
 
-fn plain(text: &str) -> Option<String> {
+pub(crate) fn plain(text: &str) -> Option<String> {
     let text = text.replace(['\n', '\t'], " ");
     let plain: String = text.chars().filter(|c| !hidden(*c)).collect();
     let short: String = plain.trim().chars().take(REASON_CHARS).collect();

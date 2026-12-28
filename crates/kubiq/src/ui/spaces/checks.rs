@@ -110,7 +110,7 @@ impl Checks {
         let seen = space.read(cx);
         let mut this = Checks {
             path: seen.path.clone(),
-            project: seen.project,
+            project: seen.opened_in,
             fault: fault_of(seen),
             loads: seen.loads,
             hub,

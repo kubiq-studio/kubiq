@@ -1207,6 +1207,18 @@
     "kind": "function",
     "type": "(pointer: string) => any"
    },
+   "channel": {
+    "kind": "const",
+    "members": {
+     "event": {
+      "type": "(name: string, options: { about: string; data?: unknown }) => (data?: unknown) => void"
+     },
+     "expose": {
+      "type": "(name: string, options: { about: string; input?: unknown; output?: unknown }, run: (args: any, call: { readonly agent: string }) => unknown) => Off"
+     }
+    },
+    "since": "0.6"
+   },
    "commands": {
     "kind": "const",
     "members": {

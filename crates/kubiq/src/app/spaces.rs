@@ -92,9 +92,16 @@ impl AppState {
         });
         let app = cx.weak_entity();
         let files: OpenFile = Rc::new(move |project, path, line, cx| {
-            let mut to = Destination::new(project, View::Ide { key: path });
-            to.locus = line.map(|line| Locus::Line { line });
-            let _ = app.update(cx, |app, cx| app.navigate(to, cx));
+            let done = app.update(cx, |app, cx| {
+                let Some(project) = project.or_else(|| app.project(cx)) else {
+                    return false;
+                };
+                let mut to = Destination::new(project, View::Ide { key: path });
+                to.locus = line.map(|line| Locus::Line { line });
+                app.navigate(to, cx);
+                true
+            });
+            done.unwrap_or(true)
         });
         let hub = cx.new(|cx| Hub::connected(send, rx, window, cx));
         hub.update(cx, |hub, _| {
@@ -275,7 +282,8 @@ impl AppState {
     }
 
     /// Run a space under a project and show it. When that project is not in front,
-    /// the space only opens, and a toast says so.
+    /// the space only opens, and a toast says so. A space of the application comes to the front
+    /// whichever project is there: at once when it is open, and else when its manifest is read.
     pub fn show_space(
         &mut self,
         path: String,
@@ -292,7 +300,9 @@ impl AppState {
             .into_iter()
             .find(|id| hub.read(cx).find(&path, Some(*id), cx).is_some());
         let under = Some(known.unwrap_or(project));
-        if front == Some(owner) {
+        let open = hub.read(cx).find(&path, under, cx);
+        let of_app = open.is_some_and(|(_, view)| view.read(cx).is_app());
+        if front == Some(owner) || of_app {
             hub.update(cx, |hub, cx| hub.open(path, under, window, cx));
             // The user may have hidden the mode.
             if self.mode_enabled(RailMode::SPACES, cx) {
@@ -306,6 +316,7 @@ impl AppState {
             // The user looks at another project, so the space in front stays.
             hub.active = before.or(hub.active);
             hub.raise = None;
+            hub.behind.insert(view.read(cx).instance);
             view.read(cx).name()
         });
         let of = WindowRegistry::read(cx)
@@ -321,7 +332,7 @@ impl AppState {
 
     /// The open spaces that run under this project. One of a linked workspace counts for the project
     /// that owns it, unless the window holds the workspace too. `None` is for the spaces that run under
-    /// no project of this window.
+    /// no project of this window, as those of the application do.
     fn spaces_of(&self, project: Option<ProjectId>, cx: &App) -> Vec<InstanceId> {
         let Some(hub) = &self.spaces.hub else {
             return Vec::new();

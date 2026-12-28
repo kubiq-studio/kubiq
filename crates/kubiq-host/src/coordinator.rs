@@ -2443,6 +2443,7 @@ impl Coordinator {
         // — so that goes when the pane's processes do: a harness saves its transcript there as it
         // stops. A harness that exited by itself reaches here too: the interface closes the tab on
         // `PaneExited`, and closing a tab is a `CloseWorkspace`.
+        self.spaces.agent_gone(&pane_id.to_string());
         let retire = self.agents.retiring(pane_id);
         match pane {
             Some(pane) => pane.close(retire),
@@ -5802,6 +5803,11 @@ impl Coordinator {
                 agent_id,
                 event,
             } => {
+                // The conversation went after the space sent this.
+                if event.server == kubiq_cells::SPACES && !self.hears_spaces(project_id, agent_id) {
+                    self.end_space_events(agent_id);
+                    return;
+                }
                 self.doc_queue.push_event(agent_id, project_id, event);
                 self.deliver_doc_queue(agent_id, project_id);
             }
@@ -8006,6 +8012,7 @@ impl Coordinator {
             return;
         }
         self.forget_doc_delivery(agent_id);
+        self.end_space_events(agent_id);
         let Some(conversation) = self.conversations.remove(&agent_id) else {
             return;
         };
@@ -8082,6 +8089,7 @@ impl Coordinator {
             && !self.held_answers.contains_key(&agent_id)
             && !self.doc_queue.has(agent_id)
             && !self.crew.members().any(|(id, it)| id == agent_id && !it.inbox.is_empty())
+            && !self.spaces.waits_for_events(agent_id)
             && !self.figures.draws_for(agent_id)
             && !self.canvases.works_for(agent_id)
             && !self
@@ -8109,6 +8117,7 @@ impl Coordinator {
             return;
         }
         self.forget_doc_delivery(agent_id);
+        self.end_space_events(agent_id);
         let Some(conversation) = self.conversations.remove(&agent_id) else {
             return;
         };
@@ -8863,6 +8872,7 @@ impl Coordinator {
     /// that arm retires and forgets explicitly on top of this.
     fn end_conversation(&mut self, agent_id: AgentId, reason: StopReason) {
         self.forget_doc_delivery(agent_id);
+        self.end_space_events(agent_id);
         if let Some(conversation) = self.conversations.remove(&agent_id) {
             tracing::info!("agent {agent_id} ending: {reason:?}");
             conversation.stop(false);
@@ -9716,6 +9726,25 @@ impl Coordinator {
     fn forget_doc_delivery(&mut self, agent: AgentId) {
         self.doc_queue.forget(agent);
         self.doc_backoff.remove(&agent);
+    }
+
+    /// The conversation is going, and its subscriptions to spaces with it (`D339`). An event of a
+    /// space starts no harness, so what waits goes too.
+    fn end_space_events(&mut self, agent: AgentId) {
+        self.doc_queue.drop_space_events(agent);
+        self.spaces.agent_gone(&agent.to_string());
+    }
+
+    /// The conversation `agent`, when it runs in this project and takes a text between two turns. A
+    /// one-shot harness ends with its turn, so an event would find nobody.
+    fn hears_spaces(&self, project: ProjectId, agent: AgentId) -> bool {
+        let owner = self.projects.project_of(project);
+        let own = self.conversation_owners.get(&agent);
+        let pending = self.pending_conversations.get(&agent);
+        let runs = self.conversations.get(&agent);
+        own.is_some_and(|(_, of)| *of == owner)
+            && runs.is_some_and(Conversation::accepts_input)
+            && pending.is_some_and(|p| self.agents.multi_turn(&p.agent_type))
     }
 
     /// Where the agent stands for the doc queue: `Delivered` means it could take a prompt now.
@@ -11798,6 +11827,14 @@ impl Coordinator {
                     answer,
                 } => {
                     let _ = answer.send(self.tell_agent(project, agent, text));
+                }
+                SpacesAsk::Conversation {
+                    project,
+                    key,
+                    answer,
+                } => {
+                    let agent = key.parse::<AgentId>().ok();
+                    let _ = answer.send(agent.filter(|id| self.hears_spaces(project, *id)));
                 }
                 SpacesAsk::EndAgents(agents) => {
                     for agent in agents {
@@ -14181,6 +14218,43 @@ mod tests {
         let sent = doc_prompts(&written);
         assert_eq!(sent.len(), 1);
         assert!(sent[0].contains("while you were away"));
+    }
+
+    /// An event of a space goes to a conversation of its project that runs, and it starts none
+    /// (`D339`).
+    #[test]
+    fn an_event_of_a_space_reaches_a_conversation_and_starts_none() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, project_id, written) =
+            seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let event = |text: &str| Message::QueueDocEvent {
+            project_id,
+            agent_id,
+            event: kubiq_cells::DocEvent {
+                doc: "/work/board".into(),
+                server: kubiq_cells::SPACES.into(),
+                text: text.into(),
+            },
+        };
+        // The harness ends with its turn, so the agent has to read the events itself.
+        assert!(!coordinator.hears_spaces(project_id, agent_id));
+        coordinator.dispatch(client.id(), event("event `early`"));
+        assert!(doc_prompts(&written).is_empty());
+
+        let pending = coordinator.pending_conversations.get_mut(&agent_id);
+        pending.unwrap().agent_type = "claude-code".into();
+        assert!(coordinator.hears_spaces(project_id, agent_id));
+        assert!(!coordinator.hears_spaces(ProjectId::generate(), agent_id));
+        assert!(!coordinator.hears_spaces(project_id, AgentId::generate()));
+        coordinator.dispatch(client.id(), event("event `saved`"));
+        let sent = doc_prompts(&written);
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].contains("Not from the user") && sent[0].contains("event `saved`"));
+
+        coordinator.unload_conversation(client.id(), agent_id);
+        coordinator.dispatch(client.id(), event("event `late`"));
+        assert!(!coordinator.doc_queue.has(agent_id));
+        assert!(!coordinator.conversations.contains_key(&agent_id));
     }
 
     /// The doc queue (`D207`) holds a comment while the agent is mid-turn, and the run loop's
